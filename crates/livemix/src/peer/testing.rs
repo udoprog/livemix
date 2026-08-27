@@ -399,6 +399,7 @@ impl Machine {
             role: api::MidiRole::Surface,
             feedback: true,
             advertise: true,
+            gone: false,
         };
 
         let payload = device.encode().expect("a device encodes");

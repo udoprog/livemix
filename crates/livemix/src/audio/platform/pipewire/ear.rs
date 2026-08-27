@@ -456,6 +456,7 @@ mod tests {
                     role: MidiRole::default(),
                     feedback: false,
                     advertise: false,
+                    gone: false,
                 },
                 id,
             )

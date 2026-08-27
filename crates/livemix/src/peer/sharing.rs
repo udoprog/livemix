@@ -617,6 +617,7 @@ mod tests {
             role: api::MidiRole::Surface,
             feedback: false,
             advertise: true,
+            gone: false,
         }
         .encode()
         .unwrap();
@@ -750,6 +751,7 @@ mod tests {
             role: api::MidiRole::Surface,
             feedback: true,
             advertise: true,
+            gone: false,
         }
         .encode()
         .unwrap();
@@ -949,6 +951,7 @@ mod tests {
             role: api::MidiRole::Surface,
             feedback: true,
             advertise: true,
+            gone: false,
         }
         .encode()
         .unwrap();
@@ -1014,6 +1017,7 @@ mod tests {
             role: api::MidiRole::Surface,
             feedback: true,
             advertise: true,
+            gone: false,
         }
         .encode()
         .unwrap();

@@ -353,6 +353,7 @@ mod tests {
             role: MidiRole::Surface,
             feedback: true,
             advertise: true,
+            gone: false,
         }
         .encode()
         .unwrap();

@@ -19,6 +19,28 @@
 //! a device that is unplugged, and it stays in the list — greyed on the surface
 //! — because that is the whole point of naming one by rule. Pruning it would be
 //! the mixer forgetting a control surface because somebody coiled the cable.
+//!
+//! # So there are three states, and two of them are absences
+//!
+//! | | what it means | mappings |
+//! |---|---|---|
+//! | **present** | the rule matches something right now | live |
+//! | **unplugged** | the rule matches nothing *at the moment* | kept, and work again when it comes back |
+//! | **gone** ([`MidiDevice::gone`]) | somebody retired it | kept, and do nothing until it is restored |
+//!
+//! **The two absences mean opposite things and must not be drawn the same.** An
+//! unplugged device is expected back and nobody chose it; a gone device was
+//! deliberately retired and is not coming back on its own. Reusing the greyed
+//! treatment for *gone* would make pressing remove indistinguishable from
+//! switching a keyboard off, which is the confusion this paragraph exists to
+//! prevent — and the easy mistake to make, because the greyed style already
+//! exists and looks like the obvious answer.
+//!
+//! **Removing a device does not delete its row**, which is what makes the
+//! identifier survive: every mapping names a device by id, and dropping the row
+//! orphaned all of them against an id nothing would ever match again. The rule
+//! is only how a device is *found*, so the id survives a rule edit as well as a
+//! replug.
 
 use core::fmt;
 use core::str::FromStr;
@@ -127,6 +149,12 @@ struct Stored<'de> {
     feedback: bool,
     #[musli(default, skip_encoding_if = is_default)]
     advertise: bool,
+    /// Whether it was retired; see [`MidiDevice::gone`].
+    ///
+    /// Absent reads as present, which is what every row written before this
+    /// existed should mean: a device nobody retired is a device that is there.
+    #[musli(default, skip_encoding_if = is_default)]
+    gone: bool,
 }
 
 /// One device this desk listens to, and as what.
@@ -172,6 +200,22 @@ pub struct MidiDevice {
     /// subscription over there — the advertising end offers and forgets, and
     /// carries nothing for a device nobody has subscribed to.
     pub advertise: bool,
+    /// Whether somebody retired this device.
+    ///
+    /// **Remove marks rather than deletes**, and the row stays. A mapping names
+    /// its device by identifier, and that identifier lives only in this row's
+    /// key — so dropping the row left every mapping pointing at something
+    /// nothing would ever match again, with no way to work out what it had
+    /// been. Marking keeps the identity, so restoring a device brings its
+    /// mappings back with it.
+    ///
+    /// **Not the same absence as a rule that matches nothing**; see this
+    /// module's own note. Unplugged is a fact about the graph this second and
+    /// nobody chose it. This is a choice, and it persists.
+    ///
+    /// A gone device is not a surface: it is not listened to and no ear is made
+    /// for it, which is what `midi_surfaces` enforces.
+    pub gone: bool,
 }
 
 impl MidiDevice {
@@ -222,6 +266,7 @@ impl MidiDevice {
             role: stored.role,
             feedback: stored.feedback,
             advertise: stored.advertise,
+            gone: stored.gone,
         })
     }
 
@@ -270,6 +315,7 @@ impl MidiDevice {
             role: self.role,
             feedback: self.feedback,
             advertise: self.advertise,
+            gone: self.gone,
         })
     }
 }
@@ -285,6 +331,7 @@ mod tests {
             role: MidiRole::Surface,
             feedback: true,
             advertise: true,
+            gone: false,
         }
     }
 
@@ -312,6 +359,7 @@ mod tests {
             role: MidiRole::Surface,
             feedback: false,
             advertise: false,
+            gone: false,
         })
         .unwrap();
 
@@ -330,6 +378,7 @@ mod tests {
             role: MidiRole::Surface,
             feedback: false,
             advertise: false,
+            gone: false,
         })
         .unwrap();
 
@@ -350,6 +399,7 @@ mod tests {
             role: MidiRole::Surface,
             feedback: true,
             advertise: false,
+            gone: false,
         })
         .unwrap();
 
@@ -373,6 +423,7 @@ mod tests {
             role: MidiRole::default(),
             feedback: false,
             advertise: false,
+            gone: false,
         })
         .unwrap();
 
@@ -399,6 +450,7 @@ mod tests {
                 role: MidiRole::default(),
                 feedback: false,
                 advertise: false,
+                gone: false,
             }
             .label(id)
         };

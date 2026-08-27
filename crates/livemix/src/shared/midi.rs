@@ -221,7 +221,20 @@ impl SharedState<'_> {
     /// Every device that drives mappings.
     pub(crate) fn midi_surfaces(&self) -> Vec<(MidiDeviceId, MidiDevice)> {
         let mut devices = self.midi_devices();
-        devices.retain(|(_, d)| d.role == MidiRole::Surface);
+
+        // **Retired devices are not listened to**, which is what keeps *remove*
+        // meaning something now that it no longer deletes the row. This is the
+        // enforcement point rather than the settings page: an ear is made for
+        // every surface this answers with, so a row left in the table would go
+        // on holding a port and a link in the graph for hardware somebody
+        // retired. See `api::MidiDevice::gone`.
+        //
+        // **Only `gone`, deliberately.** A device whose rule matches nothing is
+        // *unplugged*, and it keeps its ear: the rule is what finds it, and a
+        // surface that comes back down the same cable should not need setting
+        // up again. That is the distinction the module note in `midi_device`
+        // draws, and this is the one place it has teeth.
+        devices.retain(|(_, d)| d.role == MidiRole::Surface && !d.gone);
         devices
     }
 
@@ -476,6 +489,7 @@ mod tests {
             role: MidiRole::Surface,
             feedback: true,
             advertise: true,
+            gone: false,
         }
         .encode()
         .unwrap();
@@ -514,6 +528,7 @@ mod tests {
             // It has motors, and it is not shared.
             feedback: true,
             advertise: false,
+            gone: false,
         }
         .encode()
         .unwrap();
@@ -540,6 +555,7 @@ mod tests {
             role: MidiRole::Surface,
             feedback: false,
             advertise: true,
+            gone: false,
         }
         .encode()
         .unwrap();
@@ -631,6 +647,7 @@ mod tests {
                 role,
                 feedback: false,
                 advertise: false,
+                gone: false,
             };
 
             let payload = device.encode().unwrap();
@@ -644,6 +661,64 @@ mod tests {
 
         let surfaces = state.midi_surfaces();
         assert_eq!(surfaces.len(), 1, "a port was listened to");
+        assert_eq!(surfaces[0].0, MidiDeviceId::new(1));
+    }
+
+    /// **A retired device is remembered and not listened to.**
+    ///
+    /// Removing a device marks its row rather than dropping it, because a
+    /// mapping names its device by the identifier that row is keyed by — so
+    /// deleting the row is what orphaned every mapping against an id nothing
+    /// would ever match again. Keeping it means the identity survives and a
+    /// restore brings the mappings back.
+    ///
+    /// **What keeping it must not mean is that the desk goes on listening.** An
+    /// ear is made for every surface `midi_surfaces` answers with, so a row left
+    /// in the table would hold a port and a link in the graph for hardware
+    /// somebody retired. This is the one place that has teeth.
+    ///
+    /// **And only for `gone`.** A device whose rule matches nothing is
+    /// *unplugged*, which is a fact about the graph this second rather than a
+    /// choice, and it keeps its ear so that a surface coming back down the same
+    /// cable needs no setting up. The two absences are not the same and this
+    /// asserts the difference rather than trusting it.
+    #[test]
+    fn a_retired_device_is_kept_and_not_listened_to() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let write = |id: u64, gone: bool| {
+            let device = api::MidiDevice {
+                rule: api::Rule::parse("node.name = \"keys\"").unwrap(),
+                name: None,
+                role: api::MidiRole::Surface,
+                feedback: false,
+                advertise: false,
+                gone,
+            };
+
+            state.set_config(
+                api::MidiDevice::key(MidiDeviceId::new(id)),
+                device.encode().unwrap(),
+            );
+        };
+
+        write(1, false);
+        write(2, true);
+
+        // **Both rows are still there.** That is the whole point: the retired
+        // one keeps its identifier, so the mappings naming it still resolve and
+        // restoring it costs nothing.
+        assert_eq!(
+            state.midi_devices().len(),
+            2,
+            "a retired device was dropped, which is what orphaned the mappings"
+        );
+
+        let surfaces = state.midi_surfaces();
+
+        assert_eq!(surfaces.len(), 1, "a retired device was listened to");
         assert_eq!(surfaces[0].0, MidiDeviceId::new(1));
     }
 
@@ -714,6 +789,7 @@ mod tests {
                 role: api::MidiRole::Surface,
                 feedback: false,
                 advertise: false,
+                gone: false,
             }
             .encode()
             .expect("a device with a rule encodes");

@@ -127,6 +127,8 @@ fn a_message_sent_to_midi_through_reaches_the_ear() -> Result<()> {
         // into it would be this test hearing its own echo.
         feedback: false,
         advertise: false,
+        // Present: this probe is testing a device that is there.
+        gone: false,
     }
     .encode()
     .expect("a device with a rule encodes");

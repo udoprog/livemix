@@ -298,6 +298,9 @@ pub(crate) enum Msg {
     CopyPeerKey,
     /// Stop listening to one.
     RemoveMidiDevice(api::MidiDeviceId),
+    /// Bring a retired device back. The counterpart to `RemoveMidiDevice`, which
+    /// no longer deletes anything; see `Settings::retire_midi_device`.
+    RestoreMidiDevice(api::MidiDeviceId),
     /// Change which strips the mixer shows, or how many of each at a time.
     /// Where a soloed strip is tapped.
     SetSolo(Insertion),
@@ -961,6 +964,9 @@ impl Component for Settings {
                     // handing it to whoever is on the network is a second thing
                     // to say, and it is said in the row rather than assumed.
                     advertise: false,
+                    // Present: this is somebody adding a device, which is the
+                    // opposite of retiring one.
+                    gone: false,
                 };
 
                 if let Some(payload) = device.encode() {
@@ -1165,11 +1171,8 @@ impl Component for Settings {
 
                 false
             }
-            Msg::RemoveMidiDevice(id) => {
-                self.global
-                    .remove_config(api::MidiDevice::key(id), api::MidiDevice::SCOPE);
-                true
-            }
+            Msg::RemoveMidiDevice(id) => self.retire_midi_device(id, true),
+            Msg::RestoreMidiDevice(id) => self.retire_midi_device(id, false),
             Msg::SetZoomFocus(zoom_focus) => {
                 let next = api::TracksConfig {
                     zoom_focus,
@@ -2920,6 +2923,21 @@ impl Settings {
 
             let role = link.callback(move |role| Msg::SetMidiRole(id, role));
             let remove = link.callback(move |_: MouseEvent| Msg::RemoveMidiDevice(id));
+            let restore = link.callback(move |_: MouseEvent| Msg::RestoreMidiDevice(id));
+
+            // **Retired is not the same absence as unplugged, and the row must
+            // not say it the same way.** Unplugged is a fact about the graph
+            // this second, nobody chose it, and the device is expected back —
+            // that is the warning triangle below. This is a choice somebody
+            // made, it persists, and the device is not coming back on its own.
+            // Drawing them alike would make pressing remove indistinguishable
+            // from switching a keyboard off.
+            //
+            // Said in the markup rather than in a stylesheet, for now: the
+            // visual treatment is a follow-up item and `crates/web/style` is
+            // somebody else's this week. `data-gone` is what a test asserts on
+            // and what that item will hang a rule off.
+            let gone = device.gone;
 
             // Only on a surface: a port is a channel, and what a channel carries
             // is the mix's business rather than something to be told about. Held
@@ -2984,10 +3002,20 @@ impl Settings {
             });
 
             html! {
-                <div class="form-field" data-test="midi-device">
+                <div class="form-field" data-test="midi-device" data-gone={gone.to_string()}>
                     <span class="form-label">
                         {name}
-                        if present.is_none() {
+                        // Retired wins the label, because it explains the
+                        // absence: a device nobody is listening to is not
+                        // *also* worth reporting as unplugged, and saying both
+                        // would read as two faults where there is one choice.
+                        if gone {
+                            <span
+                                class="icon archive-box"
+                                data-test="midi-device-gone"
+                                title={self.l10n.text("midi-device-gone")}
+                            />
+                        } else if present.is_none() {
                             <span
                                 class="icon exclamation-triangle warning"
                                 title={self.l10n.text("midi-device-absent")}
@@ -3009,20 +3037,42 @@ impl Settings {
                         {feedback}
                         {advertise}
 
-                        <button
-                            class="btn"
-                            data-test="midi-device-remove"
-                            title={self.l10n.text("midi-device-remove")}
-                            onclick={remove}
-                        >
-                            <span class="icon trash" />
-                        </button>
+                        // **Remove and restore are one control in two states**,
+                        // rather than a remove button that stays pressable on a
+                        // device already retired. Pressing it again would be a
+                        // no-op that looks like a second removal.
+                        if gone {
+                            <button
+                                class="btn"
+                                data-test="midi-device-restore"
+                                title={self.l10n.text("midi-device-restore")}
+                                onclick={restore}
+                            >
+                                <span class="icon arrow-uturn-left" />
+                            </button>
+                        } else {
+                            <button
+                                class="btn"
+                                data-test="midi-device-remove"
+                                title={self.l10n.text("midi-device-remove")}
+                                onclick={remove}
+                            >
+                                <span class="icon trash" />
+                            </button>
+                        }
                     </span>
                 </div>
             }
         });
 
         // Everything the graph is offering that nothing already names.
+        //
+        // **A retired device still counts as naming its hardware, and this must
+        // not be "fixed" to skip one.** Excluding gone rows here would offer the
+        // same keyboard to add again, and adding mints a fresh identifier — which
+        // is exactly how every mapping came to be orphaned in the first place.
+        // A retired device is restored, not re-added; that is what keeps the id,
+        // and the id is what the mappings name. See `api::MidiDevice::gone`.
         let offered = offers
             .iter()
             .filter(|offer| !devices.iter().any(|(_, d)| offer.matched(&d.rule)))
@@ -3264,6 +3314,31 @@ impl Settings {
     /// apiece and the same three steps either way: read the row back, move one
     /// thing, write the whole row. Answers whether anything moved, so a press
     /// that changes nothing is not a write and not a redraw.
+    /// Retire a device, or bring one back.
+    ///
+    /// **The one door for this, and it has to stay the one door.** Removing a
+    /// device marks the row rather than dropping it, because a mapping names its
+    /// device by the identifier this row is keyed by — deleting the row orphaned
+    /// every mapping against an id nothing would ever match again. See
+    /// [`api::MidiDevice::gone`].
+    ///
+    /// It is a method rather than two lines in the message handler because
+    /// **there is a second caller coming**: the rules view is to edit a MIDI
+    /// device's rule through a synthetic control port, and its own remove has to
+    /// mean this and not `remove_config`. A second entry point that deleted
+    /// would undo this decision silently, from somewhere nobody would think to
+    /// look.
+    fn retire_midi_device(&self, id: api::MidiDeviceId, gone: bool) -> bool {
+        self.edit_midi_device(id, |device| {
+            if device.gone == gone {
+                return false;
+            }
+
+            device.gone = gone;
+            true
+        })
+    }
+
     fn edit_midi_device(
         &self,
         id: api::MidiDeviceId,

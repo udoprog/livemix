@@ -123,6 +123,10 @@ mod tests {
                 role: MidiRole::Surface,
                 feedback: true,
                 advertise: true,
+                // Set, because `skip_encoding_if` means a `false` is not
+                // written at all — a sample left at the default would round-trip
+                // an absent field and prove nothing about this one.
+                gone: true,
             },
             MidiDevice::encode,
             MidiDevice::decode,

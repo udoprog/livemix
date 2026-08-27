@@ -42,6 +42,12 @@ pub(crate) enum Msg {
     SetMode(api::MidiBindingId, api::MidiMode),
     SetTakeover(api::MidiBindingId, api::Takeover),
     Clear(api::MidiBindingId),
+    /// Point every mapping naming a dead device at a device that exists.
+    ///
+    /// The whole group at once, because they were one device: re-attaching them
+    /// one at a time would be the same answer given N times, and a half-moved
+    /// group is a state nobody asked for.
+    Reattach(api::MidiDeviceId, api::MidiDeviceId),
     SetGlobal(Global),
     SetL10n(L10n),
 }
@@ -118,6 +124,24 @@ impl Component for MidiMappings {
                     .remove_config(api::MidiMapping::key(id), api::MidiMapping::SCOPE);
                 false
             }
+            Msg::Reattach(dead, to) => {
+                // Collected before writing rather than written while iterating:
+                // each write goes through the same config table this is reading,
+                // and a borrow held across it is the deadlock nobody sees until
+                // somebody has four orphans instead of one.
+                let orphans = self
+                    .mappings()
+                    .into_iter()
+                    .filter(|(_, mapping)| mapping.device == dead)
+                    .map(|(id, _)| id)
+                    .collect::<Vec<_>>();
+
+                for id in orphans {
+                    self.write(id, |mapping| mapping.device = to);
+                }
+
+                true
+            }
         }
     }
 
@@ -187,12 +211,73 @@ impl Component for MidiMappings {
 
         let empty = self.mappings().is_empty();
 
+        // **Repairing a fixed, historical population**, which is why it is a
+        // section that appears and then never comes back rather than a
+        // permanent part of the window. Nothing can join this list any more:
+        // removing a device marks it now, so its mappings keep working the
+        // moment it is restored. What is here was orphaned by the older
+        // behaviour, and the desk cannot tell what these devices were — only
+        // the person can.
+        let devices = self.devices();
+
+        let orphans = self
+            .orphans()
+            .into_iter()
+            .map(|(dead, count)| {
+                let options = devices
+                    .iter()
+                    .map(|(id, device)| {
+                        Choice::new(*id, AttrValue::from(device.label(*id))).key(id.to_string())
+                    })
+                    .collect::<Vec<_>>();
+
+                html! {
+                    <div class="data-row" key={dead.to_string()} data-test="midi-orphans">
+                        <div class="data-key">{
+                            self.l10n.msg(
+                                "midi-orphaned",
+                                &args([
+                                    ("device", dead.to_string()),
+                                    ("count", count.to_string()),
+                                ]),
+                            )
+                        }</div>
+                        <div class="data-value">
+                            // `current` is the dead identifier, which is none of the
+                            // options on purpose: the button then names nothing,
+                            // which is the honest reading. There is no current
+                            // answer here — that is the whole problem being
+                            // repaired — and pre-selecting a device would be the
+                            // desk guessing, which is the one thing it cannot do.
+                            <Select<api::MidiDeviceId>
+                                current={dead}
+                                options={options}
+                                prompt={self.l10n.text("midi-reattach")}
+                                test="midi-reattach"
+                                onchange={link.callback(move |to| Msg::Reattach(dead, to))} />
+                        </div>
+                    </div>
+                }
+            })
+            .collect::<Vec<_>>();
+
         html! {
             <div class="form">
                 <Note
                     text={self.l10n.text("midi-mappings-hint")}
                     detail={self.l10n.text("midi-mappings-hint-detail")}
                 />
+
+                if !orphans.is_empty() {
+                    <Note
+                        text={self.l10n.text("midi-orphaned-hint")}
+                        detail={self.l10n.text("midi-orphaned-hint-detail")}
+                    />
+
+                    <div class="data-table form-wide" data-test="midi-orphan-table">
+                        { for orphans }
+                    </div>
+                }
 
                 <div class="data-table actionable form-wide" data-test="midi-table">
                     if empty {
@@ -230,6 +315,59 @@ impl MidiMappings {
         mappings.sort_by_key(|&(id, _)| id);
 
         mappings
+    }
+
+    /// Every device row this desk holds, retired ones included.
+    ///
+    /// **Retired ones included on purpose.** A device that was retired still
+    /// exists, so a mapping naming it is not an orphan and must not be offered
+    /// re-attachment — the answer there is to restore the device, which brings
+    /// its mappings back with it. Only a mapping naming a row that is *not
+    /// there at all* has lost something unrecoverable.
+    fn devices(&self) -> Vec<(api::MidiDeviceId, api::MidiDevice)> {
+        self.global
+            .configs()
+            .borrow()
+            .iter()
+            .filter_map(|(key, payload)| {
+                Some((
+                    api::MidiDevice::id_of(key)?,
+                    api::MidiDevice::decode(payload)?,
+                ))
+            })
+            .collect()
+    }
+
+    /// The dead identifiers mappings still name, each with how many name it.
+    ///
+    /// **This is a closed set, not a growing one.** A device removed today is
+    /// *marked* gone and keeps its row, so nothing new can join this list. What
+    /// is in it was orphaned by the older behaviour, which deleted the row and
+    /// took the only record of which hardware an identifier meant with it — the
+    /// rule lived nowhere else, and config rows are not in the undo history.
+    ///
+    /// So the desk cannot work out what these were. It can only ask, which is
+    /// what the offer beside them does.
+    fn orphans(&self) -> Vec<(api::MidiDeviceId, usize)> {
+        let devices = self.devices();
+
+        let mut dead = self
+            .mappings()
+            .into_iter()
+            .map(|(_, mapping)| mapping.device)
+            .filter(|device| !devices.iter().any(|(id, _)| id == device))
+            .fold(
+                std::collections::BTreeMap::<api::MidiDeviceId, usize>::new(),
+                |mut counts, device| {
+                    *counts.entry(device).or_default() += 1;
+                    counts
+                },
+            )
+            .into_iter()
+            .collect::<Vec<_>>();
+
+        dead.sort_by_key(|&(id, _)| id);
+        dead
     }
 
     /// Move one field of one mapping and write the whole thing back.
@@ -289,11 +427,16 @@ impl MidiMappings {
             .borrow()
             .get(&api::MidiDevice::key(mapping.device))
             .and_then(api::MidiDevice::decode)
-            .and_then(|d| d.name)
-            // A device that has been removed leaves its mappings behind rather
-            // than taking them: the row is what says why the knob stopped
-            // working, and deleting it silently would be the desk hiding its own
-            // answer.
+            // **`label` rather than `name` alone.** A device added from the
+            // settings page is stored *unnamed* — that page draws what the graph
+            // calls it — so reading `name` fell through to the identifier for
+            // nearly every device there is, and this window said `jSxCfswO-8Y`
+            // where it could have said `Minilab3`. The same fault the desk's own
+            // ports had; see `api::MidiDevice::label`.
+            .map(|d| d.label(mapping.device))
+            // Nothing at all is a mapping whose device row is gone — the
+            // orphans, which are offered re-attachment above. The identifier is
+            // what they have left, and it is what groups them.
             .unwrap_or_else(|| mapping.device.to_string());
 
         // Channels are counted from one for a person and from zero on the wire,

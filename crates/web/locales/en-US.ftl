@@ -200,6 +200,8 @@ midi-none-offered = No MIDI devices are on this machine, or none that are not al
 midi-device-add = Listen
 midi-device-remove = Stop listening to this device
 midi-device-absent = This device is not plugged in. It is remembered, and comes back as it was.
+midi-device-gone = This device was retired. It is remembered and its mappings are kept, so restoring it makes them work again.
+midi-device-restore = Listen to this device again
 # Whether livemix tells a surface where its controls are. A short word on the
 # button because it sits in a segmented row with the roles; the sentence is the
 # hover.
@@ -1187,6 +1189,10 @@ midi-takeover-pickup = Wait to catch up
 midi-takeover-scale = Close the gap
 midi-clear = Clear
 midi-clear-hint = Forget this mapping. The control stays where it is; nothing on the surface moves it any more.
+midi-orphaned = { $count } mappings to a device that is no longer here ({ $device })
+midi-orphaned-hint = Some mappings name a device this desk no longer has.
+midi-orphaned-hint-detail = These were made before removing a device kept its row, so the record of which hardware they meant is gone and the desk cannot work it out. Point each group at the device it used to be and they work again. This cannot happen to new mappings: removing a device now keeps it, and restoring one brings its mappings back with it.
+midi-reattach = Point these at
 # One question asked both ways round, so it is worded both ways round: the same
 # verb every route in livemix is described with, ends swapped.
 window-routing-port = Routing: { $direction } { $name }
