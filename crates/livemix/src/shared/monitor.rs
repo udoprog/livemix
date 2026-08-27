@@ -312,10 +312,7 @@ mod tests {
 
         assert_eq!(
             counts,
-            [
-                (MidiDeviceId::new(1), 1, 1),
-                (MidiDeviceId::new(2), 2, 2),
-            ]
+            [(MidiDeviceId::new(1), 1, 1), (MidiDeviceId::new(2), 2, 2),]
         );
     }
 

@@ -166,9 +166,12 @@ impl MidiMessage {
             (NOTE_OFF, Some(note), Some(velocity)) => {
                 voice(MidiControlKind::Note, note, i32::from(velocity), false)
             }
-            (AFTERTOUCH, Some(note), Some(pressure)) => {
-                voice(MidiControlKind::Aftertouch, note, i32::from(pressure), false)
-            }
+            (AFTERTOUCH, Some(note), Some(pressure)) => voice(
+                MidiControlKind::Aftertouch,
+                note,
+                i32::from(pressure),
+                false,
+            ),
             (CONTROLLER, Some(controller), Some(value)) => voice(
                 MidiControlKind::Controller,
                 controller,
