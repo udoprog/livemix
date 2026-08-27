@@ -7534,6 +7534,7 @@ impl AtomicPluginMeters {
         Arc::new(Self {
             outputs: std::array::from_fn(|_| AtomicMeter {
                 bits: AtomicU64::new(AtomicMeter::pack(MeterLevels::default())),
+                midi: AtomicU32::new(0f32.to_bits()),
             }),
         })
     }
@@ -7559,6 +7560,15 @@ impl AtomicPluginMeters {
 #[derive(Debug)]
 pub struct AtomicMeter {
     bits: AtomicU64,
+    /// **The MIDI reading, in a cell of its own**, because three floats do not
+    /// fit in a word that every target supports a lock-free store of.
+    ///
+    /// So a publish is two relaxed stores rather than one, and a reader can land
+    /// between them. What that costs is stated where the reading is:
+    /// [`MeterLevels`] -- the band is drawn beside the level rather than
+    /// against it, so a frame's disagreement between them is not something an
+    /// eye has anywhere to see.
+    midi: AtomicU32,
 }
 
 impl AtomicMeter {
@@ -7572,6 +7582,7 @@ impl AtomicMeter {
     pub(crate) fn shared(levels: MeterLevels) -> Arc<Self> {
         Arc::new(Self {
             bits: AtomicU64::new(Self::pack(levels)),
+            midi: AtomicU32::new(levels.midi.to_bits()),
         })
     }
 
@@ -7579,6 +7590,7 @@ impl AtomicMeter {
     #[inline]
     pub(crate) fn store(&self, levels: MeterLevels) {
         self.bits.store(Self::pack(levels), Ordering::Relaxed);
+        self.midi.store(levels.midi.to_bits(), Ordering::Relaxed);
     }
 
     /// Load the latest meter levels.
@@ -7589,6 +7601,7 @@ impl AtomicMeter {
         MeterLevels {
             left: f32::from_bits(bits as u32),
             right: f32::from_bits((bits >> 32) as u32),
+            midi: f32::from_bits(self.midi.load(Ordering::Relaxed)),
         }
     }
 }
@@ -9028,20 +9041,24 @@ mod tests {
     fn atomic_meter_round_trips() {
         const LEVELS: &[f32] = &[0.0, 0.5, 1.0, 2.5, f32::MIN_POSITIVE, f32::MAX];
 
-        // Both channels are packed into one word, so every pairing has to come
-        // back exactly as it went in.
+        // Both channels are packed into one word and the MIDI reading is a
+        // second cell beside it, so every triple has to come back exactly as it
+        // went in -- and the third must not disturb the pair it rides with.
         for &left in LEVELS {
             for &right in LEVELS {
-                let levels = MeterLevels { left, right };
+                let midi = right;
+                let levels = MeterLevels { left, right, midi };
 
                 let cell = AtomicMeter::shared(levels);
                 assert_eq!(cell.load().left.to_bits(), left.to_bits());
                 assert_eq!(cell.load().right.to_bits(), right.to_bits());
+                assert_eq!(cell.load().midi.to_bits(), midi.to_bits());
 
                 let cell = AtomicMeter::shared(MeterLevels::default());
                 cell.store(levels);
                 assert_eq!(cell.load().left.to_bits(), left.to_bits());
                 assert_eq!(cell.load().right.to_bits(), right.to_bits());
+                assert_eq!(cell.load().midi.to_bits(), midi.to_bits());
             }
         }
     }

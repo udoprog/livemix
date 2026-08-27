@@ -347,26 +347,21 @@ impl MeterCore {
 
     /// What a MIDI bar reads: the velocity of whatever last drove this target.
     ///
-    /// **Two things feed one bar, and which one depends on what the target
-    /// *is*.** A MIDI port has no audio, so the cycle writes the velocity into
-    /// its ordinary meter cell and the level is already the answer. An *audio*
-    /// channel that a mapping points at has a real level of its own, so the
-    /// velocity cannot go there: it arrives on its own list and is read here.
+    /// **A reading beside the channels, not one of them.** A channel may carry
+    /// samples and be played into at once, so the velocity cannot go in the
+    /// first channel's level: `mixer::Analysis` keeps an envelope of its own for
+    /// it and publishes it as [`MeterLevels::midi`].
     ///
-    /// **Only on the frame it arrived.** The published list carries what came in
-    /// since the last frame, so a frame with nothing in it means nothing
-    /// arrived rather than silence — and answering zero afterwards is what lets
-    /// the release take the bar down, exactly as a note being let go does.
+    /// Released by the mixer at the rate everything else on the desk is, so
+    /// what falls the bar away is the same ballistics an audio bar has rather
+    /// than a frame count kept here. A target nothing has ever played reads
+    /// zero, which is where the bar's own floor puts it.
     fn midi_level(&self, target: Option<SampleTarget>, fallback: f32) -> f32 {
         let Some(target) = target else {
             return fallback;
         };
 
-        match self.samples.samples().borrow().midi(target) {
-            Some((level, 0)) => level,
-            Some(_) => 0.0,
-            None => fallback,
-        }
+        self.samples.samples().borrow().get(target).midi
     }
 
     /// Advance one frame against `incoming` (a linear gain) and return the bar

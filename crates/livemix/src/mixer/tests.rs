@@ -3677,7 +3677,7 @@ fn a_midi_meter_reads_how_hard_a_note_was_played_and_then_falls() {
     // Nothing yet. The one reading that means "no message has arrived", which
     // is why `event_velocity` never answers it.
     rig.cycle().expect("cycle");
-    assert_eq!(rig.meter(Target::Input(0)).left, 0.0);
+    assert_eq!(rig.meter(Target::Input(0)).midi, 0.0);
 
     rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 100])]);
     rig.cycle().expect("cycle");
@@ -3685,20 +3685,31 @@ fn a_midi_meter_reads_how_hard_a_note_was_played_and_then_falls() {
     // `(100 + 1) / 128`. See `strip::event_velocity` for why the scale is that
     // and not `v / 127`: it is what keeps a note-off off the reserved zero.
     assert_eq!(
-        rig.meter(Target::Input(0)).left,
+        rig.meter(Target::Input(0)).midi,
         101.0 / 128.0,
         "the bar should stand at the velocity the note was played at"
     );
 
+    // **And the channel levels are untouched**, which is the whole reason this
+    // reading is beside them rather than among them. It used to be written into
+    // the first channel, which is indistinguishable from correct on a MIDI-only
+    // port and is two writers on one number the moment a channel carries both.
+    let levels = rig.meter(Target::Input(0));
+    assert_eq!(
+        (levels.left, levels.right),
+        (0.0, 0.0),
+        "a sequence has no samples, so neither channel should have moved"
+    );
+
     // The destination's reads too, which is what makes the yellow bar useful at
     // both ends of a route.
-    assert_eq!(rig.meter(Target::Output(0)).left, 101.0 / 128.0);
+    assert_eq!(rig.meter(Target::Output(0)).midi, 101.0 / 128.0);
 
     // And then it falls, rather than latching on or going out at once.
     rig.transport.feed_events(0, 0, &[]);
     rig.cycle().expect("cycle");
 
-    let fallen = rig.meter(Target::Input(0)).left;
+    let fallen = rig.meter(Target::Input(0)).midi;
     assert!(
         fallen > 0.0 && fallen < 101.0 / 128.0,
         "the meter should be releasing, got {fallen}"
@@ -3727,7 +3738,7 @@ fn every_midi_message_reads_above_the_silence_reserved_for_none() {
     rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 0])]);
     rig.cycle().expect("cycle");
 
-    let released = rig.meter(Target::Input(0)).left;
+    let released = rig.meter(Target::Input(0)).midi;
     assert_eq!(released, 1.0 / 128.0, "a release has to be visible");
     assert!(
         released > 0.0,
@@ -3741,7 +3752,7 @@ fn every_midi_message_reads_above_the_silence_reserved_for_none() {
     rig.cycle().expect("cycle");
 
     assert_eq!(
-        rig.meter(Target::Input(0)).left,
+        rig.meter(Target::Input(0)).midi,
         1.0,
         "a controller has no velocity, so it maxes the bar"
     );
@@ -3767,8 +3778,8 @@ fn a_midi_meter_shows_the_hardest_note_in_the_cycle() {
         .feed_events(0, 0, &[(0, &[0x90, 60, 120]), (8, &[0x90, 64, 20])]);
     rig.cycle().expect("cycle");
 
-    assert_eq!(rig.meter(Target::Input(0)).left, 121.0 / 128.0);
-    assert_eq!(rig.meter(Target::Output(0)).left, 121.0 / 128.0);
+    assert_eq!(rig.meter(Target::Input(0)).midi, 121.0 / 128.0);
+    assert_eq!(rig.meter(Target::Output(0)).midi, 121.0 / 128.0);
 }
 
 /// **A MIDI bus is a merge point**: several keyboards in, one synth out, in the

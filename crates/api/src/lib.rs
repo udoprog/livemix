@@ -3448,12 +3448,21 @@ impl ::sqll::BindValue for ChannelMap {
     }
 }
 
-/// The meter levels of a target, one per channel.
+/// Everything one target's meters read: a level per channel, and how hard it
+/// was last played.
 ///
 /// A mono target only ever reports `left`; a stereo target reports both, in the
-/// order the channels are laid out on the port or bus. Kept as a fixed pair
+/// order the channels are laid out on the port or bus. Kept as fixed fields
 /// rather than a vector so the per-frame meter broadcast stays a flat,
-/// allocation free copy, and so a level can live in a single atomic cell.
+/// allocation free copy.
+///
+/// **The audio pair is one atomic store and the MIDI reading is a second**;
+/// see `shared::AtomicMeter`. They are read a frame apart from the audio
+/// thread's point of view and drawn as separate bars, so a reader landing
+/// between the two stores gets a band one frame out of step with the level
+/// beside it -- which is invisible at sixty frames a second, and is what a
+/// third reading costs against a second cell and a second list carrying one
+/// float.
 #[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq)]
 #[musli(Binary, packed)]
 pub struct MeterLevels {
@@ -3461,6 +3470,21 @@ pub struct MeterLevels {
     pub left: f32,
     /// The level of the second (right) channel; zero for a mono target.
     pub right: f32,
+    /// **How hard the last MIDI event on this target was played**, on the same
+    /// `0.0..=1.0` encoding the two channels use, and beside them rather than
+    /// among them: a channel may carry samples *and* be played into, so this is
+    /// a third reading rather than a third channel.
+    ///
+    /// Zero means nothing has arrived (or that what did has fallen back to the
+    /// floor), which is why the mixer only ever writes a value strictly greater
+    /// than zero: a message with no velocity reads as full rather than as
+    /// silence. See `mixer::Analysis::mark_event`.
+    ///
+    /// `default` so that a build reading a frame from one that had no such
+    /// reading gets the zero that means "nothing arrived", which is what such a
+    /// build was in fact saying.
+    #[musli(default)]
+    pub midi: f32,
 }
 
 impl MeterLevels {
@@ -3470,6 +3494,7 @@ impl MeterLevels {
         Self {
             left: level,
             right: 0.0,
+            midi: 0.0,
         }
     }
 

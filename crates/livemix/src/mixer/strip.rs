@@ -571,6 +571,14 @@ pub(crate) struct Analysis {
     /// Peak-meter envelope per channel, advanced inline while processing. A mono
     /// target only ever attacks the first, leaving the second at silence.
     pub(crate) meters: [PeakMeter; MAX_CHANNELS],
+    /// **How hard this target was last played, beside the channels rather than
+    /// among them.** A channel may carry samples and be played into at once, so
+    /// an event's velocity cannot go in `meters[0]` without two writers fighting
+    /// over one number. See [`Analysis::mark_event`].
+    ///
+    /// Released by the same multiplier the channels are, which is what makes
+    /// the band say *how long ago* rather than only *whether*.
+    pub(crate) midi: PeakMeter,
     /// Lock-free cell the meter levels are published to for the UI.
     pub(crate) meter_cell: Option<Arc<AtomicMeter>>,
     /// Where the *meter* taps its signal, which is the strip's own setting.
@@ -752,12 +760,14 @@ impl Analysis {
     /// skip: an event is a moment, and easing up to a velocity over a few
     /// milliseconds would describe the desk's settings rather than the signal.
     ///
-    /// One channel, because a sequence has one: a MIDI port is mono and the
-    /// second meter stays at silence, exactly as a mono audio port's does.
+    /// **Its own envelope, not `meters[0]`.** It was the first channel's, which
+    /// is right for a MIDI-only port and wrong the moment a channel carries
+    /// both: an audio level and a velocity would be two writers on one number,
+    /// and the strip draws them as two bars. A sequence has no channels of its
+    /// own to take, so nothing is lost by moving it out.
     #[inline]
     pub(crate) fn mark_event(&mut self, velocity: f32) {
-        self.channels = 1;
-        self.meters[0].attack(velocity);
+        self.midi.attack(velocity);
     }
 
     #[inline]
@@ -773,6 +783,10 @@ impl Analysis {
         for meter in &mut self.meters {
             meter.decay_by(multiplier);
         }
+
+        // The same release, so the band falls back at the rate everything else
+        // on the desk does; see [`Analysis::mark_event`].
+        self.midi.decay_by(multiplier);
 
         self.channels = 0;
         self.reset_cycle();
@@ -879,6 +893,7 @@ impl Analysis {
             cell.store(MeterLevels {
                 left: self.meters[0].level(),
                 right: self.meters[1].level(),
+                midi: self.midi.level(),
             });
         }
     }
@@ -929,6 +944,7 @@ impl Analysis {
 
     pub(crate) fn clear(&mut self) {
         self.meters = [PeakMeter::default(); MAX_CHANNELS];
+        self.midi = PeakMeter::default();
         self.meter_cell = None;
         self.insertion = Insertion::PostFaderEffects;
         self.configured = false;

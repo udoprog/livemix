@@ -317,6 +317,9 @@ impl Chain {
         api::MeterLevels {
             left: meters[0].level(),
             right: meters[1].level(),
+            // An effect's output is samples and nothing else: there is no
+            // sequence leaving a plugin for a band to read.
+            midi: 0.0,
         }
     }
 
@@ -525,6 +528,8 @@ impl Chain {
                     api::MeterLevels {
                         left: slot.meters[output][0].level(),
                         right: slot.meters[output][1].level(),
+                        // See `Chain::levels`: samples and nothing else.
+                        midi: 0.0,
                     },
                 );
             }

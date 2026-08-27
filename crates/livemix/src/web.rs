@@ -1816,13 +1816,6 @@ async fn handler(
                     server.broadcast(api::SamplesBody {
                         samples: samples.clone(),
                         plugins: plugin_levels.clone(),
-                        // **Empty until the mixer fills it.** A channel that
-                        // carries both audio and MIDI needs two readings, and
-                        // the second is the mixer's: `Analysis::mark_event`
-                        // writes a velocity into `meters[0]`, which is the
-                        // *audio* meter, so today the two fight over one cell.
-                        // Separating them is what this list is for.
-                        midi: Vec::new(),
                         transport: client.shared().transport().load(),
                     })?;
                 }

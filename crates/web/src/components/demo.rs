@@ -387,6 +387,8 @@ fn Bench(props: &BenchProps) -> Html {
                             MeterLevels {
                                 left,
                                 right: programme(at.wrapping_add(4), n as f32),
+                                // The demo desk is an audio desk.
+                                midi: 0.0,
                             },
                         )
                     })
