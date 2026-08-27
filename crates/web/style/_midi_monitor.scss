@@ -34,6 +34,22 @@
     // silently nothing, and the table would grow until it owned the window.
     max-height: 40%;
     overflow: auto;
+
+    // **A cap is not a floor, and this needed both.** With only the cap, the
+    // table is an ordinary flex item in a column and keeps the default
+    // `flex-shrink: 1`, so the log below it -- which is `flex: 1 1 auto` and
+    // grows with what has arrived -- compressed it toward nothing. The rows
+    // were still there; there was no height left to draw them in. What a person
+    // saw was the live half quietly vanishing as traffic came in, which is
+    // exactly when they are watching it.
+    //
+    // `flex-shrink: 0` with `flex-basis: auto` is the whole fix: the table is as
+    // tall as its rows until it reaches the cap, then it is the cap and scrolls
+    // inside itself, and nothing below it can take that back. It is *not* a
+    // second fixed height -- see `.midi-log` for what a cap added against a
+    // growth complaint cost the last time.
+    flex-shrink: 0;
+    flex-basis: auto;
 }
 
 // **The sentence that stands in for the table spans it.** When nothing has been
