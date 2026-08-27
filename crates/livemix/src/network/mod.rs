@@ -45,7 +45,7 @@ pub(crate) use self::stream::{Arriving, LinkId, Offered, Sending, Stream};
 // half a socket cannot fix.
 #[allow(dead_code, reason = "opened once a link offers something")]
 mod engine;
-pub(crate) use self::engine::Engine;
+pub(crate) use self::engine::{Engine, Runs};
 
 // What a peer offers, as something the patchbay can see. The design argument for
 // it being *that* rather than a strip is in the module itself.

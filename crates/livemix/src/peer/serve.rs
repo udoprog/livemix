@@ -95,7 +95,7 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
     // same loop seen from the other side**: a websocket's two ends are not the
     // same shape, so what travels one way as a request travels the other as a
     // broadcast — and that is the whole of the difference. See `peer::Carried`.
-    let mut runs = Vec::new();
+    let mut runs = crate::network::Runs::default();
     // Where one device's message is framed as a run of one, reused so that a
     // busy surface does not cost an allocation per press.
     let mut run = Vec::new();
@@ -228,7 +228,7 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
 
             engine.outgoing(link, &mut runs);
 
-            for run in runs.drain(..) {
+            for run in runs.iter() {
                 // The fast path where there is one, and nothing is answered on
                 // it: a run that could not be sent is a block that is lost,
                 // which is what this mode is. **Except one too long for a

@@ -77,10 +77,20 @@ pub(super) struct Sharing {
     /// makes sharing free on a machine whose devices nobody uses — and it is why
     /// the ask is held rather than only acted on when it arrives.
     asked: Wanted,
+    /// What this desk drives on the far end, by the name it knows each one by;
+    /// see [`Sharing::rebuild_driven`].
+    driven: HashMap<MidiDeviceId, MidiDeviceId>,
     /// How many runs have gone out for each device, and what has arrived for
     /// each, counted exactly as a stream's are: what a gap says is *that*
     /// something was lost.
+    ///
+    /// **Two maps rather than one, because they are two numberings.** What this
+    /// end shares is named by *its* device identifiers and what it drives is
+    /// named by the far end's, and two machines number theirs separately — so
+    /// one map would be two namespaces in one, and a number that appeared in
+    /// both would count one device's runs against another's.
     sending: HashMap<MidiDeviceId, Sending>,
+    telling: HashMap<MidiDeviceId, Sending>,
     arriving: HashMap<MidiDeviceId, Arriving>,
 }
 
@@ -98,7 +108,9 @@ impl Sharing {
             shared: None,
             wanted: None,
             asked: Wanted::default(),
+            driven: HashMap::new(),
             sending: HashMap::new(),
+            telling: HashMap::new(),
             arriving: HashMap::new(),
         }
     }
@@ -128,7 +140,12 @@ impl Sharing {
             return None;
         }
 
-        Some(self.wanted.insert(wanted))
+        // The other half: what this desk has taken up and asked to drive.
+        // Written before it is rebuilt, because rebuilding borrows all of this.
+        self.wanted = Some(wanted);
+        self.rebuild_driven(shared);
+
+        self.wanted.as_ref()
     }
 
     /// Take what the far end says it is sharing, and put it where the settings
@@ -137,7 +154,7 @@ impl Sharing {
     /// A link whose far end has no name is one nothing can be stored against, so
     /// what it shares is dropped rather than published: a row that could not be
     /// subscribed to is a row offering a press that does nothing.
-    pub(super) fn heard(&self, shared: &SharedState<'_>, advertised: &peer::Advertised<'_>) {
+    pub(super) fn heard(&mut self, shared: &SharedState<'_>, advertised: &peer::Advertised<'_>) {
         let Some(machine) = self.machine else {
             return;
         };
@@ -155,6 +172,10 @@ impl Sharing {
             .collect();
 
         shared.set_shared_devices(machine, devices);
+
+        // What the far end said includes who drives what, which is half of what
+        // decides this.
+        self.rebuild_driven(shared);
     }
 
     /// Take what the far end wants of what this one shares.
@@ -236,6 +257,18 @@ impl Sharing {
         Some(local)
     }
 
+    /// Rebuild what this desk is driving, by what it knows each one by.
+    ///
+    /// **Worked out when it changes rather than per message.** What decides it
+    /// is a walk of the stored subscriptions and a look at what the far end
+    /// said, and doing that for every message sent to a motorised fader would be
+    /// a config read per message on a path that exists to be prompt. The two
+    /// things that move it are an advert arriving and a subscription being
+    /// edited, and both are rare.
+    fn rebuild_driven(&mut self, shared: &SharedState<'_>) {
+        self.driven = self.driving(shared).into_iter().collect::<HashMap<_, _>>();
+    }
+
     /// Which of the far end's devices this desk is driving, by what it knows
     /// each one by.
     ///
@@ -279,12 +312,10 @@ impl Sharing {
         shared: &SharedState<'_>,
         local: MidiDeviceId,
     ) -> Option<(MidiDeviceId, u64)> {
-        let (_, remote) = self
-            .driving(shared)
-            .into_iter()
-            .find(|&(held, _)| held == local)?;
+        let remote = *self.driven.get(&local)?;
+        let _ = shared;
 
-        Some((remote, self.sending.entry(remote).or_default().next()))
+        Some((remote, self.telling.entry(remote).or_default().next()))
     }
 
     /// Forget everything this link was carrying about devices.

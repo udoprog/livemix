@@ -1674,4 +1674,46 @@ mod tests {
 
         drop(link);
     }
+
+    /// **A machine running a different block size draws no port for the audio
+    /// either.**
+    ///
+    /// The rate is not the only thing two ends have to agree about. A block is
+    /// what a cycle plays, and a feed hands one over per cycle — so a far end
+    /// producing blocks of a different length is one whose blocks arrive at the
+    /// wrong rate *and* are the wrong length when they do: too few samples is a
+    /// gap and too many is audio nobody plays.
+    ///
+    /// Refused for the same reason a rate mismatch is, and it is the same
+    /// refusal: a port that is not drawn, rather than one that is drawn and
+    /// sounds wrong.
+    #[tokio::test]
+    async fn an_offer_at_another_block_size_draws_no_port() {
+        let answering = super::Machine::start().await.expect("a machine");
+        let dialling = super::Machine::start().await.expect("a machine");
+
+        // The same rate, and not the same quantum — which is an ordinary way for
+        // two graphs to be set up, since a quantum is per-graph.
+        answering.clocked_at(48_000, 128);
+        dialling.clocked_at(48_000, 64);
+
+        let audio = answering.add_audio_port(api::Direction::Output);
+        let midi = answering.add_midi_port(api::Direction::Output);
+
+        let link = dialling.join(&answering);
+
+        until("the MIDI offer to be heard", {
+            let dialling = &dialling;
+            let midi = midi.clone();
+            move || dialling.heard_as(&midi).is_some()
+        })
+        .await;
+
+        assert!(
+            dialling.heard_as(&audio).is_none(),
+            "a port was drawn for blocks this desk cannot play"
+        );
+
+        drop(link);
+    }
 }

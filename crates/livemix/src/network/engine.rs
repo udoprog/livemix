@@ -164,6 +164,38 @@ pub(crate) struct Engine {
     bells: Mutex<HashMap<LinkId, Arc<tokio::sync::Notify>>>,
 }
 
+/// What one link has to send, and the buffers it said it with last time.
+///
+/// **A pool rather than a fresh `Vec` per run.** This is filled every time a
+/// cycle rings the doorbell — which is once per wakeup, on every link — so a
+/// buffer allocated here is a buffer allocated a thousand times a second. What
+/// that costs is not the allocation itself but the jitter around it, on the one
+/// path in livemix whose whole subject is not adding any.
+#[derive(Default)]
+pub(crate) struct Runs {
+    ready: Vec<Outgoing>,
+    /// Buffers whose runs have been sent, waiting to be filled again.
+    spare: Vec<Vec<u8>>,
+}
+
+impl Runs {
+    /// What is waiting to go.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Outgoing> {
+        self.ready.iter()
+    }
+
+    /// Take back the buffers of everything that has been sent.
+    ///
+    /// Called at the top of [`Engine::outgoing`] rather than left to the caller,
+    /// because a caller that forgot would leak a buffer per wakeup and nothing
+    /// would say so.
+    fn recycle(&mut self) {
+        for run in self.ready.drain(..) {
+            self.spare.push(run.messages);
+        }
+    }
+}
+
 /// One run, ready to go on the wire.
 ///
 /// Answered rather than sent, because which of a socket's two shapes it leaves
@@ -358,9 +390,11 @@ impl Engine {
     pub(crate) fn offered(
         &self,
         link: LinkId,
-        rate: u32,
+        clock: (u32, u32),
         offers: &peer::Offers<'_>,
     ) -> Vec<super::remote::Shown> {
+        let (rate, frames) = clock;
+
         let mut inbound = self.inbound.lock();
         let mut shown = Vec::with_capacity(offers.offers.len());
 
@@ -377,11 +411,20 @@ impl Engine {
             // A rate of zero here is a desk whose graph has not started, which
             // refuses every audio offer and takes them all when it has: the far
             // end restates whole, so nothing has to be asked for again.
-            if !offer.midi && offer.rate != rate {
+            // **And the block, which is the same question asked about time
+            // rather than about pitch.** A block is what a cycle plays and a
+            // feed hands one over per cycle, so a far end producing blocks of
+            // another length is one whose blocks arrive at the wrong rate *and*
+            // are the wrong length when they do: too few samples is a gap, too
+            // many is audio nobody plays. Two graphs at one rate and different
+            // quanta is an ordinary way to be set up, so this is a refusal that
+            // will actually happen.
+            if !offer.midi && (offer.rate != rate || offer.frames != frames) {
                 tracing::debug!(
-                    theirs = offer.rate,
-                    ours = rate,
-                    "Refused an offer at a rate this desk is not running"
+                    rate = offer.rate,
+                    frames = offer.frames,
+                    ours = ?(rate, frames),
+                    "Refused an offer this desk is not clocked for"
                 );
 
                 continue;
@@ -480,6 +523,18 @@ impl Engine {
             return;
         };
 
+        // **Nothing is held, so nothing is copied.** With no depth there is no
+        // reordering to do, and a run handed straight out of the socket's own
+        // buffer into the handover costs no allocation at all — which is the
+        // default, and therefore the path worth not spending anything on.
+        if depth == 0 {
+            if entry.arriving.take(frame.seq) {
+                entry.tx.send_run(frame.messages);
+            }
+
+            return;
+        }
+
         // **Ordered before it is counted.** A run that took the long way round
         // arrived fine, so what `Arriving` should see is the order the network
         // would have delivered had it taken one way — otherwise every reorder is
@@ -539,8 +594,8 @@ impl Engine {
     ///
     /// A stream with nothing waiting produces no frame at all, so a quiet link
     /// costs one lock and a walk of a very short map.
-    pub(crate) fn outgoing(&self, link: LinkId, out: &mut Vec<Outgoing>) {
-        out.clear();
+    pub(crate) fn outgoing(&self, link: LinkId, out: &mut Runs) {
+        out.recycle();
 
         let mut outbound = self.outbound.lock();
 
@@ -549,13 +604,15 @@ impl Engine {
                 continue;
             }
 
-            let mut messages = Vec::new();
+            let mut messages = out.spare.pop().unwrap_or_default();
+            messages.clear();
 
             if entry.rx.take_run(&mut messages) == 0 {
+                out.spare.push(messages);
                 continue;
             }
 
-            out.push(Outgoing {
+            out.ready.push(Outgoing {
                 stream: stream.stream,
                 mine: stream.offered.mine(),
                 seq: entry.sending.next(),
@@ -726,9 +783,8 @@ impl Engine {
         self.whose.lock().insert(link, whose);
 
         // What this desk is clocked at, which is what an audio offer has to
-        // agree with; see `Engine::offered`.
-        let (rate, _) = shared.graph_clock_rate();
-        let shown = self.offered(link, rate, offers);
+        // agree with — both halves of it; see `Engine::offered`.
+        let shown = self.offered(link, shared.graph_clock_rate(), offers);
         let (node, ports) = super::remote::publish(whose, name, &shown);
 
         // The node first, because a port names one: a patchbay handed a port
@@ -800,7 +856,7 @@ mod tests {
     /// What the desk in these tests is clocked at, which every audio offer here
     /// agrees with: what the refusal is about is asserted where it is about
     /// something, not by accident in every other test.
-    const RATE: u32 = 48_000;
+    const CLOCK: (u32, u32) = (48_000, 512);
     use crate::network::stream::LinkId;
 
     /// A stream the far end offered, which is what every offer in these tests
@@ -948,7 +1004,7 @@ mod tests {
         // What they offered, on three: something they send.
         engine.offered(
             link,
-            RATE,
+            CLOCK,
             &peer::Offers {
                 offers: vec![peer::Offer {
                     stream: three,
@@ -997,20 +1053,23 @@ mod tests {
         assert_eq!(drained(&mut mine), [vec![0xb0, 64, 127]]);
     }
 
-    /// **An offer at a rate this desk is not running is refused**, which is a
-    /// port that is not drawn rather than one that is drawn and goes wrong.
-    /// There is no resampler on this path: a block of forty-eight thousand
-    /// played out at forty-four is the same audio a semitone flat and slowly
-    /// falling behind, and a patchbay offering that as though it were wiring
-    /// would be the worst of the three answers.
+    /// **An offer this desk is not clocked for is refused**, which is a port
+    /// that is not drawn rather than one that is drawn and goes wrong. There is
+    /// no resampler on this path: a block of forty-eight thousand played out at
+    /// forty-four is the same audio a semitone flat and slowly falling behind,
+    /// and a patchbay offering that as though it were wiring would be the worst
+    /// of the three answers.
+    ///
+    /// Both halves of the clock, because a block of the wrong length is the same
+    /// disagreement measured in time instead of pitch.
     #[test]
-    fn an_offer_at_another_rate_is_refused() {
+    fn an_offer_this_desk_is_not_clocked_for_is_refused() {
         let engine = Engine::default();
         let link = LinkId::next();
 
         let shown = engine.offered(
             link,
-            RATE,
+            CLOCK,
             &peer::Offers {
                 offers: vec![
                     peer::Offer {
@@ -1025,7 +1084,7 @@ mod tests {
                         stream: StreamId::new(2),
                         name: "at ours",
                         midi: false,
-                        rate: RATE,
+                        rate: CLOCK.0,
                         frames: 512,
                         accepts: false,
                     },
@@ -1043,6 +1102,26 @@ mod tests {
 
         assert_eq!(shown.len(), 2, "an offer at another rate was drawn");
         assert!(shown.iter().all(|shown| shown.name != "at theirs"));
+
+        // **And the block, which is the same question about time rather than
+        // about pitch.** Two graphs at one rate and different quanta is an
+        // ordinary way to be set up, so this is a refusal that will happen.
+        let shown = engine.offered(
+            LinkId::next(),
+            CLOCK,
+            &peer::Offers {
+                offers: vec![peer::Offer {
+                    stream: StreamId::new(1),
+                    name: "another block",
+                    midi: false,
+                    rate: CLOCK.0,
+                    frames: CLOCK.1 * 2,
+                    accepts: false,
+                }],
+            },
+        );
+
+        assert!(shown.is_empty(), "an offer at another block size was drawn");
 
         // And nothing was opened for it: a stream held for a port nobody drew is
         // one waiting for signal that will never be wired to anything.
@@ -1072,7 +1151,7 @@ mod tests {
             }],
         };
 
-        engine.offered(link, RATE, &offers);
+        engine.offered(link, CLOCK, &offers);
 
         let at = crate::network::remote::port_of(
             crate::network::remote::Whose::of(None, link),
@@ -1120,7 +1199,7 @@ mod tests {
 
         engine.offered(
             link,
-            RATE,
+            CLOCK,
             &peer::Offers {
                 offers: vec![peer::Offer {
                     stream: StreamId::new(4),
@@ -1161,7 +1240,7 @@ mod tests {
 
         engine.offered(
             link,
-            RATE,
+            CLOCK,
             &peer::Offers {
                 offers: vec![peer::Offer {
                     stream: StreamId::new(4),
@@ -1214,12 +1293,12 @@ mod tests {
         assert!(tx.send(&[0x90, 60, 100]));
         assert!(tx.send(&[0x80, 60, 0]));
 
-        let mut runs = Vec::new();
+        let mut runs = super::Runs::default();
         sender.outgoing(far, &mut runs);
 
-        assert_eq!(runs.len(), 1, "one stream had something to say");
+        assert_eq!(runs.iter().count(), 1, "one stream had something to say");
 
-        for run in &runs {
+        for run in runs.iter() {
             receiver.carried(
                 far,
                 &peer::Frame {
@@ -1235,7 +1314,7 @@ mod tests {
 
         // And a quiet wakeup says nothing at all.
         sender.outgoing(far, &mut runs);
-        assert!(runs.is_empty());
+        assert_eq!(runs.iter().count(), 0);
     }
 
     /// **An offer opens a handover, and a restatement that drops one closes it.**
@@ -1252,7 +1331,7 @@ mod tests {
 
         let shown = engine.offered(
             link,
-            RATE,
+            CLOCK,
             &peer::Offers {
                 offers: vec![
                     peer::Offer {
@@ -1303,7 +1382,7 @@ mod tests {
         // gone.
         engine.offered(
             link,
-            RATE,
+            CLOCK,
             &peer::Offers {
                 offers: vec![peer::Offer {
                     stream: one,
@@ -1452,9 +1531,9 @@ mod tests {
         engine.close(far);
 
         // Nothing is offered for sending any more...
-        let mut runs = Vec::new();
+        let mut runs = super::Runs::default();
         engine.outgoing(far, &mut runs);
-        assert!(runs.is_empty());
+        assert_eq!(runs.iter().count(), 0);
 
         // ...and nothing arriving reaches a handover that is no longer claimed.
         engine.carried(

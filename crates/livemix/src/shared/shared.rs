@@ -577,6 +577,14 @@ impl<'a> SharedState<'a> {
     /// nobody has joined.
     #[inline]
     pub(crate) fn heard(&self, device: api::MidiDeviceId, data: &[u8]) {
+        // **Asked before it is copied.** This runs on the audio thread, once per
+        // message a surface sends, and the copy is an allocation — so a desk
+        // with no links on it would be allocating for every knob turn to feed a
+        // broadcast nobody is subscribed to.
+        if self.inner.heard.receiver_count() == 0 {
+            return;
+        }
+
         let _ = self.inner.heard.send((device, Arc::from(data)));
     }
 
@@ -593,6 +601,11 @@ impl<'a> SharedState<'a> {
     /// machine that is.
     #[inline]
     pub(crate) fn tell_shared(&self, device: api::MidiDeviceId, data: &[u8]) {
+        // Asked before it is copied, for the reason [`SharedState::heard`] is.
+        if self.inner.telling.receiver_count() == 0 {
+            return;
+        }
+
         let _ = self.inner.telling.send((device, Arc::from(data)));
     }
 

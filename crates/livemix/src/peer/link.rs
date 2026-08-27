@@ -436,7 +436,7 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
     } = live;
 
     let link = *link;
-    let mut runs = Vec::new();
+    let mut runs = crate::network::Runs::default();
     let mut ticks = interval(SEND_INTERVAL);
 
     // The fast path's own clock: what says nothing out loud, and what notices
@@ -527,7 +527,7 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
         // was meant to replace wearing a different hat.
         engine.outgoing(link, &mut runs);
 
-        for run in runs.drain(..) {
+        for run in runs.iter() {
             // The fast path where there is one, and nothing is answered on it: a
             // run that could not be sent is a block that is lost, which is what
             // this mode is. **Except one too long for a datagram**, which falls
