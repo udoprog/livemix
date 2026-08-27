@@ -134,20 +134,44 @@ fn workspace_root() -> Result<PathBuf> {
     }
 
     // Run directly rather than through cargo, so there is no manifest dir to work back
-    // from. Find the root by what is in it instead.
+    // from.
     let from = std::env::current_dir().context("Locating the current directory")?;
 
-    for candidate in from.ancestors() {
-        if candidate.join("Cargo.toml").is_file() && candidate.join("crates").is_dir() {
-            return Ok(candidate.to_path_buf());
-        }
-    }
+    search(&from).with_context(|| {
+        format!(
+            "Could not locate the workspace root from {}.\n\
+             Run through cargo (`cargo run -p tools -- ...`), or from inside the workspace.",
+            from.display()
+        )
+    })
+}
 
-    bail!(
-        "Could not locate the workspace root from {}.\n\
-         Run through cargo (`cargo run -p tools -- ...`), or from inside the workspace.",
-        from.display()
-    )
+/// The fallback itself: the nearest enclosing directory that looks like the root, starting
+/// at `from` and walking upwards.
+///
+/// **Split out from [`workspace_root`] so that it can be tested at all.** What is left up
+/// there is two lines of environment; everything with an answer worth checking is here,
+/// and here it takes its starting point as an argument rather than reading the process's.
+/// The alternative — a test that removes `CARGO_MANIFEST_DIR` and calls the whole thing —
+/// mutates process-wide state in a threaded runner, which makes it a test that has to be
+/// the only one of its kind and goes quietly wrong when somebody adds a second.
+///
+/// `from` itself counts, since [`Path::ancestors`] begins there: a tool run from the root
+/// is at the root.
+fn search(from: &Path) -> Option<PathBuf> {
+    from.ancestors()
+        .find(|dir| is_root(dir))
+        .map(Path::to_path_buf)
+}
+
+/// Whether this directory is the workspace root: the workspace manifest *beside the crates
+/// it names*.
+///
+/// Neither half alone, because each is something the walk meets on the way up by accident
+/// — every crate in the tree has a `Cargo.toml`, and `crates` is a common enough name to
+/// belong to somebody else.
+fn is_root(dir: &Path) -> bool {
+    dir.join("Cargo.toml").is_file() && dir.join("crates").is_dir()
 }
 
 /// Confirm a 3rdparty submodule is initialized by probing a path that only exists once it
@@ -618,5 +642,73 @@ mod tests {
         stamp(&input.join("one.svg"), then);
         fs::remove_file(&output).expect("the generated list");
         assert!(stale(&inputs, &outputs).expect("an answer"));
+    }
+
+    /// **The fallback finds the root from inside the tree**, which is the whole
+    /// of what it is for: `tools` run as a binary rather than through cargo has
+    /// no manifest dir to work back from, and where it was started is the only
+    /// clue left.
+    ///
+    /// The deep case is the one worth pinning: the `CARGO_MANIFEST_DIR` branch
+    /// above goes up exactly twice, and is right about every member today only
+    /// because every member sits at `crates/<name>`. The walk does not have to
+    /// know that, and this says so.
+    #[test]
+    fn the_root_is_found_by_walking_up_to_it() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let at = dir.path();
+
+        fs::write(at.join("Cargo.toml"), "[workspace]").expect("writing the manifest");
+        fs::create_dir_all(at.join("crates/tools/src")).expect("making the crates");
+
+        assert_eq!(
+            super::search(&at.join("crates/tools/src")).as_deref(),
+            Some(at)
+        );
+
+        let deep = at.join("crates/pod/macros/src");
+        fs::create_dir_all(&deep).expect("making a nested crate");
+        assert_eq!(super::search(&deep).as_deref(), Some(at));
+
+        // Standing at the root is not failing to find it.
+        assert_eq!(super::search(at).as_deref(), Some(at));
+    }
+
+    /// **Nothing found is an answer rather than a panic**, because
+    /// [`super::workspace_root`] has a sentence to say about it — the one naming
+    /// where it looked and what to run instead.
+    #[test]
+    fn somewhere_outside_a_workspace_finds_nothing() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let at = dir.path();
+
+        fs::create_dir_all(at.join("elsewhere")).expect("making a directory");
+
+        assert_eq!(super::search(&at.join("elsewhere")), None);
+    }
+
+    /// **Both halves of the marker are required**, since either alone is met on
+    /// the way up by accident: every crate has a `Cargo.toml`, so a crate would
+    /// answer for the workspace, and `crates` is a common enough name to be
+    /// somebody else's. A `Cargo.toml` that is a directory is not a manifest
+    /// either, which an `exists` call would miss.
+    #[test]
+    fn one_half_of_the_marker_is_not_the_root() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let at = dir.path();
+
+        let manifest_only = at.join("manifest-only");
+        fs::create_dir_all(&manifest_only).expect("making a directory");
+        fs::write(manifest_only.join("Cargo.toml"), "[package]").expect("writing a manifest");
+        assert!(!super::is_root(&manifest_only));
+
+        let crates_only = at.join("crates-only");
+        fs::create_dir_all(crates_only.join("crates")).expect("making a directory");
+        assert!(!super::is_root(&crates_only));
+
+        let reversed = at.join("reversed");
+        fs::create_dir_all(reversed.join("Cargo.toml")).expect("making a directory");
+        fs::write(reversed.join("crates"), "not a directory").expect("writing a file");
+        assert!(!super::is_root(&reversed));
     }
 }
