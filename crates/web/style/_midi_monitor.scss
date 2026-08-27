@@ -180,6 +180,7 @@
     border: $ring-width solid $border-color;
     border-radius: $border-radius;
     padding: $padding-sm;
+    max-height: 24rem;
 }
 
 // One message, laid out as one line: everything before the reading keeps its
