@@ -136,10 +136,19 @@ pub(crate) fn AddressMenu(props: &Props) -> Html {
     // `192` and so on to a row every other browser is watching.
     let ontype = {
         let on_pick = props.on_pick.clone();
+        let on_close = props.on_close.clone();
 
         Callback::from(move |e: Event| {
             let input: web_sys::HtmlInputElement = e.target_unchecked_into();
             on_pick.emit(input.value().trim().to_owned());
+
+            // Closed, exactly as picking a row closes it. Committing a typed
+            // address is the same gesture as choosing an offered one — somebody
+            // has decided — and a menu that stayed open for one of the two ways
+            // of deciding would be a menu whose catcher swallowed the next
+            // press, on a page where the thing you want to press next is
+            // usually the setting you just changed.
+            on_close.emit(());
         })
     };
 

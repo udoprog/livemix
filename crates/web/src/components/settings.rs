@@ -2010,6 +2010,20 @@ impl Settings {
         // than a switch, because a firewall rule wants a number.
         let udp_on = mine.datagrams.is_some();
 
+        // **Asked for and not bound**, which is the one way this setting can now
+        // fail where it could not before. The socket is opened when the setting
+        // is, so an address this machine does not have stops datagrams instead
+        // of waiting for a restart, and the page would otherwise look exactly
+        // like a machine that is working.
+        //
+        // Said only when the server reports *nothing* bound, rather than
+        // whenever the two numbers differ. They differ for the moment a move
+        // takes — the port is published as it is bound and this event is polled
+        // on a clock — and a banner that appeared for one tick of every
+        // successful move would be a warning nobody could read and everybody
+        // would learn to ignore.
+        let unbound = udp_on && self.global.server().borrow().datagrams.is_none();
+
         let datagrams = {
             let toggle = link.callback(move |_: MouseEvent| Msg::SetDatagrams(!udp_on));
 
@@ -2304,6 +2318,18 @@ impl Settings {
                 {datagrams}
                 {datagram_host}
                 {datagram_port}
+
+                if unbound {
+                    // Under the two settings it is about rather than at the top
+                    // of the page: what it is telling you to look at is the
+                    // address and the port, and a banner above them would be
+                    // pointing backwards.
+                    <div class="banner banner-warning form-wide" data-test="peers-udp-unbound">
+                        {self.l10n.text("peers-udp-unbound")}
+                        <Help text={self.l10n.text("peers-udp-unbound-detail")} />
+                    </div>
+                }
+
                 {jitter}
 
                 <div class="form-heading">{self.l10n.text("peers-joined")}</div>

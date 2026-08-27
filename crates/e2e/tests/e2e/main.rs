@@ -281,6 +281,7 @@ e2e::harness! {
         the_control_being_learned_is_the_one_that_is_marked,
         a_bridged_keyboard_is_offered_by_its_own_name(graph),
         udp_settings_are_disabled_rather_than_hidden,
+        a_udp_address_that_cannot_be_opened_says_so,
         the_traffic_window_says_when_nothing_has_been_heard,
         traffic_is_grouped_by_the_device_that_sent_it(midi),
         the_log_narrows_to_one_source_and_back(midi),

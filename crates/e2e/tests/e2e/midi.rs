@@ -320,6 +320,8 @@ const UDP_PORT: &str = "[data-test='peers-udp-port']";
 const UDP_HOST: &str = "[data-test='peers-udp-host']";
 const UDP_HOST_MENU: &str = "[data-test='peers-udp-host-menu']";
 const UDP_HOST_ROW: &str = "[data-test='peers-udp-host-row']";
+const UDP_HOST_CUSTOM: &str = "[data-test='peers-udp-host-custom']";
+const UDP_UNBOUND: &str = "[data-test='peers-udp-unbound']";
 const JITTER_NONE: &str = "[data-test='peers-jitter-0']";
 const OWN_KEY: &str = "[data-test='peers-own-key']";
 const PEER: &str = "[data-test='peer']";
@@ -416,6 +418,108 @@ pub async fn udp_settings_are_disabled_rather_than_hidden(
     driver.find_one_by(UDP).await?.click().await?;
     driver.wait_count(&port_off, 1).await?;
 
+    Ok(())
+}
+
+/// **A UDP address that cannot be opened says so on the page.**
+///
+/// This is a gap the live rebind opened rather than one it inherited. The socket
+/// used to be bound once as livemix started, so a bad address cost nothing until
+/// the next restart; now that it is opened when the setting is, a machine can
+/// sit with UDP switched on and nothing listening at all. Without this banner
+/// that machine looks exactly like one that is working — the failure is silent
+/// by construction, because signal simply carries on over the control socket.
+///
+/// `192.0.2.1` is TEST-NET-1 from RFC 5737, reserved for documentation and
+/// guaranteed not to be an address this or any machine actually has. A made-up
+/// private address would work until the day the suite ran on a machine that had
+/// it.
+///
+/// The recovery half is asserted too, and it is the half that would rot: the
+/// banner going away needs the *server* to have rebound and said so, where the
+/// banner appearing only needs it to have failed.
+#[tracing::instrument(skip_all)]
+pub async fn a_udp_address_that_cannot_be_opened_says_so(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(NETWORK_TAB).await?.click().await?;
+
+    // Nothing to say while UDP is off, which is what makes the count below mean
+    // something.
+    driver.wait_count(UDP_UNBOUND, 0).await?;
+
+    driver.find_one_by(UDP).await?.click().await?;
+
+    // **Pin an address, then go back to every interface on the same port.**
+    //
+    // This is here because it did not work. The socket is replaced by binding
+    // the new one before letting the old one go, so that nothing in flight is
+    // lost — and two sockets cannot hold one port, with a wildcard address
+    // conflicting with a specific one on it exactly as two specifics would. So
+    // `0.0.0.0:8141` could not be bound while `127.0.0.1:8141` was still up, it
+    // failed closed, and going back to every interface after pinning one
+    // stopped datagrams instead of restoring them.
+    //
+    // It is asserted before the failure case below rather than after, because it
+    // is the case somebody reaches by *undoing* — and an undo that breaks the
+    // thing it was meant to restore is worse than the mistake it was undoing.
+    pick_host(driver, api::Bind::LOOPBACK).await?;
+    driver.wait_count(UDP_UNBOUND, 0).await?;
+
+    pick_host(driver, api::Bind::ANY).await?;
+    driver.wait_count(UDP_UNBOUND, 0).await?;
+
+    driver.find_one_by(UDP_HOST).await?.click().await?;
+    driver.wait_count(UDP_HOST_MENU, 1).await?;
+
+    // Enter commits, which is what `onchange` answers to: a field still being
+    // typed into has not been decided.
+    driver
+        .find_one_by(UDP_HOST_CUSTOM)
+        .await?
+        .send_keys("192.0.2.1\u{e007}")
+        .await?;
+
+    // Said, and not at once: the server reports what is bound on a clock, so
+    // this is waiting for livemix to have tried and failed rather than for the
+    // page to have redrawn.
+    driver.wait_count(UDP_UNBOUND, 1).await?;
+
+    driver.snapshot("udp-unbound").await?;
+
+    // And it goes when the address is one this machine has. The server has to
+    // rebind and say so for this to pass, so it asserts the recovery rather than
+    // just the complaint.
+    pick_host(driver, api::Bind::ANY).await?;
+    driver.wait_count(UDP_UNBOUND, 0).await?;
+
+    // Left as it was found, since this suite drives one server.
+    driver.find_one_by(UDP).await?.click().await?;
+
+    Ok(())
+}
+
+/// Pick one of the offered addresses out of the UDP address menu.
+///
+/// By the address it stores rather than by the row's position, because the rows
+/// between the two named ones are whatever interfaces the machine running the
+/// suite happens to have.
+async fn pick_host(driver: &TestDriver, address: &str) -> Result<()> {
+    driver.find_one_by(UDP_HOST).await?.click().await?;
+    driver.wait_count(UDP_HOST_MENU, 1).await?;
+
+    let rows = driver.find_all_texts(UDP_HOST_ROW).await?;
+
+    let row = rows
+        .iter()
+        .position(|row| row.contains(address))
+        .with_context(|| format!("the address menu offered no {address} row"))?;
+
+    driver.press_nth(UDP_HOST_ROW, row).await?;
+    driver.wait_count(UDP_HOST_MENU, 0).await?;
     Ok(())
 }
 

@@ -7031,6 +7031,22 @@ pub struct ServerEvent {
     /// may not even be on the same machine. Shown so it can be read and typed
     /// somewhere else; [`OpenLogsRequest`] is what opens it where it is.
     pub logs: Option<String>,
+    /// The port datagrams are actually being taken on, or `None` for a machine
+    /// taking none.
+    ///
+    /// **In force rather than stored, which is the whole reason it is here** and
+    /// not read off `PeerConfig` like the rest of that setting. The two agree
+    /// almost always and disagree in exactly the case worth saying out loud: a
+    /// port already spoken for, or an address this machine does not have, leaves
+    /// the row saying one thing and this saying `None`.
+    ///
+    /// That case used to be impossible to reach without a restart, so nothing
+    /// needed to report it. Now that the socket is opened when the setting is,
+    /// a machine can sit with UDP switched on and nothing listening, and without
+    /// this it would look exactly like one that is working. See
+    /// `livemix::network::taking`.
+    #[musli(default)]
+    pub datagrams: Option<u16>,
 }
 
 /// One address this machine can be reached at.

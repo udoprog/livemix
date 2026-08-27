@@ -782,10 +782,13 @@ peers-udp-port = UDP port
 peers-udp-port-hint = Which port signal arrives on. Open this one in the firewall on this machine. The default sits next to the port livemix serves browsers on so the two read as one machine's pair; change it if something here has that number already. It is shown while UDP is off so you can see what would be opened, and it can only be set while it is on. It comes into force as soon as it is set, and links already up are told where to send.
 # There was a line here saying the address and port came into force at the next
 # start. It was true when the socket was bound once as livemix started and it is
-# not any more: the setting applies as it is set, and links already up are told
-# where to send. Removed rather than reworded, because what would replace it is
-# a different statement — what happens when a bind *fails* — and this page has
-# no way to know that yet. See the note in TODO.md.
+# not any more: the setting applies as it is set. What replaces it is the one
+# thing that can now go wrong, said only when it has: the socket is opened when
+# the setting is, so an address this machine does not have stops datagrams
+# rather than waiting for a restart, and without this the page would look
+# exactly like a machine that is working.
+peers-udp-unbound = UDP is on, but livemix is not taking datagrams.
+peers-udp-unbound-detail = The address or the port could not be opened: either this machine has no such address, or something else is already on that port. Nothing is lost while this stands. Links carry over the connection the browser uses, which is what they do whenever UDP is off, and they move back on their own once this is set to something that works. The log says which of the two it was.
 peers-own-key = This machine's key
 peers-own-key-hint = What another livemix has to present to join this one. Copy it and paste it into that machine's peer list, beside this machine's address.
 peers-copy-key = Copy

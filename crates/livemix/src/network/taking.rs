@@ -147,6 +147,29 @@ async fn reconcile(
         return;
     };
 
+    // **Overlap only where the port is moving.** Two sockets cannot hold one
+    // port, and a wildcard address conflicts with a specific one on it just as
+    // surely as two specifics do: binding `0.0.0.0:8141` while `127.0.0.1:8141`
+    // is still up fails with `AddrInUse`. Make-before-break across a host-only
+    // change is therefore not merely wasteful, it cannot succeed — and since it
+    // fails closed, the ordinary act of going back to every interface after
+    // pinning one would have stopped datagrams altogether.
+    //
+    // Nothing is lost by letting go first here. What a far end aims at is a
+    // *port*, not an address: it sends to the host it dialled, so a host-only
+    // move changes nothing it is doing and there is no news in flight to wait
+    // for. The gap is one bind long.
+    if bound.as_ref().is_some_and(|bound| bound.port == port) {
+        // **Waited for, not merely asked.** `abort` schedules a cancellation;
+        // the socket is not let go until the task actually stops, and binding
+        // into that gap is the very race this branch exists to avoid. Awaiting
+        // the handle costs one scheduler turn and makes the hand-off ordered.
+        if let Some(old) = bound.take() {
+            old.task.abort();
+            let _ = old.task.await;
+        }
+    }
+
     let Some(socket) = super::bind(host.as_deref(), Some(port)).await else {
         // Said by `bind` already, which knows which of the two ways it failed.
         retire(bound.take(), Duration::ZERO);

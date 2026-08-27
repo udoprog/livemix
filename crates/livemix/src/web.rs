@@ -546,14 +546,16 @@ async fn handler(
     State(WebState {
         shared,
         autostart,
-        // None of the three is the browser socket's. It does not need the
-        // closing signal — a page goes when the server it was served from does,
-        // so there is nobody left to tell — and it has no business reaching what
-        // a link carries or which port one is carried on. What a browser is told
-        // about datagrams it reads off the settings row like any other setting.
+        // Neither of these is the browser socket's. It does not need the closing
+        // signal — a page goes when the server it was served from does, so there
+        // is nobody left to tell — and it has no business reaching what a link
+        // carries.
         closed: _,
         engine: _,
-        taking: _,
+        // This one it does need, and only to *report*: which port is actually
+        // being taken on is half of what tells a settings page that its own row
+        // has been applied. See `api::ServerEvent::datagrams`.
+        taking,
         bound,
         stopping,
         peaks,
@@ -1518,7 +1520,7 @@ async fn handler(
     /// once, because they move: a cable is plugged in, a VPN comes up, a phone
     /// is tethered. It is one `getifaddrs` against a page somebody may have open,
     /// which is the same trade the autostart poll beside it makes.
-    fn server_event(bound: &Bound) -> api::ServerEvent {
+    fn server_event(bound: &Bound, taking: &crate::network::Offer) -> api::ServerEvent {
         let mut addresses = system::interfaces()
             .into_iter()
             .map(|interface| api::ServerAddress {
@@ -1546,6 +1548,11 @@ async fn handler(
             logs: crate::logging::directory()
                 .filter(|dir| dir.is_dir())
                 .map(|dir| dir.display().to_string()),
+            // Read on this tick rather than pushed, which is what makes it free:
+            // the loop below already recomputes this event and only broadcasts
+            // when it differs, so a port that moved says so on the next tick and
+            // one that has not costs nothing.
+            datagrams: *taking.borrow(),
         }
     }
 
@@ -1574,6 +1581,9 @@ async fn handler(
         client: SharedClient,
         autostart: Option<Arc<autostart::Autostart>>,
         bound: Arc<Bound>,
+        // Which port datagrams are actually being taken on, for the half of
+        // `server_event` that moves while livemix runs.
+        taking: crate::network::Offer,
         stopping: crate::application::Stopping,
         peaks: Arc<crate::tracks::peaks::Cache>,
         channels: ws::Channels,
@@ -1630,7 +1640,7 @@ async fn handler(
         // the page that draws them is one page, and neither half means much
         // without the other: a list of addresses is only a set of choices once
         // you can see which of them is in force.
-        let mut last_server = server_event(&bound);
+        let mut last_server = server_event(&bound, &taking);
         server.broadcast(api::StateEvent::ServerUpdated(last_server.clone()))?;
 
         // The whole history, once. Every client gets the same hour, including
@@ -1738,7 +1748,7 @@ async fn handler(
                     // so a settings page offering somewhere to listen would
                     // otherwise be offering the addresses this machine had when
                     // the page was opened.
-                    let event = server_event(&bound);
+                    let event = server_event(&bound, &taking);
 
                     if event != last_server {
                         last_server = event.clone();
@@ -1829,8 +1839,10 @@ async fn handler(
         let future = async move {
             tracing::trace!("Connection open");
 
-            if let Err(error) =
-                run(socket, client, autostart, bound, stopping, peaks, channels).await
+            if let Err(error) = run(
+                socket, client, autostart, bound, taking, stopping, peaks, channels,
+            )
+            .await
             {
                 tracing::error!("Failed to broadcast volume update: {error}");
 
