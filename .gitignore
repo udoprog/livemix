@@ -5,7 +5,7 @@
 /livemix.json
 /Cargo.lock
 /*.db*
-TODO.md
+TODO*.md
 /.claude
 CLAUDE.md
 CLAUDE.md.bak-*
