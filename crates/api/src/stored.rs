@@ -271,4 +271,99 @@ mod tests {
             MidiMapping::decode,
         );
     }
+
+    /// **The shape a re-tagged `ControlAddress` would have, measured before
+    /// anything is refactored into it.**
+    ///
+    /// `ControlAddress` and `ControlStrip` are externally tagged, which is the
+    /// one form that does not survive a column, and re-tagging them properly is
+    /// about two hundred sites across thirteen files. The obvious target is an
+    /// internal tag with named fields, because that is the combination the
+    /// table above measures as surviving both legs.
+    ///
+    /// **But the table measures *flat* named fields, and this target is not
+    /// flat.** `Strip { strip, control }` nests two internally tagged enums
+    /// inside a third's named fields, and nobody had put that through the trip.
+    /// Every wrong comment this codebase has produced was a reasonable
+    /// expectation nobody checked, so this checks it: twenty lines against a
+    /// day of mechanical work aimed at a target that might not hold.
+    ///
+    /// Written against local types on purpose. The real enums still have their
+    /// old shape, so this describes where they are going rather than where they
+    /// are — and it goes on being true afterwards, when it becomes an ordinary
+    /// guard on the shape they arrived at.
+    #[test]
+    fn an_internal_tag_survives_nesting_two_more_inside_it() {
+        use crate::{BusId, Direction, GlobalControl, PortId};
+        use musli::{Decode, Encode};
+
+        #[derive(Debug, PartialEq, Encode, Decode)]
+        #[musli(Text, tag = "type", name_all = "kebab-case")]
+        enum Strip {
+            Port { direction: Direction, id: PortId },
+            Send { bus: BusId, port: PortId },
+        }
+
+        #[derive(Debug, PartialEq, Encode, Decode)]
+        #[musli(Text, tag = "type", name_all = "kebab-case")]
+        enum Control {
+            Gain,
+            /// The tuple payload that fails in `Value` itself, as a named field.
+            Polarity {
+                channel: usize,
+            },
+        }
+
+        #[derive(Debug, PartialEq, Encode, Decode)]
+        #[musli(Text, tag = "type", name_all = "kebab-case")]
+        enum Address {
+            Strip { strip: Strip, control: Control },
+            Global { control: GlobalControl },
+        }
+
+        fn survives(what: &str, original: Address) {
+            survives_a_column(
+                what,
+                original,
+                |value| crate::value_of(value),
+                |value| value.decode(),
+            );
+        }
+
+        // A unit variant nested in a named field: the shallow case, and the one
+        // most like what already works.
+        survives(
+            "Address::Strip with a unit control",
+            Address::Strip {
+                strip: Strip::Port {
+                    direction: Direction::Input,
+                    id: PortId::new(12),
+                },
+                control: Control::Gain,
+            },
+        );
+
+        // **The hard one.** Both fields carry an internally tagged enum, and the
+        // inner one carries a payload of its own -- the shape that used to be a
+        // tuple and failed in `Value` before JSON was reached.
+        survives(
+            "Address::Strip with a payload-carrying control",
+            Address::Strip {
+                strip: Strip::Send {
+                    bus: BusId::new(3),
+                    port: PortId::new(12),
+                },
+                control: Control::Polarity { channel: 1 },
+            },
+        );
+
+        // And a variant whose single field is an enum from this crate rather
+        // than a local one, since that is what `Global` actually holds.
+        survives(
+            "Address::Global",
+            Address::Global {
+                control: GlobalControl::MidiPanic,
+            },
+        );
+    }
 }
