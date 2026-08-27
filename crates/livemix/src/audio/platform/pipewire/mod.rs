@@ -20,6 +20,10 @@ mod ear;
 mod feeds;
 mod format;
 mod graph;
+/// The one test that reaches the real transport, which is the one thing no rig
+/// can be taught to do; see the module's own note.
+#[cfg(test)]
+mod probe;
 mod transport;
 
 use std::os::fd::AsRawFd;
