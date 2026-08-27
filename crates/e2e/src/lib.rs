@@ -807,6 +807,8 @@ impl TestDriver {
                          'data-threw', String(what).slice(0, 300)); \
                      window.addEventListener('error', e => say(e.message)); \
                      window.addEventListener('unhandledrejection', e => say(e.reason)); \
+                     const was = console.error; \
+                     console.error = (...a) => { say(a.join(' ')); was(...a); }; \
                  `; \
                  document.documentElement.appendChild(inject); \
                  inject.remove(); \
@@ -814,6 +816,29 @@ impl TestDriver {
 
         self.inner.execute(script, Vec::new()).await?;
         Ok(())
+    }
+
+    /// What a page that did not become what was asked for has to say for
+    /// itself, as a sentence to hang off a timeout.
+    ///
+    /// Best-effort by design: every one of these can fail on a document that is
+    /// too broken to answer, and a diagnostic that panics while explaining a
+    /// panic is worse than the timeout it replaced. The caller drops the error
+    /// and reports what it managed to get.
+    async fn what_the_page_says(&self) -> Result<String> {
+        let script = "const b = document.body; \
+             if (!b) { return 'and the document has no body at all'; } \
+             const page = b.getAttribute('data-page'); \
+             const threw = b.getAttribute('data-threw'); \
+             const mounted = b.children.length; \
+             let out = page ? `; the page showing is '${page}'` \
+                 : '; nothing has claimed the page yet'; \
+             out += `, ${mounted} element(s) are mounted under the body`; \
+             if (threw) { out += `, and the page threw: ${threw}`; } \
+             return out;";
+
+        let told = self.inner.execute(script, Vec::new()).await?;
+        Ok(told.json().as_str().unwrap_or_default().to_owned())
     }
 
     /// What the page threw since [`Self::watch_for_errors`], if anything did.
@@ -1060,6 +1085,22 @@ impl TestDriver {
     pub async fn reload(&self) -> Result<()> {
         tracing::trace!("Reloading the page");
         self.inner.refresh().await?;
+
+        // **Watched again straight away, because a reload takes the watcher
+        // with it.** Every other install happens from `wait_page`, which runs
+        // once the page is already up -- so an application that dies while it is
+        // *booting* had nobody listening, and the only thing this suite could
+        // report was that the page never arrived.
+        //
+        // Here rather than at the top of `wait_page` for the same reason: by
+        // the time that call gives up, fifteen seconds of console have gone by
+        // unheard. `refresh` returns on the load event and the application boots
+        // after it, so this lands in between.
+        //
+        // Best-effort: a document too broken to take the script is one this has
+        // nothing to say about anyway, and a reload that failed to be watched
+        // must not fail the reload.
+        let _ = self.watch_for_errors().await;
         Ok(())
     }
 
@@ -1122,13 +1163,34 @@ impl TestDriver {
 
         let selector = format!("body[data-page='{page}']");
 
-        self.wait_for(self.load_timeout, format_args!("page {page}"), async || {
-            Ok(!self
-                .find_all_within(self.load_timeout, By::Css(&selector))
-                .await?
-                .is_empty())
-        })
-        .await?;
+        let arrived = self
+            .wait_for(self.load_timeout, format_args!("page {page}"), async || {
+                Ok(!self
+                    .find_all_within(self.load_timeout, By::Css(&selector))
+                    .await?
+                    .is_empty())
+            })
+            .await;
+
+        // **A page that never arrives has to say something about why**, and
+        // until this it said only that it had not arrived.
+        //
+        // The watcher below is installed once the page *is* up, so an
+        // application that dies while it is booting -- a panic in a component
+        // being restored, say -- takes the watcher with it and leaves this
+        // suite with nothing to report but a timeout. That is exactly the
+        // failure worth the most explanation and the one that had the least:
+        // see the control-port item in TODO.md, which was bisected by hand over
+        // an afternoon because this line said "timed out" and nothing else.
+        //
+        // Read straight off the document rather than through the watcher, so it
+        // answers on a page the watcher never reached: what `data-page` says (a
+        // different page, or nothing at all), whether anything was mounted under
+        // the root, and whatever a surviving watcher did catch.
+        if let Err(error) = arrived {
+            let told = self.what_the_page_says().await.unwrap_or_default();
+            bail!("{error}{told}");
+        }
 
         // **Every test watches, because every test can be the one that provokes
         // it.** A callback that panics is not a rendering difference — nothing
