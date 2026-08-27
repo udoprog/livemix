@@ -43,6 +43,20 @@ pub(crate) struct Choice<T> {
     /// `data-choice`. A browser test reaching for a particular answer, which it
     /// cannot do by the label without knowing the reader's language.
     pub(crate) key: Option<AttrValue>,
+    /// What this answer *does*, for the answers whose label cannot say it.
+    ///
+    /// **Some sets of choices are unreadable without one.** The MIDI mapping
+    /// window offers three encoder dialects — two's complement, sign and
+    /// magnitude, offset by 64 — and those are the names of *encodings*. A
+    /// person mapping a knob knows which knob it is, not which of three ways its
+    /// manufacturer chose to spell a step, so the labels ask a question nobody
+    /// can answer from the desk.
+    ///
+    /// Drawn as the option's `title`, so it is there on hover for the reader who
+    /// needs it and out of the way of the one who does not. Say what can be
+    /// *observed* — which way the value moves, what happens at the ends — rather
+    /// than what the encoding is called.
+    pub(crate) hint: Option<AttrValue>,
 }
 
 impl<T> Choice<T> {
@@ -52,6 +66,7 @@ impl<T> Choice<T> {
             label: label.into(),
             glyph: None,
             key: None,
+            hint: None,
         }
     }
 
@@ -67,6 +82,14 @@ impl<T> Choice<T> {
     pub(crate) fn key(self, key: impl Into<AttrValue>) -> Self {
         Self {
             key: Some(key.into()),
+            ..self
+        }
+    }
+
+    /// The same answer, saying what it does.
+    pub(crate) fn hint(self, hint: impl Into<AttrValue>) -> Self {
+        Self {
+            hint: Some(hint.into()),
             ..self
         }
     }
@@ -273,6 +296,7 @@ where
                 )}
                 data-test="select-option"
                 data-choice={choice.key.clone()}
+                title={choice.hint.clone()}
                 aria-pressed={active.to_string()}
                 onclick={move |_: MouseEvent| on_change.emit(value.clone())}
             >

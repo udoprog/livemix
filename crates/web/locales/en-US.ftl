@@ -1181,6 +1181,17 @@ midi-mode-relative-signed = Encoder (sign and magnitude)
 midi-mode-relative-offset = Encoder (offset by 64)
 midi-mode-toggle = Toggle
 midi-mode-momentary = Momentary
+
+# What each mode does, on hover. The labels name the encoding, which is what a
+# manufacturer calls it and not what a person can see: somebody mapping a knob
+# knows which knob it is, not which of three ways its maker spells a step. So
+# these say what to look for and how to tell the three encoder dialects apart.
+midi-mode-absolute-hint = The value the control sends is the value the mix takes. Right for anything with a fixed travel, which is most faders and most knobs.
+midi-mode-toggle-hint = A press flips the control over and a release does nothing, so one press is one change. Right for a button that springs back.
+midi-mode-momentary-hint = The control is on while the button is held down and off the moment it is let go.
+midi-mode-relative-twos-hint = For a knob that turns forever. Turning up counts from 1 and turning down counts back from 127, so a turn down sends the highest numbers. Try this first, and if a slow turn down races the value to the bottom then it is sign and magnitude instead.
+midi-mode-relative-signed-hint = For a knob that turns forever. Turning up counts from 1 and turning down counts from 65, so both directions send small numbers and only the half tells them apart.
+midi-mode-relative-offset-hint = For a knob that turns forever. It rests at 64 and sends above that turning up and below it turning down, so a still knob sends the middle of the range.
 # Only offered where the control has a travel to catch up across. Both of these
 # are answers to the same question: the surface and the mix disagree about where
 # the control is, and something has to give.

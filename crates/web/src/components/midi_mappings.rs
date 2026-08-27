@@ -154,7 +154,16 @@ impl Component for MidiMappings {
 
             let modes = api::MidiMode::ALL
                 .iter()
-                .map(|&mode| Choice::new(mode, self.l10n.text(mode_key(mode))).key(mode.short()))
+                .map(|&mode| {
+                    Choice::new(mode, self.l10n.text(mode_key(mode)))
+                        .key(mode.short())
+                        // **The label names the encoding; the hint says what to
+                        // look for.** Three of these are encoder dialects whose
+                        // names are a manufacturer's word for how a step is
+                        // spelled, which is not something anybody can read off
+                        // the knob in front of them.
+                        .hint(self.l10n.text(mode_hint_key(mode)))
+                })
                 .collect::<Vec<_>>();
 
             let takeovers = api::Takeover::ALL
@@ -463,6 +472,18 @@ impl MidiMappings {
 
 /// The l10n key naming one mode. A `match` rather than a formatted key, so a
 /// mode added later is a compile error here rather than a missing string.
+/// What each mode does, for the hover; see [`Choice::hint`].
+fn mode_hint_key(mode: api::MidiMode) -> &'static str {
+    match mode {
+        api::MidiMode::Absolute => "midi-mode-absolute-hint",
+        api::MidiMode::Toggle => "midi-mode-toggle-hint",
+        api::MidiMode::Momentary => "midi-mode-momentary-hint",
+        api::MidiMode::RelativeTwos => "midi-mode-relative-twos-hint",
+        api::MidiMode::RelativeSigned => "midi-mode-relative-signed-hint",
+        api::MidiMode::RelativeOffset => "midi-mode-relative-offset-hint",
+    }
+}
+
 fn mode_key(mode: api::MidiMode) -> &'static str {
     match mode {
         api::MidiMode::Absolute => "midi-mode-absolute",
