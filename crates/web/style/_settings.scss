@@ -79,6 +79,35 @@
             width: auto;
         }
     }
+
+    // **And a form stacks, for the reason the rail moved.** A form is a label
+    // column as wide as its widest label against whatever is left, which in a
+    // side dock is a control column narrower than the control: the UDP switch
+    // read `nable UD`, this machine's key came down in seven-character shreds,
+    // and a device's role button said `ur`. A page squeezed into what is left
+    // of a narrow window is a page that cannot be read at all.
+    //
+    // The principle is `.form-reading-row`'s, one file over and settled long
+    // before this: *a narrow page puts the button under the path rather than
+    // cutting the path to fit it*. This is that applied to the form itself
+    // rather than to the one row somebody noticed it on.
+    .form {
+        grid-template-columns: minmax(0, 1fr);
+        // Tighter between a label and its own control than between one field
+        // and the next, which is what stacking costs and what keeps a column of
+        // them readable as fields rather than as a list of alternating lines.
+        // The wide form has no such problem: there, two halves of a field are
+        // side by side and the gap between rows *is* the gap between fields.
+        row-gap: $padding-xs;
+    }
+
+    .form-field > * {
+        grid-column: 1;
+    }
+
+    .form-field > .form-label {
+        margin-top: $padding-sm;
+    }
 }
 
 // A value the page reports rather than sets: where livemix actually resolved

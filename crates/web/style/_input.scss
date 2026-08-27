@@ -193,6 +193,28 @@ input[type='range']::-moz-range-thumb {
     }
 }
 
+// **A button in a run is as wide as what it says, and shrinks no further.**
+//
+// A `.btn` carries `overflow: hidden`, which makes a flex item's automatic
+// minimum size resolve to zero — so a run that does not fit does not overflow,
+// it *shreds*: every button gives at once and `Control surface` comes out as
+// `ur`. That is the worst of the three possible failures, because it is the one
+// nobody reports. A run that overflows is a bug somebody can see; a run whose
+// labels have been cut to three characters reads as a font problem, or as a
+// name somebody chose.
+//
+// So a button holds its content width and a run that will not fit says so by
+// overflowing. **Do not "fix" that overflow by putting the shrink back** — the
+// fix is the container deciding what to do (see `.settings-narrow .form`, which
+// stacks), not the control lying about how wide it is.
+//
+// Fields still give, which is deliberate and stated twice below: a text field
+// has no intrinsic width worth preserving, and a button is nothing but its
+// label.
+.segmented > .btn {
+    flex: 0 0 auto;
+}
+
 // **A field joined to a button takes the room the button does not.**
 //
 // A run is as wide as whatever it is in — a menu is as wide as its widest row,
@@ -302,7 +324,15 @@ input[type='range']::-moz-range-thumb {
 
 // What the fields under it are about. Carries its own explanation the same way a
 // label does, since a group can need one as readily as a field can.
+//
+// **Sized as the group label it is, rather than as the `h3` it is made of.**
+// Headings take `$font-size-xl` from the element (`style.scss`), which is a page
+// title's size — right for a page title and absurd inside a panel, where *On
+// this machine* took two lines of a dock and outweighed everything it was
+// naming. What sets it apart from the fields under it is its weight and its
+// colour, which it already had.
 .form-heading {
+    font-size: $font-size;
     font-weight: bold;
     color: $heading-color;
 

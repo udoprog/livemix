@@ -2995,8 +2995,17 @@ impl Settings {
                         }
                     </span>
 
-                    <span class="form-value segmented">
-                        {for roles}
+                    // **A run of things, not a run of one thing's answers.** The
+                    // role is a choice — one setting out of its possible values
+                    // — and is joined; the motors, the sharing and the button
+                    // that forgets the device are separate controls that happen
+                    // to sit beside it. `.chips` is that distinction and it
+                    // wraps, which is what a row of four controls has to do in a
+                    // dock: joined into one `.segmented` they could only
+                    // overflow, and before that they shrank until `Control
+                    // surface` read `ur`.
+                    <span class="form-value chips">
+                        <span class="segmented">{for roles}</span>
                         {feedback}
                         {advertise}
 
@@ -3210,7 +3219,9 @@ impl Settings {
             <div class="form-field" data-test="midi-shared">
                 <span class="form-label">{device.name.clone()}</span>
 
-                <span class="form-value segmented">
+                // Wrapping for the reason the device row above wraps: two
+                // switches and nothing joined.
+                <span class="form-value chips">
                     <Switch
                         check=true
                         on={listening}

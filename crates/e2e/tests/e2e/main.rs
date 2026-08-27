@@ -186,6 +186,7 @@ e2e::harness! {
         a_mixer_is_moved_out_of_the_session_it_was_made_in,
     },
     settings::{
+        every_settings_page_is_read_in_a_dock(graph),
         a_satellite_is_stored_and_waits_for_a_restart,
         a_note_keeps_its_paragraph_behind_the_mark,
         a_binary_setting_is_one_button_that_says_its_state,

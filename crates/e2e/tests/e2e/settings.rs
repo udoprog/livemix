@@ -960,3 +960,47 @@ async fn wait_pressed(driver: &TestDriver, expected: bool) -> Result<()> {
         )
         .await
 }
+
+/// **What the settings pages look like in the dock they actually live in.**
+///
+/// A settings window opens into the right-hand dock, which is a fraction of the
+/// workspace wide — and every page in it was laid out at a width nobody sees it
+/// at. This is the layout question asked by looking, which is the only way it
+/// can be asked: the suite was green while a device's row read `ur`.
+///
+/// Snapshots rather than assertions, for the reason `TestDriver::snapshot` is a
+/// no-op without `E2E_SHOTS`: what is wrong with a panel is a thing somebody
+/// looks at, and a test that could assert it would be asserting a pixel.
+#[tracing::instrument(skip_all)]
+pub async fn every_settings_page_is_read_in_a_dock(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+
+    // The MIDI page with a device on it, since an empty page says nothing about
+    // how a row of controls fits: the graph fixture offers one and this names
+    // it, exactly as the MIDI test does.
+    driver
+        .find_one_by("[data-test='settings-tab-midi']")
+        .await?
+        .click()
+        .await?;
+
+    driver.press_nth("[data-test='midi-device-add']", 1).await?;
+    driver.wait_count("[data-test='midi-device']", 1).await?;
+    driver.snapshot("dock-midi").await?;
+
+    for (tab, name) in [
+        ("[data-test='settings-tab-audio']", "dock-audio"),
+        ("[data-test='settings-tab-network']", "dock-network"),
+        ("[data-test='settings-tab-tracks']", "dock-tracks"),
+        ("[data-test='settings-tab-meters']", "dock-meters"),
+    ] {
+        driver.find_one_by(tab).await?.click().await?;
+        driver.snapshot(name).await?;
+    }
+
+    Ok(())
+}
