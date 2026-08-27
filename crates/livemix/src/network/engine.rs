@@ -385,6 +385,13 @@ impl Engine {
         self.bells.lock().remove(&link);
         self.tokens.lock().retain(|_, held| *held != link);
         self.seen.lock().remove(&link);
+
+        // Whatever this link's feeds had skipped and nobody had asked about
+        // yet. A conversation that ends takes its faults with it: the link that
+        // would have reported them is gone, a new one is a new `LinkId` and
+        // counts from nothing, and an entry left here is one nothing will ever
+        // read again. See `Engine::skipped`.
+        self.skipped.lock().remove(&link);
     }
 
     /// Take what a link says it is sending, and open a handover for each.
@@ -1063,6 +1070,93 @@ mod tests {
             (0, 0),
             "this end's own backlog was reported as the network's fault"
         );
+    }
+
+    /// **A link that has closed leaves nothing behind it, in any of the eleven
+    /// places it had something.**
+    ///
+    /// Written against the *fields* rather than through the methods, which is
+    /// unusual here and deliberate: what this is guarding is not a behaviour
+    /// but a chore. Every per-link table has to be named in `close`, there is
+    /// nothing about adding one that makes you name it there, and what a missed
+    /// one costs is invisible — a few bytes per conversation, on a desk whose
+    /// links reconnect all night, found eventually by somebody watching a
+    /// number climb. `skipped` was added and not named, which is how this test
+    /// came to exist.
+    ///
+    /// So a table added later that nothing here touches will still pass, and
+    /// that is the honest limit of it. What it catches is the one after that:
+    /// the field appears in this list, the assertion below is written, and the
+    /// chore has somewhere to live.
+    #[test]
+    fn a_link_that_closed_left_nothing_behind() {
+        let engine = Engine::default();
+        let link = LinkId::next();
+        let stream = StreamId::new(4);
+
+        // Something in every per-link table this engine keeps. A stream the far
+        // end offered, so `inbound`, `claimed` and `frames` fill; and one of
+        // this end's own that sends, so `outbound`, `writing` and `own` do.
+        engine.offered(
+            link,
+            CLOCK,
+            &peer::Offers {
+                offers: vec![peer::Offer {
+                    stream,
+                    name: "keys",
+                    midi: true,
+                    rate: 0,
+                    frames: 0,
+                    accepts: false,
+                }],
+            },
+        );
+
+        engine.open_own(
+            Stream {
+                link,
+                offered: Offered::Here,
+                stream: StreamId::new(1),
+            },
+            api::PortId::random(),
+            false,
+            0,
+        );
+
+        // Put in directly, because what sets it takes a whole `SharedState` and
+        // what this test is about is the field rather than the road to it.
+        engine
+            .whose
+            .lock()
+            .insert(link, crate::network::remote::Whose::of(None, link));
+
+        engine.authorise(link);
+        engine.datagram_seen(link);
+        engine.skipped(link, 3);
+        let _bell = engine.bell(link);
+
+        // Held, so that a table which is emptied only because its last reader
+        // went is not mistaken for one `close` cleared.
+        let _rx = engine.claim(theirs(link, stream));
+
+        assert!(
+            !engine.inbound.lock().is_empty(),
+            "nothing was standing, so this asserts nothing"
+        );
+
+        engine.close(link);
+
+        assert!(engine.inbound.lock().is_empty(), "inbound");
+        assert!(engine.outbound.lock().is_empty(), "outbound");
+        assert!(engine.claimed.lock().is_empty(), "claimed");
+        assert!(engine.writing.lock().is_empty(), "writing");
+        assert!(engine.own.lock().is_empty(), "own");
+        assert!(engine.tokens.lock().is_empty(), "tokens");
+        assert!(engine.seen.lock().is_empty(), "seen");
+        assert!(engine.frames.lock().is_empty(), "frames");
+        assert!(engine.whose.lock().is_empty(), "whose");
+        assert!(engine.bells.lock().is_empty(), "bells");
+        assert!(engine.skipped.lock().is_empty(), "skipped");
     }
 
     /// **A feed that skipped ahead is the same fault as a ring that filled
