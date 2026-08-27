@@ -28,12 +28,16 @@ use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
-/// The port livemix takes datagrams on when somebody turns them on.
+/// The port livemix offers to take datagrams on when somebody turns them on.
 ///
 /// **The same number every time**, and next to the default web port so that the
 /// two read as one machine's pair. A port the operating system picked would be a
 /// firewall rule that stopped working at the next restart, which is the one thing
 /// this setting exists to let somebody write.
+///
+/// The starting point rather than the only answer: a machine that already has
+/// this number spoken for needs to be able to say so, so the page offers it as
+/// a default and lets it be typed over.
 const DATAGRAM_PORT: u16 = 8141;
 
 /// The depths the page offers, which is not every number it could hold.
@@ -261,8 +265,16 @@ pub(crate) enum Msg {
     SetMidiFeedback(api::MidiDeviceId, bool),
     /// Whether a machine on the far end of a link may listen to one device.
     SetMidiAdvertise(api::MidiDeviceId, bool),
-    /// Whether this machine takes datagrams, and so which port to open.
+    /// Whether this machine takes signal over UDP, and so whether a port is
+    /// open at all.
     SetDatagrams(bool),
+    /// Which port it takes them on, while it is taking them.
+    ///
+    /// Separate from [`Self::SetDatagrams`] because the two are asked in
+    /// different words: one is whether this door is open and the other is which
+    /// door it is, and a person changing the number has already answered the
+    /// first question.
+    SetDatagramPort(u16),
     /// How many runs out of order an arriving stream will wait through.
     SetJitter(u32),
     /// Whether this desk listens to one device on another machine.
@@ -483,6 +495,16 @@ pub(crate) struct Settings {
     /// offered ones is not custom, so pressing Custom while livemix is on
     /// `localhost` would otherwise open a field that closed again immediately.
     custom_host: bool,
+    /// The UDP port to go back to when it is switched on again.
+    ///
+    /// The stored config spells "off" as no port at all, so the number is gone
+    /// the moment somebody turns this off. That is right for the config — a
+    /// machine that is not taking datagrams has no port — and wrong for the
+    /// person in front of the page, who set 9000, turned it off to try
+    /// something, and would have to type it again. So the page keeps the last
+    /// one for as long as it is open. It is deliberately not stored: a number
+    /// nothing is listening on is not a setting.
+    datagram_port: Option<u16>,
     /// What is being waited for, once a restart has been asked for.
     ///
     /// The page cannot be told when the server comes back, because the socket
@@ -610,6 +632,7 @@ impl Component for Settings {
             width: SizeWatch::new(),
             narrow: false,
             custom_host: false,
+            datagram_port: None,
             restarting: None,
             peer_draft: PeerDraft::default(),
         }
@@ -999,14 +1022,42 @@ impl Component for Settings {
                 mine.jitter = depth;
                 true
             }),
-            Msg::SetDatagrams(on) => self.edit_peer_config(|mine| {
-                let wanted = on.then_some(DATAGRAM_PORT);
+            Msg::SetDatagrams(on) => {
+                // Switching it back on returns to whatever port was last set
+                // rather than to the default, so that somebody who set a port,
+                // turned this off and turned it on again does not have to set
+                // the number a second time. The stored config says `None` while
+                // it is off and so cannot hold it, which is why the page does.
+                let fallback = self.datagram_port.unwrap_or(DATAGRAM_PORT);
+                let mut previous = None;
 
-                if mine.datagrams == wanted {
+                let changed = self.edit_peer_config(|mine| {
+                    previous = mine.datagrams;
+
+                    let wanted = on.then_some(fallback);
+
+                    if mine.datagrams == wanted {
+                        return false;
+                    }
+
+                    mine.datagrams = wanted;
+                    true
+                });
+
+                if let Some(port) = previous {
+                    self.datagram_port = Some(port);
+                }
+
+                changed
+            }
+            Msg::SetDatagramPort(port) => self.edit_peer_config(|mine| {
+                // Only while it is on: the field is disabled when it is off, so
+                // a message arriving then is not a person typing.
+                if mine.datagrams.is_none() || mine.datagrams == Some(port) {
                     return false;
                 }
 
-                mine.datagrams = wanted;
+                mine.datagrams = Some(port);
                 true
             }),
             Msg::SetMidiAdvertise(id, advertise) => self.edit_midi_device(id, |device| {
@@ -1919,36 +1970,71 @@ impl Settings {
         // is the end which has to bind a socket and open a firewall, so it is
         // the end that decides; a peer cannot ask for it remotely. A port rather
         // than a switch, because a firewall rule wants a number.
-        let datagrams = {
-            let port = mine.datagrams;
+        let udp_on = mine.datagrams.is_some();
 
-            let on = port.is_some();
-            let toggle = link.callback(move |_: MouseEvent| Msg::SetDatagrams(!on));
+        let datagrams = {
+            let toggle = link.callback(move |_: MouseEvent| Msg::SetDatagrams(!udp_on));
 
             self.field(
-                "peers-datagrams",
-                "peers-datagrams-hint",
+                "peers-udp",
+                "peers-udp-hint",
                 html! {
                     <div class="form-reading-row">
                         <button
                             type="button"
-                            class={classes!("btn", on.then_some("pressed"))}
-                            data-test="peers-datagrams"
-                            aria-pressed={on.to_string()}
+                            class={classes!("btn", udp_on.then_some("pressed"))}
+                            data-test="peers-udp"
+                            aria-pressed={udp_on.to_string()}
                             onclick={toggle}
                         >
-                            {self.l10n.text("peers-datagrams")}
+                            {self.l10n.text("peers-udp")}
                         </button>
-
-                        if let Some(port) = port {
-                            // Shown because it is what somebody opens in a
-                            // firewall, and a rule cannot be written against a
-                            // number nobody was told.
-                            <span class="form-reading" data-test="peers-datagram-port">
-                                {port.to_string()}
-                            </span>
-                        }
                     </div>
+                },
+            )
+        };
+
+        // The port is a field rather than a reading now: it is what somebody
+        // opens in a firewall, and a machine that already has 8141 spoken for
+        // needs to be able to say so rather than to give this up entirely.
+        //
+        // Shown while it is off as well, greyed rather than gone. A setting that
+        // vanishes is a setting nobody can find again to turn back on, and the
+        // number it would hold is the one thing a person wants to see before
+        // they decide whether to.
+        let datagram_port = {
+            // Whatever is set, or the port that would be taken if this were
+            // switched on — which is what the disabled field is showing, and is
+            // the same number the switch itself would use.
+            let showing = mine
+                .datagrams
+                .or(self.datagram_port)
+                .unwrap_or(DATAGRAM_PORT);
+
+            let onport = link.callback(move |e: Event| {
+                let input: HtmlInputElement = e.target_unchecked_into();
+                // Something that is not a port leaves it where it was, for the
+                // reason the server page's own port field does it: there is
+                // nowhere here to say no, and the field not having changed says
+                // it well enough.
+                let port = input.value().trim().parse::<u16>().unwrap_or(showing);
+                Msg::SetDatagramPort(port)
+            });
+
+            self.field(
+                "peers-udp-port",
+                "peers-udp-port-hint",
+                html! {
+                    <input
+                        class="input-text input-short"
+                        type="number"
+                        min="1"
+                        max="65535"
+                        data-test="peers-udp-port"
+                        disabled={!udp_on}
+                        value={showing.to_string()}
+                        onchange={onport}
+                    />
                 },
             )
         };
@@ -1956,7 +2042,13 @@ impl Settings {
         // Beside the port, because it is only worth setting where datagrams
         // are: nothing arrives out of order on the control socket, so a buffer
         // there would hold nothing and cost the holding.
-        let jitter = mine.datagrams.is_some().then(|| {
+        //
+        // Disabled where they are not, rather than taken off the page. It used
+        // to be hidden, which made turning UDP on grow a row underneath it —
+        // a page that rearranges itself as you use it, and a setting nobody
+        // knew was coming. Greyed, it says what it is and that it is waiting on
+        // the switch above.
+        let jitter = {
             let depth = mine.jitter;
 
             self.field(
@@ -1973,6 +2065,7 @@ impl Settings {
                                     class={classes!("btn", (depth == which).then_some("pressed"))}
                                     data-test={format!("peers-jitter-{which}")}
                                     aria-pressed={(depth == which).to_string()}
+                                    disabled={!udp_on}
                                     onclick={set}
                                 >
                                     {match which {
@@ -1985,7 +2078,7 @@ impl Settings {
                     </div>
                 },
             )
-        });
+        };
 
         let states = self.global.peers().borrow();
 
@@ -2123,6 +2216,7 @@ impl Settings {
 
                 {own_key}
                 {datagrams}
+                {datagram_port}
                 {jitter}
 
                 <div class="form-heading">{self.l10n.text("peers-joined")}</div>

@@ -765,7 +765,8 @@ peers-hint-detail = A link is one link and it is set up from one side: type the 
 peers-trust = A key keeps the wrong mixer out. It does not make the link private.
 peers-trust-detail = It stops another livemix joining by accident and stops a stray process on the network feeding you signal. It travels in the clear, so anything that can watch the network can read what crosses the link. livemix is built for a local network you trust, such as a stage or a studio, and not for the open internet.
 # The fast path, switched on where datagrams arrive.
-# The jitter buffer, offered only where datagrams are.
+# The jitter buffer, which only does anything where datagrams are, and so is
+# disabled rather than hidden while UDP is off.
 peers-jitter = Wait for late blocks
 peers-jitter-hint = How many blocks out of order a link will wait through before giving up on one. Waiting costs that much delay whether or not the block turns up; not waiting loses it when it was merely late and took a different way round the network. None is right on one switch; a little is right across a building.
 peers-jitter-none = None
@@ -773,8 +774,10 @@ peers-fast = Datagrams
 peers-fast-hint = Signal is going straight to this peer rather than over the connection the browser uses. A link that asked for this and found nothing arriving goes back to the ordinary path on its own, and this stops being shown.
 peers-faults = { $count } lost
 peers-faults-hint = Signal this link did not carry since it connected. { $lost } never arrived, { $late } arrived after something later had already played, and { $dropped } arrived but were never played, because this machine did not keep up with them. Anything at all here on the ordinary path means the network is in trouble; over datagrams a few is the weather, and a lot means the jitter setting is worth raising. This clears when the link reconnects.
-peers-datagrams = Take datagrams
-peers-datagrams-hint = Let peers send signal straight to this machine instead of over the connection the browser uses. It is faster and it can lose the odd block, which is the trade: a lost one is a dropped block rather than everything behind it waiting. Open this port in the firewall on this machine. Only peers already joined with your key can send anything, and a link that finds nothing arrives goes back to the ordinary path and says so in the log.
+peers-udp = Enable UDP
+peers-udp-hint = Let peers send signal straight to this machine over UDP instead of over the connection the browser uses. It is faster and it can lose the odd block, which is the trade: a lost one is a dropped block rather than everything behind it waiting. Only peers already joined with your key can send anything, and a link that finds nothing arriving goes back to the ordinary path and says so in the log.
+peers-udp-port = UDP port
+peers-udp-port-hint = Which port signal arrives on. Open this one in the firewall on this machine. The default sits next to the port livemix serves browsers on so the two read as one machine's pair; change it if something here has that number already. It is shown while UDP is off so you can see what would be opened, and it can only be set while it is on.
 peers-own-key = This machine's key
 peers-own-key-hint = What another livemix has to present to join this one. Copy it and paste it into that machine's peer list, beside this machine's address.
 peers-copy-key = Copy
