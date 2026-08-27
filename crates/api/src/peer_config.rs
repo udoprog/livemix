@@ -102,7 +102,14 @@ pub struct PeerConfig {
     ///
     /// Stored as the host alone, in the form [`Bind::host`] takes: no brackets
     /// around an IPv6 literal, since those belong to the text form rather than
-    /// to the address.
+    /// to the address. A name rather than a number is ordinary here — the first
+    /// choice offered for it is `localhost` — so it is resolved where it is
+    /// bound rather than parsed.
+    ///
+    /// An address this machine does not have takes no datagrams at all, rather
+    /// than falling back to every interface: this is set to keep signal *off* a
+    /// network, and the fallback would do the opposite of that silently. See
+    /// `livemix::network::fast::bind`.
     pub datagram_host: Option<String>,
     /// How many runs out of order an arriving stream will wait through.
     ///

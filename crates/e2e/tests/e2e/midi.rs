@@ -227,7 +227,9 @@ pub async fn udp_settings_are_disabled_rather_than_hidden(
 
     // And the port says what would be opened while it is still shut, which is
     // the number somebody checks a firewall against before deciding to.
-    let offered = driver.find_one_by(UDP_PORT).await?.attr("value").await?;
+    // What the field *holds*, not what the markup said: a control's value is a
+    // DOM property, and the attribute is only ever what it started as.
+    let offered = driver.find_one_by(UDP_PORT).await?.value().await?;
     ensure!(
         offered == "8141",
         "the port that would be taken is not shown while UDP is off: {offered}"
@@ -254,17 +256,19 @@ pub async fn udp_settings_are_disabled_rather_than_hidden(
         "the address menu offered nothing to pick: {rows:?}"
     );
 
-    // Picking closes it and the setting says what was picked. Loopback, because
-    // it is the one address every machine running this suite certainly has.
+    // Picking closes it and the setting says what was picked. The loopback row,
+    // because it is the one choice every machine running this suite certainly
+    // has — and it is spelled `localhost`, a name rather than a number, which is
+    // the case an implementation that parsed the stored address would refuse.
     let loopback = rows
         .iter()
-        .position(|row| row.contains("127.0.0.1"))
+        .position(|row| row.contains(api::Bind::LOOPBACK))
         .context("the address menu offered no loopback row")?;
 
     driver.press_nth(UDP_HOST_ROW, loopback).await?;
 
     driver.wait_count(UDP_HOST_MENU, 0).await?;
-    driver.wait_texts(UDP_HOST, ["127.0.0.1"]).await?;
+    driver.wait_texts(UDP_HOST, [api::Bind::LOOPBACK]).await?;
 
     driver.snapshot("udp").await?;
 

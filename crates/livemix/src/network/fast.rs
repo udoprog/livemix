@@ -49,38 +49,50 @@ pub(crate) async fn bind(host: Option<&str>, port: Option<u16>) -> Option<Arc<Ud
     // and pinning one would refuse the others for no reason this end knows.
     //
     // Somewhere to say otherwise, because a desk on a stage LAN and a house wifi
-    // both may mean to take signal on only one of them. Stored as text and
-    // parsed here rather than kept as a `SocketAddr`, for the reason the server's
-    // own address is: what is stored is what somebody typed, and an address this
-    // machine no longer has is a setting to be shown and corrected rather than
-    // one that could not be read back.
-    let address = match host {
-        Some(host) => match format!("{host}:{port}").parse::<SocketAddr>() {
-            Ok(address) => address,
+    // both may mean to take signal on only one of them.
+    //
+    // **Resolved rather than parsed.** What is stored is what somebody picked
+    // out of the address menu, and that menu's first choice is `localhost`,
+    // which is a name and not a number: `"localhost:8141".parse::<SocketAddr>()`
+    // fails, so parsing would have quietly refused the one address every machine
+    // certainly has. Handing the pair to `bind` lets it resolve, which is what
+    // the web server does with the same stored form.
+    match host {
+        Some(host) => match UdpSocket::bind((host, port)).await {
+            Ok(socket) => {
+                tracing::info!(%host, port, "Taking datagrams");
+                Some(Arc::new(socket))
+            }
+            // **Not taken at all, rather than taken everywhere.** An address is
+            // pinned to keep signal *off* a network — a stage LAN beside a house
+            // wifi — so falling back to every interface would do the opposite of
+            // what the setting was set for, and do it silently. Losing the fast
+            // path is the smaller harm: links go back to the control socket,
+            // which is what they do wherever datagrams are off.
             Err(error) => {
-                // Not fatal, for the reason a port that will not bind is not:
-                // livemix carries signal without this. Falling back to every
-                // interface rather than to nothing, because the setting that is
-                // certainly still true is that somebody asked for datagrams.
                 tracing::warn!(
                     %host,
+                    port,
                     ?error,
-                    "Not an address datagrams can be taken on; taking them on every interface"
+                    "Could not take datagrams on the address stored for them; links will use the control socket"
                 );
-                SocketAddr::from(([0, 0, 0, 0], port))
+                None
             }
         },
-        None => SocketAddr::from(([0, 0, 0, 0], port)),
-    };
+        None => {
+            // Both families, which is what the unspecified address means here.
+            let address = SocketAddr::from(([0, 0, 0, 0], port));
 
-    match UdpSocket::bind(address).await {
-        Ok(socket) => {
-            tracing::info!(%address, "Taking datagrams");
-            Some(Arc::new(socket))
-        }
-        Err(error) => {
-            tracing::warn!(%address, ?error, "Could not take datagrams; links will use the control socket");
-            None
+            match UdpSocket::bind(address).await {
+                Ok(socket) => {
+                    tracing::info!(%address, "Taking datagrams");
+                    Some(Arc::new(socket))
+                }
+                Err(error) => {
+                    tracing::warn!(%address, ?error, "Could not take datagrams; links will use the control socket");
+                    None
+                }
+            }
         }
     }
 }
@@ -293,18 +305,22 @@ mod tests {
     /// somebody's machine for a reason that has nothing to do with livemix. This
     /// binds a port the operating system picked, which is the version of that
     /// which cannot collide.
-    /// **A pinned interface is bound to, and a stored address this machine does
-    /// not have is not fatal.**
+    /// **A pinned address is bound to, a name is resolved, and one this machine
+    /// does not have takes no datagrams at all.**
     ///
-    /// The second half is the one worth a test. What is stored is what somebody
-    /// typed, and it travels with a database between machines, so an address
-    /// that was an interface *there* is ordinary rubbish *here*. livemix carries
-    /// signal without datagrams, so refusing to take them at all — or worse,
-    /// refusing to start — would be a mixer giving up the show over an
-    /// optimisation. It falls back to every interface, because the setting that
-    /// is certainly still true is that somebody asked for datagrams.
+    /// `localhost` is the case that would otherwise be missed. It is the first
+    /// choice in the address menu and it is a *name*, so an implementation that
+    /// parsed the stored text as a `SocketAddr` would refuse the one address
+    /// every machine certainly has, while working perfectly on every numeric one
+    /// anybody would think to try by hand.
+    ///
+    /// The last third is the design decision rather than a mechanism. An address
+    /// is pinned to keep signal off a network, so an address that cannot be
+    /// bound must not fall back to every interface: that is the opposite of what
+    /// the setting was set for, done silently. Links go back to the control
+    /// socket instead, which is what they do wherever datagrams are off.
     #[tokio::test]
-    async fn a_pinned_address_is_bound_and_a_bad_one_falls_back() {
+    async fn a_pinned_address_is_bound_and_a_bad_one_takes_nothing() {
         let pinned = bind(Some("127.0.0.1"), Some(0))
             .await
             .expect("a socket on loopback");
@@ -315,13 +331,18 @@ mod tests {
             "the stored interface is the one bound"
         );
 
-        let fallback = bind(Some("not-an-address"), Some(0))
+        let named = bind(Some("localhost"), Some(0))
             .await
-            .expect("a socket despite the address");
+            .expect("a socket on a name rather than a number");
 
         assert!(
-            fallback.local_addr().expect("an address").ip().is_unspecified(),
-            "an address this machine does not have falls back to every interface"
+            named.local_addr().expect("an address").ip().is_loopback(),
+            "the menu's own first choice is an address this can bind"
+        );
+
+        assert!(
+            bind(Some("192.0.2.1"), Some(0)).await.is_none(),
+            "an address this machine does not have takes no datagrams rather than taking them everywhere"
         );
 
         // And off is still off: an address without a port is not a machine that
