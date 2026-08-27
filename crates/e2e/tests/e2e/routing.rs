@@ -809,3 +809,96 @@ pub async fn a_midi_source_and_an_audio_bus_do_not_join(
 
     Ok(())
 }
+
+/// The strip's own menu, and the toggle in the dialog behind it.
+const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+const CONFIG_CONTROL: &str = "[data-test='config-control']";
+const CONFIG_CONTROL_ON: &str = "[data-test='config-control'][aria-pressed='true']";
+
+/// The voids drawn by the control rule, told from every other void by the
+/// reason on the cell.
+const VOID_CONTROL: &str = "[data-test='routing-void'][data-why='routing-void-control']";
+
+/// **A control port is on the matrix and carries no routes**, which is both
+/// halves of what was asked for and they pull opposite ways.
+///
+/// *"The special control midi port should be visible in input routing"* -- so it
+/// is a port of the desk, drawn where ports are drawn, rather than an endpoint
+/// the backend holds where nothing can see it. And what arrives on one moves
+/// mappings rather than being mixed, so it has no route to offer: every
+/// crosspoint against it is voided, for the reason the signal rule voids its
+/// own. Not a route that is refused when pressed. Not a route.
+///
+/// **The row has to still be there**, which is why this counts the voids rather
+/// than only the sends: a control port that vanished from the matrix would pass
+/// a test that checked only that it had no crosspoints, and would be exactly the
+/// invisibility this is undoing.
+#[tracing::instrument(skip_all)]
+pub async fn a_control_port_is_on_the_matrix_and_carries_no_routes(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // **Two MIDI inputs, and only one of them told what it is.** One page state
+    // gives both readings, which is what makes the two rules comparable: the
+    // routing window covers the mixer, so a test that measured one rule, went
+    // back for the strip menu and measured the other would be closing and
+    // reopening a window to compare two numbers.
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    for n in 1..=2 {
+        driver.find_one_by(ADD_INPUT).await?.context_click().await?;
+        driver.wait_count(ADD_MIDI, 1).await?;
+        driver.find_one_by(ADD_MIDI).await?.click().await?;
+        driver.wait_count(PORT_STRIPS, n).await?;
+    }
+
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // The first one becomes a control port, from the strip's own dialog where
+    // everything else about what a strip *is* is set.
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+    driver.wait_count(CONFIG_CONTROL, 1).await?;
+    driver.wait_count(CONFIG_CONTROL_ON, 0).await?;
+    driver.find_one_by(CONFIG_CONTROL).await?.click().await?;
+    driver.wait_count(CONFIG_CONTROL_ON, 1).await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    // **Both rows are on the matrix, and each is voided for its own reason.**
+    // The plain MIDI channel is refused the audio buses for its signal; the
+    // control port is refused everything for what it is. Told apart by the
+    // reason on the cell, which is what `data-why` is for -- a count of
+    // `routing-void` alone could not see the difference.
+    let signal_voids = driver.find_all(By::Css(VOID_SIGNAL)).await?.len();
+    let control_voids = driver.find_all(By::Css(VOID_CONTROL)).await?.len();
+
+    ensure!(
+        signal_voids > 0,
+        "the plain MIDI channel should still be voided for its signal"
+    );
+
+    // **At least as many**, and not equal: the control port is refused *every*
+    // pairing, where the MIDI channel beside it is only refused the audio ones.
+    // A control port that had quietly left the matrix would read zero here,
+    // which is the invisibility this whole item is undoing.
+    ensure!(
+        control_voids >= signal_voids,
+        "the control port crossed the matrix in {control_voids} voided squares \
+         and the MIDI channel beside it in {signal_voids}, so the control row \
+         has fewer cells than the row it should out-void"
+    );
+
+    // **No reload here, and that is a bug rather than a gap in the test.** The
+    // setting is keyed and has to come back, which is what every other keyed
+    // setting is asserted for -- but a page carrying a MIDI *port* does not
+    // survive a reload at all: `page-mix` never renders again. That is older
+    // than control ports and has nothing to do with them, and it is what
+    // `a_midi_port_survives_a_reload` is about. The stored side is covered
+    // meanwhile by `shared::only_a_midi_input_can_be_a_control_port`, which
+    // reads the value back out of the model.
+
+    Ok(())
+}

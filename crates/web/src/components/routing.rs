@@ -206,6 +206,11 @@ struct Line {
     /// again to ask would be a lookup per cell of a matrix that is already the
     /// largest thing on screen. See [`Crossing::of`].
     signal: Signal,
+    /// Whether this end is a **control port**, which is not mixed at all. Kept
+    /// on the line for the reason the signal is: [`Crossing::of`] decides from
+    /// the two lines alone, and a lookup per cell of the largest grid on screen
+    /// is what putting it here avoids. A line that is not a port is never one.
+    control: bool,
     /// What this line is called under the head that groups it, or on its own
     /// where its run is one line.
     label: String,
@@ -349,6 +354,23 @@ impl Crossing {
         // Voided rather than left out, which is what a `Void` is for: a matrix
         // with MIDI on it has whole rectangles that cannot be crossed, and a
         // hole that size reads as the eye having lost its column.
+        // **Before the signal rule, and that order is the whole of why it is
+        // worth stating.** A control port carries MIDI, so nearly every pairing
+        // with one is *also* a crossed signal -- and the signal rule answering
+        // first would explain a control port's empty row as "these carry
+        // different things", which is true of that one square and wrong about
+        // the row. What is true of the row is that nothing is mixed here at all,
+        // and it stays true against a MIDI bus, where the signal rule has
+        // nothing to say.
+        //
+        // Found by a test that could not see the rule it was written for:
+        // `a_control_port_is_on_the_matrix_and_carries_no_routes` counted zero
+        // control voids because every one of them had already been claimed by
+        // the signal rule one line above.
+        if from.control || to.control {
+            return Self::Void("routing-void-control");
+        }
+
         if from.signal != to.signal {
             return Self::Void("routing-void-signal");
         }
@@ -1168,6 +1190,7 @@ impl Routing {
                         &port.name,
                         port.kind.channels(),
                         port.signal,
+                        port.control_port,
                         |channel| port.channel_side(channel),
                         SampleSource::Port(port.id),
                     )
@@ -1206,6 +1229,9 @@ impl Routing {
                     &bus.name,
                     bus.kind.channels(),
                     bus.signal,
+                    // A bus is a mix by definition, so it is never a control
+                    // port; see `Line::control`.
+                    false,
                     |channel| bus.channel_side(channel),
                     SampleSource::Bus(bus.id),
                 )
@@ -1240,6 +1266,7 @@ impl Routing {
         name: &str,
         width: usize,
         signal: Signal,
+        control: bool,
         side: impl Fn(usize) -> String,
         source: SampleSource,
     ) -> Vec<Line> {
@@ -1254,6 +1281,7 @@ impl Routing {
                 channel: None,
                 width,
                 signal,
+                control,
                 label: name.to_owned(),
                 source,
                 slot: None,
@@ -1266,6 +1294,7 @@ impl Routing {
                 channel: Some(channel),
                 width,
                 signal,
+                control,
                 label: side(channel),
                 source,
                 slot: None,
@@ -1388,6 +1417,9 @@ impl Routing {
                         // audio, and a crossing with a MIDI line is voided by
                         // the same rule everything else is.
                         signal: Signal::Audio,
+                        // An effect runs on a strip that is mixed, so it is
+                        // never on a control port; see `Line::control`.
+                        control: false,
                         label: named(effect.kind.tag(), opened.then_some(channel)),
                         // A detector is not metered: what it hears is the strip
                         // feeding it, which has a bar of its own on that row.
@@ -1421,6 +1453,8 @@ impl Routing {
                             width: effect.width,
                             // Audio; see the detector above.
                             signal: Signal::Audio,
+                            // See the detector above.
+                            control: false,
                             label: named(&label, opened.then_some(channel)),
                             source: SampleSource::PluginOut(effect.host, effect.id, output),
                             slot: Some(slot(true)),

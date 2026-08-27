@@ -183,6 +183,7 @@ impl Config {
             desktop: false,
             device: false,
             midi: MidiMeter::Auto,
+            control_port: false,
             outputs: BTreeMap::new(),
         }];
 
@@ -219,6 +220,7 @@ impl Config {
                 desktop: false,
                 device: false,
                 midi: MidiMeter::Auto,
+                control_port: false,
                 // Wired through the bus rather than straight to the output: a
                 // direct out has no fader of its own and no place in the mix,
                 // which is the opposite of what a channel strip is for.
@@ -362,6 +364,9 @@ pub(crate) struct Port {
     /// Whether this strip draws a MIDI meter beside its audio one. See
     /// [`api::MidiMeter`].
     pub(crate) midi: MidiMeter,
+    /// Whether this MIDI input port is a control port. See
+    /// [`api::ConfigField::Control`].
+    pub(crate) control_port: bool,
     /// The output ports this one is delivered to directly, with no bus in
     /// between, each with the channel assignment and the tap that are what such
     /// a link is. Only meaningful for an input port.
@@ -404,6 +409,18 @@ impl Port {
             ConfigField::Midi => {
                 if let Some(midi) = value.as_i64() {
                     self.midi = MidiMeter::from_stored(midi);
+                }
+            }
+            // Read as off on anything that is not a MIDI input, for the
+            // reason a monitor is read as off on an input: a row carrying the
+            // flag anyway is kept and ignored rather than making a control port
+            // out of something with no messages to carry.
+            ConfigField::Control => {
+                if let Some(control) = value.as_bool()
+                    && self.signal.is_midi()
+                    && self.direction == Direction::Input
+                {
+                    self.control_port = control;
                 }
             }
             // Read the way a monitor on an input is, and for the same reason: a
@@ -530,6 +547,7 @@ impl Port {
         port.desktop = self.desktop;
         port.device = self.device;
         port.midi = self.midi;
+        port.control_port = self.control_port;
         port
     }
 }

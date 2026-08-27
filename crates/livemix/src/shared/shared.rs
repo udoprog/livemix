@@ -7661,6 +7661,15 @@ pub struct Port {
     /// Whether this strip draws a MIDI meter beside its audio one. See
     /// [`api::MidiMeter`].
     pub(crate) midi: MidiMeter,
+    /// Whether this MIDI input port is a control port: what a surface is
+    /// patched into, and what its messages are read as. See
+    /// [`api::ConfigField::Control`].
+    ///
+    /// **`control_port` and not `control`**, because `control` on this struct is
+    /// already the lock-free cell the audio thread reads this strip's gain,
+    /// mute and solo out of. One word meaning two things on one struct is how a
+    /// field comes to be read as the other one.
+    pub(crate) control_port: bool,
     /// The output ports this one is delivered to directly, with no bus in
     /// between, keyed by destination. Only an input port has any; see
     /// [`api::PortOutputUpdatedEvent`].
@@ -7776,6 +7785,7 @@ impl Port {
             desktop: false,
             device: false,
             midi: MidiMeter::Auto,
+            control_port: false,
             outputs: HashMap::new(),
             // Derived from the lanes tapping this strip, never given; see
             // `Port::record` and `SharedState::sync_strip_record`.
@@ -7829,6 +7839,17 @@ impl Port {
             ConfigField::Device if self.signal.is_midi() => false,
             ConfigField::Device => set_flag(&mut self.device, value),
             ConfigField::Midi => set_midi(&mut self.midi, value),
+            // **Only a MIDI input can be one.** A control port is where a
+            // surface is patched and where its messages are read as control
+            // rather than mixed, and neither half of that means anything on an
+            // audio port or on an output. Refused rather than stored, exactly
+            // as `Device` is refused to a MIDI port above.
+            ConfigField::Control
+                if !self.signal.is_midi() || self.direction != Direction::Input =>
+            {
+                false
+            }
+            ConfigField::Control => set_flag(&mut self.control_port, value),
             // Anything else is not a port's configuration.
             _ => false,
         }
@@ -7843,6 +7864,7 @@ impl Port {
             ConfigField::Desktop => return flag_config(self.desktop),
             ConfigField::Device => return flag_config(self.device),
             ConfigField::Midi => return Some(Value::from(self.midi.to_stored())),
+            ConfigField::Control => return flag_config(self.control_port),
             _ => return None,
         };
 
@@ -8241,6 +8263,75 @@ mod tests {
     /// That last part is the one worth a test: nothing here removes a keyed row,
     /// so a flag that vanished when it was turned off would leave the stored `1`
     /// standing and the strip would come back in the panel after a restart.
+    /// **Only a MIDI input can be a control port**, and the refusal is here
+    /// rather than only in the dialog that offers it.
+    ///
+    /// A control port is where a surface is patched and where its messages are
+    /// read as control rather than mixed. Neither half means anything on an
+    /// audio port or on an output, and a browser is not the only thing that can
+    /// write a config row: the raw editor writes whatever it is given, and a
+    /// database written by another build arrives through the same door.
+    #[test]
+    fn only_a_midi_input_can_be_a_control_port() {
+        let config = crate::config::Config::new();
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let key = api::ConfigField::Control.key();
+
+        let stored = |id| {
+            state
+                .ports()
+                .lock()
+                .get(&id)
+                .and_then(|p| p.config(api::ConfigField::Control))
+        };
+
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Midi);
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        state.add_port(api::Direction::Output, api::Kind::Mono, api::Signal::Midi);
+
+        // **By what each port is, not by where it landed.** The collection is
+        // keyed by an identifier that is random at the moment a port is made, so
+        // an index into it names whichever port sorted there rather than the one
+        // that was added first.
+        let find = |direction, signal| {
+            *state
+                .ports()
+                .lock()
+                .iter()
+                .find(|(_, p)| p.direction == direction && p.signal == signal)
+                .map(|(id, _)| id)
+                .expect("a port that was just added")
+        };
+
+        let midi_in = find(api::Direction::Input, api::Signal::Midi);
+        let audio_in = find(api::Direction::Input, api::Signal::Audio);
+        let midi_out = find(api::Direction::Output, api::Signal::Midi);
+
+        // Off to begin with, and *written* rather than missing, which is what
+        // lets the answer survive a restart; see the desktop flag below.
+        assert_eq!(stored(midi_in), Some(api::Value::i64(0)));
+
+        state.set_port_config(midi_in, key, api::Value::i64(1));
+        assert_eq!(stored(midi_in), Some(api::Value::i64(1)));
+
+        // **The two that cannot be one stay off however they are asked.** An
+        // audio port has no messages to read as control, and an output is
+        // somewhere signal leaves for rather than somewhere a surface is
+        // patched.
+        state.set_port_config(audio_in, key, api::Value::i64(1));
+        state.set_port_config(midi_out, key, api::Value::i64(1));
+
+        assert_eq!(stored(audio_in), Some(api::Value::i64(0)));
+        assert_eq!(stored(midi_out), Some(api::Value::i64(0)));
+
+        // And it goes back off, written down, for the reason the desktop flag
+        // is written down when it is turned off.
+        state.set_port_config(midi_in, key, api::Value::i64(0));
+        assert_eq!(stored(midi_in), Some(api::Value::i64(0)));
+    }
+
     #[test]
     fn a_strip_is_offered_to_the_desktop_by_a_keyed_setting() {
         let config = crate::config::Config::new();

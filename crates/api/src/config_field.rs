@@ -86,6 +86,18 @@ fields! {
     // routing matrix, so nothing that is *routed* can answer the question.
     Midi = "midi",
 
+    // Whether this MIDI input port is a **control port**: what a surface is
+    // patched into, and what its messages are read as. See
+    // [`ConfigField::Midi`] above for the other MIDI-shaped setting, which is
+    // about a meter and unrelated.
+    //
+    // The user's words: *"when a midi port is marked as a control device, it
+    // should be connected to a special port called Control which is used for
+    // midi mappings"*, and *"the special control midi port should be visible in
+    // input routing"*. A port rather than a variant standing in for one, which
+    // is the decision `d739bfd3` got backwards.
+    Control = "control",
+
     // **Everything else a strip is, which used to be a column each.**
     //
     // A `ports` row is now an identifier and a direction, a `buses` row and a
@@ -390,7 +402,7 @@ impl ConfigField {
     /// and solo are stored keyed and travel on the coalescing state flag
     /// instead: a config event per fader move is exactly the traffic that flag
     /// exists to avoid.
-    pub const PORT: [ConfigField; 7] = [
+    pub const PORT: [ConfigField; 8] = [
         ConfigField::Name,
         ConfigField::Channel,
         ConfigField::Color,
@@ -398,6 +410,7 @@ impl ConfigField {
         ConfigField::Desktop,
         ConfigField::Device,
         ConfigField::Midi,
+        ConfigField::Control,
     ];
 
     /// Everything one port keeps in `port_config`, which is everything about it
@@ -408,7 +421,7 @@ impl ConfigField {
     /// failed to load would become an input by accident, and an input is not
     /// merely a differently-configured output — it is on the other side of the
     /// machine.
-    pub const PORT_ROW: [ConfigField; 19] = [
+    pub const PORT_ROW: [ConfigField; 20] = [
         ConfigField::Ord,
         ConfigField::Kind,
         ConfigField::Name,
@@ -418,6 +431,7 @@ impl ConfigField {
         ConfigField::Desktop,
         ConfigField::Device,
         ConfigField::Midi,
+        ConfigField::Control,
         ConfigField::Trim,
         ConfigField::Polarity,
         ConfigField::Gain,

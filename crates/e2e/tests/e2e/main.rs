@@ -162,6 +162,7 @@ e2e::harness! {
         a_routing_window_narrows_to_one_effect,
         an_effects_own_window_and_settings_are_one_press_away,
         a_midi_source_and_an_audio_bus_do_not_join,
+        a_control_port_is_on_the_matrix_and_carries_no_routes,
     },
     rules::{
         a_rule_can_be_asked_for_again,

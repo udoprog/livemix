@@ -709,6 +709,10 @@ pub(crate) struct Port {
     /// Whether this strip draws a MIDI meter beside its audio one. See
     /// [`api::MidiMeter`].
     pub(crate) midi: MidiMeter,
+    /// Whether this MIDI input port is a control port: what a surface is
+    /// patched into, and what its messages are read as. See
+    /// [`api::ConfigField::Control`].
+    pub(crate) control_port: bool,
     /// The output ports this one is delivered to directly, with no bus in
     /// between, keyed by destination. Only an input port has any.
     ///
@@ -767,6 +771,7 @@ impl Port {
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
             ConfigField::Device => set(&mut self.device, value.as_bool()),
+            ConfigField::Control => set(&mut self.control_port, value.as_bool()),
             ConfigField::Midi => set(&mut self.midi, value.as_i64().map(MidiMeter::from_stored)),
             _ => false,
         }
@@ -5652,6 +5657,7 @@ mod tests {
                 desktop: false,
                 device: false,
                 midi: MidiMeter::Auto,
+                control_port: false,
                 fader: Fader::default(),
                 outputs: HashMap::new(),
             }),

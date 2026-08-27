@@ -88,6 +88,9 @@ pub(crate) enum Msg {
     /// Draw a MIDI meter beside this strip's level, never draw one, or follow
     /// what the channel carries.
     SetMidi(api::MidiMeter),
+    /// Make this MIDI input a control port, or put it back to being a channel
+    /// of the desk.
+    SetControl(bool),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -276,6 +279,14 @@ impl Component for Config {
             }
             Msg::SetMidi(midi) => {
                 self.set_config_value(ctx, ConfigField::Midi, api::Value::i64(midi.to_stored()));
+                false
+            }
+            Msg::SetControl(control) => {
+                self.set_config_value(
+                    ctx,
+                    ConfigField::Control,
+                    api::Value::i64(i64::from(control)),
+                );
                 false
             }
         }
@@ -665,6 +676,41 @@ impl Component for Config {
             )
         });
 
+        // **Whether this MIDI input is a control port.**
+        //
+        // Beside the device flag because it is the same kind of question -- what
+        // this port *is*, rather than how it is mixed -- and it is the one the
+        // user asked for in those words: a MIDI port marked as a control device
+        // is what mappings are fed from, and it is a port so that it can be seen
+        // and patched where ports are.
+        let control_field = self.control_port(ctx).map(|control| {
+            let onclick = ctx
+                .link()
+                .callback(move |_: MouseEvent| Msg::SetControl(!control));
+
+            self.setting(
+                "config-control",
+                self.l10n.text("config-control-hint"),
+                html! {
+                    <button
+                        type="button"
+                        class={classes!("form-toggle", control.then_some("active"))}
+                        data-test="config-control"
+                        aria-pressed={control.to_string()}
+                        {onclick}
+                    >
+                        <span class={classes!("icon", if control { "adjustments-horizontal" } else { "musical-note" })} />
+                        <span>{self.l10n.text(if control {
+                            "config-control-on"
+                        } else {
+                            "config-control-off"
+                        })}</span>
+                    </button>
+                },
+                ctx.link().callback(|()| Msg::SetControl(false)),
+            )
+        });
+
         // Which DCAs ride this strip, set beside the groups it is in for the
         // same reason and read as the other half of the same question: a group
         // moves this fader, a DCA scales what passes it.
@@ -713,6 +759,7 @@ impl Component for Config {
                 {desktop_field}
                 {device_field}
                 {midi_field}
+                {control_field}
                 {rides_field}
                 {dcas_field}
             </div>
@@ -867,6 +914,27 @@ impl Config {
             ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.midi),
             ConfigTarget::Dca(..) | ConfigTarget::BusInput(..) => None,
         }
+    }
+
+    /// Whether this strip is a control port, and `None` for everything that
+    /// cannot be one.
+    ///
+    /// **Only a MIDI input**, which is what the model will accept: a control
+    /// port is where a surface is patched and where its messages are read as
+    /// control, and neither half means anything on an audio port, on an output
+    /// or on a bus. Absent rather than present and inert, because unlike the
+    /// device flag there is no configuration to keep: the question does not
+    /// arise for these strips rather than being answered no.
+    fn control_port(&self, ctx: &Context<Self>) -> Option<bool> {
+        let ConfigTarget::Port(id) = ctx.props().target else {
+            return None;
+        };
+
+        let ports = self.global.ports().borrow();
+        let port = ports.get(&id)?;
+
+        (port.signal.is_midi() && port.direction == api::Direction::Input)
+            .then_some(port.control_port)
     }
 
     fn solo_safe(&self, ctx: &Context<Self>) -> Option<bool> {
