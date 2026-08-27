@@ -39,6 +39,7 @@ use std::time::Instant;
 use anyhow::Result;
 use clap::Parser;
 use futures_util::stream::{FuturesUnordered, StreamExt};
+use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
@@ -257,9 +258,19 @@ impl Suite {
         // installed, so without the layer the window under test would be
         // looking at a log nothing had written to — and a test that asserted
         // "there are no lines" would pass for the wrong reason.
+        //
+        // The filter comes with it, and in the same order livemix installs them:
+        // it is the thing the level picker *moves*, so a suite that left it out
+        // would be driving a control with nothing on the end of it. That is also
+        // why the formatter is told `TRACE` — not to print everything, but to
+        // stop clamping at `INFO` before the filter has been asked, which is
+        // exactly the clamp that made the picker do nothing in the first place.
+        // What the suite prints is unchanged: the filter still starts at `INFO`.
         _ = tracing_subscriber::fmt()
+            .with_max_level(LevelFilter::TRACE)
             .finish()
             .with(livemix::logging::collector())
+            .with(livemix::logging::filter())
             .try_init();
 
         // And the driver itself once, for the reason the frontend is built once:

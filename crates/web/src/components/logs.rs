@@ -19,11 +19,37 @@
 //! of them, since a settled mixer logs nothing at all — so the window costs a
 //! request an idle second and no render.
 //!
-//! What is kept is the window's own and goes when it closes. Nothing about the
-//! log is part of the model: it is not a setting, nothing else reads it, and a
-//! session that remembered a filter would be remembering a mode somebody turned
-//! on to answer one question. The same rule the inspector's bookkeeping switch
-//! follows.
+//! The lines it holds are the window's own and go when it closes: they are a
+//! tail of something the server already has, and a page that kept them would be
+//! keeping a copy of a file.
+//!
+//! # The level is not one of those, and used to be
+//!
+//! The search and the follow switch are modes somebody turns on to answer one
+//! question, so they live here and are forgotten with the window — the same rule
+//! the inspector's bookkeeping switch follows.
+//!
+//! **The level is not that, and treating it as that is what was wrong with it.**
+//! It was a filter over the lines already in hand, which made it a control that
+//! could only ever hide things: the server writes at `info` unless `RUST_LOG`
+//! said otherwise, so asking this window for `debug` filtered a ring that had no
+//! `debug` in it and nothing happened. The one direction anybody moves a log
+//! level in was the one direction that did nothing.
+//!
+//! So it is `api::ServerConfig::level` — a stored setting the server acts on,
+//! written through [`Global::set_config`](crate::Global::set_config) and applied
+//! by `livemix::logging::set_level` the moment it lands. Which settles the other
+//! half too: it persists because it is a setting, and it updates live in every
+//! open window because it arrives on the same topic every other setting does.
+//!
+//! **It is still a filter here as well, and both halves are wanted.** The server
+//! decides what is *written*; this decides what is *shown* of what was written.
+//! They are not the same question the moment the level moves: a ring filled at
+//! `trace` and then turned back down to `info` still holds those trace lines,
+//! and a window that went on showing them would be reporting a setting that is
+//! no longer in force. Turning it down cannot unsay what is already said, so it
+//! stops showing it — and turning it back up shows it again, out of the ring,
+//! without waiting for the server to say anything twice.
 
 use std::collections::VecDeque;
 
@@ -31,10 +57,12 @@ use wasm_bindgen::{JsValue, UnwrapThrowExt};
 use web_sys::{Element, MouseEvent};
 use yew::prelude::*;
 
+use api::ConfigKey;
+
 use crate::Global;
 use crate::components::{Choice, Note, Select, TextInput};
 use crate::l10n::{L10n, args};
-use crate::state::Listener;
+use crate::state::{Change, Listener};
 use crate::ui::Ticker;
 
 /// How often the tail is asked for, in milliseconds.
@@ -73,8 +101,16 @@ pub(crate) enum Msg {
     Reconnected,
     /// Where the path to the files is drawn from moved.
     ServerChanged,
-    /// Show this level and everything more serious.
+    /// Write this level and everything more serious, and show it.
+    ///
+    /// Carries no answer with it: what it does is store the setting, and the
+    /// redraw comes back round through [`Msg::LevelChanged`] like anybody
+    /// else's would. One path rather than two, so a level set in this window and
+    /// one set in another arrive the same way.
     SetLevel(api::LogLevel),
+    /// The stored settings moved — this window's own write, or another
+    /// browser's.
+    LevelChanged,
     /// Only the lines holding this.
     SetSearch(String),
     /// Follow the foot of the log, or stop.
@@ -96,13 +132,14 @@ pub(crate) struct Logs {
     /// Held because dropping a listener is how you stop watching.
     _connection: Listener<()>,
     _server: Listener<()>,
+    /// The settings, for the one field of them this window owns.
+    _config: Listener<Change<ConfigKey>>,
     /// The tail as it has been handed over, oldest first.
     lines: VecDeque<api::LogEntry>,
     /// The sequence this window already holds, which is what it asks after.
     after: u64,
     /// How many lines before the oldest one here the server no longer keeps.
     missed: u64,
-    level: api::LogLevel,
     search: String,
     /// Whether the foot of the log is where the window stays.
     follow: bool,
@@ -133,6 +170,19 @@ impl Component for Logs {
         let _connection = global.on_connection(ctx.link().callback(|()| Msg::Reconnected));
         let _server = global.on_server(ctx.link().callback(|()| Msg::ServerChanged));
 
+        // Narrowed to the one row this window reads, because every application
+        // setting there is arrives on this topic and a log that redrew for the
+        // meter ballistics would be redrawing a couple of thousand lines for
+        // something it does not draw.
+        let _config = global.on_config(ctx.link().batch_callback(|change: Change<ConfigKey>| {
+            match change {
+                Change::One(key) => (key == api::ServerConfig::KEY).then_some(Msg::LevelChanged),
+                // Everything at once, which is a reconnection restating the
+                // model. The row may well be in there.
+                Change::All => Some(Msg::LevelChanged),
+            }
+        }));
+
         let ticker = Ticker::every(ctx, POLL_MS, || Msg::Poll);
 
         // Opened rather than waited a second for: what a reader wants first is
@@ -146,10 +196,10 @@ impl Component for Logs {
             _l10n_handle,
             _connection,
             _server,
+            _config,
             lines: VecDeque::new(),
             after: 0,
             missed: 0,
-            level: api::LogLevel::Info,
             search: String::new(),
             follow: true,
             list: NodeRef::default(),
@@ -194,11 +244,42 @@ impl Component for Logs {
             }
             Msg::ServerChanged => true,
             Msg::SetLevel(level) => {
-                if self.level == level {
+                let config = self.global.server_config();
+
+                if config.level == Some(level) {
                     return false;
                 }
 
-                self.level = level;
+                let Some(payload) = api::ServerConfig {
+                    // Stored as an answer somebody gave, even where it is the
+                    // level the server would have used anyway: the field's
+                    // absence means *nobody has said*, which hands the run back
+                    // to `RUST_LOG`. Somebody who has just picked `Info` in a
+                    // window has said.
+                    level: Some(level),
+                    // The rest of the row read now and put straight back, the
+                    // way the settings page does it: three settings share this
+                    // envelope, and one written against a stale copy of the
+                    // others would quietly move an address.
+                    ..config
+                }
+                .encode() else {
+                    return false;
+                };
+
+                self.global
+                    .set_config(api::ServerConfig::KEY, payload, api::ServerConfig::SCOPE);
+
+                // Nothing drawn here: the write announces itself, and
+                // `Msg::LevelChanged` is where both that and somebody else's
+                // arrive.
+                false
+            }
+            Msg::LevelChanged => {
+                // Whether it *moved* is not asked, because there is nowhere here
+                // that would remember: the level is read out of the model at
+                // draw time. What this costs when the row moved for some other
+                // reason is one render of a list that comes out identical.
                 self.scroll = self.follow;
                 true
             }
@@ -255,6 +336,13 @@ impl Component for Logs {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
 
+        // Out of the model rather than out of this window, which is the whole of
+        // why the picker now does anything; see this module's own
+        // documentation. Nothing stored reads as `Info`, which is what the
+        // server writes at when nobody has said — so the picker shows what is
+        // actually happening rather than an empty box.
+        let level = self.global.server_config().level.unwrap_or_default();
+
         // Folded once rather than per line: the list is up to `KEEP_LINES` long,
         // and a lowercased copy of the needle for each of them is a couple of
         // thousand allocations every time a line arrives.
@@ -263,7 +351,7 @@ impl Component for Logs {
         let shown = self
             .lines
             .iter()
-            .filter(|line| shows(line, self.level, &needle))
+            .filter(|line| shows(line, level, &needle))
             .collect::<Vec<_>>();
 
         // What the count is a count *of*, said before the list rather than as a
@@ -302,11 +390,28 @@ impl Component for Logs {
             .map(|level| Choice::new(level, self.l10n.text(level_key(level))).key(level.key()))
             .collect::<Vec<_>>();
 
+        // Said only where it is being paid, which is the point of saying it at
+        // all: below `info` the audio thread reaches a layer that allocates and
+        // takes a lock, and a mixer can drop cycles for it. See
+        // `livemix::logging`'s `Collector`. Not a reason to refuse the setting —
+        // it is exactly what somebody chasing a fault wants, and `RUST_LOG` has
+        // always been able to do it — but it is a reason not to let it be
+        // discovered as an xrun an hour later.
+        let cost = (level > api::LogLevel::Info).then(|| {
+            html! {
+                <Note
+                    test="logs-level-cost"
+                    text={self.l10n.text("logs-level-cost")}
+                    detail={self.l10n.text("logs-level-cost-detail")}
+                />
+            }
+        });
+
         html! {
             <div class="rows logs-page">
                 <div class="logs-bar">
                     <Select<api::LogLevel>
-                        current={self.level}
+                        current={level}
                         options={levels}
                         prompt={self.l10n.text("logs-level")}
                         help={self.l10n.text("logs-level-hint")}
@@ -346,6 +451,7 @@ impl Component for Logs {
                     text={self.l10n.text("logs-hint")}
                     detail={self.l10n.text("logs-hint-detail")}
                 />
+                {cost}
                 {missed}
                 <span class="form-hint" data-test="logs-count">{count}</span>
 

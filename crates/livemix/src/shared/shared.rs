@@ -759,6 +759,24 @@ impl<'a> SharedState<'a> {
                     api::SoloConfig::decode(&value).unwrap_or_default();
             }
 
+            // The one key acted on outside this struct, because what it moves is
+            // the process's subscriber and there is no second copy of that to
+            // keep. A payload this build cannot read means nobody has said,
+            // which hands the run back to `RUST_LOG` — the same answer an
+            // absent field gives, and the safe one: it cannot leave a mixer
+            // logging at `trace` because a row was half understood.
+            //
+            // Applied here rather than where the row is stored so that it lands
+            // the moment a browser writes it. That is the whole feature: the run
+            // worth turning up is the one already going wrong, and a level that
+            // waited for a restart would be answered by throwing away the run
+            // that raised the question. See `crate::logging::set_level`.
+            if key == api::ServerConfig::KEY {
+                crate::logging::set_level(
+                    api::ServerConfig::decode(&value).and_then(|config| config.level),
+                );
+            }
+
             config.insert(key, value);
         }
 

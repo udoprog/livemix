@@ -4351,6 +4351,21 @@ impl Global {
             .unwrap_or_default()
     }
 
+    /// What this server was asked to be: where it listens, whether it is a
+    /// satellite, and how much it writes down.
+    ///
+    /// Decoded on each ask, like the two above and for the same reason. The
+    /// settings page reads the same row through its props, because it is handed
+    /// every setting it draws; this is for the readers that are not that page —
+    /// the log window, which owns one field of it and has no props at all.
+    pub(crate) fn server_config(&self) -> api::ServerConfig {
+        self.configs()
+            .borrow()
+            .get(&api::ServerConfig::KEY)
+            .and_then(api::ServerConfig::decode)
+            .unwrap_or_default()
+    }
+
     pub(crate) fn set_transport(&self, command: api::TransportCommand) {
         {
             let mut transport = self.transport().borrow_mut();

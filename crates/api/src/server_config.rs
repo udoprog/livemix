@@ -5,13 +5,19 @@
 //! server acts on it, so it is defined here and both ends read the same
 //! envelope out of the `server` config row.
 //!
-//! It is the one setting livemix cannot apply while it runs. A listening socket
-//! is bound once, at startup, and moving it means letting go of the address the
-//! browser asking for the move is *connected through*, so what a client stores
-//! here takes effect at the next start, and asking for that start is a separate
-//! request ([`RestartRequest`](crate::RestartRequest)) rather than a consequence
-//! of writing the row. Storing without applying is the same shape the graph
-//! clock already has, for a milder version of the same reason.
+//! The *address* is the one thing here livemix cannot apply while it runs. A
+//! listening socket is bound once, at startup, and moving it means letting go of
+//! the address the browser asking for the move is *connected through*, so what a
+//! client stores here takes effect at the next start, and asking for that start
+//! is a separate request ([`RestartRequest`](crate::RestartRequest)) rather than
+//! a consequence of writing the row. Storing without applying is the same shape
+//! the graph clock already has, for a milder version of the same reason.
+//!
+//! [`ServerConfig::level`] is the other kind and shares the row because it is
+//! the same fact about the same process: **it is applied the moment it is
+//! written**, and it has to be, because what it is for is reading a run that is
+//! already going wrong. A log level that waited for a restart would be a setting
+//! whose whole subject the restart throws away.
 //!
 //! # Nothing stored means a port nobody chose
 //!
@@ -30,7 +36,7 @@ use std::str::FromStr;
 
 use musli::{Decode, Encode};
 
-use crate::{ConfigField, ConfigKey, ConfigScope, Value, ValueExt, is_default};
+use crate::{ConfigField, ConfigKey, ConfigScope, LogLevel, Value, ValueExt, is_default};
 
 /// Bumped only if the shape changes incompatibly; an unrecognized version falls
 /// back to the defaults, which for this setting means "wherever the server was
@@ -50,6 +56,10 @@ struct Stored {
     bind: Option<Bind>,
     #[musli(default, skip_encoding_if = is_default)]
     satellite: bool,
+    /// Absent the same way [`Stored::bind`] is: nobody has said, so `RUST_LOG`
+    /// and the default it falls back to stand.
+    #[musli(default, skip_encoding_if = is_default)]
+    level: Option<LogLevel>,
 }
 
 /// Where livemix listens.
@@ -81,6 +91,25 @@ pub struct ServerConfig {
     /// [`ServerConfig::bind`] is: a client that only knew the stored row could
     /// not tell a setting that has been applied from one that is waiting.
     pub satellite: bool,
+    /// How much this server writes down, or `None` for however the process was
+    /// started.
+    ///
+    /// The floor, not a selection: every level also writes everything more
+    /// serious than itself, which is what [`LogLevel`]'s ordering is for.
+    ///
+    /// **`None` is the third state [`ServerConfig::bind`] has, and it means the
+    /// same thing**: `RUST_LOG` is a decision made by whoever launched the
+    /// process, and a run started with one should not have it silently replaced
+    /// by a level a browser stored on some other day. A stored level *does*
+    /// overrule it once somebody sets one, exactly as a stored address overrules
+    /// `--bind` — what it overrules is the floor, and any `target=level` the
+    /// variable also named is an addition that still stands. See
+    /// `livemix::logging`.
+    ///
+    /// Unlike the two above it this is not read back off a `ServerEvent`,
+    /// because there is nothing to tell apart: it is in force as soon as it is
+    /// written, so the stored row *is* what is running.
+    pub level: Option<LogLevel>,
 }
 
 impl ServerConfig {
@@ -88,7 +117,9 @@ impl ServerConfig {
     pub const KEY: ConfigKey = ConfigField::Server.key();
 
     /// The address is the machine's, not one viewer's: everybody connected is
-    /// connected *through* it, and moving it moves it for all of them.
+    /// connected *through* it, and moving it moves it for all of them. So is the
+    /// level: there is one process writing one log, and two browsers cannot each
+    /// have their own answer about what it writes.
     pub const SCOPE: ConfigScope = ConfigScope::Global;
 
     /// Read the settings back, or `None` if the payload is not a version this
@@ -103,6 +134,7 @@ impl ServerConfig {
         Some(Self {
             bind: stored.bind,
             satellite: stored.satellite,
+            level: stored.level,
         })
     }
 
@@ -111,6 +143,7 @@ impl ServerConfig {
             version: VERSION,
             bind: self.bind.clone(),
             satellite: self.satellite,
+            level: self.level,
         })
     }
 }
@@ -237,6 +270,7 @@ mod tests {
     }
 
     use super::{Bind, ParseBindError, ServerConfig, VERSION};
+    use crate::LogLevel;
 
     #[test]
     fn an_address_survives_the_round_trip() {
@@ -246,10 +280,37 @@ mod tests {
                 port: 8140,
             }),
             satellite: true,
+            level: Some(LogLevel::Debug),
         };
 
         let payload = config.encode().unwrap();
         assert_eq!(ServerConfig::decode(&payload), Some(config));
+    }
+
+    /// **A level nobody chose is not `Info` written down.** The two read the
+    /// same in a log and differently in the row: a run launched with
+    /// `RUST_LOG=debug` has to keep writing at debug, and it would not if
+    /// storing an address had also stored the level that happened to be showing
+    /// in the picker at the time.
+    #[test]
+    fn a_row_with_no_level_leaves_the_variable_alone() {
+        let payload = format!(r#"{{"version":{VERSION},"bind":{{"host":"localhost","port":0}}}}"#);
+
+        assert_eq!(
+            ServerConfig::decode(&stored(&payload)).map(|c| c.level),
+            Some(None)
+        );
+
+        // And the other half of the same rule: saying nothing writes nothing, so
+        // the row a default-level server leaves behind has no level in it to be
+        // read back as a decision.
+        let quiet = ServerConfig {
+            level: None,
+            ..ServerConfig::default()
+        };
+
+        let encoded = crate::ValueExt::to_json(&quiet.encode().unwrap()).unwrap();
+        assert!(!encoded.contains("level"), "{encoded}");
     }
 
     /// Absent has to read as "however the process was started" rather than as an
@@ -266,6 +327,10 @@ mod tests {
                 // livemix is: the other answer would be an upgrade turning a
                 // desk into a bridge without anybody asking.
                 satellite: false,
+                // And one nobody set a level on logs however it was launched,
+                // for the same reason: an upgrade must not quietly decide what
+                // a run writes down.
+                level: None,
             })
         );
 

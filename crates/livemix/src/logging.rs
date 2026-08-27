@@ -33,6 +33,35 @@
 //! here either; what it cannot do is go back further than the run's last few
 //! hundred lines, which is exactly what [`api::LogsResponse::missed`] says out
 //! loud.
+//!
+//! # And the filter moves, because the run being asked about is already going
+//!
+//! [`FILTER`] is read once, before there is a database to read anything else
+//! from, so for a long time it was the *only* answer: a mixer that had started
+//! misbehaving could be turned up to `debug` by stopping it, setting a variable
+//! and starting it again — which throws away the run the question was about.
+//! The log window's level picker looked like the way to do it and was not: it
+//! filtered lines out of a ring nothing had put `debug` into, so turning it *up*
+//! showed nothing and turning it down was the only direction that did anything.
+//!
+//! So the filter is installed behind a [`reload::Layer`], and
+//! [`set_level`] swaps it — from `api::ServerConfig::level`, which is
+//! where the answer is stored and therefore what a restart reads back. One
+//! filter still, in one place, gating the file, the terminal and the ring
+//! together; what changed is that it is no longer decided once.
+//!
+//! **A level set here is a floor and not a replacement.** Whatever `RUST_LOG`
+//! named per target it still names: somebody who launched with
+//! `livemix::audio=trace` and then asks the window for `warn` gets a quiet log
+//! with the backend still in it, which is what both of those instructions meant.
+//! See [`targets`].
+//!
+//! And it is a floor for livemix rather than for everything livemix is built
+//! out of: [`QUIET`] holds a handful of dependencies where they were, so that
+//! turning the mixer up does not answer with somebody else's connection pool.
+//!
+//! **It reaches the audio thread, and that is the price of it.** See
+//! [`Collector`].
 
 use std::collections::VecDeque;
 use std::env;
@@ -40,7 +69,7 @@ use std::fmt::{self, Write};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
@@ -50,6 +79,7 @@ use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::fmt::writer::{BoxMakeWriter, MakeWriterExt};
 use tracing_subscriber::layer::{Context as LayerContext, Layer, SubscriberExt};
+use tracing_subscriber::reload;
 use tracing_subscriber::util::SubscriberInitExt;
 
 /// The file the run in progress writes to.
@@ -60,6 +90,22 @@ const FILTER: &str = "RUST_LOG";
 
 /// What is logged when nothing says otherwise.
 const DEFAULT: LevelFilter = LevelFilter::INFO;
+
+/// Dependencies held at [`DEFAULT`] when the floor goes below it.
+///
+/// **Turning livemix up must not mean turning the internet up.** These crates
+/// answer at `debug` in volumes that have nothing to do with the mixer — a line
+/// per pooled HTTP connection, a line per websocket frame — and a run at `debug`
+/// without this is nine parts connection pooling to one part livemix. The
+/// [`KEEP_LINES`] ring is the sharp end of it: the answer somebody turned the
+/// level up to read rolls out of it while they are reading, buried under traffic
+/// about the socket carrying the page they are reading it on.
+///
+/// It is a floor for these targets and not a ceiling, and it is applied *under*
+/// [`FILTER`]: `RUST_LOG=tungstenite=trace` still means exactly what it says.
+/// Somebody debugging the transport is asking for this on purpose, and asking
+/// for it names it.
+const QUIET: [&str; 5] = ["hyper", "hyper_util", "h2", "tungstenite", "thirtyfour"];
 
 /// How many previous runs are kept beside it.
 ///
@@ -87,6 +133,22 @@ const KEEP_LINES: usize = 2000;
 /// something that runs several (the browser suite does) still logs through one
 /// `tracing` install.
 static RECENT: Recent = Recent::new();
+
+/// How to put a new filter in force, with the subscriber it belongs to erased.
+///
+/// A `reload::Handle` carries the whole subscriber type as a parameter — here
+/// `Layered<Targets, Layered<Collector, FmtSubscriber<…>>>`, and something else
+/// again in the browser suite, which builds its own. Neither is a type a static
+/// can name, and naming one of them would tie this to the shape of that
+/// subscriber besides. A closure that has swallowed the handle is the same
+/// operation with the parameter gone.
+///
+/// `OnceLock` and therefore **first one wins**, which is the right way round:
+/// there is one subscriber per process, and the process that has already
+/// installed one (the browser suite) is the one whose filter is live. A
+/// [`init`] arriving afterwards fails `try_init` and would otherwise leave a
+/// handle here pointing at a layer nothing is asking.
+static RELOAD: OnceLock<Box<dyn Fn(Targets) + Send + Sync>> = OnceLock::new();
 
 /// Where livemix writes its logs, or `None` where this user has no data
 /// directory to write them in.
@@ -139,7 +201,9 @@ pub fn init() -> Option<PathBuf> {
     // that. It is the formatter being told to stop deciding, so that what the
     // filter lets through is what gets written; left at its default the
     // formatter clamps at `INFO` first and `RUST_LOG` can only ever make a run
-    // quieter.
+    // quieter. That clamp is fixed at startup, which is the other reason it has
+    // to be off: a filter that can be turned up later cannot be sitting under a
+    // formatter that decided months ago it would never print `debug`.
     //
     // The ring goes *under* the filter and beside the formatter, so the tail a
     // page reads is the tail of the file rather than a second answer: one
@@ -178,6 +242,61 @@ where
     S: Subscriber,
 {
     Collector
+}
+
+/// The layer that decides what is written at all, and the one thing here that
+/// can be changed while the mixer runs.
+///
+/// Handed out for the reason [`collector`] is — the browser suite builds its own
+/// subscriber and has to be able to put this in it, or the window under test
+/// would be looking at a filter nothing could move. **Both callers want it in
+/// the same place**: outermost, so that one answer gates the file, the terminal
+/// and the ring together rather than each of them separately.
+///
+/// Registers the handle [`set_level`] swaps through; see [`RELOAD`] for why that
+/// is a closure and why the first caller is the one that keeps it.
+pub fn filter<S>() -> impl Layer<S>
+where
+    S: Subscriber + 'static,
+{
+    // Nothing stored is what this starts as, and it has to be: the database the
+    // stored level lives in is opened well after the subscriber, and a start-up
+    // that could not log until it had read a setting about logging would have
+    // nowhere to report a database it could not open.
+    let (layer, handle) = reload::Layer::new(targets(None));
+
+    _ = RELOAD.set(Box::new(move |next| {
+        // The one failure worth naming is the subscriber having been dropped,
+        // which cannot happen to an installed one. Reported to nobody because
+        // there is nobody to report to: this *is* the logging.
+        _ = handle.reload(next);
+    }));
+
+    layer
+}
+
+/// Put a stored level in force, now, for the file, the terminal and the ring.
+///
+/// `None` is nobody having said, which hands the run back to [`FILTER`] and
+/// [`DEFAULT`] — the same three-state answer `api::ServerConfig::level` holds,
+/// and the reason it is an `Option` there.
+///
+/// Called twice by a normal run and neither time is redundant: once by `main`
+/// as soon as the database has been read, so that a mixer starts at the level it
+/// was left at, and again by `shared::Shared::set_config` whenever a browser
+/// writes the row. The second is the point of the whole thing — **the run being
+/// asked about is the run already going**, and a level that waited for a restart
+/// would be answered by throwing the question away.
+///
+/// Silently nothing before a subscriber exists, which is a test that never
+/// installed one rather than a mixer: there is no filter to move, and refusing
+/// would only mean a caller having to know that.
+pub fn set_level(level: Option<api::LogLevel>) {
+    let Some(reload) = RELOAD.get() else {
+        return;
+    };
+
+    reload(targets(level));
 }
 
 /// Every kept line after `after`, and what is no longer there to be kept.
@@ -258,11 +377,19 @@ impl Recent {
 /// The [`Layer`] that puts an event in [`RECENT`].
 ///
 /// It allocates and takes a lock, which is everything the audio thread may not
-/// do — and the audio thread does log, at `debug`, when a cycle goes wrong. That
-/// is safe for the reason it was already safe before this existed: `debug` is
-/// below [`DEFAULT`], so the filter above this layer refuses the event before
-/// either of us is reached, and a run that has turned `RUST_LOG` up far enough
-/// to reach it was already writing those lines to a file through a `Mutex`.
+/// do — and the audio thread does log, at `debug`, when a cycle goes wrong. At
+/// [`DEFAULT`] the filter above this layer refuses those events before either of
+/// us is reached, which is why a plain run never pays for this at all.
+///
+/// **Below `info` it is reached, and that is a real cost rather than an
+/// oversight.** It was always reachable — `RUST_LOG=debug` has always meant an
+/// audio thread writing to a file through a `Mutex` — and what [`set_level`]
+/// changed is who can do it and how easily: a picker in a window rather than a
+/// variable set before start-up. That is the whole point of the feature (the run
+/// worth turning up is the one already going) and it is not free, so the window
+/// offering it says so rather than letting somebody discover it as an xrun. The
+/// alternative was a level picker that only ever went quieter, which is what was
+/// there and what nobody could use.
 #[derive(Clone, Copy)]
 struct Collector;
 
@@ -372,8 +499,22 @@ fn now_ms() -> u64 {
         .unwrap_or_default()
 }
 
-/// What this run logs, from [`FILTER`] where it says and [`DEFAULT`] otherwise.
+/// What this run logs: [`FILTER`] where it says, [`DEFAULT`] otherwise, and
+/// `level` over the top of both where somebody has stored one.
 ///
+/// **A stored level replaces the floor and leaves the rest of the variable
+/// standing.** `RUST_LOG=livemix::audio=trace` names two things — turn the
+/// backend right up, leave everything else alone — and only the second of them
+/// is what a picker in a window is answering. Overwriting the whole filter would
+/// mean a browser asking for `warn` silently switching the backend off, which is
+/// not what either instruction said. It is the same rule the variable's own
+/// reading already follows, said from the other side; see below.
+///
+/// Three answers in one, then, and they are applied in the order of how
+/// deliberately they were given: the floor, then [`QUIET`] over it, then
+/// whatever [`FILTER`] named explicitly over both.
+///
+
 /// **Nothing read the variable before this.** `fmt().try_init()` on the
 /// *builder* installs the formatter's own level and stops there — it is the
 /// free `fmt::try_init()` that consults the environment, and livemix has to
@@ -394,11 +535,55 @@ fn now_ms() -> u64 {
 /// record of what the rest of the mixer was doing at the time, which is not what
 /// anybody typing it wanted. Say `off` — or any bare level — to set the floor
 /// deliberately, and that is taken as given.
-fn filter() -> Targets {
-    parse(env::var(FILTER).ok().as_deref())
+fn targets(level: Option<api::LogLevel>) -> Targets {
+    over(env::var(FILTER).ok().as_deref(), level)
 }
 
-/// [`filter`] with the variable handed to it, which is what the tests can ask.
+/// [`targets`] with the variable handed to it, which is what the tests can ask.
+///
+/// A seam rather than a convenience: this is where the two instructions meet,
+/// and it is the one part of the arrangement that has an answer worth asserting
+/// on without a subscriber, an environment or a running mixer.
+fn over(value: Option<&str>, level: Option<api::LogLevel>) -> Targets {
+    let named = parse(value);
+
+    // The floor: what was stored if anything was, and otherwise whatever the
+    // variable settled on — which `parse` has already defaulted for us.
+    let default = match level {
+        Some(level) => floor(level),
+        None => named.default_level().unwrap_or(DEFAULT),
+    };
+
+    let mut targets = Targets::new().with_default(default);
+
+    // **Never louder than the floor already is.** A floor of `warn` is somebody
+    // asking for quiet, and a pin that read `info` would answer it by making
+    // these five targets the noisiest thing in the log. `min` is in verbosity,
+    // which is the order `LevelFilter` has.
+    for target in QUIET {
+        targets = targets.with_target(target, default.min(DEFAULT));
+    }
+
+    // Last, so it wins over both: a target somebody named on the command line is
+    // a target somebody named, and that includes naming one of the five above.
+    targets.with_targets(named.iter())
+}
+
+/// One wire level as the floor a [`Targets`] is built with.
+///
+/// The inverse of [`level_of`], and between them the only two places the five
+/// words are matched up: everywhere else a level travels as itself.
+fn floor(level: api::LogLevel) -> LevelFilter {
+    match level {
+        api::LogLevel::Error => LevelFilter::ERROR,
+        api::LogLevel::Warn => LevelFilter::WARN,
+        api::LogLevel::Info => LevelFilter::INFO,
+        api::LogLevel::Debug => LevelFilter::DEBUG,
+        api::LogLevel::Trace => LevelFilter::TRACE,
+    }
+}
+
+/// [`targets`] with the variable handed to it, which is what the tests can ask.
 ///
 /// `None` is the variable being unset, and an unreadable one — a value that is
 /// not UTF-8 — is the same answer for the same reason: nothing was said that can
@@ -472,7 +657,7 @@ mod tests {
 
     use tracing::Level;
 
-    use super::{CURRENT, KEEP, KEEP_LINES, Line, Recent, parse, previous, rotate};
+    use super::{CURRENT, KEEP, KEEP_LINES, Line, Recent, over, parse, previous, rotate};
 
     /// **Nothing said means what livemix has always logged.** The variable is
     /// new; the level a plain run writes at is not, and every existing log has
@@ -534,6 +719,91 @@ mod tests {
 
         assert!(filter.would_enable("livemix::audio", &Level::INFO));
         assert!(!filter.would_enable("livemix::audio", &Level::DEBUG));
+    }
+
+    /// **A stored level is what the log window's picker is for, and turning it
+    /// up has to actually reach the events.** This is the whole bug: the picker
+    /// filtered a ring that nothing had written `debug` into, so the one
+    /// direction anybody moves it in did nothing at all.
+    #[test]
+    fn a_stored_level_turns_the_run_up() {
+        let filter = over(None, Some(api::LogLevel::Debug));
+
+        assert!(filter.would_enable("livemix::audio", &Level::DEBUG));
+        assert!(filter.would_enable("livemix::web", &Level::INFO));
+
+        // And it goes the other way too, which is the direction that already
+        // half worked — by hiding lines rather than by not writing them.
+        let quiet = over(None, Some(api::LogLevel::Warn));
+
+        assert!(quiet.would_enable("livemix::audio", &Level::WARN));
+        assert!(!quiet.would_enable("livemix::audio", &Level::INFO));
+    }
+
+    /// **Nobody having stored one is not the same as somebody having stored
+    /// `Info`.** A run launched with `RUST_LOG` set has to keep writing what it
+    /// was told to until a browser says otherwise, or the variable would be
+    /// silently undone by the first mixer to start with no row in its database.
+    #[test]
+    fn no_stored_level_leaves_the_variable_exactly_as_it_was() {
+        let filter = over(Some("debug"), None);
+
+        assert!(filter.would_enable("livemix::audio", &Level::DEBUG));
+    }
+
+    /// **A stored level moves the floor and leaves the rest of the variable
+    /// standing.** `RUST_LOG=livemix::audio=trace` says two things, and a picker
+    /// in a window is answering only one of them; overwriting the whole filter
+    /// would mean asking for a quiet log and silently switching the backend off.
+    #[test]
+    fn a_stored_level_replaces_the_floor_and_not_the_targets() {
+        let filter = over(Some("livemix::audio=trace"), Some(api::LogLevel::Warn));
+
+        // The floor moved, which is what was asked for.
+        assert!(filter.would_enable("livemix::web", &Level::WARN));
+        assert!(!filter.would_enable("livemix::web", &Level::INFO));
+
+        // And the target named on the command line is still named.
+        assert!(filter.would_enable("livemix::audio", &Level::TRACE));
+
+        // The same the other way round: a floor raised past a target's own level
+        // does not pull that target up with it, because the target has an answer
+        // of its own and it was given deliberately.
+        let loud = over(Some("livemix::web=warn"), Some(api::LogLevel::Debug));
+
+        assert!(loud.would_enable("livemix::audio", &Level::DEBUG));
+        assert!(!loud.would_enable("livemix::web", &Level::INFO));
+    }
+
+    /// **Turning livemix up must not turn its dependencies up with it.** The
+    /// ring keeps a few hundred lines, and at `debug` these five crates write
+    /// enough about sockets and connection pools to roll the answer somebody
+    /// turned the level up to read straight back out of it.
+    #[test]
+    fn the_noisy_dependencies_stay_where_they_were() {
+        let filter = over(None, Some(api::LogLevel::Trace));
+
+        // What was asked for.
+        assert!(filter.would_enable("livemix::audio", &Level::TRACE));
+
+        // And what was not.
+        assert!(!filter.would_enable("hyper_util::client::legacy::pool", &Level::DEBUG));
+        assert!(!filter.would_enable("tungstenite::protocol", &Level::DEBUG));
+
+        // Still heard from when they have something serious to say, which is the
+        // difference between holding a target down and switching it off.
+        assert!(filter.would_enable("hyper_util::client::legacy::pool", &Level::INFO));
+
+        // **Naming one of them is asking for it**, and that has to win: it is
+        // the whole way to debug the transport.
+        let asked = over(Some("tungstenite=trace"), Some(api::LogLevel::Debug));
+        assert!(asked.would_enable("tungstenite::protocol", &Level::TRACE));
+
+        // And a floor set quieter than the pin is not loudened by it: somebody
+        // who asked for warnings only is not asking for these at `info`.
+        let quiet = over(None, Some(api::LogLevel::Warn));
+        assert!(!quiet.would_enable("hyper_util::client::legacy::pool", &Level::INFO));
+        assert!(quiet.would_enable("hyper_util::client::legacy::pool", &Level::WARN));
     }
 
     /// **Rotation moves every kept run down one and drops the oldest**, rather

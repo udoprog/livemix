@@ -369,19 +369,28 @@ async fn run(args: Args, logs: Option<PathBuf>) -> Result<Exit> {
 
     // Read together, because they come out of one row and are both decided
     // before there is anything to serve.
-    let (launched, satellite) = match db.server_config().await {
+    let (launched, satellite, level) = match db.server_config().await {
         Ok(config) => match config {
-            Some(config) => (config.bind, config.satellite),
-            None => (None, false),
+            Some(config) => (config.bind, config.satellite, config.level),
+            None => (None, false, None),
         },
         // A database that cannot be read here is one `Application::run` is about
         // to fail on properly, with a better message than this could give. What
         // it must not do is stop livemix from listening at all.
         Err(error) => {
             tracing::warn!("Could not read the stored address: {error}");
-            (None, false)
+            (None, false, None)
         }
     };
+
+    // As early as there is an answer to apply, which is here: the subscriber was
+    // installed before `main` had a database to ask, so everything up to this
+    // point was written at whatever `RUST_LOG` said. That is a handful of lines
+    // and it is the right trade — the alternative is a mixer that cannot report
+    // a database it failed to open, because the setting saying whether to report
+    // it is in that database. Afterwards, browsers move it; see
+    // `shared::Shared::set_config`.
+    livemix::logging::set_level(level);
 
     if satellite {
         // Worth a line and worth it at `info`: it is the one setting that

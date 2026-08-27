@@ -272,7 +272,7 @@ e2e::harness! {
     },
     logs::{
         a_line_logged_while_the_window_is_open_arrives_in_it,
-        a_level_shows_everything_at_least_that_serious,
+        the_level_reaches_the_server_and_is_remembered,
         a_search_is_taken_back_by_the_button_beside_it,
     },
     midi::{
