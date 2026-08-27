@@ -5,13 +5,25 @@
 //! server acts on it, so it is defined here and both ends read the same
 //! envelope out of the `server` config row.
 //!
-//! The *address* is the one thing here livemix cannot apply while it runs. A
-//! listening socket is bound once, at startup, and moving it means letting go of
-//! the address the browser asking for the move is *connected through*, so what a
-//! client stores here takes effect at the next start, and asking for that start
-//! is a separate request ([`RestartRequest`](crate::RestartRequest)) rather than
-//! a consequence of writing the row. Storing without applying is the same shape
-//! the graph clock already has, for a milder version of the same reason.
+//! **The *address* is applied while livemix runs, and it did not used to be.**
+//! This said, for a long time, that it was the one setting that could not be —
+//! on the reasoning that moving a listening socket means letting go of the
+//! address the browser asking for the move is connected through. That reasoning
+//! is wrong, and it is worth saying why, because it is the intuitive answer:
+//! **a listening socket is only how a connection was made, not what it is made
+//! of.** Closing it does not touch anything already accepted. The browser that
+//! asked for the move keeps its websocket, on a socket that was accepted from a
+//! listener which no longer exists, and never notices.
+//!
+//! So the socket is moved underneath the running server and nothing connected is
+//! disturbed; see `livemix::web::moving`. What is still true is that an address
+//! which cannot be bound leaves livemix on the one it was already serving, and
+//! [`ServerEvent::binding`](crate::ServerEvent::binding) is how a client tells
+//! that apart from a change that took.
+//!
+//! [`RestartRequest`](crate::RestartRequest) remains, because
+//! [`ServerConfig::satellite`] still needs one: what a browser is *shown* is
+//! decided as the process starts.
 //!
 //! [`ServerConfig::level`] is the other kind and shares the row because it is
 //! the same fact about the same process: **it is applied the moment it is
@@ -73,9 +85,13 @@ pub struct ServerConfig {
     /// silently replaced by one a browser stored months ago on a different
     /// network.
     ///
-    /// Read back through [`ServerEvent::launched`](crate::ServerEvent::launched)
+    /// Read back through [`ServerEvent::binding`](crate::ServerEvent::binding)
     /// rather than drawn from directly, so a client can tell what is stored from
-    /// what is actually in force.
+    /// what is actually in force. **Not through
+    /// [`launched`](crate::ServerEvent::launched)**, which was the answer while
+    /// this could only be applied at startup and is now merely what the process
+    /// began with: comparing against it would call every address pending forever
+    /// once one had been moved to.
     pub bind: Option<Bind>,
     /// Whether this machine is a **satellite**: a livemix that carries its
     /// inputs to another one rather than mixing them itself.

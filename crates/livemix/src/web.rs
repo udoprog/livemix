@@ -20,6 +20,9 @@ use tracing::Instrument;
 use crate::shared::{self, ClientEvent};
 use crate::{Shared, SharedClient, SpectraFrame};
 
+// The listening socket, moved without disturbing anybody already connected.
+mod moving;
+
 /// What a websocket is served from: the mixer's own state, and the things
 /// alongside it which are not part of the model everyone is sharing.
 #[derive(Clone)]
@@ -392,7 +395,14 @@ pub struct Launched {
 }
 
 struct Bound {
-    bound: String,
+    /// Where this server is listening *now*, which moves.
+    ///
+    /// A watch rather than a `String`, because the address is no longer fixed
+    /// for the life of the process: `web::moving` swaps the socket underneath
+    /// the server, and this is where it says where it landed. Read as the
+    /// resolved form, since `:0` has no port and `localhost` has no address
+    /// until one is bound.
+    bound: tokio::sync::watch::Receiver<moving::Serving>,
     launched: Option<api::Bind>,
     /// Whether this process started as a satellite, which is a different
     /// question from what is stored; see `api::ServerConfig::satellite`.
@@ -433,8 +443,22 @@ pub async fn serve(
         .allow_origin(AllowOrigin::any())
         .allow_methods(AllowMethods::any());
 
+    // Where the socket is now, published by whoever moves it. Seeded from the
+    // one this process was handed, which is already bound and listening.
+    let (serving, listening) = tokio::sync::watch::channel(moving::Serving {
+        address: listener.local_addr()?.to_string(),
+        // What this process was launched from is what is in force until
+        // something moves it, which is the same thing `launched` says and the
+        // last moment the two agree.
+        bind: launched.bind.clone(),
+    });
+
+    // Kept back before the state takes it, for the task that watches the stored
+    // address on the listener's behalf.
+    let moved = shared.clone();
+
     let bound = Arc::new(Bound {
-        bound: listener.local_addr()?.to_string(),
+        bound: listening,
         launched: launched.bind,
         satellite: launched.satellite,
     });
@@ -486,7 +510,7 @@ pub async fn serve(
     // place the number is written down. Everything else that knows it (the
     // tray menu, the desktop entry, the activation service) opens it for you
     // rather than telling you what it is.
-    tracing::info!("Listening on http://{}", bound.bound);
+    tracing::info!("Listening on http://{}", bound.bound.borrow().address);
 
     // **Every connection told not to wait**, which is worth more here than the
     // name suggests. Nagle holds a small write back until the last one has been
@@ -498,6 +522,17 @@ pub async fn serve(
     // It costs a packet per message on a path that is already sending one
     // message per wakeup, which is the trade this whole side of livemix is set
     // up to make.
+    // **The socket moves; the server does not.** `axum::serve` owns its listener
+    // for as long as it runs, and its graceful shutdown cannot stop accepting
+    // without also ending every open websocket — so the address is moved
+    // underneath it instead. Nothing already connected is disturbed. See
+    // `web::moving`.
+    let (asked, wanted) = tokio::sync::watch::channel(None);
+
+    let _wanted = moving::watch_wanted(moved, asked);
+
+    let listener = moving::Moving::new(listener, wanted, serving);
+
     let listener = listener.tap_io(|stream| {
         if let Err(error) = stream.set_nodelay(true) {
             // Not fatal: a connection that waits is slower and works, and a
@@ -1537,7 +1572,8 @@ async fn handler(
         addresses.sort_by(|a, b| (&a.name, &a.address).cmp(&(&b.name, &b.address)));
 
         api::ServerEvent {
-            bound: bound.bound.clone(),
+            bound: bound.bound.borrow().address.clone(),
+            binding: bound.bound.borrow().bind.clone(),
             launched: bound.launched.clone(),
             satellite: bound.satellite,
             addresses,

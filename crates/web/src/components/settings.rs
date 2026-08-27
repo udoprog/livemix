@@ -2502,7 +2502,20 @@ impl Settings {
         // **Both halves of the row, and either can be waiting.** The address is
         // one thing this process started with and what it *is* is another, so a
         // change to either is what the button below applies.
-        let pending = stored != server.launched || ctx.props().server.satellite != server.satellite;
+        //
+        // The address is compared against what is *in force* rather than against
+        // what this process was launched with. The two used to be the same thing
+        // — the socket was bound once at startup and could not move — and they
+        // are not any more: an address that has been moved to is applied and its
+        // launch value is history, so comparing against that would report every
+        // address as waiting for a restart forever once one had been changed.
+        //
+        // What it still catches is the case worth catching: an address that
+        // could not be bound leaves the setting in force at the one still being
+        // served, so stored and in-force disagree and the row says so. A restart
+        // is a fair remedy for that, which is why it shares the button with the
+        // satellite half rather than needing one of its own.
+        let pending = stored != server.binding || ctx.props().server.satellite != server.satellite;
 
         let satellite = {
             let on = ctx.props().server.satellite;

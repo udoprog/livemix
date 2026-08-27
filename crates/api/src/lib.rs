@@ -7010,11 +7010,27 @@ pub struct ServerEvent {
     /// The bind configuration this process started from: the stored setting if
     /// there was one, and otherwise nothing, meaning `--bind` stood.
     ///
-    /// What a stored setting is compared against to answer "is this in force
-    /// yet". Comparing against [`ServerEvent::bound`] instead would compare a
-    /// host name with the address it resolved to, and report `localhost` as
-    /// pending forever.
+    /// **What this process was launched with, which is no longer the same as
+    /// what is in force.** The address moves while livemix runs now, so this is
+    /// only history — useful for saying what a restart would go back to, and the
+    /// wrong thing to compare a stored setting against. See
+    /// [`ServerEvent::binding`].
     pub launched: Option<Bind>,
+    /// The bind configuration actually in force, or `None` where nothing is
+    /// stored and `--bind` still stands.
+    ///
+    /// **What a stored setting is compared against to answer "is this in force
+    /// yet".** Comparing against [`ServerEvent::launched`] would report every
+    /// address as pending once one had been moved to, since that is fixed at
+    /// startup; comparing against [`ServerEvent::bound`] would compare a host
+    /// name with the address it resolved to and report `localhost` as pending
+    /// forever. This is the setting itself, said back once it has been honoured.
+    ///
+    /// It lags the stored row exactly when the move did not work: an address
+    /// that could not be bound leaves this at the one still being served, which
+    /// is how a page knows to say the change did not take.
+    #[musli(default)]
+    pub binding: Option<Bind>,
     /// Every address this machine has, so that choosing one is picking from a
     /// list rather than knowing what to type.
     pub addresses: Vec<ServerAddress>,

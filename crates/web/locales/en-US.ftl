@@ -815,8 +815,8 @@ peer-refused = Refused
 ## Server address (settings.rs)
 
 server-title = Address
-server-hint = Where livemix listens for browsers. Stored now, in force the next time livemix starts.
-server-hint-detail = It is the one setting livemix cannot change while it is running, because the address is what this page is connected through.
+server-hint = Where livemix listens for browsers. It moves as soon as you set it.
+server-hint-detail = Moving it does not disturb anything already connected, including this page: a listening address is only how a browser arrived, not what its connection is made of, so what is open stays open on the address it came in on. What changes is where the next browser has to look. If the new address cannot be opened, livemix stays on the one it was already serving and the row above says the change has not taken.
 server-address = Listen on
 server-address-hint = Which of this machine's interfaces livemix accepts connections on. Only this machine keeps it off the network entirely; all interfaces makes it reachable from anywhere that can route here. Double-click to store nothing at all, which leaves whatever address livemix was started with.
 # The address menu (address_menu.rs), which is shared: the same list is what
