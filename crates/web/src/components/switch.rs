@@ -27,6 +27,31 @@ pub(crate) struct Props {
     /// `BackendCapabilities`, which is where every use of this so far comes from.
     #[prop_or_default]
     pub(crate) disabled: bool,
+    /// Draw it as a box that is ticked or empty, rather than as a stated On or
+    /// Off.
+    ///
+    /// **The same control and the same question, for a row that has already
+    /// asked it.** A form row names the setting in its label and answers it in
+    /// its value column, so the answer can be a word: *On*. A run of settings
+    /// *inside* one row — a MIDI device's motors and its sharing, beside the
+    /// role and the button that forgets it — has no label column to be named
+    /// from, so each control carries its own name ([`Props::label`]) and there
+    /// is no room left for a word saying On beside it.
+    ///
+    /// A tick in a box is what that shape has meant for forty years, and it is
+    /// the one form that reads at a glance in a *run*: ticked boxes are scanned
+    /// down, where several buttons each reading *On* have to be matched back to
+    /// their own names one at a time.
+    #[prop_or_default]
+    pub(crate) check: bool,
+    /// What the setting is called, drawn beside the box.
+    ///
+    /// Only meaningful with [`Props::check`], which is the form that has no row
+    /// label to be named by. Inside the control rather than beside it, so the
+    /// name is part of what is pressed — which is what a checkbox's label has
+    /// always been, and what makes a small box a reasonable thing to aim at.
+    #[prop_or_default]
+    pub(crate) label: Option<AttrValue>,
 }
 
 /// A setting that is on or off, as the one button it is.
@@ -53,6 +78,16 @@ pub(crate) struct Props {
 /// It is a component rather than a helper on the one page that first needed it,
 /// so that the next surface with something to switch wears this and not a
 /// button of its own that has come to look almost like it.
+///
+/// # Two forms of the one control
+///
+/// **Stated** is the default: a glyph and the word *On* or *Off*, for a form row
+/// whose label has already named the setting. **Checked** ([`Props::check`]) is
+/// a box that is ticked or empty, carrying the setting's own name, for a run of
+/// settings inside a row that has no label column to name them from. Both are
+/// the same component because they are the same question, and a second one
+/// would be a second answer to what a boolean looks like — which is exactly
+/// what this file's own existence is an argument against.
 #[function_component]
 pub(crate) fn Switch(props: &Props) -> Html {
     let l10n = use_context::<L10n>().expect("missing l10n");
@@ -65,21 +100,63 @@ pub(crate) fn Switch(props: &Props) -> Html {
 
     let on = props.on;
 
+    // **A box that is empty when it is off, rather than a box holding a cross.**
+    // The tick says yes and its absence says no, which is what makes a run of
+    // them scannable — a column of ticks and crosses is two symbols to tell
+    // apart at every row, where a column of ticks is one to count.
+    //
+    // The box is drawn by the stylesheet rather than by a glyph of its own:
+    // there is no empty-box icon in the set, and a box that is a border is one
+    // that takes the control's own colour when it is active without a second
+    // rule saying so.
+    let body = match &props.label {
+        Some(label) if props.check => html! {
+            <>
+                <span class="switch-box" aria-hidden="true">
+                    if on {
+                        <span class="icon check" />
+                    }
+                </span>
+                <span>{label.clone()}</span>
+            </>
+        },
+        // Unnamed, which is a row that has already named it: a plugin's
+        // parameter row, where the name is the row's own first column.
+        None if props.check => html! {
+            <span class="switch-box" aria-hidden="true">
+                if on {
+                    <span class="icon check" />
+                }
+            </span>
+        },
+        // The stated form: a glyph and the word for the state it is in.
+        _ => html! {
+            <>
+                <span
+                    class={classes!("icon", if on { "check" } else { "x-mark" })}
+                    aria-hidden="true"
+                />
+                <span>{l10n.text(if on { "settings-on" } else { "settings-off" })}</span>
+            </>
+        },
+    };
+
     html! {
         <button
             type="button"
-            class={classes!("form-toggle", "form-switch", on.then_some("active"))}
+            class={classes!(
+                "form-toggle",
+                "form-switch",
+                props.check.then_some("form-switch-check"),
+                on.then_some("active"),
+            )}
             aria-pressed={on.to_string()}
             disabled={props.disabled}
             data-test={props.test.clone()}
             title={props.title.clone()}
             {onclick}
         >
-            <span
-                class={classes!("icon", if on { "check" } else { "x-mark" })}
-                aria-hidden="true"
-            />
-            <span>{l10n.text(if on { "settings-on" } else { "settings-off" })}</span>
+            {body}
         </button>
     }
 }

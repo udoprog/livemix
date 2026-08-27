@@ -635,6 +635,64 @@ input[type='range']::-moz-range-thumb {
     }
 }
 
+// The checked form of the same control: a box that is ticked or empty, carrying
+// the setting's own name. See `components::switch::Props::check` for why a run
+// of settings inside one row takes this shape rather than a form row each.
+//
+// **The box takes the fill, not the control.** A switch says which state it is
+// in by lighting the whole button, which is right for one control standing in a
+// form's value column and wrong for four of them in a row: four lit buttons
+// beside a device's name reads as an alarm rather than as four answers. So this
+// form keeps an ordinary control's ground in both states and what changes is the
+// box — which is where a person looks anyway, and the only thing that has to
+// change for a tick to be a tick.
+.form-switch-check {
+    padding-inline: $padding-sm;
+
+    &.active {
+        background: $input-background-color;
+        color: $text-color;
+    }
+
+    &:hover,
+    &.active:hover {
+        background: $raised-color;
+    }
+}
+
+// The box itself. Square by construction rather than by a width and a height
+// that have to be kept in step, and sized off the line it stands on so that it
+// is the same weight as the name beside it at whatever size the page is set in.
+.switch-box {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+
+    inline-size: 1em;
+    block-size: 1em;
+
+    border: $ring-width solid $border-color;
+    border-radius: $border-radius-sm;
+    background: $sunken-color;
+
+    > .icon {
+        height: 100%;
+    }
+}
+
+// Ticked. The fill is what carries the tick, so the glyph is drawn in the colour
+// written *on* that fill rather than in the body text's — the same answer
+// `.form-toggle` gives a few rules up, and for the same reason.
+.form-switch-check.active > .switch-box {
+    border-color: $primary-color;
+    background: $primary-color;
+
+    > .icon {
+        --icon-color: #{$dark-text-color};
+    }
+}
+
 // A run of toggles read *across* as well as down: every row is a name and the
 // value belonging to it, with a rule between the two. An interface and the
 // address it offers, a choice and the field that fills it in.

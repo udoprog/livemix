@@ -313,6 +313,38 @@ h6 {
     }
 }
 
+// **A button that is *in* a state says so, and it says so off the attribute that
+// already knows.**
+//
+// Eight buttons across the settings pages carried a `pressed` class that no
+// stylesheet has ever defined — a MIDI device's role, its motors, its sharing, a
+// subscription, the UDP switch, the jitter depth. Every one of them set
+// `aria-pressed` correctly beside it, so a screen reader could say which was on
+// and a person could not: the buttons were identical whatever they were set to.
+// That is the whole of the complaint they generated.
+//
+// Read off `aria-pressed` rather than by giving that class a rule at last, and
+// the difference is the point: the class was a second place to say the same
+// thing and it is the one that fell out of step. What is on the element is now
+// the only answer, so a control drawn as pressed *is* announced as pressed and
+// the two cannot silently part company again. `_matrix.scss` already reads the
+// same attribute for the same reason.
+//
+// The fill is `.form-toggle.active`'s, since the two are the same claim, and a
+// desk with two shades of "this one is on" is a desk where neither reads as a
+// state and both read as a colour.
+.btn[aria-pressed='true'] {
+    background: $primary-color;
+    color: $dark-text-color;
+
+    // What is drawn on a fill takes the colour of what is written on it; see
+    // `.form-toggle`, where the same override is argued at length.
+    .icon,
+    .tap {
+        --icon-color: currentColor;
+    }
+}
+
 // A run of chips, wrapping onto as many lines as it needs. Unlike `.segmented`
 // these stay separate controls: what is being picked is one of several things
 // that go on existing, not one setting out of a list of its possible values.

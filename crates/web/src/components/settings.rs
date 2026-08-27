@@ -2034,7 +2034,7 @@ impl Settings {
                     <div class="form-reading-row">
                         <button
                             type="button"
-                            class={classes!("btn", udp_on.then_some("pressed"))}
+                            class="btn"
                             data-test="peers-udp"
                             aria-pressed={udp_on.to_string()}
                             onclick={toggle}
@@ -2162,7 +2162,7 @@ impl Settings {
                             html! {
                                 <button
                                     type="button"
-                                    class={classes!("btn", (depth == which).then_some("pressed"))}
+                                    class="btn"
                                     data-test={format!("peers-jitter-{which}")}
                                     aria-pressed={(depth == which).to_string()}
                                     disabled={!udp_on}
@@ -2513,7 +2513,7 @@ impl Settings {
                 html! {
                     <button
                         type="button"
-                        class={classes!("btn", on.then_some("pressed"))}
+                        class="btn"
                         data-test="server-satellite"
                         aria-pressed={on.to_string()}
                         onclick={link.callback(move |_: MouseEvent| Msg::SetSatellite(!on))}
@@ -2914,19 +2914,17 @@ impl Settings {
             // switches a device to a port and back has not changed their mind
             // about whether it has motors.
             let feedback = (device.role == api::MidiRole::Surface).then(|| {
-                let on = device.feedback;
-                let toggle = link.callback(move |_: MouseEvent| Msg::SetMidiFeedback(id, !on));
+                let onchange = link.callback(move |on| Msg::SetMidiFeedback(id, on));
 
                 html! {
-                    <button
-                        class={classes!("btn", on.then_some("pressed"))}
-                        data-test="midi-feedback"
-                        aria-pressed={on.to_string()}
+                    <Switch
+                        check=true
+                        on={device.feedback}
+                        label={self.l10n.text("midi-feedback")}
                         title={self.l10n.text("midi-feedback-hint")}
-                        onclick={toggle}
-                    >
-                        {self.l10n.text("midi-feedback")}
-                    </button>
+                        test="midi-feedback"
+                        {onchange}
+                    />
                 }
             });
 
@@ -2940,19 +2938,17 @@ impl Settings {
             // feedback is held: switching a device to a port and back is not
             // changing your mind about who may listen to it.
             let advertise = (device.role == api::MidiRole::Surface).then(|| {
-                let on = device.advertise;
-                let toggle = link.callback(move |_: MouseEvent| Msg::SetMidiAdvertise(id, !on));
+                let onchange = link.callback(move |on| Msg::SetMidiAdvertise(id, on));
 
                 html! {
-                    <button
-                        class={classes!("btn", on.then_some("pressed"))}
-                        data-test="midi-advertise"
-                        aria-pressed={on.to_string()}
+                    <Switch
+                        check=true
+                        on={device.advertise}
+                        label={self.l10n.text("midi-advertise")}
                         title={self.l10n.text("midi-advertise-hint")}
-                        onclick={toggle}
-                    >
-                        {self.l10n.text("midi-advertise")}
-                    </button>
+                        test="midi-advertise"
+                        {onchange}
+                    />
                 }
             });
 
@@ -2961,7 +2957,8 @@ impl Settings {
 
                 html! {
                     <button
-                        class={classes!("btn", (device.role == which).then_some("pressed"))}
+                        class="btn"
+                        aria-pressed={(device.role == which).to_string()}
                         data-test={format!("midi-role-{which}")}
                         onclick={role.reform(move |_: MouseEvent| which)}
                     >
@@ -3182,12 +3179,12 @@ impl Settings {
         let id = device.device;
 
         let listening = subscription.is_some();
-        let listen = link.callback(move |_: MouseEvent| Msg::Subscribe(machine, id, !listening));
+        let listen = link.callback(move |on| Msg::Subscribe(machine, id, on));
 
         // Whether *this* machine is the one driving it, which is what the far
         // end said and not what this one asked for.
         let driving = subscription.is_some_and(|subscription| subscription.driving);
-        let drive = link.callback(move |_: MouseEvent| Msg::Drive(machine, id, !driving));
+        let drive = link.callback(move |on| Msg::Drive(machine, id, on));
 
         // Held by somebody else, which is a state rather than a refusal: the
         // press is there and it is not this machine's to press. Read off what
@@ -3201,37 +3198,31 @@ impl Settings {
                 <span class="form-label">{device.name.clone()}</span>
 
                 <span class="form-value segmented">
-                    <button
-                        class={classes!("btn", listening.then_some("pressed"))}
-                        data-test="midi-shared-listen"
-                        aria-pressed={listening.to_string()}
+                    <Switch
+                        check=true
+                        on={listening}
+                        label={self.l10n.text("midi-shared-listen")}
                         title={self.l10n.text("midi-shared-listen-hint")}
-                        onclick={listen}
-                    >
-                        {self.l10n.text("midi-shared-listen")}
-                    </button>
+                        test="midi-shared-listen"
+                        onchange={listen}
+                    />
 
                     // Only where there is anything to drive. A device with no
                     // motors has nothing to be told, so a press on it would do
                     // nothing whoever held it.
                     if device.feedback {
-                        <button
-                            class={classes!(
-                                "btn",
-                                driving.then_some("pressed"),
-                                taken.then_some("disabled"),
-                            )}
-                            data-test="midi-shared-drive"
-                            aria-pressed={driving.to_string()}
+                        <Switch
+                            check=true
+                            on={driving}
+                            label={self.l10n.text("midi-shared-drive")}
                             disabled={taken || !listening}
                             title={self.l10n.text(match taken {
                                 true => "midi-shared-drive-taken",
                                 false => "midi-shared-drive-hint",
                             })}
-                            onclick={drive}
-                        >
-                            {self.l10n.text("midi-shared-drive")}
-                        </button>
+                            test="midi-shared-drive"
+                            onchange={drive}
+                        />
                     }
                 </span>
             </div>

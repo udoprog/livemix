@@ -15,8 +15,8 @@ use yew::prelude::*;
 
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::{
-    Channel, ControlAddress, PluginOutsWatch, PluginPicker, SampleSource, TapSelect, plugin_curve,
-    plugin_icon, tap_glyph,
+    Channel, ControlAddress, PluginOutsWatch, PluginPicker, SampleSource, Switch, TapSelect,
+    plugin_curve, plugin_icon, tap_glyph,
 };
 use crate::l10n::L10n;
 use crate::param::{STEPS, format_value, from_slider, label_of, to_slider};
@@ -1816,13 +1816,21 @@ impl Plugins {
 
         let body = match param.unit {
             Unit::Bool => {
-                let checked = value >= 0.5;
-                let onchange = link.callback(move |_: Event| {
-                    Msg::SetParam(id, param, if checked { 0.0 } else { 1.0 })
-                });
+                let onchange = link
+                    .callback(move |on: bool| Msg::SetParam(id, param, if on { 1.0 } else { 0.0 }));
 
+                // Unnamed, because the row it stands in is the name — see
+                // `Switch::check`, which is the form for a control that has
+                // already been named by what it sits beside.
+                //
+                // **A component rather than the browser's own checkbox**, which
+                // this was: the one native input left in the frontend, drawn in
+                // whatever shape the platform chose, sized by nothing this
+                // application decides, and with no `data-test` for the suite to
+                // find it by. A parameter that is on or off is the same claim a
+                // setting makes, so it wears the same control.
                 html! {
-                    <input type="checkbox" {checked} {onchange} />
+                    <Switch check=true on={value >= 0.5} test={param.key} {onchange} />
                 }
             }
             // A choice cycles on click rather than opening a menu. With a
