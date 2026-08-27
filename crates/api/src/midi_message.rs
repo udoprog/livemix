@@ -36,6 +36,14 @@ const BEND: u8 = 0xe0;
 /// Everything at or above this is a system message and has no channel in it.
 const SYSTEM: u8 = 0xf0;
 
+/// What tells a status byte from a data byte. Every data byte in MIDI 1.0 is
+/// `0x00..=0x7f`; anything at or above this is a message starting.
+///
+/// The same number as [`NOTE_OFF`], which is the lowest status there is, and
+/// named separately because the two are asked different questions: one is
+/// "which message is this", the other "is this a message at all".
+const SYSTEM_MIN: u8 = 0x80;
+
 /// What a pitch bend reads as when it is centred, which is what its two
 /// seven-bit halves say at rest.
 pub const BEND_CENTRE: i32 = 8192;
@@ -129,7 +137,7 @@ impl MidiMessage {
             return MidiMessage::Unknown;
         };
 
-        if status < NOTE_OFF {
+        if status < SYSTEM_MIN {
             // A data byte where a status byte should be: running status, or a
             // continuation of something this was not given the start of.
             return MidiMessage::Unknown;
@@ -140,8 +148,24 @@ impl MidiMessage {
         }
 
         let channel = status & 0x0f;
-        let a = data.get(1).copied();
-        let b = data.get(2).copied();
+
+        // **A data byte has its high bit clear, and one that does not is the
+        // next message rather than this one's.** That is the whole of how MIDI
+        // 1.0 says where a message ends, and taking a status byte as a value is
+        // reading past the end into somebody else's bytes: a note-on whose
+        // velocity is `0xcf` is a note-on that was cut short and a new message
+        // beginning, not a key struck at 207.
+        //
+        // It matters because nothing upstream filters this. The graph hands
+        // over whatever arrived — a UMP packet a newer bridge sent, a run cut
+        // by a full buffer — and a value out of range is drawn by the monitor,
+        // scaled by a mapping, and read as a velocity by a meter. Found by
+        // `arbitrary_bytes_are_read_without_panicking_or_lying`, on bytes no
+        // working surface sends and any wire can carry.
+        let data_byte = |index: usize| data.get(index).copied().filter(|b| *b < SYSTEM_MIN);
+
+        let a = data_byte(1);
+        let b = data_byte(2);
 
         let voice = |kind, number, value, held| MidiMessage::Voice {
             control: MidiControl {
@@ -206,7 +230,10 @@ impl MidiMessage {
 
 #[cfg(test)]
 mod tests {
-    use super::{BEND_CENTRE, MidiControl, MidiControlKind, MidiMessage};
+    use super::{
+        AFTERTOUCH, BEND, BEND_CENTRE, CONTROLLER, MidiControl, MidiControlKind, MidiMessage,
+        NOTE_OFF, NOTE_ON, PRESSURE, PROGRAM,
+    };
 
     fn control(channel: u8, kind: MidiControlKind, number: u8) -> MidiControl {
         MidiControl {
@@ -299,5 +326,123 @@ mod tests {
         assert_eq!(MidiMessage::read(&[]), MidiMessage::Unknown);
         assert_eq!(MidiMessage::read(&[0x20, 0x90, 60]), MidiMessage::Unknown);
         assert_eq!(MidiMessage::read(&[0x90, 60]), MidiMessage::Unknown);
+    }
+    /// **A seeded generator, because the bytes a surface sends are not the
+    /// bytes a parser has to survive.**
+    ///
+    /// Every message this reads comes off a wire that anything can be plugged
+    /// into, and the graph hands over whatever arrived — a UMP packet from a
+    /// newer bridge, a run cut in half by a full buffer, a device sending
+    /// something its own manual does not document. The four tests above cover
+    /// what a surface sends when it is working. This covers the rest, which is
+    /// the half that reaches a parser as a crash rather than as a message.
+    ///
+    /// Not a dependency and not a fuzzer: sixteen thousand cases from an
+    /// xorshift seeded by a constant, so a failure is reproducible from the
+    /// test name alone and the whole thing runs in the time an ordinary test
+    /// takes.
+    #[test]
+    fn arbitrary_bytes_are_read_without_panicking_or_lying() {
+        // xorshift64*, so the sequence is fixed and a failure repeats.
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            state = state.wrapping_mul(0x2545_f491_4f6c_dd1d);
+            state
+        };
+
+        let mut buffer = Vec::new();
+
+        for _ in 0..16_000 {
+            // Every length from nothing to longer than any MIDI 1.0 message,
+            // since truncation and overrun are different faults.
+            let len = (next() % 9) as usize;
+            buffer.clear();
+            buffer.extend((0..len).map(|_| (next() & 0xff) as u8));
+
+            let message = MidiMessage::read(&buffer);
+
+            // **The invariant every reader of this leans on.** A monitor draws
+            // the value, a mapping scales it, and a meter now reads a velocity
+            // off it: a number outside its range is a bar off the end of its
+            // scale, drawn from bytes anybody can send.
+            if let MidiMessage::Voice {
+                control,
+                value,
+                held,
+            } = message
+            {
+                let top = match control.kind {
+                    MidiControlKind::Bend => 16_383,
+                    _ => 127,
+                };
+
+                assert!(
+                    (0..=top).contains(&value),
+                    "{buffer:02x?} read as {value} for {:?}, which is outside 0..={top}",
+                    control.kind
+                );
+
+                assert!(
+                    control.channel < 16,
+                    "{buffer:02x?} read as channel {}",
+                    control.channel
+                );
+                assert!(
+                    control.number < 128,
+                    "{buffer:02x?} read as number {}",
+                    control.number
+                );
+
+                // **Only a note is ever held.** What tells a chord being played
+                // from one let go, and a knob reported as held would be a key
+                // that never lifts.
+                assert!(
+                    !held || control.kind == MidiControlKind::Note,
+                    "{buffer:02x?} read as a held {:?}",
+                    control.kind
+                );
+            }
+        }
+    }
+
+    /// **A message cut short is not guessed at.** The same rule the datagram
+    /// framing keeps: what is missing is not invented from whatever follows.
+    ///
+    /// Every voice status, truncated at every boundary below its full length.
+    /// The two that carry one data byte are the reason this is a table rather
+    /// than a loop over a constant: `PROGRAM` and `PRESSURE` are *complete* at
+    /// two bytes, so asserting three would be asserting a bug.
+    #[test]
+    fn a_message_cut_short_reads_as_unknown() {
+        for (status, full) in [
+            (NOTE_ON, 3),
+            (NOTE_OFF, 3),
+            (AFTERTOUCH, 3),
+            (CONTROLLER, 3),
+            (BEND, 3),
+            (PROGRAM, 2),
+            (PRESSURE, 2),
+        ] {
+            let whole = [status | 0x05, 0x40, 0x40];
+
+            for cut in 0..full {
+                assert_eq!(
+                    MidiMessage::read(&whole[..cut]),
+                    MidiMessage::Unknown,
+                    "{:02x?} cut to {cut} was read as a message",
+                    &whole[..full]
+                );
+            }
+
+            assert_ne!(
+                MidiMessage::read(&whole[..full]),
+                MidiMessage::Unknown,
+                "{:02x?} is a whole message and was not read as one",
+                &whole[..full]
+            );
+        }
     }
 }
