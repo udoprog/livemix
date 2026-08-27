@@ -88,7 +88,7 @@ enum Command {
 }
 
 fn main() -> Result<()> {
-    let root = workspace_root();
+    let root = workspace_root()?;
     let cli = Cli::parse();
 
     match &cli.command {
@@ -118,14 +118,36 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// The workspace root, derived from this crate's manifest dir (`<root>/crates/tools`) at
-/// compile time, so paths don't depend on the current working directory.
-fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .expect("tools crate manifest dir has a workspace root two levels up")
-        .to_path_buf()
+/// The workspace root, derived from this crate's manifest dir (`<root>/crates/tools`).
+///
+/// **Read at runtime rather than baked in with `env!`.** A compiled-in path is the path
+/// this crate had when the binary was last *built*, and cargo does not rebuild a binary
+/// whose sources have not changed — so after a worktree is renamed, a cached `tools`
+/// resolves everything against a directory that no longer exists. That surfaced as
+/// [`ensure_submodule`] reporting a submodule missing from a path nobody recognised, and
+/// prescribing a `git submodule update` that fixed nothing.
+fn workspace_root() -> Result<PathBuf> {
+    if let Some(dir) = std::env::var_os("CARGO_MANIFEST_DIR") {
+        if let Some(root) = Path::new(&dir).ancestors().nth(2) {
+            return Ok(root.to_path_buf());
+        }
+    }
+
+    // Run directly rather than through cargo, so there is no manifest dir to work back
+    // from. Find the root by what is in it instead.
+    let from = std::env::current_dir().context("Locating the current directory")?;
+
+    for candidate in from.ancestors() {
+        if candidate.join("Cargo.toml").is_file() && candidate.join("crates").is_dir() {
+            return Ok(candidate.to_path_buf());
+        }
+    }
+
+    bail!(
+        "Could not locate the workspace root from {}.\n\
+         Run through cargo (`cargo run -p tools -- ...`), or from inside the workspace.",
+        from.display()
+    )
 }
 
 /// Confirm a 3rdparty submodule is initialized by probing a path that only exists once it

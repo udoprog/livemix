@@ -68,24 +68,46 @@ const PLATFORM: &str = if cfg!(all(target_os = "windows", target_arch = "x86_64"
 
 /// The workspace root, worked out from where this crate is.
 ///
-/// `CARGO_MANIFEST_DIR` is `crates/e2e`, and it is baked in at compile time —
-/// which is right, because what is wanted is the tree this binary was built
-/// from, not whatever directory it happens to be run in.
-fn workspace() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .to_path_buf()
+/// `CARGO_MANIFEST_DIR` is `crates/e2e`, and it is read **at runtime**. It was
+/// once baked in with `env!`, on the argument that what is wanted is the tree
+/// this binary was built from rather than whatever directory it is run in —
+/// which sounds right and is not. Cargo does not rebuild a binary whose sources
+/// have not changed, so "the tree it was built from" can be a tree that has
+/// since been renamed or deleted, and the cached driver is then looked for
+/// somewhere that no longer exists. What is actually wanted is the tree it is
+/// being run *against*, and that is what cargo puts in the environment.
+fn workspace() -> Result<PathBuf> {
+    if let Some(dir) = std::env::var_os("CARGO_MANIFEST_DIR") {
+        if let Some(root) = Path::new(&dir).parent().and_then(Path::parent) {
+            return Ok(root.to_path_buf());
+        }
+    }
+
+    // Run outside cargo, so there is no manifest dir to work back from. Find
+    // the root by what is in it instead.
+    let from = std::env::current_dir().context("Locating the current directory")?;
+
+    for candidate in from.ancestors() {
+        if candidate.join("Trunk.toml").is_file() && candidate.join("crates").is_dir() {
+            return Ok(candidate.to_path_buf());
+        }
+    }
+
+    bail!(
+        "Could not locate the workspace root from {}.\n\
+         Run under cargo, or from inside the workspace.",
+        from.display()
+    )
 }
 
 /// Where a fetched driver for `engine` is, whether or not it is there yet.
-pub(crate) fn cached(engine: Engine) -> PathBuf {
+pub(crate) fn cached(engine: Engine) -> Result<PathBuf> {
     let name = match cfg!(windows) {
         true => format!("{}.exe", engine.driver()),
         false => engine.driver().to_owned(),
     };
 
-    workspace().join(CACHE).join(name)
+    Ok(workspace()?.join(CACHE).join(name))
 }
 
 /// Fetch a driver for `engine` into [`cached`], and answer where it went.
@@ -129,7 +151,7 @@ pub(crate) fn fetch(engine: Engine) -> Result<PathBuf> {
         .bytes()
         .with_context(|| anyhow!("Reading {url}"))?;
 
-    let at = cached(engine);
+    let at = cached(engine)?;
 
     let dir = at.parent().context("the cache has a parent")?;
     fs::create_dir_all(dir).with_context(|| anyhow!("Creating {}", dir.display()))?;

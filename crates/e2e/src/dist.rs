@@ -95,12 +95,34 @@ pub(crate) fn target_dir() -> Result<PathBuf> {
 /// Two levels up from this crate, and taken from cargo rather than from the
 /// current directory, which is the crate under test for `cargo test -p e2e` and
 /// the root for `cargo test --workspace`.
+///
+/// **Read at runtime rather than baked in with `env!`.** A compiled-in path is
+/// the path this crate had when the test binary was last *built*, and cargo
+/// does not rebuild one whose sources have not changed — so after a worktree is
+/// renamed, a cached binary looks for the built frontend in a tree that no
+/// longer exists. Taking it from cargo is still right; taking it from the
+/// cargo that *built* this rather than the cargo that *ran* it is not.
 fn workspace_root() -> Result<PathBuf> {
-    Ok(Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .context("locating the workspace root")?
-        .to_owned())
+    if let Some(dir) = std::env::var_os("CARGO_MANIFEST_DIR") {
+        if let Some(root) = Path::new(&dir).parent().and_then(Path::parent) {
+            return Ok(root.to_owned());
+        }
+    }
+
+    // Run outside cargo, so there is no manifest dir to work back from. Find
+    // the root by what is in it instead.
+    let from = std::env::current_dir().context("locating the current directory")?;
+
+    for candidate in from.ancestors() {
+        if candidate.join("Trunk.toml").is_file() && candidate.join("crates").is_dir() {
+            return Ok(candidate.to_owned());
+        }
+    }
+
+    bail!(
+        "locating the workspace root from {} — run under cargo, or from inside the workspace",
+        from.display()
+    )
 }
 
 async fn resolve() -> Result<PathBuf> {

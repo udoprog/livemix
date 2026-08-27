@@ -110,7 +110,7 @@ impl Engine {
             return Some(path);
         }
 
-        let cached = crate::fetch::cached(self);
+        let cached = crate::fetch::cached(self).ok()?;
         cached.is_file().then_some(cached)
     }
 
