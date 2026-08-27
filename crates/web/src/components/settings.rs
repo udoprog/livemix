@@ -262,9 +262,7 @@ pub(crate) enum Msg {
     /// the `port.alias`es of one endpoint group where the node is a bridge
     /// carrying several. Carried whole rather than rebuilt here, because what
     /// tells those two apart is the shape of the graph the row was drawn from.
-    AddMidiDevice(api::Rule),
     /// What livemix does with what one device sends.
-    SetMidiRole(api::MidiDeviceId, api::MidiRole),
     /// Whether livemix tells one device where its controls are.
     SetMidiFeedback(api::MidiDeviceId, bool),
     /// Whether a machine on the far end of a link may listen to one device.
@@ -975,50 +973,6 @@ impl Component for Settings {
                 self.store_tracks(ctx, next);
                 true
             }
-            Msg::AddMidiDevice(rule) => {
-                let device = api::MidiDevice {
-                    rule,
-                    // Unnamed: the page draws what the device calls itself,
-                    // which is what somebody just pressed. Storing a copy would
-                    // be a second name to keep in step with the first.
-                    name: None,
-                    role: api::MidiRole::default(),
-                    // Off until somebody says the hardware has something to
-                    // move; see `api::MidiDevice::feedback`.
-                    feedback: false,
-                    // And off until somebody says other machines may listen to
-                    // it. Naming a device here is telling *this* desk about it;
-                    // handing it to whoever is on the network is a second thing
-                    // to say, and it is said in the row rather than assumed.
-                    advertise: false,
-                    // Present: this is somebody adding a device, which is the
-                    // opposite of retiring one.
-                    gone: false,
-                };
-
-                if let Some(payload) = device.encode() {
-                    self.global.set_config(
-                        api::MidiDevice::key(api::MidiDeviceId::new(crate::ui::random_u64())),
-                        payload,
-                        api::MidiDevice::SCOPE,
-                    );
-                }
-
-                true
-            }
-            Msg::SetMidiRole(id, role) => self.edit_midi_device(id, |device| {
-                if device.role == role {
-                    return false;
-                }
-
-                device.role = role;
-                true
-            }),
-            // **Taking a device up is a row, and letting it go is its absence.**
-            // The same shape a graph link has: what is stored is that this desk
-            // wants it, and a device that stops being shared leaves the row
-            // exactly where it was — for the reason a rule naming an unplugged
-            // device stays a rule.
             Msg::Subscribe(machine, device, listening) => {
                 let key = api::Subscription::key(machine, device);
 
@@ -2948,7 +2902,6 @@ impl Settings {
                 .or_else(|| present.map(|offer| offer.label.clone()))
                 .unwrap_or_else(|| device.rule.to_string());
 
-            let role = link.callback(move |role| Msg::SetMidiRole(id, role));
             let remove = link.callback(move |_: MouseEvent| Msg::RemoveMidiDevice(id));
             let restore = link.callback(move |_: MouseEvent| Msg::RestoreMidiDevice(id));
 
@@ -3010,24 +2963,6 @@ impl Settings {
                 }
             });
 
-            let roles = api::MidiRole::ALL.into_iter().map(|which| {
-                let role = role.clone();
-
-                html! {
-                    <button
-                        class="btn"
-                        aria-pressed={(device.role == which).to_string()}
-                        data-test={format!("midi-role-{which}")}
-                        onclick={role.reform(move |_: MouseEvent| which)}
-                    >
-                        {self.l10n.text(match which {
-                            api::MidiRole::Surface => "midi-role-surface",
-                            api::MidiRole::Port => "midi-role-port",
-                        })}
-                    </button>
-                }
-            });
-
             html! {
                 <div class="form-field" data-test="midi-device" data-gone={gone.to_string()}>
                     <span class="form-label">
@@ -3060,7 +2995,7 @@ impl Settings {
                     // overflow, and before that they shrank until `Control
                     // surface` read `ur`.
                     <span class="form-value chips">
-                        <span class="segmented">{for roles}</span>
+                        <span class="segmented">{midi_devices::roles(&self.global, &self.l10n, id, device.role)}</span>
                         {feedback}
                         {advertise}
 

@@ -102,8 +102,6 @@ pub(crate) enum Msg {
     Scrolled,
     /// Something the device list reads has moved: the graph, or a stored row.
     Changed,
-    /// Name a device the graph is offering, so the desk starts listening to it.
-    Connect(api::Rule),
     /// Bring a retired device back, which is *not* adding it again: the
     /// identifier is what its mappings name, and adding would mint a new one.
     Restore(api::MidiDeviceId),
@@ -295,12 +293,6 @@ impl Component for MidiMonitor {
             }
             Msg::Changed => true,
             Msg::Ignore => false,
-            Msg::Connect(rule) => {
-                midi_devices::add(&self.global, rule);
-                // The write comes back as a config change and redraws then, so
-                // saying yes here would draw the list once against the old rows.
-                false
-            }
             Msg::Restore(id) => midi_devices::retire(&self.global, id, false),
         }
     }
@@ -652,6 +644,14 @@ impl MidiMonitor {
                         <span class="form-label">{device.label(id)}</span>
                         <span class="form-value">
                             <span class="form-hint">{self.l10n.text(hint)}</span>
+
+                            // **The commonest reason this window is empty is a
+                            // device in the wrong role**, and until now the only
+                            // way to say so was the settings page. It is the
+                            // same control drawn from the same place, so the two
+                            // windows cannot disagree about what the roles are.
+                            {midi_devices::roles(&self.global, &self.l10n, id, device.role)}
+
                             {action}
                         </span>
                     </div>
