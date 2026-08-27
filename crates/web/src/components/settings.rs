@@ -104,14 +104,19 @@ pub(crate) enum SettingsTab {
     /// to undo: an arrangement is made by moving windows, not by filling in a
     /// form, so the page for it is where you go to give that up.
     Layout,
-    /// Which other livemix instances this one is joined to, and the key one has
-    /// to present to join this one.
+    /// Which other livemix instances this one is joined to, the key one has to
+    /// present to join this one, and how signal is carried between them.
     ///
     /// Beside the server page, because both are about how this machine is
     /// reached across a network rather than about what it does to a signal —
     /// and because the address a peer is given is the address the server page
     /// is about, read from the other side.
-    Peers,
+    ///
+    /// Named for the network rather than for the peers on it: a link is what
+    /// this page is mostly about, but the transport under one is here too, and
+    /// somebody looking for which port signal arrives on was not looking for a
+    /// list of machines.
+    Network,
     /// Which MIDI devices this desk listens to, and as what.
     ///
     /// Beside the audio page rather than among the mixing ones: both are about
@@ -142,7 +147,7 @@ impl SettingsTab {
         // And beside it, for the reason it is: one is where this machine
         // listens and the other is what it dials, which are one subject read
         // from two ends.
-        Self::Peers,
+        Self::Network,
         Self::Startup,
         Self::Layout,
     ];
@@ -164,7 +169,7 @@ impl SettingsTab {
             Self::Audio => "audio-title",
             Self::Startup => "startup-title",
             Self::Server => "server-title",
-            Self::Peers => "peers-title",
+            Self::Network => "network-title",
             Self::Midi => "midi-title",
             Self::Tracks => "tracks-title",
             Self::Layout => "layout-title",
@@ -184,7 +189,7 @@ impl SettingsTab {
             Self::Audio => "audio",
             Self::Startup => "startup",
             Self::Server => "server",
-            Self::Peers => "peers",
+            Self::Network => "network",
             Self::Midi => "midi",
             Self::Tracks => "tracks",
             Self::Layout => "layout",
@@ -210,7 +215,7 @@ impl SettingsTab {
             // Two of something joined, which is what a link is. The server page
             // beside it wears the globe: one machine on a network, and this is
             // two of them.
-            Self::Peers => "link",
+            Self::Network => "link",
             // The glyph a MIDI strip wears on the desk, so the page and the
             // channels it is about are recognizable as one subject.
             Self::Midi => "musical-note",
@@ -420,7 +425,7 @@ pub(crate) struct Settings {
     _autostart: Listener<()>,
     _server: Listener<()>,
     /// Where the links to other livemix instances stand, which is the one thing
-    /// on the peers page that moves without anybody touching it.
+    /// on the network page that moves without anybody touching it.
     _peers: Listener<()>,
     _shared_devices: Listener<()>,
     _ports: Listener<crate::state::Change<api::PortId>>,
@@ -1184,7 +1189,7 @@ impl Component for Settings {
             SettingsTab::Solo => self.solo_page(ctx),
             SettingsTab::Startup => self.startup_page(ctx),
             SettingsTab::Server => self.server_page(ctx),
-            SettingsTab::Peers => self.peers_page(ctx),
+            SettingsTab::Network => self.network_page(ctx),
             SettingsTab::Midi => self.midi_page(ctx),
             SettingsTab::Tracks => self.tracks_page(ctx),
             SettingsTab::Layout => self.layout_page(ctx),
@@ -1868,7 +1873,7 @@ impl Settings {
     /// other one, and pastes it beside this machine's address. A page that
     /// showed only the peers would be a page that never explains where the key
     /// somebody is being asked for comes from.
-    fn peers_page(&self, ctx: &Context<Self>) -> Html {
+    fn network_page(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
         let peers = self.peers();
 

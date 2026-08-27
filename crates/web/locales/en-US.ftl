@@ -749,9 +749,14 @@ startup-hint-detail = Your session's own startup settings can change it too; whi
 startup-unsupported = livemix cannot install itself to start with the session here.
 startup-unsupported-detail = This system has no mechanism livemix knows how to write to, so starting with the session can only be set up by hand.
 
-## Peers (settings.rs)
+## Network (settings.rs)
 
-peers-title = Peers
+# The page is named for the network rather than for the peers listed on it: the
+# links are most of what is here, but the transport they are carried over is
+# here too, and somebody looking for which port signal arrives on was not
+# looking for a list of machines. The keys below stay spelled `peers-` because
+# that is still what each one of them is about.
+network-title = Network
 peers-hint = Other livemix instances this one is joined to.
 peers-hint-detail = A link is one link and it is set up from one side: type the other machine's address and paste its key, and once it is up both ends can route to each other. The far end needs no entry for this one.
 # Said on the page rather than only in the manual. A credential trusted for more

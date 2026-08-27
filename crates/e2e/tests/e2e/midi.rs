@@ -180,9 +180,9 @@ pub async fn a_bridged_keyboard_is_offered_by_its_own_name(
     Ok(())
 }
 
-/// The peers tab, and what is on it before anybody has joined anything.
+/// The network tab, and what is on it before anybody has joined anything.
 const SETTINGS_ENTRY: &str = "toolbar-settings";
-const PEERS_TAB: &str = "[data-test='settings-tab-peers']";
+const NETWORK_TAB: &str = "[data-test='settings-tab-network']";
 const OWN_KEY: &str = "[data-test='peers-own-key']";
 const PEER: &str = "[data-test='peer']";
 const ADD_ADDRESS: &str = "[data-test='peer-add-address']";
@@ -208,7 +208,7 @@ pub async fn a_peer_is_joined_with_an_address_and_a_key(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(PEERS_TAB).await?.click().await?;
+    driver.find_one_by(NETWORK_TAB).await?.click().await?;
 
     let key = driver.find_one_by(OWN_KEY).await?.text().await?;
     ensure!(!key.is_empty(), "the machine has no key to be joined with");
@@ -295,7 +295,7 @@ pub async fn two_mixers_join_and_say_when_one_goes(
 
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(PEERS_TAB).await?.click().await?;
+    driver.find_one_by(NETWORK_TAB).await?.click().await?;
 
     driver
         .find_one_by(ADD_ADDRESS)
@@ -407,7 +407,7 @@ pub async fn a_peers_ports_are_drawn_on_both_sides(
     add_midi_channels(driver).await?;
 
     driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(PEERS_TAB).await?.click().await?;
+    driver.find_one_by(NETWORK_TAB).await?.click().await?;
 
     driver
         .find_one_by(ADD_ADDRESS)

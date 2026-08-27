@@ -10,7 +10,7 @@ it exactly as you wire anything else out there.
 ## Making one
 
 A link is set up from **one** side. On the machine you want to reach, open
-**Settings → Peers** and copy its key. On this one, add a peer: its address, the
+**Settings → Network** and copy its key. On this one, add a peer: its address, the
 key you copied, and optionally what you want to call it here.
 
 The address is the same thing that machine's own **Address** page is about, read
@@ -114,7 +114,7 @@ reliable rather than fast: a packet lost anywhere holds up everything behind it,
 so the delay is set by the network's worst moment and not by its usual one. That
 is comfortably fine for MIDI, and it is not a monitoring path.
 
-**Take datagrams**, on the Peers page, opens a second door. Signal then goes
+**Take datagrams**, on the Network page, opens a second door. Signal then goes
 straight to this machine instead, which is faster and which can lose the odd
 block — that is the trade, and it is the right way round for something you are
 listening to: a lost block is a gap rather than everything behind it waiting.
