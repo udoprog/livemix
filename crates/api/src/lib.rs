@@ -6844,12 +6844,16 @@ pub struct PeerFaults {
     /// showing this and nothing else is one asking for a depth rather than one
     /// on a failing wire. See `network::jitter`.
     pub late: u64,
-    /// Messages this machine could not take.
+    /// Signal that arrived and was not played.
     ///
-    /// Not the network's fault and not the far end's: the handover to the audio
-    /// thread filled up, which means this desk was not draining it. Reported
-    /// beside the other two so that a fault here is not spent looking at a wire
-    /// that was carrying perfectly.
+    /// Not the network's fault and not the far end's: it crossed. Either the
+    /// handover to the audio thread filled up, or a feed threw blocks away to
+    /// catch up with a backlog — which are the same fault told from the two
+    /// sides of that handover, and both mean this desk did not keep up with
+    /// what it was sent.
+    ///
+    /// Counted apart from the other two so that a fault here is not an evening
+    /// spent looking at a wire that was carrying perfectly.
     pub dropped: u64,
 }
 

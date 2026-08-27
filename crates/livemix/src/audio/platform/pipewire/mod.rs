@@ -215,6 +215,14 @@ impl<'a> AudioBackend<'a> {
                 self.bridge.engine.ring();
             }
 
+            // And what the feeds threw away catching up with a backlog, which
+            // is here for the reason ringing is: it takes a lock, and a cycle
+            // may not. A desk that is keeping up says nothing, so this is a
+            // walk of a short vector and no lock at all. See `Engine::skipped`.
+            for (_, feed) in self.bridge.feeds.iter_mut() {
+                self.bridge.engine.skipped(feed.at().link, feed.take_late());
+            }
+
             // Bounded only while the diagnostic is on, and by exactly its
             // period, so an idle desk still reports and a busy one is not woken
             // for it.

@@ -162,6 +162,16 @@ pub(crate) struct Engine {
     /// it does not. A bell of its own holds a permit until its link comes back
     /// to it, so there is no instant at which one can be missed.
     bells: Mutex<HashMap<LinkId, Arc<tokio::sync::Notify>>>,
+    /// Blocks the audio thread threw away to catch up, per link.
+    ///
+    /// Written from the control pass and drained by the link, which is why it
+    /// is here rather than left in the feeds: a feed is torn down and rebuilt
+    /// whenever the wiring moves, and a count that lived there would go with it
+    /// every time somebody dragged a cable. See `Engine::skipped`.
+    ///
+    /// Absent rather than zero for a link that is keeping up, so a desk with
+    /// nothing wrong never touches this at all.
+    skipped: Mutex<HashMap<LinkId, u64>>,
 }
 
 /// What one link has to send, and the buffers it said it with last time.
@@ -568,6 +578,25 @@ impl Engine {
         }
     }
 
+    /// Say that a feed threw blocks away to catch up with a backlog.
+    ///
+    /// **Called from the audio thread's control pass**, beside [`Engine::ring`]
+    /// and for the same reason it is there rather than in a cycle: this takes a
+    /// lock. A desk that is keeping up never calls it at all, because there is
+    /// nothing to say — which is what keeps the ordinary case free.
+    ///
+    /// Counted against the link rather than the stream, because a person asks
+    /// about a link. Added to the handover's own drops in [`Engine::faults`]:
+    /// the ring filling up and a feed skipping ahead are the same fault told
+    /// from two places, and both are this machine's rather than the wire's.
+    pub(crate) fn skipped(&self, link: LinkId, blocks: u32) {
+        if blocks == 0 {
+            return;
+        }
+
+        *self.skipped.lock().entry(link).or_default() += u64::from(blocks);
+    }
+
     /// What one link has failed to carry since this was last asked.
     ///
     /// **Drained rather than read**, so that two callers cannot both be told
@@ -594,6 +623,12 @@ impl Engine {
             // these arrived and this machine had nowhere to put them. See
             // `api::PeerFaults::dropped`.
             faults.dropped += u64::from(entry.tx.take_dropped());
+        }
+
+        // And what the audio thread threw away catching up, which is the same
+        // fault from the other side of the handover; see `Engine::skipped`.
+        if let Some(skipped) = self.skipped.lock().remove(&link) {
+            faults.dropped += skipped;
         }
 
         faults
@@ -1028,6 +1063,49 @@ mod tests {
             (0, 0),
             "this end's own backlog was reported as the network's fault"
         );
+    }
+
+    /// **A feed that skipped ahead is the same fault as a ring that filled
+    /// up**, and lands in the same number: both are signal that arrived and was
+    /// not played, and both mean this desk did not keep up.
+    ///
+    /// Kept out of the engine's own maps for a reason worth asserting: a feed
+    /// is torn down and rebuilt whenever the wiring moves, so a count that
+    /// lived in one would reset every time somebody dragged a cable.
+    #[test]
+    fn what_a_feed_skipped_is_counted_against_its_link() {
+        let engine = Engine::default();
+        let link = LinkId::next();
+        let other = LinkId::next();
+
+        // Nothing yet, and a desk that is keeping up says nothing rather than
+        // saying zero.
+        engine.skipped(link, 0);
+        assert_eq!(engine.faults(link), api::PeerFaults::default());
+
+        // Two feeds on one link, each having caught up once.
+        engine.skipped(link, 3);
+        engine.skipped(link, 2);
+        engine.skipped(other, 7);
+
+        assert_eq!(
+            engine.faults(link),
+            api::PeerFaults {
+                lost: 0,
+                late: 0,
+                dropped: 5
+            },
+            "a link was told about a feed that was not its own"
+        );
+
+        assert_eq!(
+            engine.faults(link),
+            api::PeerFaults::default(),
+            "the same skipped blocks were counted twice"
+        );
+
+        // The other link kept its own the whole time.
+        assert_eq!(engine.faults(other).dropped, 7);
     }
 
     /// **A run that took the long way round is put back in place**, and only

@@ -127,7 +127,12 @@ impl Feed {
     }
 
     /// How many blocks were skipped to catch up, since this was last asked.
-    #[allow(dead_code, reason = "read once a link reports its own health")]
+    ///
+    /// Drained by the audio thread's control pass and added to the link's own
+    /// count, beside the handover's: both are audio that arrived and was not
+    /// played, both mean this desk did not keep up with what was sent, and both
+    /// have the same answer — look at this machine rather than at the wire. See
+    /// `api::PeerFaults::dropped`.
     pub(crate) fn take_late(&mut self) -> u32 {
         core::mem::take(&mut self.late)
     }
