@@ -1190,6 +1190,18 @@ pub(crate) struct Samples {
     /// What each dynamics plugin is doing right now, for its transfer curve.
     /// Arrives alongside the meters because it changes at the same rate.
     plugins: HashMap<PluginId, PluginLevels>,
+    /// The velocity MIDI last drove each target at, and when it was told.
+    ///
+    /// **Not replaced like the levels are.** A level is published every frame
+    /// whether it moved or not, so the newest frame is the whole truth; MIDI is
+    /// published only when something arrived, so a frame carrying nothing for a
+    /// target means *nothing arrived*, not *silence*. What is kept is the last
+    /// thing that did arrive and the frame it came on, which is what lets a bar
+    /// fall away rather than vanish.
+    midi: HashMap<SampleTarget, (f32, u64)>,
+    /// Which frame this is, counted here because the wire does not number them.
+    /// Only ever compared with itself, so it needs no agreement with anything.
+    frame: u64,
     /// The graph's sample rate in Hz as of the latest spectra frame, used to
     /// define the spectrum's Nyquist limit. Zero until the first frame arrives.
     sample_rate: u32,
@@ -1202,6 +1214,8 @@ impl Samples {
         Self {
             data: HashMap::new(),
             spectra: HashMap::new(),
+            midi: HashMap::new(),
+            frame: 0,
             plugins: HashMap::new(),
             sample_rate: 0,
             spectrum_bands: Vec::new(),
@@ -1221,6 +1235,31 @@ impl Samples {
         for (id, value) in plugins {
             self.plugins.insert(*id, *value);
         }
+    }
+
+    /// Take in what MIDI moved this frame.
+    ///
+    /// The frame counter moves whether or not anything arrived, because it is
+    /// what [`Self::midi`] measures *how long ago* against: a counter that only
+    /// advanced when something arrived would leave the last thing that did
+    /// looking as though it had just happened, for ever.
+    #[inline]
+    pub(crate) fn replace_midi(&mut self, midi: &[(SampleTarget, f32)]) {
+        self.frame = self.frame.wrapping_add(1);
+
+        for (target, level) in midi {
+            self.midi.insert(*target, (*level, self.frame));
+        }
+    }
+
+    /// What MIDI last drove a target at, and how many frames ago.
+    ///
+    /// `None` where nothing has, which is what a target with no mapping on it
+    /// answers for ever.
+    #[inline]
+    pub(crate) fn midi(&self, id: SampleTarget) -> Option<(f32, u64)> {
+        let (level, at) = self.midi.get(&id).copied()?;
+        Some((level, self.frame.saturating_sub(at)))
     }
 
     /// What a plugin is doing right now, at rest if it has not reported.

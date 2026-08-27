@@ -1988,6 +1988,7 @@ impl Component for App {
                 let api::SamplesBody {
                     samples,
                     plugins,
+                    midi,
                     transport,
                 } = match packet.decode_event() {
                     Ok(body) => body,
@@ -2002,6 +2003,7 @@ impl Component for App {
                     let mut borrow = self.samples.samples().borrow_mut();
                     borrow.replace(&samples);
                     borrow.replace_plugins(&plugins);
+                    borrow.replace_midi(&midi);
                 }
 
                 // The playhead rides the meter frame, so it is written straight

@@ -345,6 +345,30 @@ impl MeterCore {
         }
     }
 
+    /// What a MIDI bar reads: the velocity of whatever last drove this target.
+    ///
+    /// **Two things feed one bar, and which one depends on what the target
+    /// *is*.** A MIDI port has no audio, so the cycle writes the velocity into
+    /// its ordinary meter cell and the level is already the answer. An *audio*
+    /// channel that a mapping points at has a real level of its own, so the
+    /// velocity cannot go there: it arrives on its own list and is read here.
+    ///
+    /// **Only on the frame it arrived.** The published list carries what came in
+    /// since the last frame, so a frame with nothing in it means nothing
+    /// arrived rather than silence — and answering zero afterwards is what lets
+    /// the release take the bar down, exactly as a note being let go does.
+    fn midi_level(&self, target: Option<SampleTarget>, fallback: f32) -> f32 {
+        let Some(target) = target else {
+            return fallback;
+        };
+
+        match self.samples.samples().borrow().midi(target) {
+            Some((level, 0)) => level,
+            Some(_) => 0.0,
+            None => fallback,
+        }
+    }
+
     /// Advance one frame against `incoming` (a linear gain) and return the bar
     /// and the marker in the knob units [`gain::from_gain`] produces.
     ///
@@ -581,6 +605,11 @@ impl Component for Meter {
         let level = match ctx.props().channel {
             Some(channel) => levels.channel(channel),
             None => levels.peak(),
+        };
+
+        let level = match ctx.props().midi {
+            true => self.core.midi_level(source, level),
+            false => level,
         };
 
         let (bar, peak) = self.core.advance(source, level, ctx.props().midi);

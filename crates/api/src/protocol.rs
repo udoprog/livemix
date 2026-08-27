@@ -3931,6 +3931,21 @@ pub struct SamplesBody {
     /// instance. Rides along with the meters because it is the same kind of
     /// data at the same rate, something a curve is drawn against, not state.
     pub plugins: Vec<(PluginId, PluginLevels)>,
+    /// What MIDI has just moved, one entry per target a mapping drove.
+    ///
+    /// **A channel can carry audio and still be being played.** A knob mapped to
+    /// a fader is MIDI arriving at that channel, and the only way to see whether
+    /// the desk heard it was to watch the fader move -- which says nothing when
+    /// the mapping is listening for the wrong thing.
+    ///
+    /// Rides here for the reason the playhead does: it is read sixty times a
+    /// second and drawn against, not agreed on. A note-on as a state event would
+    /// be that mistake and worse, since notes arrive in bursts.
+    ///
+    /// The velocity as `0.0..=1.0`, on the same encoding the meters use: **any
+    /// message is strictly greater than zero and zero means nothing arrived**,
+    /// so a release is visible and a quiet desk can reach the bottom.
+    pub midi: Vec<(SampleTarget, f32)>,
     /// Where the playhead is, in frames, and whether it is moving.
     ///
     /// Here for the same reason the plugin levels are: it is read sixty times a
