@@ -252,6 +252,7 @@ impl Transport for Fake {
             let mut deliveries = FakeDeliveries {
                 feeds: feeds.iter(),
                 events: FakeEvents::default(),
+                told: false,
             };
 
             visit(PortIndex::new(index as u32), &mut deliveries);
@@ -330,18 +331,52 @@ struct FakeDeliveries<'a> {
     feeds: std::slice::Iter<'a, Feed>,
     /// The source currently being handed over, where it is a run of messages.
     events: FakeEvents<'a>,
+    /// Whether the mixer said this port carries messages.
+    ///
+    /// **The rig does as it is told rather than knowing better**, and that is
+    /// the whole point of the field. It used to hand over whichever kind the
+    /// test had put in it, on the reasoning that it knew before the mixer said
+    /// — which is true, and which meant every mixer test passed whether or not
+    /// the code under test said anything at all. The one transport that has to
+    /// be told (`PipeWireDeliveries`) was never told, for months, and no test
+    /// could fail: `Delivery::Events` was never constructed outside this file
+    /// and MIDI was silent on the whole graph backend.
+    ///
+    /// So the rig now models the transport it stands for. Take the call out of
+    /// `Processor::process` and the tests that read messages go red, which is
+    /// the property that was missing.
+    told: bool,
 }
 
 impl Deliveries for FakeDeliveries<'_> {
-    /// Nothing to be told: the rig hands over whichever kind the test put in it,
-    /// so it knows before the mixer says. **Written out rather than defaulted**,
-    /// because a default body is what let the one transport that did have to be
-    /// told go on not being told; see `Deliveries::carries_events`.
-    fn carries_events(&mut self, _: bool) {}
+    fn carries_events(&mut self, events: bool) {
+        self.told = events;
+    }
 
     fn next(&mut self) -> Option<Delivery<'_>> {
         Some(match self.feeds.next()? {
             Feed::Block(samples) => Delivery::Block(samples),
+            // **It says what happened rather than reproducing the silence.**
+            //
+            // The faithful model would be `Delivery::Block`: an untold port in
+            // the real transport reads its buffer as audio, and MIDI bytes read
+            // as `f32` are whatever they happen to be. But a rig's job is to
+            // make a fault legible, not to reproduce the confusion — handed
+            // back silently, a forgotten call fails a test as *no events
+            // arrived*, which is the exact sentence the real bug produced and
+            // which took a day to get to the bottom of.
+            //
+            // So it names the fault instead. This is unreachable from any
+            // correct caller: the mixer knows what every port carries from the
+            // negotiated format, and saying so is one line at each of the two
+            // places that read messages.
+            Feed::Events(_) if !self.told => panic!(
+                "the rig was fed messages for a port the mixer never called \
+                 `Deliveries::carries_events(true)` for. The real transport \
+                 reads such a port as samples, so the messages would be \
+                 silently discarded; see `Processor::process`, which must say \
+                 what a port carries before pulling from it."
+            ),
             Feed::Events(events) => {
                 self.events = FakeEvents {
                     events: events.iter(),
@@ -1931,4 +1966,58 @@ fn attach_direct(
     dest.routed = true;
     dest.channels = channels;
     input.rebuild_direct();
+}
+
+/// **What the rig itself promises**, named rather than left to be inferred from
+/// eleven tests about note-offs and interleaving.
+///
+/// Delete `Processor::process`'s two `carries_events` calls and those eleven go
+/// red — which is the property that matters, and is exactly what was missing
+/// while `Delivery::Events` went unconstructed for months. But a run of failures
+/// about MIDI buses says nothing about *why*, so the contract is stated here in
+/// one place, in both directions, against the rig directly.
+#[cfg(test)]
+mod tests {
+    use super::{FakeDeliveries, FakeEvents, Feed};
+    use crate::mixer::{Deliveries, Delivery};
+
+    fn deliveries(feeds: &[Feed]) -> FakeDeliveries<'_> {
+        FakeDeliveries {
+            feeds: feeds.iter(),
+            events: FakeEvents::default(),
+            told: false,
+        }
+    }
+
+    /// Told, and the messages arrive.
+    #[test]
+    fn a_port_told_it_carries_messages_is_handed_them() {
+        let feeds = [Feed::Events(vec![(0, 2, vec![0xb0, 7, 64])])];
+        let mut deliveries = deliveries(&feeds);
+
+        deliveries.carries_events(true);
+
+        let Some(Delivery::Events(source)) = deliveries.next() else {
+            panic!("a port told it carries messages was handed something else");
+        };
+
+        let mut out = Vec::new();
+        source.drain(&mut |event| out.push(event.data.to_vec()));
+
+        assert_eq!(out, [vec![0xb0, 7, 64]]);
+    }
+
+    /// **Not told, and the rig says so rather than going quiet.**
+    ///
+    /// The real transport reads such a port as samples and discards the
+    /// messages without a word, which is the fault this exists to catch; a rig
+    /// that reproduced the silence would reproduce the day it took to find.
+    #[test]
+    #[should_panic(expected = "carries_events")]
+    fn a_port_never_told_is_a_fault_the_rig_names() {
+        let feeds = [Feed::Events(vec![(0, 2, vec![0xb0, 7, 64])])];
+        let mut deliveries = deliveries(&feeds);
+
+        let _ = deliveries.next();
+    }
 }
