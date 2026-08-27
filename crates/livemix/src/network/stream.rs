@@ -24,8 +24,16 @@ use peer::StreamId;
 /// What has arrived on one stream, and what has not.
 #[derive(Debug, Default)]
 pub(crate) struct Arriving {
-    /// The sequence of the last run taken, or `None` before any.
-    last: Option<u64>,
+    /// The sequence of the last run taken.
+    ///
+    /// **Zero before any**, which is not a sequence any run has: a stream is
+    /// opened by the offer that both ends saw and its first run is always one,
+    /// so a first run of four means three that never arrived rather than a
+    /// receiver that joined late. That is what counting from one is *for*, and
+    /// [`super::jitter::Jitter`] has always read it that way; this used to take
+    /// whatever arrived first as the start, which made the loss of a stream's
+    /// opening runs the one loss nothing could see.
+    last: u64,
     /// Runs that never arrived, counted since this stream began.
     lost: u64,
     /// Runs that arrived after one further on had already been taken.
@@ -46,12 +54,7 @@ impl Arriving {
     /// its messages are older than what has already been played, and playing
     /// them now would be a note-off arriving before the note it stops.
     pub(crate) fn take(&mut self, seq: u64) -> bool {
-        let Some(last) = self.last else {
-            self.last = Some(seq);
-            return true;
-        };
-
-        if seq <= last {
+        if seq <= self.last {
             self.late += 1;
             return false;
         }
@@ -60,8 +63,8 @@ impl Arriving {
         // this is not a reassembly buffer, and a run held back for a
         // predecessor that is never coming is a link that stops instead of one
         // that loses a message.
-        self.lost += seq - last - 1;
-        self.last = Some(seq);
+        self.lost += seq - self.last - 1;
+        self.last = seq;
         true
     }
 
@@ -86,7 +89,8 @@ impl Sending {
     ///
     /// Counting from one, so that a receiver's first run is never mistaken for
     /// the absence of one — and so that a stream restarted from zero is visible
-    /// as the gap it is rather than as a run that arrived twice.
+    /// as the gap it is rather than as a run that arrived twice. What
+    /// [`Arriving::last`] starts at is the other half of this.
     pub(crate) fn next(&mut self) -> u64 {
         self.seq += 1;
         self.seq
@@ -225,25 +229,46 @@ mod tests {
     fn a_late_run_is_refused_rather_than_reordered() {
         let mut arriving = Arriving::default();
 
-        assert!(arriving.take(4));
-        assert!(!arriving.take(2));
-        assert!(!arriving.take(4), "the same run twice is one of them late");
+        // Consecutive, so that what is counted below is lateness alone and not
+        // a gap this test is not about.
+        assert!(arriving.take(1));
+        assert!(arriving.take(2));
+
+        assert!(!arriving.take(1));
+        assert!(!arriving.take(2), "the same run twice is one of them late");
 
         assert_eq!(arriving.take_faults(), (0, 2));
 
         // And the stream carries on from where it had got to.
-        assert!(arriving.take(5));
+        assert!(arriving.take(3));
         assert_eq!(arriving.take_faults(), (0, 0));
     }
 
-    /// The first run taken sets where the stream is, whatever it is numbered:
-    /// a link that came up while the far end had been sending for an hour is
-    /// not an hour of lost signal.
+    /// **A stream begins at one, so a first run of four is three lost.**
+    ///
+    /// This used to read the other way, on the reasoning that a link which came
+    /// up mid-stream should not report the hour it missed. That is not a thing
+    /// that can happen: a stream is opened by an offer both ends saw, and a
+    /// link that comes back is a new [`LinkId`] on both ends and therefore a
+    /// new `Sending` starting at one. What the old reading cost was real,
+    /// though — the loss of a stream's *opening* runs was the one loss nothing
+    /// could see, and on the datagram path it is as likely as any other.
+    ///
+    /// [`super::jitter::Jitter`] has always counted from one. These two now
+    /// agree, which is the other half of the argument: a link with a jitter
+    /// depth already held a first run of four waiting for one, so the buffer
+    /// and the counter disagreed about where a stream starts.
     #[test]
-    fn the_first_run_is_never_a_gap() {
+    fn a_stream_that_starts_late_started_at_one() {
         let mut arriving = Arriving::default();
 
-        assert!(arriving.take(9_000));
+        assert!(arriving.take(4));
+        assert_eq!(arriving.take_faults(), (3, 0));
+
+        // And a stream whose first run is its first run has lost nothing.
+        let mut arriving = Arriving::default();
+
+        assert!(arriving.take(1));
         assert_eq!(arriving.take_faults(), (0, 0));
     }
 }

@@ -2005,6 +2005,11 @@ impl Settings {
             // carrying perfectly well over the socket this page arrived on.
             let fast = link_state.is_some_and(|link| link.fast);
 
+            // What it has failed to carry, which is the one fault on this page
+            // that a person would otherwise never see: a link losing signal
+            // goes on working, and what arrives is a note that never sounded.
+            let faults = link_state.map(|link| link.faults).unwrap_or_default();
+
             let address = peer.address.to_string();
 
             // The address is what tells one row from another until somebody
@@ -2044,6 +2049,26 @@ impl Settings {
                                 title={self.l10n.text("peers-fast-hint")}
                             >
                                 {self.l10n.text("peers-fast")}
+                            </span>
+                        }
+
+                        // Only where there is something to say, for the reason
+                        // the fast badge is: every link carries a count, and a
+                        // zero on all of them would be a number nobody reads.
+                        if faults.any() {
+                            <span
+                                class={classes!("peer-state", "faulted")}
+                                data-test="peer-faults"
+                                data-faults={faults.total().to_string()}
+                                title={self.l10n.msg("peers-faults-hint", &crate::l10n::args([
+                                    ("lost", faults.lost),
+                                    ("late", faults.late),
+                                    ("dropped", faults.dropped),
+                                ]))}
+                            >
+                                {self.l10n.msg("peers-faults", &crate::l10n::args([
+                                    ("count", faults.total()),
+                                ]))}
                             </span>
                         }
 

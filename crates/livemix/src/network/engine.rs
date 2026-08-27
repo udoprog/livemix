@@ -568,6 +568,37 @@ impl Engine {
         }
     }
 
+    /// What one link has failed to carry since this was last asked.
+    ///
+    /// **Drained rather than read**, so that two callers cannot both be told
+    /// about the same lost run; the one caller is the link's own task, which
+    /// keeps the running total it publishes.
+    ///
+    /// Summed across the link's streams rather than reported per stream,
+    /// because the question a person asks is whether *this link* is losing
+    /// signal. Which of eleven streams it was on is a question for a log, and
+    /// the streams are the link's own business anyway.
+    pub(crate) fn faults(&self, link: LinkId) -> api::PeerFaults {
+        let mut faults = api::PeerFaults::default();
+
+        for (stream, entry) in self.inbound.lock().iter_mut() {
+            if stream.link != link {
+                continue;
+            }
+
+            let (lost, late) = entry.arriving.take_faults();
+            faults.lost += lost;
+            faults.late += late;
+
+            // The handover's own count, which is a different fault from either:
+            // these arrived and this machine had nowhere to put them. See
+            // `api::PeerFaults::dropped`.
+            faults.dropped += u64::from(entry.tx.take_dropped());
+        }
+
+        faults
+    }
+
     /// The bell one link listens to, made if it has none yet.
     ///
     /// Taken once when a link starts rather than looked up per wait, so that
@@ -874,6 +905,129 @@ mod tests {
         let mut out = Vec::new();
         rx.drain(&mut |message| out.push(message.to_vec()));
         out
+    }
+
+    /// **What a link lost is asked for once and then gone**, summed across the
+    /// link's streams and left alone by the link next door.
+    ///
+    /// Drained rather than read, because two callers told about the same lost
+    /// run would double it — and because a count that only ever grew would fall
+    /// the moment a port was withdrawn and took its stream's total with it. The
+    /// running total is the link's, and this is the increment.
+    #[test]
+    fn what_a_link_lost_is_counted_once() {
+        let engine = Engine::default();
+        let link = LinkId::next();
+        let other = LinkId::next();
+
+        let one = StreamId::new(1);
+        let two = StreamId::new(2);
+
+        let mut rx = engine.open_inbound(theirs(link, one));
+        let _second = engine.open_inbound(theirs(link, two));
+        let _elsewhere = engine.open_inbound(theirs(other, one));
+
+        let carried = |link: LinkId, stream: StreamId, seq: u64| {
+            engine.carried(
+                link,
+                &peer::Frame {
+                    stream,
+                    mine: true,
+                    seq,
+                    messages: &[3, 0, 0x90, 60, 100],
+                },
+            );
+        };
+
+        // Nothing lost yet, and a link that is carrying perfectly says so with
+        // a count of nothing rather than with nothing at all.
+        carried(link, one, 1);
+        assert_eq!(engine.faults(link), api::PeerFaults::default());
+
+        // Two never arrived on the first stream, and one on the second: three
+        // runs lost on one link, which is the number a person is shown.
+        carried(link, one, 4);
+        carried(link, two, 2);
+
+        // And one that arrived after something later had already played, which
+        // is counted apart because the answer to it is a jitter buffer and not
+        // a look at the wire.
+        carried(link, one, 3);
+
+        assert_eq!(
+            engine.faults(link),
+            api::PeerFaults {
+                lost: 3,
+                late: 1,
+                dropped: 0
+            }
+        );
+
+        assert_eq!(
+            engine.faults(link),
+            api::PeerFaults::default(),
+            "the same lost runs were counted twice"
+        );
+
+        // The link next door kept its own, and neither took the other's.
+        carried(other, one, 9);
+
+        assert_eq!(
+            engine.faults(other),
+            api::PeerFaults {
+                lost: 8,
+                late: 0,
+                dropped: 0
+            }
+        );
+
+        assert_eq!(engine.faults(link), api::PeerFaults::default());
+
+        // What was actually played, which is every run that was not late: the
+        // counting is beside the signal and does not stand in front of it.
+        assert_eq!(drained(&mut rx).len(), 2);
+    }
+
+    /// **A run this machine had nowhere to put is a different fault**, counted
+    /// apart from the two the network causes: the wire carried it perfectly and
+    /// this desk was not draining its side.
+    #[test]
+    fn a_handover_that_filled_up_is_counted_apart() {
+        let engine = Engine::default();
+        let link = LinkId::next();
+        let stream = StreamId::new(1);
+
+        // Held rather than dropped, because dropping the reader is what closes
+        // the handover; what this is about is a reader that is there and not
+        // reading.
+        let _rx = engine.open_inbound(theirs(link, stream));
+
+        // Enough to fill whatever the handover holds and go on past it. Nothing
+        // drains, so the ring backs up and the rest have nowhere to go.
+        for seq in 1..=4096 {
+            engine.carried(
+                link,
+                &peer::Frame {
+                    stream,
+                    mine: true,
+                    seq,
+                    messages: &[3, 0, 0x90, 60, 100],
+                },
+            );
+        }
+
+        let faults = engine.faults(link);
+
+        assert!(
+            faults.dropped > 0,
+            "a handover that filled up said nothing about it"
+        );
+
+        assert_eq!(
+            (faults.lost, faults.late),
+            (0, 0),
+            "this end's own backlog was reported as the network's fault"
+        );
     }
 
     /// **A run that took the long way round is put back in place**, and only

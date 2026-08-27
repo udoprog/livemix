@@ -130,4 +130,11 @@
     &.refused {
         color: $warning-color;
     }
+
+    // The same warning colour as `Refused`, and for the same reason: a link
+    // losing signal will not stop on its own, and what it wants is somebody
+    // looking at it. Not the danger colour, because the link is still carrying.
+    &.faulted {
+        color: $warning-color;
+    }
 }

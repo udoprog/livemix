@@ -6810,6 +6810,69 @@ pub struct PeerLink {
     /// and carries on working — which is the right thing to do and exactly the
     /// sort of thing somebody would otherwise spend an evening not noticing.
     pub fast: bool,
+    /// What this link has lost since it came up.
+    ///
+    /// Said for the same reason [`PeerLink::fast`] is, and more so: a link
+    /// dropping signal *works*. It carries most of what it is given, and the
+    /// part it does not arrives as a note that never sounded or a fader that
+    /// jumped — which reads as a desk behaving strangely rather than as a
+    /// network losing packets, and is the difference between an evening spent
+    /// on the wire and one spent on the mix.
+    pub faults: PeerFaults,
+}
+
+/// What one link has failed to carry, counted since the conversation began.
+///
+/// **Since the conversation, not since the process.** A link that drops and
+/// comes back is a new conversation and starts from nothing: carrying a count
+/// across a reconnection would report a fault that a person has already fixed.
+///
+/// Three numbers rather than one, because they are three different faults with
+/// three different answers — the wire, the ordering, and this machine.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct PeerFaults {
+    /// Runs that never arrived.
+    ///
+    /// The network lost them. On the control socket this cannot happen at all,
+    /// so anything here at all is worth reading.
+    pub lost: u64,
+    /// Runs that arrived after a later one had already been played.
+    ///
+    /// Told apart from [`PeerFaults::lost`] because the answer is different:
+    /// signal that is merely late is what a jitter buffer is *for*, and a link
+    /// showing this and nothing else is one asking for a depth rather than one
+    /// on a failing wire. See `network::jitter`.
+    pub late: u64,
+    /// Messages this machine could not take.
+    ///
+    /// Not the network's fault and not the far end's: the handover to the audio
+    /// thread filled up, which means this desk was not draining it. Reported
+    /// beside the other two so that a fault here is not spent looking at a wire
+    /// that was carrying perfectly.
+    pub dropped: u64,
+}
+
+impl PeerFaults {
+    /// Whether there is anything here to say.
+    ///
+    /// What decides whether a link is drawn with a badge at all: every link
+    /// carries a count, and one on all of them would say nothing.
+    #[inline]
+    pub fn any(&self) -> bool {
+        self.lost > 0 || self.late > 0 || self.dropped > 0
+    }
+
+    /// Everything that did not arrive or was not taken, as one number.
+    ///
+    /// For the badge, which has room for a number and not for three. The
+    /// breakdown is what the hint is for.
+    #[inline]
+    pub fn total(&self) -> u64 {
+        self.lost
+            .saturating_add(self.late)
+            .saturating_add(self.dropped)
+    }
 }
 
 /// Reported rather than derived from the stored setting, and reported in three

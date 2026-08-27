@@ -89,6 +89,7 @@ impl SharedState<'_> {
     pub(crate) fn peer_states(&self) -> Vec<api::PeerLink> {
         let held = self.inner_peers().lock();
         let fast = self.inner_fast().lock();
+        let faults = self.inner_faults().lock();
 
         self.peers()
             .into_iter()
@@ -96,8 +97,38 @@ impl SharedState<'_> {
                 id,
                 state: held.get(&id).copied().unwrap_or_default(),
                 fast: fast.contains(&id),
+                faults: faults.get(&id).copied().unwrap_or_default(),
             })
             .collect()
+    }
+
+    /// Say what one link has failed to carry, and tell everybody if it moved.
+    ///
+    /// **The running total, not the increment.** The link keeps its own count
+    /// and says where it stands; a caller that handed over deltas would make
+    /// this the place that has to know when a conversation began, and the link
+    /// is the only thing that does.
+    ///
+    /// Answers nothing when it has not moved, which is nearly every call: a
+    /// link that is carrying perfectly is asked about this once a second and
+    /// has the same nothing to say every time.
+    pub(crate) fn set_peer_faults(&self, id: PeerId, faults: api::PeerFaults) {
+        {
+            let mut held = self.inner_faults().lock();
+
+            if held.get(&id) == Some(&faults) {
+                return;
+            }
+
+            // A link that has lost nothing is not kept, so that the ordinary
+            // case is an empty map rather than a row of zeroes per peer.
+            match faults.any() {
+                true => held.insert(id, faults),
+                false => held.remove(&id),
+            };
+        }
+
+        self.notify(ClientEvent::PeersChanged);
     }
 
     /// Say whether one link is carrying over datagrams, and tell everybody if it
@@ -150,6 +181,9 @@ impl SharedState<'_> {
     /// find the old one's state waiting for it.
     pub(crate) fn retain_peer_states(&self, live: &HashMap<PeerId, Peer>) {
         self.inner_fast().lock().retain(|id| live.contains_key(id));
+        self.inner_faults()
+            .lock()
+            .retain(|id, _| live.contains_key(id));
 
         let mut held = self.inner_peers().lock();
         let before = held.len();

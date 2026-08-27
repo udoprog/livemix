@@ -356,6 +356,17 @@ impl Machine {
             .any(|held| held.id == link.id && held.fast)
     }
 
+    /// What one of this machine's links has failed to carry, as it reports it.
+    pub(crate) fn faults_of(&self, link: &Link) -> api::PeerFaults {
+        self.shared
+            .shared()
+            .peer_states()
+            .into_iter()
+            .find(|held| held.id == link.id)
+            .map(|held| held.faults)
+            .unwrap_or_default()
+    }
+
     /// Put a control surface on this desk and share it, answering what it is
     /// called.
     pub(crate) fn share_surface(&self, name: &str) -> api::MidiDeviceId {
@@ -1312,6 +1323,90 @@ mod tests {
 
         assert_eq!(got, [vec![0x90, 60, 100]]);
         drop(link);
+    }
+
+    /// **A link that is losing signal says so on the face of the peer.**
+    ///
+    /// The fault this whole count exists for, and the quietest one this layer
+    /// has: a link dropping runs goes on working. Most of what it is given
+    /// arrives, and what does not comes out as a note that never sounded or a
+    /// fader that jumped — which reads as a desk behaving strangely rather than
+    /// as a network losing packets, and is the difference between an evening
+    /// spent on the wire and one spent on the mix.
+    ///
+    /// The gap is made rather than waited for: this link is carried over a
+    /// socket that does not lose anything, which is the point of it, so the only
+    /// way to have a lost run here is to hand the engine the frame that follows
+    /// one. Everything after that is the real path — the stream counts it, the
+    /// link drains it on its own clock, and it comes back out of the same call
+    /// the settings page reads.
+    #[tokio::test]
+    async fn a_link_that_is_losing_signal_says_so() {
+        let answering = super::Machine::start().await.expect("a machine");
+        let dialling = super::Machine::start().await.expect("a machine");
+
+        let name = answering.add_midi_port(api::Direction::Output);
+        let link = dialling.join(&answering);
+
+        until("the offer to be heard", {
+            let dialling = &dialling;
+            let name = name.clone();
+            move || dialling.heard_as(&name).is_some()
+        })
+        .await;
+
+        // Nothing has gone wrong yet, and a link that is carrying perfectly
+        // draws no badge at all.
+        assert!(
+            !dialling.faults_of(&link).any(),
+            "a link that had lost nothing reported a fault"
+        );
+
+        let far = dialling.heard_as(&name).expect("what was heard");
+
+        // The fifth run of a stream that has had none, which is four that never
+        // arrived: a stream begins at one, and that is what counting from one
+        // is for. See `network::stream::Arriving`.
+        dialling.engine.carried(
+            far.link,
+            &peer::Frame {
+                stream: far.stream,
+                mine: true,
+                seq: 5,
+                messages: &[3, 0, 0x90, 60, 100],
+            },
+        );
+
+        // Drained by the link on a clock of its own, which is a slow one: this
+        // is a number somebody reads off a page and not one anything acts on.
+        until("the loss to be reported", || {
+            dialling.faults_of(&link).lost == 4
+        })
+        .await;
+
+        let faults = dialling.faults_of(&link);
+
+        assert_eq!(
+            (faults.late, faults.dropped),
+            (0, 0),
+            "a gap was reported as something other than a gap"
+        );
+
+        // Still up, and still carrying: a link that is losing signal has not
+        // failed, which is exactly why nothing else would ever mention it.
+        assert_eq!(
+            dialling.state_of(&link),
+            Some(api::PeerState::Connected),
+            "losing a run took the link down"
+        );
+
+        // And the count is the conversation's total rather than the last
+        // reading: asked again, it says the same thing.
+        assert_eq!(
+            dialling.faults_of(&link).lost,
+            4,
+            "the count was drained by being read"
+        );
     }
 
     /// **A link that is offered a port nothing is listening on goes back to the

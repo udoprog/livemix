@@ -98,10 +98,9 @@ pub(crate) async fn receive(socket: Arc<UdpSocket>, engine: Arc<Engine>) -> Resu
             continue;
         };
 
-        // Noted before anything else, including before a heartbeat is dropped:
-        // what it says is that this path works.
-        // Noted before it is delivered, because what it says is that this path
-        // works — which is true of one carrying nothing as much as of one
+        // Noted before anything else, including before a heartbeat is dropped
+        // and before a run is delivered: what it says is that this path works,
+        // which is true of a datagram carrying nothing as much as of one
         // carrying a chord. See `Engine::datagram_seen`.
         engine.datagram_seen(link);
 

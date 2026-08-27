@@ -445,6 +445,26 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
     let mut beats = interval(crate::network::BEAT);
     beats.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
+    // What this conversation has failed to carry, since it began.
+    //
+    // Kept here rather than in the engine because *here* is the only thing that
+    // knows when a conversation began: the engine's counters are per stream and
+    // streams come and go under a link that never dropped, so a total taken
+    // from them would fall every time a port was withdrawn.
+    let mut faults = api::PeerFaults::default();
+
+    // Read on a clock of its own, and a slow one. This is a number somebody
+    // reads off a settings page, and the send clock ticks two hundred times a
+    // second: asking that often would be a lock and a walk per tick to tell a
+    // browser, once a second, something it already knew.
+    let mut counting = interval(Duration::from_secs(1));
+    counting.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+    // Said once, so that a link which comes back after a bad night starts from
+    // nothing rather than from what the last conversation lost. See
+    // `SharedState::set_peer_faults`.
+    shared.shared().set_peer_faults(*peer, faults);
+
     // When this link started expecting datagrams, so that "none yet" and "none
     // for a while" are told apart: a link that has never had one is one whose
     // window has not started, and reading the two as one would make every link
@@ -582,6 +602,25 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
             // once per wakeup that it has put something in, and this is a link
             // hearing it rather than finding out on a clock.
             () = bell.notified() => continue,
+            // What this link has failed to carry, drained from the streams that
+            // counted it and added to this conversation's running total.
+            //
+            // **Drained even where nothing is drawn**, because leaving it in the
+            // engine would mean a stream that is withdrawn takes its losses with
+            // it, and the count would fall for a reason nobody could work out.
+            _ = counting.tick() => {
+                let since = engine.faults(link);
+
+                if since.any() {
+                    faults.lost = faults.lost.saturating_add(since.lost);
+                    faults.late = faults.late.saturating_add(since.late);
+                    faults.dropped = faults.dropped.saturating_add(since.dropped);
+
+                    shared.shared().set_peer_faults(*peer, faults);
+                }
+
+                continue;
+            }
             // **Nothing on the fast path is ever answered**, so this is the only
             // thing that says it works: a heartbeat out, and a look at whether
             // anything has come back. See `network::fast`.
