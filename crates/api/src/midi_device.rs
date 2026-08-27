@@ -378,4 +378,53 @@ mod tests {
 
         assert_eq!(MidiDevice::decode(&value).unwrap().role, MidiRole::Surface);
     }
+
+    /// **What a device is called where the graph is not in hand**, which is the
+    /// mapping list, the traffic monitor and — since it is what the desk's own
+    /// MIDI ports are named after — every patchbay on the machine.
+    ///
+    /// The middle answer is the one that matters and the one that was missing:
+    /// a device added from the settings page is stored *unnamed*, because the
+    /// page draws what the graph calls it and a copy would be a second name to
+    /// keep in step. So a reader with only the row in hand had nothing but the
+    /// identifier until the rule was read.
+    #[test]
+    fn a_device_is_called_what_it_was_named_else_what_its_rule_says() {
+        let id = MidiDeviceId::new(0x1f);
+
+        let of = |rule: &str, name: Option<&str>| {
+            MidiDevice {
+                rule: Rule::parse(rule).unwrap(),
+                name: name.map(str::to_owned),
+                role: MidiRole::default(),
+                feedback: false,
+                advertise: false,
+            }
+            .label(id)
+        };
+
+        // What somebody called it wins over anything the rule says.
+        assert_eq!(of("node.name = \"Midi-Bridge\"", Some("Keys")), "Keys");
+
+        // The client half of a port alias, which on a machine where one bridge
+        // node carries every MIDI device is the only place the device's own
+        // name appears at all — so it is read before the node's.
+        assert_eq!(
+            of(
+                "node.name = \"Midi-Bridge\" and port.alias = \"Minilab3:Minilab3 MIDI\"",
+                None
+            ),
+            "Minilab3"
+        );
+
+        // A node that is a device rather than a bridge.
+        assert_eq!(of("node.name = \"Launchkey\"", None), "Launchkey");
+
+        // **And the identifier where the rule names nothing exactly**, which a
+        // hand-written pattern does not. Not a failure: it is unique, which a
+        // literal standing in for every unnameable device would not be, and two
+        // ports called the same thing in a patchbay is worse than one called
+        // something opaque.
+        assert_eq!(of("node.name ~ \"^Launchkey\"", None), id.to_string());
+    }
 }

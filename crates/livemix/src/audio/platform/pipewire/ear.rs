@@ -128,6 +128,11 @@ impl Bridge {
         });
 
         for (device, settings) in wanted {
+            // What the ports are called, read before anything is taken out of
+            // `settings`: the rule moves onto the ear below, and a label is a
+            // reading of the whole device.
+            let name = settings.label(device);
+
             // A device that is already listened to may still have moved: the
             // rule is what finds it in the graph, and editing one is how
             // somebody points the desk at a surface it could not name before.
@@ -149,7 +154,6 @@ impl Bridge {
                 }
 
                 if settings.feedback && ear.mouth.is_none() {
-                    let name = settings.name.unwrap_or_else(|| device.to_string());
                     let local = mouth(node, rate, &name)?;
 
                     ear.mouth = Some(local);
@@ -159,8 +163,6 @@ impl Bridge {
 
                 continue;
             }
-
-            let name = settings.name;
 
             let port = node.ports.insert(Direction::Input)?;
             port.props
@@ -172,7 +174,15 @@ impl Bridge {
             // desk's ear on the X-Touch" is the only description of it that
             // helps. No `audio.channel`: a sequence has no side to be on, which
             // is the rule `channel_props` states for a MIDI strip.
-            let name = name.unwrap_or_else(|| device.to_string());
+            //
+            // **`MidiDevice::label` rather than the configured name alone.**
+            // That argument was already written here and the code did not make
+            // it: `settings.name` is `None` for every device added from the
+            // settings page — the page draws what the *graph* calls it, so
+            // storing a copy would be a second name to keep in step — and the
+            // fallback was the raw identifier. So the one place a person reads a
+            // port name showed `jSxCfswO-8Y` for a keyboard the desk could
+            // perfectly well have called `Minilab3`.
             port.props.insert(prop::PORT_NAME, &name);
             port.props.insert(prop::PORT_ALIAS, &name);
 
