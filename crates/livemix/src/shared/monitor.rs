@@ -138,9 +138,21 @@ impl SharedState<'_> {
     /// [`SharedState::on_midi_message`] — the path a device livemix *listens*
     /// to comes in on. A MIDI strip's traffic never passes this way, so the
     /// window stays empty for a strip that is working perfectly well, and no
-    /// amount of staring at it will say otherwise. The window is titled for
-    /// MIDI rather than for which half of it, which invites exactly the wrong
-    /// reading of an empty table; this is the note that says why it is empty.
+    /// amount of staring at it will say otherwise.
+    ///
+    /// **The window now says so itself**, which it did not: it was titled for
+    /// MIDI rather than for which half of it, and `midi-monitor-hint` promised
+    /// "every MIDI message this desk has received", which invited exactly the
+    /// wrong reading of an empty table. Both that hint and
+    /// `midi-monitor-silent` name the Port role and point at the strip's own
+    /// MIDI meter, which is where a channel's traffic can actually be read.
+    ///
+    /// Reaching the Port role properly is a separate question and not a
+    /// hopeless one: the messages are already buffered per channel in
+    /// `PortChannel::events` and survive the cycle, so the transport half costs
+    /// the audio thread nothing. What is missing is attribution — a Port-role
+    /// device has no identity inside the mixer, by `MidiRole::Port`'s own
+    /// design, so there is no `MidiDeviceId` to file its traffic under.
     pub(crate) fn note_midi(&self, device: MidiDeviceId, data: &[u8]) {
         let at = now_ms();
         let mut monitor = self.inner_monitor().lock();
