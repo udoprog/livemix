@@ -2633,6 +2633,20 @@ impl ws::Handler for MyHandler {
                 // dropped is the wire carrying a diagnostic nothing asked for.
                 outgoing.write(shared.midi_monitor(request.after));
             }
+            api::Request::ClearMidiMonitor => {
+                let Some(api::ClearMidiMonitorRequest) =
+                    incoming.read::<api::ClearMidiMonitorRequest>()
+                else {
+                    return Ok(());
+                };
+
+                // Answered with where the numbering now stands, so the window
+                // that asked can go on from there rather than asking for
+                // everything again and being told it missed all of it.
+                outgoing.write(api::ClearMidiMonitorResponse {
+                    next: shared.clear_midi_monitor(),
+                });
+            }
             api::Request::AddGraphLink => {
                 let Some(request) = incoming.read::<api::AddGraphLinkRequest>() else {
                     return Ok(());

@@ -143,6 +143,7 @@ const CONTROL: &str = "[data-test='midi-control']";
 const LINE: &str = "[data-test='midi-line']";
 const SILENT: &str = "[data-test='midi-monitor-silent']";
 const ALL: &str = "[data-test='midi-monitor-all']";
+const CLEAR: &str = "[data-test='midi-monitor-clear']";
 
 /// **A desk nobody has told about a device has heard nothing**, and says so
 /// rather than drawing an empty table: the window opens on a fresh mixer and
@@ -261,6 +262,48 @@ pub async fn the_log_narrows_to_one_source_and_back(
 
     driver.find_one_by(ALL).await?.click().await?;
     driver.wait_count(LINE, 6).await?;
+
+    Ok(())
+}
+
+/// **The log can be thrown away, and throwing it away empties the desk rather
+/// than the window.**
+///
+/// A clear already existed and nothing offered it: the restart guard empties
+/// the ring when the desk's sequence goes backwards. So what is proved here is
+/// the press and the wire under it -- and that what comes back is the *empty*
+/// answer rather than the same six messages on the next poll, which is what a
+/// window that cleared only itself would show.
+///
+/// Both halves go, because the table and the log are one fold of one stream and
+/// a table left standing over an empty log would go on counting messages nobody
+/// can look at.
+#[tracing::instrument(skip_all)]
+pub async fn the_log_can_be_cleared_and_the_desk_forgets_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(TRAFFIC_ENTRY).await?;
+
+    // What the fixture sent, so that emptiness afterwards is a change and not
+    // the state it started in.
+    driver.wait_count(LINE, 6).await?;
+    driver.wait_count(SOURCE, 2).await?;
+
+    driver.find_one_by(CLEAR).await?.click().await?;
+
+    // The window polls, so this is the desk's answer arriving rather than a
+    // list emptied locally: a clear that had not reached the desk would be
+    // refilled by the very next poll and this would flake rather than fail.
+    driver.wait_count(LINE, 0).await?;
+    driver.wait_count(SOURCE, 0).await?;
+
+    // And it says so in the words for a desk that has heard nothing, which is
+    // now true again.
+    driver.wait_count(SILENT, 1).await?;
+
+    driver.snapshot("midi-traffic-cleared").await?;
 
     Ok(())
 }

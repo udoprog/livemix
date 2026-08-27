@@ -286,6 +286,7 @@ e2e::harness! {
         the_traffic_window_says_when_nothing_has_been_heard,
         traffic_is_grouped_by_the_device_that_sent_it(midi),
         the_log_narrows_to_one_source_and_back(midi),
+        the_log_can_be_cleared_and_the_desk_forgets_it(midi),
         a_peer_is_joined_with_an_address_and_a_key,
         two_mixers_join_and_say_when_one_goes(peer),
         a_peers_ports_are_drawn_on_both_sides(peer),

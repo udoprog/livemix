@@ -26,8 +26,24 @@
     // controller it has is a hundred rows, and a table that pushed the message
     // list off the bottom of the window would cost the half of the window that
     // says *why*.
+    //
+    // **The percentage is of the page's height, and that is why the page has
+    // one.** `.midi-monitor-page` is `height: 100%` against a `.window-body`
+    // that flex gives a definite height, so this resolves; a max-height in
+    // percent against an indefinite parent is not an error and not a cap, it is
+    // silently nothing, and the table would grow until it owned the window.
     max-height: 40%;
     overflow: auto;
+}
+
+// **The sentence that stands in for the table spans it.** When nothing has been
+// heard there are no cards, and the note saying so is still a child of the grid
+// -- so without this it is laid into the first 16rem column and wraps into a
+// narrow stack of four lines with the rest of the window empty beside it, which
+// reads as a broken card rather than as a sentence. It is prose, and prose gets
+// the width of the thing it is standing in for.
+.midi-sources > .config-empty {
+    grid-column: 1 / -1;
 }
 
 .midi-source {
@@ -172,6 +188,23 @@
 // the reason `.logs-list` is one: what is in it is read rather than acted on,
 // and its foot is a place the window keeps returning to.
 .midi-log {
+    // **The three that make it fill and scroll, and no fourth.** `max-height:
+    // 24rem` stood here for a while, added when the window's growth was read as
+    // an unbounded collection. It was not one: the log is ringed at both ends
+    // (`KEEP_EVENTS`, server and frontend, deliberately matched), and the frame
+    // around it already bounds it — `.window-body` is `flex: 1 1 auto` with
+    // `min-height: 0`, so `.midi-monitor-page`'s `height: 100%` resolves and
+    // this fills what is left of it.
+    //
+    // What the cap actually did was stop the fill at 24rem and leave the rest
+    // of the window empty under the list, which is the dead band you could see
+    // below the box on anything taller than about 640px. A list that ends
+    // two-thirds of the way down a window reads as one that failed to load, and
+    // on a short window the cap did nothing at all — so it was invisible
+    // exactly where it was tested and wrong everywhere else.
+    //
+    // `.logs-list` is these same three rules and holds its shape at full
+    // length; this is that, and the fourth line is what it must not have.
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
@@ -180,7 +213,6 @@
     border: $ring-width solid $border-color;
     border-radius: $border-radius;
     padding: $padding-sm;
-    max-height: 24rem;
 }
 
 // One message, laid out as one line: everything before the reading keeps its

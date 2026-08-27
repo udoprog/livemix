@@ -662,6 +662,12 @@ api::define! {
         impl Request for MidiMonitorRequest;
         type Response<'de> = MidiMonitorResponse;
     }
+
+    pub type ClearMidiMonitor;
+    impl Endpoint for ClearMidiMonitor {
+        impl Request for ClearMidiMonitorRequest;
+        type Response<'de> = ClearMidiMonitorResponse;
+    }
 }
 
 macro_rules! id {
@@ -6833,6 +6839,40 @@ pub struct MidiSource {
 pub struct MidiMonitorRequest {
     /// The last sequence the asker already holds; `0` for everything kept.
     pub after: u64,
+}
+
+/// Throw away everything the desk has kept about what its devices have sent.
+///
+/// **Asked of the desk rather than done in the window, because that is where
+/// the log lives.** A window that cleared only itself would fill straight back
+/// up from the ring on the next poll, and a second window would never have
+/// noticed — so the only clear that means anything is the desk's own.
+///
+/// A clear is not a roll: what it throws away was thrown away on purpose, so
+/// [`MidiMonitorResponse::missed`] must not go on to report it as messages the
+/// desk could no longer keep. That is what the answer below is for.
+#[derive(Debug, Encode, Decode)]
+pub struct ClearMidiMonitorRequest;
+
+/// Where the desk's numbering stands now that it is keeping nothing.
+///
+/// **Answered rather than assumed**, so the window can start asking from here
+/// instead of from `0`. Asking from `0` again would be asking for everything
+/// kept — which is nothing, correctly — but it would also make
+/// [`MidiMonitorResponse::missed`] the whole run, and the window would announce
+/// that it had missed every message the user had just deliberately discarded.
+///
+/// **That is the second instance of one mistake, and the pair is worth
+/// knowing.** The first is on the desk's side: `missed` was once derived from
+/// the ring's length, which reported a deliberately dropped device's messages
+/// as ones the desk could no longer keep (`livemix`'s `Monitor::oldest`). Both
+/// come from the same slip — reading *gone* as *lost* — and in a subsystem
+/// whose whole claim is that it can be believed, a window crying missed over
+/// something the user chose is the one failure it cannot afford.
+#[derive(Debug, Default, Encode, Decode)]
+pub struct ClearMidiMonitorResponse {
+    /// The sequence the next message will take.
+    pub next: u64,
 }
 
 /// What has been sent, and what is being sent.

@@ -71,6 +71,11 @@ pub(crate) struct Monitor {
     /// What [`api::MidiMonitorResponse::missed`] counts is what was lost
     /// because the ring is finite, and a device deliberately forgotten is not
     /// that.
+    ///
+    /// The same slip has a second home, on the window's side: see
+    /// [`api::ClearMidiMonitorResponse`], where asking again from `0` after a
+    /// clear would have reported the whole run as missed. Reading *gone* as
+    /// *lost* is easy to write twice, so both places say the other exists.
     oldest: u64,
     /// Every source that has said anything this run.
     ///
@@ -215,6 +220,36 @@ impl SharedState<'_> {
         }
 
         monitor.events.retain(|event| event.device != device);
+    }
+
+    /// Throw away everything kept, in both halves.
+    ///
+    /// **The clear a person can reach.** One already existed — `MidiMonitor`'s
+    /// own guard empties the log when the desk's sequence goes backwards, which
+    /// is a restart — but nothing offered it, so a window that had become too
+    /// much stayed too much.
+    ///
+    /// Both halves, for the reason [`SharedState::forget_midi_source`] gives:
+    /// the table and the tail cannot be allowed to disagree, and a fold left
+    /// standing over an empty log would go on counting messages nobody can
+    /// look at any more. What the table says comes straight back as soon as a
+    /// device sends anything, which is the point — after a clear, everything
+    /// in this window arrived after the clear.
+    ///
+    /// `next` is deliberately *not* reset. It is what tells a window reading
+    /// this desk that it is still the same run (see the restart guard), and
+    /// numbering from one again would read as a restart to every window
+    /// already open. `oldest` follows it, so nothing is reported as missed:
+    /// this loses no message it was still willing to hand over, it stops being
+    /// willing to hand over any.
+    pub(crate) fn clear_midi_monitor(&self) -> u64 {
+        let mut monitor = self.inner_monitor().lock();
+
+        monitor.events.clear();
+        monitor.sources.clear();
+        monitor.oldest = monitor.next;
+
+        monitor.next
     }
 
     /// Everything kept after `after`, and what every source is doing.

@@ -91,6 +91,10 @@ pub(crate) enum Msg {
     Reconnected,
     /// Show only this source's messages, or all of them again.
     Only(Option<api::MidiDeviceId>),
+    /// Throw away everything the desk has kept.
+    Clear,
+    /// And it has, with the numbering to go on from.
+    Cleared(api::ClearMidiMonitorResponse),
     /// Follow the foot of the log, or stop.
     SetFollow(bool),
     /// The list was scrolled, which is the other half of the same answer.
@@ -211,6 +215,28 @@ impl Component for MidiMonitor {
                 self.scroll = self.follow;
                 true
             }
+            Msg::Clear => {
+                // Nothing is thrown away here. The desk holds the log, so the
+                // window asks and redraws when it is told what happened --
+                // clearing locally first would show an empty list that the very
+                // next poll could refill, which is worse than a moment's wait.
+                self.global
+                    .clear_midi_monitor(ctx.link().callback(Msg::Cleared));
+                false
+            }
+            Msg::Cleared(response) => {
+                self.events.clear();
+                self.sources.clear();
+
+                // Ask from where the desk now is rather than from `0`. Both ask
+                // for the same nothing, but `0` would also be told that every
+                // message of the run had been missed -- see
+                // `api::ClearMidiMonitorResponse`.
+                self.after = response.next;
+                self.missed = 0;
+                self.scroll = self.follow;
+                true
+            }
             Msg::SetFollow(follow) => {
                 if self.follow == follow {
                     return false;
@@ -306,9 +332,20 @@ impl Component for MidiMonitor {
         });
 
         let body = if shown.is_empty() {
+            // **Two ways to have nothing to show, and they want different
+            // sentences.** Narrowed to a device that has said nothing is about
+            // that device; an empty list with nothing narrowed is about the
+            // desk, and saying "this device" there names one nobody picked.
+            // Reachable on a fresh desk and, since the press beside the count
+            // landed, every time somebody clears the log.
+            let empty = match self.only {
+                Some(_) => "midi-monitor-empty",
+                None => "midi-monitor-empty-all",
+            };
+
             html! {
                 <p class="config-empty" data-test="midi-monitor-empty">
-                    {self.l10n.text("midi-monitor-empty")}
+                    {self.l10n.text(empty)}
                 </p>
             }
         } else {
@@ -345,6 +382,23 @@ impl Component for MidiMonitor {
                         onclick={link.callback(|_: MouseEvent| Msg::Only(None))}
                     >
                         {self.l10n.text("midi-monitor-all")}
+                    </button>
+
+                    // Inert rather than absent when there is nothing kept,
+                    // which is the rule the press beside it follows and for the
+                    // same reason: a bar that reflowed as the last message
+                    // rolled away would move the other presses under the
+                    // pointer. A disabled `.form-toggle` now says so on its own
+                    // (`_input.scss`), so this reads as off rather than ignored.
+                    <button
+                        type="button"
+                        class="form-toggle"
+                        data-test="midi-monitor-clear"
+                        disabled={self.events.is_empty()}
+                        title={self.l10n.text("midi-monitor-clear-hint")}
+                        onclick={link.callback(|_: MouseEvent| Msg::Clear)}
+                    >
+                        {self.l10n.text("midi-monitor-clear")}
                     </button>
 
                     <button

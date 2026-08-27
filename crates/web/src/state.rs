@@ -5195,6 +5195,51 @@ impl Global {
         });
     }
 
+    /// Ask the desk to throw away everything it has kept about MIDI traffic.
+    ///
+    /// The log lives on the desk (`livemix`'s `shared::monitor`), so a window
+    /// cannot clear itself: it would fill straight back up on the next poll,
+    /// and every other window would be untouched. The answer carries where the
+    /// numbering now stands; see [`api::ClearMidiMonitorResponse`] for why that
+    /// is worth a response rather than an `Empty`.
+    pub(crate) fn clear_midi_monitor(&self, on_cleared: Callback<api::ClearMidiMonitorResponse>) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::ClearMidiMonitorRequest)
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result
+                            .and_then(|packet| packet.decode::<api::ClearMidiMonitorResponse>())
+                        {
+                            Ok(response) => on_cleared.emit(response),
+                            Err(error) => {
+                                state.errors.emit(Error::new(Message::ReadingMidi, error))
+                            }
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
     /// Ask for whatever the desk's devices have sent since `after`, and what
     /// each of them is doing now.
     ///
