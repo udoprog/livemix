@@ -217,13 +217,19 @@ pub async fn udp_settings_are_disabled_rather_than_hidden(
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.find_one_by(NETWORK_TAB).await?.click().await?;
 
+    // Named once and asked twice, because the whole assertion is that the same
+    // three controls read one way before the switch and the other way after.
+    let port_off = format!("{UDP_PORT}:disabled");
+    let jitter_off = format!("{JITTER_NONE}:disabled");
+    let host_off = format!("{UDP_HOST}:disabled");
+
     // Off is where a machine starts, and the two settings it governs are on the
     // page all the same. Counted as *disabled* rather than merely present: the
     // whole point is that they can be read and not touched.
     driver.wait_count(UDP_PORT, 1).await?;
-    driver.wait_count(&format!("{UDP_PORT}:disabled"), 1).await?;
-    driver.wait_count(&format!("{JITTER_NONE}:disabled"), 1).await?;
-    driver.wait_count(&format!("{UDP_HOST}:disabled"), 1).await?;
+    driver.wait_count(&port_off, 1).await?;
+    driver.wait_count(&jitter_off, 1).await?;
+    driver.wait_count(&host_off, 1).await?;
 
     // And the port says what would be opened while it is still shut, which is
     // the number somebody checks a firewall against before deciding to.
@@ -238,9 +244,9 @@ pub async fn udp_settings_are_disabled_rather_than_hidden(
     driver.find_one_by(UDP).await?.click().await?;
 
     // The switch releases all three.
-    driver.wait_count(&format!("{UDP_PORT}:disabled"), 0).await?;
-    driver.wait_count(&format!("{JITTER_NONE}:disabled"), 0).await?;
-    driver.wait_count(&format!("{UDP_HOST}:disabled"), 0).await?;
+    driver.wait_count(&port_off, 0).await?;
+    driver.wait_count(&jitter_off, 0).await?;
+    driver.wait_count(&host_off, 0).await?;
 
     // The address is picked from a menu, and the menu is not up until it is
     // asked for.
@@ -276,7 +282,7 @@ pub async fn udp_settings_are_disabled_rather_than_hidden(
     // test: this suite drives one server, so a switch left on is a switch the
     // test after this one starts with.
     driver.find_one_by(UDP).await?.click().await?;
-    driver.wait_count(&format!("{UDP_PORT}:disabled"), 1).await?;
+    driver.wait_count(&port_off, 1).await?;
 
     Ok(())
 }

@@ -833,17 +833,18 @@ where
         // exit.
         let peer_config = shared.shared().peer_config();
 
-        let _fast = crate::network::bind(peer_config.datagram_host.as_deref(), peer_config.datagrams)
-            .await
-            .map(|socket| {
-                let engine = engine.clone();
+        let _fast =
+            crate::network::bind(peer_config.datagram_host.as_deref(), peer_config.datagrams)
+                .await
+                .map(|socket| {
+                    let engine = engine.clone();
 
-                AbortOnDrop(tokio::spawn(async move {
-                    if let Err(error) = crate::network::receive(socket, engine).await {
-                        tracing::warn!(?error, "Taking datagrams stopped");
-                    }
-                }))
-            });
+                    AbortOnDrop(tokio::spawn(async move {
+                        if let Err(error) = crate::network::receive(socket, engine).await {
+                            tracing::warn!(?error, "Taking datagrams stopped");
+                        }
+                    }))
+                });
 
         // **A client of its own**, because it has its own queue to drain: a
         // consumer sharing this loop's would take events out from under the
