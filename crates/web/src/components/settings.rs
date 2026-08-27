@@ -2304,15 +2304,6 @@ impl Settings {
                 {datagrams}
                 {datagram_host}
                 {datagram_port}
-                // Under the two it is about, because it is the one thing here
-                // that surprises: the socket is bound as livemix starts, so a
-                // port or an address typed above does nothing visible until it
-                // is started again.
-                <Note
-                    class="form-wide"
-                    test="peers-udp-restart"
-                    text={self.l10n.text("peers-udp-restart")}
-                />
                 {jitter}
 
                 <div class="form-heading">{self.l10n.text("peers-joined")}</div>

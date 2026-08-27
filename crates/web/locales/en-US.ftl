@@ -777,15 +777,15 @@ peers-faults-hint = Signal this link did not carry since it connected. { $lost }
 peers-udp = Enable UDP
 peers-udp-hint = Let peers send signal straight to this machine over UDP instead of over the connection the browser uses. It is faster and it can lose the odd block, which is the trade: a lost one is a dropped block rather than everything behind it waiting. Only peers already joined with your key can send anything, and a link that finds nothing arriving goes back to the ordinary path and says so in the log.
 peers-udp-host = UDP address
-peers-udp-host-hint = Which of this machine's addresses signal arrives on. All interfaces is right almost always, because a peer reaches this machine at whatever address it already dialled, and pinning one refuses the others for no reason this end knows. Pin one where this machine is on two networks and only one of them is where a mix should be arriving, such as a stage LAN beside a house wifi. It is picked from the same menu the Address page uses. Stored now, in force the next time livemix starts.
+peers-udp-host-hint = Which of this machine's addresses signal arrives on. All interfaces is right almost always, because a peer reaches this machine at whatever address it already dialled, and pinning one refuses the others for no reason this end knows. Pin one where this machine is on two networks and only one of them is where a mix should be arriving, such as a stage LAN beside a house wifi. It is picked from the same menu the Address page uses. It comes into force as soon as it is set, and links already up are told where to send.
 peers-udp-port = UDP port
-peers-udp-port-hint = Which port signal arrives on. Open this one in the firewall on this machine. The default sits next to the port livemix serves browsers on so the two read as one machine's pair; change it if something here has that number already. It is shown while UDP is off so you can see what would be opened, and it can only be set while it is on. Stored now, in force the next time livemix starts.
-# Said on the row itself rather than only in the two hints above it, because it
-# is the one thing about this setting that surprises: the socket is bound once
-# as livemix starts, so a port or an address typed here does nothing visible
-# until it is started again. Switching UDP on and off has the same delay, and
-# used to be the only thing that could be changed at all.
-peers-udp-restart = The address and port come into force the next time livemix starts.
+peers-udp-port-hint = Which port signal arrives on. Open this one in the firewall on this machine. The default sits next to the port livemix serves browsers on so the two read as one machine's pair; change it if something here has that number already. It is shown while UDP is off so you can see what would be opened, and it can only be set while it is on. It comes into force as soon as it is set, and links already up are told where to send.
+# There was a line here saying the address and port came into force at the next
+# start. It was true when the socket was bound once as livemix started and it is
+# not any more: the setting applies as it is set, and links already up are told
+# where to send. Removed rather than reworded, because what would replace it is
+# a different statement — what happens when a bind *fails* — and this page has
+# no way to know that yet. See the note in TODO.md.
 peers-own-key = This machine's key
 peers-own-key-hint = What another livemix has to present to join this one. Copy it and paste it into that machine's peer list, beside this machine's address.
 peers-copy-key = Copy
