@@ -127,6 +127,11 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
     // speaks.
     let mut welcomed = false;
     let mut restate = false;
+
+    // This link's own bell; see `Engine::ring`. The same mechanism the dialling
+    // end has, because which end of a websocket a link is on says nothing about
+    // how promptly it should send.
+    let bell = engine.bell(link);
     // Whether the clock has come round; see the loop below for why the work it
     // asks for is not done in the arm that sets it.
     let mut due = true;
@@ -325,6 +330,11 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
                 }
             }
             _ = ticks.tick() => due = true,
+            // **The doorbell.** A cycle says once per wakeup that it has put
+            // something in, and this is a link hearing it rather than finding
+            // out on a clock — which is what the clock above is now only a
+            // backstop for.
+            () = bell.notified() => due = true,
             // **A greeting was accepted**, and what follows one is this end
             // saying what it has. Woken rather than waited for, so the statement
             // goes in the same breath as the welcome: see `Handler::welcomed`.

@@ -179,6 +179,14 @@ impl Feed {
 pub(crate) struct Tap {
     at: super::Stream,
     tx: Sender,
+    /// Whether anything went in since this was last asked.
+    ///
+    /// What rings the doorbell, and the reason it is a flag rather than a
+    /// notification from here: this is written in a cycle, and a cycle may not
+    /// take the lock a notification needs. So the cycle sets a `bool` and the
+    /// control pass a moment later rings once for all of them — see
+    /// `Engine::ring`.
+    wrote: bool,
     /// Where a block of samples is written before it goes, or empty for a stream
     /// carrying events. Converted explicitly for the reason [`Feed::block`] is.
     block: Vec<u8>,
@@ -190,6 +198,7 @@ impl Tap {
         Self {
             at,
             tx,
+            wrote: false,
             block: Vec::new(),
         }
     }
@@ -199,8 +208,15 @@ impl Tap {
         Self {
             at,
             tx,
+            wrote: false,
             block: vec![0; frames as usize * size_of::<f32>()],
         }
+    }
+
+    /// Whether anything went in since this was last asked.
+    #[inline]
+    pub(crate) fn take_wrote(&mut self) -> bool {
+        core::mem::take(&mut self.wrote)
     }
 
     /// Whether this carries samples rather than events.
@@ -229,7 +245,9 @@ impl Tap {
             *chunk = sample.to_le_bytes();
         }
 
-        self.tx.send(&self.block[..wanted])
+        let went = self.tx.send(&self.block[..wanted]);
+        self.wrote |= went;
+        went
     }
 
     /// Which stream it is; see [`Feed::at`].
@@ -249,7 +267,9 @@ impl Tap {
     /// only thing a cycle is allowed to do about a reader that missed its turn.
     #[inline]
     pub(crate) fn send(&mut self, message: &[u8]) -> bool {
-        self.tx.send(message)
+        let went = self.tx.send(message);
+        self.wrote |= went;
+        went
     }
 }
 

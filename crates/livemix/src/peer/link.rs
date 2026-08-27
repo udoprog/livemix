@@ -371,19 +371,19 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// How often a link looks for something to send.
+/// How long a link waits before looking anyway.
 ///
-/// **A clock, and it should not be one.** What produces signal is a cycle, which
-/// knows exactly when it has something — so the right shape is a doorbell, and
-/// livemix already has the one it would be (`Wake`, which is how the audio
-/// thread wakes the main loop). It is a clock here because nothing feeds a
-/// stream from the audio thread yet: the item that puts a port on one is where
-/// the doorbell belongs, and a poll that is wrong by two milliseconds until then
-/// is honest about being temporary in a way that a wrong doorbell would not be.
+/// **A backstop, not the thing that makes it prompt.** What makes it prompt is
+/// the doorbell — a cycle knows exactly when it has put something in, and
+/// `Engine::ring` says so once per wakeup. This is what catches a ring that
+/// landed while nobody was listening, which is possible by construction and
+/// costs one turn of this rather than a link that stops sending.
 ///
-/// Two milliseconds rather than a quantum: what is carried is coalesced anyway,
-/// so a busy link sends bigger runs rather than more of them.
-pub(super) const SEND_INTERVAL: Duration = Duration::from_millis(2);
+/// It used to be the only mechanism, at two milliseconds, and that is what a run
+/// waited: the fast path measured exactly as slow as the reliable one, because a
+/// poll on top of a datagram is what a desk is waiting on either way. Longer now
+/// than it was, because being late is no longer how this path works.
+pub(super) const SEND_INTERVAL: Duration = Duration::from_millis(5);
 
 /// One conversation, for as long as the socket under it lasts.
 ///
@@ -474,6 +474,11 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
     // did not go then is still waiting and goes now, in one bigger run.
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
+    // This link's own bell, which holds a permit until this loop comes back to
+    // it — so a ring that lands while a run is being sent is heard rather than
+    // missed. See `Engine::ring`.
+    let bell = engine.bell(link);
+
     // Said once as soon as the link is up, because an offer is a statement and
     // the far end has nothing to draw until it has been made.
     let mut restate = true;
@@ -516,8 +521,48 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
             }
         }
 
+        // **Sent before waiting, rather than after.** A doorbell is only worth
+        // having if hearing it leads straight to a send: with the wait first,
+        // being woken meant going round to wait again, which is the clock this
+        // was meant to replace wearing a different hat.
+        engine.outgoing(link, &mut runs);
+
+        for run in runs.drain(..) {
+            // The fast path where there is one, and nothing is answered on it: a
+            // run that could not be sent is a block that is lost, which is what
+            // this mode is. **Except one too long for a datagram**, which falls
+            // through to the reliable path rather than being dropped — see
+            // `network::fast::Sending::send`.
+            if let Some(sending) = sending.as_mut()
+                && sending.send(&run).await
+            {
+                continue;
+            }
+
+            let sent = handle
+                .request()
+                .body(peer::Frame {
+                    stream: run.stream,
+                    mine: run.mine,
+                    seq: run.seq,
+                    messages: &run.messages[..],
+                })
+                .send()
+                .await;
+
+            // The socket went. Not reported here: the state listener above is
+            // what says so, and it says it once rather than once per stream.
+            if sent.is_err() {
+                return;
+            }
+        }
+
         tokio::select! {
             _ = ticks.tick() => {}
+            // **The doorbell**, which is what makes a run prompt: a cycle says
+            // once per wakeup that it has put something in, and this is a link
+            // hearing it rather than finding out on a clock.
+            () = bell.notified() => continue,
             // **Nothing on the fast path is ever answered**, so this is the only
             // thing that says it works: a heartbeat out, and a look at whether
             // anything has come back. See `network::fast`.
@@ -727,38 +772,6 @@ async fn carry(handle: &ws::Handle, states: &mut ws::StateListener, live: &mut L
                 // and the loop above it decides what happens next.
                 _ => return,
             },
-        }
-
-        engine.outgoing(link, &mut runs);
-
-        for run in runs.drain(..) {
-            // The fast path where there is one, and nothing is answered on it: a
-            // run that could not be sent is a block that is lost, which is what
-            // this mode is. **Except one too long for a datagram**, which falls
-            // through to the reliable path rather than being dropped — see
-            // `network::fast::Sending::send`.
-            if let Some(sending) = sending.as_mut()
-                && sending.send(&run).await
-            {
-                continue;
-            }
-
-            let sent = handle
-                .request()
-                .body(peer::Frame {
-                    stream: run.stream,
-                    mine: run.mine,
-                    seq: run.seq,
-                    messages: &run.messages[..],
-                })
-                .send()
-                .await;
-
-            // The socket went. Not reported here: the state listener above is
-            // what says so, and it says it once rather than once per stream.
-            if sent.is_err() {
-                return;
-            }
         }
     }
 }

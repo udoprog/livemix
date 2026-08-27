@@ -196,6 +196,25 @@ impl<'a> AudioBackend<'a> {
                 control::deliver_feedback(feedback, &mut self.inner, &shared);
             }
 
+            // **And the doorbell, once for everything the cycle put in.** A link
+            // that waited on a clock instead would add up to that clock's period
+            // to every run, and on the fast path that delay is the whole of what
+            // the fast path was for.
+            //
+            // Here rather than in the cycle, because ringing takes a lock: the
+            // cycle sets a flag per tap and this reads them, which is a walk of a
+            // very short vector on a desk with links and an empty one on a desk
+            // without. See `Engine::ring`.
+            let mut rang = false;
+
+            for (_, tap) in self.bridge.taps.iter_mut() {
+                rang |= tap.take_wrote();
+            }
+
+            if rang {
+                self.bridge.engine.ring();
+            }
+
             // Bounded only while the diagnostic is on, and by exactly its
             // period, so an idle desk still reports and a busy one is not woken
             // for it.

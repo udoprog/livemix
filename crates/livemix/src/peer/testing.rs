@@ -36,6 +36,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use axum::Router;
 use axum::routing::any;
+use axum::serve::ListenerExt;
 use tokio::task::JoinHandle;
 
 use crate::network::Engine;
@@ -134,6 +135,14 @@ impl Machine {
         // With the connection info, because `/peer` reads where a caller is
         // reaching it from: that address is the only one datagrams are ever sent
         // to. See `peer::serve::handler`.
+        // Told not to wait, for the reason the server itself is; see
+        // `web::serve`. Inlined rather than behind a helper because the
+        // connection info is implemented for the *concrete* wrapper, so a
+        // helper's `impl Listener` loses exactly what the route needs.
+        let listener = listener.tap_io(|stream| {
+            let _ = stream.set_nodelay(true);
+        });
+
         let task = tokio::spawn(async move {
             let service = router.into_make_service_with_connect_info::<SocketAddr>();
             let _ = axum::serve(listener, service).await;
@@ -178,6 +187,10 @@ impl Machine {
         let listener = tokio::net::TcpListener::bind(self.address)
             .await
             .context("binding the peer socket again")?;
+
+        let listener = listener.tap_io(|stream| {
+            let _ = stream.set_nodelay(true);
+        });
 
         let task = tokio::spawn(async move {
             let service = router.into_make_service_with_connect_info::<SocketAddr>();
@@ -474,6 +487,95 @@ impl Drop for Link {
     }
 }
 
+/// How long one run takes to cross, over many runs.
+///
+/// **The worst one, not the average**, because what a person hears is the worst
+/// one: a path that is quick nine times in ten and slow once is a path with an
+/// audible fault in it, and an average hides exactly that.
+pub(crate) struct Crossing {
+    pub(crate) worst: Duration,
+    pub(crate) total: Duration,
+    pub(crate) runs: u32,
+    /// The very first one, kept apart.
+    ///
+    /// A cost paid once while a link warms up is a different problem from one
+    /// paid on every run, and an aggregate that mixed them would hide whichever
+    /// of the two is actually there.
+    pub(crate) first: Duration,
+}
+
+impl Crossing {
+    pub(crate) fn typical(&self) -> Duration {
+        self.total / self.runs.max(1)
+    }
+}
+
+impl core::fmt::Display for Crossing {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "first {:?}, then {} runs: worst {:?}, typical {:?}",
+            self.first,
+            self.runs,
+            self.worst,
+            self.typical()
+        )
+    }
+}
+
+/// Send `runs` runs one at a time, waiting for each, and say how long they took.
+///
+/// One at a time on purpose: what is being measured is how long a run takes to
+/// get there, and a pipeline of them measures throughput instead — which is not
+/// what a desk is waiting on.
+pub(crate) async fn crossing(
+    engine: &Engine,
+    tx: &mut crate::network::Sender,
+    rx: &mut crate::network::Receiver,
+    runs: u32,
+) -> Crossing {
+    let mut worst = Duration::ZERO;
+    let mut total = Duration::ZERO;
+    let mut first = Duration::ZERO;
+
+    for at in 0..runs {
+        let sent = tokio::time::Instant::now();
+        assert!(tx.send(&[0xb0, 7, (at % 128) as u8]));
+
+        // **Rung, because a cycle rings.** There is no audio thread here, so the
+        // test stands in for one — and it has to stand in for all of it: a
+        // handover written into without the bell being rung is a run that waits
+        // for the backstop, which is what this measures and would otherwise
+        // measure by accident.
+        engine.ring();
+
+        let mut arrived = false;
+
+        until("a run to cross", || {
+            rx.drain(&mut |_| arrived = true);
+            arrived
+        })
+        .await;
+
+        let took = sent.elapsed();
+
+        if at == 0 {
+            first = took;
+            continue;
+        }
+
+        worst = worst.max(took);
+        total += took;
+    }
+
+    Crossing {
+        worst,
+        total,
+        runs: runs.saturating_sub(1),
+        first,
+    }
+}
+
 /// Wait until `f` answers true, or fail saying what was being waited for.
 ///
 /// Polled rather than woken, because what is being waited for is two machines
@@ -482,12 +584,28 @@ impl Drop for Link {
 pub(crate) async fn until(what: &str, mut f: impl FnMut() -> bool) {
     let deadline = tokio::time::Instant::now() + PATIENCE;
 
+    // **Yield before sleeping**, because a timer is what a latency measurement
+    // would otherwise be quantised by: tokio's rounds up to about a millisecond,
+    // so a test that slept between polls could not see anything faster than that
+    // and would report the timer's granularity as though it were livemix's.
+    //
+    // A few hundred turns is worth microseconds of spinning and covers anything
+    // this is timing; after that it is waiting for something slow and a sleep is
+    // the polite way to do it.
+    for _ in 0..50_000 {
+        if f() {
+            return;
+        }
+
+        tokio::task::yield_now().await;
+    }
+
     while tokio::time::Instant::now() < deadline {
         if f() {
             return;
         }
 
-        tokio::time::sleep(Duration::from_millis(5)).await;
+        tokio::time::sleep(Duration::from_millis(1)).await;
     }
 
     panic!("timed out waiting for {what}");
@@ -1425,6 +1543,133 @@ mod tests {
         assert!(
             dialling.heard_as(&audio).is_none(),
             "a port was drawn for audio this desk cannot play"
+        );
+
+        drop(link);
+    }
+
+    /// **How long a run takes to cross, said out loud.**
+    ///
+    /// Not a threshold anybody should tune against — a build machine is a busy
+    /// machine — but a number that appears in the output, so that a change which
+    /// makes this path slower is visible to whoever made it rather than
+    /// discovered on a stage.
+    ///
+    /// The bound is deliberately loose and deliberately *there*: anything past
+    /// it is not jitter, it is a mechanism.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_run_crosses_quickly() {
+        let answering = super::Machine::start().await.expect("a machine");
+        let dialling = super::Machine::start().await.expect("a machine");
+
+        let name = answering.add_midi_port(api::Direction::Output);
+        let link = dialling.join(&answering);
+
+        until("the offer to be heard", {
+            let dialling = &dialling;
+            let name = name.clone();
+            move || dialling.heard_as(&name).is_some()
+        })
+        .await;
+
+        let ours = answering.offered_as(&name).expect("an offer");
+        let far = dialling.heard_as(&name).expect("what was heard");
+
+        let mut tx = answering.engine.write(ours).expect("somewhere to write");
+        let mut rx = dialling.engine.claim(far).expect("something to read");
+
+        let crossing = super::crossing(&answering.engine, &mut tx, &mut rx, 50).await;
+        eprintln!("over the control socket: {crossing}");
+
+        assert!(
+            crossing.worst < std::time::Duration::from_millis(50),
+            "a run took {:?} to cross, which is a mechanism rather than jitter",
+            crossing.worst
+        );
+
+        drop(link);
+    }
+
+    /// **And how long one takes over datagrams**, which is the path whose whole
+    /// reason for existing is that it is quicker.
+    ///
+    /// If this is not meaningfully faster than the control socket then the fast
+    /// path is buying nothing: what it avoids is a lost packet stalling
+    /// everything behind it, and if a poll is added on top of that then the poll
+    /// is what a desk is waiting on either way.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_run_crosses_datagrams_quickly() {
+        let mut answering = super::Machine::start().await.expect("a machine");
+        let mut dialling = super::Machine::start().await.expect("a machine");
+
+        answering.take_datagrams().await.expect("a socket");
+        dialling.take_datagrams().await.expect("a socket");
+
+        let name = answering.add_midi_port(api::Direction::Output);
+        let link = dialling.join(&answering);
+
+        until("the offer to be heard", {
+            let dialling = &dialling;
+            let name = name.clone();
+            move || dialling.heard_as(&name).is_some()
+        })
+        .await;
+
+        until("the link to carry over datagrams", || dialling.fast(&link)).await;
+
+        let ours = answering.offered_as(&name).expect("an offer");
+        let far = dialling.heard_as(&name).expect("what was heard");
+
+        let mut tx = answering.engine.write(ours).expect("somewhere to write");
+        let mut rx = dialling.engine.claim(far).expect("something to read");
+
+        let crossing = super::crossing(&answering.engine, &mut tx, &mut rx, 50).await;
+        eprintln!("over datagrams: {crossing}");
+
+        assert!(
+            crossing.worst < std::time::Duration::from_millis(50),
+            "a datagram took {:?} to cross",
+            crossing.worst
+        );
+
+        drop(link);
+    }
+
+    /// **And the same measured the other way round.**
+    ///
+    /// The two ends of a websocket are not the same shape underneath — one
+    /// dialled and one answered — and only one of the two sockets is livemix's
+    /// to configure. So the direction that leaves the *dialling* end is measured
+    /// separately, because a delay that lived only there would be invisible to
+    /// the measurement above and audible on a stage.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_run_crosses_quickly_from_the_dialling_end() {
+        let answering = super::Machine::start().await.expect("a machine");
+        let dialling = super::Machine::start().await.expect("a machine");
+
+        let name = dialling.add_midi_port(api::Direction::Output);
+        let link = dialling.join(&answering);
+
+        until("the offer to be heard", {
+            let answering = &answering;
+            let name = name.clone();
+            move || answering.heard_as(&name).is_some()
+        })
+        .await;
+
+        let ours = dialling.offered_as(&name).expect("an offer");
+        let far = answering.heard_as(&name).expect("what was heard");
+
+        let mut tx = dialling.engine.write(ours).expect("somewhere to write");
+        let mut rx = answering.engine.claim(far).expect("something to read");
+
+        let crossing = super::crossing(&dialling.engine, &mut tx, &mut rx, 50).await;
+        eprintln!("out of the dialling end: {crossing}");
+
+        assert!(
+            crossing.worst < std::time::Duration::from_millis(50),
+            "a run took {:?} to leave the dialling end",
+            crossing.worst
         );
 
         drop(link);

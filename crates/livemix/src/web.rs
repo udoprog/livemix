@@ -8,6 +8,7 @@ use axum::extract::ws::WebSocket;
 use axum::extract::{ConnectInfo, State, WebSocketUpgrade};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
+use axum::serve::ListenerExt;
 use musli_web::api::ChannelId;
 use musli_web::axum08;
 use musli_web::ws;
@@ -472,6 +473,24 @@ pub async fn serve(
     // tray menu, the desktop entry, the activation service) opens it for you
     // rather than telling you what it is.
     tracing::info!("Listening on http://{}", bound.bound);
+
+    // **Every connection told not to wait**, which is worth more here than the
+    // name suggests. Nagle holds a small write back until the last one has been
+    // acknowledged, and a delayed acknowledgement is tens of milliseconds — so a
+    // link carrying a run of MIDI or a block of audio would pay that whenever
+    // two went out close together. Measured at forty milliseconds on the first
+    // run across a loopback link, and two hundred microseconds with this.
+    //
+    // It costs a packet per message on a path that is already sending one
+    // message per wakeup, which is the trade this whole side of livemix is set
+    // up to make.
+    let listener = listener.tap_io(|stream| {
+        if let Err(error) = stream.set_nodelay(true) {
+            // Not fatal: a connection that waits is slower and works, and a
+            // server that would not start for it would be worse than the delay.
+            tracing::debug!(?error, "Could not turn off Nagle for a connection");
+        }
+    });
 
     let service = router.into_make_service_with_connect_info::<SocketAddr>();
     axum::serve(listener, service).await?;

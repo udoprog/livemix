@@ -17,6 +17,7 @@
 
 use std::collections::HashMap;
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use parking_lot::Mutex;
@@ -146,6 +147,21 @@ pub(crate) struct Engine {
     /// peer's port stops matching the first time that peer restarts. See
     /// `remote::Whose`, which is where that argument lives.
     whose: Mutex<HashMap<LinkId, super::remote::Whose>>,
+    /// How many times something has been put in for a link to send.
+    ///
+    /// **The doorbell.** What produces signal is a cycle, which knows exactly
+    /// when it has something — so a link that waited on a clock instead would
+    /// add up to that clock's period to every run, and on the fast path that
+    /// delay is the whole of what the fast path was for.
+    ///
+    /// **One bell per link, rather than one bell everybody listens to.** A
+    /// shared notification only reaches whoever is listening *at that instant*,
+    /// so a ring landing while a link was busy sending was a ring nobody heard —
+    /// and what that cost was a wait for the backstop, which showed up as the
+    /// occasional run taking milliseconds on the path whose whole point is that
+    /// it does not. A bell of its own holds a permit until its link comes back
+    /// to it, so there is no instant at which one can be missed.
+    bells: Mutex<HashMap<LinkId, Arc<tokio::sync::Notify>>>,
 }
 
 /// One run, ready to go on the wire.
@@ -324,6 +340,7 @@ impl Engine {
         self.own.lock().retain(|stream, _| stream.link != link);
         self.frames.lock().retain(|stream, _| stream.link != link);
         self.whose.lock().remove(&link);
+        self.bells.lock().remove(&link);
         self.tokens.lock().retain(|_, held| *held != link);
         self.seen.lock().remove(&link);
     }
@@ -478,6 +495,30 @@ impl Engine {
                 entry.tx.send_run(&messages);
             }
         }
+    }
+
+    /// Say that something has been put in for a link to send.
+    ///
+    /// **Called once per wakeup rather than once per message**, from the audio
+    /// thread's control pass — beside every other thing that pass does with a
+    /// lock, and never from inside a cycle. A cycle writes into a handover and
+    /// this says a cycle happened, which is the granularity the far end can use
+    /// anyway.
+    pub(crate) fn ring(&self) {
+        for bell in self.bells.lock().values() {
+            // A permit rather than a shout: a link that is busy right now finds
+            // it waiting when it comes back, which is what makes this
+            // impossible to miss rather than merely unlikely to be.
+            bell.notify_one();
+        }
+    }
+
+    /// The bell one link listens to, made if it has none yet.
+    ///
+    /// Taken once when a link starts rather than looked up per wait, so that
+    /// waiting costs nothing and the map is touched only when links come and go.
+    pub(crate) fn bell(&self, link: LinkId) -> Arc<tokio::sync::Notify> {
+        self.bells.lock().entry(link).or_default().clone()
     }
 
     /// How many runs out of order a stream will wait through.
