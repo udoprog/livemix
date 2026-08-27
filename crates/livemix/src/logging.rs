@@ -93,19 +93,31 @@ const DEFAULT: LevelFilter = LevelFilter::INFO;
 
 /// Dependencies held at [`DEFAULT`] when the floor goes below it.
 ///
-/// **Turning livemix up must not mean turning the internet up.** These crates
+/// **Turning livemix up must not mean turning the transport up.** These crates
 /// answer at `debug` in volumes that have nothing to do with the mixer — a line
 /// per pooled HTTP connection, a line per websocket frame — and a run at `debug`
-/// without this is nine parts connection pooling to one part livemix. The
-/// [`KEEP_LINES`] ring is the sharp end of it: the answer somebody turned the
-/// level up to read rolls out of it while they are reading, buried under traffic
-/// about the socket carrying the page they are reading it on.
+/// without this is nine parts plumbing to one part livemix. The [`KEEP_LINES`]
+/// ring is the sharp end of it: the answer somebody turned the level up to read
+/// rolls out of it while they are reading, buried under traffic about the socket
+/// carrying the page they are reading it on.
+///
+/// `musli_web` is the one that is livemix's own wire rather than somebody's
+/// library, and it is here for the same reason and a worse case: it writes a
+/// line per broadcast, so an idle mixer with one browser open fills the whole
+/// ring in half a minute without anything having happened.
 ///
 /// It is a floor for these targets and not a ceiling, and it is applied *under*
-/// [`FILTER`]: `RUST_LOG=tungstenite=trace` still means exactly what it says.
+/// [`FILTER`]: `RUST_LOG=musli_web=trace` still means exactly what it says.
 /// Somebody debugging the transport is asking for this on purpose, and asking
 /// for it names it.
-const QUIET: [&str; 5] = ["hyper", "hyper_util", "h2", "tungstenite", "thirtyfour"];
+const QUIET: [&str; 6] = [
+    "hyper",
+    "hyper_util",
+    "h2",
+    "tungstenite",
+    "thirtyfour",
+    "musli_web",
+];
 
 /// How many previous runs are kept beside it.
 ///
@@ -789,6 +801,10 @@ mod tests {
         // And what was not.
         assert!(!filter.would_enable("hyper_util::client::legacy::pool", &Level::DEBUG));
         assert!(!filter.would_enable("tungstenite::protocol", &Level::DEBUG));
+
+        // The worst of them: a line per broadcast, which an idle mixer with one
+        // browser open writes often enough to empty the ring on its own.
+        assert!(!filter.would_enable("musli_web::ws", &Level::DEBUG));
 
         // Still heard from when they have something serious to say, which is the
         // difference between holding a target down and switching it off.
