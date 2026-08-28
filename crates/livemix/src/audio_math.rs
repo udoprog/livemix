@@ -1,15 +1,6 @@
 //! Allocation-free block operations used by the realtime mixer.
-//!
-//! Keeping these kernels small and slice-based gives LLVM a simple aliasing and
-//! bounds-checking story. Settled gains take a separate, dependency-free path
-//! which autovectorizes; only a gain that is genuinely moving pays for ramp
-//! generation.
 
 /// Temporarily flush subnormal floating-point inputs and results to zero.
-///
-/// Filter tails below roughly -750 dBFS are inaudible but can take a hardware
-/// slow path. The guard is scoped to one callback so the async backend cannot
-/// leak floating-point control changes if its future migrates between threads.
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 pub(crate) struct FlushDenormals(u32);
 
@@ -138,9 +129,6 @@ pub(crate) fn scale(block: &mut [f32], gain: f32) {
 }
 
 /// Multiply a block by a gain moving from `start` towards `end`.
-///
-/// The endpoint convention matches the mixer: `end` belongs to the next block,
-/// so sample `n - 1` uses `start + (n - 1) * (end - start) / n`.
 #[inline(always)]
 pub(crate) fn scale_ramp(block: &mut [f32], start: f32, end: f32) {
     if start == end {
@@ -228,22 +216,6 @@ pub(crate) fn add_ramp(output: &mut [f32], input: &[f32], start: f32, end: f32) 
 }
 
 /// The largest absolute sample in `block`.
-///
-/// Every meter in the mix folds a block through this: once per input channel,
-/// once per bus channel, once per output channel, and once per source channel of
-/// every enabled route, so on a wide matrix it is the most-executed loop in the
-/// cycle that is not a plugin.
-///
-/// Written by hand because the obvious `fold(f32::max)` cannot be vectorized by
-/// the compiler. `f32::max` has to propagate a non-NaN operand, which is not
-/// reassociable, so it lowers to one serial `maxss` per sample and the whole
-/// scan runs at the latency of that chain. Independent accumulators break it,
-/// and the sign bit is cleared with a mask rather than a separate `abs`.
-///
-/// Agrees exactly with the scalar fold for any block free of NaN, which is the
-/// only case a meter is defined on: max is associative over ordinary floats, so
-/// reassociating it cannot change the answer. A NaN in the signal is already a
-/// fault, and the two disagree on which operand survives one.
 #[inline(always)]
 pub(crate) fn peak_abs(block: &[f32]) -> f32 {
     let (processed, mut peak) = peak_abs_simd(block);
