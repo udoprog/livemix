@@ -1,21 +1,16 @@
 //! Matching a PipeWire object by its properties.
 //!
-//! A link names *what to connect to*, and what it names has to outlive the port
-//! it was written against: an interface that is unplugged and plugged back in is
-//! a new node with new identifiers, and the only thing that survives is what the
-//! object says about itself. That used to be an exact `node.name` and an exact
-//! `port.name`, which is one property pair out of the dozens PipeWire publishes,
-//! and exact, so a device that numbers its ports differently between sessions,
-//! or an application that puts a stream index in its node name, could not be
-//! named at all.
+//! A link names what to connect to, and that has to outlive the port it was
+//! written against: an interface replugged is a new node with new identifiers,
+//! and only what the object says about itself survives. An exact `node.name` and
+//! `port.name` could not name a device that numbers its ports differently between
+//! sessions.
 //!
-//! A [`Rule`] is a boolean expression over those properties instead. It is
-//! stored as JSON, because it is a tree and a column holding one should be
-//! readable by anything that opens the database; it is *written* in a small
-//! language, because a tree of JSON is not something anyone wants to type.
-//! [`Rule::parse`] and [`fmt::Display`] are the two directions, and they are
-//! exact inverses for any rule built through this module's constructors: the
-//! text is a projection of the tree, not a second source of truth beside it.
+//! A [`Rule`] is a boolean expression over those properties. Stored as JSON,
+//! being a tree a column holding one should be readable by anything that opens
+//! the database; written in a small language, a tree of JSON being no fun to
+//! type. [`Rule::parse`] and [`fmt::Display`] are exact inverses for any rule
+//! built through this module's constructors.
 //!
 //! ```text
 //! (node.name = "TEST" and port.name ~ "^capture_") or node.name is unset
@@ -37,16 +32,14 @@
 //! property  := word | string
 //! ```
 //!
-//! Everything about it is deliberately small. There is no comparison of one
-//! property against another, and no ordering: a PipeWire property is a string,
-//! and the two questions actually asked of one are whether it is a particular
-//! string and whether it looks like one.
+//! Deliberately small: no comparison of one property against another and no
+//! ordering, since a PipeWire property is a string and the two questions asked of
+//! one are whether it is a particular string and whether it looks like one.
 //!
 //! An absent property is not an empty one. `node.name = ""` is false when the
-//! property is missing, and every negation is exactly that, the negation, so
-//! `node.name != "x"` is *true* for an object that has no `node.name` at all.
-//! That is what makes `not` distribute the way a reader expects, and it is why
-//! `is set` exists: a rule that means "has a name, and it is not x" says so.
+//! property is missing, and every negation is exactly that, so `node.name != "x"`
+//! is true for an object with no `node.name`. Which is what makes `not`
+//! distribute as a reader expects, and why `is set` exists.
 
 use core::fmt;
 use core::fmt::Write as _;
@@ -69,22 +62,9 @@ use self::parser::Parser;
 mod tests;
 
 /// A boolean expression over the properties of a PipeWire object.
-///
-/// Constructed by parsing (see [`Rule::parse`]), by decoding the stored JSON
-/// (see [`Rule::from_json`]), or through the constructors here, never by naming
-/// the variants directly, unless the caller is prepared to normalize afterwards.
-/// [`Rule::all`], [`Rule::any`] and [`Rule::not`] are what keep a tree in the one
-/// shape [`fmt::Display`] can write and the parser can read back, and
-/// [`Rule::normalized`] is what puts a tree that came from somewhere else into
-/// it.
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, tag = "type")]
 pub enum Rule {
-    /// Every rule must match.
-    ///
-    /// An empty `all` matches everything, which is the identity of conjunction
-    /// and not a special case: adding a rule to it can only ever narrow what
-    /// matches, from the whole graph downwards.
     #[musli(Text, name = "all")]
     All {
         // **An empty list is left out, and reads back as one.** An `all` with no
@@ -103,31 +83,17 @@ pub enum Rule {
         #[musli(Text, default, skip_encoding_if = crate::is_default)]
         rules: Vec<Rule>,
     },
-    /// Any one rule must match.
-    ///
-    /// An empty `any` matches nothing, for the same reason in the other
-    /// direction: adding a rule to it can only ever widen what matches, from
-    /// nothing upwards.
     #[musli(Text, name = "any")]
     Any {
-        /// `Text` only, exactly as `All`'s is; see it for what the unqualified
-        /// form cost.
         #[musli(Text, default, skip_encoding_if = crate::is_default)]
         rules: Vec<Rule>,
     },
-    /// The rule must not match.
     #[musli(Text, name = "not")]
     Not { rule: Box<Rule> },
-    /// The property is present and exactly this string.
     #[musli(Text, name = "eq")]
     Equals { property: String, value: String },
-    /// The property is present and the pattern is found in it.
-    ///
-    /// Unanchored, like every regular expression engine: `^` and `$` are how a
-    /// whole-value match is asked for.
     #[musli(Text, name = "match")]
     Matches { property: String, pattern: Pattern },
-    /// The property is present, whatever it says.
     #[musli(Text, name = "set")]
     Set { property: String },
 }
@@ -146,12 +112,6 @@ impl Rule {
     }
 
     /// Every rule must match.
-    ///
-    /// Nested conjunctions are flattened and a single rule is returned as
-    /// itself, so this is exactly what the parser builds from `a and b and c`,
-    /// which is what makes writing a rule out and reading it back the identity.
-    /// It is also how a surface that offers several boxes, each holding one
-    /// expression, joins them: `Rule::all(boxes.map(Rule::parse))`.
     pub fn all<I>(rules: I) -> Self
     where
         I: IntoIterator<Item = Self>,
@@ -193,11 +153,6 @@ impl Rule {
     }
 
     /// The rule must not match.
-    ///
-    /// A double negation collapses, because `not not a` and `a` are the same
-    /// question asked twice, and because it is how `is not unset` becomes
-    /// `is set` without the parser having to spell out each of the four ways
-    /// presence can be written.
     // Named for the sibling it stands beside (`all`, `any`, `not` are how a
     // rule is built) rather than for `std::ops::Not`, which this deliberately
     // is not: `!` promises a wrapper, and the collapse above is the whole point
@@ -254,10 +209,6 @@ impl Rule {
     }
 
     /// Parse a rule from the matching language.
-    ///
-    /// The error carries the [`Span`] of the text that could not be read, so a
-    /// surface parsing on each keystroke can underline exactly the part that is
-    /// wrong rather than reporting that the whole line is.
     pub fn parse(input: &str) -> Result<Self, ParseRuleError> {
         Parser::new(input).parse()
     }
@@ -282,18 +233,6 @@ impl Rule {
     }
 
     /// What this rule says one property must be, where it says so exactly.
-    ///
-    /// **A sample and not the answer**, which is why it is named for the
-    /// predicate rather than for the property: a rule is a boolean expression,
-    /// so a property may be named by several of its branches or by none, and
-    /// under an `any` the branches are alternatives rather than facts. The
-    /// first one found is returned, in the order the rule is written.
-    ///
-    /// What it is for is *reading a rule back as a name* — the settings page
-    /// writes `node.name = "Midi-Bridge" and port.alias = "Minilab3:…"`, and a
-    /// window listing that device has to call it something. Anything that needs
-    /// to know what a rule actually matches asks [`Rule::is_match`] with the
-    /// object in hand.
     pub fn equals_of(&self, property: &str) -> Option<&str> {
         match self {
             Rule::All { rules } | Rule::Any { rules } => {
@@ -310,13 +249,6 @@ impl Rule {
     }
 
     /// Put a tree into the shape the constructors build.
-    ///
-    /// Only decoding produces a tree that might not already be in it: a stored
-    /// rule is whatever was written to the column, and `{"type":"all","rules":
-    /// [{"type":"all","rules":[…]}]}` is a perfectly valid way to say something
-    /// this module would have written flat. Normalizing on the way in is what
-    /// lets everything downstream (comparison, and writing the rule back out as
-    /// text) treat the flat form as the only form.
     pub fn normalized(self) -> Self {
         match self {
             Rule::All { rules } => Rule::all(rules.into_iter().map(Rule::normalized)),
@@ -484,14 +416,6 @@ fn write_string(f: &mut fmt::Formatter<'_>, value: &str) -> fmt::Result {
 }
 
 /// A compiled regular expression, and the source it was compiled from.
-///
-/// Compiled once, when the rule is parsed or decoded, rather than each time it
-/// is asked about a port: a graph change re-runs every rule over every object,
-/// and a pattern is the one part of a rule that is expensive to prepare and
-/// cheap to run.
-///
-/// Two patterns are equal when their sources are, which is the only comparison a
-/// compiled program supports and the only one a rule needs.
 #[derive(Clone)]
 pub struct Pattern {
     source: String,
@@ -642,23 +566,12 @@ impl fmt::Display for InvalidPattern {
 impl core::error::Error for InvalidPattern {}
 
 /// The properties of one object, as a rule sees them.
-///
-/// Implemented for the maps a caller is likely to already hold, and for a slice
-/// of pairs, which is what a test and a handful of properties look like.
 pub trait Properties {
     /// The value of one property, or `None` if the object does not carry it.
     fn get(&self, key: &str) -> Option<&str>;
 }
 
 /// Two sets of properties read as one, the first winning.
-///
-/// A rule is written against an object as a person thinks of it (this channel
-/// of that device) while PipeWire publishes the channel and the device as two
-/// objects with a property set each. This is what puts them back together; see
-/// [`crate::GraphPort::matched`], which is the one place that matters.
-///
-/// The first set winning is not arbitrary: it is the more specific of the two,
-/// so a port that states its own `object.path` is not answered with its node's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Union<A, B>(pub A, pub B);
 
@@ -745,15 +658,9 @@ where
 }
 
 /// A byte range in the text a rule was parsed from.
-///
-/// Byte offsets rather than character ones, so the range slices the source it
-/// came from directly, which is what a surface underlining the part of a rule
-/// that does not parse is doing with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Span {
-    /// The first byte covered.
     pub start: usize,
-    /// One past the last byte covered.
     pub end: usize,
 }
 
@@ -787,9 +694,6 @@ impl Span {
     }
 
     /// The text this span covers, or `None` if it is not a range of `source`.
-    ///
-    /// A span always comes from parsing some text, but nothing stops a caller
-    /// from holding an error longer than the string it was reported against.
     #[inline]
     pub fn text<'a>(&self, source: &'a str) -> Option<&'a str> {
         source.get(self.range())
@@ -806,29 +710,17 @@ impl fmt::Display for Span {
 /// Why a rule could not be parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuleErrorKind {
-    /// A character that begins nothing in the language.
     UnexpectedCharacter(char),
-    /// A string that runs to the end of the input without its closing quote.
     UnterminatedString,
-    /// A `\` followed by something that is not an escape.
     UnknownEscape(char),
-    /// A `\u{…}` that is not a hexadecimal codepoint.
     InvalidUnicodeEscape,
-    /// A `&` or `|` that is not part of `&&` or `||`.
     IncompleteOperator(char),
-    /// Something that is not the start of a rule.
     ExpectedRule,
-    /// A property is not followed by an operator.
     ExpectedOperator,
-    /// A comparison is not followed by a quoted string.
     ExpectedString,
-    /// `is` is not followed by `set` or `unset`.
     ExpectedPresence,
-    /// A `(` group is not closed.
     ExpectedClosingParen,
-    /// The rule is complete but the input is not spent.
     TrailingInput,
-    /// A regular expression that does not compile.
     InvalidPattern(InvalidPattern),
 }
 
