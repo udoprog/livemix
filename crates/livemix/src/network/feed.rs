@@ -1,105 +1,34 @@
 //! A stream arriving from a link, as the cycle sees it.
 //!
-//! **This is the seam.** Everything above it in the network knows about links,
-//! streams and sequence numbers; everything below it sees a port with messages
-//! on it. Nothing in the mixer learns the word "peer", which is the test the
-//! whole engine was written against — if a bus or a plugin ever has to be told
-//! where a message came from, the seam has moved and this is the file that moved
-//! it.
+//! This is the seam: everything above it knows about links, streams and sequence
+//! numbers, and everything below sees a port with messages on it. If a bus or a
+//! plugin ever has to be told where a message came from, the seam has moved.
 //!
-//! # Drift, and what is done about it
+//! Nothing is done about drift, and that is stated rather than hidden: two
+//! machines' clocks are two crystals nobody is disciplining, so one block gives.
+//! Sender ahead, the handover fills and the ring drops what it cannot hold, with
+//! a backlog caught up rather than carried (see [`CUSHION`]). Receiver ahead, a
+//! cycle finds nothing waiting — [`crate::mixer::Delivery::Missed`], counted as
+//! the xrun it is.
 //!
-//! **Nothing, and that is stated rather than hidden.** Two machines' clocks are
-//! two crystals and nobody is disciplining either, so a link carrying audio
-//! drifts: the sender produces blocks a shade faster or slower than the receiver
-//! plays them, and the difference accumulates until something has to give.
-//!
-//! What gives is one block, and which way round depends on who is faster:
-//!
-//! - **Sender ahead**: the handover fills, and the ring drops what it cannot
-//!   hold. The receiver sees a gap in the sequence and counts it. Before it
-//!   fills, a backlog is *caught up* rather than carried — see [`CUSHION`],
-//!   because a reader that handed a burst over one block per cycle would stay
-//!   exactly as far behind as the burst was deep for as long as the stream
-//!   lasted.
-//! - **Receiver ahead**: the handover empties, and a cycle finds nothing waiting.
-//!   That is [`crate::mixer::Delivery::Missed`] — silence for one block, counted
-//!   as the xrun it is and drawn where every other xrun is drawn.
-//!
-//! **A missing block is not duplicated to fill the gap**, and that is the
-//! decision this section exists to record. A repeated block is audio the far end
-//! did not send: it sounds like the material, so a desk doing it is a desk
-//! quietly inventing signal, and nobody listening can tell that from the real
-//! thing. A gap is audible as a fault, which is what it is.
-//!
-//! Correction — resampling to the difference — is the other answer, and it is
-//! not here: it needs a measurement of how far apart two clocks on a real
-//! network actually get, and a number guessed at instead would be a resampler
-//! chasing something nobody had measured. What is here is the honest version,
-//! and what it costs is stated above.
-//!
-//! # Why every message is at offset zero
-//!
-//! A message is placed *within a cycle* by the port that produced it, on a
-//! machine whose cycle is not this one. Carrying that offset across would be
-//! carrying a position in somebody else's block — and the two clocks do not
-//! agree about where a block starts, let alone about how far into one a note
-//! was struck. So a run that arrives is placed at the top of the cycle that
-//! collects it: the messages keep their order, which is what a sequence is, and
-//! lose a precision that was never true on this side.
+//! A missing block is not duplicated to fill the gap: a repeated block is audio
+//! the far end did not send and sounds like the material, where a gap is audible
+//! as the fault it is. Correction by resampling needs a measurement of how far
+//! apart two clocks on a real network get, and is not here.
 
 use crate::mixer::{Event, EventSource, MIDI_1_0};
 
 use super::messages::{Receiver, Sender};
 
 /// How many blocks may be waiting before a feed catches up.
-///
-/// **Two, which is one more than the ordinary case needs.** Two ends at one rate
-/// sit at nought or one waiting, and a transient puts a second there — so
-/// catching up at anything above one would drop a block every time the two
-/// clocks breathed, which is a dropout bought for nothing.
-///
-/// Above that it is not jitter any more, it is a link that was held up: the
-/// blocks behind the newest are already late, and playing them in turn is a
-/// stream that stays that far behind for as long as it lasts.
 const CUSHION: usize = 2;
 
 /// One link's stream, read as a source of events.
 pub(crate) struct Feed {
-    /// Which stream it is.
-    ///
-    /// Carried so that the pass which wires these can be run again without
-    /// tearing down what it already did: a feed that is still wanted is one
-    /// already standing, and a receiver taken and dropped is a stream nothing
-    /// can read again. Nothing in a cycle looks at it.
     at: super::Stream,
     rx: Receiver,
-    /// Where a block of samples is read into, or empty for a stream carrying
-    /// events.
-    ///
-    /// **Read out sample by sample rather than cast.** What crosses a link is
-    /// bytes in a stated order, and two machines on a link need not agree about
-    /// which order their own memory is in — so the conversion is explicit, which
-    /// is also what makes the ring's storage need no alignment it cannot promise.
-    /// It costs one pass over a block on a path that is about to mix it.
-    ///
-    /// Allocated once, here, because the reader is the audio thread.
     block: Vec<f32>,
-    /// Whether a block has ever arrived on this stream.
-    ///
-    /// **What tells a stream that is starting from one that is failing.** A feed
-    /// with nothing waiting is silence either way, and the two are not the same
-    /// fault: a link that has not delivered its first block yet has dropped
-    /// nothing, and counting it as an xrun would paint a fault across the whole
-    /// desk's health window every time a peer is wired. See `Delivery::Inactive`
-    /// against `Delivery::Missed`, which are the two answers this chooses
-    /// between.
     started: bool,
-    /// How many blocks were skipped to catch up, since this was last asked.
-    ///
-    /// Counted rather than logged, for the reason every other fault on this path
-    /// is: it happens in a cycle, and a line per block is what a burst must not
-    /// cost.
     late: u32,
 }
 
@@ -127,12 +56,6 @@ impl Feed {
     }
 
     /// How many blocks were skipped to catch up, since this was last asked.
-    ///
-    /// Drained by the audio thread's control pass and added to the link's own
-    /// count, beside the handover's: both are audio that arrived and was not
-    /// played, both mean this desk did not keep up with what was sent, and both
-    /// have the same answer — look at this machine rather than at the wire. See
-    /// `api::PeerFaults::dropped`.
     pub(crate) fn take_late(&mut self) -> u32 {
         core::mem::take(&mut self.late)
     }
@@ -150,12 +73,6 @@ impl Feed {
     }
 
     /// Take the next block, or `None` where none has arrived.
-    ///
-    /// **One block per cycle, whatever is waiting.** A cycle plays one block, so
-    /// taking two would be playing the second one nowhere; what builds up
-    /// instead is delay, and what that delay is bounded by is the ring, which
-    /// drops the oldest when it is full. That is the drop half of this path's
-    /// stated answer to drift — see `network::drift`.
     pub(crate) fn block(&mut self) -> Option<&[f32]> {
         // **A backlog is caught up, not carried.** A cycle plays one block, so
         // handing them over one per cycle would leave the reader exactly as far
@@ -202,46 +119,21 @@ impl Feed {
     }
 
     /// Take the reading end back out, for a port that is no longer wired to it.
-    ///
-    /// What it goes back to is [`super::Engine::release`], and the argument for
-    /// giving one back rather than dropping it is there.
     pub(crate) fn into_receiver(self) -> Receiver {
         self.rx
     }
 
     /// Whether anything is waiting, without taking it.
-    ///
-    /// What the transport asks before it bothers a port with a delivery: a link
-    /// that is up and quiet is the ordinary state of every MIDI port ever made,
-    /// and it should cost nothing.
     pub(crate) fn is_empty(&self) -> bool {
         self.rx.is_empty()
     }
 }
 
 /// One link's stream, written to as a port publishes.
-///
-/// The mirror of [`Feed`], and the same seam from the other side: what a cycle
-/// hands it is what it published, and nothing about a link crosses back.
-///
-/// **What was published, not what was produced.** A message the port could not
-/// fit into this cycle's buffer is carried to the next one and published then —
-/// so a tap that took everything the mixer offered would send it now and again
-/// next cycle, which is a note struck twice on a machine that has no way to know
-/// it was struck once.
 pub(crate) struct Tap {
     at: super::Stream,
     tx: Sender,
-    /// Whether anything went in since this was last asked.
-    ///
-    /// What rings the doorbell, and the reason it is a flag rather than a
-    /// notification from here: this is written in a cycle, and a cycle may not
-    /// take the lock a notification needs. So the cycle sets a `bool` and the
-    /// control pass a moment later rings once for all of them — see
-    /// `Engine::ring`.
     wrote: bool,
-    /// Where a block of samples is written before it goes, or empty for a stream
-    /// carrying events. Converted explicitly for the reason [`Feed::block`] is.
     block: Vec<u8>,
 }
 
@@ -279,11 +171,6 @@ impl Tap {
     }
 
     /// Put one block on the wire.
-    ///
-    /// A block longer than this stream was opened for is **refused**, not cut: a
-    /// short block is not quieter audio, it is a click. What changes a quantum is
-    /// the graph, and what answers a quantum that changed is the offer being
-    /// restated — until then this end says nothing rather than something wrong.
     #[inline]
     pub(crate) fn send_block(&mut self, samples: &[f32]) -> bool {
         let wanted = size_of_val(samples);
@@ -315,9 +202,6 @@ impl Tap {
     }
 
     /// Put one message on the wire.
-    ///
-    /// A full handover drops it and counts it rather than blocking, which is the
-    /// only thing a cycle is allowed to do about a reader that missed its turn.
     #[inline]
     pub(crate) fn send(&mut self, message: &[u8]) -> bool {
         let went = self.tx.send(message);
@@ -352,11 +236,6 @@ mod tests {
     /// The audio seam in one assertion: what a cycle publishes on one machine is
     /// what a cycle is handed on the other, and nothing between them knows there
     /// was a network.
-    ///
-    /// The samples are written and read *explicitly* rather than cast, which is
-    /// what makes this true between two machines that do not agree about which
-    /// order their own memory is in — so the test is over the bytes rather than
-    /// over a pointer.
     #[test]
     fn a_block_crosses_whole() {
         let stream = crate::network::Stream {
@@ -410,9 +289,6 @@ mod tests {
     /// same fault: a link that has not delivered its first block has dropped
     /// nothing, and counting that as an xrun paints a fault across the whole
     /// desk's health window every time a peer is wired.
-    ///
-    /// This is the receiving half of what drift does — see the module docs, and
-    /// the transport, which is where the two answers are chosen between.
     #[test]
     fn a_stream_that_has_not_started_is_not_a_stream_that_failed() {
         let stream = crate::network::Stream {
@@ -441,16 +317,6 @@ mod tests {
     }
 
     /// **What a backlog costs, characterised.**
-    ///
-    /// A cycle plays one block, so a feed hands over one block. If several are
-    /// waiting — because the link was held up and then caught up all at once —
-    /// then handing them over one per cycle means every one of them is played
-    /// late, and the lateness never goes away: the reader stays exactly as far
-    /// behind as the burst was deep, for as long as the stream lasts.
-    ///
-    /// That is latency nobody asked for and nobody can hear the cause of. This
-    /// says what the behaviour is, so that changing it is a decision rather than
-    /// an accident.
     #[test]
     fn a_backlog_is_caught_up_rather_than_carried() {
         let stream = crate::network::Stream {
