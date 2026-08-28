@@ -39,10 +39,6 @@ use crate::network::{Arriving, Sending};
 use crate::shared::SharedState;
 
 /// One device this end is sharing, as it holds it.
-///
-/// Owned for the reason [`super::offering::Made`] is: the wire's own
-/// [`peer::Advert`] borrows its name from the message it is written into, and
-/// what has to be restated outlives every one of those.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Made {
     pub(super) device: ControllerId,
@@ -53,60 +49,14 @@ pub(super) struct Made {
 
 /// What one link is being told and has been told, in both directions.
 pub(super) struct Sharing {
-    /// The machine at the far end, or `None` for one that has no name.
-    ///
-    /// **Everything here needs it.** What is shared is published against it and
-    /// what is subscribed is stored against it, so a link to a machine that has
-    /// none carries signal and shares nothing — which is the honest answer for a
-    /// build that predates the identity, rather than a name invented at the link
-    /// that would change on the next reconnection.
     machine: Option<MachineId>,
-    /// What was last shared and last asked for, so a pass that changes nothing
-    /// sends nothing. The two ends restate on the same clock the runs go out on,
-    /// and a message per tick for a desk nobody is touching would be the whole
-    /// point of coalescing thrown away.
-    ///
-    /// `None` is *nothing said yet*, which is a different thing from having said
-    /// "nothing": a machine sharing no devices has to send an empty list once,
-    /// or the far end never learns that it asked and was answered.
     shared: Option<Vec<Made>>,
     wanted: Option<Wanted>,
-    /// What the far end asked for, which is what this end carries.
-    ///
-    /// **Nothing is carried for a device nobody has asked for**, which is what
-    /// makes sharing free on a machine whose devices nobody uses — and it is why
-    /// the ask is held rather than only acted on when it arrives.
     asked: Wanted,
-    /// What this desk drives on the far end, by the name it knows each one by;
-    /// see [`Sharing::rebuild_driven`].
     driven: HashMap<ControllerId, ControllerId>,
-    /// How many runs have gone out for each device, and what has arrived for
-    /// each, counted exactly as a stream's are: what a gap says is *that*
-    /// something was lost.
-    ///
-    /// **Four maps rather than two, because they are four numberings**, and the
-    /// split is the same argument each time. Two directions: what this end
-    /// *shares* is named by its own device identifiers, and what it *drives* is
-    /// named by the far end's. Two machines number theirs separately, so a map
-    /// holding both would be two namespaces in one, and a number that appeared
-    /// in each would count one device's runs against another's.
-    ///
-    /// Then two ends of each: what goes out and what comes back. Every one of
-    /// the four is the other side of exactly one of the far end's.
     sending: HashMap<ControllerId, Sending>,
     telling: HashMap<ControllerId, Sending>,
-    /// What has arrived about devices the *far end* shares, by its names for
-    /// them — the other side of its [`Sharing::sending`].
     said: HashMap<ControllerId, Arriving>,
-    /// What has arrived driving devices *this end* shares, by this desk's names
-    /// for them — the other side of its [`Sharing::telling`].
-    ///
-    /// **Split from `said` for the reason the two above are split**, which is
-    /// the same reason written twice because it was only applied once: these
-    /// are two numberings in two namespaces, and one map holding both would
-    /// count one device's runs against another's the moment a number appeared
-    /// in each. Random identifiers make that unlikely rather than impossible,
-    /// and "unlikely" is not what the sending side settled for.
     told: HashMap<ControllerId, Arriving>,
 }
 
@@ -167,10 +117,6 @@ impl Sharing {
 
     /// Take what the far end says it is sharing, and put it where the settings
     /// page looks.
-    ///
-    /// A link whose far end has no name is one nothing can be stored against, so
-    /// what it shares is dropped rather than published: a row that could not be
-    /// subscribed to is a row offering a press that does nothing.
     pub(super) fn heard(&mut self, shared: &SharedState<'_>, advertised: &peer::Advertised<'_>) {
         let Some(machine) = self.machine else {
             return;
@@ -196,11 +142,6 @@ impl Sharing {
     }
 
     /// Take what the far end wants of what this one shares.
-    ///
-    /// **The claims are settled here and nowhere else.** Which machine drives a
-    /// device is the sharing end's to say, so it is decided the moment the ask
-    /// arrives and restated to everybody in the next [`peer::Advertised`] — one
-    /// answer, read the same way by every subscriber.
     pub(super) fn asked(&mut self, shared: &SharedState<'_>, subscribed: &peer::Subscribed) {
         let Some(machine) = self.machine else {
             return;
@@ -223,9 +164,6 @@ impl Sharing {
     }
 
     /// One run for a device the far end asked for, or nothing where it did not.
-    ///
-    /// Answered rather than sent, because which of a socket's two shapes it
-    /// leaves in is the socket's business; see `peer::Carry`.
     pub(super) fn says(&mut self, device: ControllerId) -> Option<u64> {
         if !self.asked.devices.contains(&device) {
             return None;
@@ -248,20 +186,6 @@ impl Sharing {
     }
 
     /// Count one run that arrived for a device, and answer whether to act on it.
-    ///
-    /// **`false` for a run older than one already acted on**, which is the
-    /// answer a stream's runs have always had and which this path used to
-    /// compute and throw away: a fader message that arrives after a later one
-    /// moves the fader backwards, and a note-off before the note it stops is a
-    /// note that never stops.
-    ///
-    /// A guard rather than a mechanism today. Both shapes this counts travel
-    /// over the control socket, which hands its bytes over in order or not at
-    /// all, so the answer here is always `true` — the sequence is carried so
-    /// that a gap can be *counted*, and the ordering it also settles costs
-    /// nothing to honour. What it is for is the day these move to datagrams,
-    /// where out of order is the ordinary weather and this being right by
-    /// accident would stop being enough. See `network::stream::Arriving`.
     #[inline]
     fn arriving(
         held: &mut HashMap<ControllerId, Arriving>,
@@ -273,11 +197,6 @@ impl Sharing {
 
     /// Take one run that arrived for a device this end has subscribed to, and
     /// answer what this desk knows it by.
-    ///
-    /// `None` for a device nobody here subscribed to, which is ordinary rather
-    /// than an error: two builds either side of a link do not agree about what
-    /// is shared at the same instant, and a subscription dropped in flight past
-    /// a run is weather.
     pub(super) fn said(
         &mut self,
         shared: &SharedState<'_>,
@@ -305,24 +224,12 @@ impl Sharing {
     }
 
     /// Rebuild what this desk is driving, by what it knows each one by.
-    ///
-    /// **Worked out when it changes rather than per message.** What decides it
-    /// is a walk of the stored subscriptions and a look at what the far end
-    /// said, and doing that for every message sent to a motorised fader would be
-    /// a config read per message on a path that exists to be prompt. The two
-    /// things that move it are an advert arriving and a subscription being
-    /// edited, and both are rare.
     fn rebuild_driven(&mut self, shared: &SharedState<'_>) {
         self.driven = self.driving(shared).into_iter().collect::<HashMap<_, _>>();
     }
 
     /// Which of the far end's devices this desk is driving, by what it knows
     /// each one by.
-    ///
-    /// **What the far end said, not what this end asked for.** A claim is the
-    /// sharing machine's to grant, so a desk that sent what it was not holding
-    /// would be two mixers fighting over one set of faders — which is exactly
-    /// what the claim exists to stop.
     pub(super) fn driving(&self, shared: &SharedState<'_>) -> Vec<(ControllerId, ControllerId)> {
         let Some(machine) = self.machine else {
             return Vec::new();
@@ -350,10 +257,6 @@ impl Sharing {
 
     /// What the far end calls a device this desk drives, and the next run
     /// number for it.
-    ///
-    /// `None` for one this desk does not hold the claim on, which is what stops
-    /// a mixer telling a controller where its faders are while another mixer is
-    /// doing the same thing.
     pub(super) fn tells(
         &mut self,
         shared: &SharedState<'_>,
@@ -366,11 +269,6 @@ impl Sharing {
     }
 
     /// Forget everything this link was carrying about devices.
-    ///
-    /// A link going takes what the far end was sharing with it — it is live, and
-    /// what is stored is the subscription over here — and releases whatever it
-    /// was driving, which is what makes a claim something a machine can lose by
-    /// going away rather than something it holds until somebody notices.
     pub(super) fn gone(&self, shared: &SharedState<'_>) {
         let Some(machine) = self.machine else {
             return;
@@ -382,9 +280,6 @@ impl Sharing {
 }
 
 /// This desk's shared devices, as adverts.
-///
-/// In the order the rows come back sorted by identifier, so two restatements of
-/// an unmoved desk are the same list rather than two shuffles of one.
 fn made(shared: &SharedState<'_>) -> Vec<Made> {
     // **A controller, not a port.** One heard on two ports is shared once, and
     // what a subscriber takes up is the thing with a name on it. An instrument
@@ -464,14 +359,6 @@ pub(super) fn wanted_wire(wanted: &Wanted) -> peer::Subscribed {
 }
 
 /// Deliver one run a shared device sent, on whichever end heard it.
-///
-/// **The seam sharing exists for.** What arrives is a device, so what it drives
-/// is decided exactly where a local device's messages are decided — one call,
-/// and everything phase 2 built works with no further word about links. If this
-/// ever needs more than the name, the seam is in the wrong place.
-///
-/// One function for both ends of the link, because which of a websocket's two
-/// shapes it arrived in is a fact about websockets and not about a device.
 pub(super) fn said(shared: &SharedState<'_>, sharing: &mut Sharing, says: &peer::Says<'_>) {
     let device = ControllerId::new(says.device.get());
 
@@ -492,11 +379,6 @@ pub(super) fn said(shared: &SharedState<'_>, sharing: &mut Sharing, says: &peer:
 }
 
 /// Deliver one run a machine driving a device sent it; [`said`] the other way.
-///
-/// Refused unless that machine actually holds the claim, which is the whole of
-/// what a claim is worth: two mixers telling one controller where its faders are is
-/// the thing the claim exists to stop, and a check only on the asking side would
-/// be a check the asking side could be wrong about.
 pub(super) fn told(shared: &SharedState<'_>, sharing: &mut Sharing, tells: &peer::Tells<'_>) {
     let device = ControllerId::new(tells.device.get());
 
@@ -520,11 +402,6 @@ pub(super) fn told(shared: &SharedState<'_>, sharing: &mut Sharing, tells: &peer
 }
 
 /// Frame one message as a run of one.
-///
-/// A run is what crosses a link — length-prefixed messages back to back, the
-/// same framing the handover ring uses — and a device says one message at a
-/// time. Written into a buffer the caller reuses, so a busy controller does not
-/// cost an allocation per press.
 pub(crate) fn frame(out: &mut Vec<u8>, message: &[u8]) {
     out.clear();
     out.extend_from_slice(&(message.len() as u16).to_le_bytes());
@@ -610,10 +487,6 @@ mod tests {
     /// first five phases are for, and it is asserted here rather than in the
     /// browser suite because that one runs its servers without audio — no cycle
     /// runs, so there is no device to plug in and nothing to press.
-    ///
-    /// What is left out is the socket, which the browser suite does assert: two
-    /// real livemixes exchanging what they share. Between the two, every part of
-    /// the path is held by something.
     #[test]
     fn a_control_moves_from_a_controller_on_another_machine() {
         let config = crate::config::Config::new();
@@ -725,10 +598,6 @@ mod tests {
     /// restates.** The other half of what keeps a link from chattering: what is
     /// shared and what is wanted are each restated whole on a clock, and each
     /// has its own comparison holding it back.
-    ///
-    /// The first pass is not nothing, even when there is nothing: a machine
-    /// sharing no devices has to say so once, or the far end never learns that
-    /// it asked and was answered.
     #[test]
     fn a_pass_that_changes_nothing_says_nothing() {
         let (shared, machine) = linked();
@@ -834,12 +703,6 @@ mod tests {
     /// **A run older than one already acted on is refused**, which is the
     /// answer a stream's runs have always had and which this path used to work
     /// out and throw away.
-    ///
-    /// What it costs to get wrong is a fader that moves backwards and a note
-    /// that never stops. A guard rather than a mechanism today — both shapes
-    /// travel over the control socket, which cannot reorder — but the sequence
-    /// is already carried and honouring what it settles costs nothing. See
-    /// `Sharing::arriving`.
     #[test]
     fn a_run_older_than_one_already_acted_on_is_refused() {
         let (shared, machine) = linked();
@@ -918,14 +781,6 @@ mod tests {
     /// **The two directions count in two namespaces**, which is the argument the
     /// sending side already makes in `Sharing::sending` and `telling` — written
     /// there and applied only there, so the receiving side held both in one map.
-    ///
-    /// What a shared map costs is a device's runs counted against another's the
-    /// moment one number appears in each. Identifiers are random, so that is
-    /// unlikely rather than impossible — and "unlikely" is not what the sending
-    /// side settled for. Asserted with the numbers deliberately equal, which is
-    /// the case a shared map cannot tell apart — and through `said` and `told`
-    /// rather than the fields, because a test that reached into the two maps to
-    /// prove there are two would pass whether or not there are.
     #[test]
     fn the_two_directions_are_two_numberings() {
         let (shared, machine) = linked();
