@@ -2,25 +2,17 @@
 //! Linux desktop.
 //!
 //! An item is not drawn by the application: it is published on the session bus
-//! and a *host* renders it, so everything here is answering questions about what
-//! the icon looks like rather than drawing it. The menu is a second interface
-//! again, `com.canonical.dbusmenu`, served from its own object.
+//! and a host renders it, so everything here answers questions about what the
+//! icon looks like rather than drawing it. The menu is a second interface,
+//! `com.canonical.dbusmenu`, served from its own object.
 //!
-//! # Desktop support
-//!
-//! KDE Plasma implements a host natively. GNOME Shell implements none at all and
-//! has not since it dropped the XEmbed tray, so without something like the
-//! "AppIndicator and KStatusNotifierItem Support" extension there is nobody to
-//! register with, which is reported and then left alone, in case one appears
-//! later.
-//!
-//! Which is why this backend serves a *second*, much smaller interface beside
-//! the item: `se.tedro.Livemix.Tray`, which livemix's own GNOME Shell extension
-//! binds (`gnome-extension/`). It is not a second tray protocol. An SNI host has
-//! to be told what kind of thing it is drawing before it can draw it, and our
-//! own extension already knows; what is left is the status and the two things a
-//! user does with it, published as properties on one connection alongside
-//! everything above.
+//! KDE Plasma implements a host natively. GNOME Shell implements none, so
+//! without something like the AppIndicator extension there is nobody to register
+//! with, which is reported and then left alone in case one appears later. Which
+//! is why this backend also serves `se.tedro.Livemix.Tray`, which livemix's own
+//! GNOME Shell extension binds (`gnome-extension/`): not a second tray protocol,
+//! but the status and the two things a user does with it, published as
+//! properties on the same connection.
 
 use std::collections::HashMap;
 use std::mem;
@@ -36,10 +28,6 @@ use crate::{Command, Control, Pixmap, Tray};
 
 /// The generated bindings, in a module of their own so that the one thing they
 /// warn about can be scoped to them.
-///
-/// `org.kde.StatusNotifierItem` declares `NewTitle`, `NewIcon`, `NewStatus` and
-/// the rest, so the generated `Signal` enum has a common prefix, which is the
-/// interface's naming, not something a consumer can rename.
 mod generated {
     #![allow(clippy::enum_variant_names)]
 
@@ -61,17 +49,6 @@ const MENU_PATH: &ObjectPath = ObjectPath::new_const(b"/MenuBar");
 const TRAY_PATH: &ObjectPath = ObjectPath::new_const(b"/se/tedro/Livemix/Tray");
 
 /// The name the GNOME extension looks livemix up by.
-///
-/// Named after the interface it serves rather than after livemix, because
-/// `se.tedro.Livemix` is not this: that one is the *application*, claimed by the
-/// `instance` crate before anything else starts, and what is served on it is the
-/// activation interface every desktop already knows. A tray is one thing livemix
-/// happens to publish, so it is one name below.
-///
-/// The two are separate names on separate connections, which is what lets the
-/// tray come and go with `--no-systray` while the mixer stays reachable, and
-/// what keeps the extension from being able to *start* livemix by looking for
-/// it, since only the application's name is activatable.
 const TRAY_NAME: &str = "se.tedro.Livemix.Tray";
 
 const WATCHER_NAME: &str = "org.kde.StatusNotifierWatcher";
@@ -88,23 +65,11 @@ const QUIT: i32 = 8;
 const LOGS: i32 = 9;
 
 /// Where the per-control entries begin, and how many each takes.
-///
-/// A block per control rather than one identifier handed out as needed: the ids
-/// then follow from a control's *position*, so the menu can be rebuilt from the
-/// controls on every read exactly as the readouts above it are, and there is no
-/// second table mapping ids to strips that could come to disagree with the
-/// first. The base is far above the fixed entries so the two sets can never
-/// collide however many lines are added up there.
 const CONTROL_BASE: i32 = 100;
 const CONTROL_STRIDE: i32 = 4;
 
 /// How far one notch of the scroll wheel moves a fader, as a fraction of its
 /// travel.
-///
-/// A twentieth, which is the step a desktop volume key takes and about the
-/// finest thing a wheel can be aimed at. It is a fraction of the *travel* rather
-/// than a number of decibels, so a notch near the top is the fine adjustment a
-/// fader's taper makes it and a notch near the bottom is the coarse one.
 const SCROLL_STEP: f64 = 0.05;
 
 pub(crate) async fn run(
@@ -127,13 +92,10 @@ pub(crate) async fn run(
     let name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
     conn.acquire_name(&name, NameFlag::DO_NOT_QUEUE).await?;
 
-    // The extension's name is well-known rather than per-process, since an
-    // extension has no process to name. So a second livemix does not get it, and
-    // is told rather than queued: a tray which appears the moment the mixer
-    // being looked at exits is a panel reporting on something nobody asked
-    // about. Not fatal, because everything above still works without it, and
-    // a second livemix is now stopped long before this by the claim on the
-    // application's own name, which makes this the belt to that one's braces.
+    // The extension's name is well-known rather than per-process, an extension
+    // having no process to name, so a second livemix is told rather than queued.
+    // Not fatal — everything above works without it, and a second livemix is
+    // stopped earlier by the claim on the application's own name.
     let tray_name = match conn.acquire_name(TRAY_NAME, NameFlag::DO_NOT_QUEUE).await {
         Ok(()) => true,
         Err(error) => {
@@ -150,13 +112,10 @@ pub(crate) async fn run(
     register(&watcher, &mut conn, &name).await;
 
     while item.running {
-        // Whichever arm loses the race is resumed rather than restarted: what a
-        // partly read message has consumed lives in the connection's buffers
-        // and not in the future, so dropping the future costs nothing.
-        //
-        // The wake-up is carried out of the `select!` before it is acted on,
-        // because both arms hold a borrow for as long as the macro's futures
-        // are alive and handling either one needs the connection back.
+        // Whichever arm loses the race is resumed rather than restarted: a partly
+        // read message lives in the connection's buffers, not the future. The
+        // wake-up is carried out of the `select!` before it is acted on, both arms
+        // holding a borrow for as long as its futures are alive.
         let wake = tokio::select! {
             incoming = conn.next() => Wake::Incoming(incoming?),
             result = status.changed() => {
@@ -231,11 +190,6 @@ pub(crate) async fn run(
 }
 
 /// Why the loop woke, decided inside the `select!` and acted on outside it.
-///
-/// One of these exists at a time, for one turn of the loop, so the message it
-/// carries is moved rather than boxed: an allocation per received message on a
-/// connection that already copies the message out of its receive buffer would be
-/// paying twice to make a local variable smaller.
 #[allow(clippy::large_enum_variant)]
 enum Wake {
     Incoming(Incoming),
@@ -255,10 +209,6 @@ async fn register(watcher: &StatusNotifierWatcher, conn: &mut Connection, name: 
 
 /// Pixmaps in the shape `org.kde.StatusNotifierItem` states them: width, height
 /// and the bytes, owned, because a reply owns what it sends.
-///
-/// So answering copies. The alternative is decoding the PNG on the spot instead,
-/// which is strictly more work for the same copy, and a host asks for an icon
-/// when one changes rather than per frame.
 fn wire(pixmaps: &[Pixmap]) -> Vec<(i32, i32, Vec<u8>)> {
     pixmaps
         .iter()
@@ -271,13 +221,7 @@ fn wire(pixmaps: &[Pixmap]) -> Vec<(i32, i32, Vec<u8>)> {
 struct Item<'a> {
     tray: &'a Tray,
     status: Status,
-    /// The strips the desktop is offered, in the order the surface draws them.
     controls: Vec<Control>,
-    /// What a host has been told the *shape* of the menu is.
-    ///
-    /// Bumped when the set of controls changes, which is the one thing that adds
-    /// and removes lines: everything else here only ever relabels itself. A host
-    /// re-reads the layout when this moves, which is what `LayoutUpdated` says.
     revision: u32,
     pending: Vec<Emit>,
     running: bool,
@@ -289,21 +233,13 @@ enum Emit {
     NewIcon,
     NewToolTip,
     NewStatus,
-    /// The menu entries whose labels now read differently.
     Updated(Vec<i32>),
-    /// The menu has a different number of lines, so a host has to read it again
-    /// rather than being told which labels moved.
     Layout,
-    /// The properties of `se.tedro.Livemix.Tray` which now read differently.
     Properties(Vec<tray::Property>),
 }
 
 /// One line of the status, which is a line of the menu *and* a property of the
 /// livemix interface at once.
-///
-/// The two are named together because they are announced together off the same
-/// comparison: a line which moved in one and not the other is a panel and a tray
-/// menu quoting the same mixer differently.
 struct Line {
     id: i32,
     property: tray::Property,
@@ -341,12 +277,6 @@ impl<'a> Item<'a> {
     }
 
     /// Take a new set of controls, and work out what the host has to be told.
-    ///
-    /// **Two different announcements, and which one depends on whether the
-    /// *shape* moved.** A fader that moved relabels a line, which is an
-    /// `ItemsPropertiesUpdated` and costs a host nothing; a strip offered or
-    /// taken back adds or removes lines, which no relabelling can express, so
-    /// the revision moves and the host reads the menu again.
     fn set_controls(&mut self, controls: Vec<Control>) {
         let previous = mem::replace(&mut self.controls, controls);
 
@@ -391,11 +321,6 @@ impl<'a> Item<'a> {
     }
 
     /// Move a control by `delta` notches of a scroll wheel.
-    ///
-    /// The *first* control, which is the one at the top of the surface: an icon
-    /// has one wheel and a panel with several sliders in it has to pick, so it
-    /// picks the one a desk would call the master. Nothing happens where nothing
-    /// is offered, which is the ordinary state of a mixer nobody has arranged.
     fn nudge(&self, delta: i32) {
         let Some(control) = self.controls.first() else {
             return;
@@ -412,10 +337,6 @@ impl<'a> Item<'a> {
     }
 
     /// Take a new status, and work out what the host has to be told about.
-    ///
-    /// Only differences are announced, and differences in what is *rendered*
-    /// rather than in the numbers behind it: the load moves every second, while
-    /// the line reporting it changes far more rarely than that.
     fn set_status(&mut self, status: Status) {
         let previous = mem::replace(&mut self.status, status);
 
@@ -483,15 +404,11 @@ impl<'a> Item<'a> {
                     }
                     .emit(conn, MENU_PATH)?;
                 }
-                // `PropertiesChanged` is the signal a `Gio.DBusProxy` already
-                // listens for, which is most of why the extension is as small as
-                // it is. Codegen reads each value back through the server trait
-                // below, so what is announced and what a `Get` would answer are
-                // the same call and cannot come to disagree.
-                //
-                // `properties_invalidated` is deliberately never used: every
-                // property here is a string this process is already holding, so
-                // there is never a reason to make a reader come back and ask.
+                // `PropertiesChanged` is what a `Gio.DBusProxy` already listens for.
+                // Codegen reads each value back through the server trait below, so
+                // what is announced and what a `Get` answers cannot disagree.
+                // `properties_invalidated` is never used: every property here is a
+                // string this process already holds.
                 Emit::Layout => {
                     dbusmenu::Signal::LayoutUpdated {
                         revision: self.revision,
@@ -634,16 +551,6 @@ impl StatusNotifierItemServer for Item<'_> {
 
     /// **The wheel over the icon is the volume**, which is what every other tray
     /// on this desktop that stands for a sound does.
-    ///
-    /// A dbusmenu has no slider item, so this is the only way an SNI host can
-    /// give one at all — and it is the gesture a hand already reaches for. Both
-    /// orientations are taken: a wheel that only answered vertically would be
-    /// silent on a trackpad's horizontal scroll for no reason a user could see.
-    ///
-    /// The delta is a count of notches on some hosts and a pixel distance on
-    /// others, so it is reduced to a *direction*: one notch per event, which is
-    /// what makes the same flick move the fader by the same amount whichever
-    /// host is drawing the icon.
     async fn scroll(&mut self, delta: i32, _orientation: String) -> Result<()> {
         self.nudge(delta.signum());
         Ok(())
@@ -732,12 +639,6 @@ impl StatusNotifierItemServer for Item<'_> {
 }
 
 /// The one place each of these properties is answered.
-///
-/// It used to matter that it was: `PropertiesChanged` was encoded by hand, so
-/// the announced value and the `Get` value were two pieces of code that could
-/// drift, and a string-keyed funnel held them together. Codegen now reads every
-/// announced value back through this trait (see `Emit::Properties`), so the two
-/// are one call and there is nothing left to keep in step.
 impl TrayServer for Item<'_> {
     async fn title(&mut self) -> Result<String> {
         Ok(self.tray.config.title.clone())
@@ -936,21 +837,12 @@ impl DbusmenuServer for Item<'_> {
 // moves and `LayoutUpdated` goes out with it.
 
 /// Which line of a control's block an identifier is, as an offset from its base.
-///
-/// The head is a separator rather than a label, and the level under it names the
-/// strip: a menu is read down, so the name and the number it is at belong on one
-/// line rather than two, and what separates one control from the next is a rule.
 const CONTROL_HEAD: i32 = 0;
 const CONTROL_LEVEL: i32 = 1;
 const CONTROL_MUTE: i32 = 2;
 const CONTROL_SOLO: i32 = 3;
 
 /// The four menu identifiers belonging to the control at `index`.
-///
-/// Derived from the position rather than handed out, so the menu is rebuilt from
-/// the controls exactly as the readouts above it are and there is no second
-/// table to keep in step. Returned together because every caller wants the
-/// block: building the entries, and saying which of them a change touched.
 fn control_ids(index: usize) -> [i32; CONTROL_STRIDE as usize] {
     let base = CONTROL_BASE + index as i32 * CONTROL_STRIDE;
     [
@@ -964,10 +856,6 @@ fn control_ids(index: usize) -> [i32; CONTROL_STRIDE as usize] {
 impl Control {
     /// What this strip reads as on one line of a menu: its name, and where its
     /// fader is as a percentage of its travel.
-    ///
-    /// A percentage rather than decibels, because this is a *panel*: what a
-    /// desktop volume widget has always said is how far up it is, and the
-    /// decibels are on the strip in the mixer for whoever wants them.
     fn reading(&self) -> String {
         format!("{}  {}%", self.name, (self.volume * 100.0).round() as i64)
     }
@@ -983,9 +871,7 @@ struct Entry {
 enum Kind {
     Standard,
     Separator,
-    /// A line which only reports something, greyed and inert.
     Readout,
-    /// A line that is on or off, drawn with a checkmark beside it.
     Check(bool),
 }
 
@@ -1023,10 +909,6 @@ impl Entry {
     }
 
     /// The properties a host reads to render this line.
-    ///
-    /// Only properties which differ from their default have to be sent, which is
-    /// why `enabled` appears on a readout and nowhere else. An empty filter
-    /// means the caller wants all of them.
     fn properties(&self, filter: &[String]) -> HashMap<String, Value> {
         let mut out = HashMap::new();
 
@@ -1072,9 +954,6 @@ fn root_properties(filter: &[String]) -> HashMap<String, Value> {
 }
 
 /// One node of the menu layout.
-///
-/// Each child is a `Value` encoded as a variant holding the node, which is what
-/// makes the recursive `(ia{sv}av)` expressible with owned Rust values.
 fn node(id: i32, properties: HashMap<String, Value>) -> Value {
     Value::Struct(vec![
         Value::I32(id),
