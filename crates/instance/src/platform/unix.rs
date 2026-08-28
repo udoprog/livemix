@@ -1,24 +1,4 @@
 //! The D-Bus backend, which is what "one instance" means on a Linux desktop.
-//!
-//! The session bus already arbitrates exactly this: a well-known name has one
-//! owner, and asking for one that is taken fails immediately rather than
-//! queueing. So the claim is a name request, and the loser of the race is told
-//! by the bus itself: no lock file, no pid to check for staleness, and nothing
-//! left behind by a mixer that was killed rather than asked to stop.
-//!
-//! The name and the interface are both the Desktop Entry specification's, which
-//! is what makes this activation rather than merely exclusion. `--install`
-//! writes a desktop entry called `se.tedro.Livemix.desktop` with
-//! `DBusActivatable=true` and a D-Bus service file naming the same binary, so a
-//! launcher, a shortcut or `gapplication launch se.tedro.Livemix` all reach
-//! livemix whether or not it is running: the bus starts it if it has to, waits
-//! for the name to appear, and then calls `Activate`. GNOME and KDE both honour
-//! that, as does anything else built on GIO or KService.
-//!
-//! Which is why the name is claimed as early as it possibly can be: before the
-//! port, before the database. The bus is *waiting* for it to appear in order to
-//! call the method that opens the UI, and everything done before claiming it is
-//! time the desktop spends looking like nothing happened.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -35,20 +15,10 @@ include!(concat!(env!("OUT_DIR"), "/instance.rs"));
 use self::application::ApplicationServer;
 
 /// How long the copy already running gets to accept the handover.
-///
-/// Shorter than [`Connection::DEFAULT_TIMEOUT`], which is the 25 seconds every
-/// D-Bus implementation waits: this is a call that does nothing but spawn a
-/// task, and it is on the path of a command somebody typed. Waiting the better
-/// part of a minute at a prompt to be told that the mixer already running is
-/// wedged is worse than being told sooner.
 const ACTIVATE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A claim which has been made, and the connection holding it.
 pub(crate) struct Primary {
-    /// The connection the name was claimed on, or `None` where there was no bus
-    /// to claim it on. Held rather than dropped because dropping it is what
-    /// gives the name back, which is also why nothing else in this crate keeps
-    /// a copy: the claim ends exactly when the process does.
     conn: Option<Connection>,
     path: ObjectPathBuf,
 }
@@ -203,12 +173,6 @@ pub(crate) async fn reload_services() -> Reload {
 }
 
 /// Hand the launch over to whoever holds the name.
-///
-/// The deadline is the connection's, set once in [`acquire`], so a wedged owner
-/// comes back here as an error [`Error::is_timeout`] answers for rather than as
-/// a call that never returns.
-///
-/// [`Error::is_timeout`]: tokio_dbus_runtime::Error::is_timeout
 async fn activate(conn: &mut Connection, id: &str, path: &ObjectPath) -> Result<()> {
     let app = application::Application::new(id, path);
 
@@ -224,10 +188,6 @@ async fn activate(conn: &mut Connection, id: &str, path: &ObjectPath) -> Result<
 /// The object path an application identifier is served at, as the Desktop Entry
 /// specification derives it: the name with each `.` turned into a `/`, each `-`
 /// into a `_`, and a `/` in front.
-///
-/// Derived rather than configured, so the path and the name cannot come to
-/// disagree: a launcher works the same thing out from the desktop entry's file
-/// name, and it is not something either end gets to have an opinion about.
 fn object_path(id: &str) -> Option<ObjectPathBuf> {
     // Refused separately, because the derivation would otherwise answer the
     // *root* path for it: a valid path, served by convention by the bus itself,
@@ -265,12 +225,6 @@ impl ApplicationServer for App {
 
     /// livemix has no notion of a document, so the URIs are dropped and the
     /// launch is treated as a plain activation.
-    ///
-    /// Answering an error instead would be more literal and less useful: the
-    /// caller asked to see livemix and named some files while doing so, and a
-    /// mixer that refuses to appear because of the second half of that has
-    /// answered neither question. Nothing routes here today (the desktop entry
-    /// carries no `%u`), so this is what happens when something calls it anyway.
     async fn open(
         &mut self,
         uris: Vec<String>,
