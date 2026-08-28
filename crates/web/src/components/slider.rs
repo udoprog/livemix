@@ -57,17 +57,9 @@ use crate::ui::SizeWatch;
 use crate::wheel::Notch;
 
 /// Where the travel begins and ends, as a share of the box.
-///
-/// **Restated as `$fader-inset` in `style/_variables.scss`**, which is what
-/// insets the meters standing beside a fader. A fader is read by how far up its
-/// own meter the bar is, so the two are one axis and the two numbers are one
-/// decision: they must change together.
 const TRAVEL_INSET: f64 = 0.07;
 
 /// How much of the travel the thumb is allowed to take.
-///
-/// Twice the inset, so a thumb centred on either end of the travel exactly fills
-/// the room reserved for it and never leaves the box.
 const THUMB_OF_HEIGHT: f64 = TRAVEL_INSET * 2.0;
 
 /// And how tall it stands against the width it is drawn at, which is what it
@@ -76,21 +68,9 @@ const THUMB_OF_HEIGHT: f64 = TRAVEL_INSET * 2.0;
 const THUMB_OF_WIDTH: f64 = 1.08;
 
 /// How wide the thumb stands against its own height.
-///
-/// **The width is free now**, which is what the drawing being drawn rather than
-/// stretched buys: the cap was a picture cut at two-to-one, so anything else
-/// squashed its corners and its grooves along with it, and this was the only
-/// width it could be. Changing this number is the whole of what widening one
-/// takes. It is still a half, so that the mixer's own strip is the strip it was.
 const THUMB_RATIO: f64 = 0.5;
 
 /// The corner of the cap, as a share of its *height*.
-///
-/// Off the height alone, never off whichever axis is shorter: the corner is a
-/// feature of the drawing at the size the drawing is read at, so a cap that is
-/// made wider is the same cap with more of it in the middle — which is exactly
-/// what a picture stretched to a new aspect could not say. Taken from the
-/// artwork this replaces, where it was 13 units of 400.
 const THUMB_CORNER: f64 = 13.0 / 400.0;
 
 /// The smallest a thumb may be drawn. Below this it is not something a hand
@@ -108,23 +88,12 @@ const MARK_GAP: f64 = 6.0;
 const LABEL_GAP: f64 = 1.35;
 
 /// The label column, as a share of the width, and the two tick lengths.
-///
-/// The numbers are set against the left edge and the marks are centred, so the
-/// two overlap a little at the narrow end — which is what the drawing this
-/// replaces did, at every size, and is why a strip's fader can carry a scale at
-/// all in sixty-four pixels.
 const LABEL_COLUMN: f64 = 0.28;
 const MAJOR_LENGTH: f64 = 0.43;
 const MINOR_LENGTH: f64 = 0.57;
 
 /// How a number on the scale is sized: a share of the width, because the column
 /// it has to fit in is the only thing that constrains how big it may be set.
-///
-/// **How many there is room for is not asked here.** That is the height's
-/// question and [`thin`] already answers it, by rank, so a fader too short for
-/// eleven numbers keeps unity and the ends rather than losing all of them to a
-/// size test. Sizing off the height as well was that second test, and it took
-/// the scale's numbers off a strip's fader the moment the panel was squeezed.
 const LABEL_OF_WIDTH: f64 = 0.19;
 const LABEL_MIN: f64 = 6.5;
 const LABEL_MAX: f64 = 18.0;
@@ -136,30 +105,12 @@ const MINOR_THICKNESS: f64 = 0.005;
 const THICKNESS_MIN: f64 = 1.0;
 
 /// How finely the drawing follows the box, per length it is built from.
-///
-/// **A resize that lands on the same drawing is not a redraw.** An observer
-/// reports every frame a window is being dragged, and answering each one is a
-/// re-render per fader per frame — a mixer full of strips crawls. So the box is
-/// not what is compared: [`Drawn`] is, which is the drawing the box works out
-/// to, and these are the steps below which two of them are the same drawing.
-///
-/// A step each rather than one shared, because the three lengths are three
-/// orders of size: a thumb is tens of pixels and two of them are invisible on
-/// it; a number is set in whole points; a mark is one to three pixels long and a
-/// whole one would be a third of it.
 const THUMB_STEP: f64 = 2.0;
 const LABEL_STEP: f64 = 1.0;
 const THICKNESS_STEP: f64 = 0.5;
 
 /// The numbers a fader's scale carries, and how readily each is given up as
 /// there is less room for them.
-///
-/// Unity first, because it is the one position on a fader that means something
-/// on its own; then the two ends, because a scale stopping short of its own
-/// travel reads as a fader with more room than it has; then the tens, then the
-/// fives. Silence is `-inf`, which [`api::fader::from_gain`] answers with the
-/// bottom of the travel — the same door every other mark comes through, rather
-/// than a case of its own.
 const LADDER: &[(f32, &str, u8)] = &[
     (0.0, "0", 0),
     (10.0, "10", 1),
@@ -176,12 +127,6 @@ const LADDER: &[(f32, &str, u8)] = &[
 
 /// The unnumbered marks between them: a stretch of the scale and the step it is
 /// divided by, finest over the region a fader is actually ridden in.
-///
-/// The last of them runs to [`api::fader::FADER_SILENCE_DB`] and is marked in
-/// the decibels it spans, like every other. It could not be: the bottom of the
-/// travel used to approach silence logarithmically, so there were no decibels
-/// down there to step in and its marks had to be placed along the travel
-/// instead — which is what the scale reading `-60` a hair off `-∞` was saying.
 const MINORS: &[(f32, f32, f32)] = &[
     (-10.0, 10.0, 1.0),
     (-30.0, -10.0, 2.0),
@@ -201,32 +146,21 @@ const MINOR_RANK: u8 = 4;
 /// What a fader's travel means, which decides what its scale is marked in.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scale {
-    /// A position with no unit of its own: a plugin's parameter, whose travel is
-    /// whatever its descriptor says. Marked at its ends, its detent and the
-    /// quarters between, because those are the only points such a control has.
     #[default]
     Plain,
-    /// A strip's gain, marked in decibels off [`api::fader::FADER_STEPS`].
     Fader,
 }
 
 /// One mark of the scale.
 struct Mark {
-    /// Where it stands, as a share of the travel.
     at: f64,
-    /// What it is called, for the marks that carry a number.
     label: Option<&'static str>,
-    /// Drawn short and thick rather than long and thin.
     major: bool,
-    /// How readily it is given up as the fader gets shorter; lower goes last.
     rank: u8,
 }
 
 impl Scale {
     /// Every mark this scale could carry, before any of them are given up.
-    ///
-    /// Built once per layout rather than per render: it is arithmetic over a
-    /// table, and a fader renders on every pointer event of a drag.
     fn marks(self, min: i32, max: i32, detent: i32) -> Vec<Mark> {
         // A decibel ladder is a fact about *this* travel, so a control that is
         // not on it gets the marks that are true of any travel. Nothing offers
@@ -327,14 +261,6 @@ fn at_db(db: f32) -> f64 {
 }
 
 /// Keep the marks there is room for, in the order the ladder gives them up.
-///
-/// Greedy by rank rather than along the travel: a scale thinned from one end
-/// down loses whichever mark happens to fall next to one already kept, which on
-/// a fader is as likely to be unity as it is a tick nobody would miss.
-///
-/// Answers *which* marks rather than the marks themselves, because the answer is
-/// then something two layouts can be compared by — and a resize that keeps the
-/// same marks is one that need not rebuild any of them. See [`Drawn`].
 fn thin(marks: &[Mark], travel: f64, gap: f64, labelled: bool) -> Vec<usize> {
     let mut kept: Vec<usize> = Vec::new();
 
@@ -358,30 +284,18 @@ fn thin(marks: &[Mark], travel: f64, gap: f64, labelled: bool) -> Vec<usize> {
 
 /// The drawing as the box works out to it, and the whole of what a resize is
 /// compared by.
-///
-/// **The two halves cost wildly different amounts.** The thumb is one inline
-/// style on one element; the scale is fifty. So they are compared separately:
-/// a fader whose thumb moved a pixel restates the thumb, and one whose ladder
-/// gained a tick rebuilds the ladder. Rebuilding the ladder for the thumb is
-/// what made dragging a window edge crawl.
 #[derive(Debug, Default, PartialEq)]
 struct Drawn {
-    /// How tall the thumb stands, in [`THUMB_STEP`]s. Its width follows.
     thumb: f64,
-    /// What the numbers are set at, and how thick the two kinds of mark are.
     label: f64,
     major: f64,
     minor: f64,
-    /// Which marks there was room for, and which of those carried a number.
     ticks: Vec<usize>,
     labelled: Vec<usize>,
 }
 
 impl Drawn {
     /// What a box of this size works out to.
-    ///
-    /// Every length is put through [`step`] on the way in, which is what makes
-    /// two nearby boxes compare equal and so cost nothing.
     fn of(marks: &[Mark], width: f64, height: f64) -> Self {
         let travel = height * (1.0 - TRAVEL_INSET * 2.0);
 
@@ -432,52 +346,32 @@ fn step(value: f64, step: f64) -> f64 {
 }
 
 pub(crate) enum Msg {
-    /// The box this is drawn in, as the observer measured it.
     Resize(f64, f64),
-    /// A position the control now holds, from a press, a drag or a keypress.
     Set(i32),
-    /// A press that took the control: the pointer to follow, and where it
-    /// landed. Both are resolved in the handler, where the event still knows
-    /// which element it was on.
     Grab(i32, i32),
-    /// A drag from the pointer that took it. Ignored from any other, which is
-    /// what makes a second finger on the same fader harmless.
     Drag(i32, i32),
-    /// The hand came off.
     Release,
-    /// A movement from wherever the control is, which only this component knows.
     Nudge(i32),
-    /// Back to the detent, which is what a double-click means on every control
-    /// that has one.
     Reset,
 }
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    /// The position the model holds, in this control's own integer steps.
     pub(crate) value: i32,
     pub(crate) min: i32,
     pub(crate) max: i32,
-    /// Where a double-click, and a shift-press, return to.
     #[prop_or_default]
     pub(crate) detent: i32,
-    /// What the travel means, which is the whole of what the scale is drawn
-    /// from. See [`Scale`].
     #[prop_or_default]
     pub(crate) scale: Scale,
-    /// How far one notch of the wheel moves it; shift is the fine pass over the
-    /// same travel. See [`Notch`].
     #[prop_or(Notch::new(5))]
     pub(crate) notch: Notch,
     #[prop_or_default]
     pub(crate) disabled: bool,
-    /// Which control this is, so a right-click on it can be resolved by the one
-    /// delegated handler. See [`crate::components::Block`] for the argument.
     #[prop_or_default]
     pub(crate) address: Option<ControlAddress>,
     #[prop_or_default]
     pub(crate) title: AttrValue,
-    /// Fired with the position it has been moved to.
     #[prop_or_default]
     pub(crate) onchange: Callback<i32>,
     #[prop_or_default]
@@ -485,31 +379,14 @@ pub(crate) struct Props {
 }
 
 pub(crate) struct Slider {
-    /// The position under the hand. It answers to the pointer first and adopts
-    /// the model's position only once that has caught up; see [`Knob`].
     knob: Knob<i32>,
     node: NodeRef,
     size: SizeWatch,
-    /// The box the observer last measured, or nothing before the first pass.
-    /// Nothing is drawn until there is a size, because every part of the drawing
-    /// is a length taken off it.
     measured: Option<(f64, f64)>,
-    /// Every mark this travel could carry, before any are given up. Built when
-    /// the *travel* changes rather than when the box does: it is a fact about
-    /// what the fader controls, and a resize does not move any of them.
     marks: Vec<Mark>,
-    /// What the box last worked out to, and the whole of what a resize is
-    /// compared against; see [`Drawn`].
     drawn: Drawn,
-    /// The scale, built when [`Drawn`] says it would come out differently and
-    /// cloned on every render after that. **`view` is not where things are
-    /// built**: a drag pays for this once per pointer event otherwise, and a
-    /// mixer has one of these per strip.
     scale: Html,
-    /// How the thumb is drawn at this size: its height, its width, both in
-    /// pixels.
     thumb: (f64, f64),
-    /// The pointer that has hold of it, if any.
     holding: Option<i32>,
     presses: Presses,
 }
@@ -527,21 +404,9 @@ struct Presses {
 }
 
 /// How far above the thumb a press still takes the fader.
-///
-/// **A press above the thumb does nothing, a press on it or below it takes it.**
-/// The rule is the range element's own, kept: dragging a fader *down* is the
-/// gesture a hand reaches past the thumb for, where a press above one that is
-/// low is nearly always a press meant for something else — and answering it
-/// slams a channel up, which is the one direction a mistake here is loud in.
 const GRAB_SLOP: f64 = 4.0;
 
 /// The fader an event landed on.
-///
-/// Walked up from the event's *target*, never taken from `currentTarget`: Yew
-/// listens once at the root of the application and dispatches to components
-/// afterwards, by which time the browser's own dispatch has finished and
-/// `currentTarget` is null. The target itself is whichever mark of the scale the
-/// pointer happened to be over.
 fn fader_of(event: &PointerEvent) -> Option<Element> {
     let target = event.target()?.dyn_into::<Element>().ok()?;
     target.closest("fader").ok()?
@@ -549,11 +414,6 @@ fn fader_of(event: &PointerEvent) -> Option<Element> {
 
 /// Where a pointer landed, in this control's own steps, or `None` if the press
 /// is not one the fader answers.
-///
-/// Read off the element rather than out of the component, because a handler
-/// built once in `create` has no position to close over. The travel and the ends
-/// are on the element as the ARIA attributes that say the same thing to anything
-/// else reading the control, so there is one place they are written down.
 fn position(event: &PointerEvent, grabbing: bool) -> Option<i32> {
     let element = fader_of(event)?;
     let rect = element.get_bounding_client_rect();
@@ -837,15 +697,6 @@ impl Slider {
 
     /// Work out what the box this is in draws, and report whether it differs
     /// from what is already drawn.
-    ///
-    /// Everything here is a length taken off the measurement, so there is
-    /// nothing to draw before the first one arrives — which is also why the
-    /// thumb comes out zero-sized until then rather than at some size it would
-    /// then jump from.
-    ///
-    /// **The answer is compared, not the box.** See [`Drawn`]: a resize that
-    /// lands on the same drawing renders nothing, and one that moves only the
-    /// thumb leaves the fifty elements of the scale alone.
     fn lay_out(&mut self) -> bool {
         let Some((width, height)) = self.measured else {
             return false;
@@ -868,23 +719,6 @@ impl Slider {
 }
 
 /// The marks and the numbers, as the elements they are drawn as.
-///
-/// A free function rather than a method, so it borrows the marks and the layout
-/// and leaves the component free to be assigned the result.
-///
-/// **The ladder is two paths, not fifty elements.** A mark is a rule a couple of
-/// pixels thick, and fifty of them per fader across a mixer full of strips is a
-/// thousand absolutely positioned boxes for the browser to lay out and paint —
-/// which is what "the fader is laggy" was. They are one stroked path per
-/// thickness now: the ends stay round because a round cap is what a stroke has,
-/// and the drawing costs two nodes whatever the ladder holds.
-///
-/// **The numbers stay HTML**, which is the split the analyzer already makes
-/// (`components/rta.rs`): the box is stretched to whatever the fader is, so
-/// anything inside it is stretched with it, and a rule does not mind while a
-/// glyph does. What it costs the marks is a fraction of a pixel of thickness
-/// between one rebuild of the drawing and the next — which is the tolerance
-/// [`Drawn`] is built out of in the first place.
 fn scale_of(marks: &[Mark], drawn: &Drawn, width: f64, height: f64) -> Html {
     let mut html = Vec::with_capacity(drawn.labelled.len() + 1);
 
@@ -969,14 +803,6 @@ mod tests {
     }
 
     /// How much of a drag has to cost nothing.
-    ///
-    /// **The box is not what a resize is compared by**, [`Drawn`] is. An
-    /// observer reports every frame a window edge is being dragged, and a mixer
-    /// has a fader per strip, so answering every report is a re-render per fader
-    /// per frame — which is what made resizing a mixer crawl. A quarter is a
-    /// floor with room in it: the real figures are far better than this, and a
-    /// tighter bound would be a test that fails when a constant is tuned rather
-    /// than when the property is lost.
     const AT_MOST: usize = 4;
 
     /// Count the drawings a drag across `from..to` in whole pixels works out to.
@@ -1025,10 +851,6 @@ mod tests {
     /// style and the scale is fifty elements, so the two are compared
     /// separately — rebuilding the ladder to move a thumb is the expensive half
     /// of the same mistake.
-    ///
-    /// Stated as a rate rather than as a case: the scale is a share of the
-    /// height and the thumb is a share of the width capped by the height, so
-    /// which of the two moves at any one pixel is not something to assert.
     #[test]
     fn a_scale_is_rebuilt_less_often_than_the_drawing_changes() {
         let marks = marks();
