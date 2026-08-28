@@ -1,9 +1,4 @@
 //! livemix's tray icons, drawn by `cargo run -p tools -- icons`.
-//!
-//! Generated; do not edit. The drawing is `crates/tools/src/icon.rs`,
-//! which renders the same faders to the frontend's favicon in the same
-//! pass. `systray` holds no opinion about what an icon looks like, so
-//! this is where livemix states its own.
 
 use systray::{Icons, Level, Pixmap};
 
