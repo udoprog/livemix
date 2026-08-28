@@ -1,18 +1,4 @@
 //! What livemix sees of the PipeWire graph around it.
-//!
-//! These are observations, not configuration: nothing here is persisted, and
-//! every one of them disappears when the object it describes leaves the graph.
-//! That is why one definition serves all three layers: the server holds these
-//! in shared state, sends these on the wire, and the browser keeps these in its
-//! model. There is no load-time form to convert from and no column to widen, so
-//! restating the same four fields three times would buy nothing but three
-//! places to forget a key.
-//!
-//! **Properties are carried whole.** A node or a port is matched by what it says
-//! about itself (see [`crate::Rule`]), and which keys that will be is the
-//! user's business rather than ours, so the model that reaches the browser is
-//! the one the registry announced, not the handful of keys some earlier version
-//! of this file thought worth keeping.
 
 use core::fmt;
 use core::str::FromStr;
@@ -45,44 +31,9 @@ const AUDIO_CHANNEL: &str = "audio.channel";
 const FORMAT_DSP: &str = "format.dsp";
 
 /// The `livemix.backend` property: which audio backend a node came out of.
-///
-/// **The one key here that no audio server sets.** Everything else in this file
-/// is a property some graph announced about itself; this one is livemix's own,
-/// stamped on every node it publishes, and it exists because the graph a rule is
-/// written against is no longer necessarily *the* graph. `pipewire` and `wasapi`
-/// are the two so far.
-///
-/// The value is always an [`AudioBackendKind::name`] rather than a spelling of
-/// its own, so the key a rule matches on and the backend a person picks in the
-/// settings page can never drift apart.
-///
-/// Namespaced under `livemix.` so it can never collide with a real key, and
-/// stamped on **both** backends rather than left absent on one: a rule that has
-/// to be written as "the backend is wasapi, or there is no backend at all"
-/// is a rule that silently widens the day a third backend arrives.
 pub const BACKEND: &str = "livemix.backend";
 
 /// What a loopback node's name has appended to the device's own.
-///
-/// **A render device is published twice** by a backend that opens its own
-/// devices: once as the sink audio is played into, and once as a source
-/// carrying what *was* played into it. They are one device and two things to
-/// patch, so they need two names — a link is written against `node.name`, and
-/// one name would be a rule that matched both ends of the same device.
-///
-/// **Here rather than in the backend that writes it, because it is a
-/// compatibility surface.** The decorated name is the key of a stored
-/// [`DevicePeriods`](crate::DevicePeriods) row, the `device` of a
-/// [`DeviceHealth`](crate::DeviceHealth), and the name a settings page matches
-/// a row by; a spelling that lived inside one backend was one the rest of
-/// livemix could only copy, and a test in this crate once copied it wrongly.
-/// Like [`AudioBackendKind::name`], it is written into rows and has to go on
-/// reading as it is.
-///
-/// `#` because no Windows endpoint identifier contains one: they are of the form
-/// `{0.0.0.00000000}.{guid}`, so nothing real can collide with a decorated name
-/// and the decoration can be taken off again without ambiguity. See
-/// [`loopback_of`] and [`loopback_name`].
 pub const LOOPBACK_SUFFIX: &str = "#loopback";
 
 /// The name a device's loopback is published under.
@@ -93,95 +44,34 @@ pub fn loopback_name(id: &str) -> String {
 
 /// The device a loopback node's name is decorating, or `None` where it is not
 /// one.
-///
-/// The inverse of [`loopback_name`], and the reason it is a suffix rather than
-/// a property: what arrives back from the control plane is a `node.name` out
-/// of a stored rule, and it has to name the device again.
 #[inline]
 pub fn loopback_of(name: &str) -> Option<&str> {
     name.strip_suffix(LOOPBACK_SUFFIX)
 }
 
 /// The `livemix.period.*` properties: what one device says it will run at.
-///
-/// **livemix's own, like [`BACKEND`], and for a related reason.** A graph
-/// announces one quantum for the whole of itself, and a client that wants to
-/// know what sizes are on offer asks the daemon. A backend that opens its own
-/// devices has no such thing to ask: every endpoint answers separately, with a
-/// range and a unit of its own, and until this the only endpoint's answer that
-/// reached a client was the one the clock happened to be taken from.
-///
-/// Which made every buffer-size menu in the application a list of powers of two
-/// that had nothing to do with the device it was about — offering 16 to a device
-/// whose floor is 128, offering 512 above a ceiling of 480, and unable to offer
-/// 480 at all. `Periods::fit` then silently put each of them right on the way
-/// in, so the size in force was one that was never on the menu.
-///
-/// Absent is the ordinary case and means nobody has said: a graph, a machine too
-/// old to be asked, or a device that answered with nothing usable. A menu with
-/// no numbers falls back to what it always offered.
 pub mod period {
     /// What the device runs at when nobody asks otherwise.
     pub const DEFAULT: &str = "livemix.period.default";
     /// What every size asked for has to be a multiple of.
-    ///
-    /// **The one that makes a range a list rather than an interval.** A ceiling
-    /// of 480 with a fundamental of 128 does not mean 480 can be asked for; it
-    /// means 384 is the largest that can.
     pub const FUNDAMENTAL: &str = "livemix.period.fundamental";
     /// The shortest period the device will take.
     pub const MIN: &str = "livemix.period.min";
     /// The longest.
     pub const MAX: &str = "livemix.period.max";
     /// What livemix actually opened this device at, where it has one open.
-    ///
-    /// **The one property here that is not the device answering a question.**
-    /// The four above are what the endpoint says it *will* take, asked of every
-    /// endpoint on the machine whether or not livemix is using it; this is what
-    /// one of them was granted, and so it is present only while a stream is open
-    /// on it and absent the moment that stream is closed.
-    ///
-    /// Published rather than worked out, and that is the whole point. What was
-    /// asked for is not what is running — a size off the unit is rounded down by
-    /// [`Periods::fit`](super::Periods::fit), and an endpoint that cannot be
-    /// asked at all runs at its own period regardless — so a page recomputing it
-    /// would be a second implementation of the rounding that `Periods::fit`'s own
-    /// documentation says must have exactly one.
     pub const RUNNING: &str = "livemix.period.running";
     /// How many frames the buffer livemix reads or writes actually holds, where
     /// there is one open.
-    ///
-    /// **Not the period, and the two are routinely different numbers.** The
-    /// period is how often the device wakes livemix; this is the buffer that
-    /// wake is served out of — the one audio is captured out of or rendered
-    /// into — and a shared-mode engine ordinarily allocates more than one
-    /// period's worth so a late wake still has somewhere to put its frames. It
-    /// is the size a person means by "the buffer this device is using", so it is
-    /// said rather than left to be inferred from a period beside it.
-    ///
-    /// Comes and goes with [`RUNNING`], for the same reason: it is a fact about
-    /// an open stream, not about the device.
     pub const BUFFER: &str = "livemix.period.buffer";
 }
 
 /// What a node *is* to the audio around it: somewhere audio is sent, or
 /// somewhere it comes from.
-///
-/// **Not a [`Direction`], and that is the whole reason it exists.** A direction
-/// is a side of the desk: an `Input` of livemix is fed, an `Output` plays. A
-/// node's class is a fact about the device — a sink is played *into*, a source
-/// is read — and read as a direction it comes out backwards: a sink's ports
-/// are inputs, so a render device was `Input` and a microphone was `Output`,
-/// and every reader had a paragraph explaining the inversion before it could
-/// draw a label. Ten paragraphs defending one enum was the enum being wrong
-/// for half its uses. Where a binding has to be matched against a node, ask
-/// [`Role::faces`]; everywhere a person reads it, this is the word.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Role {
-    /// Something audio is played into: speakers, headphones, a render endpoint.
     #[musli(Text, name = "sink")]
     Sink,
-    /// Something audio comes from: a microphone, a line in, a loopback.
     #[musli(Text, name = "source")]
     Source,
 }
@@ -190,10 +80,6 @@ impl Role {
     /// The direction of the ports on a node of this role: a sink is played
     /// into, so its ports are inputs; a source is read, so its ports are
     /// outputs.
-    ///
-    /// The one place the inversion is written down. A desk `Input` is fed by a
-    /// source, whose ports are `Output` — see [`Direction::opposite`], which is
-    /// how a rule on a strip is matched against a port.
     #[inline]
     pub fn faces(self) -> Direction {
         match self {
@@ -204,40 +90,16 @@ impl Role {
 }
 
 /// What one device says it will run at: a range, and the unit it counts in.
-///
-/// **The unit is what turns a range into a list.** A device answering "128 to
-/// 480" in multiples of 128 will take 128, 256 and 384 — and *not* 480, even
-/// though 480 is what it named as its ceiling. So neither end of the range is
-/// necessarily an answer, and a menu built from the ends alone offers two sizes
-/// the device would round away.
-///
-/// Here rather than in the backend that reads it because it is what a *client*
-/// has to reason about: the whole point of publishing it is that a menu can
-/// offer sizes the device will actually take. The backend's own copy fits a
-/// wanted size through [`Periods::fit`] so the two can never answer differently.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Periods {
-    /// What the device runs at when nobody asks otherwise.
     pub default: u32,
-    /// What every size asked for has to be a multiple of.
     pub fundamental: u32,
-    /// The shortest period it will take.
     pub min: u32,
-    /// The longest.
     pub max: u32,
 }
 
 impl Periods {
     /// What a device would actually run at if asked for `wanted`.
-    ///
-    /// **The terms of the call, not a preference.** A period outside the range
-    /// or off the unit is `AUDCLNT_E_INVALID_DEVICE_PERIOD` and a stream that
-    /// does not open, so the size is clamped and then rounded *down* to the
-    /// multiple below — down rather than to nearest, so a size is never quietly
-    /// turned into more latency than was asked for.
-    ///
-    /// The one exception is a rounding that would fall under the floor, which
-    /// can happen because a minimum need not itself be a multiple of the unit.
     pub fn fit(self, wanted: u32) -> u32 {
         let period = wanted.clamp(self.min, self.max);
         let period = period - period % self.fundamental;
@@ -250,14 +112,6 @@ impl Periods {
     }
 
     /// What a device answered, where it answered with something usable.
-    ///
-    /// **`None` is a device that has not really answered.** A fundamental of
-    /// zero, a minimum of zero, or a range the wrong way round are all shapes
-    /// nothing can be fitted inside — and a device that says one of them is one
-    /// to leave at its own period rather than one to argue with. Checked here
-    /// so that a `Periods` in hand is one [`Periods::fit`] can answer against
-    /// without a second opinion, and so that a backend and a page hold the
-    /// same four numbers to the same standard.
     #[inline]
     pub fn checked(default: u32, fundamental: u32, min: u32, max: u32) -> Option<Self> {
         if fundamental == 0 || min == 0 || max < min {
@@ -273,10 +127,6 @@ impl Periods {
     }
 
     /// Whether a size is one this device would run at exactly.
-    ///
-    /// Which is the question a menu is really asking, and it is not "is it
-    /// inside the range": 480 is inside `128..=480` and is not reachable in
-    /// multiples of 128.
     #[inline]
     pub fn reaches(self, wanted: u32) -> bool {
         self.fit(wanted) == wanted
@@ -284,13 +134,6 @@ impl Periods {
 
     /// The smallest period this device will take that is still at least
     /// `frames` long.
-    ///
-    /// [`Periods::fit`] the other way up, and for the other kind of question: a
-    /// size somebody asked for is never quietly made larger, but a *floor*
-    /// somebody picked is a lower bound and rounding it down would be asking
-    /// for less than was meant. A backend opening an endpoint with nobody
-    /// having chosen a size asks this for the smallest period worth having;
-    /// a page offering a floor would ask the same.
     pub fn at_least(self, frames: u32) -> u32 {
         let period = frames.clamp(self.min, self.max);
 
@@ -311,11 +154,6 @@ impl Periods {
     }
 
     /// Every size this device will run at, shortest first.
-    ///
-    /// **Bounded at one past [`Periods::LISTED`], because a device counting in
-    /// ones over a wide range has thousands.** One past, so a caller can tell a
-    /// list that fits from one that does not without walking the whole of it;
-    /// see [`Periods::offered`].
     pub fn all(self) -> impl Iterator<Item = u32> {
         let first = self.fit(self.min);
 
@@ -327,28 +165,9 @@ impl Periods {
     }
 
     /// How many sizes are worth putting in a menu before it stops being one.
-    ///
-    /// Sixteen because that is about what a menu can hold and still be read at a
-    /// glance, and because it covers the shape a real sound card turns out to
-    /// have: `min 128, max 480, fundamental 32` — a laptop's built-in output —
-    /// is twelve sizes, every one of them a real choice. A tighter bound made
-    /// exactly that device fall through to the selection below and offered three
-    /// of its twelve.
     pub const LISTED: usize = 16;
 
     /// The sizes a menu offers for this device, shortest first.
-    ///
-    /// **Every reachable size where there are few, and a readable selection
-    /// where there are many.** A device counting in 480s has three answers and
-    /// all three belong on the list; one counting in ones has hundreds, and what
-    /// somebody wants from those is the powers of two they already think in —
-    /// snapped to what the device will take, so every row on the list is a size
-    /// that will be granted exactly.
-    ///
-    /// The ends are always there, and so is the device's own default: the
-    /// shortest it will go and the longest are the two answers somebody looks
-    /// for by name, and the default is the one size the machine is certainly
-    /// happy at.
     pub fn offered(self, powers: &[u32]) -> Vec<u32> {
         let mut offered: Vec<u32> = self.all().collect();
 
@@ -380,14 +199,6 @@ impl Periods {
 }
 
 /// The id PipeWire gave an object in its graph.
-///
-/// Scoped to one run of the daemon and never stored: an interface that is
-/// unplugged and plugged back in comes back under a new one, which is the whole
-/// reason a link is written as a rule over properties rather than as an id.
-///
-/// Displayed as the decimal number `pw-dump` and `pw-cli` print, so what is on
-/// screen can be looked up with the tools everything else in the graph is
-/// looked at through.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 #[repr(transparent)]
 #[musli(transparent)]
@@ -447,11 +258,6 @@ impl From<GlobalId> for Key {
 }
 
 /// The properties one object in the graph announced itself with.
-///
-/// Ordered, so that a browser listing them shows the same order every time and
-/// two objects can be compared line by line. Nothing here interprets a value:
-/// PipeWire property values are strings, and what a particular key means is
-/// between the object that published it and the rule that names it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Encode, Decode)]
 #[musli(transparent)]
 pub struct Props(BTreeMap<String, String>);
@@ -500,11 +306,6 @@ impl Props {
     }
 
     /// Take one back off again.
-    ///
-    /// For the properties that say what a node is *doing* rather than what it
-    /// is: [`period::RUNNING`] is there while livemix has the device open and
-    /// has to go when it closes it, and an empty string would be a second
-    /// spelling of absent that every reader would then have to know about.
     #[inline]
     pub fn remove(&mut self, key: &str) {
         self.0.remove(key);
@@ -547,15 +348,9 @@ impl<'a> IntoIterator for &'a Props {
 }
 
 /// A node in the PipeWire graph.
-///
-/// Only nodes with at least one port livemix could link to are reported: a node
-/// with nothing to patch is a row in a patchbay that does nothing, and no rule
-/// can name a port that is not there.
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
 pub struct GraphNode {
-    /// The id PipeWire gave this node.
     pub id: GlobalId,
-    /// Everything the node says about itself.
     pub props: Props,
 }
 
@@ -581,33 +376,18 @@ impl GraphNode {
 
     /// Which audio backend this node came out of, as it was stamped. See
     /// [`BACKEND`].
-    ///
-    /// `None` only for a node published by a livemix old enough to predate the
-    /// key, which is worth tolerating rather than asserting against: an
-    /// observation that arrives without it is still a node that can be patched.
     #[inline]
     pub fn backend(&self) -> Option<&str> {
         self.props.get(BACKEND)
     }
 
     /// The same, resolved to the backend it names.
-    ///
-    /// `None` where the node predates the key *or* names a backend this build
-    /// has never heard of - a newer livemix wrote it, and the honest answer is
-    /// that this one cannot say which group the node belongs in.
     #[inline]
     pub fn backend_kind(&self) -> Option<AudioBackendKind> {
         self.backend()?.parse().ok()
     }
 
     /// What this node is to the audio around it, as its `media.class` says.
-    ///
-    /// Answered here rather than at each reader because a node's class is a
-    /// word about the device and every caller wants the same two answers from
-    /// it. See [`Role`] for why it is not a [`Direction`].
-    ///
-    /// `None` for a node that publishes no class, or one whose class is neither
-    /// — a MIDI node, a video node, something a newer server invented.
     #[inline]
     pub fn role(&self) -> Option<Role> {
         match self.props.get(MEDIA_CLASS)? {
@@ -619,10 +399,6 @@ impl GraphNode {
 
     /// What periods this node's device will run at, where it said. See
     /// [`period`].
-    ///
-    /// **All four or none.** They are read from one call and written together,
-    /// and three of them are not a set anything can be worked out from: a range
-    /// with no unit is an interval that may hold no reachable size at all.
     #[inline]
     pub fn periods(&self) -> Option<Periods> {
         let number = |key| self.props.get(key)?.parse::<u32>().ok();
@@ -637,10 +413,6 @@ impl GraphNode {
 
     /// What livemix opened this node's device at, where it has it open. See
     /// [`period::RUNNING`].
-    ///
-    /// Separate from [`GraphNode::periods`] rather than a fifth field of it,
-    /// because it answers a different question and comes and goes on its own: an
-    /// endpoint nothing is patched to still says what it will take.
     #[inline]
     pub fn running_period(&self) -> Option<u32> {
         self.props.get(period::RUNNING)?.parse::<u32>().ok()
@@ -648,22 +420,12 @@ impl GraphNode {
 
     /// How many frames the buffer livemix is reading or writing on this node's
     /// device holds, where it has one open. See [`period::BUFFER`].
-    ///
-    /// Beside [`GraphNode::running_period`] rather than folded into it, because
-    /// a device may answer one and not the other: the period is what the stream
-    /// was opened at and the buffer is what the engine allocated for it.
     #[inline]
     pub fn buffer_frames(&self) -> Option<u32> {
         self.props.get(period::BUFFER)?.parse::<u32>().ok()
     }
 
     /// What sample rate this node's device is running at, where it said.
-    ///
-    /// The endpoint's own engine rate, asked of every endpoint on the machine
-    /// rather than of the one the desk plays through — which is why it is worth
-    /// reading per device: a microphone at 44.1k beside speakers at 48k is the
-    /// ordinary shape of a laptop, and the desk's own rate says nothing about
-    /// either.
     #[inline]
     pub fn rate(&self) -> Option<u32> {
         self.props.get("audio.rate")?.parse::<u32>().ok()
@@ -688,23 +450,11 @@ impl GraphNode {
 }
 
 /// A port in the PipeWire graph, belonging to a [`GraphNode`].
-///
-/// Only ports carrying something livemix can be wired to are reported, which is
-/// audio *and* MIDI and not video or control: a port of a kind no strip can
-/// carry is one that could be shown, named in a rule, and then never linked,
-/// which is worse than not offering it. See `client::GraphPort::is_signal`,
-/// which is where that filter is applied.
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
 pub struct GraphPort {
-    /// The id PipeWire gave this port.
     pub id: GlobalId,
-    /// The node that owns it, which is always one this client has also been
-    /// told about: a port arrives after its node and leaves before it.
     pub node: GlobalId,
-    /// Which way the port faces. Also in `props` as `port.direction`, and kept
-    /// here because everything that draws or links a port filters on it.
     pub direction: Direction,
-    /// Everything the port says about itself.
     pub props: Props,
 }
 
@@ -730,18 +480,6 @@ impl GraphPort {
     }
 
     /// Whether this port carries MIDI.
-    ///
-    /// Read off `format.dsp`, which is what every DSP-side port in the graph
-    /// says it carries and what a patchbay reads to tell them apart. Both
-    /// spellings are PipeWire's own: `8 bit raw midi` for MIDI 1.0 and `32 bit
-    /// raw UMP` for the packet form that replaces it. livemix carries either
-    /// without reading it, so both answer yes here.
-    ///
-    /// **Not the inverse of [`GraphPort::is_audio`].** A port that says nothing
-    /// about itself is neither, and answering "not audio" would make every
-    /// video port, every unannounced port and every port still negotiating into
-    /// a MIDI one — which on a settings page listing devices to listen to is a
-    /// list of things that are not devices.
     #[inline]
     pub fn is_midi(&self) -> bool {
         self.props
@@ -760,12 +498,6 @@ impl GraphPort {
 
     /// This port's properties over its node's, which is what a rule is matched
     /// against.
-    ///
-    /// A rule names `node.name` and `port.name` in one breath because that is
-    /// how a person thinks of a port (as this channel of that device), so the
-    /// two property sets are read as one. The port's own win, which matters for
-    /// the few keys both carry (`object.path`, `media.class`): the more
-    /// specific object is the one being asked about.
     #[inline]
     pub fn matched<'a>(&'a self, node: &'a GraphNode) -> Union<&'a Props, &'a Props> {
         Union(&self.props, &node.props)
@@ -968,8 +700,6 @@ mod tests {
     /// reporting 128 to 480 in multiples of 128 will not take 480 — the number
     /// it named as its own ceiling — and a menu built from the ends alone offers
     /// exactly one size it would round away.
-    ///
-    /// The reported case, and the reason any of this exists.
     #[test]
     fn a_ceiling_is_not_necessarily_a_size_the_device_takes() {
         let periods = Periods {
@@ -1002,10 +732,6 @@ mod tests {
     /// built-in output of a laptop: `min 128, max 480, fundamental 32`, which is
     /// twelve sizes and the reported case — the menu would not offer 480, the
     /// device's own default and the one size it is certainly happy at.
-    ///
-    /// It is also what set [`Periods::LISTED`]. A tighter bound put this device
-    /// one over it and offered three of its twelve, which is worse than the
-    /// fault being fixed.
     #[test]
     fn a_built_in_output_is_offered_every_size_it_takes() {
         let periods = Periods {
