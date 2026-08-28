@@ -1,15 +1,5 @@
 //! What livemix is holding, as much of it as a terminal has anything to say
 //! about.
-//!
-//! Assembled from the same burst of `StateEvent`s a browser is assembled from,
-//! and for the same reason: livemix states everything on connect and then
-//! reports each change, so there is no "read the mixer" request to make and
-//! nothing here that could ask for a different answer than the surface gets.
-//!
-//! It stops at [`api::StateEvent::Started`], which is livemix saying it has
-//! finished. A session is deliberately not joined: what a session holds is
-//! windows and which strips are on show, and neither is a thing a command line
-//! is looking at.
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -23,29 +13,18 @@ use crate::channel::{Kind, Selector};
 /// One strip that carries a fader.
 pub(crate) struct Strip {
     pub(crate) kind: Kind,
-    /// What livemix calls it, which is a configuration value and may be empty.
     pub(crate) name: String,
-    /// Its identifier, as it is written everywhere else livemix writes one.
     pub(crate) id: String,
-    /// Where it stands among the strips of its kind.
     order: u32,
     pub(crate) target: api::ControlTarget,
     gain: f32,
     mute: bool,
     solo: bool,
-    /// `None` for a DCA, which carries a fader and no signal, so there are no
-    /// channels for anything to sit between.
     balance: Option<f32>,
 }
 
 impl Strip {
     /// Apply one change, which is one or two requests.
-    ///
-    /// Gain, mute and solo are one request because they are one *state*: solo
-    /// is exclusive by default, so setting it is a statement about the whole
-    /// desk, and sending a fader without the mute beside it would be a
-    /// half-stated strip. Balance is its own request per kind, as it is for the
-    /// surface.
     pub(crate) async fn apply(&self, handle: &ws::Handle, change: &crate::Change) -> Result<()> {
         if change.gain.is_some() || change.mute.is_some() || change.solo.is_some() {
             let gain = match &change.gain {
@@ -144,11 +123,6 @@ pub(crate) struct Strips {
 
 impl Strips {
     /// Listen until livemix says it has finished.
-    ///
-    /// The events are applied in the order they arrive, exactly as the browser
-    /// applies them: a strip's columns arrive first and its configuration
-    /// behind them, so a name never lands for a strip nothing has been told
-    /// about.
     pub(crate) async fn collect(mut state: ws::Listener<api::State>) -> Result<Self> {
         let name = api::ConfigField::Name.key();
 
@@ -300,10 +274,6 @@ impl Strips {
     }
 
     /// Every strip, one to a line.
-    ///
-    /// Columns wide enough for what is in them rather than a fixed width: a desk
-    /// of four channels should not be read across a gap sized for one nobody
-    /// has.
     pub(crate) fn table(&self) -> String {
         let mut out = String::new();
 
@@ -361,10 +331,6 @@ fn kind_order(kind: Kind) -> u8 {
 }
 
 /// Read a fader position off the command line.
-///
-/// `-inf` all the way down, because that is what the surface prints there and
-/// what a person would therefore type back; anything else is decibels, which is
-/// the only unit a fader is ever labelled in.
 fn gain_from_db(written: &str) -> Result<f32> {
     let written = written.trim();
 
