@@ -1,21 +1,4 @@
 //! The warning that something is soloed, and the one press that ends it.
-//!
-//! **Solo is the one control that changes what you hear without being anywhere
-//! near what you are looking at.** A send soloed on a bus three windows ago goes
-//! on dimming the whole mix, and nothing on the surface in front of you says so
-//! — the strip that is doing it may not be drawn at all, in this session or in
-//! this mixer. Every desk that has ever shipped answers this the same way, with
-//! a lamp that will not be ignored.
-//!
-//! So it lives in the toolbar, which is the one thing on screen whatever
-//! window is up, and it **blinks**: a steady light is furniture within a minute,
-//! and the point of this one is to be noticed by somebody who has forgotten they
-//! pressed anything.
-//!
-//! It is drawn only while something is soloed. A permanently present button
-//! reading "Clear Solo" would be a control for a state that is usually not the
-//! case, and the eye stops seeing it — which is the same failure as not having
-//! it.
 
 use api::{BusId, DcaId, PortId};
 use wasm_bindgen::UnwrapThrowExt;
@@ -27,15 +10,12 @@ use crate::state::{Change, Listener};
 
 pub(crate) enum Msg {
     SetL10n(L10n),
-    /// A fader moved somewhere, which is the only thing that can change this.
     Changed,
     Clear,
 }
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
-    /// Whether the connection is up. A press that cannot be sent is one that
-    /// would leave the lamp on with nothing having happened.
     pub(crate) ready: bool,
 }
 
@@ -51,8 +31,6 @@ pub(crate) struct ClearSolo {
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     _dcas: Listener<Change<DcaId>>,
-    /// What was last drawn, so a fader moving anywhere does not redraw the
-    /// toolbar sixty times a drag for an answer that has not changed.
     soloed: bool,
 }
 
