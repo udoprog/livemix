@@ -1,36 +1,21 @@
-//! Everything livemix ships to be read, in one panel: the introduction it puts
-//! up unasked, the notes it puts up when it has grown something worth pointing
-//! at, and the manual behind both.
+//! Everything livemix ships to be read, in one panel: the introduction it puts up
+//! unasked, the notes it puts up when it has grown something worth pointing at,
+//! and the manual behind both.
 //!
-//! **This is the one thing in livemix that is not a window.** Every panel is
-//! docked, opened from the toolbar and remembered in the layout, and that is
-//! right for everything somebody arranges for themselves — but what is being
-//! arranged is exactly what a first-run introduction is *about*, so help that
-//! had to be found among the windows would be help nobody found. It is put up by
-//! the state it describes rather than by a press, and the introduction goes away
-//! for good the moment it is answered; see [`crate::help`] for how "for good" is
-//! stored.
+//! The one thing in livemix that is not a window. What a docked panel is arranged
+//! among is exactly what a first-run introduction is about, so help that had to be
+//! found among the windows would be help nobody found. It is put up by the state
+//! it describes, and the introduction goes away for good once answered; see
+//! [`crate::help`]. There is one press all the same, in the windows menu, and it
+//! asks for the whole manual rather than for whatever is owed.
 //!
-//! **There is one press all the same**, in the windows menu, and it asks for the
-//! whole manual rather than for whatever is still owed — which is nothing at all
-//! for the reader most likely to press it.
-//!
-//! # Owed, and asked for
-//!
-//! The same panel answers two questions, and which it is answering is the whole
-//! of what `asked` means:
-//!
-//! - **Owed**: the pages this reader has not been shown, in the order they
-//!   happened. Paged through one at a time with no rail, because a reader being
-//!   told something for the first time is being told it — a table of contents
-//!   beside the introduction is an invitation to go somewhere else before
-//!   reading the one page that was put up for them.
-//! - **Asked for**: the manual, whole, with every page in a rail down the left.
-//!   Nothing here is owed and nothing is answered by reading it.
+//! The same panel answers two questions, which is what `asked` means: owed pages
+//! are paged through one at a time with no rail, a reader being told something for
+//! the first time not wanting an invitation to go elsewhere; the manual is whole,
+//! with every page in a rail down the left.
 //!
 //! It draws itself through the portal for the reason every popover does: a
-//! floating window is a stacking context, and an overlay written inside one is
-//! painted underneath the window beside it.
+//! floating window is a stacking context.
 
 use std::cell::Cell;
 
@@ -45,17 +30,8 @@ use crate::ui::{PortalHost, markdown};
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
-    /// How much of the introduction has been read, as the root decoded it.
     pub(crate) config: TutorialConfig,
-    /// Whether somebody asked for it, from the windows menu.
-    ///
-    /// **Asked for, it is the whole manual** — what a reader who has answered
-    /// the introduction wants back is something to read, not the empty set of
-    /// things they have not seen. It also overrules a sheet that was put away a
-    /// moment ago, which is the whole of what asking for it means.
     pub(crate) asked: bool,
-    /// Say that the panel is done, so a press that asked for it does not go on
-    /// asking. Emitted by every answer, since each takes it off the screen.
     pub(crate) onclose: Callback<()>,
 }
 
