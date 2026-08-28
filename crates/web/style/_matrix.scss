@@ -357,8 +357,7 @@
 // third place for them to drift apart. What is left to say is where it stands.
 //
 // It sits *in* a cell painted in the host channel's colour, where the rail sits
-// on a sunken ground, so the tints are the same 8% over a different ground and
-// that is the whole of the difference.
+// on the strip's sunken ground.
 .matrix-cell > chain-slot {
     // The cell is a column and the slot is what fills it, rather than a box
     // centred in a name column as wide as the longest strip name.
@@ -378,6 +377,46 @@
     &,
     &:active {
         cursor: pointer;
+    }
+
+    // **The rail's own ground, under the tint, and that is what makes an effect
+    // look like one here.** A slot is drawn 8% of the pre/post-fader colour and
+    // nothing else — over the rail's sunken ground on a strip, and over the host
+    // channel's own colour in the matrix. Which meant 8% of a red over a colour
+    // somebody picked: the one cell in a run of names that is *not* a channel
+    // was the one cell you could not tell from a channel.
+    //
+    // So the ground is put back, and it is the rail's: an effect on a line of
+    // the matrix reads exactly as the same effect on the strip it runs on, which
+    // is the whole claim `chain-slot` is here to make.
+    background-color: $sunken-deep-color;
+
+    // The tint over that ground rather than instead of it. `_mix.scss` sets it
+    // with the `background` shorthand, which resets the colour underneath —
+    // hence an image, which layers, and hence the two selectors below carrying
+    // the same weight this rule does.
+    &.pre-fader,
+    &.post-fader {
+        background-color: $sunken-deep-color;
+    }
+
+    &.pre-fader {
+        background-image: linear-gradient(
+            theme.alpha($danger-color, 12%),
+            theme.alpha($danger-color, 12%)
+        );
+    }
+
+    &.post-fader {
+        background-image: linear-gradient(
+            theme.alpha($success-color, 12%),
+            theme.alpha($success-color, 12%)
+        );
+    }
+
+    // Hovered as the rail's is, since the press it answers is the same one.
+    &:hover {
+        background-color: $raised-color;
     }
 }
 

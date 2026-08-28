@@ -1,13 +1,14 @@
 use api::{
-    BusId, Channel, Color, ConfigField, ControlTarget, DcaId, DcaTarget, Direction, Insertion,
-    Kind, PortId, Style,
+    BusId, Channel, Color, ConfigField, ControlTarget, ControllerId, DcaId, DcaTarget, Direction,
+    Insertion, Kind, MidiProtocol, PortId, Style,
 };
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::components::{
-    ChannelSelect, Choice, ColorInput, DcaRides, Dcas, KindSelect, MidiSelect, TapSelect, choices,
+    ChannelSelect, Choice, ColorInput, DcaRides, Dcas, KindSelect, MidiSelect, Select, TapSelect,
+    choices, controllers,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -27,6 +28,18 @@ pub(crate) enum ConfigTarget {
     /// A DCA: a fader with no signal, so the one target here that has neither a
     /// layout nor a meter.
     Dca(DcaId),
+    /// A controller: the one target here that is not a strip at all.
+    ///
+    /// **Aimed at from this window rather than given one of its own**, which is
+    /// what the four above already establish: there is one "what is this thing"
+    /// window and it is pointed at things. A controller is a thing on the desk
+    /// with a name, two colours and a handful of switches, and a second window
+    /// saying that would be a second answer to where such a question is asked.
+    ///
+    /// It carries no signal, so every field about a signal — the meter, the
+    /// trim, the tap, solo safe, the DCAs — is *absent* on it rather than drawn
+    /// and inert, exactly as a DCA's meter is.
+    Controller(ControllerId),
 }
 
 impl ConfigTarget {
@@ -39,23 +52,28 @@ impl ConfigTarget {
         match self {
             ConfigTarget::Port(id) => Some(DcaTarget::Port { id }),
             ConfigTarget::Bus(id) => Some(DcaTarget::Bus { id }),
-            ConfigTarget::BusInput(..) | ConfigTarget::Dca(..) => None,
+            ConfigTarget::BusInput(..) | ConfigTarget::Dca(..) | ConfigTarget::Controller(..) => {
+                None
+            }
         }
     }
 
     /// The same target, as the thing that carries a fader.
     ///
-    /// Every one of these is one, which is the whole difference from
+    /// Every *strip* is one, which is the whole difference from
     /// [`ConfigTarget::dca_target`]: a send has no fader for a DCA to ride but
-    /// has one of its own, and a DCA is a fader with nothing under it.
+    /// has one of its own, and a DCA is a fader with nothing under it. A
+    /// controller is the one target here that is not a strip and so carries no
+    /// fader at all — which is why this answers with an option now.
     #[inline]
-    fn control_target(self) -> ControlTarget {
-        match self {
+    fn control_target(self) -> Option<ControlTarget> {
+        Some(match self {
             ConfigTarget::Port(id) => ControlTarget::Port { id },
             ConfigTarget::BusInput(bus, port) => ControlTarget::BusInput { bus, port },
             ConfigTarget::Bus(id) => ControlTarget::Bus { id },
             ConfigTarget::Dca(id) => ControlTarget::Dca { id },
-        }
+            ConfigTarget::Controller(..) => return None,
+        })
     }
 }
 
@@ -88,6 +106,13 @@ pub(crate) enum Msg {
     /// Draw a MIDI meter beside this strip's level, never draw one, or follow
     /// what the channel carries.
     SetMidi(api::MidiMeter),
+    /// How a controller is read, and how it is told.
+    SetProtocol(MidiProtocol),
+    /// Whether a controller is told as well as heard, which is what gives it an
+    /// output port.
+    SetFeedback(bool),
+    /// Whether a machine on the far end of a link may listen to a controller.
+    SetAdvertise(bool),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -193,9 +218,10 @@ impl Component for Config {
                         self.global.set_bus_input_meter(bus_id, from_port, meter)
                     }
                     ConfigTarget::Bus(bus_id) => self.global.set_bus_meter(bus_id, meter),
-                    // A DCA has no meter, so its page never draws the control
-                    // this comes from.
-                    ConfigTarget::Dca(..) => (),
+                    // A DCA has no meter, and a controller carries nothing that
+                    // is mixed, so neither page draws the control this comes
+                    // from.
+                    ConfigTarget::Dca(..) | ConfigTarget::Controller(..) => (),
                 }
 
                 false
@@ -243,11 +269,21 @@ impl Component for Config {
                 false
             }
             Msg::SetColor(color) => {
-                self.set_config(ctx, ConfigField::Color, color.to_string());
+                if let ConfigTarget::Controller(id) = ctx.props().target {
+                    controllers::set_color(&self.global, id, color);
+                } else {
+                    self.set_config(ctx, ConfigField::Color, color.to_string());
+                }
+
                 false
             }
             Msg::SetTextColor(color) => {
-                self.set_config(ctx, ConfigField::TextColor, color.to_string());
+                if let ConfigTarget::Controller(id) = ctx.props().target {
+                    controllers::set_text_color(&self.global, id, color);
+                } else {
+                    self.set_config(ctx, ConfigField::TextColor, color.to_string());
+                }
+
                 false
             }
             Msg::SetMonitor(monitor) => {
@@ -258,8 +294,10 @@ impl Component for Config {
                 false
             }
             Msg::SetSoloSafe(solo_safe) => {
-                self.global
-                    .set_solo_safe(ctx.props().target.control_target(), solo_safe);
+                if let Some(target) = ctx.props().target.control_target() {
+                    self.global.set_solo_safe(target, solo_safe);
+                }
+
                 false
             }
             Msg::SetDesktop(desktop) => {
@@ -276,6 +314,32 @@ impl Component for Config {
             }
             Msg::SetMidi(midi) => {
                 self.set_config_value(ctx, ConfigField::Midi, api::Value::i64(midi.to_stored()));
+                false
+            }
+            // A controller is a stored row rather than a keyed strip setting, so
+            // these three go through `controllers`, which is the one door every
+            // window writing a controller uses. Redrawn from the config
+            // listener like everything else here, so the answer on screen is the
+            // one the store now holds rather than the one this press asked for.
+            Msg::SetProtocol(protocol) => {
+                if let ConfigTarget::Controller(id) = ctx.props().target {
+                    controllers::set_protocol(&self.global, id, protocol);
+                }
+
+                false
+            }
+            Msg::SetFeedback(feedback) => {
+                if let ConfigTarget::Controller(id) = ctx.props().target {
+                    controllers::set_feedback(&self.global, id, feedback);
+                }
+
+                false
+            }
+            Msg::SetAdvertise(advertise) => {
+                if let ConfigTarget::Controller(id) = ctx.props().target {
+                    controllers::set_advertise(&self.global, id, advertise);
+                }
+
                 false
             }
         }
@@ -519,6 +583,157 @@ impl Component for Config {
             }
         });
 
+
+        // **What a controller is, spelled out.** The controllers page is a list
+        // and a row there is a name, a colour and a run of glyphs: what any of
+        // them *means* has nowhere to go in a cell, which is what this window
+        // exists to answer for every other thing on the desk.
+        //
+        // Under the name and the colours, which every target here shares, and
+        // above nothing: a controller has none of the strip fields below, so
+        // this is the whole of its page.
+        let controller_fields = self.controller(ctx).map(|(_, held)| {
+            let protocols = MidiProtocol::ALL
+                .into_iter()
+                .map(|protocol| Choice::new(protocol, AttrValue::from(protocol.to_string())))
+                .collect::<Vec<_>>();
+
+            let protocol = self.setting(
+                "config-protocol",
+                self.l10n.text("config-protocol-hint"),
+                html! {
+                    <Select<MidiProtocol>
+                        current={held.protocol}
+                        options={protocols}
+                        prompt={self.l10n.text("config-protocol")}
+                        test="config-protocol"
+                        onchange={ctx.link().callback(Msg::SetProtocol)} />
+                },
+                // Raw is what a controller speaks until somebody says otherwise:
+                // the vocabularies are read *into*, and reading a keyboard as an
+                // MCU is a claim about the hardware.
+                ctx.link()
+                    .callback(|()| Msg::SetProtocol(MidiProtocol::default())),
+            );
+
+            let feedback = held.feedback;
+
+            let feedback_field = self.setting(
+                "config-feedback",
+                self.l10n.text("config-feedback-hint"),
+                html! {
+                    <button
+                        type="button"
+                        class={classes!("form-toggle", feedback.then_some("active"))}
+                        data-test="config-feedback"
+                        aria-pressed={feedback.to_string()}
+                        onclick={ctx.link().callback(move |_: MouseEvent| {
+                            Msg::SetFeedback(!feedback)
+                        })}
+                    >
+                        <span class={classes!("icon", if feedback {
+                            "arrow-uturn-left"
+                        } else {
+                            "no-symbol"
+                        })} />
+                        <span>{self.l10n.text(if feedback {
+                            "config-feedback-on"
+                        } else {
+                            "config-feedback-off"
+                        })}</span>
+                    </button>
+                },
+                ctx.link().callback(|()| Msg::SetFeedback(false)),
+            );
+
+            let advertise = held.advertise;
+
+            let advertise_field = self.setting(
+                "config-advertise",
+                self.l10n.text("config-advertise-hint"),
+                html! {
+                    <button
+                        type="button"
+                        class={classes!("form-toggle", advertise.then_some("active"))}
+                        data-test="config-advertise"
+                        aria-pressed={advertise.to_string()}
+                        onclick={ctx.link().callback(move |_: MouseEvent| {
+                            Msg::SetAdvertise(!advertise)
+                        })}
+                    >
+                        <span class={classes!("icon", if advertise {
+                            "globe-alt"
+                        } else {
+                            "no-symbol"
+                        })} />
+                        <span>{self.l10n.text(if advertise {
+                            "config-advertise-on"
+                        } else {
+                            "config-advertise-off"
+                        })}</span>
+                    </button>
+                },
+                ctx.link().callback(|()| Msg::SetAdvertise(false)),
+            );
+
+            // **A reading, not a setting**, which is why it is a `.data-table`
+            // and carries no control: a controller's ports are drawn by the
+            // server and written back to its row (see `api::Controller`), so
+            // there is nothing here for a hand to change. It is here because
+            // "which ports is this thing actually on" is the first question
+            // asked of a controller that is not working, and the row on the
+            // page cannot answer it in the space it has.
+            let ports = self.global.ports().borrow();
+
+            let side = |direction: Direction| {
+                controllers::side(&held, direction)
+                    .and_then(|id| ports.get(&id).map(|port| port.name.clone()))
+            };
+
+            let port_row = |label: &str, name: Option<String>, test: &'static str| {
+                html! {
+                    <div class="data-row">
+                        <span class="data-key">{self.l10n.text(label)}</span>
+                        <span class="data-value" data-test={test}>
+                            {name.unwrap_or_else(|| {
+                                self.l10n.text("config-controller-no-port").to_string()
+                            })}
+                        </span>
+                    </div>
+                }
+            };
+
+            let ports_field = html! {
+                <div class="form-field">
+                    <label class="form-label">
+                        {self.l10n.text("config-controller-ports")}
+                        <Help text={self.l10n.text("config-controller-ports-hint")} />
+                    </label>
+                    <div class="data-table">
+                        {port_row(
+                            "config-controller-heard",
+                            side(Direction::Input),
+                            "config-controller-heard",
+                        )}
+                        {port_row(
+                            "config-controller-told",
+                            side(Direction::Output),
+                            "config-controller-told",
+                        )}
+                    </div>
+                </div>
+            };
+
+            html! {
+                <>
+                    {protocol}
+                    {feedback_field}
+                    {advertise_field}
+                    {ports_field}
+                </>
+            }
+        });
+
         // Solo safe is what a strip *is* rather than something mixed on, which
         // is why it is here and not a button on the surface: it is set once,
         // when a return or a talkback is patched, and then left alone. Every
@@ -706,6 +921,7 @@ impl Component for Config {
             // actually change.
             <div class="form">
                 {identity_fields}
+                {controller_fields}
                 {meter_field}
                 {trim_field}
                 {insertion_field}
@@ -798,8 +1014,41 @@ impl Config {
                     noun: "config-noun-dca",
                 })
             }
+            // A controller is named, coloured and told apart exactly as a strip
+            // is, so it answers here — and answers `None` to everything that is
+            // about a *signal*, which is what leaves its page holding only what
+            // a controller is.
+            ConfigTarget::Controller(id) => {
+                let held = controllers::held(&self.global, id)?;
+
+                Some(Identity {
+                    // What was typed, and empty for one nobody has named:
+                    // `controllers::label` falls back to the identifier for
+                    // *drawing* a controller, and putting that in the field
+                    // would offer somebody their own identifier to edit.
+                    name: held.name.clone().unwrap_or_default(),
+                    kind: None,
+                    style: held.style(),
+                    port: None,
+                    noun: "config-noun-controller",
+                })
+            }
             ConfigTarget::BusInput(..) => None,
         }
+    }
+
+    /// What a controller is that a strip is not: how it is read, whether it is
+    /// told, and whether another machine may listen.
+    ///
+    /// Read off the store on every render like everything else here, so a change
+    /// made on the controllers page and one made in this window arrive by the
+    /// same door.
+    fn controller(&self, ctx: &Context<Self>) -> Option<(ControllerId, api::Controller)> {
+        let ConfigTarget::Controller(id) = ctx.props().target else {
+            return None;
+        };
+
+        Some((id, controllers::held(&self.global, id)?))
     }
 
     /// One named field, put back to its default by a double-click anywhere in
@@ -840,7 +1089,7 @@ impl Config {
             ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.desktop),
             ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.desktop),
             ConfigTarget::Dca(id) => Some(self.global.dcas().borrow().get(&id)?.desktop),
-            ConfigTarget::BusInput(..) => None,
+            ConfigTarget::BusInput(..) | ConfigTarget::Controller(..) => None,
         }
     }
 
@@ -852,7 +1101,10 @@ impl Config {
     fn device(&self, ctx: &Context<Self>) -> Option<bool> {
         match ctx.props().target {
             ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.device),
-            ConfigTarget::Bus(..) | ConfigTarget::Dca(..) | ConfigTarget::BusInput(..) => None,
+            ConfigTarget::Bus(..)
+            | ConfigTarget::Dca(..)
+            | ConfigTarget::BusInput(..)
+            | ConfigTarget::Controller(..) => None,
         }
     }
 
@@ -865,7 +1117,9 @@ impl Config {
         match ctx.props().target {
             ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.midi),
             ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.midi),
-            ConfigTarget::Dca(..) | ConfigTarget::BusInput(..) => None,
+            ConfigTarget::Dca(..) | ConfigTarget::BusInput(..) | ConfigTarget::Controller(..) => {
+                None
+            }
         }
     }
 
@@ -883,6 +1137,9 @@ impl Config {
                     .get(&port)?
                     .solo_safe,
             ),
+            // A controller carries nothing that is soloed, so the field is
+            // absent rather than there and meaning nothing.
+            ConfigTarget::Controller(..) => None,
         }
     }
 
@@ -902,16 +1159,28 @@ impl Config {
             ConfigTarget::Bus(bus_id) => self.global.set_bus_config(bus_id, field.key(), value),
             ConfigTarget::Dca(dca_id) => self.global.set_dca_config(dca_id, field.key(), value),
             // A route through a bus is none of these, and has no configuration
-            // of its own to set.
-            ConfigTarget::BusInput(..) => (),
+            // of its own to set. A controller has one and it is not keyed
+            // against a strip: every field of it is written through
+            // `controllers`, and the presses that do so never reach here.
+            ConfigTarget::BusInput(..) | ConfigTarget::Controller(..) => (),
         }
     }
 
     /// Commit whatever the name field holds, if it says anything new.
+    ///
+    /// A controller is named by a person or not at all, so an emptied field
+    /// makes it *unnamed* rather than named the empty string; see
+    /// `controllers::trimmed`. A strip always has a name and keeps whatever was
+    /// typed.
     fn commit_name(&mut self, ctx: &Context<Self>) {
         let Some(name) = self.name.clone() else {
             return;
         };
+
+        if let ConfigTarget::Controller(id) = ctx.props().target {
+            controllers::set_name(&self.global, id, controllers::trimmed(name));
+            return;
+        }
 
         self.set_config(ctx, ConfigField::Name, name);
     }
@@ -922,7 +1191,7 @@ impl Config {
         match ctx.props().target {
             ConfigTarget::Port(port_id) => self.global.set_port_kind(port_id, kind),
             ConfigTarget::Bus(bus_id) => self.global.set_bus_kind(bus_id, kind),
-            ConfigTarget::BusInput(..) | ConfigTarget::Dca(..) => (),
+            ConfigTarget::BusInput(..) | ConfigTarget::Dca(..) | ConfigTarget::Controller(..) => (),
         }
     }
 }
@@ -991,9 +1260,10 @@ impl Config {
                     trim: None,
                 }
             }
-            ConfigTarget::Dca(..) => Current {
-                // Nothing passes a DCA, so there is nothing to meter, no trim to
-                // correct on the way in, and no route to place.
+            // Nothing passes a DCA and nothing that is mixed passes a
+            // controller, so neither has anything to meter, a trim to correct on
+            // the way in, or a route to place.
+            ConfigTarget::Dca(..) | ConfigTarget::Controller(..) => Current {
                 meter: None,
                 meter_effects: false,
                 insertion: None,

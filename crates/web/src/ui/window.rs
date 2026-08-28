@@ -63,6 +63,7 @@ use crate::components::{
 };
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
+use crate::components::controllers;
 use crate::state::{Change, Global, Listener};
 use crate::stored::is_default;
 use crate::theme::ThemeConfig;
@@ -2084,6 +2085,7 @@ enum StoredConfigTarget {
     Bus { bus: String },
     BusInput { bus: String, port: String },
     Dca { dca: String },
+    Controller { controller: String },
 }
 
 impl StoredConfigTarget {
@@ -2102,6 +2104,9 @@ impl StoredConfigTarget {
             ConfigTarget::Dca(dca) => Self::Dca {
                 dca: dca.to_string(),
             },
+            ConfigTarget::Controller(controller) => Self::Controller {
+                controller: controller.to_string(),
+            },
         }
     }
 
@@ -2116,6 +2121,7 @@ impl StoredConfigTarget {
                 ConfigTarget::BusInput(bus.parse().ok()?, port.parse().ok()?)
             }
             Self::Dca { dca } => ConfigTarget::Dca(dca.parse().ok()?),
+            Self::Controller { controller } => ConfigTarget::Controller(controller.parse().ok()?),
         })
     }
 }
@@ -5991,6 +5997,11 @@ impl WindowManager {
             ConfigTarget::Port(id) => self.global.ports().borrow().get(&id).is_some(),
             ConfigTarget::Bus(id) => self.global.buses().borrow().get(&id).is_some(),
             ConfigTarget::Dca(id) => self.global.dcas().borrow().get(&id).is_some(),
+            // A controller is a stored row, and one removed is one whose row is
+            // gone; see `controllers::remove`.
+            ConfigTarget::Controller(id) => {
+                controllers::held(&self.global, id).is_some()
+            }
             // A route outlives neither end of it.
             ConfigTarget::BusInput(bus, port) => self
                 .global
@@ -6181,6 +6192,13 @@ impl WindowManager {
             ConfigTarget::Dca(dca_id) => {
                 Some(self.global.dcas().borrow().get(&dca_id)?.name.clone())
             }
+            // What somebody called it, else its identifier — which is what a
+            // controller is drawn by everywhere, and a titlebar is one more
+            // place it is drawn. See `controllers::label`.
+            ConfigTarget::Controller(id) => {
+                let held = controllers::held(&self.global, id)?;
+                Some(controllers::label(id, &held))
+            }
         }
     }
 
@@ -6222,7 +6240,14 @@ impl WindowManager {
             // A DCA is wired to nothing (it carries no signal), so it has no
             // routes for the titlebar's button to show. It is still a thing to
             // delete, which the strip's own danger button does.
-            ConfigTarget::BusInput(..) | ConfigTarget::Dca(..) => None,
+            //
+            // A controller has no line on the routing matrix at all — it is
+            // patched on the Inputs and Outputs pages, which is what
+            // `controllers` says in writing — so there is no filter to show it
+            // under either.
+            ConfigTarget::BusInput(..) | ConfigTarget::Dca(..) | ConfigTarget::Controller(..) => {
+                None
+            }
         }
     }
 
@@ -7393,6 +7418,11 @@ impl Component for WindowManager {
                         }
                         ConfigTarget::Bus(bus_id) => self.global.remove_bus(bus_id),
                         ConfigTarget::Dca(dca_id) => self.global.remove_dca(dca_id),
+                        // Its ports go with it, and the desk is what takes them;
+                        // see `controllers::remove`.
+                        ConfigTarget::Controller(id) => {
+                            controllers::remove(&self.global, id);
+                        }
                         ConfigTarget::BusInput(..) => {}
                     }
 

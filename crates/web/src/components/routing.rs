@@ -18,7 +18,6 @@ use crate::l10n::{L10n, args};
 use crate::state::{Bus, ById, Change, Listener, Port};
 use crate::ui::{
     ContextMenu, OpenWindows, Opened, RoutingAxis, RoutingFilter, RoutingKind, RoutingKinds,
-    WindowKind,
 };
 
 /// One tick of the matrix: the two ends it joins, and which channel of each, or
@@ -1938,18 +1937,24 @@ impl Routing {
     /// menus, the rule was stated about these, and `routing::actions` says in
     /// writing why it draws them only where they do something.
     ///
-    /// An effect's output and its detector are the disabled case: neither is a
-    /// thing on the desk to configure or remove, since both are parts of a
-    /// plugin and a plugin is unmade where it was made.
+    /// **An effect's line holds the effect.** It used to hold nothing: an output
+    /// and a detector are parts of a plugin, a plugin is unmade where it was
+    /// made, and so this press was drawn `disabled` with a sentence saying so.
+    /// Which left an expanded plugin carrying two ellipses side by side — the
+    /// one inside the slot, which works, and this one, whose whole behaviour was
+    /// to explain why it had none.
+    ///
+    /// A press that only justifies itself is worse than an absent one, and
+    /// absent is what the alignment rule above forbids. So it holds the thing
+    /// the line *is* an end of, which is the same sentence the port and bus
+    /// cases already read by: the settings of what stands here. For a port that
+    /// is the strip's dialog, and for an effect it is the effect's own window.
     fn ellipsis(&self, ctx: &Context<Self>, line: &Line) -> Html {
         let end = line.end;
-        let live = matches!(end, End::Port(_) | End::Bus(_));
 
-        let onclick = live.then(|| {
-            ctx.link().callback(move |e: MouseEvent| {
-                e.stop_propagation();
-                Msg::LineMenu(Some((e.client_x() as f64, e.client_y() as f64, end)))
-            })
+        let onclick = ctx.link().callback(move |e: MouseEvent| {
+            e.stop_propagation();
+            Msg::LineMenu(Some((e.client_x() as f64, e.client_y() as f64, end)))
         });
 
         html! {
@@ -1957,13 +1962,12 @@ impl Routing {
                 type="button"
                 class="matrix-open"
                 data-test="routing-line-menu"
-                data-live={live.to_string()}
-                disabled={!live}
-                title={self.l10n.text(match live {
-                    true => "routing-line-menu",
-                    false => "routing-line-menu-none",
-                })}
-                onclick={onclick.unwrap_or_default()}
+                // Kept, and now true of every line: what a test found the dead
+                // ones by is a claim about the press rather than about the end,
+                // and nothing here is dead any more.
+                data-live="true"
+                title={self.l10n.text("routing-line-menu")}
+                {onclick}
             >
                 <span class="icon ellipsis-horizontal" />
             </button>
@@ -1985,35 +1989,55 @@ impl Routing {
         // offering to remove it are both about a thing nobody made: the removal
         // is refused by the server and the next reconcile pass would draw
         // another anyway.
-        let owned = matches!(end, End::Port(id) if controllers::is_connected(&self.global, id));
+        let owner = match end {
+            End::Port(id) => controllers::owner(&self.global, id).map(|(id, _)| id),
+            End::Bus(..) | End::Out(..) | End::Key(..) => None,
+        };
+
+        // **Only a line this desk made can be unmade from here.** A controller's
+        // port is the controller's, and an effect's output and detector are a
+        // plugin's: both are unmade where they were made, and a press offering
+        // otherwise says something the server will refuse.
+        let removable = owner.is_none() && matches!(end, End::Port(_) | End::Bus(_));
 
         // **Where the thing on this line is set up.** A port and a bus have a
         // settings dialog of their own, which is the same one their strip's cog
-        // opens; a controller is set up on the controllers page, which is that page
-        // rather than a second copy of its fields here.
+        // opens; a controller has one too now, aimed at the controller rather
+        // than at the port it owns; and an effect's is its own window.
         let open_windows = self.open_windows.clone();
 
-        let settings: Callback<MouseEvent> = match end {
-            End::Port(_) if owned => link.batch_callback(move |_: MouseEvent| {
-                open_windows.show(WindowKind::Controllers);
-                vec![Msg::LineMenu(None)]
-            }),
-            End::Port(id) => {
+        let settings: Callback<MouseEvent> = match (end, owner) {
+            (End::Port(_), Some(controller)) => {
+                let target = ConfigTarget::Controller(controller);
+                link.batch_callback(move |_: MouseEvent| {
+                    open_windows.edit(target);
+                    vec![Msg::LineMenu(None)]
+                })
+            }
+            (End::Port(id), None) => {
                 let target = ConfigTarget::Port(id);
                 link.batch_callback(move |_: MouseEvent| {
                     open_windows.edit(target);
                     vec![Msg::LineMenu(None)]
                 })
             }
-            End::Bus(id) => {
+            (End::Bus(id), _) => {
                 let target = ConfigTarget::Bus(id);
                 link.batch_callback(move |_: MouseEvent| {
                     open_windows.edit(target);
                     vec![Msg::LineMenu(None)]
                 })
             }
-            // Not reachable: the press is disabled on those lines.
-            End::Out(..) | End::Key(..) => return Html::default(),
+            // **What an effect's line is set up in is the effect's own window**,
+            // which is where a slot leads everywhere else on the desk. The
+            // output and the detector are two ends of one plugin and open the
+            // same one: which of them was pressed is a fact about the matrix,
+            // not about the thing being opened.
+            (End::Out(host, plugin, _) | End::Key(host, plugin), _) => {
+                link.batch_callback(move |_: MouseEvent| {
+                    vec![Msg::ShowEffect(host, plugin), Msg::LineMenu(None)]
+                })
+            }
         };
 
         html! {
@@ -2039,7 +2063,7 @@ impl Routing {
                         <span>{self.l10n.text("routing-line-config")}</span>
                     </button>
 
-                    if !owned {
+                    if removable {
                         <button
                             type="button"
                             class="menu-option"

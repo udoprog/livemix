@@ -28,11 +28,11 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Choice, ColorInput, Confirm, LineMeter, Meter, Note, SampleSource, Select,
+    Choice, ColorInput, Confirm, ConfigTarget, LineMeter, Meter, Note, SampleSource, Select,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::ui::Help;
+use crate::ui::{Help, OpenWindows};
 
 /// Every controller this desk holds, in the user's own order.
 ///
@@ -237,14 +237,99 @@ pub(crate) fn set_feedback(global: &Global, id: ControllerId, feedback: bool) ->
     })
 }
 
+/// One controller as the store currently holds it.
+///
+/// **The row and not the list**, for the callers that already know which one
+/// they are about: the edit window is aimed at a controller and asking
+/// [`controllers`] would decode every other one to throw them away.
+pub(crate) fn held(global: &Global, id: ControllerId) -> Option<Controller> {
+    global
+        .configs()
+        .borrow()
+        .get(&Controller::key(id))
+        .and_then(Controller::decode)
+}
+
+/// What a name field holds, as a name: the typed text with its edges taken off,
+/// and `None` where nothing is left.
+///
+/// An empty field is *unnamed* rather than named the empty string, which is
+/// what [`label`] falls back from: a row storing `""` would draw a controller
+/// with nothing where its name goes rather than with its identifier. Written
+/// once here because both the page and the edit window have a field to commit.
+pub(crate) fn trimmed(name: String) -> Option<String> {
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// What somebody calls it, or `None` for one nobody has named; see [`trimmed`].
+pub(crate) fn set_name(global: &Global, id: ControllerId, name: Option<String>) -> bool {
+    edit(global, id, |held| {
+        if held.name == name {
+            return false;
+        }
+
+        held.name = name;
+        true
+    })
+}
+
+/// The band a controller is drawn in.
+pub(crate) fn set_color(global: &Global, id: ControllerId, color: api::Color) -> bool {
+    edit(global, id, |held| {
+        if held.color == color {
+            return false;
+        }
+
+        held.color = color;
+        true
+    })
+}
+
+/// The colour its name is written in.
+///
+/// **The other half of a pair, and it had no way of being set at all.**
+/// `add` seeds both off `Style::seeded`, so a controller has always *had* a
+/// foreground; the page drew one picker and wrote only the background, which
+/// made the seeded value a colour nobody could change and nobody chose.
+pub(crate) fn set_text_color(global: &Global, id: ControllerId, color: api::Color) -> bool {
+    edit(global, id, |held| {
+        if held.text_color == color {
+            return false;
+        }
+
+        held.text_color = color;
+        true
+    })
+}
+
+/// Whether a machine on the far end of a link may listen to this controller.
+pub(crate) fn set_advertise(global: &Global, id: ControllerId, advertise: bool) -> bool {
+    edit(global, id, |held| {
+        if held.advertise == advertise {
+            return false;
+        }
+
+        held.advertise = advertise;
+        true
+    })
+}
+
 /// What a press on the page asks for.
 pub(crate) enum Msg {
     /// Something a row is drawn from moved: a controller, or a port it names.
     Changed,
     SetGlobal(Global),
     SetL10n(L10n),
+    SetOpenWindows(OpenWindows),
     /// Make a controller. Empty, so it can be named before its hardware is there.
     Add,
+    /// Open the window that says what one *is*, spelled out.
+    ///
+    /// A row here is a name, a colour and a run of presses; what each of them
+    /// means has nowhere to go in a cell. The edit window is where every other
+    /// thing on the desk answers that, so a controller answers it there too.
+    Configure(ControllerId),
     /// Unmake one, taking its ports with it; see [`remove`]. Asked for twice:
     /// the press arms the prompt and the prompt does it.
     ArmRemove(Option<ControllerId>),
@@ -286,6 +371,8 @@ pub(crate) struct Controllers {
     _global_handle: ContextHandle<Global>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
+    open_windows: OpenWindows,
+    _open_windows_handle: ContextHandle<OpenWindows>,
     _configs: Listener<Change<api::ConfigKey>>,
     /// Redrawn when a *port* moves as well: a row names the ports it is joined
     /// to, and those names are the ports' own.
@@ -318,6 +405,10 @@ impl Component for Controllers {
             .context::<L10n>(link.callback(Msg::SetL10n))
             .expect("missing l10n");
 
+        let (open_windows, _open_windows_handle) = link
+            .context::<OpenWindows>(link.callback(Msg::SetOpenWindows))
+            .expect("missing open windows");
+
         let _configs = global.on_config(link.callback(|_| Msg::Changed));
         let _ports = global.on_ports(link.callback(|_| Msg::Changed));
         let _shared = global.on_shared_devices(link.callback(|()| Msg::Changed));
@@ -327,6 +418,8 @@ impl Component for Controllers {
             _global_handle,
             l10n,
             _l10n_handle,
+            open_windows,
+            _open_windows_handle,
             _configs,
             _ports,
             _shared,
@@ -347,6 +440,14 @@ impl Component for Controllers {
                 self.l10n = l10n;
                 true
             }
+            Msg::SetOpenWindows(open_windows) => {
+                self.open_windows = open_windows;
+                false
+            }
+            Msg::Configure(id) => {
+                self.open_windows.edit(ConfigTarget::Controller(id));
+                false
+            }
             Msg::Add => {
                 add(&self.global);
                 true
@@ -355,34 +456,9 @@ impl Component for Controllers {
                 remove(&self.global, id);
                 true
             }
-            Msg::Rename(id, name) => {
-                let wanted = (!name.trim().is_empty()).then(|| name.trim().to_owned());
-
-                edit(&self.global, id, |held| {
-                    if held.name == wanted {
-                        return false;
-                    }
-
-                    held.name = wanted.clone();
-                    true
-                })
-            }
-            Msg::Recolor(id, color) => edit(&self.global, id, |held| {
-                if held.color == color {
-                    return false;
-                }
-
-                held.color = color;
-                true
-            }),
-            Msg::Share(id, advertise) => edit(&self.global, id, |held| {
-                if held.advertise == advertise {
-                    return false;
-                }
-
-                held.advertise = advertise;
-                true
-            }),
+            Msg::Rename(id, name) => set_name(&self.global, id, trimmed(name)),
+            Msg::Recolor(id, color) => set_color(&self.global, id, color),
+            Msg::Share(id, advertise) => set_advertise(&self.global, id, advertise),
             Msg::ArmRemove(armed) => {
                 self.confirm_remove = armed;
                 true
@@ -726,6 +802,22 @@ impl Controllers {
                 // is why a row reads left to right as *what this is* and then
                 // *what can be done to it*.
                 <div class="entity-actions">
+                    // **The way through to what this controller *is*.** The
+                    // same cog a strip carries, opening the same window, so a
+                    // hand that has set a port up has already set a controller
+                    // up. What is left in the row is what a list is: the name,
+                    // the colour it is told apart by, and the two switches
+                    // somebody throws while the hardware is in front of them.
+                    <button
+                        type="button"
+                        class="btn"
+                        data-test="controller-config"
+                        title={self.l10n.text("controllers-config-hint")}
+                        onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
+                    >
+                        <span class="icon cog-6-tooth" />
+                    </button>
+
                     // Glyphs, not words. Whether it is told as well as heard,
                     // and whether another machine may listen: two states apiece,
                     // so two toggles rather than two menus.
