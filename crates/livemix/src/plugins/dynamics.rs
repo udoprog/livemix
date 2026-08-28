@@ -1,16 +1,4 @@
 //! The machinery a compressor and an expander share.
-//!
-//! Both are the same processor with a different static curve: follow a level,
-//! ask the curve what that level should come out as, and apply the difference.
-//! Keeping that in one place is what guarantees the two behave identically
-//! everywhere they are meant to: detector sourcing, stereo linking, the shape
-//! of the attack and release, what gets reported to the visualization.
-//!
-//! The gain is computed for the whole block before any of it is applied. That
-//! costs one extra pass and buys two things: the detector can read the audio
-//! input without the borrow ever overlapping the write, and a sidechain send,
-//! when one is eventually routed, slots in as just a different place to read
-//! from.
 
 use api::MAX_CHANNELS;
 use dsp::{Detector, EnvelopeFollower};
@@ -66,18 +54,11 @@ impl Curve {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Config {
     pub(super) curve: Curve,
-    /// One-pole coefficient for a rising level.
     pub(super) attack: f32,
-    /// One-pole coefficient for a falling one.
     pub(super) release: f32,
-    /// How long the curve is held open after the level last crossed the
-    /// threshold, in samples. Zero for a compressor, which has no such notion.
     pub(super) hold: u32,
-    /// Applied after the curve, as a linear amplitude.
     pub(super) makeup: f32,
     pub(super) detector: Detector,
-    /// Whether both channels share one detector, so a stereo image is not
-    /// pulled sideways by whichever side happens to be louder.
     pub(super) linked: bool,
 }
 
@@ -101,13 +82,8 @@ impl Default for Config {
 
 /// The running state of a dynamics processor.
 pub(super) struct Shaper {
-    /// One follower per detector channel. Only the first is used when linked.
     followers: [EnvelopeFollower; MAX_CHANNELS],
-    /// Samples of hold remaining, per detector channel.
     hold: [u32; MAX_CHANNELS],
-    /// The gain to apply, per sample, per detector channel. Reused across
-    /// cycles; only a change in block size ever resizes it, exactly as the
-    /// mixer's own accumulators do.
     gain: [Vec<f32>; MAX_CHANNELS],
 }
 
@@ -271,10 +247,6 @@ impl Shaper {
 
     /// Fill the gain arrays from the detector, returning the operating point at
     /// the block's loudest moment.
-    ///
-    /// The peak is reported rather than the last sample: at a UI frame rate of
-    /// several blocks, the last sample of each is arbitrary, and the point drawn
-    /// on the transfer curve would jitter instead of tracking the programme.
     fn compute(
         &mut self,
         config: &Config,
