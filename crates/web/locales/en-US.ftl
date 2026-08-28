@@ -214,8 +214,9 @@ midi-advertise-hint = Let livemix on other machines listen to this surface. They
 # The run of devices other machines on the network are sharing.
 midi-shared-title = Shared by other machines
 midi-none-shared = No machine you are joined to is sharing a surface. Sharing one is a press on its row, on the machine it is plugged into.
-midi-shared-listen = Listen
-midi-shared-listen-hint = Take this device up. It joins the list above with its name still on it, so you can give it a role and map it exactly as if it were plugged in here.
+midi-shared-listen = Listen on
+midi-shared-listen-none = Not listening
+midi-shared-listen-hint = Which control port on this desk this surface arrives on. Pick one and it is mapped here exactly as if it were plugged in, on that port's own mappings. A control port fed from a link needs no rule of its own, since there is nothing here for a rule to match.
 midi-shared-drive = Drive
 midi-shared-drive-hint = Also tell this device where the controls it drives actually are, so its motorised faders follow this mix. Only one machine can, because two mixes feeding one surface make its faders fight.
 midi-shared-drive-taken = Another machine is driving this device. Only one can.

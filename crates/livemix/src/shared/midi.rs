@@ -24,8 +24,8 @@
 use std::time::{Duration, Instant};
 
 use api::{
-    ControlAddress, MachineId, MidiBindingId, MidiDevice, MidiDeviceId, MidiMapping, MidiMode,
-    MidiRole, Subscription, Takeover, Trigger,
+    ControlAddress, Direction, MachineId, MidiBindingId, MidiDevice, MidiDeviceId, MidiMapping,
+    MidiMode, PortId, Rule, Subscription, Takeover, Trigger,
 };
 
 use super::{ClientEvent, SharedState};
@@ -86,31 +86,35 @@ impl SharedState<'_> {
         Some(current.control)
     }
 
-    /// One raw MIDI 1.0 message from a named device.
+    /// One raw MIDI 1.0 message, and the control port it arrived on.
     ///
     /// Everything a surface sends comes through here, which on a busy desk is a
     /// great many messages that no mapping wants — so the cheap questions are
     /// asked first: is anything learning, and does any mapping listen for this.
-    pub(crate) fn on_midi_message(&self, device: MidiDeviceId, data: &[u8]) {
+    ///
+    /// **The port is the attribution, and it is free.** A message used to
+    /// arrive naming a device, which the layer below had to work out; it
+    /// arrives on a port, which is simply where it came in.
+    pub(crate) fn on_midi_message(&self, port: PortId, data: &[u8]) {
         // Written down before it is acted on, for the reason it is passed on
         // before it is acted on: what the monitor is asked is what *arrived*,
         // and a message that matched no mapping — or that arrived while the
         // desk was learning, and was deliberately not applied — is exactly the
         // one somebody has the window open to find. See `super::monitor`.
-        self.note_midi(device, data);
+        self.note_midi(port, data);
 
         // Passed on before it is acted on, and passed on whatever this desk
-        // makes of it: what a subscriber wants is what the *device* said, and a
-        // message this desk has no mapping for is one the machine over there
+        // makes of it: what a subscriber wants is what the *surface* said, and
+        // a message this desk has no mapping for is one the machine over there
         // may well have.
-        self.heard(device, data);
+        self.heard(port, data);
 
         if let Some(control) = self.midi_learning() {
             // Only something a mapping could act on. A clock tick, an
             // active-sensing byte and a note-off all reach here, and binding a
             // control to one of those is a control that never moves again.
             if let Some(trigger) = learnable(data) {
-                self.write_mapping(device, control, trigger);
+                self.write_mapping(port, control, trigger);
                 self.disarm_midi_learn();
             }
 
@@ -121,7 +125,7 @@ impl SharedState<'_> {
             return;
         }
 
-        self.apply_midi_message(device, data);
+        self.apply_midi_message(port, data);
     }
 
     /// Move every control listening for this message.
@@ -129,9 +133,9 @@ impl SharedState<'_> {
     /// **Every** one, rather than the first: two mappings onto one knob is a
     /// thing somebody may well want — a fader riding two channels — and picking
     /// one of them would make which is a fact about iteration order.
-    fn apply_midi_message(&self, device: MidiDeviceId, data: &[u8]) {
+    fn apply_midi_message(&self, port: PortId, data: &[u8]) {
         for (id, mapping) in self.midi_mappings() {
-            if mapping.device != device {
+            if mapping.port != port {
                 continue;
             }
 
@@ -175,9 +179,9 @@ impl SharedState<'_> {
     }
 
     /// Write down a mapping, and tell everybody.
-    fn write_mapping(&self, device: MidiDeviceId, control: ControlAddress, trigger: Trigger) {
+    fn write_mapping(&self, port: PortId, control: ControlAddress, trigger: Trigger) {
         let mapping = MidiMapping {
-            device,
+            port,
             control,
             trigger,
             // **What was learned decides the mode**, as far as one message can:
@@ -218,37 +222,113 @@ impl SharedState<'_> {
             .collect()
     }
 
-    /// Every device that drives mappings.
-    pub(crate) fn midi_surfaces(&self) -> Vec<(MidiDeviceId, MidiDevice)> {
-        let mut devices = self.midi_devices();
+    /// Every control port on this desk: what a surface is patched into, and
+    /// what a mapping names.
+    ///
+    /// **Read off the ports rather than off a list of devices**, which is the
+    /// whole of what replaced the ear. A port is made, named and removed like
+    /// any other on the desk, its rule finds its hardware the way every port's
+    /// rule does, and a surface that is currently unplugged is a control port
+    /// whose rule matches nothing — a state, not an absence to prune.
+    pub(crate) fn control_ports(&self) -> Vec<PortId> {
+        self.ports()
+            .lock()
+            .iter()
+            .filter(|(_, port)| {
+                port.control_port && port.direction == Direction::Input && port.signal.is_midi()
+            })
+            .map(|(id, _)| *id)
+            .collect()
+    }
 
-        // **Retired devices are not listened to**, which is what keeps *remove*
-        // meaning something now that it no longer deletes the row. This is the
-        // enforcement point rather than the settings page: an ear is made for
-        // every surface this answers with, so a row left in the table would go
-        // on holding a port and a link in the graph for hardware somebody
-        // retired. See `api::MidiDevice::gone`.
-        //
-        // **Only `gone`, deliberately.** A device whose rule matches nothing is
-        // *unplugged*, and it keeps its ear: the rule is what finds it, and a
-        // surface that comes back down the same cable should not need setting
-        // up again. That is the distinction the module note in `midi_device`
-        // draws, and this is the one place it has teeth.
-        devices.retain(|(_, d)| d.role == MidiRole::Surface && !d.gone);
-        devices
+    /// Every control port a machine on the far end of a link may listen to.
+    ///
+    /// **Where the pairing of the two flags is enforced.** `advertise` is
+    /// stored on its own — two keyed rows are applied in whatever order they
+    /// come back, so a load-time guard reading `control_port` would answer
+    /// differently depending on which row was read first. Reading them
+    /// together here cannot: both are settled by the time anything asks.
+    pub(crate) fn advertised_ports(&self) -> Vec<PortId> {
+        self.ports()
+            .lock()
+            .iter()
+            .filter(|(_, port)| {
+                port.control_port
+                    && port.advertise
+                    && port.direction == Direction::Input
+                    && port.signal.is_midi()
+            })
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// The **feedback port** that answers for one control port, if there is
+    /// one: where a motorised surface is told where its controls are.
+    ///
+    /// **Paired by naming the same hardware, and by nothing else.** Neither
+    /// port owns the other and there is no third row saying they belong
+    /// together — what makes them one surface is that their rules look for the
+    /// same thing, which is what the graph itself already says: a `port.alias`
+    /// covers both directions of an endpoint, so one rule written for a
+    /// keyboard reaches its ear and its mouth alike.
+    ///
+    /// So a desk with feedback is one where somebody made the feedback port and
+    /// gave it the control port's rule, and a desk without one has a surface
+    /// that is only listened to. **That is also the whole of "has it got
+    /// motors"**: there is no flag for it, because a port somebody made and
+    /// pointed at the hardware is a better answer than a flag somebody set.
+    pub(crate) fn control_mouth(&self, ear: PortId) -> Option<PortId> {
+        let rules = self.port_rules(ear);
+
+        if rules.is_empty() {
+            return None;
+        }
+
+        // The candidates first and the rules after, so the two locks are never
+        // held at once: `port_rules` takes the graph links, and taking those
+        // under the ports is an order nothing else here uses and the one a
+        // deadlock would need.
+        let mouths = self
+            .ports()
+            .lock()
+            .iter()
+            .filter(|(_, port)| {
+                port.control_port && port.direction == Direction::Output && port.signal.is_midi()
+            })
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>();
+
+        mouths
+            .into_iter()
+            .find(|&id| self.port_rules(id).iter().any(|rule| rules.contains(rule)))
+    }
+
+    /// What one port's links are looking for, which is how it finds its
+    /// hardware.
+    ///
+    /// Only the enabled ones: a link somebody switched off is not a way this
+    /// port reaches anything, and pairing a mouth to an ear through one would
+    /// be feedback going to a cable that is deliberately not connected.
+    fn port_rules(&self, port: PortId) -> Vec<Rule> {
+        self.graph_links()
+            .lock()
+            .values()
+            .filter(|link| link.port == port && link.enabled)
+            .map(|link| link.rule.clone())
+            .collect()
     }
 
     /// Every device this desk has subscribed to on one other machine.
     ///
     /// Decoded on the way out for the reason the devices above are: the list
     /// moves when a person edits it, which is rarely.
-    pub(crate) fn subscriptions(&self, machine: MachineId) -> Vec<(MidiDeviceId, Subscription)> {
+    pub(crate) fn subscriptions(&self, machine: MachineId) -> Vec<(PortId, Subscription)> {
         self.config()
             .lock()
             .iter()
             .filter_map(|(key, value)| {
-                let (held, device) = Subscription::id_of(key)?;
-                (held == machine).then_some((device, Subscription::decode(value)?))
+                let (held, port) = Subscription::id_of(key)?;
+                (held == machine).then_some((port, Subscription::decode(value)?))
             })
             .collect()
     }
@@ -257,10 +337,10 @@ impl SharedState<'_> {
     /// this one.
     ///
     /// By the name *this* desk knows each one as, which is what everything
-    /// downstream names a device by; see [`Subscription::local`]. What decides it
-    /// is what the sharing end said, not what this one asked for — a claim is the
-    /// sharing machine's to grant.
-    pub(crate) fn driven_here(&self) -> Vec<MidiDeviceId> {
+    /// downstream names a surface by; see [`Subscription::local`]. What decides
+    /// it is what the sharing end said, not what this one asked for — a claim is
+    /// the sharing machine's to grant.
+    pub(crate) fn driven_here(&self) -> Vec<PortId> {
         let Some(mine) = self.peer_config().machine else {
             return Vec::new();
         };
@@ -273,7 +353,7 @@ impl SharedState<'_> {
                 continue;
             }
 
-            let key = Subscription::key(shared.machine, shared.device);
+            let key = Subscription::key(shared.machine, shared.port);
 
             if let Some(subscription) = self
                 .config()
@@ -288,33 +368,35 @@ impl SharedState<'_> {
         driven
     }
 
-    /// Which machine currently drives one of *this* desk's devices, if any.
+    /// Which machine currently drives one of *this* desk's control ports, if
+    /// any.
     ///
     /// **The sharing end's answer, and the only one.** Every subscriber is told
     /// it in what this machine shares, so all of them draw the same thing rather
     /// than each believing it won the claim.
-    pub(crate) fn driver_of(&self, device: MidiDeviceId) -> Option<MachineId> {
-        self.inner_driving().lock().get(&device).copied()
+    pub(crate) fn driver_of(&self, port: PortId) -> Option<MachineId> {
+        self.inner_driving().lock().get(&port).copied()
     }
 
     /// Settle what one machine is asking to drive.
     ///
-    /// **First come, and it is held rather than granted forever**: a device
-    /// somebody else already drives is not taken, and every device this machine
+    /// **First come, and it is held rather than granted forever**: a surface
+    /// somebody else already drives is not taken, and every one this machine
     /// held and no longer asks for is let go — so a subscriber that stops asking
     /// releases it without anybody pressing anything, and so does one whose link
     /// went away (`peer::sharing::Sharing::gone` asks for nothing).
     ///
-    /// Only devices this desk actually shares can be claimed, which is what
-    /// stops a claim outliving the flag that made it possible.
-    pub(crate) fn set_driving(&self, machine: MachineId, wanted: &[MidiDeviceId]) {
+    /// Only a control port this desk actually shares **and has a feedback port
+    /// for** can be claimed. The first stops a claim outliving the flag that
+    /// made it possible; the second is what used to be the device's `feedback`
+    /// flag and is now a better answer than a flag — driving a surface means
+    /// writing to its feedback port, so a surface without one is a surface
+    /// there is nothing to grant.
+    pub(crate) fn set_driving(&self, machine: MachineId, wanted: &[PortId]) {
         let shared = self
-            .midi_devices()
+            .advertised_ports()
             .into_iter()
-            .filter(|(_, device)| {
-                device.advertise && device.feedback && device.role == MidiRole::Surface
-            })
-            .map(|(id, _)| id)
+            .filter(|&port| self.control_mouth(port).is_some())
             .collect::<Vec<_>>();
 
         {
@@ -322,12 +404,12 @@ impl SharedState<'_> {
             let before = driving.clone();
 
             // What this machine holds and no longer wants.
-            driving.retain(|device, held| *held != machine || wanted.contains(device));
+            driving.retain(|port, held| *held != machine || wanted.contains(port));
 
             // And what it wants and nobody else holds.
-            for &device in wanted {
-                if shared.contains(&device) {
-                    driving.entry(device).or_insert(machine);
+            for &port in wanted {
+                if shared.contains(&port) {
+                    driving.entry(port).or_insert(machine);
                 }
             }
 
@@ -377,11 +459,69 @@ fn learnable(data: &[u8]) -> Option<Trigger> {
 }
 
 #[cfg(test)]
+pub(crate) mod testing {
+    use api::{Direction, PortId, Rule};
+
+    use crate::shared::{GraphLink, SharedState};
+
+    /// Stand up a surface the way a desk actually holds one: a control port to
+    /// hear it on, a feedback port to tell it on, and one rule naming the same
+    /// hardware from both.
+    ///
+    /// **The rule on both is what pairs them**, and it is the whole of what
+    /// used to be a device row's `feedback` flag: a surface has motors when
+    /// somebody made a feedback port and pointed it at the same thing. See
+    /// `SharedState::control_mouth`.
+    pub(crate) fn surface(state: &SharedState<'_>, rule: &str) -> (PortId, PortId) {
+        let rule = Rule::parse(rule).expect("a rule the test wrote");
+
+        let ear = state.add_control_port(Direction::Input);
+        let mouth = state.add_control_port(Direction::Output);
+
+        for (port, direction) in [(ear, Direction::Input), (mouth, Direction::Output)] {
+            state.graph_links().lock().insert(
+                api::GraphLinkId::random(),
+                GraphLink {
+                    port,
+                    channel: 0,
+                    direction,
+                    rule: rule.clone(),
+                    enabled: true,
+                },
+            );
+        }
+
+        (ear, mouth)
+    }
+
+    /// A control port with nothing to tell it on: a surface that is listened to
+    /// and has no motors.
+    pub(crate) fn deaf_surface(state: &SharedState<'_>, rule: &str) -> PortId {
+        let rule = Rule::parse(rule).expect("a rule the test wrote");
+        let ear = state.add_control_port(Direction::Input);
+
+        state.graph_links().lock().insert(
+            api::GraphLinkId::random(),
+            GraphLink {
+                port: ear,
+                channel: 0,
+                direction: Direction::Input,
+                rule,
+                enabled: true,
+            },
+        );
+
+        ear
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use anyhow::Result;
 
+    use super::testing::{deaf_surface, surface};
     use super::*;
 
     /// **Learning answers to a gesture and to nothing else.**
@@ -441,7 +581,9 @@ mod tests {
             control: api::StripControl::Gain,
         };
 
-        let device = MidiDeviceId::new(7);
+        // The control port the knob arrives on, which is what the mapping is
+        // keyed by: a message is attributed by where it came in.
+        let device = state.add_control_port(Direction::Input);
 
         state.arm_midi_learn(control);
         assert_eq!(state.midi_learning(), Some(control));
@@ -465,108 +607,79 @@ mod tests {
 
         let (_, mapping) = &mappings[0];
         assert_eq!(mapping.control, control);
-        assert_eq!(mapping.device, device);
+        assert_eq!(mapping.port, device);
         assert_eq!(mapping.trigger.channel, 2);
         assert_eq!(mapping.trigger.controller, 7);
         assert_eq!(mapping.mode, api::MidiMode::Absolute);
     }
 
-    /// **Exactly one machine drives a device, and it is the one that asked
+    /// **Exactly one machine drives a surface, and it is the one that asked
     /// first.** Two mixers with different mixes both feeding one motorised
     /// surface is the case that makes two subscribers worth having, and the
     /// faders visibly fight — so the second ask is not granted, and every
     /// subscriber is told the same answer rather than each believing it won.
     #[test]
-    fn one_machine_drives_a_device() {
+    fn one_machine_drives_a_surface() {
         let config = crate::config::Config::new();
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        let device = MidiDeviceId::new(7);
+        let (ear, _) = surface(&state, "node.name = \"keys\"");
+        state.set_port_config(ear, api::ConfigField::Advertise.key(), api::Value::i64(1));
+
         let one = MachineId::new(1);
         let two = MachineId::new(2);
 
-        let payload = api::MidiDevice {
-            rule: api::Rule::parse("node.name = \"keys\"").unwrap(),
-            name: None,
-            role: MidiRole::Surface,
-            feedback: true,
-            advertise: true,
-            gone: false,
-        }
-        .encode()
-        .unwrap();
+        state.set_driving(one, &[ear]);
+        assert_eq!(state.driver_of(ear), Some(one));
 
-        state.set_config(api::MidiDevice::key(device), payload);
-
-        state.set_driving(one, &[device]);
-        assert_eq!(state.driver_of(device), Some(one));
-
-        state.set_driving(two, &[device]);
-        assert_eq!(state.driver_of(device), Some(one), "the second ask won");
+        state.set_driving(two, &[ear]);
+        assert_eq!(state.driver_of(ear), Some(one), "the second ask won");
 
         // And it is *held*, not granted: a machine that stops asking lets it go,
         // which is also what a link going away does — that end asks for nothing.
         state.set_driving(one, &[]);
-        state.set_driving(two, &[device]);
-        assert_eq!(state.driver_of(device), Some(two));
+        state.set_driving(two, &[ear]);
+        assert_eq!(state.driver_of(ear), Some(two));
     }
 
-    /// **A device nobody shares cannot be driven**, whoever asks. The claim is
+    /// **A surface nobody shares cannot be driven**, whoever asks. The claim is
     /// what the sharing end hands out, so one that outlived the flag that made
     /// it possible would be a machine driving hardware its owner had stopped
     /// offering.
     #[test]
-    fn a_device_that_is_not_shared_cannot_be_driven() {
+    fn a_surface_that_is_not_shared_cannot_be_driven() {
         let config = crate::config::Config::new();
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        let device = MidiDeviceId::new(7);
+        // It has motors — a feedback port answers for it — and it is not
+        // shared.
+        let (ear, _) = surface(&state, "node.name = \"keys\"");
 
-        let payload = api::MidiDevice {
-            rule: api::Rule::parse("node.name = \"keys\"").unwrap(),
-            name: None,
-            role: MidiRole::Surface,
-            // It has motors, and it is not shared.
-            feedback: true,
-            advertise: false,
-            gone: false,
-        }
-        .encode()
-        .unwrap();
-
-        state.set_config(api::MidiDevice::key(device), payload);
-
-        state.set_driving(MachineId::new(1), &[device]);
-        assert_eq!(state.driver_of(device), None);
+        state.set_driving(MachineId::new(1), &[ear]);
+        assert_eq!(state.driver_of(ear), None);
     }
 
-    /// And neither can one with nothing to drive: a device with no motors has
-    /// nothing to be told, so a claim on it is a press that would do nothing.
+    /// And neither can one with nothing to drive: a surface with no feedback
+    /// port has nothing to be told, so a claim on it is a press that would do
+    /// nothing.
+    ///
+    /// **Which is the flag that went.** A device row said whether it had motors
+    /// and somebody had to set it; a surface has them when somebody made the
+    /// port that reaches them, which is the same answer arrived at by making
+    /// the thing rather than by describing it.
     #[test]
-    fn a_device_with_no_motors_cannot_be_driven() {
+    fn a_surface_with_no_feedback_port_cannot_be_driven() {
         let config = crate::config::Config::new();
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        let device = MidiDeviceId::new(7);
+        let ear = deaf_surface(&state, "node.name = \"keys\"");
+        state.set_port_config(ear, api::ConfigField::Advertise.key(), api::Value::i64(1));
 
-        let payload = api::MidiDevice {
-            rule: api::Rule::parse("node.name = \"keys\"").unwrap(),
-            name: None,
-            role: MidiRole::Surface,
-            feedback: false,
-            advertise: true,
-            gone: false,
-        }
-        .encode()
-        .unwrap();
-
-        state.set_config(api::MidiDevice::key(device), payload);
-
-        state.set_driving(MachineId::new(1), &[device]);
-        assert_eq!(state.driver_of(device), None);
+        state.set_driving(MachineId::new(1), &[ear]);
+        assert_eq!(state.driver_of(ear), None);
     }
 
     /// **The message that made the mapping does not also act on it.**
@@ -593,7 +706,7 @@ mod tests {
             control: api::StripControl::Gain,
         });
 
-        state.on_midi_message(MidiDeviceId::new(7), &[0xb0, 7, 0]);
+        state.on_midi_message(state.add_control_port(Direction::Input), &[0xb0, 7, 0]);
 
         assert_eq!(
             state.ports().lock()[&port].state.gain,
@@ -619,7 +732,9 @@ mod tests {
 
         state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
         let port = *state.ports().lock().keys().next().unwrap();
-        let device = MidiDeviceId::new(7);
+        // The control port the knob arrives on, which is what the mapping is
+        // keyed by: a message is attributed by where it came in.
+        let device = state.add_control_port(Direction::Input);
 
         state.arm_midi_learn(ControlAddress::Strip {
             strip: api::ControlStrip::Port {
@@ -652,97 +767,97 @@ mod tests {
         state.on_midi_message(device, &[0xb0, 7, 127]);
         assert_eq!(state.ports().lock()[&port].state.gain, 1.0);
     }
-    /// **Only a surface is listened to**, which is the whole of what a role is
-    /// for: a device in the `Port` role is a channel of the desk, and what a
-    /// channel carries is the mix's business rather than something to bind
-    /// controls to. Both lists come from the same rows, so a role that stopped
-    /// being read would show up here as the two answering the same.
+    /// **Only a control port is listened to**, which is the whole of what the
+    /// flag is for: a MIDI input without it is a channel of the desk, and what
+    /// a channel carries is the mix's business rather than something to bind
+    /// controls to.
+    ///
+    /// This replaces a test about the Surface *role*, and the replacement is
+    /// the item: a role said what a device was for on a row beside the desk,
+    /// where the flag says what a port on the desk *is*.
     #[test]
-    fn only_a_surface_is_something_to_listen_to() {
+    fn only_a_control_port_is_something_to_listen_to() {
         let config = crate::config::Config::new();
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        let write = |id: u64, role| {
-            let device = api::MidiDevice {
-                rule: api::Rule::parse("node.name = \"keys\"").unwrap(),
-                name: None,
-                role,
-                feedback: false,
-                advertise: false,
-                gone: false,
-            };
+        let control = state.add_control_port(Direction::Input);
 
-            let payload = device.encode().unwrap();
-            state.set_config(api::MidiDevice::key(MidiDeviceId::new(id)), payload);
-        };
+        // A MIDI channel beside it, and an audio port: neither is listened to,
+        // and they are different reasons. One carries messages that are the
+        // mix's; the other has no messages at all.
+        let channel = state.add_port(Direction::Input, api::Kind::Mono, api::Signal::Midi);
+        state.add_port(Direction::Input, api::Kind::Mono, api::Signal::Audio);
 
-        write(1, api::MidiRole::Surface);
-        write(2, api::MidiRole::Port);
-
-        assert_eq!(state.midi_devices().len(), 2);
-
-        let surfaces = state.midi_surfaces();
-        assert_eq!(surfaces.len(), 1, "a port was listened to");
-        assert_eq!(surfaces[0].0, MidiDeviceId::new(1));
+        let ports = state.control_ports();
+        assert_eq!(ports, vec![control]);
+        assert!(!ports.contains(&channel));
     }
 
-    /// **A retired device is remembered and not listened to.**
-    ///
-    /// Removing a device marks its row rather than dropping it, because a
-    /// mapping names its device by the identifier that row is keyed by — so
-    /// deleting the row is what orphaned every mapping against an id nothing
-    /// would ever match again. Keeping it means the identity survives and a
-    /// restore brings the mappings back.
-    ///
-    /// **What keeping it must not mean is that the desk goes on listening.** An
-    /// ear is made for every surface `midi_surfaces` answers with, so a row left
-    /// in the table would hold a port and a link in the graph for hardware
-    /// somebody retired. This is the one place that has teeth.
-    ///
-    /// **And only for `gone`.** A device whose rule matches nothing is
-    /// *unplugged*, which is a fact about the graph this second rather than a
-    /// choice, and it keeps its ear so that a surface coming back down the same
-    /// cable needs no setting up. The two absences are not the same and this
-    /// asserts the difference rather than trusting it.
+    /// **A feedback port is not something to listen to either**, which is the
+    /// one way the two halves could have been confused: they carry the same
+    /// flag and are told apart by their direction alone.
     #[test]
-    fn a_retired_device_is_kept_and_not_listened_to() {
+    fn a_feedback_port_is_not_listened_to() {
         let config = crate::config::Config::new();
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        let write = |id: u64, gone: bool| {
-            let device = api::MidiDevice {
-                rule: api::Rule::parse("node.name = \"keys\"").unwrap(),
-                name: None,
-                role: api::MidiRole::Surface,
-                feedback: false,
-                advertise: false,
-                gone,
-            };
+        let ear = state.add_control_port(Direction::Input);
+        let mouth = state.add_control_port(Direction::Output);
 
-            state.set_config(
-                api::MidiDevice::key(MidiDeviceId::new(id)),
-                device.encode().unwrap(),
-            );
-        };
+        assert_eq!(state.control_ports(), vec![ear]);
 
-        write(1, false);
-        write(2, true);
+        // And it is a control port in the stored sense all the same — the flag
+        // is on it — which is what `control_mouth` finds it by.
+        assert!(state.ports().lock()[&mouth].control_port);
+    }
 
-        // **Both rows are still there.** That is the whole point: the retired
-        // one keeps its identifier, so the mappings naming it still resolve and
-        // restoring it costs nothing.
+    /// **Removing a control port stops the desk listening on it**, and that is
+    /// the whole of what removal means now.
+    ///
+    /// This replaces a test about *retiring a device*, and the replacement is
+    /// the item. A device row was marked gone rather than deleted, because a
+    /// mapping named its device by the identifier that row was keyed by and
+    /// dropping it orphaned every mapping against an id nothing would ever
+    /// match again. A control port is a port of the desk: removing one removes
+    /// it, and a mapping left naming it is an orphan the mapping window offers
+    /// to re-attach — which is a repair somebody can actually make, where a
+    /// dead identifier was not.
+    ///
+    /// **Unplugged is still not removed.** A control port whose rule matches
+    /// nothing is a surface that is not there this second, which is a fact
+    /// about the graph rather than a choice, and it goes on being listened to
+    /// so that a surface coming back down the same cable needs no setting up.
+    /// That distinction survived the change and this asserts it rather than
+    /// trusting it.
+    #[test]
+    fn removing_a_control_port_stops_the_listening() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        // One with a rule that names something, and one with no rule at all —
+        // which is what an unplugged surface and a surface fed from a link look
+        // like respectively. Neither is a reason to stop listening.
+        let plugged = deaf_surface(&state, "node.name = \"keys\"");
+        let bare = state.add_control_port(Direction::Input);
+
+        let mut ports = state.control_ports();
+        ports.sort();
+
+        let mut both = vec![plugged, bare];
+        both.sort();
+
+        assert_eq!(ports, both, "a control port with no rule was not listened to");
+
+        state.remove_port(plugged);
+
         assert_eq!(
-            state.midi_devices().len(),
-            2,
-            "a retired device was dropped, which is what orphaned the mappings"
+            state.control_ports(),
+            vec![bare],
+            "a removed control port was still listened to"
         );
-
-        let surfaces = state.midi_surfaces();
-
-        assert_eq!(surfaces.len(), 1, "a retired device was listened to");
-        assert_eq!(surfaces[0].0, MidiDeviceId::new(1));
     }
 
     /// A database that lives only as long as the test holding it.
@@ -784,20 +899,16 @@ mod tests {
     async fn a_mapping_survives_a_restart() -> Result<()> {
         let db = crate::Db::open(memory_db())?.without_default_desk();
 
-        let device = MidiDeviceId::new(0x5150);
-
         // What is asserted after the restart, captured before it: an identity
         // read back out of the *reloaded* state and compared against itself
         // would pass no matter what either run did.
-        let (control, port) = {
+        let (device, control, port) = {
             let config = db.load().await?;
             let shared = crate::shared::Shared::from_config(&config)?;
             let client = shared.notify_client();
             let state = client.shared();
 
-            state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
-
-            let port = *state.ports().lock().keys().next().unwrap();
+            let port = state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
 
             let control = ControlAddress::Strip {
                 strip: api::ControlStrip::Port {
@@ -807,20 +918,9 @@ mod tests {
                 control: api::StripControl::Gain,
             };
 
-            // Stored the way the settings page stores one — unnamed, because
-            // that page draws what the graph calls it.
-            let payload = api::MidiDevice {
-                rule: api::Rule::parse("node.name = \"Launchkey\"").unwrap(),
-                name: None,
-                role: api::MidiRole::Surface,
-                feedback: false,
-                advertise: false,
-                gone: false,
-            }
-            .encode()
-            .expect("a device with a rule encodes");
-
-            state.set_config(api::MidiDevice::key(device), payload);
+            // The control port the surface is patched into, which is what the
+            // mapping will name.
+            let device = state.add_control_port(Direction::Input);
 
             // Learned rather than written: the mapping under test is the one a
             // person actually makes, and `write_mapping` is reached the way
@@ -831,12 +931,12 @@ mod tests {
 
             let mappings = state.midi_mappings();
             assert_eq!(mappings.len(), 1, "nothing was learned to begin with");
-            assert_eq!(mappings[0].1.device, device);
+            assert_eq!(mappings[0].1.port, device);
 
             assert!(db.drain(&client), "the batch owed nothing");
             db.flush(&client).await?;
 
-            (control, port)
+            (device, control, port)
         };
 
         // The restart. Everything above is dropped at the end of that block, so
@@ -852,8 +952,8 @@ mod tests {
         let mapping = &mappings[0].1;
 
         assert_eq!(
-            mapping.device, device,
-            "the mapping came back naming a different device"
+            mapping.port, device,
+            "the mapping came back naming a different control port"
         );
 
         assert_eq!(
@@ -866,8 +966,8 @@ mod tests {
         // and it is indistinguishable from this side unless both are checked —
         // which is exactly the shape the orphaned-mapping bug takes.
         assert!(
-            state.midi_devices().iter().any(|(id, _)| *id == device),
-            "the mapping outlived the device it names"
+            state.control_ports().contains(&device),
+            "the mapping outlived the control port it names"
         );
 
         assert!(

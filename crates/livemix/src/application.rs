@@ -250,9 +250,9 @@ pub struct Application<F = Pending<Exit>> {
     graph: (Vec<api::GraphNode>, Vec<api::GraphPort>),
     /// What a control surface would have sent, where there is no surface to
     /// send it; see [`Application::with_midi`].
-    midi: Vec<(api::MidiDeviceId, Vec<u8>)>,
+    midi: Vec<(api::PortId, Vec<u8>)>,
     midi_mappings: Vec<(api::MidiBindingId, api::MidiMapping)>,
-    midi_live: Option<tokio::sync::mpsc::Receiver<(api::MidiDeviceId, Vec<u8>)>>,
+    midi_live: Option<tokio::sync::mpsc::Receiver<(api::PortId, Vec<u8>)>>,
     realtime: bool,
     /// Which audio backend the process was launched with, or `None` for no
     /// opinion — which defers to whatever this build prefers. Only the default:
@@ -467,7 +467,7 @@ impl Application {
     /// also means it is not a pure fixture — a seeded message moves whatever
     /// mapping names it, exactly as the real one would.
     #[inline]
-    pub fn with_midi(mut self, messages: Vec<(api::MidiDeviceId, Vec<u8>)>) -> Self {
+    pub fn with_midi(mut self, messages: Vec<(api::PortId, Vec<u8>)>) -> Self {
         self.midi = messages;
         self
     }
@@ -521,7 +521,7 @@ impl Application {
     /// item in `TODO.md`.
     pub fn with_live_midi(
         mut self,
-        rx: tokio::sync::mpsc::Receiver<(api::MidiDeviceId, Vec<u8>)>,
+        rx: tokio::sync::mpsc::Receiver<(api::PortId, Vec<u8>)>,
     ) -> Self {
         self.midi_live = Some(rx);
         self
@@ -681,8 +681,8 @@ where
                 let shared = shared.clone();
 
                 tokio::spawn(async move {
-                    while let Some((device, data)) = rx.recv().await {
-                        shared.shared().on_midi_message(device, &data);
+                    while let Some((port, data)) = rx.recv().await {
+                        shared.shared().on_midi_message(port, &data);
                     }
                 });
             }
@@ -690,8 +690,8 @@ where
             // And whatever a surface would have sent, on the same terms and
             // down the same call the backend makes; see
             // `Application::with_midi`.
-            for (device, data) in &self.midi {
-                shared.shared().on_midi_message(*device, data);
+            for (port, data) in &self.midi {
+                shared.shared().on_midi_message(*port, data);
             }
 
             // The edit history, on the same terms and for the same reasons. A

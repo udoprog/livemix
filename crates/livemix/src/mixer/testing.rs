@@ -15,7 +15,7 @@ use anyhow::Result;
 use std::collections::BTreeMap;
 
 use api::{
-    BusId as ApiBusId, ChainHost, ChannelMap, Insertion, Kind, MeterLevels, MidiDeviceId, PluginId,
+    BusId as ApiBusId, ChainHost, ChannelMap, Insertion, Kind, MeterLevels, PluginId,
     PluginKind, PluginTap, Polarity, PortId as ApiPortId, Sidechain, Signal, Value,
 };
 
@@ -452,12 +452,6 @@ pub struct Rig {
     /// and what keeps the rings already claimed.
     captures: Vec<TestCapture>,
     playbacks: Vec<TestPlayback>,
-    /// Where each control surface's ear was given a transport index, so a test
-    /// can feed the port livemix is listening on without knowing how indices
-    /// are handed out.
-    ears: Vec<(MidiDeviceId, usize)>,
-    /// The same for the ports livemix speaks on, for a surface with motors.
-    mouths: Vec<(MidiDeviceId, usize)>,
 }
 
 /// One recording track the rig has armed, as `want` needs it restated.
@@ -502,8 +496,7 @@ impl Rig {
             outputs: Vec::new(),
             midi_inputs: std::collections::HashSet::new(),
             midi_outputs: std::collections::HashSet::new(),
-            surfaces: Vec::new(),
-            motorised: Vec::new(),
+            control_ports: std::collections::HashSet::new(),
             buses: Vec::new(),
             midi_buses: std::collections::HashSet::new(),
             routes: Vec::new(),
@@ -1197,50 +1190,48 @@ impl Rig {
         }
     }
 
+    /// Feed one input port's first channel a run of MIDI messages.
+    ///
+    /// The first channel because that is the whole of a MIDI port: a sequence
+    /// has no channel layout. Named by the port's index like every other feed
+    /// here, so a control port is fed exactly as any other strip is — which is
+    /// the point, since a control port *is* one.
+    pub fn feed_midi(&mut self, index: usize, events: &[(u32, &[u8])]) {
+        let port = self.input_port(index, 0);
+        self.transport.feed_events(port, 0, events);
+    }
+
+    /// What was last published on one output port's first channel, as messages.
+    pub fn published_midi(&self, index: usize) -> &[(u32, Vec<u8>)] {
+        self.transport.published_events(self.output_port(index, 0))
+    }
+
+    /// How many times one output port has been published to, which is what
+    /// tells a cycle that said nothing from one that said the same thing again.
+    pub fn publishes_on(&self, index: usize) -> usize {
+        self.transport.publishes(self.output_port(index, 0))
+    }
+
     /// The block last published for one channel of an output port.
     pub fn published(&self, index: usize, channel: usize) -> &[f32] {
         self.transport.published(self.output_port(index, channel))
     }
 
-    /// The transport port one surface's mouth was given, so a test can read what
-    /// livemix said on it.
-    pub fn mouth(&self, device: MidiDeviceId) -> usize {
-        self.mouths
-            .iter()
-            .find(|&&(d, _)| d == device)
-            .map(|&(_, index)| index)
-            .expect("no mouth for that device")
+    /// Which ports the cycle copies control messages off, as marking and
+    /// unmarking control ports does.
+    ///
+    /// The whole set rather than one, because that is the shape the model has:
+    /// what has to be true afterwards is that the ears *are* the control ports.
+    pub fn set_ears(&mut self, ports: &[ApiPortId]) {
+        self.mixer.set_ears(ports);
     }
 
-    /// The transport port one control surface's ear was given, so a test can
-    /// feed the port livemix is listening on.
-    pub fn ear(&self, device: MidiDeviceId) -> usize {
-        self.ears
-            .iter()
-            .find(|&&(d, _)| d == device)
-            .map(|&(_, index)| index)
-            .expect("no ear for that device")
-    }
-
-    /// Stop listening to one control surface, as taking its Surface role away
-    /// does.
-    pub fn remove_surface(&mut self, device: MidiDeviceId) {
-        self.mixer.remove_ear(device);
-        self.ears.retain(|&(d, _)| d != device);
-    }
-
-    /// Stop telling one surface where its controls are, as switching its motors
-    /// off does.
-    pub fn remove_motors(&mut self, device: MidiDeviceId) {
-        self.mixer.remove_mouth(device);
-        self.mouths.retain(|&(d, _)| d != device);
-    }
-
-    /// Everything every ear heard, as the pass between cycles takes it.
-    pub fn heard(&mut self) -> Vec<(MidiDeviceId, Vec<u8>)> {
+    /// Everything every control port heard, as the pass between cycles takes
+    /// it.
+    pub fn heard(&mut self) -> Vec<(ApiPortId, Vec<u8>)> {
         let mut out = Vec::new();
         self.mixer
-            .drain_ears(&mut |device, data| out.push((device, data.to_vec())));
+            .drain_ears(&mut |port, data| out.push((port, data.to_vec())));
         out
     }
 
@@ -1267,11 +1258,10 @@ pub struct Builder {
     /// `Kind`; see `api::Signal`.
     midi_inputs: std::collections::HashSet<usize>,
     midi_outputs: std::collections::HashSet<usize>,
-    /// Control surfaces livemix is listening to. Not ports of the desk: see
-    /// [`super::Ear`].
-    surfaces: Vec<MidiDeviceId>,
-    /// Those of them livemix also *tells* where the controls are.
-    motorised: Vec<MidiDeviceId>,
+    /// Which of the declared MIDI inputs are control ports: the ones the cycle
+    /// copies messages off as well as metering. By index into `inputs`, which
+    /// is how every other thing here names a port.
+    control_ports: std::collections::HashSet<usize>,
     buses: Vec<Kind>,
     midi_buses: std::collections::HashSet<usize>,
     routes: Vec<(usize, usize, ChannelMap, Insertion)>,
@@ -1323,19 +1313,25 @@ impl Builder {
         self
     }
 
-    /// A MIDI device in the Surface role, which livemix listens to on an ear of
-    /// its own rather than on a strip.
-    pub fn surface(mut self, device: MidiDeviceId) -> Self {
-        self.surfaces.push(device);
+    /// A MIDI input that is a **control port**: what a surface is patched into.
+    ///
+    /// A strip like any other, which is the whole of what changed when the ear
+    /// stopped having a port of its own — so a test feeds it exactly as it
+    /// feeds every other input, and reads what it heard with [`Rig::heard`].
+    pub fn control_input(mut self) -> Self {
+        self.control_ports.insert(self.inputs.len());
+        self.midi_inputs.insert(self.inputs.len());
+        self.inputs.push(Kind::Mono);
         self
     }
 
-    /// A surface livemix also tells where the controls are, which is a port on
-    /// the output side beside the ear on the input one.
-    pub fn motorised(mut self, device: MidiDeviceId) -> Self {
-        self.surfaces.push(device);
-        self.motorised.push(device);
-        self
+    /// A MIDI output that is a **feedback port**: where a motorised surface is
+    /// told where its controls are.
+    ///
+    /// Also a strip like any other, so what livemix says on it is read with the
+    /// same `published` every other output is.
+    pub fn feedback_output(self) -> Self {
+        self.midi_output()
     }
 
     /// A bus that merges MIDI rather than summing audio.
@@ -1690,27 +1686,17 @@ impl Builder {
             inserts.attach(&chain);
         }
 
-        // The ears come after every strip's channels, which is what the graph
-        // does too: a transport index is handed out when the port is made, and
-        // an ear is made after the desk it listens to.
-        let mut ears = Vec::new();
-        let mut mouths = Vec::new();
+        // **After the strips, because a control port is one of them.** There is
+        // no port to make here and no index to hand out: an ear names a port
+        // the desk already has, and the cycle copies off the channel it was
+        // already reading. See `Processor::set_ears`.
+        let control = self
+            .control_ports
+            .iter()
+            .map(|&index| ApiPortId::new(index as u64 + 1))
+            .collect::<Vec<_>>();
 
-        for &device in &self.surfaces {
-            let index = transport.inputs.len();
-            transport.inputs.push(Vec::new());
-            mixer.attach_ear(device, PortIndex::new(index as u32));
-            ears.push((device, index));
-        }
-
-        // On the output side, and after every strip's channels for the same
-        // reason the ears are: an index is handed out when the port is made.
-        for &device in &self.motorised {
-            let index = transport.outputs.len();
-            transport.outputs.push(FakeOutput::default());
-            mixer.attach_mouth(device, PortIndex::new(index as u32));
-            mouths.push((device, index));
-        }
+        mixer.set_ears(&control);
 
         // Last, once every route and every chain the topology declared is in
         // place; the control plane asks it at the same point for the same
@@ -1718,8 +1704,6 @@ impl Builder {
         mixer.refresh_feeds();
 
         Rig {
-            ears,
-            mouths,
             mixer,
             transport,
             builtins,

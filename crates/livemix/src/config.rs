@@ -184,6 +184,7 @@ impl Config {
             device: false,
             midi: MidiMeter::Auto,
             control_port: false,
+            advertise: false,
             outputs: BTreeMap::new(),
         }];
 
@@ -221,6 +222,7 @@ impl Config {
                 device: false,
                 midi: MidiMeter::Auto,
                 control_port: false,
+                advertise: false,
                 // Wired through the bus rather than straight to the output: a
                 // direct out has no fader of its own and no place in the mix,
                 // which is the opposite of what a channel strip is for.
@@ -364,9 +366,12 @@ pub(crate) struct Port {
     /// Whether this strip draws a MIDI meter beside its audio one. See
     /// [`api::MidiMeter`].
     pub(crate) midi: MidiMeter,
-    /// Whether this MIDI input port is a control port. See
+    /// Whether this MIDI port is a control port. See
     /// [`api::ConfigField::Control`].
     pub(crate) control_port: bool,
+    /// Whether a machine on the far end of a link may listen to this control
+    /// port. See [`api::ConfigField::Advertise`].
+    pub(crate) advertise: bool,
     /// The output ports this one is delivered to directly, with no bus in
     /// between, each with the channel assignment and the tap that are what such
     /// a link is. Only meaningful for an input port.
@@ -418,9 +423,27 @@ impl Port {
             ConfigField::Control => {
                 if let Some(control) = value.as_bool()
                     && self.signal.is_midi()
-                    && self.direction == Direction::Input
                 {
                     self.control_port = control;
+                }
+            }
+            // Read as off on anything that is not a MIDI input, for the reason
+            // the flag above is read as off on an audio port: what this offers
+            // a subscriber is a *surface*, which is something heard.
+            //
+            // **Not guarded on `control_port` here, deliberately**, though only
+            // a control port advertises anything. Two keyed fields are applied
+            // in whatever order the rows come back, so a guard reading the
+            // other one would answer differently depending on which was read
+            // first — which is a setting that comes back after a restart
+            // roughly half the time. The pairing is enforced where it is
+            // *read* instead; see `SharedState::advertised_ports`.
+            ConfigField::Advertise => {
+                if let Some(advertise) = value.as_bool()
+                    && self.signal.is_midi()
+                    && self.direction == Direction::Input
+                {
+                    self.advertise = advertise;
                 }
             }
             // Read the way a monitor on an input is, and for the same reason: a
@@ -548,6 +571,7 @@ impl Port {
         port.device = self.device;
         port.midi = self.midi;
         port.control_port = self.control_port;
+        port.advertise = self.advertise;
         port
     }
 }

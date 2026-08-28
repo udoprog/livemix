@@ -3860,18 +3860,17 @@ fn muting_a_midi_bus_finishes_every_destination() {
 /// control plane hears it, and no output does.
 #[test]
 fn what_a_control_surface_sends_reaches_the_control_plane() {
-    let device = api::MidiDeviceId::new(7);
-
     let mut rig = Rig::builder()
         .duration(64)
         .midi_output()
-        .surface(device)
+        .control_input()
         .build();
 
-    let ear = rig.ear(device);
-    rig.transport
-        .feed_events(ear, 0, &[(0, &[0xb0, 7, 64]), (8, &[0x90, 60, 100])]);
+    // The control port is the rig's only input, so it is index 0 and carries
+    // the identifier the rig gives its first input.
+    let device = api::PortId::new(1);
 
+    rig.feed_midi(0, &[(0, &[0xb0, 7, 64]), (8, &[0x90, 60, 100])]);
     rig.cycle().expect("cycle");
 
     assert_eq!(
@@ -3884,14 +3883,15 @@ fn what_a_control_surface_sends_reaches_the_control_plane() {
     // mapping is a fader that goes twice as far.
     assert!(rig.heard().is_empty());
 
-    // And nowhere near the mix: an ear is not a strip.
+    // And nowhere near the mix: the matrix voids every crosspoint on a control
+    // port's row, so nothing it carries is routed anywhere.
     assert!(rig.transport.published_events(0).is_empty());
 
-    // Taking the role away stops the listening. The port may well go on being
-    // fed for a cycle — the graph does not come down the instant a setting
-    // changes — and what arrives on it is no longer anybody's.
-    rig.remove_surface(device);
-    rig.transport.feed_events(ear, 0, &[(0, &[0xb0, 7, 0])]);
+    // Unmarking it stops the listening. The port goes on being fed — it is
+    // still a MIDI strip, and the graph does not come down because a setting
+    // changed — and what arrives on it is no longer control.
+    rig.set_ears(&[]);
+    rig.feed_midi(0, &[(0, &[0xb0, 7, 0])]);
     rig.cycle().expect("cycle");
 
     assert!(

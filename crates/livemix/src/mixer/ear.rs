@@ -1,17 +1,26 @@
-//! A port livemix listens on rather than mixes: what a control surface sends.
+//! What a control port heard this cycle, waiting for the pass that can act on
+//! it.
 //!
-//! A MIDI device in the **Surface** role is not a channel. What arrives on it
-//! does not go anywhere in the mix — it moves a fader, arms a learn, presses a
-//! mute — so it is read by the cycle and handed to the control plane, and no
-//! strip ever sees it.
+//! What arrives on a control port does not go anywhere in the mix — it moves a
+//! fader, arms a learn, presses a mute — so it is copied by the cycle and
+//! handed to the control plane, and no route ever carries it.
 //!
-//! # One ear per device
+//! # One ear per control port
 //!
-//! Not one shared port that every surface feeds, because a mapping names the
-//! device it listens to and a shared port could say what arrived and never which
-//! desk sent it. Two surfaces sending controller 7 on channel 1 is the ordinary
-//! case rather than the exotic one — that is what a controller number *is* — so
-//! the port is the attribution.
+//! Not one shared ear that every surface feeds, because a mapping names the
+//! port it listens to and a shared one could say what arrived and never which
+//! surface sent it. Two surfaces sending controller 7 on channel 1 is the
+//! ordinary case rather than the exotic one — that is what a controller number
+//! *is* — so the port is the attribution.
+//!
+//! # The ear no longer owns a port, and that is the whole of what changed
+//!
+//! There used to be a port on the livemix node per surface, made by the backend
+//! from a device's rule and invisible to everything that walks the desk. A
+//! control port *is* a port of the desk: it has a row, a name, a rule, a strip
+//! and a place in the routing matrix, and the cycle reads it exactly as it
+//! reads every other MIDI channel. What is left here is only the buffering —
+//! the copy the cycle makes and the pass between cycles drains.
 //!
 //! # Why it is buffered at all
 //!
@@ -24,9 +33,9 @@
 
 use std::time::Instant;
 
-use api::MidiDeviceId;
+use api::PortId;
 
-use super::{Event, Events, PortIndex};
+use super::{Event, Events};
 
 /// Where the gap between hearing a control message and acting on one is
 /// reported, in microseconds.
@@ -47,12 +56,10 @@ use super::{Event, Events, PortIndex};
 /// desk, it is a desk whose remaining delay is all in front of this point.
 pub(crate) const LATENCY_TARGET: &str = "livemix::midi_latency";
 
-/// One control surface's port, and what it has said this cycle.
+/// One control port, and what it has said this cycle.
 pub(crate) struct Ear {
-    /// Which device this is, which is what a mapping names.
-    pub(crate) device: MidiDeviceId,
-    /// The transport index of the port carrying it.
-    pub(crate) index: PortIndex,
+    /// Which control port this is, which is what a mapping names.
+    pub(crate) port: PortId,
     /// What arrived, waiting for the pass between cycles.
     ///
     /// The same accumulator a channel merges into, which brings the two things
@@ -78,10 +85,9 @@ pub(crate) struct Ear {
 }
 
 impl Ear {
-    pub(crate) fn new(device: MidiDeviceId, index: PortIndex) -> Self {
+    pub(crate) fn new(port: PortId) -> Self {
         Self {
-            device,
-            index,
+            port,
             events: Events::default(),
             heard_at: None,
         }
@@ -117,8 +123,8 @@ impl Ear {
     /// carries a message's kind through without interpreting it, and a mapping
     /// matches on status bytes. A UMP packet is a different encoding, and one
     /// guessed at would be a fader moving for reasons nobody could reproduce.
-    pub(crate) fn drain(&mut self, sink: &mut dyn FnMut(MidiDeviceId, &[u8])) {
-        let device = self.device;
+    pub(crate) fn drain(&mut self, sink: &mut dyn FnMut(PortId, &[u8])) {
+        let port = self.port;
 
         // **How long the oldest message waited between the cycle that heard it
         // and this pass.** The second of MIDI's two hops, and the only one
@@ -126,7 +132,7 @@ impl Ear {
         if let Some(heard_at) = self.heard_at.take() {
             tracing::debug!(
                 target: LATENCY_TARGET,
-                device = ?device,
+                port = ?port,
                 waited_us = heard_at.elapsed().as_micros() as u64,
                 "Heard in the cycle, acted on between cycles"
             );
@@ -146,7 +152,7 @@ impl Ear {
                 continue;
             }
 
-            sink(device, event.data);
+            sink(port, event.data);
         }
 
         self.events.begin();
@@ -159,58 +165,41 @@ impl Ear {
     }
 }
 
-/// The port livemix tells one control surface where its controls are on.
+/// One raw MIDI 1.0 message queued for a feedback port.
 ///
 /// **The [`Ear`]'s mirror, and it is a different feature.** Listening is what a
-/// control surface is *for*; telling one is optional per device, because only
-/// the hardware knows whether it has anything to move — a motorised fader has
-/// to be told or it is wrong the moment the mix moves without it, and a surface
-/// that echoes what it sent will fight the mix if it is also driven from it.
+/// control surface is *for*; telling one is optional, because only the hardware
+/// knows whether it has anything to move — a motorised fader has to be told or
+/// it is wrong the moment the mix moves without it, and a surface that echoes
+/// what it sent will fight the mix if it is also driven from it.
 ///
-/// Filled by the pass between cycles and drained by the cycle, which is the ear
-/// read backwards and for the same reason: deciding what to say needs the model
-/// and a lock, and publishing it needs neither.
-pub(crate) struct Mouth {
-    /// Which device this speaks to.
-    pub(crate) device: MidiDeviceId,
-    /// The transport index of the port carrying it.
-    pub(crate) index: PortIndex,
-    /// What is waiting to go out.
-    pub(crate) events: Events,
-}
-
-impl Mouth {
-    pub(crate) fn new(device: MidiDeviceId, index: PortIndex) -> Self {
-        Self {
-            device,
-            index,
-            events: Events::default(),
-        }
-    }
-
-    /// Queue one raw MIDI 1.0 message.
-    ///
-    /// At offset zero, always: a control message says where something *is*, and
-    /// placing one inside the cycle would be pretending to a precision the thing
-    /// it is answering — a fader dragged by a hand — does not have.
-    pub(crate) fn tell(&mut self, data: &[u8]) {
-        self.events.push(Event {
-            offset: 0,
-            kind: super::notes::MIDI_1_0,
-            data,
-        });
+/// **There is no buffer here and no port of its own, which the mouth used to
+/// have both of.** A feedback port is a port of the desk, so what is queued
+/// goes straight into that channel's own accumulator and the ordinary output
+/// pass publishes it — the same one every MIDI strip's messages leave by. What
+/// is left of the mouth is this one function: where in the cycle a control
+/// message sits.
+///
+/// At offset zero, always: a control message says where something *is*, and
+/// placing one inside the cycle would be pretending to a precision the thing it
+/// is answering — a fader dragged by a hand — does not have.
+pub(crate) fn told(data: &[u8]) -> Event<'_> {
+    Event {
+        offset: 0,
+        kind: super::notes::MIDI_1_0,
+        data,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use api::MidiDeviceId;
+    use api::PortId;
 
-    use super::{Ear, Event, PortIndex};
+    use super::{Ear, Event};
     use crate::mixer::notes::MIDI_1_0;
 
     fn ear() -> Ear {
-        Ear::new(MidiDeviceId::new(7), PortIndex::new(3))
+        Ear::new(PortId::new(7))
     }
 
     fn heard(ear: &mut Ear) -> Vec<Vec<u8>> {

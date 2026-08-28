@@ -91,7 +91,7 @@ pub(crate) enum Msg {
     /// The connection is new, so anything asked for over the last one is gone.
     Reconnected,
     /// Show only this source's messages, or all of them again.
-    Only(Option<api::MidiDeviceId>),
+    Only(Option<api::PortId>),
     /// Throw away everything the desk has kept.
     Clear,
     /// And it has, with the numbering to go on from.
@@ -140,7 +140,7 @@ pub(crate) struct MidiMonitor {
     /// moving until something else moved.
     now: u64,
     /// Which source the log is narrowed to, if any.
-    only: Option<api::MidiDeviceId>,
+    only: Option<api::PortId>,
     /// Whether the foot of the log is where the window stays.
     follow: bool,
     /// The scrolling box, so that following it is something that can be done.
@@ -341,7 +341,7 @@ impl Component for MidiMonitor {
         let shown = self
             .events
             .iter()
-            .filter(|event| self.only.is_none_or(|only| event.device == only))
+            .filter(|event| self.only.is_none_or(|only| event.port == only))
             .collect::<Vec<_>>();
 
         // What the count is a count *of*, said before the list rather than as a
@@ -545,7 +545,7 @@ impl MidiMonitor {
     /// One source: what it is called, what it has sent, and where every control
     /// it has touched is now.
     fn source(&self, ctx: &Context<Self>, source: &api::MidiSource, now: u64) -> Html {
-        let device = source.device;
+        let device = source.port;
         let only = self.only == Some(device);
 
         // A press narrows the log to this source, and a second press takes the
@@ -792,28 +792,28 @@ impl MidiMonitor {
             <div
                 class="midi-line"
                 data-test="midi-line"
-                data-device={event.device.to_string()}
+                data-device={event.port.to_string()}
                 key={event.seq.to_string()}
             >
                 <span class="midi-at">{clock(event.at)}</span>
-                <span class="midi-device">{self.label(event.device)}</span>
+                <span class="midi-device">{self.label(event.port)}</span>
                 <span class="midi-said">{said}</span>
                 <span class="midi-bytes">{bytes(event)}</span>
             </div>
         }
     }
 
-    /// What to call one device on a log line.
+    /// What to call one control port on a log line.
     ///
-    /// Read off the fold rather than out of the configuration, so a line and the
-    /// row above it never disagree about a name — and a device that has since
-    /// been deleted keeps whatever the fold last called it.
-    fn label(&self, device: api::MidiDeviceId) -> String {
+    /// Read off the fold rather than out of the desk's own ports, so a line and
+    /// the row above it never disagree about a name — and a port that has since
+    /// been removed keeps whatever the fold last called it.
+    fn label(&self, port: api::PortId) -> String {
         self.sources
             .iter()
-            .find(|source| source.device == device)
+            .find(|source| source.port == port)
             .map(|source| source.label.clone())
-            .unwrap_or_else(|| device.to_string())
+            .unwrap_or_else(|| port.to_string())
     }
 
     /// Whether the list is at its foot, which is the whole of what following is.

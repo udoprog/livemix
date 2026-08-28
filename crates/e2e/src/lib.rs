@@ -1462,7 +1462,7 @@ impl TestDriver {
 pub struct Session {
     tx: oneshot::Sender<()>,
     /// What a surface sends while the run is going; see [`Session::send_midi`].
-    midi: tokio::sync::mpsc::Sender<(api::MidiDeviceId, Vec<u8>)>,
+    midi: tokio::sync::mpsc::Sender<(api::PortId, Vec<u8>)>,
     app: JoinHandle<Result<livemix::Exit>>,
     /// Where the browser reaches this server.
     port: u16,
@@ -1583,7 +1583,7 @@ impl Session {
     ) -> (
         oneshot::Sender<()>,
         JoinHandle<Result<livemix::Exit>>,
-        tokio::sync::mpsc::Sender<(api::MidiDeviceId, Vec<u8>)>,
+        tokio::sync::mpsc::Sender<(api::PortId, Vec<u8>)>,
     ) {
         let (tx, rx) = oneshot::channel::<()>();
 
@@ -1812,16 +1812,15 @@ impl Session {
         (vec![node], ports)
     }
 
-    /// The two devices [`Session::midi`] speaks as.
+    /// The two control ports [`Session::midi`] speaks on.
     ///
-    /// Bare identifiers, and deliberately: a device is *named* by a row on the
-    /// settings page, and a desk that has heard from one it was never told
-    /// about draws it by what it is keyed by. That is the honest state for a
-    /// fixture that seeds traffic and no configuration — and it is what the
-    /// window has to survive, since it is also what a device deleted mid-run
-    /// leaves behind.
-    pub const KEYS: api::MidiDeviceId = api::MidiDeviceId::new(0x11);
-    pub const PADS: api::MidiDeviceId = api::MidiDeviceId::new(0x22);
+    /// Bare identifiers, and deliberately: a control port is a port somebody
+    /// made, and a desk that has heard from one it does not have draws it by
+    /// what it is keyed by. That is the honest state for a fixture that seeds
+    /// traffic and no ports — and it is what the window has to survive, since
+    /// it is also what a control port removed mid-run leaves behind.
+    pub const KEYS: api::PortId = api::PortId::new(0x11);
+    pub const PADS: api::PortId = api::PortId::new(0x22);
 
     /// What two surfaces would have sent, in the order they sent it.
     ///
@@ -1829,7 +1828,7 @@ impl Session {
     /// device — which is what makes the grouping provable rather than assumed:
     /// one source is a window that would look right however the messages were
     /// filed.
-    fn midi() -> Vec<(api::MidiDeviceId, Vec<u8>)> {
+    fn midi() -> Vec<(api::PortId, Vec<u8>)> {
         let mut out = Vec::new();
 
         // Controller 7 on channel 1, swept up. The last of them is where the
@@ -1856,9 +1855,12 @@ impl Session {
     /// a port that does not exist yet. `MidiPanic` is a control the desk always
     /// has and nothing has to create, which is what makes it nameable from here.
     ///
-    /// The same wall the meters hit, and worth knowing before reaching for a
-    /// fader: seeding one means seeding the port too, or minting the identifier
-    /// somewhere both the fixture and the desk can agree on.
+    /// **The mapping's own port is under the same wall and on the other side of
+    /// it.** A mapping names the control port it listens to, and this fixture
+    /// names one the desk does not have — which is deliberate here, since what
+    /// these tests read is the mapping window's handling of a mapping whose
+    /// port is not on the desk. A test that wants a live one makes the port in
+    /// the browser first and reads its identifier back.
     ///
     /// Listens for controller 7 on channel 1, which is the sweep `Self::midi`
     /// sends — so the two fixtures together are a mapping and the traffic that
@@ -1867,7 +1869,7 @@ impl Session {
         vec![(
             api::MidiBindingId::new(0x51),
             api::MidiMapping {
-                device: Self::KEYS,
+                port: Self::KEYS,
                 control: api::ControlAddress::Global {
                     control: api::GlobalControl::MidiPanic,
                 },
@@ -1894,7 +1896,7 @@ impl Session {
     /// moves mappings, fills the traffic window and completes a learn. **It does
     /// not reach a MIDI strip**, which is the audio thread's and is not
     /// reachable from a browser session at all.
-    pub async fn send_midi(&self, device: api::MidiDeviceId, data: &[u8]) -> Result<()> {
+    pub async fn send_midi(&self, device: api::PortId, data: &[u8]) -> Result<()> {
         self.midi
             .send((device, data.to_vec()))
             .await

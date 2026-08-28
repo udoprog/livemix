@@ -562,7 +562,10 @@ mod tests {
             .find(|&&id| id != input)
             .unwrap();
 
-        let device = api::MidiDeviceId::new(7);
+        // The control port every message below arrives on, which is what a
+        // mapping names. A port rather than an identifier picked out of the
+        // air: a message is attributed by where it came in.
+        let device = state.add_control_port(api::Direction::Input);
 
         // **Polarity is missing from this list on purpose.** Its read side is
         // fixed with the rest and is covered by the test below, but a polarity

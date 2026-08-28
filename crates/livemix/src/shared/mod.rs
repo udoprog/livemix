@@ -49,6 +49,9 @@ mod control;
 )]
 mod midi;
 
+#[cfg(test)]
+pub(crate) use self::midi::testing as midi_testing;
+
 // Everything those messages *were*, kept so that a surface which does nothing
 // can be told from one nobody named. Beside `midi` rather than inside it,
 // because that module is about acting on a message and this one is about

@@ -1,4 +1,17 @@
-//! One mapping: a message from a device, and the control it moves.
+//! One mapping: a message from a control port, and the control it moves.
+//!
+//! # The port is the namespace, and that is the point of it
+//!
+//! A mapping named a [`crate::MidiDeviceId`] until control ports existed, and a
+//! device is the wrong unit: one keyboard speaking two protocols — MCU on one
+//! endpoint and plain controllers on another — is one device, so its two
+//! vocabularies shared a namespace and collided the first time both used
+//! controller 7. A surface is patched into a control port of its own, so naming
+//! the port gives each protocol a namespace nothing else can reach.
+//!
+//! It also settles attribution for free: a message's port is known because it
+//! *arrived* on it, where a device had to be worked out from whatever the
+//! message came in on.
 //!
 //! # Why this is a stored setting and not a table
 //!
@@ -60,15 +73,23 @@
 //! gets.
 
 use crate::{
-    ConfigField, ConfigKey, ConfigScope, ControlAddress, MidiBindingId, MidiDeviceId, MidiMode,
-    Takeover, Value, ValueExt, is_default,
+    ConfigField, ConfigKey, ConfigScope, ControlAddress, MidiBindingId, MidiMode, PortId, Takeover,
+    Value, ValueExt, is_default,
 };
 use musli::{Decode, Encode};
 
 /// Bumped only if the shape changes incompatibly. An unrecognized version reads
 /// as nothing: a mapping livemix has half-understood is a knob moving something
 /// nobody pointed it at.
-const VERSION: u32 = 1;
+///
+/// **Two, because a mapping names a control port now rather than a device.**
+/// Every row written before this named a [`crate::MidiDeviceId`], and there is
+/// nothing to turn one into: the port a surface is patched into is a thing
+/// somebody makes, so a migration would have to invent one and guess what was
+/// plugged into it. So the rows read as nothing and the mappings are made
+/// again, which is the reading an unrecognized row already gets everywhere
+/// else here.
+const VERSION: u32 = 2;
 
 /// Which message a mapping listens for.
 ///
@@ -126,11 +147,18 @@ impl Trigger {
 #[musli(Text, name_all = "kebab-case")]
 struct Stored<'de> {
     version: u32,
-    /// Which named device this listens to. A mapping naming a device that has
+    /// Which control port this listens to. A mapping naming a port that has
     /// been removed is dropped at load: what it listened to is gone, and a
     /// mapping that listened to *anything* would be every knob on the machine
     /// moving the mix.
-    device: Option<&'de str>,
+    ///
+    /// **The port and not the device, and that is what makes two protocols on
+    /// one keyboard stop colliding.** A surface is patched into a control port
+    /// of its own, so the port *is* a mapping namespace — one keyboard speaking
+    /// MCU on one port and plain CC on another is two sets of mappings that
+    /// cannot see each other, rather than one set where controller 7 means
+    /// whichever mapping was written last.
+    port: Option<&'de str>,
     /// The control it moves, as the text [`ControlAddress`] prints as.
     ///
     /// **Text because the address itself does not survive this column, and that
@@ -159,7 +187,9 @@ struct Stored<'de> {
 /// One mapping, as the model holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MidiMapping {
-    pub device: MidiDeviceId,
+    /// The control port this listens to, which is the mapping's namespace; see
+    /// [`Stored::port`].
+    pub port: PortId,
     pub control: ControlAddress,
     pub trigger: Trigger,
     pub mode: MidiMode,
@@ -196,7 +226,7 @@ impl MidiMapping {
         }
 
         Some(Self {
-            device: stored.device?.parse().ok()?,
+            port: stored.port?.parse().ok()?,
             // An address this build cannot parse drops the mapping, which is the
             // same forgiveness the version above gives: a half-understood
             // mapping is a knob moving something nobody pointed it at.
@@ -208,12 +238,12 @@ impl MidiMapping {
     }
 
     pub fn encode(&self) -> Option<Value> {
-        let device = self.device.to_string();
+        let port = self.port.to_string();
         let control = self.control.to_string();
 
         crate::value_of(&Stored {
             version: VERSION,
-            device: Some(device.as_str()),
+            port: Some(port.as_str()),
             control: Some(control.as_str()),
             trigger: self.trigger,
             mode: self.mode,
@@ -225,11 +255,11 @@ impl MidiMapping {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ControlStrip, Direction, PortId, StripControl};
+    use crate::{ControlStrip, Direction, StripControl};
 
     fn mapping() -> MidiMapping {
         MidiMapping {
-            device: MidiDeviceId::new(0x1f),
+            port: PortId::new(0x1f),
             control: ControlAddress::Strip {
                 strip: ControlStrip::Port {
                     direction: Direction::Input,
@@ -255,7 +285,7 @@ mod tests {
     }
 
     /// **A mapping that has lost either half is not a mapping.** One with no
-    /// device would listen to every knob on the machine; one with no control
+    /// port would listen to every knob on the machine; one with no control
     /// would move nothing. Both read as nothing rather than as half a row.
     #[test]
     fn a_mapping_missing_either_half_is_dropped() {
@@ -268,10 +298,10 @@ mod tests {
         }
         .to_string();
 
-        for (device, control) in [(None, Some(address.as_str())), (Some("31"), None)] {
+        for (port, control) in [(None, Some(address.as_str())), (Some("31"), None)] {
             let value = crate::value_of(&Stored {
                 version: VERSION,
-                device,
+                port,
                 control,
                 trigger: Trigger::default(),
                 mode: MidiMode::default(),

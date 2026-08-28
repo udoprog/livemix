@@ -777,16 +777,14 @@ pub(crate) fn deliver_surfaces(
     mixer: &mut Processor,
     shared: &SharedState<'_>,
 ) {
-    mixer.drain_ears(&mut |device, data| {
-        shared.on_midi_message(device, data);
+    mixer.drain_ears(&mut |port, data| {
+        shared.on_midi_message(port, data);
 
         // Before the mix has been asked where the control now is, and
         // deliberately: what the surface just said is where the surface already
         // has it, so this is what stops the answer going back out. See
         // [`note_heard`].
         note_heard(feedback, shared, data);
-
-        let _ = device;
     });
 }
 
@@ -803,9 +801,10 @@ pub(crate) fn deliver_surfaces(
 /// change by looking is still only telling the surface about changes.
 #[derive(Default)]
 pub(crate) struct Feedback {
-    /// What machines driving this desk's devices have told them, reused across
-    /// passes so that a link nobody is driving costs no allocation.
-    pub(crate) told_here: Vec<(api::MidiDeviceId, Vec<u8>)>,
+    /// What machines driving this desk's surfaces have told them, by the
+    /// control port each is patched into. Reused across passes so that a link
+    /// nobody is driving costs no allocation.
+    pub(crate) told_here: Vec<(api::PortId, Vec<u8>)>,
     told: HashMap<api::MidiBindingId, u8>,
 }
 
@@ -828,21 +827,34 @@ pub(crate) fn deliver_feedback(
     mixer: &mut Processor,
     shared: &SharedState<'_>,
 ) {
-    // What machines driving this desk's devices have said, passed on before
+    // **Which feedback port each control port's surface is told on**, worked
+    // out once per pass rather than per mapping: pairing the two reads the
+    // stored links, and the mappings below are walked anyway. A control port
+    // missing from here is a surface nobody has made a feedback port for, which
+    // is what "no motors" now means.
+    let mouths = shared
+        .control_ports()
+        .into_iter()
+        .filter_map(|port| Some((port, shared.control_mouth(port)?)))
+        .collect::<HashMap<_, _>>();
+
+    // What machines driving this desk's surfaces have said, passed on before
     // anything is worked out: it is somebody else's answer about where a control
     // is, and it must not be overwritten by this desk's own in the same pass.
     shared.take_told(&mut feedback.told_here);
 
-    for (device, message) in feedback.told_here.drain(..) {
-        mixer.tell(device, &message);
+    for (port, message) in feedback.told_here.drain(..) {
+        if let Some(&mouth) = mouths.get(&port) {
+            mixer.tell(mouth, &message);
+        }
     }
 
-    // Which of the devices this desk answers to are on another machine and held
+    // Which of the surfaces this desk answers to are on another machine and held
     // by this one. Asked once per pass rather than per mapping: it is a walk of
     // the stored rows, and the mappings below are walked anyway.
     let driven = shared.driven_here();
 
-    if mixer.mouths.is_empty() && driven.is_empty() {
+    if mouths.is_empty() && driven.is_empty() {
         return;
     }
 
@@ -874,17 +886,18 @@ pub(crate) fn deliver_feedback(
 
         let message = message(&mapping.trigger, value);
 
-        // A device with no mouth is one with motors switched off, and `tell`
-        // saying so is what stops this remembering a message that never went.
+        // A control port with no feedback port is a surface with nothing to
+        // move, and `tell` saying so is what stops this remembering a message
+        // that never went.
         //
         // Or one that is not on this machine at all, which has no mouth here and
         // is told over the link instead — and only where this desk actually
         // holds the claim, since driving one it does not hold is the thing the
         // claim exists to stop.
-        let sent = if mixer.tell(mapping.device, &message) {
-            true
-        } else if driven.contains(&mapping.device) {
-            shared.tell_shared(mapping.device, &message);
+        let sent = if let Some(&mouth) = mouths.get(&mapping.port) {
+            mixer.tell(mouth, &message)
+        } else if driven.contains(&mapping.port) {
+            shared.tell_shared(mapping.port, &message);
             true
         } else {
             false
@@ -1473,11 +1486,17 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        let device = api::MidiDeviceId::new(7);
+        // **The control port, named the same on both sides.** The rig hands
+        // out its own port identifiers, and a message crossing between the two
+        // models is only the same port if they agree on what it is called; see
+        // `SharedState::add_port_with_id`. It is the rig's first input, so it
+        // is the first thing the rig's builder declares below.
+        let device = api::PortId::new(1);
+        state.add_port_with_id(device, api::Direction::Input, api::Signal::Midi);
+        state.set_port_config(device, api::ConfigField::Control.key(), api::Value::i64(1));
 
         // The desk, as the model holds it: one audio input with a fader.
-        state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
-        let port = *state.ports().lock().keys().next().unwrap();
+        let port = state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
 
         let control = api::ControlAddress::Strip {
             strip: api::ControlStrip::Port {
@@ -1500,13 +1519,14 @@ mod tests {
         // And the same desk as the cycle holds it. Two models on purpose: the
         // rig is the mixer, `shared` is what the control plane writes, and the
         // point of this test is the message crossing between them.
-        let mut rig = Rig::builder().duration(64).surface(device).build();
-        let ear = rig.ear(device);
+        // The control port first, so it is the rig's input 0 and carries the
+        // identifier the model was given above.
+        let mut rig = Rig::builder().duration(64).control_input().build();
 
         let mut feedback = super::Feedback::default();
 
         let mut turn = |rig: &mut Rig, value: u8| {
-            rig.transport.feed_events(ear, 0, &[(0, &[0xb0, 7, value])]);
+            rig.feed_midi(0, &[(0, &[0xb0, 7, value])]);
             rig.cycle().expect("cycle");
             super::deliver_surfaces(&mut feedback, &mut rig.mixer, &state);
             state.ports().lock()[&port].state.gain
@@ -1535,6 +1555,47 @@ mod tests {
         let gain = turn(&mut rig, 64);
         assert!(gain > 0.2 && gain < 0.3, "a knob half way landed at {gain}");
     }
+    /// A control port and the feedback port that answers for it, under the
+    /// identifiers the rig hands out to its first input and its first output.
+    ///
+    /// **Both models have to agree on what a port is called**, because these
+    /// tests deliberately run two: the rig is the mixer and `shared` is what
+    /// the control plane writes, and the whole point is a message crossing
+    /// between them. See `SharedState::add_port_with_id`.
+    ///
+    /// The rule on both is what pairs them — a surface has motors when somebody
+    /// made a feedback port and pointed it at the same hardware, which is what
+    /// replaced the device row's `feedback` flag.
+    fn surface_ports(state: &crate::shared::SharedState<'_>) -> (api::PortId, api::PortId) {
+        let ear = api::PortId::new(1);
+        let mouth = api::PortId::new(0x1000 + 1);
+
+        state.add_port_with_id(ear, api::Direction::Input, api::Signal::Midi);
+        state.add_port_with_id(mouth, api::Direction::Output, api::Signal::Midi);
+
+        let rule = api::Rule::parse("node.name = \"keys\"").expect("a rule the test wrote");
+
+        for (port, direction) in [
+            (ear, api::Direction::Input),
+            (mouth, api::Direction::Output),
+        ] {
+            state.set_port_config(port, api::ConfigField::Control.key(), api::Value::i64(1));
+
+            state.graph_links().lock().insert(
+                api::GraphLinkId::random(),
+                crate::shared::GraphLink {
+                    port,
+                    channel: 0,
+                    direction,
+                    rule: rule.clone(),
+                    enabled: true,
+                },
+            );
+        }
+
+        (ear, mouth)
+    }
+
     /// **A fader moved on screen reaches the surface driving it**, which is the
     /// whole of what a motor is for: the fader on the desk is wrong the moment
     /// the mix moves without it.
@@ -1549,10 +1610,13 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        let device = api::MidiDeviceId::new(7);
+        // The surface, as the desk holds it: a control port to hear it on and
+        // a feedback port to tell it on, paired by naming the same hardware.
+        // Both under the identifiers the rig hands out, since a message
+        // crossing between the two models is only the same port if they agree.
+        let (device, mouth_id) = surface_ports(&state);
 
-        state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
-        let port = *state.ports().lock().keys().next().unwrap();
+        let port = state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
 
         let control = api::ControlAddress::Strip {
             strip: api::ControlStrip::Port {
@@ -1565,8 +1629,13 @@ mod tests {
         state.arm_midi_learn(control);
         state.on_midi_message(device, &[0xb0, 7, 64]);
 
-        let mut rig = Rig::builder().duration(64).motorised(device).build();
-        let mouth = rig.mouth(device);
+        let mut rig = Rig::builder()
+            .duration(64)
+            .control_input()
+            .feedback_output()
+            .build();
+
+        let _ = mouth_id;
         let mut feedback = super::Feedback::default();
 
         // What was said this cycle, or `None` for a cycle that said nothing —
@@ -1574,12 +1643,11 @@ mod tests {
         // `published_events` can draw on its own: it holds the last publish
         // until the next, and a port nobody wrote to is not written to at all.
         let mut settle = |rig: &mut Rig| {
-            let before = rig.transport.publishes(mouth);
+            let before = rig.publishes_on(0);
             super::deliver_feedback(&mut feedback, &mut rig.mixer, &state);
             rig.cycle().expect("cycle");
 
-            (rig.transport.publishes(mouth) > before)
-                .then(|| rig.transport.published_events(mouth).to_vec())
+            (rig.publishes_on(0) > before).then(|| rig.published_midi(0).to_vec())
         };
 
         // The first pass tells it where things are, whatever they are: a surface
@@ -1598,11 +1666,11 @@ mod tests {
         assert_eq!(settle(&mut rig), Some(vec![(0, vec![0xb0, 7, 63])]));
         assert_eq!(settle(&mut rig), None, "it repeated itself");
 
-        // Motors switched off: there is nothing to say it on, and what would
-        // have been said is dropped rather than queued against a port that is
-        // not there. A surface switched back on is told where things are, which
-        // is the first pass above happening again.
-        rig.remove_motors(device);
+        // The feedback port removed: there is nothing to say it on, and what
+        // would have been said is dropped rather than queued against a port
+        // that is not there. Removing it is what switching the motors off *is*
+        // now — there is no flag for it, only the port.
+        state.remove_port(mouth_id);
         state.apply_control(control, 0);
         assert_eq!(settle(&mut rig), None, "it spoke with nothing to speak on");
     }
@@ -1619,10 +1687,9 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        let device = api::MidiDeviceId::new(7);
+        let (device, _) = surface_ports(&state);
 
-        state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
-        let port = *state.ports().lock().keys().next().unwrap();
+        let port = state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
 
         let control = api::ControlAddress::Strip {
             strip: api::ControlStrip::Port {
@@ -1635,9 +1702,12 @@ mod tests {
         state.arm_midi_learn(control);
         state.on_midi_message(device, &[0xb0, 7, 127]);
 
-        let mut rig = Rig::builder().duration(64).motorised(device).build();
-        let ear = rig.ear(device);
-        let mouth = rig.mouth(device);
+        let mut rig = Rig::builder()
+            .duration(64)
+            .control_input()
+            .feedback_output()
+            .build();
+
         let mut feedback = super::Feedback::default();
 
         // Where the fader is, said first so the passes below have nothing of
@@ -1646,15 +1716,15 @@ mod tests {
         rig.cycle().expect("cycle");
 
         let mut turn = |rig: &mut Rig, value: u8| {
-            rig.transport.feed_events(ear, 0, &[(0, &[0xb0, 7, value])]);
+            rig.feed_midi(0, &[(0, &[0xb0, 7, value])]);
             rig.cycle().expect("cycle");
 
-            let before = rig.transport.publishes(mouth);
+            let before = rig.publishes_on(0);
             super::deliver_surfaces(&mut feedback, &mut rig.mixer, &state);
             super::deliver_feedback(&mut feedback, &mut rig.mixer, &state);
             rig.cycle().expect("cycle");
 
-            rig.transport.publishes(mouth) > before
+            rig.publishes_on(0) > before
         };
 
         // Touched, which under pickup moves nothing: the first message after a

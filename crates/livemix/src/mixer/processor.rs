@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use api::{
-    BusId as ApiBusId, ChainHost, Direction, Insertion, MidiDeviceId, PluginId, SampleTarget,
-    TrackTarget,
+    BusId as ApiBusId, ChainHost, Direction, Insertion, PluginId, PortId as ApiPortId,
+    SampleTarget, TrackTarget,
 };
 
 use crate::audio_math::{self as math, FlushDenormals};
@@ -21,7 +21,7 @@ use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
 use super::{
     Acquire, Acquired, Analysis, BusData, BusId, Captures, ChannelIndex, Delivery, Ear, Format,
-    InputPort, Mouth, Notes, OutputPort, Playbacks, PortChannel, PortIndex, Sidechains, SoloBus,
+    InputPort, Notes, OutputPort, Playbacks, PortChannel, PortIndex, Sidechains, SoloBus,
     Taps, Transport, carries_events, entry, event_velocity, panic_into,
 };
 
@@ -156,16 +156,12 @@ pub(crate) struct Processor {
     /// is free. Nearly always empty: it holds something only between a channel
     /// being deleted and the next cycle.
     pub(crate) midi_pending: Vec<(usize, Notes)>,
-    /// The ports livemix listens on rather than mixes; see [`Ear`].
+    /// What each control port has heard this cycle; see [`Ear`].
     ///
-    /// A `Vec` walked linearly rather than a second [`ChannelIndex`], because
-    /// the lookup happens only for a port that is *not* a strip's — the index
-    /// answers first, and everything on the desk is answered there. A desk has a
-    /// control surface or two, so what is left to walk is a handful.
+    /// A `Vec` walked linearly rather than a map, because a desk has a control
+    /// surface or two: the walk is a handful of comparisons and it happens only
+    /// for a channel that carries events at all.
     pub(crate) ears: Vec<Ear>,
-    /// The ports livemix tells a control surface where its controls are on; see
-    /// [`Mouth`]. Walked linearly for the reason `ears` is.
-    pub(crate) mouths: Vec<Mouth>,
     pub(crate) report_diag: bool,
     // Set when the roughly one-second diagnostics window closes. Timing
     // aggregation and its shared-state write happen only then, not per block.
@@ -490,7 +486,6 @@ impl Processor {
             midi_panic: false,
             midi_pending: Vec::new(),
             ears: Vec::new(),
-            mouths: Vec::new(),
             inputs: Vec::new(),
             outputs: Vec::new(),
             buses: Vec::new(),
@@ -841,20 +836,22 @@ impl Processor {
 
         transport.inputs(cycle, &mut |port, deliveries| {
             let Some((slot, channel)) = input_channels.get(port) else {
-                // Not a strip's. It may be livemix's own ear on a control
-                // surface, which is read here and mixed nowhere: see [`Ear`].
-                // Asked only once the index has answered, so nothing on the desk
-                // pays for the walk.
-                if let Some(ear) = ears.iter_mut().find(|ear| ear.index == port) {
-                    deliveries.carries_events(true);
-
-                    while let Some(Delivery::Events(source)) = deliveries.next() {
-                        source.drain(&mut |event| ear.hear(event));
-                    }
-                }
-
+                // Not a strip's, and there is nothing else it could be: every
+                // port livemix reads is a port of the desk, control ports
+                // included. The ear that used to be found here had a port of
+                // its own on the node, made by the backend and on no strip; see
+                // [`Ear`] for why that went.
                 return;
             };
+
+            // **Which control port this is, if it is one**, read before the
+            // channel is borrowed. An ear is fed from the channel's own
+            // deliveries below rather than from a port of its own, so that a
+            // control port meters and is heard from one reading of the wire.
+            let mut ear = inputs
+                .get(slot)
+                .map(|d| d.id)
+                .and_then(|id| ears.iter_mut().find(|ear| ear.port == id));
 
             let Some(d) = inputs
                 .get_mut(slot)
@@ -919,6 +916,19 @@ impl Processor {
                             // reading is two bytes of the message and costs a
                             // branch on a path that was already touching it.
                             event_peak = event_peak.max(event_velocity(event.kind, event.data));
+
+                            // **Heard as well as metered, on a control port.**
+                            // The copy is what the pass between cycles drains
+                            // and acts on; the push below is what keeps the
+                            // strip's MIDI meter reading, which is the one
+                            // thing a control port's reduced strip still draws.
+                            // Nothing routes it — the matrix voids every
+                            // crosspoint on the row — so this is where a
+                            // control message stops.
+                            if let Some(ear) = ear.as_mut() {
+                                ear.hear(event);
+                            }
+
                             d.events.push(event);
                         });
 
@@ -1710,79 +1720,66 @@ impl Processor {
         self.midi_panic = true;
     }
 
-    /// Listen to one control surface on the port at `index`, or move an ear
-    /// that is already listening to it.
+    /// Make the ears match the control ports, answering nothing: what is
+    /// wanted is the whole set, so this compares rather than being told about
+    /// one.
     ///
-    /// Moved rather than remade, because a port that widened or was renamed is
-    /// the same desk: the reconnection is the control plane's business and what
-    /// is buffered belongs to the device, not to the port that happened to
-    /// carry it.
+    /// **An ear is kept where its port is still a control port**, which is what
+    /// makes renaming one, rewiring it or replugging the surface behind it cost
+    /// nothing: what an ear buffers belongs to the port, and the port has not
+    /// gone anywhere. What it heard and nobody drained goes only when the port
+    /// stops being a control port — and that is right, because those messages
+    /// say where a knob was on something this desk no longer reads as control.
     #[cfg_attr(
         not(any(unix, test, feature = "bench")),
         allow(dead_code, reason = "only a graph has a port to listen on")
     )]
-    pub(crate) fn attach_ear(&mut self, device: MidiDeviceId, index: PortIndex) {
-        match self.ears.iter_mut().find(|ear| ear.device == device) {
-            Some(ear) => ear.index = index,
-            None => self.ears.push(Ear::new(device, index)),
+    pub(crate) fn set_ears(&mut self, wanted: &[ApiPortId]) {
+        self.ears.retain(|ear| wanted.contains(&ear.port));
+
+        for &port in wanted {
+            if !self.ears.iter().any(|ear| ear.port == port) {
+                self.ears.push(Ear::new(port));
+            }
         }
     }
 
-    /// Tell one control surface where its controls are, on the port at `index`.
-    ///
-    /// The ear's mirror, and held apart from it because the two are switched on
-    /// separately: every surface is listened to, and only a surface with
-    /// something to move is told.
-    #[cfg_attr(
-        not(any(unix, test, feature = "bench")),
-        allow(dead_code, reason = "only a graph has a port to speak on")
-    )]
-    pub(crate) fn attach_mouth(&mut self, device: MidiDeviceId, index: PortIndex) {
-        match self.mouths.iter_mut().find(|mouth| mouth.device == device) {
-            Some(mouth) => mouth.index = index,
-            None => self.mouths.push(Mouth::new(device, index)),
-        }
-    }
-
-    /// Stop telling one surface anything.
-    #[cfg_attr(
-        not(any(unix, test, feature = "bench")),
-        allow(dead_code, reason = "only a graph has a port to speak on")
-    )]
-    pub(crate) fn remove_mouth(&mut self, device: MidiDeviceId) {
-        self.mouths.retain(|mouth| mouth.device != device);
-    }
-
-    /// Queue one message for a surface, dropping it where there is nothing to
-    /// say it on.
+    /// Queue one message for a feedback port, dropping it where there is
+    /// nothing to say it on.
     ///
     /// Answers whether it was taken, which is what the control plane compares
     /// its own bookkeeping against: a value it believes it has sent and has not
     /// would be a fader that never gets told again.
+    ///
+    /// **Straight into the port's own accumulator**, which is where the mouth's
+    /// separate buffer went. A feedback port is a MIDI output strip, so the
+    /// ordinary output pass acquires it and publishes what is waiting; a buffer
+    /// of its own beside that would be a second queue on one port, published by
+    /// two paths, that could disagree about what had gone out.
+    ///
+    /// Safe to push between cycles for the reason the ear is safe to drain
+    /// there: an output channel's events are committed as they are published
+    /// and never begun afresh, so what is queued now leads the next cycle.
     #[cfg_attr(
         not(any(unix, test, feature = "bench")),
         allow(dead_code, reason = "only a graph has a port to speak on")
     )]
-    pub(crate) fn tell(&mut self, device: MidiDeviceId, data: &[u8]) -> bool {
-        let Some(mouth) = self.mouths.iter_mut().find(|mouth| mouth.device == device) else {
+    pub(crate) fn tell(&mut self, port: ApiPortId, data: &[u8]) -> bool {
+        let Some(out) = self
+            .outputs
+            .iter_mut()
+            .find(|d| d.id == port)
+            .and_then(|d| d.channels.first_mut())
+        else {
             return false;
         };
 
-        mouth.tell(data);
-        true
-    }
+        if !carries_events(out.format) {
+            return false;
+        }
 
-    /// Stop listening to one surface.
-    ///
-    /// What it had heard and nobody had drained goes with it, which is right:
-    /// those messages say where a knob was on a desk that is no longer one this
-    /// mixer answers to.
-    #[cfg_attr(
-        not(any(unix, test, feature = "bench")),
-        allow(dead_code, reason = "only a graph has a port to listen on")
-    )]
-    pub(crate) fn remove_ear(&mut self, device: MidiDeviceId) {
-        self.ears.retain(|ear| ear.device != device);
+        out.events.push(super::ear::told(data));
+        true
     }
 
     /// Hand what every ear heard to the control plane.
@@ -1802,7 +1799,7 @@ impl Processor {
         not(any(unix, test, feature = "bench")),
         allow(dead_code, reason = "only a graph has a port to listen on")
     )]
-    pub(crate) fn drain_ears(&mut self, sink: &mut dyn FnMut(MidiDeviceId, &[u8])) {
+    pub(crate) fn drain_ears(&mut self, sink: &mut dyn FnMut(ApiPortId, &[u8])) {
         for ear in self.ears.iter_mut() {
             ear.drain(sink);
 
@@ -1810,7 +1807,7 @@ impl Processor {
 
             if dropped > 0 {
                 tracing::warn!(
-                    device = %ear.device,
+                    port = %ear.port,
                     dropped,
                     "control surface sent more than an ear could hold"
                 );
@@ -2003,7 +2000,6 @@ impl Processor {
         let Processor {
             outputs,
             output_channels,
-            mouths,
             window,
             ..
         } = self;
@@ -2030,19 +2026,11 @@ impl Processor {
 
         for port in ports.drain(..) {
             let Some((slot, channel)) = output_channels.get(port) else {
-                // Not a strip's. It may be a port livemix tells a control
-                // surface where its controls are on, which is acquired and
-                // published in one go here rather than in the pass below: there
-                // is no mix to wait for, because what it carries was decided
-                // before this cycle started. See [`Mouth`].
-                if let Some(mouth) = mouths.iter_mut().find(|mouth| mouth.index == port)
-                    && !mouth.events.is_empty()
-                    && let Ok((handle, _)) = transport.acquire(port, cycle)
-                {
-                    let (published, _) = transport.publish_events(handle, &mouth.events);
-                    mouth.events.commit(published);
-                }
-
+                // Not a strip's, and there is nothing else it could be. A
+                // feedback port is a MIDI output strip, so what livemix tells a
+                // surface is queued into that channel and published by the
+                // ordinary pass below; the port of its own that used to be
+                // acquired here went with the mouth. See `Processor::tell`.
                 continue;
             };
 

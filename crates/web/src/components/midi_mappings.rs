@@ -69,12 +69,12 @@ pub(crate) enum Msg {
     /// what a mapping answers to was to make it again.
     SetTrigger(api::MidiBindingId, api::Trigger),
     Clear(api::MidiBindingId),
-    /// Point every mapping naming a dead device at a device that exists.
+    /// Point every mapping naming a removed control port at one that exists.
     ///
-    /// The whole group at once, because they were one device: re-attaching them
+    /// The whole group at once, because they were one port: re-attaching them
     /// one at a time would be the same answer given N times, and a half-moved
     /// group is a state nobody asked for.
-    Reattach(api::MidiDeviceId, api::MidiDeviceId),
+    Reattach(api::PortId, api::PortId),
     /// The clock says ask what the surfaces are doing.
     Poll,
     /// And the answer.
@@ -245,12 +245,12 @@ impl Component for MidiMappings {
                 let orphans = self
                     .mappings()
                     .into_iter()
-                    .filter(|(_, mapping)| mapping.device == dead)
+                    .filter(|(_, mapping)| mapping.port == dead)
                     .map(|(id, _)| id)
                     .collect::<Vec<_>>();
 
                 for id in orphans {
-                    self.write(id, |mapping| mapping.device = to);
+                    self.write(id, |mapping| mapping.port = to);
                 }
 
                 true
@@ -402,14 +402,10 @@ impl Component for MidiMappings {
 
         let empty = self.mappings().is_empty();
 
-        // **Repairing a fixed, historical population**, which is why it is a
-        // section that appears and then never comes back rather than a
-        // permanent part of the window. Nothing can join this list any more:
-        // removing a device marks it now, so its mappings keep working the
-        // moment it is restored. What is here was orphaned by the older
-        // behaviour, and the desk cannot tell what these devices were — only
-        // the person can.
-        let devices = self.devices();
+        // **Repairing mappings whose control port was removed.** The port is
+        // what named the hardware, so the desk cannot tell what these were —
+        // only the person can, which is what the offer asks.
+        let devices = self.control_ports();
 
         let orphans = self
             .orphans()
@@ -417,8 +413,8 @@ impl Component for MidiMappings {
             .map(|(dead, count)| {
                 let options = devices
                     .iter()
-                    .map(|(id, device)| {
-                        Choice::new(*id, AttrValue::from(device.label(*id))).key(id.to_string())
+                    .map(|(id, name)| {
+                        Choice::new(*id, AttrValue::from(name.clone())).key(id.to_string())
                     })
                     .collect::<Vec<_>>();
 
@@ -440,7 +436,7 @@ impl Component for MidiMappings {
                             // answer here — that is the whole problem being
                             // repaired — and pre-selecting a device would be the
                             // desk guessing, which is the one thing it cannot do.
-                            <Select<api::MidiDeviceId>
+                            <Select<api::PortId>
                                 current={dead}
                                 options={options}
                                 prompt={self.l10n.text("midi-reattach")}
@@ -508,49 +504,50 @@ impl MidiMappings {
         mappings
     }
 
-    /// Every device row this desk holds, retired ones included.
+    /// Every control port on this desk, with what it is called.
     ///
-    /// **Retired ones included on purpose.** A device that was retired still
-    /// exists, so a mapping naming it is not an orphan and must not be offered
-    /// re-attachment — the answer there is to restore the device, which brings
-    /// its mappings back with it. Only a mapping naming a row that is *not
-    /// there at all* has lost something unrecoverable.
-    fn devices(&self) -> Vec<(api::MidiDeviceId, api::MidiDevice)> {
-        self.global
-            .configs()
+    /// What a mapping can name, and so what an orphaned one can be re-attached
+    /// to. A control port whose rule currently matches nothing is in here all
+    /// the same: that is a surface which is unplugged, which is a state and not
+    /// an absence — the port is still on the desk and its mappings still work
+    /// the moment the cable goes back in.
+    fn control_ports(&self) -> Vec<(api::PortId, String)> {
+        let mut ports = self
+            .global
+            .ports()
             .borrow()
-            .iter()
-            .filter_map(|(key, payload)| {
-                Some((
-                    api::MidiDevice::id_of(key)?,
-                    api::MidiDevice::decode(payload)?,
-                ))
-            })
-            .collect()
+            .values()
+            .filter(|port| port.control_port && port.direction == api::Direction::Input)
+            .map(|port| (port.id, port.name.clone()))
+            .collect::<Vec<_>>();
+
+        ports.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        ports
     }
 
-    /// The dead identifiers mappings still name, each with how many name it.
+    /// The removed control ports mappings still name, each with how many name
+    /// it.
     ///
-    /// **This is a closed set, not a growing one.** A device removed today is
-    /// *marked* gone and keeps its row, so nothing new can join this list. What
-    /// is in it was orphaned by the older behaviour, which deleted the row and
-    /// took the only record of which hardware an identifier meant with it — the
-    /// rule lived nowhere else, and config rows are not in the undo history.
+    /// **A live list, not a historical one.** A control port is a port of the
+    /// desk and removing one removes it — there is no marked-gone state to fall
+    /// back on, the way a device row had — so every mapping that named it is
+    /// left pointing at nothing the moment the strip goes.
     ///
-    /// So the desk cannot work out what these were. It can only ask, which is
-    /// what the offer beside them does.
-    fn orphans(&self) -> Vec<(api::MidiDeviceId, usize)> {
-        let devices = self.devices();
+    /// The desk cannot work out which surface that was: what named the hardware
+    /// was the port's own rule and it went with the port. It can only ask,
+    /// which is what the offer beside them does.
+    fn orphans(&self) -> Vec<(api::PortId, usize)> {
+        let ports = self.control_ports();
 
         let mut dead = self
             .mappings()
             .into_iter()
-            .map(|(_, mapping)| mapping.device)
-            .filter(|device| !devices.iter().any(|(id, _)| id == device))
+            .map(|(_, mapping)| mapping.port)
+            .filter(|port| !ports.iter().any(|(id, _)| id == port))
             .fold(
-                std::collections::BTreeMap::<api::MidiDeviceId, usize>::new(),
-                |mut counts, device| {
-                    *counts.entry(device).or_default() += 1;
+                std::collections::BTreeMap::<api::PortId, usize>::new(),
+                |mut counts, port| {
+                    *counts.entry(port).or_default() += 1;
                     counts
                 },
             )
@@ -625,15 +622,16 @@ impl MidiMappings {
     /// somebody needs to see is that the desk heard the knob and this row is not
     /// the one that answers to it.
     ///
-    /// **Silent for a device in the Port role**, along with everything else in
-    /// the traffic window: that path never reaches `on_midi_message`. A mapping
-    /// against one will not light however hard the key is struck, which is worth
-    /// knowing before reading a dark row as a wrong number.
+    /// **Silent for a MIDI channel that is not a control port**, along with
+    /// everything else in the traffic window: that path never reaches
+    /// `on_midi_message`. A mapping against one will not light however hard the
+    /// key is struck, which is worth knowing before reading a dark row as a
+    /// wrong number.
     fn touched(&self, mapping: &api::MidiMapping) -> bool {
         let Some(source) = self
             .sources
             .iter()
-            .find(|source| source.device == mapping.device)
+            .find(|source| source.port == mapping.port)
         else {
             return false;
         };
@@ -654,21 +652,14 @@ impl MidiMappings {
     fn listens(&self, mapping: &api::MidiMapping) -> String {
         let device = self
             .global
-            .configs()
+            .ports()
             .borrow()
-            .get(&api::MidiDevice::key(mapping.device))
-            .and_then(api::MidiDevice::decode)
-            // **`label` rather than `name` alone.** A device added from the
-            // settings page is stored *unnamed* — that page draws what the graph
-            // calls it — so reading `name` fell through to the identifier for
-            // nearly every device there is, and this window said `jSxCfswO-8Y`
-            // where it could have said `Minilab3`. The same fault the desk's own
-            // ports had; see `api::MidiDevice::label`.
-            .map(|d| d.label(mapping.device))
-            // Nothing at all is a mapping whose device row is gone — the
-            // orphans, which are offered re-attachment above. The identifier is
-            // what they have left, and it is what groups them.
-            .unwrap_or_else(|| mapping.device.to_string());
+            .get(&mapping.port)
+            .map(|port| port.name.clone())
+            // Nothing at all is a mapping whose control port has been removed —
+            // the orphans, which are offered re-attachment above. The identifier
+            // is what they have left, and it is what groups them.
+            .unwrap_or_else(|| mapping.port.to_string());
 
         // Channels are counted from one for a person and from zero on the wire,
         // which is the one place this window has to translate: every surface's

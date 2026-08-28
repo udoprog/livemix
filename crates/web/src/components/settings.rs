@@ -286,9 +286,9 @@ pub(crate) enum Msg {
     /// How many runs out of order an arriving stream will wait through.
     SetJitter(u32),
     /// Whether this desk listens to one device on another machine.
-    Subscribe(api::MachineId, api::MidiDeviceId, bool),
+    Subscribe(api::MachineId, api::PortId, Option<api::PortId>),
     /// And whether it is asking to drive it as well as hear it.
-    Drive(api::MachineId, api::MidiDeviceId, bool),
+    Drive(api::MachineId, api::PortId, bool),
     /// One field of the peer being typed in.
     SetPeerDraft(PeerField, String),
     /// Write the peer being typed in, and clear the fields.
@@ -973,20 +973,30 @@ impl Component for Settings {
                 self.store_tracks(ctx, next);
                 true
             }
-            Msg::Subscribe(machine, device, listening) => {
-                let key = api::Subscription::key(machine, device);
+            Msg::Subscribe(machine, remote, local) => {
+                let key = api::Subscription::key(machine, remote);
 
-                match listening {
-                    true => {
-                        let subscription = api::Subscription {
-                            // Drawn here, and this desk's own: everything
-                            // downstream names a device by it, and the sharing
-                            // machine's number is not a name this one can use.
-                            local: api::MidiDeviceId::new(crate::ui::random_u64()),
-                            driving: false,
-                        };
+                match local {
+                    // **A control port somebody made, not a name drawn here.**
+                    // This used to draw a random identifier, which was safe
+                    // while what it named was a device: nothing had to exist for
+                    // one. Everything downstream names a *port* now, and a port
+                    // is something on the desk — so what a remote surface
+                    // arrives on is a control port that is already there,
+                    // chosen, rather than one conjured by a press.
+                    Some(local) => {
+                        // The claim is kept across a move: pointing a
+                        // subscription at another port is a change of where it
+                        // lands, not a decision to stop driving it.
+                        let driving = self
+                            .global
+                            .configs()
+                            .borrow()
+                            .get(&key)
+                            .and_then(api::Subscription::decode)
+                            .is_some_and(|held| held.driving);
 
-                        let Some(payload) = subscription.encode() else {
+                        let Some(payload) = api::Subscription { local, driving }.encode() else {
                             return false;
                         };
 
@@ -995,7 +1005,7 @@ impl Component for Settings {
                     }
                     // Which takes the claim with it: driving something this desk
                     // is not listening to is not a state to be in.
-                    false => self.global.remove_config(key, api::Subscription::SCOPE),
+                    None => self.global.remove_config(key, api::Subscription::SCOPE),
                 }
 
                 true
@@ -3143,7 +3153,7 @@ impl Settings {
     fn edit_subscription(
         &self,
         machine: api::MachineId,
-        device: api::MidiDeviceId,
+        device: api::PortId,
         edit: impl FnOnce(&mut api::Subscription) -> bool,
     ) -> bool {
         let key = api::Subscription::key(machine, device);
@@ -3222,7 +3232,7 @@ impl Settings {
     /// what it was told rather than what it asked for.
     fn shared_device(&self, ctx: &Context<Self>, device: &api::SharedDevice) -> Html {
         let link = ctx.link();
-        let key = api::Subscription::key(device.machine, device.device);
+        let key = api::Subscription::key(device.machine, device.port);
 
         let subscription = self
             .global
@@ -3232,10 +3242,32 @@ impl Settings {
             .and_then(api::Subscription::decode);
 
         let machine = device.machine;
-        let id = device.device;
+        let id = device.port;
 
         let listening = subscription.is_some();
-        let listen = link.callback(move |on| Msg::Subscribe(machine, id, on));
+        let listen = link.callback(move |local| Msg::Subscribe(machine, id, local));
+
+        // **Where it lands on this desk**, which is a control port somebody
+        // made rather than a name this page draws. A remote surface is one more
+        // thing a control port can be fed from — the port's own rule is how a
+        // *local* surface reaches it, and a port pointed at a link simply has
+        // no rule to match. See `api::Subscription::local`.
+        let mut options = self
+            .control_port_choices()
+            .into_iter()
+            .map(|(port, name)| {
+                Choice::new(Some(port), AttrValue::from(name)).key(port.to_string())
+            })
+            .collect::<Vec<_>>();
+
+        // First, so that stopping is where a reader looks for it: the answers
+        // below it are places to land, and this one is the absence of one.
+        options.insert(
+            0,
+            Choice::new(None, self.l10n.text("midi-shared-listen-none")).key("none"),
+        );
+
+        let landed = subscription.map(|held| held.local);
 
         // Whether *this* machine is the one driving it, which is what the far
         // end said and not what this one asked for.
@@ -3256,14 +3288,12 @@ impl Settings {
                 // Wrapping for the reason the device row above wraps: two
                 // switches and nothing joined.
                 <span class="form-value chips">
-                    <Switch
-                        check=true
-                        on={listening}
-                        label={self.l10n.text("midi-shared-listen")}
-                        title={self.l10n.text("midi-shared-listen-hint")}
+                    <Select<Option<api::PortId>>
+                        current={landed}
+                        options={options}
+                        prompt={self.l10n.text("midi-shared-listen")}
                         test="midi-shared-listen"
-                        onchange={listen}
-                    />
+                        onchange={listen} />
 
                     // Only where there is anything to drive. A device with no
                     // motors has nothing to be told, so a press on it would do
@@ -3327,6 +3357,26 @@ impl Settings {
 
     fn midi_devices(&self) -> Vec<(api::MidiDeviceId, api::MidiDevice)> {
         midi_devices::devices(&self.global)
+    }
+
+    /// Every control port on this desk, by name, as somewhere a shared surface
+    /// can be told to arrive.
+    ///
+    /// In name order for the reason every other offered list here is: a map's
+    /// own order is a hash's, and a list that reshuffles between redraws is one
+    /// nobody can point at.
+    fn control_port_choices(&self) -> Vec<(api::PortId, String)> {
+        let mut ports = self
+            .global
+            .ports()
+            .borrow()
+            .values()
+            .filter(|port| port.control_port && port.direction == api::Direction::Input)
+            .map(|port| (port.id, port.name.clone()))
+            .collect::<Vec<_>>();
+
+        ports.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        ports
     }
 
     /// Every MIDI device the graph is offering, labelled as a person would

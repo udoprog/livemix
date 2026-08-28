@@ -10,7 +10,7 @@ use std::sync::Arc;
 use anyhow::Result;
 // `client::PortId` (a pipewire buffer/port index) and the api port identifier
 // share the bare `PortId` name, so the api one is aliased here.
-use api::{ChainHost, MidiDeviceId, PortId as ApiPortId};
+use api::{ChainHost, PortId as ApiPortId};
 use client::{ClientNodeId, Direction, PortId, Stats, Stream};
 use protocol::prop;
 
@@ -93,24 +93,9 @@ pub(super) struct Bridge {
     /// the reason every other flag here is — naming three rules in one edit is
     /// three events and should be one pass.
     pub(super) feeds_dirty: bool,
-    /// The port livemix listens to each control surface on; see
-    /// [`crate::mixer::Ear`].
-    ///
-    /// Kept here and not among `to_port`, because an ear is not a livemix port:
-    /// it has no row in `ports`, no strip, no slot, and nothing that walks the
-    /// desk can reach it. What it has in common with a port is only that it is a
-    /// port on this node.
-    pub(super) ears: HashMap<MidiDeviceId, super::ear::EarPort>,
     /// What each mapping's control was last reported to its surface as; see
     /// `control::deliver_feedback`.
     pub(super) feedback: control::Feedback,
-    /// Whether the set of surfaces has moved since the ears were last built.
-    ///
-    /// Coalesced for the reason the graph reconciler's own flag is: naming three
-    /// devices in one edit is three events and should be one pass. Starts set,
-    /// so a desk that came back up with surfaces already stored gets its ears
-    /// without waiting for somebody to touch one.
-    pub(super) ears_dirty: bool,
 }
 
 /// The local PipeWire ports backing one livemix port.
@@ -207,12 +192,9 @@ impl Bridge {
             taps: Vec::new(),
             engine,
             // Set, so a desk that came up with rules already naming a peer gets
-            // its feeds without waiting for somebody to touch one — the same
-            // reason `ears_dirty` starts set.
+            // its feeds without waiting for somebody to touch one.
             feeds_dirty: true,
-            ears: HashMap::new(),
             feedback: control::Feedback::default(),
-            ears_dirty: true,
             to_device: HashMap::new(),
             input_slots: Slots::default(),
             output_slots: Slots::default(),
@@ -584,18 +566,6 @@ impl Bridge {
                 ClientEvent::ConfigChanged(key) if key == api::GraphConfig::KEY => {
                     enforce_quantum(client, stream)?;
                 }
-                // **Which devices are control surfaces decides which ports
-                // this node has.** Naming one, giving one the Surface role, or
-                // taking either away is a port to stand up or take down, and
-                // nothing else here would ever ask. Dirtied rather than acted
-                // on, because what has to be true afterwards is a whole *set*
-                // and three devices named in one edit is one pass; see
-                // `Bridge::reconcile_ears`.
-                ClientEvent::ConfigChanged(key) | ClientEvent::ConfigRemoved(key)
-                    if api::MidiDevice::id_of(&key).is_some() =>
-                {
-                    self.ears_dirty = true;
-                }
                 // Where a soloed strip is tapped, what happens to everything
                 // else, and how loud the cue is, is read by the shared pass on
                 // its way out, so the process path finds it already decided.
@@ -758,9 +728,9 @@ impl Bridge {
 
         pass.finish(mixer, client, &mut self.dcas, &mut self.tracks, &strips);
 
-        // After the strips, because it is a port edit like theirs and folds into
-        // the same one `node_updated` below.
-        node_changed |= self.reconcile_ears(client, mixer, node_id, stream)?;
+        // After the strips, because a control port is one of them: the ears
+        // can only name ports the pass above has stood up.
+        self.reconcile_ears(client, mixer);
 
         if node_changed {
             stream.node_updated(node_id);
@@ -794,6 +764,26 @@ impl Bridge {
         }
 
         Some(PortIndex::new(local.index() as u32))
+    }
+
+    /// Make the mixer's ears match the desk's control ports.
+    ///
+    /// **All that is left of a pass that used to build ports.** There was a
+    /// port on the livemix node per control surface, made from a device's rule,
+    /// linked by hand here and invisible to everything that walks the desk. A
+    /// control port is a port of the desk: the pass above stands it up, its own
+    /// rule finds its hardware through the graph reconciler, and the cycle
+    /// reads it as it reads every other MIDI channel. What is left is saying
+    /// which of those channels the cycle should also *copy*, which is what an
+    /// ear is now.
+    ///
+    /// Restated every pass rather than dirtied by an event, for the reason
+    /// `refresh_tracks` is: it is a comparison of two short lists, the things
+    /// that move it are not all one kind of event, and a flag that missed one
+    /// would be a surface that goes quiet until somebody touches a setting.
+    fn reconcile_ears(&mut self, client: &SharedClient, mixer: &mut Processor) {
+        let wanted = client.shared().control_ports();
+        mixer.set_ears(&wanted);
     }
 
     /// The slots for one side of the graph.

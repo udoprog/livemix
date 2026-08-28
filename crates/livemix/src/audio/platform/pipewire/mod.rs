@@ -16,7 +16,6 @@ mod bridge;
 // The control-plane half of the network seam: which of a peer's streams feed
 // which of the desk's ports.
 mod device;
-mod ear;
 mod feeds;
 mod format;
 mod graph;

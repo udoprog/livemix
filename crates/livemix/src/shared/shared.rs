@@ -553,7 +553,7 @@ impl<'a> SharedState<'a> {
     /// Which machine drives each of this desk's shared devices; see
     /// [`SharedState::set_driving`].
     #[inline]
-    pub(crate) fn inner_driving(&self) -> &Mutex<HashMap<api::MidiDeviceId, api::MachineId>> {
+    pub(crate) fn inner_driving(&self) -> &Mutex<HashMap<api::PortId, api::MachineId>> {
         &self.inner.driving
     }
 
@@ -576,7 +576,7 @@ impl<'a> SharedState<'a> {
     /// One per link, so each subscriber filters the same stream against what it
     /// asked for; see the field's own docs.
     #[inline]
-    pub(crate) fn on_heard(&self) -> broadcast::Receiver<(api::MidiDeviceId, Arc<[u8]>)> {
+    pub(crate) fn on_heard(&self) -> broadcast::Receiver<(api::PortId, Arc<[u8]>)> {
         self.inner.heard.subscribe()
     }
 
@@ -591,7 +591,7 @@ impl<'a> SharedState<'a> {
     /// Answers nothing: a send with no receivers is not a failure, it is a desk
     /// nobody has joined.
     #[inline]
-    pub(crate) fn heard(&self, device: api::MidiDeviceId, data: &[u8]) {
+    pub(crate) fn heard(&self, port: api::PortId, data: &[u8]) {
         // **Asked before it is copied.** This runs on the audio thread, once per
         // message a surface sends, and the copy is an allocation — so a desk
         // with no links on it would be allocating for every knob turn to feed a
@@ -600,12 +600,12 @@ impl<'a> SharedState<'a> {
             return;
         }
 
-        let _ = self.inner.heard.send((device, Arc::from(data)));
+        let _ = self.inner.heard.send((port, Arc::from(data)));
     }
 
     /// Take a copy of everything this desk tells devices on other machines.
     #[inline]
-    pub(crate) fn on_telling(&self) -> broadcast::Receiver<(api::MidiDeviceId, Arc<[u8]>)> {
+    pub(crate) fn on_telling(&self) -> broadcast::Receiver<(api::PortId, Arc<[u8]>)> {
         self.inner.telling.subscribe()
     }
 
@@ -615,13 +615,13 @@ impl<'a> SharedState<'a> {
     /// machine holding the hardware uses, since it is the one that knows which
     /// machine that is.
     #[inline]
-    pub(crate) fn tell_shared(&self, device: api::MidiDeviceId, data: &[u8]) {
+    pub(crate) fn tell_shared(&self, port: api::PortId, data: &[u8]) {
         // Asked before it is copied, for the reason [`SharedState::heard`] is.
         if self.inner.telling.receiver_count() == 0 {
             return;
         }
 
-        let _ = self.inner.telling.send((device, Arc::from(data)));
+        let _ = self.inner.telling.send((port, Arc::from(data)));
     }
 
     /// How many messages wait for the audio thread before the oldest are let go.
@@ -632,7 +632,7 @@ impl<'a> SharedState<'a> {
     const TOLD_LIMIT: usize = 512;
 
     /// Hold one message for a device of this desk, from a machine driving it.
-    pub(crate) fn tell_device(&self, device: api::MidiDeviceId, data: &[u8]) {
+    pub(crate) fn tell_device(&self, port: api::PortId, data: &[u8]) {
         let mut told = self.inner.told.lock();
 
         // The oldest goes, which is the honest one to lose: it is telling a
@@ -641,7 +641,7 @@ impl<'a> SharedState<'a> {
             told.remove(0);
         }
 
-        told.push((device, data.to_vec()));
+        told.push((port, data.to_vec()));
     }
 
     /// Take everything waiting to be passed on to this desk's own devices.
@@ -649,7 +649,7 @@ impl<'a> SharedState<'a> {
     /// Drained into the caller's buffer, which is reused across passes: this
     /// runs on the audio thread's control plane, where allocating once per
     /// wakeup for a link nobody is driving is exactly the work to avoid.
-    pub(crate) fn take_told(&self, out: &mut Vec<(api::MidiDeviceId, Vec<u8>)>) {
+    pub(crate) fn take_told(&self, out: &mut Vec<(api::PortId, Vec<u8>)>) {
         out.clear();
         core::mem::swap(&mut *self.inner.told.lock(), out);
     }
@@ -800,21 +800,6 @@ impl<'a> SharedState<'a> {
     pub(crate) fn remove_config(&self, key: ConfigKey) {
         if self.inner.config.lock().remove(&key).is_none() {
             return;
-        }
-
-        // **A deleted device stops being something the traffic window can
-        // describe, so what it said goes with it.** Driven from here rather
-        // than from the monitor's own pass because *removed* and *never named*
-        // are the same absence from the configuration and only this side knows
-        // which of them happened; see `SharedState::forget_midi_source` for why
-        // that distinction is the whole of it.
-        //
-        // The configuration lock is taken and dropped above, before the
-        // monitor's is taken below — the same order `SharedState::midi_monitor`
-        // takes them in, so the two cannot deadlock against each other. It is a
-        // map removal with no IO, so nothing is held across an await.
-        if let Some(device) = api::MidiDevice::id_of(&key) {
-            self.forget_midi_source(device);
         }
 
         self.notify(ClientEvent::ConfigRemoved(key));
@@ -1047,7 +1032,7 @@ impl<'a> SharedState<'a> {
             // Stable, so an unmoved set is one comparison and no event: the two
             // ends restate on a clock, and a browser told about it every time
             // would redraw the settings page while somebody was typing in it.
-            wanted.sort_by_key(|device| (device.machine, device.device));
+            wanted.sort_by_key(|shared| (shared.machine, shared.port));
 
             if *held == wanted {
                 return;
@@ -1592,7 +1577,7 @@ impl<'a> SharedState<'a> {
     /// The name is chosen here rather than by the caller because this is what
     /// knows which names are already taken. Everything else about the port is
     /// configured afterwards, from its own strip.
-    pub(crate) fn add_port(&self, direction: api::Direction, kind: Kind, signal: Signal) {
+    pub(crate) fn add_port(&self, direction: api::Direction, kind: Kind, signal: Signal) -> PortId {
         let mut ports = self.inner.ports.lock();
 
         let taken = ports
@@ -1636,6 +1621,72 @@ impl<'a> SharedState<'a> {
         for field in ConfigField::PORT {
             self.notify_created(ClientEvent::PortConfigChanged(port_id, field.key()));
         }
+
+        port_id
+    }
+
+    /// Add a **control port** on the input side, or a **feedback port** on the
+    /// output side: the two halves of how a control surface meets this desk.
+    ///
+    /// One call rather than an add followed by a setting, because the two are
+    /// one gesture wherever a person makes one — the routing matrix offers them
+    /// as things to add — and a port that was a control port a moment *after*
+    /// it appeared would be one the mixer briefly read as a channel.
+    pub(crate) fn add_control_port(&self, direction: api::Direction) -> PortId {
+        let port_id = self.add_port(direction, Kind::Mono, Signal::Midi);
+        self.set_port_config(port_id, ConfigField::Control.key(), Value::i64(1));
+        port_id
+    }
+
+    /// Add a port under an identifier the caller chose.
+    ///
+    /// **For a test that runs the model and the mixer as two models**, which is
+    /// what the control-plane tests deliberately do: the rig hands out port
+    /// identifiers of its own, and a message crossing between the two is only
+    /// the same port if both sides agree on what it is called. Nothing in the
+    /// running desk names a port before it exists — an identifier is livemix's
+    /// to draw (see [`SharedState::add_port`]) precisely so that no client can
+    /// have put a strip on screen for itself.
+    #[cfg(test)]
+    pub(crate) fn add_port_with_id(
+        &self,
+        id: PortId,
+        direction: api::Direction,
+        signal: Signal,
+    ) -> PortId {
+        let mut ports = self.inner.ports.lock();
+
+        let taken = ports
+            .values()
+            .filter(|p| p.direction == direction)
+            .map(|p| p.name.as_str())
+            .collect::<std::collections::HashSet<_>>();
+
+        let name = next_name(direction.port_name(), &taken);
+        let order = ports.len() as u32;
+
+        ports.insert(
+            id,
+            Port::new(
+                direction,
+                id,
+                order,
+                name,
+                Channel::Mono,
+                Kind::Mono,
+                signal,
+                Style::default(),
+            ),
+        );
+
+        drop(ports);
+        self.notify_created(ClientEvent::PortUpdated(id));
+
+        for field in ConfigField::PORT {
+            self.notify_created(ClientEvent::PortConfigChanged(id, field.key()));
+        }
+
+        id
     }
 
     /// Store one of a port's configuration values.
@@ -1686,6 +1737,20 @@ impl<'a> SharedState<'a> {
             }
 
             drop(ports);
+
+            // **A removed port stops being something the traffic window can
+            // describe, so what it said goes with it.** Driven from the removal
+            // rather than from the monitor's own pass because *removed* and
+            // *never a control port* are the same absence from the desk and
+            // only this side knows which of them happened; see
+            // `SharedState::forget_midi_source` for why that distinction is the
+            // whole of it.
+            //
+            // The ports lock is given up above, before the monitor's is taken
+            // here — nothing takes those two in the other order, and it is a
+            // map removal with no IO, so nothing is held across an await.
+            self.forget_midi_source(port_id);
+
             self.notify(ClientEvent::PortRemoved(port_id));
 
             // Cascade: drop any graph links that referenced this port so shared
@@ -5554,7 +5619,7 @@ pub(super) struct Inner {
     /// and every subscriber is told which by what this machine shares. A claim
     /// is held rather than granted, so a link going away releases it — see
     /// `SharedState::set_driving`.
-    driving: Mutex<HashMap<api::MidiDeviceId, api::MachineId>>,
+    driving: Mutex<HashMap<api::PortId, api::MachineId>>,
     /// Everything this desk's own devices have said, for the links to pass on.
     ///
     /// **A broadcast, because sharing is one-to-many**: every link that has
@@ -5567,20 +5632,20 @@ pub(super) struct Inner {
     /// a config read, and doing one per MIDI message on a busy surface would
     /// cost more than the send it saves — a broadcast nobody is listening to
     /// does nothing at all.
-    heard: broadcast::Sender<(api::MidiDeviceId, Arc<[u8]>)>,
+    heard: broadcast::Sender<(api::PortId, Arc<[u8]>)>,
     /// What this desk is telling devices on *other* machines.
     ///
     /// The mirror of `heard` and a broadcast for the same reason: this desk may
     /// drive devices on several machines at once, and each link filters the
     /// stream against the ones it holds a claim on.
-    telling: broadcast::Sender<(api::MidiDeviceId, Arc<[u8]>)>,
+    telling: broadcast::Sender<(api::PortId, Arc<[u8]>)>,
     /// What machines driving *this* desk's devices have told them, waiting for
     /// the audio thread to pass it on.
     ///
     /// A queue rather than a broadcast, because it has exactly one reader: the
     /// pass that owns the mouths. Bounded, and the oldest goes first — a link
     /// that got ahead of the desk is telling a fader where it *was*.
-    told: Mutex<Vec<(api::MidiDeviceId, Vec<u8>)>>,
+    told: Mutex<Vec<(api::PortId, Vec<u8>)>>,
     /// Everything this desk's devices have said, kept for somebody to look at.
     ///
     /// Not part of the model and never persisted — it is a *record of a run*,
@@ -7661,8 +7726,10 @@ pub struct Port {
     /// Whether this strip draws a MIDI meter beside its audio one. See
     /// [`api::MidiMeter`].
     pub(crate) midi: MidiMeter,
-    /// Whether this MIDI input port is a control port: what a surface is
-    /// patched into, and what its messages are read as. See
+    /// Whether this MIDI port is one of the two the desk uses for a surface: a
+    /// **control port** on an input, which is what a surface is patched into
+    /// and what its messages are read as, or a **feedback port** on an output,
+    /// which is where a motorised surface is told where its controls are. See
     /// [`api::ConfigField::Control`].
     ///
     /// **`control_port` and not `control`**, because `control` on this struct is
@@ -7670,6 +7737,13 @@ pub struct Port {
     /// mute and solo out of. One word meaning two things on one struct is how a
     /// field comes to be read as the other one.
     pub(crate) control_port: bool,
+    /// Whether a machine on the far end of a link may listen to this control
+    /// port. See [`api::ConfigField::Advertise`].
+    ///
+    /// Means nothing on a port that is not a control input, and is stored all
+    /// the same: it is read beside `control_port` rather than guarded on it,
+    /// because two keyed rows are applied in whatever order they come back.
+    pub(crate) advertise: bool,
     /// The output ports this one is delivered to directly, with no bus in
     /// between, keyed by destination. Only an input port has any; see
     /// [`api::PortOutputUpdatedEvent`].
@@ -7786,6 +7860,7 @@ impl Port {
             device: false,
             midi: MidiMeter::Auto,
             control_port: false,
+            advertise: false,
             outputs: HashMap::new(),
             // Derived from the lanes tapping this strip, never given; see
             // `Port::record` and `SharedState::sync_strip_record`.
@@ -7839,17 +7914,29 @@ impl Port {
             ConfigField::Device if self.signal.is_midi() => false,
             ConfigField::Device => set_flag(&mut self.device, value),
             ConfigField::Midi => set_midi(&mut self.midi, value),
-            // **Only a MIDI input can be one.** A control port is where a
-            // surface is patched and where its messages are read as control
-            // rather than mixed, and neither half of that means anything on an
-            // audio port or on an output. Refused rather than stored, exactly
-            // as `Device` is refused to a MIDI port above.
-            ConfigField::Control
+            // **Only a MIDI port can be one, and either direction can.** An
+            // audio port has no messages to read as control and none to send as
+            // feedback, so it is refused rather than stored, exactly as
+            // `Device` is refused to a MIDI port above.
+            //
+            // **The output half is not the input half's mirror image, it is
+            // the other half of a conversation**, and it has a name of its own:
+            // an input is a control port and is where a surface is heard, an
+            // output is a *feedback port* and is where a motorised one is told
+            // where its controls are. Both are patched, both are visible, and
+            // they are paired by naming the same hardware rather than by either
+            // owning the other.
+            ConfigField::Control if !self.signal.is_midi() => false,
+            ConfigField::Control => set_flag(&mut self.control_port, value),
+            // **Only what is heard is offered.** Advertising hands a subscriber
+            // a surface to listen to; an output is what this desk *says*, and
+            // there is nothing on it for another machine to take up.
+            ConfigField::Advertise
                 if !self.signal.is_midi() || self.direction != Direction::Input =>
             {
                 false
             }
-            ConfigField::Control => set_flag(&mut self.control_port, value),
+            ConfigField::Advertise => set_flag(&mut self.advertise, value),
             // Anything else is not a port's configuration.
             _ => false,
         }
@@ -7865,6 +7952,7 @@ impl Port {
             ConfigField::Device => return flag_config(self.device),
             ConfigField::Midi => return Some(Value::from(self.midi.to_stored())),
             ConfigField::Control => return flag_config(self.control_port),
+            ConfigField::Advertise => return flag_config(self.advertise),
             _ => return None,
         };
 
@@ -8263,16 +8351,25 @@ mod tests {
     /// That last part is the one worth a test: nothing here removes a keyed row,
     /// so a flag that vanished when it was turned off would leave the stored `1`
     /// standing and the strip would come back in the panel after a restart.
-    /// **Only a MIDI input can be a control port**, and the refusal is here
-    /// rather than only in the dialog that offers it.
+    /// **Only a MIDI port can carry the control flag, and either direction
+    /// can**, and the refusal is here rather than only in the dialog that
+    /// offers it.
     ///
-    /// A control port is where a surface is patched and where its messages are
-    /// read as control rather than mixed. Neither half means anything on an
-    /// audio port or on an output, and a browser is not the only thing that can
-    /// write a config row: the raw editor writes whatever it is given, and a
-    /// database written by another build arrives through the same door.
+    /// On an input it makes a *control port*: where a surface is patched and
+    /// where its messages are read as control rather than mixed. On an output
+    /// it makes a *feedback port*: where a motorised surface is told where its
+    /// controls are. Neither means anything on an audio port, and a browser is
+    /// not the only thing that can write a config row: the raw editor writes
+    /// whatever it is given, and a database written by another build arrives
+    /// through the same door.
+    ///
+    /// **The output used to be refused too**, and that is the half this test
+    /// now asserts the opposite of. Feedback was an implicit second port the
+    /// backend made from a device's rule, which is exactly the invisibility the
+    /// control-port work is undoing — so the mouth became a port somebody makes
+    /// and patches, and it carries the same flag its ear does.
     #[test]
-    fn only_a_midi_input_can_be_a_control_port() {
+    fn only_a_midi_port_can_be_a_control_port() {
         let config = crate::config::Config::new();
         let shared = super::Shared::from_config(&config).unwrap();
         let state = shared.shared();
@@ -8316,15 +8413,18 @@ mod tests {
         state.set_port_config(midi_in, key, api::Value::i64(1));
         assert_eq!(stored(midi_in), Some(api::Value::i64(1)));
 
-        // **The two that cannot be one stay off however they are asked.** An
-        // audio port has no messages to read as control, and an output is
-        // somewhere signal leaves for rather than somewhere a surface is
-        // patched.
-        state.set_port_config(audio_in, key, api::Value::i64(1));
+        // **The MIDI output takes it, and what it makes is a feedback port.**
+        // Same flag, and which of the two it is is the direction — there is no
+        // second setting, because a port is on one side or the other and
+        // nothing has to be kept in step.
         state.set_port_config(midi_out, key, api::Value::i64(1));
+        assert_eq!(stored(midi_out), Some(api::Value::i64(1)));
 
+        // **The one that cannot be either stays off however it is asked.** An
+        // audio port has no messages to read as control and none to send as
+        // feedback.
+        state.set_port_config(audio_in, key, api::Value::i64(1));
         assert_eq!(stored(audio_in), Some(api::Value::i64(0)));
-        assert_eq!(stored(midi_out), Some(api::Value::i64(0)));
 
         // And it goes back off, written down, for the reason the desktop flag
         // is written down when it is turned off.

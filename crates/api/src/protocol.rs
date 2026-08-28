@@ -2668,10 +2668,10 @@ pub struct MidiEvent {
     /// When it arrived, in milliseconds since the Unix epoch — the server's
     /// clock, rendered in the reader's zone by the browser.
     pub at: u64,
-    /// Which device sent it. **The desk's own name for it**, so a device on
-    /// another machine that this desk subscribes to is a source here exactly as
-    /// a local one is; see `Subscription::local`.
-    pub device: MidiDeviceId,
+    /// Which control port it arrived on. **The desk's own name for it**, so a
+    /// device on another machine that this desk subscribes to is a source here
+    /// exactly as a local one is; see `Subscription::local`.
+    pub port: PortId,
     /// The message, up to [`MIDI_EVENT_BYTES`] of it.
     pub data: Vec<u8>,
     /// How long it actually was, which is [`MidiEvent::data`]'s length for
@@ -2697,15 +2697,17 @@ pub struct MidiState {
 
 /// One source, and what it is doing.
 ///
-/// **A source is a device rather than a port or a cable**: it is what a mapping
-/// is learned against and what the settings page names, which is the only
-/// grouping a person can act on.
+/// **A source is a control port**: it is what a mapping is learned against and
+/// what the desk names, which is the only grouping a person can act on. It was
+/// a device until control ports existed, and the port is the better unit for
+/// the reason `MidiMapping` gives — one keyboard speaking two protocols is one
+/// device and two ports, and the two are worth telling apart in a monitor as
+/// much as in a mapping.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 pub struct MidiSource {
-    pub device: MidiDeviceId,
-    /// What to call it, resolved by the server: the same answer
-    /// [`MidiDevice::label`] gives, so a source that is no longer a named
-    /// device still says which one it was.
+    pub port: PortId,
+    /// What to call it, resolved by the server: what the port is named, so a
+    /// source whose port has since been removed still says which one it was.
     pub label: String,
     /// How many messages it has sent this run, including the ones that have
     /// rolled out of the log.
@@ -3463,11 +3465,12 @@ pub struct ForeignLinksEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub struct SharedDevice {
-    /// Which machine is sharing it, and that machine's own name for it. The
-    /// pair, because a device's number is the sharing machine's own and two
-    /// machines number theirs separately.
+    /// Which machine is sharing it, and that machine's own name for it — the
+    /// control port the surface is patched into over there. The pair, because
+    /// that number is the sharing machine's own and two machines number theirs
+    /// separately.
     pub machine: MachineId,
-    pub device: MidiDeviceId,
+    pub port: PortId,
     /// What that machine calls it, which is what this one draws.
     pub name: String,
     /// Whether it has anything to be told, and so whether driving it is

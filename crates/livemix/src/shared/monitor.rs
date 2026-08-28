@@ -36,7 +36,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use api::{MidiControl, MidiDeviceId, MidiMessage};
+use api::{MidiControl, MidiMessage, PortId};
 
 use super::SharedState;
 
@@ -79,13 +79,13 @@ pub(crate) struct Monitor {
     oldest: u64,
     /// Every source that has said anything this run.
     ///
-    /// Pruned when a device is *removed* and at no other time — see
+    /// Pruned when a control port is *removed* and at no other time — see
     /// [`SharedState::forget_midi_source`]. A surface that has merely gone
     /// quiet is precisely what somebody opens the window to find out about, and
     /// a row that vanished when the cable was pulled would take the evidence
-    /// with it. A device that was deleted is the other case: it is not quiet,
-    /// it is gone, and the row it leaves names something that no longer exists.
-    sources: HashMap<MidiDeviceId, Source>,
+    /// with it. A port that was removed is the other case: it is not quiet, it
+    /// is gone, and the row it leaves names something that no longer exists.
+    sources: HashMap<PortId, Source>,
 }
 
 impl Monitor {
@@ -132,28 +132,31 @@ impl SharedState<'_> {
     /// while the desk was learning and was deliberately not applied, is exactly
     /// the message somebody is looking for.
     ///
-    /// # Fed by the ear path, and only by it
+    /// # Fed by the control-port path, and only by it
     ///
     /// Everything written down here arrives through
-    /// [`SharedState::on_midi_message`] — the path a device livemix *listens*
-    /// to comes in on. A MIDI strip's traffic never passes this way, so the
-    /// window stays empty for a strip that is working perfectly well, and no
-    /// amount of staring at it will say otherwise.
+    /// [`SharedState::on_midi_message`] — the path a control port livemix
+    /// *listens* to comes in on. An ordinary MIDI strip's traffic never passes
+    /// this way, so the window stays empty for a strip that is working
+    /// perfectly well, and no amount of staring at it will say otherwise.
     ///
-    /// **The window now says so itself**, which it did not: it was titled for
-    /// MIDI rather than for which half of it, and `midi-monitor-hint` promised
+    /// **The window says so itself**, which it did not: it was titled for MIDI
+    /// rather than for which half of it, and `midi-monitor-hint` promised
     /// "every MIDI message this desk has received", which invited exactly the
     /// wrong reading of an empty table. Both that hint and
-    /// `midi-monitor-silent` name the Port role and point at the strip's own
-    /// MIDI meter, which is where a channel's traffic can actually be read.
+    /// `midi-monitor-silent` point at the strip's own MIDI meter, which is
+    /// where a channel's traffic can be read.
     ///
-    /// Reaching the Port role properly is a separate question and not a
-    /// hopeless one: the messages are already buffered per channel in
-    /// `PortChannel::events` and survive the cycle, so the transport half costs
-    /// the audio thread nothing. What is missing is attribution — a Port-role
-    /// device has no identity inside the mixer, by `MidiRole::Port`'s own
-    /// design, so there is no `MidiDeviceId` to file its traffic under.
-    pub(crate) fn note_midi(&self, device: MidiDeviceId, data: &[u8]) {
+    /// **The attribution that stood in the way of widening this is gone.** What
+    /// was written here was that a MIDI channel had no identity inside the
+    /// mixer to file its traffic under, so there was no key for it. A source is
+    /// keyed by the *port* now, and every channel has one — the messages are
+    /// already buffered per channel in `PortChannel::events` and survive the
+    /// cycle, so the transport half costs the audio thread nothing either. What
+    /// is left is a decision rather than a wall: whether a monitor showing
+    /// every MIDI port on the desk is the window somebody wants, or whether
+    /// control traffic is worth a window of its own.
+    pub(crate) fn note_midi(&self, port: PortId, data: &[u8]) {
         let at = now_ms();
         let mut monitor = self.inner_monitor().lock();
 
@@ -176,7 +179,7 @@ impl SharedState<'_> {
         monitor.events.push_back(api::MidiEvent {
             seq,
             at,
-            device,
+            port,
             data: data
                 .iter()
                 .take(api::MIDI_EVENT_BYTES)
@@ -185,7 +188,7 @@ impl SharedState<'_> {
             len: data.len() as u32,
         });
 
-        let source = monitor.sources.entry(device).or_default();
+        let source = monitor.sources.entry(port).or_default();
         source.count = source.count.saturating_add(1);
         source.at = at;
 
@@ -202,17 +205,14 @@ impl SharedState<'_> {
         }
     }
 
-    /// Forget everything one device ever said.
+    /// Forget everything one control port ever said.
     ///
     /// **Hung off removal rather than off absence, and that difference is the
-    /// whole of it.** Dropping every source missing from
-    /// [`SharedState::midi_devices`] would also drop the device that is sending
-    /// *now* and was never configured — which is the one state this window
-    /// exists to make visible, and which the e2e fixture seeds on purpose.
-    /// Unnamed and removed are indistinguishable from the configuration and are
-    /// not the same thing, so the prune is driven by the row *going away*: a
-    /// device that was never named never had a row to lose, and one that comes
-    /// back under a new identifier leaves its old row behind to be removed.
+    /// whole of it.** Dropping every source missing from the desk's ports would
+    /// also drop the one that is sending *now* on a port that has just gone —
+    /// and a source that has outlived its port is exactly what this window is
+    /// for showing. So the prune is driven by the port being *removed*: a port
+    /// that never carried anything never had a source to lose.
     ///
     /// **Both halves go in one pass**, because the monitor's whole argument is
     /// that its table and its tail cannot disagree: a source dropped from the
@@ -220,18 +220,18 @@ impl SharedState<'_> {
     /// the log discontiguous, which is why [`Monitor::oldest`] is a field and
     /// not arithmetic over the ring's length: this drops messages without
     /// losing them, and only the second of those is something to report.
-    pub(crate) fn forget_midi_source(&self, device: MidiDeviceId) {
+    pub(crate) fn forget_midi_source(&self, port: PortId) {
         let mut monitor = self.inner_monitor().lock();
 
         // Nothing said, nothing to forget — and since `note_midi` writes a
         // source for every message it keeps, no source means no lines either,
         // so this also skips a walk of the whole ring for the ordinary case of
-        // deleting a device that never sent anything.
-        if monitor.sources.remove(&device).is_none() {
+        // removing a port that never carried anything.
+        if monitor.sources.remove(&port).is_none() {
             return;
         }
 
-        monitor.events.retain(|event| event.device != device);
+        monitor.events.retain(|event| event.port != port);
     }
 
     /// Throw away everything kept, in both halves.
@@ -269,13 +269,14 @@ impl SharedState<'_> {
     /// `after` is a sequence rather than a time, for the reason
     /// [`api::MidiEvent::seq`] gives.
     pub(crate) fn midi_monitor(&self, after: u64) -> api::MidiMonitorResponse {
-        // What each device is called, read here rather than written down beside
-        // each message: a device that is renamed is renamed everywhere at once,
+        // What each port is called, read here rather than written down beside
+        // each message: a port that is renamed is renamed everywhere at once,
         // and the alternative is a log that goes on calling it what it was.
         let named = self
-            .midi_devices()
-            .into_iter()
-            .map(|(id, device)| (id, device.label(id)))
+            .ports()
+            .lock()
+            .iter()
+            .map(|(&id, port)| (id, port.name.clone()))
             .collect::<HashMap<_, _>>();
 
         let monitor = self.inner_monitor().lock();
@@ -288,22 +289,21 @@ impl SharedState<'_> {
         let mut sources = monitor
             .sources
             .iter()
-            .map(|(&device, source)| api::MidiSource {
-                device,
-                // A source livemix holds no configuration for is still a
+            .map(|(&port, source)| api::MidiSource {
+                port,
+                // A source whose port livemix no longer holds is still a
                 // source, and what it can be called then is what it is keyed
-                // by: the row says *something is sending and this desk does not
-                // know what it is*, which is worth more than hiding it.
+                // by: the row says *something was sending and this desk does
+                // not know what it was*, which is worth more than hiding it.
                 //
-                // That is a device which was never named — not one that was
-                // deleted. A deleted device's row goes when its configuration
-                // does (`SharedState::forget_midi_source`), because a row left
+                // A removed port's row goes when the port does
+                // (`SharedState::forget_midi_source`), because a row left
                 // behind by something that stopped existing and is sending
                 // nothing says only that this window does not forget.
                 label: named
-                    .get(&device)
+                    .get(&port)
                     .cloned()
-                    .unwrap_or_else(|| device.to_string()),
+                    .unwrap_or_else(|| port.to_string()),
                 count: source.count,
                 at: source.at,
                 state: source
@@ -320,9 +320,9 @@ impl SharedState<'_> {
             .collect::<Vec<_>>();
 
         // By name, because that is what the window draws them under and a map's
-        // own order is a hash's. Ties broken by the identifier, so two devices
+        // own order is a hash's. Ties broken by the identifier, so two ports
         // called the same thing keep a stable order between polls.
-        sources.sort_by(|a, b| a.label.cmp(&b.label).then_with(|| a.device.cmp(&b.device)));
+        sources.sort_by(|a, b| a.label.cmp(&b.label).then_with(|| a.port.cmp(&b.port)));
 
         api::MidiMonitorResponse {
             events: monitor
@@ -353,25 +353,14 @@ fn now_ms() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use api::{MidiControlKind, MidiDeviceId, MidiRole};
+    use api::{Direction, MidiControlKind, PortId};
 
     use crate::shared::Shared;
 
-    /// Give a device a configuration row, so that taking it away again is a
-    /// removal rather than the absence a never-named device already has.
-    fn name_device(state: &crate::shared::SharedState<'_>, device: MidiDeviceId) {
-        let payload = api::MidiDevice {
-            rule: api::Rule::parse("node.name = \"keys\"").unwrap(),
-            name: None,
-            role: MidiRole::Surface,
-            feedback: true,
-            advertise: true,
-            gone: false,
-        }
-        .encode()
-        .unwrap();
-
-        state.set_config(api::MidiDevice::key(device), payload);
+    /// Put a control port on the desk, so that removing it again is a removal
+    /// rather than the absence a source that never had a port already has.
+    fn control_port(state: &crate::shared::SharedState<'_>) -> PortId {
+        state.add_control_port(Direction::Input)
     }
 
     /// A desk with nothing on it, since everything here is about what arrives
@@ -389,7 +378,7 @@ mod tests {
     fn a_run_of_messages_is_a_log_and_one_row() {
         let shared = desk();
         let state = shared.shared();
-        let device = MidiDeviceId::new(7);
+        let device = PortId::new(7);
 
         for value in [10, 40, 100] {
             state.on_midi_message(device, &[0xb0, 7, value]);
@@ -414,7 +403,7 @@ mod tests {
             panic!("expected one source, got {}", answer.sources.len());
         };
 
-        assert_eq!(source.device, device);
+        assert_eq!(source.port, device);
         assert_eq!(source.count, 3);
 
         let [state] = &source.state[..] else {
@@ -435,9 +424,9 @@ mod tests {
         let shared = desk();
         let state = shared.shared();
 
-        state.on_midi_message(MidiDeviceId::new(1), &[0xb0, 7, 64]);
-        state.on_midi_message(MidiDeviceId::new(2), &[0xb0, 7, 64]);
-        state.on_midi_message(MidiDeviceId::new(2), &[0x90, 60, 96]);
+        state.on_midi_message(PortId::new(1), &[0xb0, 7, 64]);
+        state.on_midi_message(PortId::new(2), &[0xb0, 7, 64]);
+        state.on_midi_message(PortId::new(2), &[0x90, 60, 96]);
 
         let answer = state.midi_monitor(0);
 
@@ -446,12 +435,12 @@ mod tests {
         let counts = answer
             .sources
             .iter()
-            .map(|source| (source.device, source.count, source.state.len()))
+            .map(|source| (source.port, source.count, source.state.len()))
             .collect::<Vec<_>>();
 
         assert_eq!(
             counts,
-            [(MidiDeviceId::new(1), 1, 1), (MidiDeviceId::new(2), 2, 2),]
+            [(PortId::new(1), 1, 1), (PortId::new(2), 2, 2),]
         );
     }
 
@@ -461,7 +450,7 @@ mod tests {
     fn a_key_that_is_down_says_so_until_it_is_let_go() {
         let shared = desk();
         let state = shared.shared();
-        let device = MidiDeviceId::new(7);
+        let device = PortId::new(7);
 
         let held = |at: u64| {
             let answer = state.midi_monitor(at);
@@ -482,7 +471,7 @@ mod tests {
     fn what_has_rolled_out_of_the_ring_is_counted() {
         let shared = desk();
         let state = shared.shared();
-        let device = MidiDeviceId::new(7);
+        let device = PortId::new(7);
 
         for _ in 0..super::KEEP_EVENTS + 10 {
             state.on_midi_message(device, &[0xb0, 7, 64]);
@@ -508,7 +497,7 @@ mod tests {
     fn a_message_that_names_no_control_is_a_line_and_not_a_row() {
         let shared = desk();
         let state = shared.shared();
-        let device = MidiDeviceId::new(7);
+        let device = PortId::new(7);
 
         state.on_midi_message(device, &[0xf8]);
 
@@ -531,7 +520,7 @@ mod tests {
         dump.resize(200, 0x7f);
         dump.push(0xf7);
 
-        state.on_midi_message(MidiDeviceId::new(7), &dump);
+        state.on_midi_message(PortId::new(7), &dump);
 
         let answer = state.midi_monitor(0);
         let event = &answer.events[0];
@@ -550,11 +539,8 @@ mod tests {
         let shared = desk();
         let state = shared.shared();
 
-        let going = MidiDeviceId::new(7);
-        let staying = MidiDeviceId::new(9);
-
-        name_device(&state, going);
-        name_device(&state, staying);
+        let going = control_port(&state);
+        let staying = control_port(&state);
 
         state.on_midi_message(going, &[0xb0, 7, 10]);
         state.on_midi_message(staying, &[0xb0, 7, 20]);
@@ -562,14 +548,14 @@ mod tests {
 
         assert_eq!(state.midi_monitor(0).sources.len(), 2);
 
-        state.remove_config(api::MidiDevice::key(going));
+        state.remove_port(going);
 
         let answer = state.midi_monitor(0);
 
         let devices = answer
             .sources
             .iter()
-            .map(|source| source.device)
+            .map(|source| source.port)
             .collect::<Vec<_>>();
 
         assert_eq!(devices, [staying], "the deleted device's row is gone");
@@ -577,7 +563,7 @@ mod tests {
         let said = answer
             .events
             .iter()
-            .map(|event| event.device)
+            .map(|event| event.port)
             .collect::<Vec<_>>();
 
         assert_eq!(said, [staying], "and so are its lines");
@@ -593,22 +579,24 @@ mod tests {
         let shared = desk();
         let state = shared.shared();
 
-        let named = MidiDeviceId::new(7);
-        let unknown = MidiDeviceId::new(9);
+        let named = control_port(&state);
 
-        name_device(&state, named);
+        // A source with no port on the desk: something is sending and this desk
+        // does not know what it is, which is the state the window exists to
+        // show and the one that must survive a removal beside it.
+        let unknown = PortId::new(9);
 
         state.on_midi_message(named, &[0xb0, 7, 10]);
         state.on_midi_message(unknown, &[0xb0, 7, 20]);
 
-        state.remove_config(api::MidiDevice::key(named));
+        state.remove_port(named);
 
         let answer = state.midi_monitor(0);
 
         let devices = answer
             .sources
             .iter()
-            .map(|source| source.device)
+            .map(|source| source.port)
             .collect::<Vec<_>>();
 
         assert_eq!(
@@ -627,15 +615,13 @@ mod tests {
         let shared = desk();
         let state = shared.shared();
 
-        let going = MidiDeviceId::new(7);
-        let staying = MidiDeviceId::new(9);
-
-        name_device(&state, going);
+        let going = control_port(&state);
+        let staying = PortId::new(9);
 
         state.on_midi_message(going, &[0xb0, 7, 10]);
         state.on_midi_message(staying, &[0xb0, 7, 20]);
 
-        state.remove_config(api::MidiDevice::key(going));
+        state.remove_port(going);
 
         let answer = state.midi_monitor(0);
 

@@ -31,13 +31,21 @@
 
 use musli::{Decode, Encode};
 
-use crate::{ConfigField, ConfigKey, ConfigScope, MachineId, MidiDeviceId, Value, ValueExt};
+use crate::{ConfigField, ConfigKey, ConfigScope, MachineId, PortId, Value, ValueExt};
 
 /// Bumped only if the shape changes incompatibly. An unrecognized row reads as
 /// nothing rather than as a half-understood subscription, for the reason a
 /// half-understood device row does: a control surface livemix has misread is one
 /// sending the mixer messages nobody asked for.
-const VERSION: u32 = 1;
+///
+/// **Two, because both halves of the key are ports now** — and the bump is what
+/// makes that safe rather than silent. A [`MidiDeviceId`](crate::MidiDeviceId)
+/// and a [`PortId`] are both opaque numbers written to the column the same way,
+/// so a row from before this would decode *perfectly* and name a port that was
+/// never there: a subscription pointing at nothing, indistinguishable from one
+/// pointing at a port somebody has since removed. The version is the only thing
+/// that can tell those apart.
+const VERSION: u32 = 2;
 
 /// JSON envelope for [`Subscription`].
 #[derive(Debug, Encode, Decode)]
@@ -46,7 +54,7 @@ struct Stored {
     version: u32,
     /// What *this* desk knows the device by; see [`Subscription::local`].
     #[musli(default, skip_encoding_if = crate::is_default)]
-    local: Option<MidiDeviceId>,
+    local: Option<PortId>,
     #[musli(default, skip_encoding_if = crate::is_default)]
     driving: bool,
 }
@@ -54,18 +62,26 @@ struct Stored {
 /// What this machine wants of one device on another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Subscription {
-    /// What *this* desk knows the device by.
+    /// What *this* desk knows the device by: **a control port of its own**.
     ///
     /// **A name of its own, drawn here when the subscription is made**, and it
     /// is what makes this item almost nothing to write. Everything downstream —
     /// a mapping, a binding, the message that arrives and moves a fader — names
-    /// a [`MidiDeviceId`], so a shared device given one is a device like any
-    /// other from that point on and nothing below has to learn the word "peer".
+    /// a control port, so a shared device given one is a device like any other
+    /// from that point on and nothing below has to learn the word "peer".
+    ///
+    /// **The port it names has no rule**, and that is the one thing about it
+    /// worth saying twice. A local control port is attached to its hardware by
+    /// a rule, the way every port on the desk is; there is nothing local for
+    /// this one's rule to match, because what feeds it arrives over a link. So
+    /// a control port with no rule reads as *fed from elsewhere* rather than as
+    /// one somebody forgot to finish, and anything drawing a rule-less port has
+    /// to say which of the two it is.
     ///
     /// It cannot be the sharing machine's own number: two machines number theirs
     /// separately, so a mapping keyed by that would answer to whichever of them
     /// collided first.
-    pub local: MidiDeviceId,
+    pub local: PortId,
     /// Whether this machine is asking to *drive* the device as well as hear it.
     ///
     /// **A separate thing to want, and only one machine may have it.** Hearing a
@@ -88,25 +104,25 @@ impl Subscription {
 
     /// The key one subscription is stored under: `shared[0x1f][0x2c]`.
     ///
-    /// **Both identifiers, because neither is enough.** A device's number is the
+    /// **Both identifiers, because neither is enough.** The port's number is the
     /// *sharing* machine's, and two machines number theirs separately — so a key
-    /// naming only the device would have one machine's surface answering to
+    /// naming only the port would have one machine's surface answering to
     /// another's row the first time two numbers collided.
-    pub fn key(machine: MachineId, device: MidiDeviceId) -> ConfigKey {
+    pub fn key(machine: MachineId, port: PortId) -> ConfigKey {
         ConfigKey::field(ConfigField::Shared)
             .with_id(machine.into())
-            .with_id(device.into())
+            .with_id(port.into())
     }
 
-    /// Which device a key names, if it names one at all. The inverse of
+    /// Which port a key names, if it names one at all. The inverse of
     /// [`Subscription::key`].
-    pub fn id_of(key: &ConfigKey) -> Option<(MachineId, MidiDeviceId)> {
+    pub fn id_of(key: &ConfigKey) -> Option<(MachineId, PortId)> {
         match key.as_slice() {
             [
                 crate::ConfigSegment::Field(ConfigField::Shared),
                 crate::ConfigSegment::Id(machine),
-                crate::ConfigSegment::Id(device),
-            ] => Some(((*machine).into(), (*device).into())),
+                crate::ConfigSegment::Id(port),
+            ] => Some(((*machine).into(), (*port).into())),
             _ => None,
         }
     }
@@ -120,7 +136,7 @@ impl Subscription {
         }
 
         // A subscription with no local name is not one: everything downstream
-        // names a device by it, so a row without it is a device nothing could
+        // names a port by it, so a row without it is a device nothing could
         // deliver to.
         Some(Self {
             local: stored.local?,
@@ -146,7 +162,7 @@ mod tests {
     #[test]
     fn a_subscription_round_trips_through_its_row() {
         let subscription = Subscription {
-            local: MidiDeviceId::new(0x2c),
+            local: PortId::new(0x2c),
             driving: true,
         };
 
@@ -154,24 +170,21 @@ mod tests {
         assert_eq!(Subscription::decode(&value), Some(subscription));
     }
 
-    /// **The key names the machine as well as the device.** A device's number is
+    /// **The key names the machine as well as the port.** A port's number is
     /// the sharing machine's own, so two machines number theirs separately: read
-    /// by the device alone, one machine's control surface would answer to
+    /// by the port alone, one machine's control surface would answer to
     /// another's row the first time two numbers happened to agree.
     #[test]
     fn a_key_names_the_machine_as_well() {
         let one = MachineId::new(1);
         let two = MachineId::new(2);
-        let device = MidiDeviceId::new(7);
+        let port = PortId::new(7);
 
-        assert_ne!(
-            Subscription::key(one, device),
-            Subscription::key(two, device)
-        );
+        assert_ne!(Subscription::key(one, port), Subscription::key(two, port));
 
         assert_eq!(
-            Subscription::id_of(&Subscription::key(one, device)),
-            Some((one, device))
+            Subscription::id_of(&Subscription::key(one, port)),
+            Some((one, port))
         );
     }
 
@@ -181,7 +194,7 @@ mod tests {
     fn a_row_from_another_build_is_not_half_read() {
         let value = crate::value_of(&Stored {
             version: VERSION + 1,
-            local: Some(MidiDeviceId::new(1)),
+            local: Some(PortId::new(1)),
             driving: true,
         })
         .unwrap();
