@@ -17,69 +17,22 @@ use super::{Aux, Blocks, Bypass, ConfigKey, Ctx, Levels, MAX_CHANNELS, Outs, Plu
 
 /// One plugin in a chain, plus everything needed to keep it current.
 struct Slot {
-    /// Which plugin instance this is. Used to match a slot to its replacement
-    /// when a chain is rebuilt, so state survives an unrelated edit.
     id: PluginId,
     kind: PluginKind,
     enabled: bool,
-    /// How far this slot is into circuit, `0.0` to `1.0`.
-    ///
-    /// Engagement is a target that is ramped rather than a switch, so putting a
-    /// plugin in or taking it out is a crossfade instead of a step. See
-    /// [`Bypass`].
     engaged: GainSmoother,
     plugin: Box<dyn Plugin>,
-    /// Where this slot's detector reads instead of its own input, or
-    /// [`Sidechain::NONE`]. Resolved to a signal per cycle rather than being
-    /// held as one: a source may go away between one block and the next.
     sidechain: Sidechain,
-    /// Which of the plugin's outputs carries on down the chain.
-    ///
-    /// [`dsp::OUTPUT_MAIN`] is what every plugin does, and is the block it
-    /// processed in place. Anything else is rendered into scratch by
-    /// [`Taps`] and copied over that block once the plugin has run, which is
-    /// what turns a reverb in an insert into a reverb in a send.
     output: u8,
-    /// Whether the chain carries on with what this slot produced.
-    ///
-    /// **Not a bypass.** The plugin runs either way — its detector reads, its
-    /// taps are rendered and delivered, its analyzer draws — and what this
-    /// decides is only whether the block it produced is what the next slot, the
-    /// fader and everything after them read. False is an effect in a send: it
-    /// works on the signal and hands the result somewhere else, and the strip
-    /// carries on with what it was carrying.
     in_chain: bool,
-    /// Every output of this plugin that is delivered to a port.
-    ///
-    /// Held here so that the set of them can be rebuilt from the chains
-    /// themselves, exactly as the sidechain sources are. Read on the control
-    /// plane only; the audio path reads [`Taps`], which is where these end up.
     taps: Vec<PluginTap>,
-    /// Canonical persisted settings, adopted on the control-plane pass.
     settings: BTreeMap<ConfigKey, Value>,
-    /// Whether the plugin has been configured at least once.
     configured: bool,
-    /// The rate the plugin was last configured for.
     rate: f32,
-    /// Where the operating point is published for the UI.
     levels: Arc<AtomicPluginLevels>,
-    /// What each of this plugin's outputs is producing, and where that is
-    /// published. An output is a channel somebody routes, so it carries a level
-    /// beside its name in the matrix exactly as a port's channel does.
-    ///
-    /// **Only what is rendered.** An output nothing carries on with and nothing
-    /// taps is not computed at all (see `Taps`), and running a stage to draw a
-    /// bar nobody is listening to would be the picture deciding what the DSP
-    /// does — so it reads silence, which is what it is producing.
     meters: [[PeakMeter; MAX_CHANNELS]; dsp::MAX_OUTPUTS],
     meter_cells: Arc<AtomicPluginMeters>,
-    /// Where this slot's own spectrum is published for the UI.
     spectrum_cell: Arc<AtomicSpectrum>,
-    /// The bank analysing what leaves this plugin, allocated only while
-    /// something is actually watching it.
-    ///
-    /// A bank is stateful and its filters cost something every block, so a
-    /// plugin nobody has open holds none. See [`Chain::set_taps`].
     spectrum: Option<SpectrumTap>,
 }
 
@@ -162,16 +115,11 @@ impl Slot {
 #[derive(Default)]
 pub(crate) struct Chain {
     slots: Vec<Slot>,
-    /// Whether any slot is enabled, kept alongside so a host can skip
-    /// materializing a signal it would only hand straight back.
     active: bool,
 }
 
 impl Chain {
     /// Reconfigure slots after adoption or a sample-rate change.
-    ///
-    /// Called once per cycle from the same pass that advances every fader, so
-    /// all of a block's configuration is settled before any of it is processed.
     pub(crate) fn advance(&mut self, ctx: &Ctx, cycle_nanos: u64, alpha: f32) {
         let mut active = false;
         let decay = PeakMeter::decay_multiplier(cycle_nanos);
@@ -208,10 +156,6 @@ impl Chain {
 
     /// Establish which plugins in this chain anything is currently watching,
     /// allocating a bank for each and dropping the rest.
-    ///
-    /// Control plane only: this allocates. A bank that survives keeps its filter
-    /// memory, so opening a second view on the same plugin does not restart the
-    /// analyzer the first one was already running.
     pub(crate) fn set_taps(&mut self, wanted: impl Fn(PluginId) -> bool) {
         for slot in &mut self.slots {
             match (slot.spectrum.is_some(), wanted(slot.id)) {
@@ -258,9 +202,6 @@ impl Chain {
 
     /// Every output of this chain's plugins that has to be rendered for the
     /// chain's own sake, which is one a slot is pointed at.
-    ///
-    /// The main output is not among them: a plugin renders that into the block
-    /// it was handed, so a chain reading it needs nowhere to put it.
     #[inline]
     pub(crate) fn chain_outputs(
         &self,
@@ -275,10 +216,6 @@ impl Chain {
     /// Every output of this chain's plugins that has to be rendered because a
     /// view is *reading* it: a meter beside an output's name reads only what is
     /// rendered, so a view showing a plugin's outputs asks for all of them.
-    ///
-    /// The main output is not among them for [`Chain::chain_outputs`]' reason:
-    /// it is the block the plugin processed in place, and its meter reads that
-    /// block whether or not anything else asked for it.
     #[inline]
     pub(crate) fn watched_outputs<'a>(
         &'a self,
@@ -295,12 +232,6 @@ impl Chain {
     }
 
     /// What one output of the first slot in this chain last published.
-    ///
-    /// For the rig only (`mixer::testing`, itself `cfg(any(test, feature =
-    /// "bench"))`): the audio path publishes into the shared cells, and a test
-    /// asserting on those would be asserting on the sampler's clock as much as
-    /// on the DSP. So it is dead in an ordinary build by construction, which the
-    /// `expect` says rather than leaving a warning that is always there.
     #[cfg_attr(
         not(any(test, feature = "bench")),
         expect(dead_code, reason = "read by the mixer's test rig alone")
@@ -418,15 +349,11 @@ impl Chain {
                 }
             }
 
-            // The chain carries on with whichever output this slot is pointed
-            // at. Copied over the block rather than swapped for it, because the
-            // block is the host's own storage (a port's channel accumulators, a
-            // bus's scratch), and the next slot, the fader and everything after
-            // them read it there.
-            //
-            // Taken before the ramp below, so that a slot on its way out of
-            // circuit crossfades from what it was handed to what it produced,
-            // exactly as one carrying its main output does.
+            // The chain carries on with whichever output this slot is pointed at.
+            // Copied over the block rather than swapped for it: the block is the
+            // host's own storage, and everything after reads it there. Taken before
+            // the ramp, so a slot leaving circuit crossfades from what it was
+            // handed to what it produced.
             if slot.output as usize != dsp::OUTPUT_MAIN
                 && let Some(source) = outs.get(slot.output as usize)
             {
@@ -467,11 +394,9 @@ impl Chain {
                 bypass.blend(audio, start, end);
             }
 
-            // The signal as it leaves *this* plugin, which is the only point its
-            // own analyzer can honestly be drawn over its curve: a spectrum
-            // taken ahead of the chain shows what an equalizer was handed rather
-            // than what it did, and one taken after the chain shows every plugin
-            // downstream of it as well.
+            // The signal as it leaves this plugin, the only point its analyzer can
+            // honestly be drawn over its curve: ahead of the chain shows what an
+            // equalizer was handed, and after it shows everything downstream too.
             //
             // Read after the crossfade rather than before, so a plugin on its way
             // out is analysed at the level it is actually contributing. Its bank
@@ -568,14 +493,6 @@ impl Chain {
     }
 
     /// Rebuild this chain from the control plane's description of it.
-    ///
-    /// Slots are matched to their replacements by identifier, so a plugin that
-    /// is merely moved, or that sits beside one being added or removed, keeps
-    /// its filter memory and its envelopes. Rebuilding it from scratch would
-    /// mean an audible discontinuity every time an unrelated slot is touched.
-    ///
-    /// Runs on the control-plane pass between cycles, where allocating is
-    /// already the norm.
     fn rebuild(&mut self, wanted: &[Wanted]) {
         let mut previous = std::mem::take(&mut self.slots);
 
