@@ -1,20 +1,4 @@
 //! What a plugin drag is carrying, for as long as it is carrying it.
-//!
-//! A drag that stays inside one chain is that chain's own business, and was
-//! held there, but a drop lands on the *destination*, and the destination is a
-//! different component: another strip, another mixer, an effects window docked
-//! beside it. Nothing it holds says what is being dropped on it, so it refused
-//! the drop and the gesture did nothing.
-//!
-//! So the carry lives above all of them, at the root, and every surface with a
-//! chain reads the same one. That is also what decides the reach of the
-//! gesture: it is not "across strips" so much as *anywhere a chain is drawn*,
-//! and it costs nothing extra to be: a drag that works between two strips and
-//! silently fails between two windows would be the harder thing to explain.
-//!
-//! Only what is being carried lives here, never what it is *over*: that changes
-//! with the pointer, and it belongs to the one rail under it, which is the only
-//! one that has to redraw for it.
 
 use std::rc::Rc;
 
@@ -22,16 +6,6 @@ use api::{ChainHost, Insertion, PluginId, Transfer};
 use yew::prelude::*;
 
 /// A gap a carried effect is over, and what releasing there would do to it.
-///
-/// The transfer is part of *where it is over* rather than of what is being
-/// carried, because it is answered by the keyboard at the moment of the drop:
-/// the same drag over the same gap means two different things depending on
-/// whether shift is down, and the gap has to say which while the hand is still
-/// deciding.
-///
-/// Here beside [`Carried`] rather than in either surface, because both draw the
-/// same gaps and a drop has to mean the same thing in a strip's rail as in an
-/// effects window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Over {
     pub(crate) insertion: Insertion,
@@ -72,10 +46,6 @@ impl Over {
 }
 
 /// The effect a drag is carrying, and the chain it came out of.
-///
-/// The source host is the half a drop cannot work out for itself: it knows
-/// where the plugin is going because it is what it landed on, and nothing on it
-/// says where the plugin has been.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Carried {
     pub(crate) from: ChainHost,
