@@ -1,9 +1,4 @@
 //! The equalizer's plot, and the gesture that sets what the plot cannot show.
-//!
-//! A handle is dragged across frequency and up and down gain, which is both axes
-//! there are. How sharp the band is — its Q — is the third dimension of a bell,
-//! and it had to be dialled in the panel underneath: the one value being worked
-//! on that the picture had no way to take.
 
 use e2e::prelude::*;
 
@@ -21,11 +16,6 @@ const GAP: &str = ".plugin-chains.adding [data-test='plugin-drop-zone']";
 const EQ: &str = "builtin:eq";
 
 /// The handle of the section being worked on.
-///
-/// That one rather than any of the six, because a wheel over a handle also
-/// *selects* it — so scrolling one of the others would change which Q the panel
-/// underneath is printing, and a reading that changed because it became a
-/// different parameter would pass this test without the wheel doing anything.
 const HANDLE: &str = ".eq-handle.selected";
 
 /// How far the wheel is turned. Well past the threshold under which a trackpad's
@@ -35,20 +25,10 @@ const SPIN: f64 = 120.0;
 
 /// The row, among the controls of whichever section is being worked on, that
 /// says how sharp it is.
-///
-/// Found by the control it *is* rather than by what it reads: every parameter
-/// row carries its own address, and an equalizer's resonances are the only keys
-/// ending in `.q` — a highpass's, a lowpass's, or the selected band's. The
-/// reading beside it is the value.
 const Q_ROW: &str = ".plugin-param[data-control$='.q']";
 const Q_VALUE: &str = ".plugin-param[data-control$='.q'] .plugin-param-value";
 
 /// **A handle is scrolled to set how sharp its band is.**
-///
-/// Worth a browser test because nothing about it is visible: the handle draws
-/// the same either way, and a wheel that went unanswered would scroll the panel
-/// behind it instead — which reads as a plot that slid away rather than as a
-/// control that did nothing.
 #[tracing::instrument(skip_all)]
 pub async fn a_band_is_sharpened_by_scrolling_its_handle(
     driver: &mut TestDriver,
@@ -106,9 +86,6 @@ async fn add_input(driver: &mut TestDriver) -> Result<()> {
 }
 
 /// Press Add, take the first gap it reveals, then pick the equalizer.
-///
-/// Each step is waited for rather than assumed: the gaps appear on the render
-/// after Add, and the menu is placed only once it has been measured.
 async fn add_eq(driver: &mut TestDriver) -> Result<()> {
     let pick = format!("[data-test='plugin-pick'][data-kind='{EQ}']");
 
@@ -124,10 +101,6 @@ async fn add_eq(driver: &mut TestDriver) -> Result<()> {
 }
 
 /// What the selected section's Q reads, as the panel under the plot prints it.
-///
-/// Read off the panel rather than out of the plot, because that is where the
-/// value is *said*: a test that watched the curve would be asserting that
-/// something moved rather than that the parameter did.
 async fn q_reading(driver: &TestDriver) -> Result<String> {
     driver.find_one_by(Q_VALUE).await?.text().await
 }
