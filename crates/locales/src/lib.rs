@@ -1,16 +1,9 @@
 //! Valid language+country locale combinations.
-//!
-//! The only payload is the set of *valid* pairings of an ISO 639-3 language with
-//! an ISO 3166-1 country (e.g. `en-US`, `pt-BR`), sourced from SimpleLocalize.
-//! Richer per-language and per-country metadata lives in the `iso639` and
-//! `iso3166` crates.
 
 /// A single valid language+country combination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Locale {
-    /// ISO 639-3 id (3-letter, lowercase), matching `iso639::Language::id`.
     pub language: &'static str,
-    /// ISO 3166-1 alpha-2 code (uppercase), matching `iso3166::Country::alpha2`.
     pub country: &'static str,
 }
 
