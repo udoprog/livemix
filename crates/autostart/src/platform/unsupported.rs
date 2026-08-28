@@ -1,7 +1,4 @@
 //! The backend for platforms which have no autostart mechanism wired up yet.
-//!
-//! Reporting `supported: false` rather than erroring is what keeps the toggle
-//! out of the UI entirely: a switch that cannot move is worse than no switch.
 
 use anyhow::{Result, bail};
 
