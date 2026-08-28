@@ -1,25 +1,16 @@
 //! Turning what the desk says into what the mixer runs, on Windows.
 //!
-//! **Most of this is not here.** Attaching a strip's fader, making a bus, wiring
-//! a send: all of that is [`crate::audio::control`], shared with the
-//! PipeWire backend because none of it is a question about an audio stack. What
-//! is left in this file is the one thing that *is* — which livemix port is
-//! carried by which endpoint channel, and therefore what transport index each
-//! channel of each strip sits at.
+//! Most of this is not here: attaching a strip's fader, making a bus and wiring a
+//! send are all [`crate::audio::control`], shared with the PipeWire backend. What
+//! is left is the one thing that is a question about the audio stack — which
+//! livemix port is carried by which endpoint channel, and so what transport index
+//! each channel of each strip sits at.
 //!
-//! # A link is what binds a strip to a device
-//!
-//! livemix already knows how to say "this strip is wired to that thing out
-//! there": a persistent link, written as a rule over the properties a node and a
-//! port announce. `super::publish` puts every WASAPI endpoint into the graph
-//! model in exactly that vocabulary, so the rules a user draws in the patchbay
-//! match endpoints here the same way they match PipeWire nodes there — and
-//! [`control::matching_ports`](crate::audio::control::matching_ports) is
-//! the same matcher on both.
-//!
-//! What differs is what a match *means*. On PipeWire it means "ask the daemon for
-//! a link". Here there is nobody to ask: a match means livemix opens that
-//! endpoint itself and carries the channel.
+//! A link is what binds a strip to a device. `super::publish` puts every WASAPI
+//! endpoint into the graph model in the vocabulary the rules are written in, so
+//! [`control::matching_ports`](crate::audio::control::matching_ports) is the same
+//! matcher on both platforms. What differs is what a match means: on PipeWire it
+//! asks the daemon for a link, and here livemix opens the endpoint itself.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -32,10 +23,6 @@ use crate::mixer::{Format, PortIndex, Processor};
 use crate::shared::{AtomicState, ClientEvent};
 
 /// A dense run of slots, per direction.
-///
-/// Reused as soon as they are given back, so `Processor::inputs` stays as short
-/// as the desk is wide — it is walked once per cycle, and a hole in it is a strip
-/// that costs a branch and carries nothing.
 #[derive(Default)]
 struct Slots {
     next: usize,
@@ -63,49 +50,22 @@ impl Slots {
 /// channels.
 struct Mapping {
     direction: Direction,
-    /// The slot every route into and out of this strip is keyed on. Allocated
-    /// once and kept for the strip's life, so a layout change never moves it.
     slot: usize,
-    /// The transport indices carrying each channel, empty for a channel nothing
-    /// is bound to.
-    ///
-    /// **A strip with no binding is a strip, not an error.** It has a fader, a
-    /// meter and somewhere to route to; it simply has no sound arriving yet, and
-    /// that is the state every strip is in before it is patched.
-    ///
-    /// **Several, because a channel is not limited to one device.** An output
-    /// channel patched to two endpoints plays the same audio out of both, and an
-    /// input channel patched to two sums them — which is what a desk does and
-    /// what the patchbay already lets somebody ask for. Held as one index apiece
-    /// this was last-one-wins: the second patch overwrote the first, and the
-    /// device that lost it went quiet with its cell still ticked.
     channels: Vec<Vec<PortIndex>>,
 }
 
 /// The desk, as this backend has to run it.
-///
-/// **No copy of the persistent links.** There used to be one, kept up to date
-/// by three events so that [`Control::bindings`] could walk it without a lock
-/// — on a pass that already takes several. The links are read from shared
-/// state under their own lock when they are asked for, which is what makes a
-/// link event nothing more than a reason to ask again.
 #[derive(Default)]
 pub(super) struct Control {
     to_port: HashMap<ApiPortId, Mapping>,
     inputs: Slots,
     outputs: Slots,
-    /// Reused across ports rather than allocated per event; see
-    /// `SharedState::dcas_riding`.
     dcas: Vec<std::sync::Arc<AtomicState>>,
-    /// The buffers one restatement of the recording tracks reuses.
     tracks: control::TrackScratch,
 }
 
 impl Control {
     /// Drain what the client has said and reconcile the mixer against it.
-    ///
-    /// Returns whether the set of bindings may have moved, which is what tells
-    /// the caller to reopen endpoints and rebuild its wait.
     pub(super) fn update(&mut self, client: &SharedClient, mixer: &mut Processor) -> Result<bool> {
         let mut moved = false;
 
@@ -249,10 +209,6 @@ impl Control {
     }
 
     /// Which endpoints every enabled link names, and which channel of each.
-    ///
-    /// The answer is keyed on the endpoint's own identifier — `node.name` on the
-    /// node this backend published — because that is the thing an endpoint can be
-    /// reopened by. Everything else about a match is scoped to one run.
     pub(super) fn bindings(
         &self,
         client: &SharedClient,
@@ -353,11 +309,6 @@ impl Control {
 
     /// Point each bound channel at the transport index now carrying it, and tell
     /// the mixer where every strip's channels are.
-    ///
-    /// Called after the endpoints have been reopened, since that is what decides
-    /// the indices. Clearing first is what takes a binding *down*: a channel
-    /// nobody named this pass ends with no index, which is exactly a strip that
-    /// has been unpatched.
     pub(super) fn rebind(
         &mut self,
         mixer: &mut Processor,
@@ -387,14 +338,10 @@ impl Control {
             }
         }
 
-        // **Every binding arrives with a transport port of its own**, so an
-        // endpoint channel two strips are patched to is two ports and each strip
-        // gets one. It used to be one port per endpoint *channel*, which the
-        // mixer resolves to a single strip channel — rightly, since on PipeWire
-        // every strip channel has a graph port of its own — so the second patch
-        // took the first one's audio and left its cell ticked over silence. That
-        // was refused and logged here; there is nothing left to refuse. See
-        // `Endpoints::port_for`.
+        // Every binding arrives with a transport port of its own, so an endpoint
+        // channel two strips are patched to is two ports and each strip gets one.
+        // One port per endpoint channel would have the second patch take the
+        // first's audio. See `Endpoints::port_for`.
         for (binding, index) in bindings {
             let index = *index;
 
@@ -419,15 +366,10 @@ impl Control {
             register(mixer, mapping);
 
             for &index in mapping.channels.iter().flatten() {
-                // **Set, or the channel is skipped entirely.** A channel with no
-                // format does not match the graph rate — see
-                // `mixer::format_matches` — and a strip of unmatched channels is
-                // one that is patched, drawn, metered at zero, and silent. Every
-                // endpoint reaching here was opened at the graph rate, so this is
-                // that rate said once per channel.
-                //
-                // After the insert, since the format is reached through the index
-                // the insert just made.
+                // Set, or the channel is skipped: one with no format does not match
+                // the graph rate (see `mixer::format_matches`), leaving a strip
+                // patched, drawn, metered at zero and silent. After the insert,
+                // since the format is reached through the index it just made.
                 // Audio, and only audio: WASAPI opens endpoints, and an endpoint
                 // is a rendering or capture device. A MIDI port has no endpoint
                 // to be opened as one, so this backend never stands one up and
@@ -440,12 +382,6 @@ impl Control {
 }
 
 /// Tell the mixer which strip channel each transport index carries.
-///
-/// **Any number of indices may name one channel**, and the mixer's own index is
-/// keyed the right way round for it: it resolves a transport port to a strip and
-/// a channel, so a channel played out of three devices is three ports resolving
-/// to the same answer, and three capture ports landing on one channel is the
-/// same thing read the other way.
 fn register(mixer: &mut Processor, mapping: &Mapping) {
     for (channel, carried) in mapping.channels.iter().enumerate() {
         for &index in carried {
@@ -459,8 +395,6 @@ fn register(mixer: &mut Processor, mapping: &Mapping) {
 
 /// One channel of one strip, carried by one channel of one endpoint.
 pub(super) struct Binding {
-    /// The endpoint's own Windows identifier, which is what it can be reopened
-    /// by.
     pub(super) endpoint: String,
     pub(super) endpoint_channel: usize,
     pub(super) port: ApiPortId,
@@ -469,10 +403,6 @@ pub(super) struct Binding {
 }
 
 /// Which channel of its endpoint a published port carries.
-///
-/// Read from the property the publisher wrote rather than worked out from the
-/// name: see [`super::publish::CHANNEL`] for why a position cannot be turned back
-/// into an index.
 fn channel_of(port: &api::GraphPort) -> Option<usize> {
     port.props.get(super::publish::CHANNEL)?.parse().ok()
 }
@@ -522,11 +452,6 @@ pub(super) mod binding_tests {
     pub(super) type Link = (GraphLinkId, ApiPortId, u32, Direction, &'static str, bool);
 
     /// A desk with these persistent links stored on it.
-    ///
-    /// **A real desk rather than a copy of its links**, because the links are
-    /// read from shared state when the bindings are worked out; the client
-    /// handed back is what they are read through. Kept alive by the caller for
-    /// as long as the client is.
     pub(super) fn desk(links: impl IntoIterator<Item = Link>) -> Shared {
         let mut config = Config::default_desk();
 
@@ -747,14 +672,6 @@ mod initialize_tests {
     use crate::shared::Shared;
 
     /// **The desk is older than the backend, so the backend has to ask for it.**
-    ///
-    /// A client hears what changes after it exists, and everything stored — the
-    /// strips, and the rules saying which endpoint each one is patched to — was
-    /// already true before this one did. Without the ask the only events to drain
-    /// are the ones this backend itself just published for its own endpoints:
-    /// every rule is then a rule about a strip nothing has heard of, nothing
-    /// binds, and the desk runs cycles of silence over a patchbay that looks
-    /// correctly wired from the outside. Which is exactly what it did.
     #[test]
     fn a_stored_patch_only_binds_once_the_desk_has_been_asked_for() {
         let (nodes, ports) = published();
@@ -820,12 +737,6 @@ mod dca_tests {
 
     /// **A DCA rides strips that already exist, so assigning one has to reach
     /// them.**
-    ///
-    /// A strip adopts whatever DCAs ride it at the moment it is attached, and
-    /// nothing re-adopts them afterwards. So a DCA assigned while the desk is up
-    /// reaches the mixer only if the pass that drains the client restates them —
-    /// and until it did, pulling a DCA down moved nothing at all until the strip
-    /// happened to be rebuilt for some unrelated reason.
     #[test]
     fn a_dca_assigned_while_running_reaches_the_strip() {
         let dca_id = DcaId::new(1);
@@ -958,12 +869,6 @@ mod order_tests {
     use super::binding_tests::{desk, published};
 
     /// **The same desk has to bind the same way every time.**
-    ///
-    /// The rules are walked out of a map, and the order they come in decides
-    /// which endpoint is opened first, what transport index each lands on, and
-    /// which of two strips naming one endpoint channel ends up carrying it. Left
-    /// to the map that answer changed on every repatch, so patching one strip
-    /// could move another strip's audio and unpatching could move it back.
     #[test]
     fn binding_order_does_not_depend_on_the_map() {
         let (nodes, ports) = published();
@@ -1022,12 +927,6 @@ mod direction_tests {
     use crate::mixer::{PortIndex, Processor};
 
     /// **An input index and an output index are not the same index.**
-    ///
-    /// `Endpoints` counts each direction from zero, so the first capture port and
-    /// the first render port are both `PortIndex(0)` while naming entirely
-    /// different transports. Anything here that keyed on the index alone would
-    /// read the first output binding as a second claim on the first input one and
-    /// throw it away, which is what an earlier pass did.
     #[test]
     fn the_two_directions_do_not_share_an_index_space() {
         let input = ApiPortId::new(1);
@@ -1101,12 +1000,6 @@ mod fan_out_tests {
     use crate::mixer::{PortIndex, Processor};
 
     /// **One channel, two devices, both of them fed.**
-    ///
-    /// A strip channel used to hold a single transport index, so patching it to a
-    /// second endpoint overwrote the first and that device went quiet with its
-    /// cell still ticked. Both have to be carried, and the mixer's index is keyed
-    /// the right way round for it: it resolves a transport port to a strip, so
-    /// any number of ports may resolve to the same one.
     #[test]
     fn one_output_channel_reaches_every_device_on_it() {
         let port = ApiPortId::new(1);
