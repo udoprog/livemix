@@ -1,11 +1,8 @@
 //! The window that shows what the server has been logging.
 //!
-//! **The suite is the thing doing the logging.** A test drives one livemix in
-//! this very process, and there is one `tracing` subscriber per process, so a
-//! line written here goes through the same ring the window reads — which is what
-//! makes "a line arrives while the window is open" something that can be asked
-//! for rather than waited on. See `harness::Runner`, which installs
-//! `livemix::logging::collector` beside the suite's own formatter.
+//! The suite is the thing doing the logging: a test drives one livemix in this
+//! process, and there is one `tracing` subscriber per process, so a line written
+//! here goes through the same ring the window reads. See `harness::Runner`.
 //!
 //! That ring is shared with every other worker's livemix, so **nothing here
 //! counts rows**: each test narrows the window to a marker of its own and
@@ -64,9 +61,6 @@ const LEVEL_COST: &str = "[data-test='logs-level-cost']";
 const LOGS_CLOSE: &str = "//*[@data-window='logs']//*[@data-test='window-close']";
 
 /// Open the window and narrow it to one test's own lines.
-///
-/// Narrowed *before* anything is asserted, because the ring is the whole
-/// process's: every other worker's livemix is writing into it while this runs.
 async fn open_logs(driver: &TestDriver, marker: &str) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(LOGS_ENTRY).await?;
@@ -136,13 +130,6 @@ async fn choose_level(driver: &TestDriver, choice: &str) -> Result<()> {
 }
 
 /// Wait until some line on show holds `needle`.
-///
-/// The "at least one" counterpart of [`wait_lines`], for the claims that cannot
-/// count: a level is stored by a request going to the server and applied when it
-/// gets there, so a line written the instant after the press may be written
-/// before the press has landed. What that costs is writing it again, which is
-/// what this does — and therefore how many lines end up in the ring is not a
-/// thing to assert on.
 async fn wait_for_line(
     driver: &TestDriver,
     needle: &str,
@@ -159,20 +146,6 @@ async fn wait_for_line(
 }
 
 /// **Turning the level up makes the server write more, and it is remembered.**
-///
-/// The bug this is here for: the picker filtered lines already in hand, and the
-/// server writes at `info` unless `RUST_LOG` said otherwise — so asking for
-/// `debug` filtered a ring with no `debug` in it and nothing happened at all.
-/// The one direction anybody moves a log level in was the one that did nothing,
-/// and closing the window forgot the answer besides.
-///
-/// Asserted at a target of this test's own, because a target is the one thing a
-/// stored level does *not* overrule: a line at `e2e` would be let through by
-/// whatever the suite was told on the command line, and would prove nothing
-/// about the floor having moved.
-///
-/// **This is the only test that moves the level**, and it never moves it below
-/// `Info`; see this module's own documentation for why both of those matter.
 #[tracing::instrument(skip_all)]
 pub async fn the_level_reaches_the_server_and_is_remembered(
     driver: &mut TestDriver,
