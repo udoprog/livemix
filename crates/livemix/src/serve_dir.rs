@@ -1,22 +1,4 @@
 //! Serves the compiled web frontend from a directory on disk.
-//!
-//! The other half of [`crate::bundle`], and deliberately not a replacement for
-//! it: an installed livemix ships as one file and embeds what it serves, which
-//! is what `--features bundle` is. This is for the cases where the thing being
-//! served is not the thing that was compiled — a browser test run against a
-//! frontend built a moment ago, and a developer who would rather not relink the
-//! server to see a stylesheet change.
-//!
-//! It is why `crates/e2e` can run `trunk build --dist <somewhere of its own>`
-//! and point a server at it: the embedded route reads one fixed path
-//! (`crates/web/dist`, named in `rust-embed`'s attribute), so every run that
-//! used it shared one directory and a release build baked whatever was in it
-//! into the binary.
-//!
-//! Written here rather than reached for as `tower-http`'s `ServeDir` because
-//! what is wanted is exactly [`crate::bundle`]'s behaviour against a different
-//! source — the same `index.html` fallback, the same `mime_guess` — and half of
-//! that would have to be written anyway.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -47,12 +29,6 @@ pub(crate) async fn handler(root: PathBuf, uri: Uri) -> Response {
 }
 
 /// Where a requested path lands under `root`, if it lands under it at all.
-///
-/// The embedded handler gets this for free — `rust-embed` answers a key that
-/// either names a file it holds or does not exist. Reading from disk is the
-/// case where a request can *escape*, so `..` and an absolute path are refused
-/// outright rather than normalized: livemix has no authentication, and the
-/// directory it is pointed at sits inside a checkout.
 fn resolve(root: &Path, path: &str) -> Option<PathBuf> {
     if path.is_empty() {
         return None;
