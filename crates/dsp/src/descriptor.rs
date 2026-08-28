@@ -1,10 +1,4 @@
 //! What each builtin plugin has: its inputs, its outputs, and its parameters.
-//!
-//! These tables are the single place a plugin's shape is written down. The
-//! server validates and decodes stored settings with them, the audio thread
-//! addresses parameters using the constants below, and the browser builds its
-//! controls from the same list. A parameter that is not here does not exist
-//! anywhere.
 
 use api::{PluginKind, Value, ValueExt};
 
@@ -12,57 +6,28 @@ use crate::SILENCE_DB;
 
 /// The deepest attenuation an expander offers, which is total: a range at this
 /// depth is read and applied as *infinite*.
-///
-/// A gate that cannot close all the way is not a gate, so this reaches silence:
-/// [`crate::from_db`] returns exactly zero at [`crate::SILENCE_DB`], and this is
-/// its mirror, being a depth below the threshold rather than a level. It is the
-/// one control here that wants the whole of that range; the rest are set
-/// against what a signal does, not against how far down a number can go.
 const MAX_DEPTH_DB: f32 = -SILENCE_DB;
 
 /// The quietest a detector threshold is worth setting.
-///
-/// A threshold is compared against a signal, so its useful range is the range
-/// signals actually occupy. Taking it down to silence would spend nine tenths of
-/// the control's travel below anything a converter will ever produce, where
-/// every position means the same thing: always open.
 const MIN_THRESHOLD_DB: f32 = -60.0;
 
 /// The quietest a generated signal is worth asking for.
-///
-/// Below this a test signal is indistinguishable from the noise floor it is
-/// being used to look for, so the travel is spent on positions that all mean the
-/// same thing: the same argument as [`MIN_THRESHOLD_DB`], from the other side.
 const MIN_LEVEL_DB: f32 = -60.0;
 
 /// The most gain a makeup control offers.
-///
-/// Makeup only ever gives back what the detector took away, so it starts at
-/// unity and goes up. A makeup that could attenuate would be a second fader
-/// hidden inside a dynamics processor, and one wired backwards at that: it would
-/// be turning the signal down in the one place whose job is compensating for
-/// having turned it down.
 const MAX_MAKEUP_DB: f32 = 24.0;
 
 /// What a plugin input carries.
-///
-/// The distinction is the reason plugin inputs are a list at all: a detector
-/// fed from somewhere else is a *control* signal, and must never be mistaken for
-/// audio to be processed and passed on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignalRole {
-    /// Audio the plugin processes and passes on.
     Audio,
-    /// A signal the plugin only listens to.
     Control,
 }
 
 /// One of a plugin's inputs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputDesc {
-    /// A stable name, used when a send is patched to this input.
     pub name: &'static str,
-    /// What the input carries.
     pub role: SignalRole,
 }
 
@@ -73,15 +38,8 @@ pub const INPUT_AUDIO: usize = 0;
 pub const INPUT_SIDECHAIN: usize = 1;
 
 /// One of a plugin's outputs.
-///
-/// Output `0` is the main audio, the block the plugin was handed, processed in
-/// place, and every plugin has it. Anything beyond it is a *tap*: a signal the
-/// plugin can produce, which a host may or may not have somewhere to put. A
-/// plugin that declares one still has to sound right when nothing is listening,
-/// because usually nothing is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OutputDesc {
-    /// A stable name, used when this output is patched somewhere.
     pub name: &'static str,
 }
 
@@ -98,24 +56,14 @@ pub const OUTPUT_WET: usize = 2;
 /// the browser puts on screen for it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Unit {
-    /// A gain in decibels.
     Db,
-    /// A frequency in hertz, controlled and displayed logarithmically.
     Hz,
-    /// A dimensionless ratio, as in 4:1.
     Ratio,
-    /// A time constant in milliseconds.
     Ms,
-    /// A filter Q.
     Q,
-    /// A proportion of something, as a percentage of it.
     Percent,
-    /// A toggle. Stored as an integer.
     Bool,
-    /// One of a fixed set of choices. Stored as its index.
     Choice(&'static [&'static str]),
-    /// A whole number of things, such as how many bands an equalizer has.
-    /// Stored as an integer.
     Count,
 }
 
@@ -144,15 +92,10 @@ impl Unit {
 /// One of a plugin's parameters.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ParamDesc {
-    /// The key this parameter is stored under, e.g. `band[0].gain`.
     pub key: &'static str,
-    /// The smallest value it may take.
     pub min: f32,
-    /// The largest value it may take.
     pub max: f32,
-    /// The value used when nothing has been stored for it.
     pub default: f32,
-    /// What the value means.
     pub unit: Unit,
 }
 
@@ -213,14 +156,6 @@ impl ParamDesc {
     }
 
     /// A stored value as the number the audio thread works in.
-    ///
-    /// Anything unreadable (missing, the wrong storage class, or not a finite
-    /// number) becomes the default rather than reaching the DSP, so a corrupt
-    /// row degrades to a sensible plugin instead of a broken one. A number that
-    /// is merely outside the range is *clamped* into it, not discarded: that is
-    /// what makes narrowing a range safe against settings already stored under
-    /// the old one, which come back as the nearest value still offered rather
-    /// than losing what was set.
     pub fn decode(&self, value: &Value) -> f32 {
         let Some(raw) = value.as_f64() else {
             return self.default;
@@ -242,9 +177,6 @@ impl ParamDesc {
     }
 
     /// A number as the value to store for it.
-    ///
-    /// Discrete parameters are stored as integers so they read back as integers;
-    /// that is the whole reason the settings column is `ANY`.
     pub fn encode(&self, value: f32) -> Value {
         let value = if value.is_finite() {
             value.clamp(self.min, self.max)
@@ -269,14 +201,9 @@ impl ParamDesc {
 /// Everything about one builtin plugin.
 #[derive(Debug, Clone, Copy)]
 pub struct PluginDescriptor {
-    /// The plugin this describes.
     pub kind: PluginKind,
-    /// Its inputs, in index order. Index `0` is always the main audio.
     pub inputs: &'static [InputDesc],
-    /// Its outputs, in index order. Index `0` is always the main audio.
     pub outputs: &'static [OutputDesc],
-    /// Its parameters, in stable index order. The constants alongside each
-    /// plugin's table below must move with it.
     pub params: &'static [ParamDesc],
 }
 
@@ -299,10 +226,6 @@ impl PluginDescriptor {
     }
 
     /// Whether this plugin declares the output at `index`.
-    ///
-    /// What makes an index refusable rather than merely clamped: a chain pointed
-    /// at an output that does not exist would read a block nothing ever renders,
-    /// which is silence where the signal used to be.
     #[inline]
     pub fn has_output(&self, index: usize) -> bool {
         index < self.outputs.len()
@@ -337,10 +260,6 @@ static AUDIO_ONLY: &[InputDesc] = &[InputDesc {
 }];
 
 /// Inputs for a plugin whose detector can be fed from elsewhere.
-///
-/// Nothing routes a send into the sidechain yet, so it currently always falls
-/// back to the audio input. Declaring it now is what keeps the trait from having
-/// to change when something does.
 static AUDIO_AND_SIDECHAIN: &[InputDesc] = &[
     InputDesc {
         name: "in",
@@ -356,11 +275,6 @@ static AUDIO_AND_SIDECHAIN: &[InputDesc] = &[
 static MAIN_ONLY: &[OutputDesc] = &[OutputDesc { name: "out" }];
 
 /// Outputs for a plugin that can hand back the two halves of its mix as well.
-///
-/// Nothing patches a plugin output anywhere yet, so `dry` and `wet` are produced
-/// only when a host has somewhere to put them, which is never, today. Declaring
-/// them now is what keeps the trait from having to change when something does,
-/// and what lets the main output be described honestly as a mix *of* the two.
 static MAIN_DRY_AND_WET: &[OutputDesc] = &[
     OutputDesc { name: "out" },
     OutputDesc { name: "dry" },
@@ -385,26 +299,12 @@ pub mod eq {
     pub const MAX_STAGES: usize = SLOPES.len();
 
     /// How many bands an equalizer can be given.
-    ///
-    /// A ceiling rather than a fixed count: an instance's whole state is still
-    /// an array, so nothing about it ever allocates, but how much of that array
-    /// is in use is [`BAND_COUNT`] and is a thing the user sets.
     pub const MAX_BANDS: usize = 16;
 
     /// How many bands a new equalizer starts with.
     pub const DEFAULT_BANDS: usize = 4;
 
     /// How far a band or the output moves the signal, in either direction.
-    ///
-    /// Symmetric, the way an equalizer's controls are read: a band at the same
-    /// distance either side of centre does the same amount, and the curve drawn
-    /// for a cut is the mirror of the one drawn for the matching boost. A range
-    /// that boosted 30 dB and cut 120 spent almost all of its travel on cuts so
-    /// deep the band has effectively been switched off, which is what the
-    /// band's own switch is for.
-    ///
-    /// It is also how much room the editor's plot leaves either side of unity,
-    /// so a band at the top or bottom of its range is drawn rather than clipped.
     pub const MAX_GAIN_DB: f32 = 24.0;
 
     /// The other end of [`MAX_GAIN_DB`].
@@ -456,9 +356,6 @@ pub mod eq {
 }
 
 /// Build the equalizer's parameter table.
-///
-/// The bands are generated rather than written out so that they cannot drift
-/// out of the uniform layout [`eq::band`] assumes when indexing them.
 macro_rules! eq_params {
     (
         $($head:expr),* $(,)?
@@ -572,12 +469,6 @@ pub mod expander {
 
     /// The ratio the curve is actually evaluated at, which is [`GATE`]'s answer
     /// where it is on and [`RATIO`]'s where it is not.
-    ///
-    /// **One place, because three of them ask.** The audio thread configures a
-    /// shaper with it, the browser plots the very same curve beside the
-    /// controls, and the reading under the ratio slider is this number put
-    /// through `format_value`. Two of those agreeing and the third not is a
-    /// picture of a processor that is not the one running.
     #[inline]
     pub fn ratio_of(ratio: f32, gate: bool) -> f32 {
         if gate { crate::INFINITE_RATIO } else { ratio }
@@ -597,13 +488,10 @@ static EXPANDER_PARAMS: &[ParamDesc] = &[
     ParamDesc::db("makeup", 0.0, MAX_MAKEUP_DB, 0.0),
     ParamDesc::choice("detector", DETECTORS, 0),
     ParamDesc::toggle("stereo_link", true),
-    // **A switch beside the ratio rather than the top of its travel.** An
-    // infinite ratio is where an expander stops being one and is a gate, and it
-    // is the answer somebody wants outright rather than by aiming: a slider
-    // whose far end had to reach it would spend its whole useful half — 1:1 to
-    // 6:1, which is everything anybody dials — inside its first inch. So the
-    // slope is what the slider sets and *whether there is a slope at all* is
-    // this. Off, and the ratio the slider is holding is the one that comes back.
+    // A switch beside the ratio rather than the top of its travel: an infinite
+    // ratio is where an expander becomes a gate, and a slider reaching it would
+    // spend 1:1 to 6:1 inside its first inch. The slider sets the slope and this
+    // sets whether there is one; off, the slider's ratio comes back.
     ParamDesc::toggle("gate", false),
 ];
 
@@ -617,19 +505,12 @@ static EXPANDER: PluginDescriptor = PluginDescriptor {
 /// Parameter indices and layout for the reverb.
 pub mod reverb {
     /// How many delay lines the reverberator's feedback network has.
-    ///
-    /// The network's mixing matrix is a Householder reflection, which is unitary
-    /// at any size; eight lines is where the echo density stops sounding like
-    /// countable repeats and the cost is still a handful of multiplies a sample.
     pub const LINES: usize = 8;
 
     /// How many allpass stages diffuse the input before it reaches the network.
     pub const DIFFUSERS: usize = 4;
 
     /// The longest a line, or the pre-delay, may be asked to hold.
-    ///
-    /// Delay memory is provisioned once, off the audio thread, so a bound has to
-    /// exist somewhere. These are it, in milliseconds.
     pub const MAX_PREDELAY_MS: f32 = 250.0;
 
     pub const PREDELAY: usize = 0;
@@ -671,11 +552,6 @@ static REVERB: PluginDescriptor = PluginDescriptor {
 /// Parameter indices and layout for the signal generator.
 pub mod generator {
     /// What the generator produces.
-    ///
-    /// The tones come first and the noises last, so that cycling the control
-    /// walks from one family into the other rather than alternating between
-    /// them. [`is_tonal`] is the split, and it is what decides which of the
-    /// remaining controls mean anything.
     pub static WAVEFORMS: &[&str] = &["Sine", "Triangle", "Saw", "Square", "White", "Pink"];
 
     pub const SINE: usize = 0;
@@ -686,10 +562,6 @@ pub mod generator {
     pub const PINK: usize = 5;
 
     /// Whether a waveform is a tone, which is to say whether it has a frequency.
-    ///
-    /// Noise has no frequency to set and a tone has no second stream to
-    /// decorrelate, so this is what says which of the two controls a given
-    /// waveform can actually use.
     #[inline]
     pub fn is_tonal(waveform: usize) -> bool {
         waveform <= SQUARE
@@ -731,11 +603,6 @@ static GENERATOR: PluginDescriptor = PluginDescriptor {
 /// Parameter indices and layout for the peak limiter.
 pub mod limiter {
     /// The longest the limiter may be asked to look ahead.
-    ///
-    /// Lookahead is latency: the signal is held back by exactly this much so the
-    /// gain can be in place before the peak that needs it arrives. Nothing in
-    /// livemix compensates a plugin's latency on any other path, so the bound is
-    /// set where a limiter is still worth the delay it costs.
     pub const MAX_LOOKAHEAD_MS: f32 = 10.0;
 
     pub const CEILING: usize = 0;
@@ -773,10 +640,6 @@ static LIMITER: PluginDescriptor = PluginDescriptor {
 /// Parameter indices and layout for the alignment delay.
 pub mod align {
     /// The longest offset worth offering, in milliseconds.
-    ///
-    /// Sound covers a little under 35 cm per millisecond, so this is about 170
-    /// metres of air, further than any two sources in one room are apart, which
-    /// is the only thing this plugin is for.
     pub const MAX_DELAY_MS: f32 = 500.0;
 
     pub const DELAY: usize = 0;
@@ -796,16 +659,9 @@ static ALIGN: PluginDescriptor = PluginDescriptor {
 /// Parameter indices and layout for the echo.
 pub mod delay {
     /// The longest repeat, in milliseconds.
-    ///
-    /// Delay memory is provisioned for this at the highest rate, per channel, so
-    /// raising it costs every instance whether or not it is used: two seconds is
-    /// about 1.5 MB a channel.
     pub const MAX_TIME_MS: f32 = 2000.0;
 
     /// How hard the loop may be driven.
-    ///
-    /// Strictly below one, because at one the echo stops decaying and starts
-    /// accumulating: the same bound, and the same reason, as the reverb's.
     pub const MAX_FEEDBACK: f32 = 95.0;
 
     pub const TIME: usize = 0;
