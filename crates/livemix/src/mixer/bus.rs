@@ -1,8 +1,4 @@
 //! Buses: the mix stage between input ports and output ports.
-//!
-//! A bus is a *mix*, not a matrix of crosspoints. Its sources are summed at the
-//! bus's own channel width, run through one master strip, and the finished
-//! signal is then handed to each destination.
 
 use api::{
     BusId as ApiBusId, ChainHost, ChannelMap, Insertion, Kind, MAX_CHANNELS, PortId as ApiPortId,
@@ -21,39 +17,21 @@ use super::{
 /// The processing state of one source feeding a bus.
 #[derive(Default, Clone)]
 pub(crate) struct BusInputMix {
-    /// The api-level identifier of the source port.
     pub(crate) port: ApiPortId,
-    /// Whether this source is routed into the bus at all.
     pub(crate) enabled: bool,
-    /// Whether an in-place solo leaves this send standing: it is soloed or solo
-    /// safe itself, or the port it reads or the bus it feeds is. See
-    /// [`InputPort::solo_open`].
     pub(crate) solo_open: bool,
-    /// Where this route reads the source signal, relative to the source fader.
     pub(crate) insertion: Insertion,
-    /// Which source channels feed which bus channels. Unset means the natural
-    /// fold between the two layouts applies.
     pub(crate) channels: ChannelMap,
     pub(crate) dynamics: Dynamics,
-    /// How this source sits between the bus channels it is delivered into,
-    /// applied alongside its own fader.
     pub(crate) balance: Balance,
     pub(crate) analysis: Analysis,
 }
 
 /// The processing state of one destination the bus mix is delivered to.
-///
-/// The mix has already passed the bus fader and both of its chains, so a
-/// destination is nothing but a channel assignment.
 #[derive(Default, Clone)]
 pub(crate) struct BusOutputMix {
-    /// The api-level identifier of the destination port.
     pub(crate) port: ApiPortId,
-    /// Whether this slot is a destination of the bus at all, as opposed to a
-    /// port that merely shares its index.
     pub(crate) routed: bool,
-    /// Which bus channels feed which destination channels. A map that assigns
-    /// nothing delivers nothing, which the mix resolves rather than this flag.
     pub(crate) channels: ChannelMap,
 }
 
@@ -70,13 +48,7 @@ impl BusId {
 
 /// A bus: one mix, as wide as its own channel layout, summed from the sources
 /// routed into it and delivered to the ports routed out of it.
-///
-/// Both sides are indexed by port slot, so a route is found without a search and
-/// survives a port changing its layout. The two `..._slots` lists are the sparse
-/// set of enabled entries, rebuilt on the control plane so the callback never
-/// scans a slot that routes nothing.
 pub(crate) struct BusData {
-    /// The associated bus identifier.
     pub(crate) id: ApiBusId,
     // Every source ever routed into this bus, indexed by input slot.
     pub(crate) inputs: Vec<BusInputMix>,
@@ -104,27 +76,13 @@ pub(crate) struct BusData {
     // what a link with no channel map of its own folds through: a mono bus sums
     // a stereo source on the way in, a stereo bus keeps both channels apart.
     pub(crate) kind: Kind,
-    /// What this bus carries. A MIDI bus is a merge point — everything a bus
-    /// already is with the summing taken out — and takes the path in
-    /// [`super::Processor::merge_buses`] instead of [`BusData::mix`].
     pub(crate) signal: Signal,
-    /// This cycle's merged messages, where the bus carries MIDI. The
-    /// counterpart of [`BusData::scratch`], which is the same thing for samples.
     pub(crate) events: Events,
-    /// What each destination has been left sounding, indexed by output slot.
-    ///
-    /// One per *route out of the bus* rather than one for the bus, for the same
-    /// reason a direct out has its own: muting the bus closes every path leaving
-    /// it, and each destination is holding what it was sent rather than what the
-    /// bus merged. See [`super::DirectOutMix::notes`].
     pub(crate) notes: Vec<Notes>,
 }
 
 impl BusData {
     /// Recompute the sparse lists of enabled slots on either side of the bus.
-    ///
-    /// Runs on the control plane whenever a link is enabled or disabled, so the
-    /// mix walks only the routes that carry something.
     pub(crate) fn rebuild_routes(&mut self) {
         self.input_slots.clear();
         self.input_slots.extend(
@@ -200,17 +158,11 @@ impl BusData {
 
             let source_channels = input.channels.len();
 
-            // A soloed send reaches the cue whether or not anything in its path
-            // is muted. The cue is how a signal is *found*, so it is deliberately
-            // the one thing a mute does not reach, both the source's and this
-            // route's own; see [`InputPort::source_cue`]. It is done here, ahead
-            // of the mute check below, precisely because a muted source
-            // contributes nothing to the mix and would otherwise never be
-            // offered to the cue at all.
-            //
-            // A soloed send is heard as the send, not as the source: the signal
-            // where this route reads it, carrying the source fader, and this
-            // route's own fader when the cue is taken after one.
+            // A soloed send reaches the cue whether or not anything in its path is
+            // muted: the cue is how a signal is found, so it is the one thing a mute
+            // does not reach. Ahead of the mute check below, since a muted source
+            // would otherwise never be offered at all. Heard as the send rather than
+            // the source. See [`InputPort::source_cue`].
             if link.dynamics.cued() && solo.cues() {
                 let (link_start, link_end) = if solo.ignores_mute {
                     link.dynamics.cue_ramp()
@@ -473,18 +425,6 @@ impl BusData {
 }
 
 /// Take a copy of the bus mix at one point, for every track recording it.
-///
-/// Capture reads what arrived at a point, and [`play_at`] sums in after it, so a
-/// track can never record itself; see [`super::Captures`].
-///
-/// A bus is the easy one of the three hosts: every point is a block by the time
-/// it is offered, because the fader is applied to the summed signal in place
-/// rather than folded into each route. So there is no ramp to hand a capture and
-/// nothing to materialize for an injection.
-///
-/// A function rather than a closure because the two of these are interleaved
-/// with the writes that move the signal between points: a closure would pin one
-/// inferred lifetime across all four calls, and a `fn` is generic over them.
 fn capture_at(
     captures: &mut Captures,
     track: TrackTarget,
