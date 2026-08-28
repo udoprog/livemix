@@ -1,51 +1,30 @@
 //! What a peer offers, as something the patchbay can see.
 //!
-//! # A node out there, not a strip on the desk
+//! A node out there, not a strip on the desk. livemix already models things you
+//! can wire to — [`api::GraphNode`] and [`api::GraphPort`], drawn by the patchbay,
+//! named by a [`api::Rule`], wired by a `graph_links` row — and a peer's offers
+//! are exactly that, so every mechanism already there works unchanged. The
+//! alternative was a row in `ports`: a strip with a fader nothing can move, a
+//! migration, and a routing matrix drawing strips that are not strips.
 //!
-//! livemix already models *things you can wire to*: [`api::GraphNode`] and
-//! [`api::GraphPort`], published into shared state, drawn by the patchbay, named
-//! by a [`api::Rule`], and wired by a stored `graph_links` row. A peer's offers
-//! are exactly that, so they are published as exactly that — and every mechanism
-//! already there works unchanged.
+//! It also buys the promise a link has to keep: a rule naming a peer's port
+//! survives that peer going away, for the reason a rule naming an unplugged
+//! interface does — what is stored is the name and not the connection.
 //!
-//! The alternative was a row in `ports`: a strip with a fader nothing can move,
-//! a column saying where it is fed from, a migration, and a routing matrix
-//! drawing strips that are not strips. What this costs instead is an identifier
-//! scheme, below, and one check in the link reconciler.
-//!
-//! It also buys the promise a link has to keep. A rule naming a peer's port
-//! survives that peer going away for the very same reason a rule naming an
-//! unplugged interface does — nothing is pruned, because what is stored is the
-//! name and not the connection.
-//!
-//! # Identifiers
-//!
-//! A global id is PipeWire's, and these are not, so they are drawn from a range
-//! PipeWire cannot reach: the daemon hands out small sequential numbers, and
-//! [`REMOTE_BIT`] is the top one. That is what makes [`is_remote`] a single
-//! check, which is what the link reconciler needs — a rule may match a peer's
-//! port and a peer's port is not something the daemon can be asked to wire.
+//! Identifiers are drawn from a range PipeWire cannot reach, the daemon handing
+//! out small sequential numbers and [`REMOTE_BIT`] being the top one. That makes
+//! [`is_remote`] a single check, which is what the link reconciler needs: a rule
+//! may match a peer's port, and that is not something the daemon can wire.
 
 use api::{Direction, GlobalId, GraphNode, GraphPort, Props};
 
 use super::stream::LinkId;
 
 /// The bit that says a global id is a peer's rather than the daemon's.
-///
-/// A global is a `u32` and PipeWire hands them out from zero upwards, a few
-/// hundred in a busy session — so the top bit is not a range it competes for, it
-/// is a range it never enters. Checked rather than trusted: see [`is_remote`],
-/// which is what stops the daemon being asked to wire a port that exists only in
-/// livemix's own idea of the graph.
 pub(crate) const REMOTE_BIT: u32 = 1 << 31;
 
 /// How many bits of an identifier the stream takes, leaving the rest for the
 /// link.
-///
-/// Sixteen and fifteen. A link wraps after thirty-two thousand of them, which is
-/// a reconnection every second for nine hours — and wrapping is harmless anyway,
-/// because a link's identifiers are taken down when it closes: two links that
-/// share a number are never published at the same time.
 const STREAM_BITS: u32 = 16;
 
 /// Whether a global id names something a peer offered.
@@ -55,28 +34,11 @@ pub(crate) fn is_remote(id: GlobalId) -> bool {
 }
 
 /// Whose ports these are.
-///
-/// **The machine, not the link, and that distinction is the whole of what this
-/// type is for.** A link is one socket: it ends when the network hiccups and the
-/// next one is a different conversation with different numbers. What is drawn in
-/// a patchbay and named by a stored rule has to outlive that, or a rule naming a
-/// peer's port stops matching the first time the far end restarts — which is the
-/// one promise this design rests on ("what is stored is the name, not the
-/// connection").
-///
-/// A machine with no name of its own falls back to the link, which is honest
-/// rather than good: such a peer's rules do not survive a reconnection, and it
-/// is already the build that cannot be subscribed to either.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Whose(u32);
 
 impl Whose {
     /// Narrowed to what an identifier has room for.
-    ///
-    /// Fifteen bits, so two machines collide once in thirty-two thousand — the
-    /// same odds two links already had, and the same consequence: two peers
-    /// drawn as one box. Worth knowing about; not worth a lookup table on a path
-    /// that has to answer without one.
     pub(crate) fn of(machine: Option<api::MachineId>, link: LinkId) -> Whose {
         let raw = match machine {
             Some(machine) => machine.get(),
@@ -88,20 +50,11 @@ impl Whose {
 }
 
 /// The node one machine's offers are published under.
-///
-/// One node per machine rather than one per offer, because that is what a peer
-/// *is* to the patchbay: a box with ports on it, exactly like the interface
-/// beside it in the same window. And one per *machine* rather than per link, so
-/// that the box is the same box when the far end comes back.
 pub(crate) fn node_of(whose: Whose) -> GlobalId {
     GlobalId::new(REMOTE_BIT | (whose.0 << STREAM_BITS))
 }
 
 /// The port one offer is published under.
-///
-/// The machine in the high half and the stream in the low half, so an id says
-/// whose it is without a lookup — which is what makes forgetting a peer's ports
-/// a filter rather than a table.
 pub(crate) fn port_of(whose: Whose, stream: peer::StreamId) -> Option<GlobalId> {
     // **A stream past sixteen bits is refused rather than folded**, which is
     // what this used to claim while masking: two streams landing on one
@@ -126,29 +79,16 @@ pub(crate) fn belongs_to(id: GlobalId, whose: Whose) -> bool {
 }
 
 /// One offer, as the end that heard it holds it.
-///
-/// The wire's own [`peer::Offer`] borrows its name from the frame it arrived in,
-/// and what is published outlives that frame — so this is the owned form, and
-/// the only place the two differ.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Shown {
     pub(crate) stream: peer::StreamId,
     pub(crate) name: String,
     pub(crate) midi: bool,
-    /// How many samples are in one block on it, or zero for a sequence.
-    ///
-    /// Kept because it is what the handover is sized by: a ring holding blocks
-    /// has to be built for the size of one, and that size is the far end's to
-    /// state.
     pub(crate) frames: u32,
     pub(crate) accepts: bool,
 }
 
 /// What to publish for one link's offers.
-///
-/// Answered rather than written, so the part with the reasoning in it is the
-/// part that can be tested: what goes into shared state is a list of nodes and
-/// ports, and whether it is the right list is the whole question.
 pub(crate) fn publish(
     whose: Whose,
     peer_name: &str,
@@ -264,12 +204,6 @@ mod tests {
 
     /// **A machine keeps its identifiers across a reconnection, and that is the
     /// whole point of naming one by machine rather than by link.**
-    ///
-    /// A link is one socket: it ends when the network hiccups and the next one
-    /// is a different conversation. What a patchbay draws and a stored rule
-    /// names has to outlive that, or a rule naming a peer's port stops matching
-    /// the first time the far end restarts — which is the promise this design
-    /// rests on and which it did not keep until this was keyed on the machine.
     #[test]
     fn a_machine_is_the_same_machine_on_a_new_link() {
         let machine = api::MachineId::new(0x1f);
