@@ -1,13 +1,4 @@
 //! Taking a WAV that livemix did not record into a lane.
-//!
-//! **The bytes are kept as they arrived.** No transcoding, no resampling and no
-//! rewriting: what the header says the file holds is recorded beside it
-//! (`api::SampleFormat`) and is what every reader is handed afterwards. That is
-//! the same rule the rest of this module follows for the files livemix *did*
-//! write — no recorded file is ever rewritten — applied to one it did not.
-//!
-//! It is also why an import is cheap and cannot half-succeed: one write, and the
-//! rows that name it go down afterwards.
 
 use anyhow::{Context, Result, bail};
 
@@ -15,25 +6,15 @@ use super::{Files, file};
 
 /// What a file turned out to be, once it was read well enough to be sure it is
 /// one.
-///
-/// Everything a recording row needs and nothing else. The name is the caller's,
-/// because the stem is built from an identifier the caller drew before any of
-/// this ran; see the `/tracks/import` route for why the file has to exist before
-/// anything names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Imported {
     pub(crate) rate: u32,
     pub(crate) channels: u8,
     pub(crate) format: api::SampleFormat,
-    /// How long it is, in frames. **What bounds a resize**, and the reason the
-    /// header is read at all rather than the bytes simply being stored.
     pub(crate) frames: u64,
 }
 
 /// What a WAV header says it holds, or an error saying it is not one.
-///
-/// Read from the bytes in memory before anything is written, so a file that is
-/// not audio leaves nothing behind on the disk to collect.
 pub(crate) fn describe(bytes: &[u8]) -> Result<Imported> {
     let reader =
         hound::WavReader::new(std::io::Cursor::new(bytes)).context("Reading the WAV header")?;
@@ -79,11 +60,6 @@ pub(crate) fn describe(bytes: &[u8]) -> Result<Imported> {
 }
 
 /// Read a WAV, then write it into the tracks directory under `stem`.
-///
-/// **Described before it is written**, so a body that is not a WAV is refused
-/// without leaving a file nobody named — which `tracks::store::reap` would
-/// collect, but only after a round of it, and only because it happened to be
-/// unreferenced rather than because it was never wanted.
 pub(crate) fn store(files: &Files, stem: &str, bytes: &[u8]) -> Result<Imported> {
     let imported = describe(bytes)?;
     let path = file::wav_path(files.directory(), stem);
