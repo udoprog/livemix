@@ -1,10 +1,4 @@
 //! What a plugin is doing, drawn from what the plugin is doing.
-//!
-//! Both curves here are evaluated with the very functions the audio backend
-//! runs: an equalizer's response comes from the same [`dsp::Coeffs`] its filters
-//! use, and a dynamics processor's transfer curve from the same gain computer
-//! its samples go through. Neither restates the DSP, so neither can drift from
-//! it.
 
 use std::fmt::Write;
 
@@ -17,11 +11,6 @@ use crate::components::{MeterConfig, meter_stops};
 use crate::state::Plugin;
 
 /// How finely the equalizer response is sampled across the plot.
-///
-/// The plot is [`Viewport::width`] units wide and stretched to whatever width its
-/// panel has, so this is a little finer than a point per two units: a segment
-/// stays under a couple of pixels at any size, and a bell reads as a curve
-/// rather than as the corners of one.
 const EQ_CURVE_POINTS: usize = 640;
 
 /// How finely a dynamics transfer curve is sampled. Its plot is a small square
@@ -30,23 +19,10 @@ const TRANSFER_POINTS: usize = 160;
 
 /// How far past an edge a curve is still plotted, as a multiple of the plot's
 /// own size.
-///
-/// A curve leaves the picture rather than flattening against it (see
-/// [`Viewport::curve_y_of`]), but it cannot be left unbounded: a notch
-/// evaluates to negative infinity and a bypassed cascade can be evaluated at a
-/// frequency where the magnitude is not a number at all, and either one written
-/// into a `points` attribute takes the whole polyline with it. One plot-size of
-/// overshoot is far more than enough for the segment crossing the edge to have
-/// the slope it actually has, which is the only part still on screen.
 const CURVE_OVERSHOOT: f64 = 1.0;
 
 /// A value that has left the plot, held to something that can be written into a
 /// path.
-///
-/// The clamp is not a range the curve is being fitted into (that is exactly
-/// what this exists to stop); it is a guard on the arithmetic. `NaN` is read as
-/// the far side of the bottom, since a magnitude that is not a number is not a
-/// level that is being heard.
 fn bounded(value: f64, size: f64) -> f64 {
     let overshoot = size * CURVE_OVERSHOOT;
 
@@ -58,26 +34,14 @@ fn bounded(value: f64, size: f64) -> f64 {
 }
 
 /// How a curve maps frequency and level onto a plot.
-///
-/// Shared with the analyzer so an overlaid response lands exactly on the
-/// spectrum it is describing, rather than on its own idea of the same axes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Viewport {
-    /// Plot width in viewBox units.
     pub(crate) width: f64,
-    /// Plot height in viewBox units.
     pub(crate) height: f64,
-    /// The frequency at the left edge.
     pub(crate) f_min: f64,
-    /// The frequency at the right edge.
     pub(crate) f_max: f64,
-    /// Fraction reserved for the linear DC-to-20 Hz band before the
-    /// logarithmic portion begins.
     pub(crate) zero_fraction: f64,
-    /// How many dB below the top of the plot the bottom sits.
     pub(crate) floor_db: f64,
-    /// How many dB above unity the plot can show. Zero for the analyzer, whose
-    /// top is full scale; an equalizer panel needs room for a boost.
     pub(crate) ceiling_db: f64,
 }
 
@@ -124,24 +88,11 @@ impl Viewport {
     }
 
     /// A level as a y in viewBox units, linear in decibels.
-    ///
-    /// Clamped to the plot, because this places things that only mean anything
-    /// while they can be seen: a grid line, the label naming it, the handle a
-    /// band is dragged by. A curve is the exception and uses
-    /// [`Self::curve_y_of`].
     pub(crate) fn y_of(&self, db: f64) -> f64 {
         self.curve_y_of(db).clamp(0.0, self.height)
     }
 
     /// A level as a y in viewBox units, allowed to leave the plot.
-    ///
-    /// A curve is the one thing here that still means something outside the
-    /// picture. A band boosted past the top of the plot is at the top *and
-    /// still climbing*, and a clamp draws it as a shelf that levels off at
-    /// whatever value the axis happens to stop at: a shape the equalizer does
-    /// not have, at a frequency it is not flat at. So the sample is left where
-    /// it lands and the SVG viewport clips it, which is what a response running
-    /// off the top of a plot looks like.
     pub(crate) fn curve_y_of(&self, db: f64) -> f64 {
         let span = self.ceiling_db + self.floor_db;
 
@@ -160,14 +111,6 @@ impl Viewport {
 }
 
 /// The frequency response of one equalizer, sampled across the plot.
-///
-/// Sums every engaged section's magnitude, which is what a cascade of biquads
-/// does to a signal, and is therefore the curve the equalizer actually has.
-///
-/// Points rather than a finished string, because two things are drawn from the
-/// same samples (the curve, and the area between it and unity), and a few
-/// hundred biquad evaluations is not worth doing twice for one frame of one
-/// equalizer.
 fn eq_samples(plugin: &Plugin, rate: f32, view: &Viewport) -> Vec<(f64, f64)> {
     let mut sections: Vec<Coeffs> = Vec::new();
     let rate = rate.max(1.0);
@@ -279,17 +222,6 @@ fn points_of(samples: &[(f64, f64)]) -> String {
 }
 
 /// The area between an equalizer's curve and unity, as an SVG path.
-///
-/// What is filled is the *departure from flat*: a boost fills up from the 0 dB
-/// line to the curve, a cut fills down from it, and an equalizer doing nothing
-/// fills nothing at all. That is the reading a mixer's equalizer display has,
-/// and it is why the fill is bounded by unity rather than by an edge of the
-/// plot: an area measured from the top of the plot would be at its largest when
-/// the equalizer was flat.
-///
-/// The path closes back along the unity line, so where the curve crosses it the
-/// outline self-intersects and each lobe is filled on its own. Both fill rules
-/// give the same answer for that, so the default is left alone.
 fn eq_area(samples: &[(f64, f64)], view: &Viewport) -> String {
     let (Some((first_x, _)), Some((last_x, _))) = (samples.first(), samples.last()) else {
         return String::new();
@@ -309,10 +241,6 @@ fn eq_area(samples: &[(f64, f64)], view: &Viewport) -> String {
 
 /// The frequency response of every engaged equalizer on a target, drawn over an
 /// existing plot.
-///
-/// Used by the analyzer to lay a channel's equalizer curve over that channel's
-/// own spectrum, so what the filter is doing can be read against what it is
-/// doing it to.
 #[derive(Properties, PartialEq)]
 pub(crate) struct OverlayProps {
     pub(crate) plugins: Vec<Plugin>,
@@ -322,42 +250,15 @@ pub(crate) struct OverlayProps {
 }
 
 /// How many steps the shading over a pass filter's stopband fades in.
-///
-/// It is following a rolloff that is a straight line on these axes, so a handful
-/// of stops is already indistinguishable from the curve itself.
 const PASS_SHADE_STOPS: usize = 12;
 
 /// The attenuation at which a pass filter's shading reaches its darkest.
-///
-/// Not the plot's whole range: a filter is *audibly* finished long before it
-/// stops measuring, and shading that only deepened fully at the bottom of the
-/// plot would leave the region a highpass has plainly emptied looking half
-/// removed.
 const PASS_SHADE_FULL_DB: f64 = 24.0;
 
 /// How dark that darkest ever gets.
-///
-/// Short of opaque, deliberately. What is under the shading is the spectrum in
-/// the very region a pass filter exists to let you inspect: whether there is
-/// anything down there still worth cutting, and how much of it the filter is
-/// actually taking. Ink that answered "what has been removed" by removing it
-/// from the picture as well would be hiding the one thing being looked for.
 const PASS_SHADE_MAX: f64 = 0.5;
 
 /// The shading over what an enabled pass filter has taken out.
-///
-/// A highpass passes what is high, so what it removes is *below* its corner and
-/// the shading is against the left edge of the plot; a lowpass is the mirror of
-/// it against the right. Only the ends of the plot are ever shaded, never the
-/// middle: this says what is no longer there, where the fill under the curve
-/// says what is being done to what remains.
-///
-/// The opacity follows the filter's own attenuation rather than being a block
-/// bounded at the corner. A corner is the -3 dB point, not a wall (a 12 dB per
-/// octave highpass at 80 Hz still passes most of what sits at 60), and a hard
-/// edge there would be claiming the filter removed something it did not. Fading
-/// it along the rolloff also makes the slope visible: a steeper filter darkens
-/// sooner, which is the difference between the two settings.
 fn pass_shading(plugin: &Plugin, rate: f32, view: &Viewport) -> Html {
     let mut window = [Coeffs::BYPASS; eq::MAX_STAGES];
     let mut shades = Vec::new();
@@ -521,24 +422,13 @@ const SQ_MAX_DB: f64 = 0.0;
 #[derive(Properties, PartialEq)]
 pub(crate) struct TransferProps {
     pub(crate) plugin: Plugin,
-    /// The audio on its way past, in dBFS: what arrives and what leaves.
     pub(crate) input_db: f32,
     pub(crate) output_db: f32,
-    /// The level the detector reached, which is the key when one is routed.
-    ///
-    /// Where the plugin sits along its curve, and so where the operating point
-    /// is plotted, never the audio, which under a sidechain is a different
-    /// signal entirely and would put the dot somewhere the curve does not go.
     pub(crate) detector_db: f32,
     pub(crate) reduction_db: f32,
 }
 
 /// The transfer curve of a dynamics plugin: input level across, output level up.
-///
-/// Shows the unity diagonal for reference, the curve the plugin follows, the
-/// threshold it turns at, and a point riding the curve at whatever the signal is
-/// doing right now. A bypassed plugin draws the same curve greyed, so what it
-/// *would* do stays legible while it is out of circuit.
 #[function_component(TransferCurve)]
 pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
     let plugin = &props.plugin;
@@ -724,17 +614,11 @@ struct DynamicsLevelProps {
     reverse: bool,
     #[prop_or(true)]
     active: bool,
-    /// The one reading the plugin exists to produce, drawn wide and up against
-    /// the plot. Only gain reduction is ever this.
     #[prop_or_default]
     prominent: bool,
 }
 
 /// A dynamics readout using the same segmented indicator as the channel meters.
-///
-/// Drawn directly rather than through [`crate::components::Meter`]: this shows a
-/// plugin's own operating point, which is already smoothed by the detector that
-/// produced it, and adding meter ballistics on top would show neither.
 #[function_component(DynamicsLevel)]
 fn dynamics_level(props: &DynamicsLevelProps) -> Html {
     let class = classes!(
@@ -805,18 +689,6 @@ fn reduction_fraction(db: f32) -> f64 {
 }
 
 /// A level, or a dash when there is nothing to show.
-///
-/// **No unit, because none of them carries one.** Every reading in this run is
-/// decibels and they are read as a group, so the unit said four times is three
-/// characters of column reserved four times over — and the column is what pushed
-/// the bars apart, since a bar is thin and `-77.6 dB` is six times its width.
-///
-/// It used to be stated on every one of them, on the argument that a number with
-/// no unit *beside numbers that have one* reads as a different kind of quantity.
-/// That is true and is why they all lose it together: what the argument objects
-/// to is one reading being spelled differently from its neighbours, not the unit
-/// being left out. The run says it once instead ([`UNIT`]), where a run of
-/// meters says everything else about itself.
 fn fmt_db(db: f32) -> String {
     if !db.is_finite() || db <= dsp::SILENCE_DB {
         return "-".to_owned();
@@ -830,10 +702,6 @@ const UNIT: &str = "dB";
 
 /// The visualization a dynamics plugin has, beyond its own controls: a level
 /// against a level, which nothing else on screen does.
-///
-/// An equalizer's own visualization is its editor (see
-/// [`crate::components::eq`]) because its curve is a thing to be dragged rather
-/// than only read.
 pub(crate) fn transfer(plugin: &Plugin, levels: api::PluginLevels) -> Html {
     html! {
         <TransferCurve
