@@ -69,10 +69,6 @@ pub struct Buffer {
     pub(crate) id: u32,
     pub metas: Vec<Meta>,
     pub datas: Vec<Data>,
-    /// Internal bit set indicating which mix is using this buffer.
-    ///
-    /// A value of `0` indicates that the buffer is available. This is only used
-    /// for output buffers.
     mixes: Cell<u128>,
 }
 
@@ -100,13 +96,6 @@ impl Buffer {
     }
 
     /// The bit in [`Buffer::mixes`] tracking the given mix.
-    ///
-    /// Mix ids are assigned per port and recycled as links come and go, so in
-    /// practice they stay well below [`MIX_BITS`]. Ids beyond that -- including
-    /// [`MixId::INVALID`] -- fold onto the last bit rather than shifting out of
-    /// range, which would panic in a debug build. Sharing a bit is safe in the
-    /// direction that matters: it can only keep a buffer reserved for longer
-    /// than necessary, never hand it out while a peer still holds it.
     #[inline]
     fn mix_bit(mix_id: MixId) -> u128 {
         1 << (mix_id.into_u32() as usize).min(MIX_BITS - 1)
