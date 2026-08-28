@@ -49,22 +49,11 @@ const VERSION: u32 = 1;
 #[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
-    /// Keyed by the name the device is published under, which is `node.name` in
-    /// the graph model and, on WASAPI, the endpoint's own stable Windows
-    /// identifier. A loopback is published under a name of its own and so is a
-    /// separate entry, which is right: it is a separate stream, opened
-    /// separately, with a FIFO of its own.
-    ///
-    /// A map rather than a list of pairs so that one device's entry is written
-    /// and read by name. Empty is the ordinary state and is left out entirely.
     #[musli(default, skip_encoding_if = BTreeMap::is_empty)]
     periods: BTreeMap<String, u32>,
 }
 
 /// A wanted period per device, for the devices anybody has said anything about.
-///
-/// Absent from the map is the ordinary case and means "whatever the desk is
-/// asking for", which is the clock endpoint's period. See the module docs.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct DevicePeriods {
     periods: BTreeMap<String, u32>,
@@ -78,18 +67,11 @@ impl DevicePeriods {
     pub const SCOPE: ConfigScope = ConfigScope::Global;
 
     /// What `device` is asked to run at, or `None` for nobody having said.
-    ///
-    /// The name is the one the device is published under; see [`Stored`].
     pub fn get(&self, device: &str) -> Option<u32> {
         self.periods.get(device).copied()
     }
 
     /// Ask `device` for `period`, or take back the ask with `None`.
-    ///
-    /// **Taking it back removes the entry rather than storing a zero.** Absent
-    /// is the state the map is mostly in, and it is the one that means "whatever
-    /// the desk is asking for" — a sentinel would be a second spelling of it,
-    /// and the map would grow an entry for every device anybody ever looked at.
     pub fn set(&mut self, device: &str, period: Option<u32>) {
         match period {
             Some(period) => {
@@ -138,13 +120,6 @@ impl DevicePeriods {
 }
 
 /// Hold a wanted period inside what livemix can actually process.
-///
-/// **The same bounds the desk's own buffer size is held to, and for the same
-/// reason**: they are limits on what livemix can be asked, not on what a
-/// particular device will take. What *that* device reports is a fact about this
-/// minute — it may not be plugged in — so it is warned about and never
-/// corrected, and a setting made on one machine still says what it meant on
-/// another.
 fn clamp(period: u32) -> u32 {
     period.clamp(GraphConfig::MIN_QUANTUM, GraphConfig::MAX_QUANTUM)
 }
