@@ -1,34 +1,23 @@
-//! Where livemix's *files* live, as something that can be answered more than one
+//! Where livemix's files live, as something that can be answered more than one
 //! way.
 //!
-//! Everything here is about recordings: a take's audio and the summary beside
-//! it. Nothing else livemix writes goes through this — the database is the
-//! database's own, and the desktop entry an install writes is a fact about the
-//! desktop rather than about a mixer.
+//! Everything here is about recordings: a take's audio and the summary beside it.
+//! The database is the database's own, and a desktop entry is a fact about the
+//! desktop.
 //!
-//! # Why
+//! The browser suite runs a livemix per test, and one that writes takes writes them
+//! somewhere: a directory to make, one to remove, and a killed run leaving both
+//! behind. None of that is what the suite is testing.
 //!
-//! The browser suite runs a livemix per test, and a livemix that writes takes
-//! writes them *somewhere*: a directory to make, a directory to remove, and a
-//! run that was killed leaving both behind. None of that is what the suite is
-//! testing. Nothing here doubts that a filesystem works.
+//! Four operations, deliberately: open, create, list, remove. Reading and writing a
+//! file whole are provided on top of those handles rather than asked of a backend,
+//! and encoding WAV, folding a summary and reaping unnamed files stay in `tracks`
+//! and run the same either way. An abstraction offering `read_wav` would be one
+//! where the two backends could disagree about what a WAV is.
 //!
-//! # How little there is of it
-//!
-//! **Four operations, deliberately.** Open, create, list, remove — everything a
-//! take needs and nothing more. Reading a file whole and writing one whole are
-//! *provided* on top of those two handles rather than asked of a backend; and
-//! encoding and decoding WAV, building and folding a waveform summary, deciding
-//! which files nothing names any more all stay in `tracks` and run the same
-//! either way, which is the point. An abstraction that offered `read_wav` would
-//! be one where the memory backend and the real one could disagree about what a
-//! WAV is.
-//!
-//! A [`Handle`] is `Read + Write + Seek` whichever backend made it, because that
-//! is what `hound` asks of a WAV: the reader seeks to a frame and the writer
-//! goes back to patch the header once it knows how long the take turned out to
-//! be. Buffering is the caller's (`BufReader`/`BufWriter`), as it was when this
-//! was a `File`.
+//! A [`Handle`] is `Read + Write + Seek` whichever backend made it, because that is
+//! what `hound` asks of a WAV. Buffering is the caller's, as it was when this was a
+//! `File`.
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -36,59 +25,26 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// One open file, however it is being kept.
-///
-/// Blanket-implemented, so a backend hands back whatever it already has rather
-/// than wrapping it in something of this module's own.
-///
-/// `Send + Sync` because a take's writer is held by [`crate::tracks::Store`]
-/// across the blocking hops it makes, and the whole application future has to
-/// stay `Send` — which a `File` gave for free and a handle behind a `Box` has to
-/// promise. Both backends here are: a `File` is, and a buffer behind an
-/// `Arc<Mutex<_>>` is.
 pub trait Handle: Read + Write + Seek + Send + Sync + 'static {}
 
 impl<T> Handle for T where T: Read + Write + Seek + Send + Sync + 'static {}
 
 /// Where a take's audio is kept.
-///
-/// **A path is still a path.** Both backends are addressed the same way, by the
-/// same names `tracks` builds, so nothing above here has to know which one it is
-/// talking to — including the browser, which is shown the directory a take is in
-/// whether or not that directory is anywhere.
 pub trait Storage: Send + Sync + 'static {
     /// Open `path` for reading.
-    ///
-    /// The error is an [`io::Error`] rather than something of this crate's,
-    /// because callers act on [`io::ErrorKind::NotFound`]: a summary that is not
-    /// there is rebuilt, where one that will not open is a fault worth logging.
     fn open(&self, path: &Path) -> io::Result<Box<dyn Handle>>;
 
     /// Create `path`, truncating whatever was there, and make any directories it
     /// needs on the way.
-    ///
-    /// Making the parents is this call's job rather than a fifth operation: a
-    /// caller that had to ask separately is a caller that can forget, and there
-    /// is no case here where a missing parent means anything but "make it".
     fn create(&self, path: &Path) -> io::Result<Box<dyn Handle>>;
 
     /// Every file directly in `directory`.
-    ///
-    /// A directory that does not exist is empty rather than an error: a mixer
-    /// that has never recorded anything has nothing to tidy, which is not a
-    /// problem to report.
     fn list(&self, directory: &Path) -> io::Result<Vec<PathBuf>>;
 
     /// Remove `path`.
     fn remove(&self, path: &Path) -> io::Result<()>;
 
     /// Read the whole of `path`.
-    ///
-    /// **Provided, and a backend has no business replacing it**: it is `open`
-    /// and a loop, and a second implementation of that is a second chance for
-    /// two backends to disagree about something neither of them decides. The
-    /// same goes for [`Storage::write`]. They are here rather than beside the
-    /// trait because a caller wants them as methods — everything else it does
-    /// with a storage is one.
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         let mut file = self.open(path)?;
         let mut bytes = Vec::new();
@@ -147,15 +103,6 @@ impl Storage for Disk {
 }
 
 /// Memory, which is what a test has.
-///
-/// **The same file, not a copy of it.** A take being played while it is still
-/// being recorded is two handles on one buffer, exactly as two file descriptors
-/// on one file are: what a reader sees is whatever the writer has flushed, and
-/// the flush is `hound`'s own. A backend that handed out snapshots would make
-/// that case pass here and fail on a real disk.
-///
-/// Directories are not modelled at all. Nothing in `tracks` asks whether one
-/// exists — it asks what is *in* one, and a prefix answers that.
 #[derive(Debug, Default)]
 pub struct Memory {
     files: Mutex<BTreeMap<PathBuf, Arc<Mutex<Vec<u8>>>>>,
@@ -320,11 +267,6 @@ mod tests {
 
     /// **What a reader sees is what the writer has flushed**, because both hold
     /// the same file rather than a copy of it.
-    ///
-    /// This is the case the whole backend exists to get right: a take is played
-    /// back while it is still being recorded, and the reader is opened long after
-    /// the writer was. Handing out a snapshot at `open` would pass every other
-    /// test here and fail exactly there.
     #[test]
     fn a_file_being_written_is_read_as_it_grows() {
         let memory = Memory::new();
