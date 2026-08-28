@@ -1,14 +1,4 @@
 //! Every setting of one thing exactly as it is stored, and editable there.
-//!
-//! Every other window shows livemix as it is *using* something. This one shows
-//! the row it wrote down, which is what makes it the window to reach for when
-//! the two appear to disagree — and it is aimed, so the thing can be the
-//! machine, the session, or one strip on the desk.
-//!
-//! What a session holds is written by arranging the surface, so it is there
-//! whatever the server was started with, which is also the half that changes and
-//! the half worth asserting on. A strip's row needs a strip, so those tests ask
-//! for the default desk.
 
 use e2e::prelude::*;
 
@@ -55,10 +45,6 @@ const ENTER: &str = "\u{e007}";
 /// A layout payload with something in it that livemix itself would never write,
 /// so what comes back proves the write rather than the value having always been
 /// that.
-///
-/// **Written with its keys in the order they are stored in**, which is sorted: a
-/// payload goes to the server as a value and comes back re-encoded, and nothing
-/// promises that a JSON object keeps the order it was typed in.
 const NOTED: &str = "{\"note\":1,\"version\":6}";
 
 /// The same, for the row Enter stores. A different value so the two tests cannot
@@ -66,16 +52,6 @@ const NOTED: &str = "{\"note\":1,\"version\":6}";
 const ENTERED: &str = "{\"note\":2,\"version\":6}";
 
 /// Replace what a field holds.
-///
-/// End, then enough backspaces to empty the longest payload here, then the
-/// text. Every one of those is a key event, so each fires an `input` the page
-/// hears, where `clear()` sets the value behind its back, and the next render
-/// puts back what the page still believes is there. A field being typed in is
-/// deliberately not redrawn (see `Msg::Edit`), which is what makes the
-/// difference matter.
-///
-/// Nothing is committed by typing: what is stored is what is pressed, and
-/// [`LAYOUT_SAVE`] is the press.
 fn retype(text: &str) -> String {
     format!("\u{e010}{}{text}", "\u{e003}".repeat(40))
 }
@@ -196,10 +172,6 @@ pub async fn enter_stores_the_payload_being_edited(
 
 /// An application setting can be forgotten outright, which is what a key nothing
 /// can reach any more needs.
-///
-/// **Only the two application scopes offer it.** Everywhere else off is a
-/// written `0` and a missing key is the default, so forgetting a row is not an
-/// edit that means anything; the next flush writes it back.
 #[tracing::instrument(skip_all)]
 pub async fn a_stored_setting_can_be_forgotten(
     driver: &mut TestDriver,
@@ -238,11 +210,6 @@ pub async fn a_stored_setting_can_be_forgotten(
 
 /// A strip's own row is reached from the strip, which is where somebody looking
 /// at a fader that disagrees with what livemix is doing already is.
-///
-/// And what is typed into it goes through the *control's* own request rather
-/// than through a second door: a gain carries the exclusive-solo rule and the
-/// lock-free mirror the audio thread reads, so what proves the write is that the
-/// server answers with it afterwards.
 #[tracing::instrument(skip_all)]
 pub async fn a_strips_stored_settings_are_reached_from_its_menu(
     driver: &mut TestDriver,
