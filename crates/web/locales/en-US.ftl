@@ -1296,6 +1296,7 @@ routing-void-signal = One of these carries audio and the other carries MIDI. The
 midi-deaf-gone = The surface this listens to has been removed, so nothing will ever arrive here. Open the surfaces to make one, then re-attach these below.
 midi-deaf-unjoined = This surface is joined to no MIDI input, so nothing will ever arrive here. Open the surfaces to join one.
 midi-deaf-protocol = This surface has no connection left that speaks the protocol this mapping is written in, so nothing will ever arrive here. Open the surfaces to join one.
+midi-monitor-clear-state-hint = Forget where this surface's controls are. Every message it sent stays in the log, which is a different question and used to be cleared with it.
 midi-listens-mcu = { $device }, { $control }
 # The Mackie Control vocabulary, named for a person. A kind and a strip, which
 # is what the protocol is: one row of eight of nearly everything.
@@ -1466,16 +1467,16 @@ midi-devices-silent-port = Patched, and nothing has arrived yet
 midi-devices-unplugged = Its rule names hardware that is not plugged in
 midi-devices-linked = Fed from another machine over a link
 
-midi-monitor-silent = Nothing has sent anything yet. A device has to be named as a control surface on the MIDI settings page before this desk listens to it. A device in the Port role is played into a channel and is never shown here, so an empty window is not on its own a sign that nothing is arriving.
+midi-monitor-silent = No surface has sent anything yet. A message is read by the surfaces the port it arrived on is joined to and by nothing else, so a MIDI input joined to none is never shown here however busy it is. An ordinary MIDI channel is played into the mix and is read off its own strip's meter.
 midi-monitor-no-controls = Heard from, but nothing that names a control.
 midi-monitor-empty = No messages from this device yet.
 midi-monitor-empty-all = Nothing is being kept. Whatever arrives next will appear here.
 midi-monitor-count = Showing { $shown } of { $kept } messages
 midi-monitor-missed = { $missed } earlier messages are no longer kept.
 midi-monitor-source-count = { $count } messages
-midi-monitor-only-hint = Show only this device's messages in the list below. Press again to show all of them.
-midi-monitor-clear = Clear
-midi-monitor-clear-hint = Throw away every message kept so far, on the desk and in every window watching it. What arrives after this is all that will be shown.
+midi-monitor-only-hint = Make the whole window about this surface, list and log alike. Press again to show all of them.
+midi-monitor-clear = Clear log
+midi-monitor-clear-hint = Throw away every message kept so far, on the desk and in every window watching it. Where the controls are is left alone, which is a different question and has a press of its own on each surface.
 midi-monitor-all = All devices
 midi-monitor-all-hint = Stop narrowing the list to one device
 midi-monitor-follow = Follow

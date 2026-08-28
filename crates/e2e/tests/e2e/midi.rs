@@ -376,6 +376,7 @@ pub async fn the_control_being_learned_is_the_one_that_is_marked(
 const TRAFFIC_ENTRY: &str = "toolbar-midi-monitor";
 const TRAFFIC_WINDOW: &str = "[data-window='midi-monitor']";
 const SOURCE: &str = "[data-test='midi-source']";
+const SOURCE_CLEAR: &str = "[data-test='midi-source-clear']";
 const SOURCE_ONLY: &str = "[data-test='midi-source-only']";
 const CONTROL: &str = "[data-test='midi-control']";
 const LINE: &str = "[data-test='midi-line']";
@@ -420,7 +421,7 @@ pub async fn traffic_is_grouped_by_the_device_that_sent_it(
     driver.wait_page("page-mix").await?;
     driver.open_window(TRAFFIC_ENTRY).await?;
 
-    // Two devices sent something, so there are two groups — and never the one
+    // Two surfaces sent something, so there are two groups — and never the one
     // group a window that ignored the source would draw.
     driver.wait_count(SOURCE, 2).await?;
 
@@ -483,20 +484,23 @@ pub async fn the_log_narrows_to_one_source_and_back(
     driver.open_window(TRAFFIC_ENTRY).await?;
     driver.wait_count(LINE, 6).await?;
 
-    // The second device sent one message of the six. Sources are drawn in name
-    // order, and with nothing named that is identifier order — so the fixture's
-    // second identifier is the second row.
+    // Both halves are narrowed, which is the point of narrowing: the whole
+    // window becomes about one surface. The pads sent one message of the six,
+    // and sources are drawn in name order -- Keys, then Pads.
     driver.press_nth(SOURCE_ONLY, 1).await?;
     driver.wait_count(LINE, 1).await?;
+    driver.wait_count(SOURCE, 1).await?;
 
     // The press is a toggle, and the bar says the same thing a second way: a
     // narrowing whose only way off is the row that set it is one somebody has
     // to go back up for.
-    driver.press_nth(SOURCE_ONLY, 1).await?;
+    driver.press_nth(SOURCE_ONLY, 0).await?;
     driver.wait_count(LINE, 6).await?;
+    driver.wait_count(SOURCE, 2).await?;
 
     driver.press_nth(SOURCE_ONLY, 0).await?;
     driver.wait_count(LINE, 5).await?;
+    driver.wait_count(SOURCE, 1).await?;
 
     driver.find_one_by(ALL).await?.click().await?;
     driver.wait_count(LINE, 6).await?;
@@ -513,9 +517,11 @@ pub async fn the_log_narrows_to_one_source_and_back(
 /// answer rather than the same six messages on the next poll, which is what a
 /// window that cleared only itself would show.
 ///
-/// Both halves go, because the table and the log are one fold of one stream and
-/// a table left standing over an empty log would go on counting messages nobody
-/// can look at.
+/// **And it is the log alone**, which is the change. The two halves answer
+/// different questions -- the log is the tail of what arrived, the table is
+/// where every control is *now* -- and one press used to wipe both, so somebody
+/// who wanted a surface's stale rows gone had to throw away the evidence of how
+/// they got there. Each surface has a press of its own for the other half.
 #[tracing::instrument(skip_all)]
 pub async fn the_log_can_be_cleared_and_the_desk_forgets_it(
     driver: &mut TestDriver,
@@ -535,13 +541,27 @@ pub async fn the_log_can_be_cleared_and_the_desk_forgets_it(
     // list emptied locally: a clear that had not reached the desk would be
     // refilled by the very next poll and this would flake rather than fail.
     driver.wait_count(LINE, 0).await?;
-    driver.wait_count(SOURCE, 0).await?;
 
-    // And it says so in the words for a desk that has heard nothing, which is
-    // now true again.
-    driver.wait_count(SILENT, 1).await?;
+    // **And the surfaces are still there, where they were.** Where a control
+    // is was never something the log was holding, so clearing the log must not
+    // take it -- that was one press answering two questions, and somebody who
+    // wanted a surface's stale rows gone had to throw away the evidence of how
+    // they got there.
+    driver.wait_count(SOURCE, 2).await?;
 
     driver.snapshot("midi-traffic-cleared").await?;
+
+    // The other half, per surface: forgetting where one surface's controls are
+    // leaves the other alone.
+    driver.press_nth(SOURCE_CLEAR, 0).await?;
+    driver.wait_count(SOURCE, 1).await?;
+
+    driver.press_nth(SOURCE_CLEAR, 0).await?;
+    driver.wait_count(SOURCE, 0).await?;
+
+    // And now it says so in the words for a desk that has heard nothing, which
+    // is true again.
+    driver.wait_count(SILENT, 1).await?;
 
     Ok(())
 }

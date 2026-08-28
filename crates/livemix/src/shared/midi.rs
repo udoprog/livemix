@@ -94,17 +94,22 @@ impl SharedState<'_> {
     /// to two controllers hands the message to both, which is the arrangement
     /// the protocol living on the connection is for.
     ///
-    /// The monitor is written here rather than there, once per message: what it
-    /// is asked is what *arrived*, and a message noted once per surface would
-    /// count a shared port twice.
+    /// The monitor is written here rather than there, because this is the half
+    /// that has the port in hand: a surface fed over a link has none, and what
+    /// a line says it came in on is the whole of what answers *why is nothing
+    /// arriving* on a surface heard on two.
     pub(crate) fn on_midi_message(&self, port: PortId, data: &[u8]) {
-        // Written down before it is acted on: a message that matched no mapping
-        // — or that arrived while the desk was learning, and was deliberately
-        // not applied — is exactly the one somebody has the window open to
-        // find. See `super::monitor`.
-        self.note_midi(port, data);
-
         for (controller, protocol) in self.controllers_of(port) {
+            // **Written down once per surface that read it**, here where both
+            // halves are in hand. A port joined to two surfaces is two lines,
+            // because two things read it and each read it its own way — and a
+            // line written once against the port could not say which.
+            //
+            // Written down before it is acted on: a message that matched no
+            // mapping — or that arrived while the desk was learning, and was
+            // deliberately not applied — is exactly the one somebody has the
+            // window open to find. See `super::monitor`.
+            self.note_midi(controller, port, data);
             self.on_surface_message(controller, protocol, data);
         }
     }

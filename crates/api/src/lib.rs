@@ -671,6 +671,12 @@ api::define! {
         impl Request for ClearMidiMonitorRequest;
         type Response<'de> = ClearMidiMonitorResponse;
     }
+
+    pub type ClearControllerState;
+    impl Endpoint for ClearControllerState {
+        impl Request for ClearControllerStateRequest;
+        type Response<'de> = Empty;
+    }
 }
 
 macro_rules! id {

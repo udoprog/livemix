@@ -1839,6 +1839,14 @@ impl Session {
     /// two machines' identifiers never meet here.
     pub const SURFACE: api::ControllerId = api::ControllerId::new(0x33);
 
+    /// A second surface, so that grouping is provable rather than assumed.
+    ///
+    /// One surface is a window that would look right however the messages were
+    /// filed. Two, each with a port of its own, is what makes a row mean
+    /// something — and it is also the ordinary desk: a keyboard and the pads
+    /// beside it are two things somebody thinks of separately.
+    pub const PAD_SURFACE: api::ControllerId = api::ControllerId::new(0x44);
+
     /// What two surfaces would have sent, in the order they sent it.
     ///
     /// A knob swept, a key struck and let go, and one message from a second
@@ -1863,28 +1871,34 @@ impl Session {
         out
     }
 
-    /// The surface the seeded traffic arrives on.
+    /// The surfaces the seeded traffic arrives on: one per seeded port.
     ///
-    /// Joined to both seeded ports, so what `Self::midi` sends is read — and
-    /// read *rawly*, which is what a mapping learned from it will be.
+    /// **Two, because the traffic window is grouped by surface.** A message is
+    /// read by the surfaces its port is joined to and by nothing else, so both
+    /// ports need one or what `Self::midi` sends is traffic nobody reads — and
+    /// one surface holding both would make every message in the fixture one
+    /// group, which is a window that looks right however the messages are
+    /// filed.
+    ///
+    /// Read *rawly*, which is what a mapping learned from it will be. Named, so
+    /// that rows are ordered by a name rather than by an identifier drawn at
+    /// random.
     fn controllers() -> Vec<(api::ControllerId, api::Controller)> {
-        vec![(
-            Self::SURFACE,
+        let joined = |name: &str, port| {
             api::Controller {
-                name: Some("Keys".to_owned()),
-                connections: vec![
-                    api::Connection {
-                        port: Self::KEYS,
-                        protocol: api::MidiProtocol::Raw,
-                    },
-                    api::Connection {
-                        port: Self::PADS,
-                        protocol: api::MidiProtocol::Raw,
-                    },
-                ],
+                name: Some(name.to_owned()),
+                connections: vec![api::Connection {
+                    port,
+                    protocol: api::MidiProtocol::Raw,
+                }],
                 ..api::Controller::default()
-            },
-        )]
+            }
+        };
+
+        vec![
+            (Self::SURFACE, joined("Keys", Self::KEYS)),
+            (Self::PAD_SURFACE, joined("Pads", Self::PADS)),
+        ]
     }
 
     /// A control already mapped to a knob; see `Setup::mapped`.

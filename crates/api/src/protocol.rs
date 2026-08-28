@@ -2668,9 +2668,20 @@ pub struct MidiEvent {
     /// When it arrived, in milliseconds since the Unix epoch — the server's
     /// clock, rendered in the reader's zone by the browser.
     pub at: u64,
-    /// Which control port it arrived on. **The desk's own name for it**, so a
-    /// device on another machine that this desk subscribes to is a source here
-    /// exactly as a local one is; see `Subscription::local`.
+    /// Which **surface** read it, which is what the log is grouped and filtered
+    /// by.
+    ///
+    /// **Recorded as the message arrives, not worked out when it is drawn.** A
+    /// port joined to two surfaces is written down twice, once for each,
+    /// because each genuinely read it its own way — and rewiring afterwards
+    /// must not rewrite what the log says happened.
+    pub controller: ControllerId,
+    /// Which port it came in on, or [`PortId::EMPTY`] for a surface fed over a
+    /// link, which has no port of this desk at all.
+    ///
+    /// **On the line as well as the surface**, which is what answers *why is
+    /// nothing arriving* on a surface heard on two ports: the row says the
+    /// surface, and this says which of its ears is speaking.
     pub port: PortId,
     /// The message, up to [`MIDI_EVENT_BYTES`] of it.
     pub data: Vec<u8>,
@@ -2686,6 +2697,9 @@ pub struct MidiEvent {
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 pub struct MidiState {
     pub control: MidiControl,
+    /// Which of the surface's ears this control came in on; see
+    /// [`MidiEvent::port`], which carries it for the same reason.
+    pub port: PortId,
     /// Where it is. `0..=127`, or `0..=16383` about [`BEND_CENTRE`] for a bend.
     pub value: i32,
     /// Whether it is down. Only ever true of a note; see
@@ -2697,17 +2711,17 @@ pub struct MidiState {
 
 /// One source, and what it is doing.
 ///
-/// **A source is a control port**: it is what a mapping is learned against and
-/// what the desk names, which is the only grouping a person can act on. It was
-/// a device until control ports existed, and the port is the better unit for
-/// the reason `MidiMapping` gives — one keyboard speaking two protocols is one
-/// device and two ports, and the two are worth telling apart in a monitor as
-/// much as in a mapping.
+/// **A source is a surface**, which is what a mapping names and what a person
+/// thinks they own. It was a device, and then a control port; a port is neither
+/// of those — one keyboard read as raw by one surface and as MCU by another is
+/// one port and two rows here, because they are two things that read it, and a
+/// surface heard on two ports is one row rather than two halves of one keyboard
+/// filed apart.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 pub struct MidiSource {
-    pub port: PortId,
-    /// What to call it, resolved by the server: what the port is named, so a
-    /// source whose port has since been removed still says which one it was.
+    pub controller: ControllerId,
+    /// What to call it, resolved by the server: what the surface is named, so a
+    /// source whose surface has since been removed still says which one it was.
     pub label: String,
     /// How many messages it has sent this run, including the ones that have
     /// rolled out of the log.
@@ -2734,6 +2748,25 @@ pub struct MidiMonitorRequest {
     pub after: u64,
 }
 
+/// Forget where one surface's controls are, leaving every message it sent in
+/// the log.
+///
+/// **The other half of a clear, and they are different questions.** The log is
+/// the tail of what arrived; the state is the fold saying where every control
+/// is *now*. One press used to wipe both, which meant somebody who wanted a
+/// surface's stale rows gone had to throw away the evidence of how they got
+/// there.
+///
+/// **It cannot touch the ring**, and that is the trap worth naming: the log's
+/// `oldest` moves for exactly one reason, a message evicted to make room, and a
+/// clear that reached into the ring here would open a hole in it and be counted
+/// as messages the desk could no longer keep. See
+/// [`ClearMidiMonitorResponse`], where the same slip has its other home.
+#[derive(Debug, Encode, Decode)]
+pub struct ClearControllerStateRequest {
+    pub controller: ControllerId,
+}
+
 /// Throw away everything the desk has kept about what its devices have sent.
 ///
 /// **Asked of the desk rather than done in the window, because that is where
@@ -2744,6 +2777,10 @@ pub struct MidiMonitorRequest {
 /// A clear is not a roll: what it throws away was thrown away on purpose, so
 /// [`MidiMonitorResponse::missed`] must not go on to report it as messages the
 /// desk could no longer keep. That is what the answer below is for.
+///
+/// **The log alone.** Where the controls are is not something the log was
+/// holding, and a press that wiped both was one gesture answering two
+/// questions; see [`ClearControllerStateRequest`].
 #[derive(Debug, Encode, Decode)]
 pub struct ClearMidiMonitorRequest;
 

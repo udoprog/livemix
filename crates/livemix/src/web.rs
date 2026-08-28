@@ -2647,6 +2647,18 @@ impl ws::Handler for MyHandler {
                     next: shared.clear_midi_monitor(),
                 });
             }
+            api::Request::ClearControllerState => {
+                let Some(request) = incoming.read::<api::ClearControllerStateRequest>() else {
+                    return Ok(());
+                };
+
+                // No answer worth carrying: the ring is untouched, so the
+                // numbering has not moved and there is nothing for the window
+                // to go on from. What it asked for is read back on the next
+                // poll like everything else in this window.
+                shared.clear_controller_state(request.controller);
+                outgoing.write(api::Empty);
+            }
             api::Request::AddGraphLink => {
                 let Some(request) = incoming.read::<api::AddGraphLinkRequest>() else {
                     return Ok(());

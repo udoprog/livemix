@@ -115,7 +115,7 @@ pub(crate) fn side(
 /// middle answer the way a port has one: a surface is named by a person or not
 /// at all, since what it is joined to may be several things or nothing.
 pub(crate) fn label(id: ControllerId, held: &Controller) -> String {
-    held.name.clone().unwrap_or_else(|| id.to_string())
+    held.label(id)
 }
 
 

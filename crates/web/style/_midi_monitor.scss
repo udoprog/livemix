@@ -238,7 +238,7 @@
 // and what gives is the reading — which is prose and wraps.
 .midi-line {
     display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-columns: auto auto auto minmax(0, 1fr) auto;
     align-items: baseline;
     gap: $padding-xs $padding;
     padding: $padding-xs $padding-sm;
@@ -267,6 +267,23 @@
     max-width: 12em;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+// Which of a surface's ears one line came in on, beside the surface's own name.
+//
+// **Quieter than the name, because it is the answer to a narrower question.**
+// The surface is what a mapping names and what somebody is looking for; the
+// port is what answers *why is nothing arriving* on a surface heard on two, and
+// a run of them at the same weight as the names would be two columns competing
+// to be read first.
+.midi-ear {
+    color: $hint-color;
+    font-size: $font-size-xs;
+    white-space: nowrap;
+    max-width: 10em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    opacity: 0.75;
 }
 
 .midi-said {

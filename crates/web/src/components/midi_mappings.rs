@@ -782,16 +782,6 @@ impl MidiMappings {
     /// key is struck, which is worth knowing before reading a dark row as a
     /// wrong number.
     fn touched(&self, mapping: &api::MidiMapping) -> bool {
-        // **Any port the surface is joined to**, because the traffic window is
-        // still keyed by the port a message arrived on where a mapping names
-        // the surface that read it. A surface heard on two ports is lit by
-        // either of them, which is the honest reading of "has this moved".
-        let ports = controllers::controllers(&self.global)
-            .into_iter()
-            .find(|&(id, _)| id == mapping.controller)
-            .map(|(_, held)| held.connections.iter().map(|c| c.port).collect::<Vec<_>>())
-            .unwrap_or_default();
-
         // **What the trigger looks like in the monitor.** The traffic window
         // folds what arrived into a `MidiControl` and keeps no bytes, so a
         // named MCU control is compared by the raw control it appears as --
@@ -819,9 +809,13 @@ impl MidiMappings {
         // to tell two of them apart.
         let by_channel = wanted.kind == api::MidiControlKind::Bend || mapping.trigger.mcu.is_none();
 
+        // **The surface's own row**, which is what a source is now: a mapping
+        // names a surface, and the fold is grouped by the surface that read the
+        // message rather than by the port it crossed. That is the same answer
+        // the port list used to reach for by hand.
         self.sources
             .iter()
-            .filter(|source| ports.contains(&source.port))
+            .filter(|source| source.controller == mapping.controller)
             .any(|source| {
                 source.state.iter().any(|state| {
                     state.control.kind == wanted.kind

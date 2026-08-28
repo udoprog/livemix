@@ -90,12 +90,19 @@ pub(crate) enum Msg {
     Arrived(api::MidiMonitorResponse),
     /// The connection is new, so anything asked for over the last one is gone.
     Reconnected,
-    /// Show only this source's messages, or all of them again.
-    Only(Option<api::PortId>),
-    /// Throw away everything the desk has kept.
+    /// Show only this surface's messages, or all of them again.
+    Only(Option<api::ControllerId>),
+    /// Throw away the log, and only the log.
+    ///
+    /// **Where the controls are is a different question**, and one press used
+    /// to answer both: somebody who wanted a surface's stale rows gone had to
+    /// throw away the evidence of how they got there. See [`Msg::ClearState`].
     Clear,
     /// And it has, with the numbering to go on from.
     Cleared(api::ClearMidiMonitorResponse),
+    /// Forget where one surface's controls are, leaving its messages in the
+    /// log.
+    ClearState(api::ControllerId),
     /// Follow the foot of the log, or stop.
     SetFollow(bool),
     /// The list was scrolled, which is the other half of the same answer.
@@ -137,7 +144,7 @@ pub(crate) struct MidiMonitor {
     /// moving until something else moved.
     now: u64,
     /// Which source the log is narrowed to, if any.
-    only: Option<api::PortId>,
+    only: Option<api::ControllerId>,
     /// Whether the foot of the log is where the window stays.
     follow: bool,
     /// The scrolling box, so that following it is something that can be done.
@@ -261,9 +268,21 @@ impl Component for MidiMonitor {
                     .clear_midi_monitor(ctx.link().callback(Msg::Cleared));
                 false
             }
+            Msg::ClearState(controller) => {
+                // Nothing is thrown away here either, and for the reason the
+                // log's own clear gives: the desk holds the fold, and the next
+                // poll is what says it has gone.
+                self.global.clear_controller_state(controller);
+                false
+            }
             Msg::Cleared(response) => {
                 self.events.clear();
-                self.sources.clear();
+
+                // **The fold is left alone.** Where the controls are is not
+                // something the log was holding, so clearing the log must not
+                // wipe the table beside it -- that was one press answering two
+                // questions. The next poll restates the fold anyway; clearing
+                // it here would blink it out and back.
 
                 // Ask from where the desk now is rather than from `0`. Both ask
                 // for the same nothing, but `0` would also be told that every
@@ -322,15 +341,25 @@ impl Component for MidiMonitor {
         // idle however hard somebody was working the surface.
         let now = self.now;
 
-        let sources = if self.sources.is_empty() {
+        // **The filter narrows both halves.** The whole window becomes about
+        // one surface, which is why somebody narrowed it: a list of surfaces
+        // left standing over a log showing one of them is the window half
+        // answering the question it was asked.
+        let listed = self
+            .sources
+            .iter()
+            .filter(|source| self.only.is_none_or(|only| source.controller == only))
+            .collect::<Vec<_>>();
+
+        let sources = if listed.is_empty() {
             html! {
                 <p class="config-empty" data-test="midi-monitor-silent">
                     {self.l10n.text("midi-monitor-silent")}
                 </p>
             }
         } else {
-            self.sources
-                .iter()
+            listed
+                .into_iter()
                 .map(|source| self.source(ctx, source, now))
                 .collect()
         };
@@ -338,7 +367,7 @@ impl Component for MidiMonitor {
         let shown = self
             .events
             .iter()
-            .filter(|event| self.only.is_none_or(|only| event.port == only))
+            .filter(|event| self.only.is_none_or(|only| event.controller == only))
             .collect::<Vec<_>>();
 
         // What the count is a count *of*, said before the list rather than as a
@@ -542,7 +571,7 @@ impl MidiMonitor {
     /// One source: what it is called, what it has sent, and where every control
     /// it has touched is now.
     fn source(&self, ctx: &Context<Self>, source: &api::MidiSource, now: u64) -> Html {
-        let device = source.port;
+        let device = source.controller;
         let only = self.only == Some(device);
 
         // A press narrows the log to this source, and a second press takes the
@@ -570,24 +599,55 @@ impl MidiMonitor {
                 .collect()
         };
 
+        // **The colour it was given, looked up rather than sent.** The browser
+        // holds the surfaces itself and draws every other view of one from that
+        // row, so a colour on the wire would be a second copy to keep in step.
+        // A surface that has been removed keeps its name, which the server
+        // resolved, and wears the default.
+        let style = controllers::controllers(&self.global)
+            .into_iter()
+            .find(|&(id, _)| id == device)
+            .map(|(_, held)| held.style())
+            .unwrap_or_default();
+
         html! {
             <div class="midi-source" data-test="midi-source" key={device.to_string()}>
-                <button
-                    type="button"
-                    class={classes!("midi-source-head", only.then_some("active"))}
-                    data-test="midi-source-only"
-                    aria-pressed={only.to_string()}
-                    title={self.l10n.text("midi-monitor-only-hint")}
-                    {onclick}
-                >
-                    <span class="midi-source-name">{source.label.clone()}</span>
-                    <span class="midi-source-count">
-                        {self.l10n.msg(
-                            "midi-monitor-source-count",
-                            &args([("count", source.count.to_string())]),
-                        )}
-                    </span>
-                </button>
+                <div class="columns columns-center">
+                    <button
+                        type="button"
+                        class={classes!("midi-source-head", "fill", only.then_some("active"))}
+                        data-test="midi-source-only"
+                        aria-pressed={only.to_string()}
+                        style={style.port_style()}
+                        title={self.l10n.text("midi-monitor-only-hint")}
+                        {onclick}
+                    >
+                        <span class="midi-source-name">{source.label.clone()}</span>
+                        <span class="midi-source-count">
+                            {self.l10n.msg(
+                                "midi-monitor-source-count",
+                                &args([("count", source.count.to_string())]),
+                            )}
+                        </span>
+                    </button>
+
+                    // **This surface's state, and nothing else's.** The log is
+                    // cleared by the press in the titlebar; this forgets where
+                    // one surface's controls are and leaves every message it
+                    // sent where it is. They are two questions, and one press
+                    // used to answer both.
+                    <button
+                        type="button"
+                        class="btn"
+                        data-test="midi-source-clear"
+                        title={self.l10n.text("midi-monitor-clear-state-hint")}
+                        onclick={ctx.link().callback(move |_: MouseEvent| {
+                            Msg::ClearState(device)
+                        })}
+                    >
+                        <span class="icon backspace" />
+                    </button>
+                </div>
 
                 <div class="midi-controls">{controls}</div>
             </div>
@@ -647,7 +707,10 @@ impl MidiMonitor {
                 // Whether anything has ever arrived on it this run, which is
                 // what tells a port that is patched and silent from one that is
                 // working.
-                let heard = self.sources.iter().any(|source| source.port == id);
+                let heard = self
+                    .sources
+                    .iter()
+                    .any(|source| source.state.iter().any(|state| state.port == id));
 
                 // **Order matters, and each answer rules out the ones below.**
                 // A port with no rule is not unplugged -- there is nothing here
@@ -790,28 +853,61 @@ impl MidiMonitor {
             <div
                 class="midi-line"
                 data-test="midi-line"
-                data-device={event.port.to_string()}
+                data-device={event.controller.to_string()}
                 key={event.seq.to_string()}
             >
                 <span class="midi-at">{clock(event.at)}</span>
-                <span class="midi-device">{self.label(event.port)}</span>
+                <span class="midi-device">{self.label(event.controller)}</span>
+                // Which of the surface's ears spoke, beside the name rather
+                // than instead of it: the surface is what a mapping names and
+                // the port is what answers "why is nothing arriving" on a
+                // surface heard on two.
+                //
+                // **Drawn empty rather than left out** where there is no port
+                // -- a surface fed over a link has none. A line is a row of a
+                // grid, and a column that came and went would put every line
+                // after it out of step with the ones above.
+                <span class="midi-ear" data-test="midi-ear">
+                    {self.ear(event.port).unwrap_or_default()}
+                </span>
                 <span class="midi-said">{said}</span>
                 <span class="midi-bytes">{bytes(event)}</span>
             </div>
         }
     }
 
-    /// What to call one control port on a log line.
+    /// What to call one surface on a log line.
     ///
-    /// Read off the fold rather than out of the desk's own ports, so a line and
-    /// the row above it never disagree about a name — and a port that has since
-    /// been removed keeps whatever the fold last called it.
-    fn label(&self, port: api::PortId) -> String {
+    /// Read off the fold rather than out of the desk's own surfaces, so a line
+    /// and the row above it never disagree about a name — and a surface that
+    /// has since been removed keeps whatever the fold last called it.
+    fn label(&self, controller: api::ControllerId) -> String {
         self.sources
             .iter()
-            .find(|source| source.port == port)
+            .find(|source| source.controller == controller)
             .map(|source| source.label.clone())
-            .unwrap_or_else(|| port.to_string())
+            .unwrap_or_else(|| controller.to_string())
+    }
+
+    /// What to call the port one line came in on, or nothing where it came over
+    /// a link and has none.
+    ///
+    /// **On the line as well as the surface**, which is what answers *why is
+    /// nothing arriving* on a surface heard on two ports: the row says which
+    /// surface, and this says which of its ears spoke.
+    fn ear(&self, port: api::PortId) -> Option<String> {
+        if port.is_empty() {
+            return None;
+        }
+
+        Some(
+            self.global
+                .ports()
+                .borrow()
+                .get(&port)
+                .map(|port| port.name.clone())
+                .unwrap_or_else(|| port.to_string()),
+        )
     }
 
     /// Whether the list is at its foot, which is the whole of what following is.

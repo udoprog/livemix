@@ -216,6 +216,17 @@ impl Controller {
         crate::Style::new(self.color, self.text_color)
     }
 
+    /// What to call this surface: its own name, or its identifier where nobody
+    /// has given it one.
+    ///
+    /// **One answer, on the type**, because both ends need it: the browser
+    /// draws it and the server resolves it into the traffic window's rows, and
+    /// two spellings of "what is this called" is how the same surface comes to
+    /// read as two.
+    pub fn label(&self, id: ControllerId) -> String {
+        self.name.clone().unwrap_or_else(|| id.to_string())
+    }
+
     /// How this surface is read where nothing names a port: what its
     /// connections agree on, and raw where it has none.
     ///

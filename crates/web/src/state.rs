@@ -5248,6 +5248,24 @@ impl Global {
         });
     }
 
+    /// Forget where one surface's controls are, and nothing else.
+    ///
+    /// **The other half of a clear, and they are different questions.** The log
+    /// is the tail of what arrived and this is the fold saying where every
+    /// control is *now*; one press used to wipe both, so somebody who wanted a
+    /// surface's stale rows gone had to throw away the evidence of how they got
+    /// there.
+    ///
+    /// Nothing is answered and nothing needs to be: the ring is untouched, so
+    /// the numbering has not moved, and what was asked for is read back on the
+    /// next poll like everything else in that window.
+    pub(crate) fn clear_controller_state(&self, controller: api::ControllerId) {
+        self.send(
+            Message::ReadingMidi,
+            api::ClearControllerStateRequest { controller },
+        );
+    }
+
     /// Ask for whatever the desk's devices have sent since `after`, and what
     /// each of them is doing now.
     ///
