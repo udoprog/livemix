@@ -16,10 +16,6 @@ use parking_lot::{Mutex, MutexGuard};
 use slab::Slab;
 
 /// The name a newly added port or bus takes.
-///
-/// The kind's own word and the lowest number not already spoken for, so adding
-/// one after removing another does not collide with what is left. Chosen here
-/// rather than by the client because this is what knows the whole set.
 fn next_name(base: &str, taken: &std::collections::HashSet<&str>) -> String {
     for n in 1.. {
         let name = format!("{base}{n}");
@@ -33,17 +29,6 @@ fn next_name(base: &str, taken: &std::collections::HashSet<&str>) -> String {
 }
 
 /// A key as `host` is allowed to have it.
-///
-/// A plugin may not be keyed off the port it is running on. That is not a
-/// feedback path (the tap is taken ahead of the chain, so it would resolve
-/// perfectly well); it is simply a longer way of writing what the detector
-/// already does, and offering two ways to say the same thing means one of them
-/// is eventually read as meaning something else.
-///
-/// Broken here rather than the request being rejected, and in one place rather
-/// than at each of the ways a plugin can come to be on a host: it is asked when
-/// a key is *set*, and again when a plugin is carried or copied onto the very
-/// strip it was reading.
 fn keyable(host: ChainHost, sidechain: Sidechain) -> Sidechain {
     match host {
         ChainHost::Port { id } if id == sidechain.port => Sidechain::NONE,
@@ -53,17 +38,6 @@ fn keyable(host: ChainHost, sidechain: Sidechain) -> Sidechain {
 }
 
 /// Whether `host` may deliver a tap to the port `tap` names.
-///
-/// A plugin may not tap into the port it is running on, and here that *is* a
-/// feedback path rather than a longer way of saying nothing: the opposite of
-/// what [`keyable`] refuses. An output port's chains run after everything has
-/// been mixed into it, so a tap out of one is delivered on the following cycle
-/// and summed back into the very block that produced it: a loop with a block of
-/// delay in it and no gain anywhere to hold it down.
-///
-/// Asked in one place for the same reason a key is, and at the same three
-/// moments: when a tap is set, and when a plugin is carried or copied onto the
-/// port it was already delivering to.
 fn tappable(host: ChainHost, tap: PluginTap) -> bool {
     !matches!(host, ChainHost::Port { id } if id == tap.port)
 }
@@ -79,10 +53,6 @@ use super::{ClientEvent, ClientNotify, SharedClient, client};
 /// Order is a position in the host's whole chain, not within one of its two
 /// halves: the insertion point is what splits them when processing, so a single
 /// sequence is enough to describe both and cannot get out of step with itself.
-///
-/// Arranging one is `api::place_plugin` rather than anything here, because the
-/// frontend rearranges its own copy of a chain by the same rules as it sends a
-/// move; see `api::ChainPlugin`.
 impl api::ChainPlugin for Plugin {
     #[inline]
     fn plugin_id(&self) -> PluginId {
@@ -109,11 +79,6 @@ impl api::ChainPlugin for Plugin {
 #[derive(Default)]
 pub(crate) struct AnalyzerView {
     pub(crate) target: Option<SampleTarget>,
-    /// Where on that target this view reads.
-    ///
-    /// The view's own rather than the strip's: a plugin's analyzer has to read
-    /// where the plugin sits, which is neither where the strip's meter reads nor
-    /// something that should follow it when it moves.
     pub(crate) insertion: Insertion,
     pub(crate) settings: BTreeMap<ConfigKey, Value>,
 }
@@ -128,16 +93,9 @@ impl Shared {
     /// Construct new shared.
     #[inline]
     pub(crate) fn from_config(config: &Config) -> Result<Self> {
-        // **A strip's arm is derived, so it is derived here too rather than
-        // read back.**
-        //
-        // The button on a strip stands for "anything on this channel is armed";
-        // it is written whenever a lane's arm moves and it is a column in the
-        // database only so that it survives a restart. That makes it a *cache*,
-        // and a cache read as though it were the answer is one that can be
-        // wrong — a row saying a channel is armed with no armed lane under it,
-        // or the reverse, with nothing on either surface saying which of the two
-        // is lying. Recomputed at load it cannot be either.
+        // A strip's arm is derived, so it is derived here rather than read back:
+        // the column is a cache kept only so the state survives a restart, and a
+        // cache read as the answer can disagree with the lanes under it.
         let armed = |target: TrackTarget| {
             config
                 .tracks
@@ -154,9 +112,8 @@ impl Shared {
         let mut buses = HashMap::new();
 
         for b in config.buses.values() {
-            // The bus itself is the config model's own answer; what is added
-            // here is the links, which name ports and so belong to whoever has
-            // both to hand.
+            // The bus is the config model's own answer; the links name ports, so
+            // they belong to whoever has both to hand.
             let mut bus = b.to_shared();
 
             for (&port, data) in &b.inputs {
@@ -171,8 +128,7 @@ impl Shared {
         }
 
         // Applied once the strips exist, over both kinds together: the value is
-        // the *lanes'*, and reading it back off a column would be reading a
-        // cache that can disagree with what it caches.
+        // the lanes', and the column is only a cache of it.
         for port in ports.values_mut() {
             port.record = armed(TrackTarget::Port { id: port.id });
         }
@@ -258,9 +214,8 @@ impl Shared {
                 driving: Mutex::new(HashMap::new()),
                 fast: Mutex::new(HashSet::new()),
                 faults: Mutex::new(HashMap::new()),
-                // Deep enough for a chord and a fader sweep between two wakeups
-                // of a link, and small enough that a link nobody is using costs
-                // nothing to have.
+                // Deep enough for a chord and a fader sweep between two wakeups,
+                // small enough that an idle link costs nothing.
                 heard: broadcast::Sender::new(256),
                 telling: broadcast::Sender::new(256),
                 told: Mutex::new(Vec::new()),
@@ -287,13 +242,11 @@ impl Shared {
                 exchange: Arc::new(crate::tracks::Exchange::default()),
                 live_peaks: Mutex::new(HashMap::new()),
                 commanding: Mutex::new(()),
-                // Empty until the server resolves it, which it can only do once
-                // it has read the setting and asked the platform for its data
-                // directory. A track that tried to record before then would have
-                // nowhere to write, which is what an empty path says.
+                // Empty until the server has read the setting and asked the
+                // platform for its data directory; an empty path is what a track
+                // with nowhere to write reads as.
                 tracks_directory: Mutex::new(std::path::PathBuf::new()),
-                // The filesystem unless the server says otherwise, which is
-                // what a mixer somebody is actually using has.
+                // The filesystem unless the server says otherwise.
                 storage: Mutex::new(Arc::new(crate::storage::Disk)),
                 clients: Mutex::new(Slab::new()),
             }),
@@ -308,9 +261,6 @@ impl Shared {
     }
 
     /// Where the audio thread and the disk side hand each other ring buffers.
-    ///
-    /// Cloned out rather than borrowed, because the disk side holds it across
-    /// awaits and the borrow would be tied to a temporary `SharedState`.
     #[inline]
     pub(crate) fn exchange(&self) -> Arc<crate::tracks::Exchange> {
         self.inner.exchange.clone()
@@ -342,8 +292,6 @@ impl Shared {
 /// Accessor for full shared state.
 pub struct SharedState<'a> {
     inner: &'a Inner,
-    /// The channel whose request is being acted on, or [`ChannelId::NONE`] for a
-    /// change livemix is making by itself. Every event this reports carries it.
     origin: ChannelId,
 }
 
@@ -354,10 +302,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Report a change to every client, attributed to whoever asked for it.
-    ///
-    /// The one way anything in here reports a change, so that attribution is not
-    /// something a mutator can forget: the origin is decided once, where the
-    /// state was reached for, rather than passed down through fifty callers.
     #[inline]
     pub(super) fn notify(&self, event: ClientEvent) {
         self.restate_arrangement(&event);
@@ -365,15 +309,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Republish what a lane plays, if the event is about a take.
-    ///
-    /// **Here rather than in each mutator**, because there are eight of them and
-    /// the ninth is the one that would be missed — and a missed one is not a
-    /// visible bug but audio that goes on playing the way it used to for as long
-    /// as the read-ahead lasts. Every snippet change reports itself through one
-    /// of the two notify funnels, so asking here is asking once.
-    ///
-    /// The answer is a hash, so restating it costs nothing when nothing that is
-    /// heard has changed; see [`Track::arrangement`].
     fn restate_arrangement(&self, event: &ClientEvent) {
         let track_id = match *event {
             ClientEvent::SnippetUpdated(snippet_id) => {
@@ -406,32 +341,12 @@ impl<'a> SharedState<'a> {
 
     /// Report a knob-rate change (gain, mute, solo, trim, balance) to every
     /// observer, attributed to whoever asked for it.
-    ///
-    /// The coalescing counterpart of [`Self::notify`], and attributed for
-    /// exactly the same reason: a fader drag is the one change most likely to
-    /// have moved again before the report of it goes out, so a re-sync that
-    /// arrives back at the surface that caused it is a fader jumping backwards
-    /// under the hand still moving it. Here rather than on `Inner` so that a
-    /// mutator cannot mark state dirty without saying whose change it was.
     #[inline]
     fn mark_state_dirty(&self) {
         self.inner.mark_observers_state_dirty(self.origin);
     }
 
     /// Report a change to every client, including whoever asked for it.
-    ///
-    /// For the part of a request livemix decides by itself: the identity it
-    /// gives a thing that has just been created. Nobody can be holding a newer
-    /// copy of that, so there is nothing for the report to arrive over the top
-    /// of, and the client that asked has no other way of learning it.
-    ///
-    /// **And for a cascade**, which is the same thing said about a removal: a
-    /// client that narrows a port asks for the *port*, and what goes with it is
-    /// livemix's own answer to that. Attributed, the browser that asked is the
-    /// one place the removal never reaches — so it keeps a link the server no
-    /// longer has, offers it for editing, and every edit lands on
-    /// `set_graph_link_rule` finding nothing and reporting nothing. A rule that
-    /// is on screen and does nothing whatsoever.
     #[inline]
     fn notify_created(&self, event: ClientEvent) {
         self.restate_arrangement(&event);
@@ -500,11 +415,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Collect the lock-free handle of every DCA riding `target` into `out`.
-    ///
-    /// Ordered by identifier rather than by however the map happens to iterate,
-    /// so a membership that has not changed produces the same list twice and the
-    /// audio backend can tell one from the other by comparing them. What the
-    /// order *is* does not matter (the gains multiply), only that it is stable.
     pub(crate) fn dcas_riding(&self, target: DcaTarget, out: &mut Vec<Arc<AtomicState>>) {
         out.clear();
 
@@ -572,9 +482,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Take a copy of everything this desk's devices say from now on.
-    ///
-    /// One per link, so each subscriber filters the same stream against what it
-    /// asked for; see the field's own docs.
     #[inline]
     pub(crate) fn on_heard(&self) -> broadcast::Receiver<(api::ControllerId, Arc<[u8]>)> {
         self.inner.heard.subscribe()
@@ -587,15 +494,10 @@ impl<'a> SharedState<'a> {
     }
 
     /// Pass one message on to whatever links are listening.
-    ///
-    /// Answers nothing: a send with no receivers is not a failure, it is a desk
-    /// nobody has joined.
     #[inline]
     pub(crate) fn heard(&self, controller: api::ControllerId, data: &[u8]) {
-        // **Asked before it is copied.** This runs on the audio thread, once per
-        // message a surface sends, and the copy is an allocation — so a desk
-        // with no links on it would be allocating for every knob turn to feed a
-        // broadcast nobody is subscribed to.
+        // Asked before it is copied: this runs on the audio thread once per
+        // message, and the copy allocates.
         if self.inner.heard.receiver_count() == 0 {
             return;
         }
@@ -610,10 +512,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Tell a device on another machine where one of its controls is.
-    ///
-    /// By what *this* desk knows it as; the link turns that into the name the
-    /// machine holding the hardware uses, since it is the one that knows which
-    /// machine that is.
     #[inline]
     pub(crate) fn tell_shared(&self, controller: api::ControllerId, data: &[u8]) {
         // Asked before it is copied, for the reason [`SharedState::heard`] is.
@@ -625,18 +523,14 @@ impl<'a> SharedState<'a> {
     }
 
     /// How many messages wait for the audio thread before the oldest are let go.
-    ///
-    /// A fader sweep is a hundred and twenty messages and a link wakes every two
-    /// milliseconds, so this is more than a burst and small enough that a desk
-    /// with no audio thread cannot grow one of these without bound.
     const TOLD_LIMIT: usize = 512;
 
     /// Hold one message for a device of this desk, from a machine driving it.
     pub(crate) fn tell_device(&self, controller: api::ControllerId, data: &[u8]) {
         let mut told = self.inner.told.lock();
 
-        // The oldest goes, which is the honest one to lose: it is telling a
-        // fader where it was, and the newer message says where it is.
+        // The oldest goes: it says where a fader was, and the newer one says
+        // where it is.
         if told.len() >= Self::TOLD_LIMIT {
             told.remove(0);
         }
@@ -645,10 +539,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Take everything waiting to be passed on to this desk's own devices.
-    ///
-    /// Drained into the caller's buffer, which is reused across passes: this
-    /// runs on the audio thread's control plane, where allocating once per
-    /// wakeup for a link nobody is driving is exactly the work to avoid.
     pub(crate) fn take_told(&self, out: &mut Vec<(api::ControllerId, Vec<u8>)>) {
         out.clear();
         core::mem::swap(&mut *self.inner.told.lock(), out);
@@ -679,21 +569,12 @@ impl<'a> SharedState<'a> {
     }
 
     /// Where takes are written.
-    ///
-    /// Cloned rather than borrowed, because every caller is about to build a
-    /// path from it and holding the lock across a filesystem call is exactly the
-    /// thing this layer never does.
     #[inline]
     pub(crate) fn tracks_directory(&self) -> std::path::PathBuf {
         self.inner.tracks_directory.lock().clone()
     }
 
     /// Say where takes are written, once the server has worked it out.
-    ///
-    /// Called once, before anything can record. Not a setting being applied —
-    /// that is the `tracks` config row — but the *resolution* of it, which only
-    /// the server can do because an absent setting means whatever data directory
-    /// this platform hands out.
     #[inline]
     pub(crate) fn set_tracks_directory(&self, directory: std::path::PathBuf) {
         *self.inner.tracks_directory.lock() = directory;
@@ -701,12 +582,6 @@ impl<'a> SharedState<'a> {
 
     /// Where recordings are kept: the directory a take is named in, and what
     /// that name means.
-    ///
-    /// The pair, because every caller wants both — it builds a path and then
-    /// does something with it — and because asking for them separately is two
-    /// chances to hold one and forget the other. Cloned rather than borrowed for
-    /// the reason each half is: the caller is about to do IO, and no lock this
-    /// layer holds is ever held across that.
     #[inline]
     pub(crate) fn track_files(&self) -> crate::tracks::Files {
         crate::tracks::Files {
@@ -741,17 +616,12 @@ impl<'a> SharedState<'a> {
         self.set_config_inner(key, value, self.origin);
     }
 
-    /// Store a row the *desk* decided on, and tell everybody.
+    /// Store a row the desk decided on, and tell everybody.
     ///
-    /// **The counterpart of [`SharedState::retire_port`], for the same reason.**
-    /// An ordinary write is reported to everyone *but* the client that asked,
-    /// which is right for a row that client wrote and wrong for one the desk
-    /// wrote back at it: a browser that presses "make a controller" sends a row
-    /// with no ports on it, and the identifiers the desk draws come back on that
-    /// same key. Excluded from its own answer, the browser that pressed is the
-    /// one place a controller goes on looking portless — so it draws its ports
-    /// as anonymous strips and its patchbay column under the wrong name, until
-    /// something else makes it reload.
+    /// The counterpart of [`SharedState::retire_port`]: an ordinary write is
+    /// reported to everyone but the client that asked, which is wrong for a row
+    /// the desk wrote back at it. A browser that presses "make a controller"
+    /// would otherwise be the one place it goes on looking portless.
     pub(crate) fn restate_config(&self, key: ConfigKey, value: Value) {
         self.set_config_inner(key, value, ChannelId::NONE);
     }
@@ -764,13 +634,10 @@ impl<'a> SharedState<'a> {
                 return;
             }
 
-            // The keys the server acts on rather than merely stores are decoded
-            // here, where they are written, so that everything downstream,
-            // including the audio backend's control plane, reads a typed value.
-            // A payload this build cannot read falls back to the default, which
-            // for the graph means wanting nothing and leaving it alone, for the
-            // device periods means asking every device for the same size, and
-            // for solo means the tap it ships with.
+            // The keys the server acts on are decoded where they are written, so
+            // everything downstream reads a typed value. An unreadable payload
+            // falls back to the default, which for each of these is the
+            // do-nothing answer.
             if key == GraphConfig::KEY {
                 *self.inner.graph_config.lock() = GraphConfig::decode(&value).unwrap_or_default();
             }
@@ -785,18 +652,11 @@ impl<'a> SharedState<'a> {
                     api::SoloConfig::decode(&value).unwrap_or_default();
             }
 
-            // The one key acted on outside this struct, because what it moves is
-            // the process's subscriber and there is no second copy of that to
-            // keep. A payload this build cannot read means nobody has said,
-            // which hands the run back to `RUST_LOG` — the same answer an
-            // absent field gives, and the safe one: it cannot leave a mixer
-            // logging at `trace` because a row was half understood.
-            //
-            // Applied here rather than where the row is stored so that it lands
-            // the moment a browser writes it. That is the whole feature: the run
-            // worth turning up is the one already going wrong, and a level that
-            // waited for a restart would be answered by throwing away the run
-            // that raised the question. See `crate::logging::set_level`.
+            // The one key acted on outside this struct: what it moves is the
+            // process's subscriber, of which there is no second copy. An
+            // unreadable payload hands the run back to `RUST_LOG`. Applied here
+            // rather than where the row is stored so a level lands the moment a
+            // browser writes it; see `crate::logging::set_level`.
             if key == api::ServerConfig::KEY {
                 crate::logging::set_level(
                     api::ServerConfig::decode(&value).and_then(|config| config.level),
@@ -810,12 +670,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Forget one application-level configuration value.
-    ///
-    /// The two the server acts on are not decoded back to their defaults here.
-    /// Nothing removes them (they are seeded by the schema and only ever
-    /// written), so a removal reaching one would be a client asking for
-    /// something it has no way to ask for, and answering it would mean deciding
-    /// what "no graph setting at all" means to a running audio thread.
     pub(crate) fn remove_config(&self, key: ConfigKey) {
         if self.inner.config.lock().remove(&key).is_none() {
             return;
@@ -842,10 +696,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Create a session, and return what it was given as an identifier.
-    ///
-    /// A session starts out showing nothing in particular: it has no settings
-    /// of its own until whoever joins it arranges something, at which point
-    /// every default they left alone is simply absent.
     pub(crate) fn add_session(&self) -> SessionId {
         let session_id = SessionId::random();
 
@@ -869,12 +719,8 @@ impl<'a> SharedState<'a> {
         }
 
         // Reported to whoever asked as well; see `notify_created`. Livemix picks
-        // both the identifier and the name, so the client that asked has nothing
-        // it could have put in its own model and nothing newer for this to land
-        // on top of. Attributed, this was the one creation in livemix its
-        // requester never heard about: the picker went on offering the sessions
-        // it already knew, and the window that opens to name the new one had no
-        // session to draw and came up blank.
+        // both the identifier and the name, so the requester has nothing of its
+        // own for this to land on top of.
         self.notify_created(ClientEvent::SessionUpdated(session_id));
 
         for field in ConfigField::SESSION {
@@ -902,9 +748,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Remove a session and everything it was showing.
-    ///
-    /// The default session is refused rather than reported: it is what clients
-    /// in a removed session fall back to, so there has to be one left.
     pub(crate) fn remove_session(&self, session_id: SessionId) {
         if session_id.is_default() {
             return;
@@ -923,9 +766,8 @@ impl<'a> SharedState<'a> {
     /// Store one of a session's application-level JSON settings.
     pub(crate) fn set_session_setting(&self, session_id: SessionId, key: ConfigKey, value: Value) {
         {
-            // A setting for a session that has since been removed has nowhere
-            // to go: writing it would leave a row the schema's cascade has
-            // already taken the parent of.
+            // A setting for a removed session has nowhere to go: the schema's
+            // cascade has already taken its parent.
             if !self.inner.sessions.lock().contains_key(&session_id) {
                 return;
             }
@@ -945,37 +787,22 @@ impl<'a> SharedState<'a> {
 
     /// Put one made thing — a mixer, a control surface — into a session, under
     /// an identifier that is free there.
-    ///
-    /// **The identifier the sender asks for is a preference.** Every session
-    /// that has ever drawn its shipped mixer has written `mix[0x1]`, so the
-    /// commonest send of all is one whose name is already taken at the other
-    /// end; keeping it would write over somebody's arrangement rather than
-    /// arriving beside it. Kept where it is free, because a mixer that lands
-    /// under the name it left with is one the two sessions can be talked about
-    /// in the same words.
-    ///
-    /// Answers where it landed, or `None` when there is no such session any
-    /// more. That answer is what a *move* waits for: the sender unmakes its own
-    /// copy only once this one exists, or a session removed between the press
-    /// and this would take the arrangement with it.
     pub(crate) fn send_to_session(
         &self,
         session_id: SessionId,
         item: api::SessionItem,
         value: Value,
     ) -> Option<api::SessionItem> {
-        // Refused rather than redrawn: an empty identifier names nothing
-        // everywhere else here, and one that arrives is a sender with a bug
-        // rather than a clash to settle.
+        // Refused rather than redrawn: an empty identifier names nothing, so one
+        // that arrives is a bug rather than a clash.
         if item.is_empty() {
             return None;
         }
 
         let landed = {
-            // Asked before a name is drawn, so that a session removed a moment
-            // ago is answered rather than written into. `set_session_setting`
-            // asks again, which is the check that actually holds — this one is
-            // what makes the answer honest.
+            // Asked before a name is drawn, so a session removed a moment ago is
+            // answered rather than written into. `set_session_setting` asks again,
+            // which is the check that holds.
             if !self.inner.sessions.lock().contains_key(&session_id) {
                 return None;
             }
@@ -1002,9 +829,6 @@ impl<'a> SharedState<'a> {
 
     /// How many clients are in each session, counting only those that have
     /// joined one: the audio backend and persistence never do.
-    ///
-    /// Counted from the live client set rather than kept as a tally, so a
-    /// client that disappears without saying so cannot leave one behind.
     pub(crate) fn session_presence(&self) -> Vec<(SessionId, u32)> {
         let mut counts = BTreeMap::new();
 
@@ -1027,11 +851,6 @@ impl<'a> SharedState<'a> {
 
     /// Replace the set of foreign links, notifying observers if it changed.
     /// Say what one machine is sharing, replacing whatever it said before.
-    ///
-    /// **Per machine and restated whole**, which is what arrives: a machine that
-    /// is sharing nothing says so with an empty list, and one whose link has
-    /// gone is taken out by the link. Everything else is left exactly as it is,
-    /// because what another machine shares is none of this one's business.
     pub(crate) fn set_shared_devices(
         &self,
         machine: api::MachineId,
@@ -1049,8 +868,8 @@ impl<'a> SharedState<'a> {
             wanted.extend(devices);
 
             // Stable, so an unmoved set is one comparison and no event: the two
-            // ends restate on a clock, and a browser told about it every time
-            // would redraw the settings page while somebody was typing in it.
+            // ends restate on a clock, and an event each time would redraw the
+            // settings page under whoever is typing in it.
             wanted.sort_by_key(|shared| (shared.machine, shared.controller));
 
             if *held == wanted {
@@ -1114,22 +933,11 @@ impl<'a> SharedState<'a> {
             *timings = update;
         }
 
-        // The window also joins the history, which is what the DSP chart is
-        // drawn from and what is written to the cache on the way out.
-        //
-        // A separate lock from the one above, and a separate `try_lock`: this is
-        // reached from the audio thread once a second, and a reader holding
-        // either of them is a reason to skip a sample rather than to wait. The
-        // ring is allocated to its full length at startup and never grows, so
-        // pushing into it costs the window's own device list and nothing else;
-        // see `TIMINGS_HISTORY`.
-        //
-        // Read **before** the history lock is taken, and read at all only
-        // because the backend has just written it: `set_device_health` is the
-        // line above this one on the audio thread's own tick, so what is here is
-        // this window's totals rather than the last one's. Taking the two locks
-        // the other way round is the one ordering that could deadlock against a
-        // reader holding `device_health` and asking for the history.
+        // The window also joins the history the DSP chart is drawn from. A
+        // separate lock and `try_lock`: this runs on the audio thread once a
+        // second, so a reader holding either is a reason to skip a sample rather
+        // than wait. Health is read *before* the history lock, which is the one
+        // ordering that cannot deadlock against a reader going the other way.
         let devices = self.inner.device_health.try_lock().map(|open| open.clone());
 
         if let Some(mut history) = self.inner.timings_history.try_lock() {
@@ -1138,21 +946,16 @@ impl<'a> SharedState<'a> {
                 history.first += 1;
             }
 
-            // What went wrong *under this window*, which is the running totals
-            // now against where they stood at the end of the last one. Only a
-            // delta merges, and merging is what the chart's zoom is made of.
+            // What went wrong under this window: the running totals against where
+            // they stood at the end of the last. Only a delta merges, and merging
+            // is what the chart's zoom is made of.
             let health = update.health.since(&history.health);
             history.health = update.health;
 
-            // The same arithmetic per device, matched by name rather than by
-            // position: an endpoint that was opened or closed since the last
-            // window moves every entry after it, and a baseline read by position
-            // would then difference one device against another's totals — which
-            // saturates to zero one way and to a burst of invented faults the
-            // other.
-            //
-            // A device with no baseline is one opened inside this window, and
-            // its totals are already the window's own; see `DeviceWindow::since`.
+            // The same arithmetic per device, matched by name rather than
+            // position: an endpoint opened or closed since the last window shifts
+            // every entry after it. A device with no baseline was opened inside
+            // this window; see `DeviceWindow::since`.
             let windows = devices
                 .as_deref()
                 .unwrap_or_default()
@@ -1185,30 +988,17 @@ impl<'a> SharedState<'a> {
 
     /// Every window still being kept, oldest first, and where the first of them
     /// sits.
-    ///
-    /// Handed out whole because that is how a client is given the chart when it
-    /// connects; after that it is sent only what has been pushed since, which is
-    /// what the sequence is for.
     pub(crate) fn timings_history(&self) -> (u64, Vec<api::TimingSample>) {
         let history = self.inner.timings_history.lock();
         (history.first, history.samples.iter().cloned().collect())
     }
 
     /// The windows pushed since `seq`, and where the first of them sits.
-    ///
-    /// Clamped to what is still held rather than reporting a gap: a client this
-    /// far behind has lost windows the server no longer has, and the honest
-    /// answer is the oldest one it does. In practice the socket asks once a
-    /// second and the audio thread publishes once a second, so this is one
-    /// window, occasionally two, and regularly none, which is exactly why the
-    /// windows are asked for by sequence and not taken from the live reading.
     pub(crate) fn timings_since(&self, seq: u64) -> (u64, Vec<api::TimingSample>) {
         let history = self.inner.timings_history.lock();
 
-        // Clamped both ways: up to the oldest window still held, since a client
-        // further behind than that has lost windows nobody has any more, and
-        // down to one past the newest, so that an ask from ahead of the ring is
-        // answered with nothing rather than with a sequence that runs past it.
+        // Clamped both ways: to the oldest window still held, and to one past the
+        // newest so an ask from ahead of the ring answers with nothing.
         let first = seq.clamp(history.first, history.next());
         let skip = (first - history.first) as usize;
 
@@ -1217,19 +1007,6 @@ impl<'a> SharedState<'a> {
 
     /// Put back a history read out of the cache at startup, numbered as it was
     /// when it was written.
-    ///
-    /// Put *ahead* of whatever has been measured since rather than replacing it:
-    /// the audio thread may well have published a window already by the time the
-    /// database has been read, and a restored hour must not discard the first
-    /// seconds of the run it is being restored into. Those few windows are then
-    /// renumbered to follow the restored ones, which is where they belong: they
-    /// came after.
-    ///
-    /// Renumbering is only safe because this runs before the server accepts a
-    /// connection, so nobody has been told the old numbers. That is also the
-    /// whole reason to do it: a browser records the stretch of chart it is
-    /// looking at by these numbers, and starting each run from zero would leave
-    /// it frozen on some unrelated minute after a restart.
     pub(crate) fn restore_timings_history(&self, first: u64, samples: Vec<api::TimingSample>) {
         let mut history = self.inner.timings_history.lock();
 
@@ -1245,19 +1022,13 @@ impl<'a> SharedState<'a> {
             restored += 1;
         }
 
-        // Newest first, so running out of room drops the *oldest* of them and
-        // the front of the ring is no longer the window `first` named. What is
-        // left still carries its own numbers, and this is which one it starts at.
+        // Newest first, so running out of room drops the oldest and the front of
+        // the ring is no longer the window `first` named.
         history.first = first + (total - restored);
     }
 
     /// Try to get timings, with the health counters as they read over the last
     /// [`api::HEALTH_WINDOW`] published windows.
-    ///
-    /// The rolling count is worked out here rather than by each reader, because
-    /// the tray and the browsers disagreeing about how many glitches there have
-    /// been would leave the one that is watching when nothing else is telling a
-    /// different story, and there is nowhere else both of them pass through.
     #[inline]
     pub(crate) fn get_timings(&self) -> Timings {
         let mut timings = *self.inner.timings.lock();
@@ -1266,11 +1037,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Say what each device the backend has open is doing.
-    ///
-    /// **`try_lock`, and a skipped write where somebody is reading**, for the
-    /// same reason [`SharedState::update_timings`] does it: this is reached from
-    /// the audio thread once a second, and a reader holding the lock is a reason
-    /// to miss one publish rather than to make the mixer wait on a browser.
     pub(crate) fn set_device_health(&self, devices: Vec<api::DeviceHealth>) {
         if let Some(mut health) = self.inner.device_health.try_lock() {
             *health = devices;
@@ -1284,17 +1050,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// What has gone wrong over the last [`api::HEALTH_WINDOW`] windows.
-    ///
-    /// Summed out of the history rather than kept as a running total with a
-    /// baseline moved under it by hand. A total only ever goes up, so it had to
-    /// be cleared to stay useful, and until somebody cleared it the tray went on
-    /// warning about a fault from an hour ago, which is a tray that has to be
-    /// ignored to be used. This falls back to zero on its own, and answers the
-    /// question both readers are actually consulted for: is it glitching *now*.
-    ///
-    /// The windows carry per-window deltas already ([`api::TimingSample::
-    /// health`]), so this is a sum and not a difference, and it is the same
-    /// arithmetic the chart does when it merges a column.
     fn recent_health(&self) -> Health {
         let history = self.inner.timings_history.lock();
         let skip = history.samples.len().saturating_sub(api::HEALTH_WINDOW);
@@ -1343,16 +1098,6 @@ impl<'a> SharedState<'a> {
 
     /// And what it wants of each device it opens, keyed by the name the device
     /// is published under.
-    ///
-    /// Cloned rather than borrowed: `bind` asks it once per endpoint while
-    /// opening them, and holding the lock across that would be holding it across
-    /// COM calls. It is a handful of short strings.
-    ///
-    /// **Dead on every platform but one, by construction.** The only reader is
-    /// the WASAPI backend, and a backend that opens its own devices is the only
-    /// kind that has a period to ask per device — so the `expect` says which
-    /// platform this is for rather than leaving a warning that is always there
-    /// and therefore never read.
     #[cfg_attr(
         not(windows),
         expect(dead_code, reason = "read by the WASAPI backend alone")
@@ -1363,10 +1108,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Publish something the audio backend has learned about the graph clock.
-    ///
-    /// Read-modify-write because the parts arrive separately: the daemon's
-    /// settings when it reports them, the negotiated format when a port finishes
-    /// negotiating.
     #[inline]
     pub(crate) fn update_graph_clock(&self, f: impl FnOnce(&mut GraphClock)) {
         f(&mut self.inner.graph_clock.lock());
@@ -1376,11 +1117,6 @@ impl<'a> SharedState<'a> {
     #[inline]
     /// What the graph is *actually* running at: the rate, and the frames in a
     /// cycle. Both as the last cycle reported them, not as the daemon prefers.
-    ///
-    /// Zero and zero before a cycle has run, which is a graph that has not said
-    /// yet — deliberately not a guess, because what an offer made against a
-    /// guessed rate buys is a far end that refuses it and has to be told again.
-    ///
     pub(crate) fn graph_clock_rate(&self) -> (u32, u32) {
         (self.graph_rate(), self.graph_quantum())
     }
@@ -1390,21 +1126,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Whether livemix is asking for realtime, without waiting for anybody.
-    ///
-    /// **`try_lock`, and `None` where somebody is reading**, for the reason
-    /// [`SharedState::set_device_health`] gives: this is asked from the audio
-    /// thread once a second, and a browser holding the clock is a reason to
-    /// ask again next second rather than to make the mixer wait on it. The
-    /// one field, rather than a clone of the clock with its list and its
-    /// string in it, because one field is all that thread reads.
-    ///
-    /// **Dead on every platform but one, by construction**, exactly as
-    /// [`SharedState::device_periods`] is: the only reader is
-    /// `windows::Scheduling`, because MMCSS registers whoever *calls* it and so
-    /// is the one grant a thread has to take for itself. Everywhere else the
-    /// control plane promotes the tid it was handed and this is never asked. So
-    /// the `expect` says which platform it is for rather than leaving a warning
-    /// that is always there and therefore never read.
     #[cfg_attr(
         not(windows),
         expect(dead_code, reason = "read by the MMCSS scheduler alone")
@@ -1419,20 +1140,12 @@ impl<'a> SharedState<'a> {
 
     /// Ask the audio backend to write the graph's forced quantum and rate once,
     /// now.
-    ///
-    /// A command rather than a setting: nothing about it is stored, and it is
-    /// answered even when enforcement is off, which is the whole point of the
-    /// button behind it. `None` releases the graph, per field.
     #[inline]
     pub(crate) fn force_clock(&self, quantum: Option<u32>, rate: Option<u32>) {
         self.notify(ClientEvent::ForceQuantum { quantum, rate });
     }
 
     /// Tell every MIDI destination to stop.
-    ///
-    /// Nothing is stored and nothing changes here: the event is the whole of it,
-    /// and the cycle that picks it up is what does the work. See
-    /// [`api::MidiPanicRequest`].
     pub(crate) fn midi_panic(&self) {
         self.notify(ClientEvent::MidiPanic);
     }
@@ -1448,16 +1161,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Whether a route may join these two ends.
-    ///
-    /// **The server's own copy of the rule the matrix draws** (`Crossing::of`),
-    /// and it is deliberately a second copy rather than a shared one: what a
-    /// browser does not draw and what a server will not store are two different
-    /// promises, and the second has to hold for a client that was never told —
-    /// an older build, a hand-made request, a session that had the port when it
-    /// pressed.
-    ///
-    /// An end that is not there answers `false`: a route naming something that
-    /// has gone is not one to make, whatever the other end carries.
     fn signals_agree(&self, from: Option<Signal>, to: Option<Signal>) -> bool {
         matches!((from, to), (Some(from), Some(to)) if from == to)
     }
@@ -1466,8 +1169,7 @@ impl<'a> SharedState<'a> {
     pub(crate) fn update_state(&self, target: ControlTarget, mut f: impl FnMut(&mut State)) {
         let mut changed = false;
 
-        // Whether pressing solo here clears it everywhere else. Read before the
-        // state locks are taken, because it lives behind a lock of its own and
+        // Read before the state locks are taken: it has a lock of its own, and
         // holding four at once is how a deadlock is invented.
         let exclusive = self.solo_config().exclusive;
 
@@ -1476,14 +1178,8 @@ impl<'a> SharedState<'a> {
             let mut buses = self.inner.buses.lock();
             let mut dcas = self.inner.dcas.lock();
 
-            // One target, and only ever one. This used to fan out across every
-            // strip sharing a control group, which is the thing a DCA does
-            // better: a group moved each member's own fader, so a strip could
-            // not be read on its own afterwards, while a DCA leaves every fader
-            // where its hand left it.
-            // Whether this update engaged solo, which is the only thing an
-            // exclusive solo acts on: clearing one, or moving a fader, leaves
-            // every other strip exactly where it is.
+            // One target, and only ever one; a DCA is what fans out. Whether this
+            // engaged solo is the only thing an exclusive solo acts on.
             let mut engaged = false;
 
             match target {
@@ -1515,10 +1211,8 @@ impl<'a> SharedState<'a> {
                         changed = true;
                     }
                 }
-                // A DCA is mirrored exactly as every other fader is, and
-                // nothing else happens here: the strips under it hold a
-                // clone of this same handle, so the move reaches all of them
-                // the moment it lands rather than being fanned out.
+                // Mirrored like any other fader and nothing more: the strips under
+                // it hold a clone of this handle, so the move reaches them all.
                 ControlTarget::Dca { id } => {
                     if let Some(dca) = dcas.get_mut(&id) {
                         f(&mut dca.state);
@@ -1529,19 +1223,11 @@ impl<'a> SharedState<'a> {
                 }
             }
 
-            // An exclusive solo is one at a time, so engaging one here clears
-            // the switch on every other strip that carries one.
-            //
-            // The *switch*, and not the folded result: a strip that reads as
-            // soloed only because a DCA riding it is has nothing of its own to
-            // clear, and clearing the DCA on its behalf would take every other
-            // strip under that DCA out too. Clearing the DCA's own switch is
-            // what stands for that, and it is in this same walk.
-            //
-            // Every one of these writes its lock-free mirror, exactly as the
-            // strip that was pressed did. The single dirty flag below is what
-            // tells the observers, so this stays one broadcast however many
-            // strips it touched.
+            // An exclusive solo is one at a time, so engaging one clears the
+            // switch on every other strip carrying one — the switch, not the
+            // folded result, or clearing a strip soloed by a DCA would take every
+            // other strip under that DCA with it. Each writes its lock-free
+            // mirror; the dirty flag below keeps this to one broadcast.
             if exclusive && engaged {
                 for port in ports.values_mut() {
                     let this = ControlTarget::Port { id: port.id };
@@ -1592,10 +1278,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Add a port, named after the side it is on.
-    ///
-    /// The name is chosen here rather than by the caller because this is what
-    /// knows which names are already taken. Everything else about the port is
-    /// configured afterwards, from its own strip.
     pub(crate) fn add_port(&self, direction: api::Direction, kind: Kind, signal: Signal) -> PortId {
         let mut ports = self.inner.ports.lock();
 
@@ -1618,15 +1300,11 @@ impl<'a> SharedState<'a> {
                 name,
                 Channel::Mono,
                 // A sequence has no channel layout, so a MIDI port is mono
-                // whatever was asked for and nothing downstream reads it. Held
-                // to here rather than left to the caller, since this is what
-                // decides the rest of the row too.
+                // whatever was asked for. Held to here rather than by the caller.
                 if signal.is_midi() { Kind::Mono } else { kind },
                 signal,
-                // **A colour of its own from the moment it exists.** From the
-                // identifier, which is already a random `u64`, so the desk needs
-                // no second source of randomness and a port keeps the colour it
-                // was made with. One rule for every coloured thing here; see
+                // A colour of its own from the moment it exists, seeded off the
+                // identifier so no second source of randomness is needed; see
                 // `Style::seeded`.
                 Style::seeded(port_id.get()),
             ),
@@ -1634,14 +1312,12 @@ impl<'a> SharedState<'a> {
 
         drop(ports);
 
-        // Reported to whoever asked as well; see `notify_created`. The name is
-        // as much livemix's to decide as the identifier, so a client cannot have
-        // put this strip on screen for itself.
+        // Reported to whoever asked as well; see `notify_created`. Livemix picks
+        // the name as well as the identifier.
         self.notify_created(ClientEvent::PortUpdated(port_id));
 
-        // The name, channel and colours are configuration rather than columns,
-        // so they are stated as such, the same way a later edit to any of them
-        // will be.
+        // Name, channel and colours are configuration rather than columns, so
+        // they are stated as such.
         for field in ConfigField::PORT {
             self.notify_created(ClientEvent::PortConfigChanged(port_id, field.key()));
         }
@@ -1650,19 +1326,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Add a port under an identifier the caller chose.
-    ///
-    /// **For a test that runs the model and the mixer as two models**, which is
-    /// what the control-plane tests deliberately do: the rig hands out port
-    /// identifiers of its own, and a message crossing between the two is only
-    /// the same port if both sides agree on what it is called. Nothing in the
-    /// running desk names a port before it exists — an identifier is livemix's
-    /// to draw (see [`SharedState::add_port`]) precisely so that no client can
-    /// have put a strip on screen for itself.
-    ///
-    /// **Also how a seeded controller's ports are stood up**
-    /// (`Application::with_controllers`): a controller owns its ports and the
-    /// row names them, so a fixture has to make them under the identifiers it
-    /// named or the reconcile pass reads the row as missing its ears.
     pub(crate) fn add_port_with_id(
         &self,
         id: PortId,
@@ -1690,12 +1353,9 @@ impl<'a> SharedState<'a> {
                 Channel::Mono,
                 Kind::Mono,
                 signal,
-                // The same rule as every other port, off the identifier the
-                // caller drew; see `add_port`. A controller's ports are made
-                // through here, and a controller draws them under its own
-                // colour anyway -- but a port with none at all would be one the
-                // patchbay could not tell from the rest if it ever lost its
-                // owner.
+                // The same rule as every other port; see `add_port`. A
+                // controller draws its ports under its own colour, but one with
+                // no colour at all would be unreadable if it lost its owner.
                 Style::seeded(id.get()),
             ),
         );
@@ -1715,10 +1375,10 @@ impl<'a> SharedState<'a> {
         self.set_port_config_inner(port_id, key, value, self.origin);
     }
 
-    /// Store one the *desk* decided on, and tell everybody; see
-    /// [`SharedState::restate_config`], which this is the port-shaped half of.
-    /// A controller's ports are named after it, and the browser that renamed the
-    /// controller must not be the one place the name does not land.
+    /// Store one the desk decided on, and tell everybody; the port-shaped half of
+    /// [`SharedState::restate_config`]. A controller's ports are named after it,
+    /// and the browser that renamed it must not be the one place the name does
+    /// not land.
     pub(crate) fn restate_port_config(&self, port_id: PortId, key: ConfigKey, value: Value) {
         self.set_port_config_inner(port_id, key, value, ChannelId::NONE);
     }
@@ -1747,10 +1407,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Set a port's channel layout.
-    ///
-    /// Widening or narrowing a port changes how much of the graph it occupies,
-    /// so this goes through [`Self::update_port`], which cascades the graph
-    /// links a narrowed port leaves behind.
     pub(crate) fn set_port_kind(&self, port_id: PortId, kind: Kind) {
         self.update_port(port_id, |port| {
             if port.kind == kind {
@@ -1764,16 +1420,10 @@ impl<'a> SharedState<'a> {
 
     /// Remove the given port, on behalf of the client that asked.
     ///
-    /// **A controller's port is not a client's to remove.** It was never made by
-    /// hand and nothing names it but the controller, so a removal here is not a
-    /// port going away: `reconcile_controller_ports` draws another under a fresh
-    /// identifier on the next pass, and what the press actually did was renumber
-    /// something invisible. Refused rather than merely un-offered, because the
-    /// press is one of several and the answer is the same for all of them.
-    ///
-    /// Anything else is reported to every *other* client, because the one that
-    /// asked has taken the strip off its own model already; see
-    /// [`SharedState::notify`].
+    /// A controller's port is not a client's to remove: nothing names it but the
+    /// controller, so `reconcile_controller_ports` would draw another under a
+    /// fresh identifier on the next pass. Refused rather than un-offered, the
+    /// press being one of several.
     pub(crate) fn remove_port(&self, port_id: PortId) {
         if !self.controllers_of(port_id).is_empty() {
             return;
@@ -1783,14 +1433,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Remove a port the *desk* decided to remove, and tell everybody.
-    ///
-    /// **The distinction is not pedantry: it is a strip that will not go
-    /// away.** A client's own removal is reported to everyone but that client,
-    /// which is right when the client is the one that asked. It is wrong when
-    /// livemix removed the port off its own bat while handling some other
-    /// request — a controller whose motors were switched off, say — because
-    /// then the browser that pressed has no idea the port has gone and goes on
-    /// drawing it until something else makes it re-read the desk.
     pub(crate) fn retire_port(&self, port_id: PortId) {
         self.remove_port_inner(port_id, ChannelId::NONE);
     }
@@ -1799,42 +1441,30 @@ impl<'a> SharedState<'a> {
         let mut ports = self.inner.ports.lock();
 
         if ports.remove(&port_id).is_some() {
-            // And into every direct out aimed at it. The ones *leaving* it went
-            // with the port itself, since they are held on the source; these are
-            // the other end, and the database's own foreign key takes them the
-            // same way. Done under the lock the removal already holds, before it
-            // is given up.
+            // And into every direct out aimed at it; the ones leaving went with
+            // the port, being held on the source. Done under the lock the removal
+            // already holds.
             for port in ports.values_mut() {
                 port.outputs.remove(&port_id);
             }
 
             drop(ports);
 
-            // **A removed port stops being something the traffic window can
-            // describe, so what it said goes with it.** Driven from the removal
-            // rather than from the monitor's own pass because *removed* and
-            // *never a control port* are the same absence from the desk and
-            // only this side knows which of them happened; see
-            // `SharedState::forget_midi_source` for why that distinction is the
-            // whole of it.
-            //
-            // The ports lock is given up above, before the monitor's is taken
-            // here — nothing takes those two in the other order, and it is a
-            // map removal with no IO, so nothing is held across an await.
+            // A removed port stops being something the traffic window can
+            // describe. Driven from the removal rather than the monitor's own
+            // pass, since *removed* and *never a control port* are the same
+            // absence and only this side knows which happened; see
+            // `SharedState::forget_midi_source`. The ports lock is given up above
+            // before the monitor's is taken here.
             self.forget_midi_source(port_id);
 
             self.restate_arrangement(&ClientEvent::PortRemoved(port_id));
             self.inner.notify(origin, ClientEvent::PortRemoved(port_id));
 
-            // Cascade: drop any graph links that referenced this port so shared
-            // state stays consistent with the database cascade.
-            //
-            // **Reported unattributed**, like a creation and for the same
-            // reason: the client asked for the *port*, and which links go with
-            // it is livemix's own answer. Attributed, the browser that asked is
-            // the one place the removal never reaches — so it keeps links
-            // pointing at a port it has already dropped, and a rules window
-            // named after one of them can never be pruned.
+            // Drop any graph links that referenced this port, mirroring the
+            // database cascade. Reported unattributed: the client asked for the
+            // port, and which links go with it is livemix's answer — attributed,
+            // the browser that asked is the one place it would never reach.
             let removed = {
                 let mut graph_links = self.inner.graph_links.lock();
                 let removed = graph_links
@@ -1854,9 +1484,8 @@ impl<'a> SharedState<'a> {
                 self.notify_created(ClientEvent::GraphLinkRemoved(port_id, id));
             }
 
-            // Cascade into every bus that routed the port, mirroring the
-            // database's foreign keys. Observers learn of it from the port's own
-            // removal, which is what they key these links on.
+            // Cascade into every bus that routed the port. Observers learn of it
+            // from the port's own removal, which is what they key these on.
             {
                 let mut buses = self.inner.buses.lock();
 
@@ -1866,10 +1495,8 @@ impl<'a> SharedState<'a> {
                 }
             }
 
-            // And into every plugin that was delivering an output to it, for
-            // exactly the same reason: a tap is a link the port's own foreign
-            // key takes with it, so leaving it here would be shared state
-            // outliving the row that backs it. Chains hosted *by* the port go
+            // And into every plugin delivering an output to it: a tap is a link
+            // the port's foreign key takes with it. Chains hosted by the port go
             // whole, below.
             {
                 let mut plugins = self.inner.plugins.lock();
@@ -1888,30 +1515,11 @@ impl<'a> SharedState<'a> {
     }
 
     /// Drop a host's plugin chain, mirroring the database's cascade.
-    ///
-    /// No event is emitted: the rows are already gone from the database by the
-    /// same foreign key that removed the host, and observers learn the chain is
-    /// gone from the host's own removal.
     fn drop_chain(&self, host: ChainHost) {
         self.inner.plugins.lock().remove(&host);
     }
 
     /// Edit a port, reporting it if the edit changed anything.
-    ///
-    /// **Narrowing a port keeps the rules on the channel it loses.** It used to
-    /// delete them — a stereo port taken to mono lost its right-hand rules
-    /// outright — which is the opposite of what the rules window says about a
-    /// channel that is not there (`rules-channel-absent`: *these rules are kept,
-    /// and take effect again if it comes back*), and it is the wrong answer for
-    /// the same reason a rule may name a device that is unplugged: a rule is
-    /// written against a graph that moves, and a port going mono for an
-    /// afternoon is exactly that.
-    ///
-    /// Nothing has to be torn down here for that to be safe. A rule's own end is
-    /// resolved per channel (`Bridge::strip_endpoint`), so a rule naming a
-    /// channel the port has not got resolves to nothing, and
-    /// `reconcile_graph_links` takes its links down and puts them back when the
-    /// channel returns — the same path an unplugged device already takes.
     pub(crate) fn update_port(&self, port_id: PortId, edit: impl FnOnce(&mut Port) -> bool) {
         {
             let mut ports = self.inner.ports.lock();
@@ -1929,9 +1537,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Enable or disable spectrum analysis for a port.
-    ///
-    /// Reuses the `PortUpdated` event so the change reaches the audio backend
-    /// (which toggles its analyzer), the web observers and persistence alike.
     pub(crate) fn set_port_analyze(&self, port_id: PortId, analyze: bool) {
         let mut ports = self.inner.ports.lock();
 
@@ -1949,10 +1554,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Enable or disable spectrum analysis for one source feeding a bus.
-    ///
-    /// Reuses the `BusInputUpdated` event so the change reaches the audio
-    /// backend, the web observers and persistence alike, the same way a port's
-    /// own toggle rides `PortUpdated`.
     pub(crate) fn set_bus_input_analyze(&self, bus_id: BusId, port: PortId, analyze: bool) {
         let changed = {
             let buses = self.inner.buses.lock();
@@ -1988,9 +1589,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Set where a port's meter (and analyzer) taps its signal.
-    ///
-    /// Reuses `PortUpdated` so the change reaches the audio backend, the web
-    /// observers and persistence alike.
     pub(crate) fn set_port_meter_insertion(&self, port_id: PortId, meter: Insertion) {
         let mut ports = self.inner.ports.lock();
 
@@ -2008,12 +1606,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Set the input trim of a port.
-    ///
-    /// Trim is a knob like any other, so it takes the same coalescing path as
-    /// gain: the value is mirrored into the lock-free cell the audio backend
-    /// polls, and observers are marked dirty rather than sent an event per
-    /// change. Only an input port has a trim; setting one on an output port
-    /// would apply nowhere, so it is ignored.
     pub(crate) fn set_port_trim(&self, port_id: PortId, trim: f32) {
         let trim = api::clamp_trim(trim);
 
@@ -2036,16 +1628,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Set which of a port's channels are inverted.
-    ///
-    /// Takes the same coalescing path as [`Self::set_port_trim`], and for the
-    /// same reason: it is applied at the same point, and the audio backend polls
-    /// it from a cell rather than being woken. A press rather than a drag, so
-    /// there is nothing to coalesce, but a flip that arrived by one road while
-    /// the trim beside it arrived by another would be two answers to "what is
-    /// the head of this strip doing".
-    ///
-    /// Only an input port has anything ahead of its fader to invert; setting one
-    /// on an output port would apply nowhere, so it is ignored.
     pub(crate) fn set_port_polarity(&self, port_id: PortId, polarity: Polarity) {
         {
             let mut ports = self.inner.ports.lock();
@@ -2066,9 +1648,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Set the balance of a port.
-    ///
-    /// Takes the same coalescing path as [`Self::set_port_trim`]. Only a stereo
-    /// port has sides to balance, so a mono port ignores it.
     pub(crate) fn set_port_balance(&self, port_id: PortId, balance: f32) {
         let balance = api::clamp_balance(balance);
 
@@ -2091,10 +1670,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Set the balance of a bus, across its own channels.
-    ///
-    /// Takes the same coalescing path as [`Self::set_port_balance`], and for the
-    /// same reason: it is a knob. Only a stereo bus has sides to balance, so a
-    /// mono bus ignores it.
     pub(crate) fn set_bus_balance(&self, bus_id: BusId, balance: f32) {
         let balance = api::clamp_balance(balance);
 
@@ -2117,11 +1692,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Set the balance of one source feeding a bus.
-    ///
-    /// Takes the same coalescing path as [`Self::set_port_balance`]. Whether a
-    /// source has sides to sit between is decided by the bus it is delivered
-    /// into, which the mix already resolves per bus channel, so no layout is
-    /// checked here.
     pub(crate) fn set_bus_input_balance(&self, bus_id: BusId, port: PortId, balance: f32) {
         let balance = api::clamp_balance(balance);
 
@@ -2145,18 +1715,16 @@ impl<'a> SharedState<'a> {
 
     /// Reorder the given port.
     ///
-    /// **A controller's ports are not in the run.** They are not strips, so
-    /// nothing can drag one and nothing can be dragged past one — and the delta
-    /// arriving here was measured by the browser over the run it draws, which
-    /// leaves them out. Counting them would move a port one place per controller
-    /// standing between the two ends of the drag.
+    /// A controller's ports are not in the run: they are not strips, and the delta
+    /// arriving here was measured over the run the browser draws, which leaves
+    /// them out.
     pub(crate) fn reorder_port(&self, port_id: PortId, delta: i32) {
         let Ok(delta) = isize::try_from(delta) else {
             return;
         };
 
-        // Read before the ports are locked, since it takes the config lock and
-        // that is the order every other pass takes the two in.
+        // Read before the ports are locked, since it takes the config lock and that
+        // is the order every other pass takes the two in.
         let owned = self.controller_ports();
 
         let mut ports = self.inner.ports.lock();
@@ -2217,9 +1785,8 @@ impl<'a> SharedState<'a> {
         let order = buses.len() as u32;
         buses.insert(
             bus_id,
-            // A sequence has no channel layout, so a MIDI bus is mono whatever
-            // was asked for — the same rule `add_port` holds a MIDI port to, and
-            // for the same reason.
+            // A sequence has no channel layout, so a MIDI bus is mono whatever was
+            // asked for; the same rule `add_port` holds.
             Bus::new(
                 bus_id,
                 order,
@@ -2372,11 +1939,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Remove the given DCA.
-    ///
-    /// Every strip it was riding goes back to its own fader, so the removal has
-    /// to reach the audio backend as a change to those strips and not only as
-    /// the DCA's disappearance. `DcaRemoved` is that change: the backend
-    /// rebuilds every strip's list of DCAs from what is left.
     pub(crate) fn remove_dca(&self, dca_id: DcaId) {
         let mut dcas = self.inner.dcas.lock();
 
@@ -2427,10 +1989,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Put a strip under a DCA, or take it back out.
-    ///
-    /// Stating the membership rather than toggling it, so the request is
-    /// idempotent and two surfaces pressing the same button cannot undo each
-    /// other.
     pub(crate) fn assign_dca(&self, dca_id: DcaId, target: DcaTarget, assigned: bool) {
         {
             let mut dcas = self.inner.dcas.lock();
@@ -2454,11 +2012,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Drop every DCA assignment naming a strip that has gone.
-    ///
-    /// Mirrors the database's cascade. No event per assignment: observers key
-    /// these on the strip, which they have already been told is gone, so the
-    /// only client that has to hear about it is the audio backend, and it
-    /// rebuilds from the strip's own removal.
     fn drop_dca_assignments(&self, target: DcaTarget) {
         let mut dcas = self.inner.dcas.lock();
 
@@ -2468,21 +2021,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Disconnect every lane tapping a strip that has gone.
-    ///
-    /// **Detached, not removed.** A lane holds takes, and a take is the one
-    /// thing in this model that cannot be made again — where a port, a bus and
-    /// everything on them can. Losing a port happens whenever a device is
-    /// unplugged, which is not a reason to throw a recording away, so the lane
-    /// stays and says it has no tap until it is pointed at something else.
-    ///
-    /// It records nothing and plays nothing while it is detached: the mixer is
-    /// never told about a lane with no target at all (`refresh_tracks`), which
-    /// is also why nothing on the audio side has to know that being detached is
-    /// a state.
-    ///
-    /// The strip's own record button goes out with it, because that button is
-    /// only ever "anything on this channel is armed" and there is no longer a
-    /// channel; the row goes with the strip's, and nothing here has to say so.
     fn drop_tracks(&self, target: TrackTarget) {
         let detached = {
             let mut tracks = self.inner.tracks.lock();
@@ -2495,11 +2033,8 @@ impl<'a> SharedState<'a> {
                         t.target = None;
                     }
 
-                    // **A feed that has gone falls back rather than detaching.**
-                    // The lane still knows where it records from, and a strip
-                    // being unplugged is no reason to make it forget — so it goes
-                    // back to being heard where it is recorded, which is what
-                    // every lane does until it is told otherwise.
+                    // A feed that has gone falls back rather than detaching: the
+                    // lane goes back to being heard where it is recorded.
                     if t.feed.is_some_and(|f| f.target == target) {
                         t.feed = None;
                     }
@@ -2516,10 +2051,6 @@ impl<'a> SharedState<'a> {
 
     /// Designate an output port as somewhere the solo cue is heard, or stop it
     /// being one.
-    ///
-    /// Reuses `PortUpdated` so the change reaches the audio backend, the web
-    /// observers and persistence alike. Only an output port can be a monitor: a
-    /// monitor is somewhere a signal leaves for, and an input port is not.
     pub(crate) fn set_port_monitor(&self, port_id: PortId, monitor: bool) {
         {
             let mut ports = self.inner.ports.lock();
@@ -2539,27 +2070,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Arm a strip for recording, or disarm it.
-    ///
-    /// Half of what decides whether a take is captured; every track pointed at
-    /// this strip carries the other half. The audio thread reads both cells and
-    /// ands them, which is what keeps the two surfaces from having to know about
-    /// each other.
-    ///
-    /// The lock-free mirror is written here and the event queued as well, unlike
-    /// a fader: arming is a press rather than a drag, so there is no burst to
-    /// coalesce, and the tracks window has to redraw which lanes would capture.
-    /// Arm or disarm every lane recording this strip.
-    ///
-    /// **The button on a strip works the lanes**, rather than being a second
-    /// switch that has to agree with them. It was the other half of an AND — the
-    /// strip armed *and* the track armed — which meant a channel could be armed
-    /// with every lane on it disarmed, and the button lit while nothing would be
-    /// captured. There is one question, "is this channel going to tape", and it
-    /// is answered where the take actually comes from.
-    ///
-    /// What the strip carries is kept as the answer to that question, which is
-    /// what the mixer draws, what the audio thread reads, and what is written
-    /// down; see [`Self::sync_strip_record`].
     pub(crate) fn set_strip_record(&self, target: TrackTarget, record: bool) {
         let tracks: Vec<TrackId> = self
             .inner
@@ -2571,9 +2081,8 @@ impl<'a> SharedState<'a> {
             .collect();
 
         for track_id in tracks {
-            // Goes through the mutator so each lane is reported: the tracks
-            // window is drawing these arms too, and it hears about them the way
-            // it hears about everything else.
+            // Through the mutator so each lane is reported; the tracks window is
+            // drawing these arms too.
             self.set_track_arm(track_id, record);
         }
 
@@ -2596,11 +2105,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Write the strip's own arm and report it.
-    ///
-    /// Split out because it is reached two ways — a press on the strip, and a
-    /// lane's arm moving underneath it — and both have to write the same three
-    /// things: the field the database reads, the lock-free cell the audio thread
-    /// reads, and the event every browser reads.
     fn write_strip_record(&self, target: TrackTarget, record: bool) {
         let event = match target {
             TrackTarget::Port { id } => {
@@ -2637,31 +2141,13 @@ impl<'a> SharedState<'a> {
     }
 
     /// The lock-free arm of one strip, for a track bound to it to read.
-    ///
-    /// `None` is a strip that is not there, which is a track whose target has
-    /// gone: it captures nothing, which is what an absent handle has to mean at
-    /// every reader. Answering a fresh `AtomicBool` set to `false` instead would
-    /// be indistinguishable from a strip that is simply disarmed, and would keep
-    /// Add a recording track bound to one strip.
-    ///
-    /// Named after the strip it taps rather than `track1`, because a track
-    /// exists to hold a take of *that channel* and the name is the only thing on
-    /// the lane that says which. A second track on the same strip takes the
-    /// lowest number not already spoken for, exactly as a port or a bus does —
-    /// the shared name is the point, so numbering is what tells them apart.
-    ///
-    /// Answers the identifier so that a caller which created the track in order
-    /// to arm it can go on and do so. Everything else learns of it from the
-    /// unattributed report.
     pub(crate) fn add_track(
         &self,
         target: Option<TrackTarget>,
         insertion: Insertion,
     ) -> Option<TrackId> {
-        // A lane may be made with no tap at all — somewhere to put takes that
-        // is pointed at something later, which is the same state a lane is left
-        // in when its strip goes away. A lane *on* a strip may only be made on
-        // one that exists, and this is what says whether it does.
+        // A lane may be made with no tap at all, and pointed at something later.
+        // A lane on a strip may only be made on one that exists.
         if let Some(target) = target {
             self.strip_name(target)?;
         }
@@ -2673,33 +2159,26 @@ impl<'a> SharedState<'a> {
 
             let order = tracks.len() as u32;
 
-            // The sentinel means "never written" rather than a point that was
-            // chosen, so a request that has not chosen gets the default for the
-            // kind of strip it is on; see [`default_insertion`].
+            // The sentinel means "never written", so a request that has not chosen
+            // gets the default for its kind of strip; see [`default_insertion`].
             let insertion = match (insertion, target) {
                 (Insertion::Unknown, Some(target)) => self.default_insertion(target),
-                // A lane with nothing to tap has no strip to take a default
-                // from; it gets one when it is pointed at something.
+                // A lane with nothing to tap has no strip to take a default from.
                 (Insertion::Unknown, None) => Insertion::default(),
                 (insertion, _) => insertion,
             };
 
-            // **Unnamed.** A track with no name of its own is drawn as the thing
-            // it records, which is what a lane is for — so copying the strip's
-            // name in at creation would freeze it: rename the channel and the
-            // lane goes on saying what it used to be called, and there is no way
-            // to tell that from a lane somebody deliberately named after it.
-            // Empty means "whatever this records", and the one place that has to
-            // resolve it is the one place that draws it.
+            // Unnamed: empty means "whatever this records", resolved where it is
+            // drawn. Copying the strip's name in would freeze it, and a rename
+            // could not then be told from a deliberate one.
             tracks.insert(
                 track_id,
                 Track::new(track_id, order, String::new(), target, insertion),
             );
         }
 
-        // Unattributed, like every creation: the server named it, so the client
-        // that asked has nothing in its model to clobber and this is the only
-        // announcement the track will ever get. See `notify_created`.
+        // Unattributed, like every creation: the server named it, so there is
+        // nothing in the client's model to clobber. See `notify_created`.
         self.notify_created(ClientEvent::TrackUpdated(track_id));
 
         for field in ConfigField::TRACK {
@@ -2718,12 +2197,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// What a track is *called*: its own name, or the strip it records.
-    ///
-    /// A track is created unnamed, so this is the resolution every reader has to
-    /// make and it is made once here. The two locks are taken one after another
-    /// rather than one inside the other — the tracks lock is dropped before the
-    /// strip is asked — because holding two of them at once is how a lock order
-    /// comes to exist and then to be inverted somewhere else.
     pub(crate) fn track_name(&self, track_id: TrackId) -> Option<String> {
         let (name, target) = {
             let tracks = self.inner.tracks.lock();
@@ -2735,24 +2208,12 @@ impl<'a> SharedState<'a> {
             return Some(name);
         }
 
-        // A lane with no tap has nothing to be named after, which is a name the
-        // surface has to supply rather than one this can.
+        // A lane with no tap has nothing to be named after, so the surface has to
+        // supply the name.
         self.strip_name(target?)
     }
 
     /// Where a new track taps, when nothing has said.
-    ///
-    /// **The point where the strip is the thing you meant to record.** On an
-    /// input and on a bus that is the head of it: an input is a microphone, and
-    /// what you want on tape is the microphone rather than the microphone as it
-    /// happens to be set in today's mix — the fader will be moved, and a take
-    /// with a fader move recorded into it cannot be un-moved. On an **output**
-    /// the opposite holds, and for the same reason: an output *is* the mix, so
-    /// the only interesting point on it is the very end, after everything that
-    /// shapes it.
-    ///
-    /// A track on a strip that is no longer there keeps the general default;
-    /// there is nothing to ask.
     fn default_insertion(&self, target: TrackTarget) -> Insertion {
         match target {
             TrackTarget::Bus { .. } => Insertion::PreFader,
@@ -2767,9 +2228,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Every track bound to one strip, in identifier order.
-    ///
-    /// Kept for the tests: `set_strip_record` walks the lanes itself now, so
-    /// nothing in the application asks this any more.
     #[cfg(test)]
     #[allow(dead_code)]
     pub(crate) fn tracks_on(&self, target: TrackTarget) -> Vec<TrackId> {
@@ -2803,11 +2261,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Point a track at a different strip, or a different point on one.
-    ///
-    /// Takes already recorded are left exactly where they are. What was captured
-    /// was captured somewhere, and rewriting a take's provenance is the one
-    /// thing this feature never does; they go on playing back into wherever the
-    /// track now points, which is what repointing a lane asks for.
     pub(crate) fn set_track_tap(
         &self,
         track_id: TrackId,
@@ -2816,10 +2269,8 @@ impl<'a> SharedState<'a> {
         channels: ChannelMap,
     ) {
         // The strip it was on, so its button can be recomputed once the lane has
-        // left it. **Both ends have to be told**: a lane repointed away from the
-        // last armed lane on a channel leaves that channel's button lit with
-        // nothing under it, which is the button saying a take will be made where
-        // none can be.
+        // left. Both ends have to be told, or a repointed lane leaves the old
+        // channel's button lit with nothing under it.
         let was = {
             let mut tracks = self.inner.tracks.lock();
 
@@ -2854,10 +2305,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Point a track's playback somewhere other than the strip it taps.
-    ///
-    /// Nothing about what it *records* moves, which is the whole of what a feed
-    /// is: the tap is untouched, so a take still comes off the channel it always
-    /// did and only where it is heard has changed.
     pub(crate) fn set_track_feed(&self, track_id: TrackId, feed: Option<api::TrackFeed>) {
         {
             let mut tracks = self.inner.tracks.lock();
@@ -2915,22 +2362,15 @@ impl<'a> SharedState<'a> {
 
         self.notify(ClientEvent::TrackUpdated(track_id));
 
-        // The strip's own switch is what the mixer draws, and it stands for
-        // "anything on this channel is armed" — so arming a lane over here lights
-        // the button over there. Recomputed rather than assumed, because
-        // disarming one of two lanes on a channel must leave it lit.
+        // The strip's switch stands for "anything on this channel is armed".
+        // Recomputed rather than assumed: disarming one of two lanes leaves it
+        // lit.
         if let Some(target) = target {
             self.sync_strip_record(target);
         }
     }
 
     /// Make the strip's record button agree with the lanes tapping it.
-    ///
-    /// The button on a strip and the arms on the lanes it feeds are one fact
-    /// asked in two places, so one of them has to be derived — and it is this
-    /// one, because a lane is where a take actually comes from. What the strip
-    /// carries is the answer, kept up to date here so that the mixer, the audio
-    /// thread and the database all read the same thing.
     fn sync_strip_record(&self, target: TrackTarget) {
         let armed = self
             .inner
@@ -2943,20 +2383,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Move a track's playback trim, mute it, or solo it.
-    ///
-    /// The three together for the reason [`Self::update_state`] takes them
-    /// together: they are one control read as one snapshot, and a mute that
-    /// arrived without the gain beside it would restate the gain from before
-    /// the drag that is still in progress.
-    ///
-    /// **A lane's mute and solo are the lane's own**, not the tapped strip's.
-    /// See [`api::SetTrackStateRequest`] for the distinction, and
-    /// `mixer::Playbacks::poll` for where soloing is resolved into muting every
-    /// other lane.
-    ///
-    /// Knob-rate, so it writes the lock-free mirror and sets the coalescing
-    /// flag rather than queueing an event each: a drag is one batched write and
-    /// one re-broadcast per burst, exactly as every other fader here is.
     pub(crate) fn set_track_state(&self, track_id: TrackId, gain: f32, muted: bool, soloed: bool) {
         {
             let mut tracks = self.inner.tracks.lock();
@@ -2989,31 +2415,22 @@ impl<'a> SharedState<'a> {
             return;
         };
 
-        // **The whole lane, takes and all.** This is the most expensive press in
-        // the application — every recording on the lane stops being named and
-        // becomes reapable — so it is the one that most needs a way back. The
-        // step holds the lane whole, which is also what keeps its files on the
-        // disk; see `Undo` and `SharedState::snippet_files`.
+        // The whole lane, takes and all, which is the most expensive press in the
+        // application and so the one that most needs a way back. The step holds
+        // the lane whole, which is what keeps its files on disk; see `Undo` and
+        // `SharedState::snippet_files`.
         self.remember(Undo::RestoreTrack {
             track: Box::new(StoredTrack::of(&track)),
         });
 
-        // The snippets go with it, by the same foreign key that takes them out
-        // of the database, so no removal is reported for each: a client keys
-        // them on the track and learns they are gone from the track's own
-        // removal. What is *not* implied is the files, which nothing here
-        // deletes; see `drop_tracks`.
+        // The snippets go with it by the same foreign key, so no removal is
+        // reported for each. The files are not implied; see `drop_tracks`.
         self.notify(ClientEvent::TrackRemoved(track_id));
 
-        // **A strip with no lanes left is disarmed**, because there is nothing
-        // for it to record into. The button stands for "anything on this channel
-        // is going to tape", and the last lane going means the answer is now no
-        // — a lit button over a channel that would capture nothing is the button
-        // lying about itself, and it would arm the *next* lane made there
-        // without anybody asking.
-        //
-        // Recomputed rather than assumed, exactly as arming one lane of two
-        // leaves the strip lit: this asks the same question of what is left.
+        // A strip with no lanes left is disarmed: a lit button over a channel
+        // that would capture nothing would also arm the next lane made there.
+        // Recomputed rather than assumed, asking the same question of what is
+        // left.
         if let Some(target) = track.target {
             self.sync_strip_record(target);
         }
@@ -3062,12 +2479,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Which track a snippet is on.
-    ///
-    /// A scan across the tracks rather than an index: snippets are held inside
-    /// the lane they belong to, because nothing ever wants one without wanting
-    /// to know which lane it is in, and a second map keyed the other way would
-    /// be a thing to keep in step for the sake of a walk over a handful of
-    /// tracks.
     fn track_of(tracks: &HashMap<TrackId, Track>, snippet_id: SnippetId) -> Option<TrackId> {
         tracks
             .values()
@@ -3076,19 +2487,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Start a recording, and the take that plays it.
-    ///
-    /// **Both at once, because a recording exists to be played and a take being
-    /// written has to have something to write into.** They are separate rows so
-    /// that a cut, a copy or a resize can add and change takes without touching
-    /// the audio — but the one moment they are made is the same moment.
-    ///
-    /// Announced immediately rather than when the take finishes, so the lane
-    /// draws it as it grows. `len` is nothing yet, and `recording` says the rest
-    /// is still coming.
-    ///
-    /// The identifiers are the server's, and the recording's travels into the
-    /// filename, which is why the caller is handed both back: one is what the
-    /// writer opens, the other is what it extends.
     pub(crate) fn begin_recording(
         &self,
         track_id: TrackId,
@@ -3104,9 +2502,8 @@ impl<'a> SharedState<'a> {
             let mut tracks = self.inner.tracks.lock();
             let track = tracks.get_mut(&track_id)?;
 
-            // On top of everything already on the lane, which is what a new take
-            // is for: you punch in over a passage to replace it, so the thing
-            // just recorded is the thing that should be heard.
+            // On top of everything already on the lane: punching in over a passage
+            // is meant to replace it.
             let ord = track
                 .snippets
                 .values()
@@ -3139,47 +2536,23 @@ impl<'a> SharedState<'a> {
                 file: String::new(),
                 rate,
                 channels,
-                // Everything livemix records itself is float at the graph's
-                // rate; the format is only ever something else on a file it did
-                // not write.
+                // Everything livemix records is float at the graph's rate; only a
+                // file it did not write is anything else.
                 format: api::SampleFormat::Float32,
                 frames: 0,
                 started,
             },
         );
 
-        // Unattributed, like every creation: nothing on any client can be a
-        // newer edit to something that did not exist a moment ago, and the
-        // browser that pressed record has to hear about what it asked for.
-        //
-        // The recording first, because the take refers to it and a client told
-        // about a take whose recording it has never heard of would have a take
-        // it cannot draw.
+        // Unattributed, like every creation: nothing on a client can be a newer
+        // edit to something that did not exist a moment ago. The recording first,
+        // since the take refers to it.
         self.notify_created(ClientEvent::RecordingUpdated(recording_id));
         self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
         Some((recording_id, snippet_id))
     }
 
     /// Take a file livemix did not record into a lane, as a finished take.
-    ///
-    /// **The other way a take comes to exist**, and the differences from
-    /// [`Self::begin_recording`] are the whole of why it is its own path rather
-    /// than a flag on that one:
-    ///
-    /// - The identifier is the *caller's*, because the file is named after it
-    ///   and the file goes down before any of this runs. See the
-    ///   `/tracks/import` route for why that order is not negotiable.
-    /// - It arrives complete — named, sized, and not `recording` — so there is
-    ///   never a moment where a client is told about a take whose audio is not
-    ///   there yet.
-    /// - It carries a format, because a file livemix did not write is whatever
-    ///   the machine that made it produced.
-    ///
-    /// `None` for a lane that has gone, which is the ordinary race: the file was
-    /// being written while somebody removed the lane it was aimed at.
-    ///
-    /// Unattributed, like every creation: the browser that imported has nothing
-    /// in its model to clobber and this is the only announcement it will get.
     pub(crate) fn import_recording(
         &self,
         recording_id: RecordingId,
@@ -3194,9 +2567,7 @@ impl<'a> SharedState<'a> {
             let mut tracks = self.inner.tracks.lock();
             let track = tracks.get_mut(&track_id)?;
 
-            // On top of what is already on the lane, exactly as a take being
-            // recorded is: an import dropped over a passage is meant to be heard
-            // over it.
+            // On top of what is already on the lane, as a recorded take is.
             let ord = track
                 .snippets
                 .values()
@@ -3245,10 +2616,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Say which file a recording was written into.
-    ///
-    /// Separate from [`Self::begin_recording`] because the name is built from
-    /// the identifier, and the identifier is this layer's to give: the recording
-    /// has to exist before it can be named after itself.
     pub(crate) fn name_recording(&self, recording_id: RecordingId, file: String) {
         {
             let mut recordings = self.inner.recordings.lock();
@@ -3264,15 +2631,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Say how much has been written, and whether it is still being written.
-    ///
-    /// Called as the writer flushes rather than per block: a lane redrawn per
-    /// audio cycle would be sixty-odd events a second per armed track, all
-    /// saying the same thing a little further along.
-    ///
-    /// **Both rows move together.** The recording grows because that is how much
-    /// audio there is, and the take grows because a take being written plays all
-    /// of what it has captured — they part company the moment anything is cut or
-    /// resized, and until then they are the same number said twice.
     pub(crate) fn extend_take(
         &self,
         recording_id: RecordingId,
@@ -3322,17 +2680,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Pull one edge of a take in or out.
-    ///
-    /// **Bounded by the recording**, which is the whole reason it is a row of
-    /// its own: a take may be pulled out to the whole of what was captured and
-    /// no further, and before the split there was nothing to ask short of
-    /// opening the file.
-    ///
-    /// Both edges through one call because they are one edit. Pulling the left
-    /// edge moves `at` and `offset` *together* — the audio stays where it is and
-    /// less of it is played — and a request that moved one without the other
-    /// would slide the take's audio along the timeline, which is the one thing
-    /// this feature never does.
     pub(crate) fn resize_snippet(&self, snippet_id: SnippetId, at: u64, offset: u64, len: u64) {
         let step = self.placed(snippet_id);
 
@@ -3358,9 +2705,8 @@ impl<'a> SharedState<'a> {
 
             let recording_id = snippet.recording_id;
 
-            // The take's own numbers first, then clamped against the recording
-            // below — read in that order because the recording is behind a
-            // different lock and nothing here may hold two at once.
+            // The take's own numbers first, then clamped against the recording:
+            // that lock is separate and nothing here may hold two at once.
             let (want_at, want_offset, want_len) = (at, offset, len);
 
             drop(tracks);
@@ -3410,17 +2756,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Copy a take, leaving the audio alone.
-    ///
-    /// The copy names the same recording and plays the same stretch of it; all
-    /// that differs is where it sits. **Nothing is written to the disk**, which
-    /// is what the two rows are for: a copy is a row, exactly as a cut is a
-    /// second row and a resize is three numbers.
-    ///
-    /// On the lane it came from, because that is where its recording was
-    /// captured — a take is a stretch of a particular channel's audio, and a
-    /// copy of it on another lane would be that lane playing back something it
-    /// never recorded. It lands where it is asked to, which the surface makes
-    /// the playhead.
     pub(crate) fn copy_snippet(
         &self,
         snippet_id: SnippetId,
@@ -3433,9 +2768,8 @@ impl<'a> SharedState<'a> {
             let mut tracks = self.inner.tracks.lock();
             let track_id = Self::track_of(&tracks, snippet_id)?;
 
-            // Where it lands, which is the lane it came from unless a paste
-            // aimed somewhere. A lane that has gone since the copy was taken
-            // falls back the same way, so a paste is never simply swallowed.
+            // Where it lands: the lane it came from unless a paste aimed
+            // somewhere, and the same fallback if that lane has gone.
             let to = to.filter(|to| tracks.contains_key(to)).unwrap_or(track_id);
 
             let snippet = tracks.get(&track_id)?.snippets.get(&snippet_id)?;
@@ -3452,13 +2786,11 @@ impl<'a> SharedState<'a> {
                 at,
                 offset: snippet.offset,
                 len: snippet.len,
-                // On top of the one it came from, which is where a copy dropped
-                // over something is expected to be: you copy a passage in *over*
-                // what is there.
+                // On top of the one it came from, where a copy dropped over
+                // something is expected to be.
                 ord: snippet.ord.saturating_add(1),
                 recording: false,
-                // A copy of a silenced take is silenced: what is copied is the
-                // take, and whether it is being listened to is part of it.
+                // A copy of a silenced take is silenced.
                 muted: snippet.muted,
             };
 
@@ -3469,20 +2801,12 @@ impl<'a> SharedState<'a> {
             snippet_id: copy_id,
         });
 
-        // Unattributed, like every creation: the server named it, so the browser
-        // that asked has nothing in its model to clobber and this is the only
-        // announcement the copy will ever get.
+        // Unattributed, like every creation: the server named it.
         self.notify_created(ClientEvent::SnippetUpdated(copy_id));
         Some(copy_id)
     }
 
     /// The history, encoded for the `cache` row it is stored in.
-    ///
-    /// `musli::storage` for the reason the timings row uses it: compact,
-    /// positional, and only this build ever reads it back. Positional means an
-    /// older build's bytes will not survive a field being added to a step — and
-    /// that is fine, and is what the load does with it: a history that cannot be
-    /// read is a history to discard, never a startup to abort.
     pub(crate) fn history_blob(&self) -> Result<Vec<u8>> {
         Ok(musli::storage::to_vec(&*self.inner.undo.lock())?)
     }
@@ -3493,31 +2817,18 @@ impl<'a> SharedState<'a> {
     }
 
     /// Say the history moved, so it is written down.
-    ///
-    /// Its own key rather than a queued event, for the reason knob-rate changes
-    /// have one: a burst of edits moves it many times and what is stored is the
-    /// whole of it either way, so one write per flush is the whole cost. It is
-    /// reported to nobody — a browser cannot act on the history, only ask it to
-    /// step — so this wakes persistence and nothing else.
     #[inline]
     fn mark_history_dirty(&self) {
         self.notify(ClientEvent::HistoryChanged);
     }
 
     /// Remember one step, and give up whatever was ahead.
-    ///
-    /// Pushed *before* the edit, because what it holds is what was there. The
-    /// forward stack goes because a new edit is a different future: keeping it
-    /// would offer to redo something that no longer follows from where the model
-    /// now is. The oldest step is dropped when the history is full, and with it
-    /// whatever hold it had on a recording; see [`Undo`].
     fn remember(&self, step: Undo) {
         {
             let mut undo = self.inner.undo.lock();
 
-            // Everything ahead of the cursor goes, because a new edit is a
-            // different future: keeping it would offer to redo something that no
-            // longer follows from where the model now is.
+            // Everything ahead of the cursor goes: a new edit is a different
+            // future, and redoing the old one no longer follows.
             let at = undo.at;
             undo.steps.truncate(at);
             undo.steps.push(step);
@@ -3549,12 +2860,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Take one step back, if there is one.
-    ///
-    /// **Everything it does is reported unattributed.** A client cannot work out
-    /// what a step will do — that is the whole point of the server holding the
-    /// history — so it has nothing in its model to clobber and this is the only
-    /// announcement it will get. The same rule, and the same reason, as a
-    /// creation; see [`Self::notify_created`].
     pub(crate) fn undo(&self) -> bool {
         let Some((index, step)) = ({
             let undo = self.inner.undo.lock();
@@ -3567,10 +2872,9 @@ impl<'a> SharedState<'a> {
             return false;
         };
 
-        // **Crossing a step replaces it with its own inverse**, which is what
-        // makes redo the same list read the other way. A step whose subject has
-        // gone leaves the cursor where it is: there is nothing to go back to,
-        // and moving past it would strand every step behind it.
+        // Crossing a step replaces it with its own inverse, which is what makes
+        // redo the same list read the other way. A step whose subject has gone
+        // leaves the cursor put, or everything behind it is stranded.
         let Some(back) = self.apply_undo(step) else {
             return false;
         };
@@ -3612,27 +2916,18 @@ impl<'a> SharedState<'a> {
     }
 
     /// Apply one step, and answer the step that would put *that* back.
-    ///
-    /// **Every step has an inverse of the same shape**, which is what makes redo
-    /// the same machinery read the other way rather than a second history. A
-    /// step whose subject has gone answers `None`: there is nothing to go back
-    /// to, and offering to redo it would be offering to undo something that did
-    /// not happen.
     fn apply_undo(&self, step: Undo) -> Option<Undo> {
         match step {
             Undo::Batch(steps) => {
-                // In reverse, because they were remembered in the order they
-                // happened: undoing a cut has to put the first half back before
-                // the second half is taken away, or the lane momentarily holds
-                // neither.
+                // In reverse, since they were remembered in the order they
+                // happened: undoing a cut restores before it removes.
                 let mut back = Vec::with_capacity(steps.len());
 
                 for step in steps.into_iter().rev() {
                     back.extend(self.apply_undo(step));
                 }
 
-                // Reversed again so the inverse reads in the order *it*
-                // happened, and the same rule applies to it.
+                // Reversed again so the inverse reads in its own order.
                 back.reverse();
                 Some(Undo::Batch(back))
             }
@@ -3642,10 +2937,8 @@ impl<'a> SharedState<'a> {
                 {
                     let mut tracks = self.inner.tracks.lock();
 
-                    // The lane may have gone since. Restoring a take onto
-                    // nothing is not possible, and neither is inventing a lane
-                    // for it: what came back would be a lane nobody made,
-                    // tapping whatever the old one did.
+                    // The lane may have gone since, and inventing one for the take
+                    // would be a lane nobody made.
                     let track = tracks.get_mut(&track_id)?;
                     track.snippets.insert(snippet_id, *snippet);
                 }
@@ -3675,9 +2968,8 @@ impl<'a> SharedState<'a> {
                     snippet.len = len;
                     snippet.ord = ord;
 
-                    // Back onto the lane it was on, which for a take that was
-                    // dragged across lanes is not the one it is on now. A lane
-                    // that has gone leaves it where it is rather than losing it.
+                    // Back onto the lane it was on, which for a take dragged
+                    // across lanes is not the one it is on now.
                     let onto = if tracks.contains_key(&track_id) {
                         track_id
                     } else {
@@ -3764,12 +3056,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Slide a take along its lane, and across to another.
-    ///
-    /// `to` is where it should end up, or `None` to leave it where it is. A take
-    /// carries nothing about the lane it is in beyond sitting in it, so crossing
-    /// is a removal and an insertion and no rewriting of anything: the recording
-    /// it plays, the stretch of it and where it sits in the stack all mean the
-    /// same in either lane.
     pub(crate) fn move_snippet(&self, snippet_id: SnippetId, at: u64, to: Option<TrackId>) {
         let step = self.placed(snippet_id);
 
@@ -3783,9 +3069,8 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            // A lane that is not there is not a refusal to move: the take is
-            // slid along the one it is in, which is the rest of the gesture and
-            // the half that is never in doubt.
+            // A missing lane is not a refusal to move: the take still slides along
+            // the one it is in.
             let to = to.filter(|to| tracks.contains_key(to)).unwrap_or(track_id);
 
             let Some(snippet) = tracks
@@ -3795,10 +3080,9 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            // A take still being written cannot be moved: where it started is
-            // where the frames reaching the disk belong, and sliding it would
-            // put the rest of the take somewhere its beginning is not. Nor can
-            // it change lanes — the ring feeding it is the *lane's*.
+            // A take still being written cannot be moved: the frames reaching the
+            // disk belong where it started. Nor change lanes — the ring feeding it
+            // is the lane's.
             if snippet.recording || (snippet.at == at && to == track_id) {
                 return;
             }
@@ -3822,43 +3106,25 @@ impl<'a> SharedState<'a> {
             }
         }
 
-        // **The lane it left, said here because nothing else can say it.**
-        //
-        // `restate_arrangement` resolves a take's lane by looking it up, so for
-        // a move it can only ever answer the lane the take is *now* in — and
-        // the one it came from is the one holding audio it no longer has, read
-        // ahead and still on its way to the speakers. Left unsaid, a take
-        // dragged to another lane went on being heard from the old one for as
-        // long as the read-ahead lasted, at the old strip's tap point.
+        // The lane it left, said here because nothing else can:
+        // `restate_arrangement` looks a take's lane up and so can only answer the
+        // one it is now in, leaving the old lane's read-ahead audible.
         if let Some(from) = crossed {
             self.restate_lane(from);
         }
 
-        // Remembered here rather than before the edit, so a press that changed
-        // nothing does not cost a step: everything above returns early.
+        // Remembered after the edit, so a press that changed nothing costs no
+        // step.
         if let Some(step) = step {
             self.remember(step);
         }
 
-        // One event, carrying the lane it is in now. Everything downstream keys
-        // a take by its own identifier and reads the lane off the event, so a
-        // second event for the lane it has left would be saying the same move
-        // twice — see the apply arm in the frontend, which is what makes a take
-        // arriving in one lane leave every other.
+        // One event, carrying the lane it is in now: downstream keys a take by
+        // its own identifier, and a take arriving in one lane leaves every other.
         self.notify(ClientEvent::SnippetUpdated(snippet_id));
     }
 
     /// Silence one take, or let it play again.
-    ///
-    /// **Not remembered.** Every other edit here goes through [`Self::placed`]
-    /// and the history, because a take that has been moved, cut or removed
-    /// cannot be put back by looking at the lane. A mute can: the way back from
-    /// a switch is to press it again, and a step for it would put a press
-    /// between the hand and the edit it actually wanted undone.
-    ///
-    /// The lane is restated through the ordinary funnel, which is what tells
-    /// the disk side that the audio it has read ahead is from an arrangement
-    /// this take was in; see [`Self::restate_arrangement`].
     pub(crate) fn set_snippet_mute(&self, snippet_id: SnippetId, muted: bool) {
         {
             let mut tracks = self.inner.tracks.lock();
@@ -3885,10 +3151,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Cut a take in two at a point on the transport.
-    ///
-    /// Both halves go on naming the same file at different offsets: nothing is
-    /// rewritten, so a cut costs one row. A cut outside the take, or exactly at
-    /// either edge, does nothing rather than producing an empty half.
     pub(crate) fn cut_snippet(&self, snippet_id: SnippetId, at: u64) -> Option<SnippetId> {
         let tail_id = SnippetId::random();
         let step = self.placed(snippet_id);
@@ -3905,27 +3167,23 @@ impl<'a> SharedState<'a> {
             }
 
             // Half-open, so `at == snippet.at` is not a cut: it would leave the
-            // head empty. `covers` is the same rule playback reads by, asked
-            // once so a cut cannot land where nothing plays.
+            // head empty. `covers` is the same rule playback reads by.
             if !snippet.covers(at) || at == snippet.at {
                 return None;
             }
 
             let head = at - snippet.at;
 
-            // Both halves name the same recording, at different offsets into
-            // it. **Nothing is written, copied or trimmed**: a cut is two rows
-            // where there was one, and the audio is untouched — which is what
-            // makes it free, and undoable by hand.
+            // Both halves name the same recording at different offsets: a cut is
+            // two rows where there was one, and the audio is untouched.
             let tail = Snippet {
                 id: tail_id,
                 recording_id: snippet.recording_id,
                 at,
                 offset: snippet.offset.saturating_add(head),
                 len: snippet.len.saturating_sub(head),
-                // The half that was cut off keeps the stack position of the
-                // take it came from: a cut divides a take, it does not restack
-                // the lane.
+                // The half cut off keeps the stack position it came from: a cut
+                // divides a take, it does not restack the lane.
                 ord: snippet.ord,
                 recording: false,
                 // Both halves of a cut are the take that was cut, silenced or
@@ -3938,12 +3196,8 @@ impl<'a> SharedState<'a> {
         }
 
         // The head is an ordinary edit and is attributed; the tail is a creation
-        // and is not, for the reason every creation is unattributed. The browser
-        // that cut needs to be told what the new half is called, and it cannot
-        // have a newer opinion about something that did not exist.
-        // **One step, not two.** A cut is one press, so undoing it is one press:
-        // the half that was shortened goes back to its full length and the half
-        // that was made goes away, in that order. A step is a gesture.
+        // and is not. One step, not two: a cut is one press, so undoing it puts
+        // the shortened half back and takes the new one away.
         if let Some(step) = step {
             self.remember(Undo::Batch(vec![
                 step,
@@ -3971,8 +3225,8 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            // A take still being written is not something to remove out from
-            // under the writer. Stopping the transport is how a take ends.
+            // Not to be removed out from under the writer; stopping the transport
+            // is how a take ends.
             match track.snippets.get(&snippet_id) {
                 Some(snippet) if snippet.recording => return,
                 Some(_) => {}
@@ -3986,10 +3240,9 @@ impl<'a> SharedState<'a> {
             (track_id, removed)
         };
 
-        // **The step that matters most.** A take removed is a recording that
-        // nothing names, and a recording nothing names is deleted — so this is
-        // what stands between a press aimed at the wrong thing and the only copy
-        // of a performance; see `Undo`.
+        // The step that matters most: a recording nothing names is deleted, so
+        // this is what stands between a misaimed press and the only copy of a
+        // performance; see `Undo`.
         self.remember(Undo::RestoreSnippet {
             track_id,
             snippet: Box::new(removed),
@@ -3999,11 +3252,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Append what a take being written has added to its waveform.
-    ///
-    /// A run of appends rather than a summary restated, which is what makes a
-    /// long take affordable to watch: the writer remembers how much it has
-    /// published, so a tick costs the buckets that closed during it rather than
-    /// a copy of everything so far.
     pub(crate) fn extend_peaks(
         &self,
         snippet_id: SnippetId,
@@ -4022,17 +3270,15 @@ impl<'a> SharedState<'a> {
             .entry(snippet_id)
             .or_insert_with(|| crate::tracks::file::Peaks::new(bucket, channels));
 
-        // **A take long enough to be decimated restates the whole of itself**,
-        // because every column it had now stands for half of what it does; see
-        // `file::LIVE_MAX_BUCKETS`. There is no append that can say that, so the
-        // writer sends the lot again and this drops what it held.
+        // A take long enough to be decimated restates the whole of itself, since
+        // every column now stands for half of what it did; see
+        // `file::LIVE_MAX_BUCKETS`. No append can say that.
         if peaks.bucket != bucket || peaks.channels != channels {
             *peaks = crate::tracks::file::Peaks::new(bucket, channels);
         }
 
-        // Only the finest level, which is the whole of what a take being written
-        // holds: a coarse bucket is not final until every fine one under it has
-        // closed, and the coarse levels are folded out of this on demand. See
+        // Only the finest level: a coarse bucket is not final until every fine one
+        // under it has closed, so the rest are folded on demand. See
         // `Peaks::fold_from`.
         if let Some(level) = peaks.levels.first_mut() {
             level.min.extend_from_slice(min);
@@ -4042,15 +3288,6 @@ impl<'a> SharedState<'a> {
 
     /// A stretch of the waveform of a take that is still being written, at
     /// whatever resolution the asker can use.
-    ///
-    /// `None` for a take that is finished, or was never recorded by this run:
-    /// its summary is beside the recording, and that is where it is read from.
-    /// Answers only the buckets from `from` onwards, so watching a take grow
-    /// costs a tail rather than a copy — and `from` is counted in buckets of the
-    /// level being answered, not of the one being held.
-    ///
-    /// `want` is the coarsest bucket the asker can draw with, in frames; the
-    /// answer says which it actually got.
     pub(crate) fn live_peaks(
         &self,
         snippet_id: SnippetId,
@@ -4061,10 +3298,9 @@ impl<'a> SharedState<'a> {
         let live = self.inner.live_peaks.lock();
         let peaks = live.get(&snippet_id)?;
 
-        // Which level *would* be answered if the pyramid were built, which for a
-        // take being written it is not: the levels are folded here instead, so
-        // the choice is made against what the finest level can be folded into
-        // rather than against what is held.
+        // Which level would be answered if the pyramid were built. It is not for a
+        // take being written, so the choice is made against what the finest level
+        // folds into.
         let level = crate::tracks::file::level_for(peaks.bucket, want);
         let (min, max) = peaks.fold_from(level, from, to);
 
@@ -4079,12 +3315,6 @@ impl<'a> SharedState<'a> {
 
     /// Where a take sits in the recording it names, and whether it is still
     /// being written.
-    ///
-    /// The three things a waveform request needs together, read under one lock:
-    /// which file, which stretch of it this take plays, and whether to look in
-    /// the file at all. After a cut two takes name one recording at different
-    /// offsets, so the stretch is what keeps each of them drawn from its own
-    /// audio.
     pub(crate) fn snippet_placement(&self, snippet_id: SnippetId) -> Option<Placement> {
         let (recording_id, offset, len, writing) = {
             let tracks = self.inner.tracks.lock();
@@ -4098,9 +3328,7 @@ impl<'a> SharedState<'a> {
             )
         };
 
-        // The file is the *recording's*, asked after the lock above is dropped:
-        // the two are separate rows precisely so that this is the only thing
-        // that knows the name.
+        // The file is the recording's, asked after the lock above is dropped.
         let (file, format) = {
             let recordings = self.inner.recordings.lock();
             let recording = recordings.get(&recording_id)?;
@@ -4118,14 +3346,6 @@ impl<'a> SharedState<'a> {
 
     /// Everything an export needs about one take: what to call it, and which
     /// stretch of which recording it is.
-    ///
-    /// The name is the *lane's*, numbered by where the take sits on it, because
-    /// that is what identifies a take to whoever asked for it — the file on disk
-    /// is named after the instant it started and a random identifier, which is
-    /// right for a directory listing and useless in a downloads folder.
-    ///
-    /// `None` for a take still being written: what it plays is still moving, so
-    /// a copy of it is a copy of a moment rather than of a take.
     pub(crate) fn snippet_export(
         &self,
         snippet_id: SnippetId,
@@ -4141,10 +3361,8 @@ impl<'a> SharedState<'a> {
                 return None;
             }
 
-            // Which take on the lane this is, counted in the order they sit
-            // rather than by identifier: a lane's takes are a `BTreeMap` keyed
-            // by id, so the number a listing shows has to come from the
-            // timeline.
+            // Counted in the order the takes sit rather than by identifier, which
+            // is what the map is keyed by.
             let mut ordered = track.snippets.values().collect::<Vec<_>>();
             ordered.sort_by_key(|s| (s.at, s.id));
 
@@ -4189,15 +3407,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Move a take up or down its lane's stack.
-    ///
-    /// `delta` is a number of places, so the surface says "raise this" and not
-    /// "put this at four" — which is the same reason a strip's reorder is a step
-    /// rather than an index, and the same reason it cannot go wrong when two
-    /// browsers press it at once.
-    ///
-    /// The whole lane is renumbered from zero afterwards, so the stack stays a
-    /// run with no gaps however many moves and removals it has been through. A
-    /// take that would go past either end simply stays where it is.
     pub(crate) fn reorder_snippet(&self, snippet_id: SnippetId, delta: i32) {
         let step = self.placed(snippet_id);
 
@@ -4211,9 +3420,8 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            // The stack as it stands, which is the order the lane draws and the
-            // order playback walks. Ties broken by where the takes sit, so a
-            // lane nobody has restacked reads the way it looks.
+            // The order the lane draws and playback walks. Ties broken by where
+            // the takes sit, so an unrestacked lane reads the way it looks.
             let mut order: Vec<SnippetId> = track.snippets.values().map(|s| s.id).collect();
             order.sort_by_key(|id| {
                 track
@@ -4236,10 +3444,9 @@ impl<'a> SharedState<'a> {
             let moved = order.remove(from);
             order.insert(to, moved);
 
-            // Which of them actually ended up somewhere else, which is what is
-            // reported below. Renumbering from zero moves every take that was
-            // above a gap even when nothing was dragged past it, so this is read
-            // off the write rather than off the two positions.
+            // Which of them actually ended up somewhere else. Renumbering from
+            // zero moves every take above a gap, so this is read off the write
+            // rather than off the two positions.
             let mut restacked = Vec::with_capacity(order.len());
 
             for (ord, id) in order.into_iter().enumerate() {
@@ -4257,8 +3464,7 @@ impl<'a> SharedState<'a> {
         };
 
         // The whole lane's stacking, since restacking one take renumbers all of
-        // them: a step that restored only the one pressed would put it back
-        // among numbers that had moved under it.
+        // them.
         if let Some(step) = step {
             let mut steps = vec![step];
 
@@ -4283,36 +3489,18 @@ impl<'a> SharedState<'a> {
             self.remember(Undo::Batch(steps));
         }
 
-        // **Every take that moved, one event each, and not the lane.**
-        //
-        // It used to be `TrackUpdated`, on the argument that restacking one take
-        // renumbers the lane — which is true and is not what that event says.
-        // Three things go through a take's own event and none of them went
-        // through that one: `TrackUpdatedEvent` carries no takes, so no other
-        // browser ever learned the new order; the drain keys it as
-        // `Key::Track`, which writes the lane's row and not one `ord`, so a
-        // restack was never stored and came back undone after a restart; and
-        // `restate_arrangement` answers only to a take's own event, so the disk
-        // side went on playing the stack it had already read ahead — for the
-        // rest of the read-ahead, and then for ever, since `lane.played` still
-        // matched the hash nothing had recomputed.
-        //
-        // Only the ones that moved. A press that shuffles the top two of six
-        // says two takes, not six.
+        // Every take that moved, one event each, and not the lane:
+        // `TrackUpdatedEvent` carries no takes, its drain writes the lane's row
+        // rather than one `ord`, and `restate_arrangement` answers only to a
+        // take's own event. Only the ones that moved.
         for snippet_id in restacked {
             self.notify(ClientEvent::SnippetUpdated(snippet_id));
         }
     }
 
     /// Whether any file under the tracks directory is still named by a take.
-    ///
-    /// What decides that a recording can be deleted, asked in one place so that
-    /// every path which drops a snippet — a cut whose half was removed, a track
-    /// removed, a strip unplugged — arrives at the same answer. A file is kept
-    /// while anything names it, which after a cut is two things.
     pub(crate) fn snippet_files(&self) -> std::collections::HashSet<String> {
-        // Which recordings are still played by something. Read first and the
-        // lock let go, so the two are never held at once.
+        // Read first and the lock let go, so the two are never held at once.
         let mut named: std::collections::HashSet<RecordingId> = {
             let tracks = self.inner.tracks.lock();
 
@@ -4323,11 +3511,9 @@ impl<'a> SharedState<'a> {
                 .collect()
         };
 
-        // **And whatever the history can still bring back.** A removed take is
-        // one step from returning, and a reaper that only looked at what is on
-        // the lanes would delete the audio between the press and the undo — so
-        // undo would restore a row naming a file that was no longer there. Both
-        // directions, since a take that has been undone can be redone.
+        // And whatever the history can still bring back: a reaper looking only at
+        // the lanes would delete the audio between a removal and its undo. Both
+        // directions, since an undone take can be redone.
         self.inner.undo.lock().recordings(&mut named);
 
         self.inner
@@ -4340,11 +3526,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Every recording no take names any more, with the file each one is.
-    ///
-    /// **What a reap actually removes.** A file going is a recording going, and
-    /// a recording is a row: leaving it behind would be a row naming a file that
-    /// is not there, which is exactly the state the two-table split exists to
-    /// make impossible.
     pub(crate) fn orphaned_recordings(&self) -> Vec<(RecordingId, String)> {
         let mut named: std::collections::HashSet<RecordingId> = {
             let tracks = self.inner.tracks.lock();
@@ -4356,11 +3537,9 @@ impl<'a> SharedState<'a> {
                 .collect()
         };
 
-        // **And whatever the history can still bring back.** A removed take is
-        // one step from returning, and a reaper that only looked at what is on
-        // the lanes would delete the audio between the press and the undo — so
-        // undo would restore a row naming a file that was no longer there. Both
-        // directions, since a take that has been undone can be redone.
+        // And whatever the history can still bring back: a reaper looking only at
+        // the lanes would delete the audio between a removal and its undo. Both
+        // directions, since an undone take can be redone.
         self.inner.undo.lock().recordings(&mut named);
 
         self.inner
@@ -4392,10 +3571,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// The tracks settings, as stored.
-    ///
-    /// Decoded on the spot rather than kept, which is what every reader of a
-    /// config row here does: there is one copy of the payload and no second one
-    /// to go stale. It is read on a press of stop, which is a thing a hand does.
     fn tracks_config(&self) -> api::TracksConfig {
         self.inner
             .config
@@ -4406,24 +3581,12 @@ impl<'a> SharedState<'a> {
     }
 
     /// Play, stop, record or seek.
-    ///
-    /// What a command *means* is decided here and nowhere else: the lock-free
-    /// cell takes flags, and a second opinion about which flags a press implies
-    /// would be a rule that could disagree with this one.
     pub(crate) fn set_transport(&self, command: api::TransportCommand) {
-        // **One command at a time.** Every arm below reads the transport,
-        // decides what the press means against it, and writes back — and this is
-        // called from every websocket task on a multithreaded runtime, so two
-        // browsers pressing at the same instant are two of those interleaving.
-        // Two Plays both see `!before.playing` and both take the mark, which
-        // moves the place stopping comes back to; a Stop reading a transport a
-        // Seek has already moved returns to a mark that is no longer the one it
-        // decided against.
-        //
-        // The flag word itself is a read-modify-write (`Transport::update`) and
-        // is sound without this; what this serializes is the *decision*, which
-        // no atomic can. Control plane only: the audio thread's `poll` is a pure
-        // reader and never touches this.
+        // One command at a time: every arm reads the transport, decides what the
+        // press means against it and writes back, and two browsers pressing at
+        // once interleave those. The flag word is a read-modify-write and is sound
+        // without this; what is serialized is the decision. Control plane only —
+        // the audio thread's `poll` is a pure reader.
         let _commanding = self.inner.commanding.lock();
 
         let transport = &self.inner.transport;
@@ -4431,36 +3594,27 @@ impl<'a> SharedState<'a> {
 
         match command {
             api::TransportCommand::Play => {
-                // Where this pass began, kept so that stopping can come back to
-                // it. Noted only on the edge into rolling: pressing play while
-                // already rolling is not a new pass, and taking the mark again
-                // would move the place you are trying to get back to.
+                // Where this pass began, so stopping can come back to it. Only on
+                // the edge into rolling: play while already rolling is not a new
+                // pass.
                 if !before.playing {
                     transport.mark(before.position);
                 }
 
-                // Rolling records when the transport is armed, which is what
-                // makes arming a mode: one press starts the pass, and whether
-                // that pass is a take was decided beforehand.
+                // Rolling records when the transport is armed, which is what makes
+                // arming a mode.
                 transport.set_running(true, before.armed);
             }
             api::TransportCommand::Stop => {
-                // The arm is deliberately left alone. Stopping ends the take;
-                // it does not un-decide that the next pass is one, which is the
-                // whole of what "arm once and work" means.
+                // The arm is left alone: stopping ends the take, it does not
+                // un-decide that the next pass is one.
                 transport.set_running(false, false);
 
-                // **Return to start position on stop**, which is what makes
-                // rehearsing a passage one press rather than two: without it
-                // every pass ends where the last one left off and the beginning
-                // has to be found again by hand. A setting, because the other
-                // reading — stopping to *find* a moment — is what somebody
-                // editing wants; see `api::TracksConfig::return_on_stop`.
-                //
-                // After the stop rather than before it, so the take that was
-                // being recorded is ended by the stop and not by the seek: a
-                // seek ends a take too, and the two orders differ in which of
-                // them the recording is attributed to.
+                // Return to start on stop, which makes rehearsing a passage one
+                // press rather than two. A setting, since stopping to *find* a
+                // moment wants the other reading; see
+                // `api::TracksConfig::return_on_stop`. After the stop, so the take
+                // is ended by the stop and not by the seek.
                 if before.playing && self.tracks_config().return_on_stop {
                     transport.seek(transport.load().mark);
                 }
@@ -4469,37 +3623,25 @@ impl<'a> SharedState<'a> {
                 let armed = !before.armed;
                 transport.set_armed(armed);
 
-                // Armed while already rolling is a punch-in and starts capturing
-                // at once; disarmed while rolling ends the take and keeps
-                // rolling, which is how a punch-*out* is spelled. Neither starts
-                // or stops the playhead: that is the other button.
+                // Armed while rolling is a punch-in; disarmed while rolling is a
+                // punch-out. Neither moves the playhead.
                 if before.playing {
                     transport.set_running(true, armed);
                 }
             }
             api::TransportCommand::Seek { position } => {
-                // A seek ends any take in progress: the frames either side of it
-                // are not contiguous, and one file cannot hold both. Dropping
-                // out of record rather than refusing the seek, because the
-                // gesture is unambiguous and refusing it would be a playhead
-                // that will not move for a reason nothing on screen states.
+                // A seek ends any take in progress: the frames either side are not
+                // contiguous and one file cannot hold both. Dropping out of record
+                // rather than refusing a gesture nothing on screen explains.
                 if before.recording {
                     transport.set_running(before.playing, false);
                 }
 
                 transport.seek(position);
 
-                // **Moving the playhead is choosing where the pass begins**, so
-                // it is also what stopping comes back to. Left where it was,
-                // "return on stop" took you back to the start of the pass
-                // *before* the one you had just aimed: the playhead moved, and
-                // the one setting that is about where the playhead goes did not
-                // notice.
-                //
-                // Unconditional rather than only while stopped. A seek during a
-                // pass is aiming the pass — it is how you drop back and go again
-                // — and coming back afterwards to somewhere the hand has since
-                // moved away from is the mark answering a question nobody asked.
+                // Moving the playhead chooses where the pass begins, so it is also
+                // what stopping comes back to. Unconditional rather than only
+                // while stopped: a seek during a pass is aiming the pass.
                 transport.mark(position);
             }
         }
@@ -4513,25 +3655,13 @@ impl<'a> SharedState<'a> {
 
     /// Every strip the desktop is being offered, in the order the surface draws
     /// them, with what its fader is doing.
-    ///
-    /// **Read whole, once a second, rather than announced on a change.** The
-    /// panel is not a mixing surface: what it is asked for is where the slider
-    /// is *now*, and a gain being dragged in a browser moves faster than a panel
-    /// can be told. It is the same clock, and the same argument, that the tray's
-    /// own status rides.
     pub(crate) fn desktop_controls(&self) -> Vec<DesktopControl> {
         let mut out = Vec::new();
 
-        // **Sorted within each kind and concatenated, never sorted whole.** The
-        // three kinds number their `order` from zero independently, so one sort
-        // across the lot would interleave the ports, the buses and the DCAs by
-        // numbers that mean nothing to each other. Ports, then buses, then DCAs
-        // is the order the surface itself is read in.
-        //
-        // The identifier breaks a tie, which is what keeps two strips sharing an
-        // order from swapping places between reads: these come out of a
-        // `HashMap`, so without it the panel would appear to shuffle itself once
-        // a second.
+        // Sorted within each kind and concatenated, never sorted whole: the three
+        // number their `order` from zero independently. Ports, then buses, then
+        // DCAs, as the surface is read. The identifier breaks a tie, or two strips
+        // sharing an order would swap places between reads.
         fn group(out: &mut [DesktopControl]) {
             out.sort_by_key(|c| (c.order, c.target));
         }
@@ -4574,15 +3704,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Exempt a strip from an in-place solo, or stop exempting it.
-    ///
-    /// One mutator for all four kinds of strip, because [`ControlTarget`] names
-    /// exactly the things that carry a solo switch. Unlike the fader beside it,
-    /// this is *not* knob-rate: it reuses each entity's own `…Updated` event so
-    /// the change reaches persistence and every observer the way `monitor` and
-    /// `analyze` do, rather than riding the coalesced state flag.
-    ///
-    /// The lock-free mirror still has to be written, because that is where the
-    /// audio thread reads it from; see [`State::solo_safe`].
     pub(crate) fn set_solo_safe(&self, target: ControlTarget, solo_safe: bool) {
         /// Write the switch and the mirror it is read through, answering
         /// whether anything actually moved: restating a strip's existing
@@ -4681,11 +3802,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Set which source channels feed which channels of the bus.
-    ///
-    /// The route is enabled exactly while the map assigns something: ticking the
-    /// first channel of an unused route brings it into the mix, and unticking
-    /// its last one takes it back out. That keeps a mono route (a single cell)
-    /// behaving as the plain on/off toggle it has always been.
     pub(crate) fn set_bus_input_channels(&self, bus_id: BusId, port: PortId, channels: ChannelMap) {
         if !self.signals_agree(self.port_signal(port), self.bus_signal(bus_id)) {
             return;
@@ -4715,10 +3831,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Set which bus channels feed which channels of a destination port.
-    ///
-    /// The output side of a bus carries no fader, so unlike an input this is the
-    /// whole of what a destination is: a row that assigns nothing delivers
-    /// nothing, exactly as unticking the last cell of an input route does.
     pub(crate) fn set_bus_output_channels(
         &self,
         bus_id: BusId,
@@ -4744,23 +3856,14 @@ impl<'a> SharedState<'a> {
 
     /// Set which source channels feed which channels of an output port
     /// directly, with no bus in between.
-    ///
-    /// The whole of making and breaking a direct out: a row that assigns nothing
-    /// delivers nothing, exactly as a bus output link does.
-    ///
-    /// **Both ends have to exist and be the right way round.** A direct out
-    /// leaves an input and arrives at an output; a pairing that is neither is a
-    /// row nothing in the mixer could ever act on, and the audio thread would
-    /// silently drop it — which looks exactly like a route that does not work.
     pub(crate) fn set_port_output_channels(
         &self,
         from_port: PortId,
         to_port: PortId,
         channels: ChannelMap,
     ) {
-        // And both have to carry the same thing, which is the rule above said
-        // once more: a pairing the mixer could never act on is one to refuse
-        // rather than store. See `signals_agree`.
+        // And both have to carry the same thing: a pairing the mixer could never
+        // act on is refused rather than stored. See `signals_agree`.
         if !self.signals_agree(self.port_signal(from_port), self.port_signal(to_port)) {
             return;
         }
@@ -4786,11 +3889,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Set where a direct out reads the source strip.
-    ///
-    /// The same question [`Self::set_bus_input_insertion`] asks of a send, asked
-    /// of the link with no bus in it. It **makes** the row if there is none, for
-    /// the reason the channel assignment beside it does: a tap chosen on a route
-    /// that is not wired yet is what it will read the moment it is.
     pub(crate) fn set_port_output_insertion(
         &self,
         from_port: PortId,
@@ -4811,11 +3909,9 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            // **A row made by choosing a point assigns nothing**, which is what
-            // keeps choosing one from wiring the route. A direct out has no
-            // enabled flag — an empty assignment is what unwired *means* here —
-            // and `ChannelMap`'s own default is the natural fold, so a defaulted
-            // row would deliver the moment it existed.
+            // A row made by choosing a point assigns nothing, which is what keeps
+            // choosing one from wiring the route: a direct out has no enabled flag,
+            // and `ChannelMap`'s default would deliver the moment it existed.
             let output = from.outputs.entry(to_port).or_insert(PortOutput {
                 channels: ChannelMap::NONE,
                 insertion,
@@ -4849,9 +3945,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Whether the port or bus a chain would hang off actually exists.
-    ///
-    /// A chain on a host that is gone could never be reached, never edited and
-    /// never cascaded away, so it is refused rather than created.
     fn host_exists(&self, host: ChainHost) -> bool {
         match host {
             ChainHost::Port { id } => self.inner.ports.lock().contains_key(&id),
@@ -4860,10 +3953,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Instantiate a plugin in one of the visible gaps of a host's chain.
-    ///
-    /// `position` addresses that gap exactly as a drop does, so an add and a
-    /// move name a place the same way; past the end of the side being aimed at
-    /// it appends, which is what a request with no particular gap in mind sends.
     pub(crate) fn add_plugin(
         &self,
         host: ChainHost,
@@ -4881,13 +3970,10 @@ impl<'a> SharedState<'a> {
             let mut plugins = self.inner.plugins.lock();
             let chain = plugins.entry(host).or_default();
 
-            // Inserted where the gap is rather than appended and then moved:
-            // the chain is one run holding both sides of the fader, so an
-            // append puts a pre-fader effect after every post-fader one and
-            // leaves the run out of signal order. `api::attach_plugin` resolves
-            // the gap with the same function the requesting client opened it
-            // with, which is what makes the number this plugin comes back
-            // holding the number that client left free for it.
+            // Inserted where the gap is rather than appended and moved: the chain
+            // is one run holding both sides of the fader, so an append would put a
+            // pre-fader effect after every post-fader one. `api::attach_plugin`
+            // resolves the gap the same way the requesting client opened it.
             let plugin = Plugin::new(plugin_id, kind, insertion, 0);
             let order = api::attach_plugin(chain, plugin, insertion, position);
 
@@ -4898,10 +3984,9 @@ impl<'a> SharedState<'a> {
         // `ClientEvent::PluginAdded` for why they hear about it at all.
         self.notify_created(ClientEvent::PluginAdded(host, plugin_id));
 
-        // Anything after it has been renumbered, which an append at the very
-        // end does not do, so the rest of the chain is restated to everyone
-        // else. Whoever asked opened the gap in their own copy as they sent it,
-        // which is that same renumbering, and is why they may drop this.
+        // Anything after it has been renumbered, so the rest of the chain is
+        // restated to everyone else. Whoever asked already opened the gap in
+        // their own copy, which is why they may drop this.
         if renumbered {
             self.notify(ClientEvent::PluginsChanged(host));
         }
@@ -4932,10 +4017,6 @@ impl<'a> SharedState<'a> {
 
     /// Place a plugin in an exact visible gap: across the fader, across hosts,
     /// or copied into either.
-    ///
-    /// Every drop there is arrives here, because a drop is one gesture; see
-    /// [`api::PlacePluginRequest`]. What differs is only which chains end up
-    /// restated.
     pub(crate) fn place_plugin(
         &self,
         from: ChainHost,
@@ -4952,8 +4033,7 @@ impl<'a> SharedState<'a> {
         let insertion = insertion.to_chain();
 
         match transfer {
-            // Within one chain this is a reorder and nothing leaves anything,
-            // so it stays the single-chain edit it always was.
+            // Within one chain this is a reorder and nothing leaves anything.
             api::Transfer::Move if from == to => {
                 let changed = {
                     let mut plugins = self.inner.plugins.lock();
@@ -4981,15 +4061,11 @@ impl<'a> SharedState<'a> {
                         return;
                     };
 
-                    // The whole instance travels: settings, and the lock-free
-                    // cells the audio thread publishes its levels and spectrum
-                    // into. It is the same plugin, on a different strip.
-                    //
-                    // Except for a key it can no longer have: landing on the
-                    // very port it was reading is the one thing a detector may
-                    // not do, and it has just been carried there. A tap into
-                    // the port it has just landed on goes for the other
-                    // reason: that one really is a feedback path.
+                    // The whole instance travels, settings and lock-free cells
+                    // alike: it is the same plugin on a different strip. Except a
+                    // key it can no longer have — a detector may not read the very
+                    // port it now sits on — and a tap into that port, which would
+                    // be a feedback path.
                     plugin.sidechain = keyable(to, plugin.sidechain);
                     plugin.taps.retain(|tap| tappable(to, *tap));
 
@@ -4997,12 +4073,10 @@ impl<'a> SharedState<'a> {
                     api::attach_plugin(destination, plugin, insertion, position);
                 }
 
-                // The source loses a row, and it has to lose it before either
-                // chain is restated: persistence would otherwise write the row
-                // back out after deleting it, exactly as in `remove_plugin`.
-                // The identifier is the same on both sides, and that is safe
-                // because a plugin identifier is unique within its host's own
-                // table rather than across the store.
+                // The source loses its row before either chain is restated, or
+                // persistence writes it back out after the delete, as in
+                // `remove_plugin`. The identifier is kept, being unique within a
+                // host rather than across the store.
                 self.notify(ClientEvent::PluginRemoved(from, plugin_id));
                 self.notify(ClientEvent::PluginsChanged(from));
                 self.notify(ClientEvent::PluginsChanged(to));
@@ -5020,9 +4094,8 @@ impl<'a> SharedState<'a> {
                         return;
                     };
 
-                    // Everything the original *is*, under a new name and with
-                    // its own lock-free cells: two plugins publishing into one
-                    // set of meters is two readings of one signal.
+                    // Everything the original is, under a new name and with its own
+                    // lock-free cells.
                     let mut copy = original.duplicate(copy_id);
                     copy.sidechain = keyable(to, copy.sidechain);
                     copy.taps.retain(|tap| tappable(to, *tap));
@@ -5033,9 +4106,8 @@ impl<'a> SharedState<'a> {
                     (order as usize) + 1 < destination.len()
                 };
 
-                // Unattributed, because the copy is a thing the server named and
-                // the client asking has nothing to put in its model until it is
-                // told what it is called. See `ClientEvent::PluginAdded`.
+                // Unattributed: the server names the copy. See
+                // `ClientEvent::PluginAdded`.
                 self.notify_created(ClientEvent::PluginAdded(to, copy_id));
 
                 if renumbered {
@@ -5068,12 +4140,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Key a plugin's detector off another port, or off its own input again.
-    ///
-    /// A plugin may not be keyed off the port it is running on. That is not a
-    /// feedback path (the tap is taken ahead of the chain, so it would resolve
-    /// perfectly well); it is simply a longer way of writing what the detector
-    /// already does, and offering two ways to say the same thing means one of
-    /// them is eventually read as meaning something else.
     pub(crate) fn set_plugin_sidechain(
         &self,
         host: ChainHost,
@@ -5092,10 +4158,8 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            // Only a plugin that declares a sidechain input has anywhere to put
-            // one. Storing it anyway would leave a routing edge that nothing
-            // reads and that the editor never shows, which is how a stale wire
-            // outlives the thing that wanted it.
+            // Only a plugin declaring a sidechain input has anywhere to put one;
+            // storing it anyway leaves a wire nothing reads and nothing shows.
             if dsp::descriptor(plugin.kind).inputs.len() <= dsp::INPUT_SIDECHAIN {
                 return;
             }
@@ -5111,11 +4175,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Choose which of a plugin's outputs carries on down the chain it sits in.
-    ///
-    /// An index the plugin does not declare is refused rather than clamped: a
-    /// chain pointed at an output nothing renders is silence from that slot
-    /// onward, and a request that asked for it has already been misunderstood by
-    /// whatever sent it.
     pub(crate) fn set_plugin_output(&self, host: ChainHost, plugin_id: PluginId, output: u8) {
         {
             let mut plugins = self.inner.plugins.lock();
@@ -5142,10 +4201,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Say whether the chain carries on with what one plugin produced.
-    ///
-    /// Not a bypass: the plugin runs either way, its detector reads, its taps
-    /// deliver and its analyzer draws. What this decides is the one thing it
-    /// names — see [`api::SetPluginInChainRequest`].
     pub(crate) fn set_plugin_in_chain(&self, host: ChainHost, plugin_id: PluginId, in_chain: bool) {
         {
             let mut plugins = self.inner.plugins.lock();
@@ -5169,12 +4224,6 @@ impl<'a> SharedState<'a> {
 
     /// Deliver one of a plugin's outputs to an output port, or stop delivering
     /// it.
-    ///
-    /// The link exists once it has been named and what decides whether anything
-    /// reaches the destination is the map, exactly as on the output side of a
-    /// bus: the row is where the channel assignment is edited, so removing it
-    /// the moment it assigns nothing would take the grid being edited away with
-    /// it.
     pub(crate) fn set_plugin_tap(
         &self,
         host: ChainHost,
@@ -5189,8 +4238,8 @@ impl<'a> SharedState<'a> {
             return;
         }
 
-        // A destination is an output port. Anything else is wiring that could
-        // never carry a sample, and it would sit in the grid claiming otherwise.
+        // A destination is an output port; anything else could never carry a
+        // sample.
         if self.inner.ports.lock().get(&port).map(|p| p.direction) != Some(Direction::Output) {
             return;
         }
@@ -5256,9 +4305,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Set one of a plugin's settings.
-    ///
-    /// The normalized value is sent to persistence, the audio backend, and web
-    /// observers through the same event.
     pub(crate) fn set_plugin_setting(
         &self,
         host: ChainHost,
@@ -5299,9 +4345,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Set one normalized requirement for a rendered analyzer.
-    ///
-    /// Like plugin settings, invalid keys and values stop at this boundary and
-    /// unchanged values do not wake the audio backend.
     pub(crate) fn set_analyzer_setting(
         &self,
         client_id: usize,
@@ -5360,10 +4403,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Say which plugin one rendered view is reading the outputs of.
-    ///
-    /// The same transient, per-view shape as an analyzer requirement, for the
-    /// same reason: what it asks of the audio thread lasts exactly as long as
-    /// the view asking, and nothing about it is anybody's setting.
     pub(crate) fn set_plugin_out_view(
         &self,
         client_id: usize,
@@ -5435,15 +4474,13 @@ impl<'a> SharedState<'a> {
         );
 
         // Reported to whoever asked as well; see `notify_created`. Livemix names
-        // the link, so the client that asked for one has nothing to put in its
-        // own model until it is told what the link is called.
+        // the link.
         self.notify_created(ClientEvent::GraphLinkUpdated(port, id));
     }
 
     /// Remove a persistent graph link.
     pub(crate) fn remove_graph_link(&self, id: GraphLinkId) {
-        // The port is carried out with it: a link is a keyed row on one, and
-        // once it is gone there is nothing left to ask which.
+        // The port is carried out with it: a link is a keyed row on one.
         let Some(gl) = self.inner.graph_links.lock().remove(&id) else {
             return;
         };
@@ -5471,17 +4508,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Take down every link one rule made and ask for them again.
-    ///
-    /// **Nothing is stored and nothing is changed**, which is why this is an
-    /// event of its own rather than a restatement: a `GraphLinkUpdated` re-reads
-    /// the rule and asks the reconciler to look again, and looking again is
-    /// exactly what does not help when the reconciler already believes it made
-    /// the link. What has to go is the belief. See
-    /// [`api::ReapplyGraphLinkRequest`].
-    ///
-    /// Reported unattributed, like a creation and for the same reason: what
-    /// comes of it is livemix's own answer rather than the asking client's, and
-    /// the links that appear are for every browser to see.
     pub(crate) fn reapply_graph_link(&self, id: GraphLinkId) {
         if !self.inner.graph_links.lock().contains_key(&id) {
             return;
@@ -5510,10 +4536,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Record a node seen in the graph.
-    ///
-    /// A node is announced before any of its ports, and nothing is said twice:
-    /// the reconcile pass hands over what it saw, and an object whose properties
-    /// have not moved is not re-reported.
     pub(crate) fn upsert_graph_node(&self, node: api::GraphNode) {
         {
             let mut graph_nodes = self.inner.graph_nodes.lock();
@@ -5559,18 +4581,6 @@ impl<'a> SharedState<'a> {
 
     /// Forget the whole of the graph, because there is no longer anything
     /// looking at it.
-    ///
-    /// **What the patchbay shows is what livemix can *see*, and a backend that
-    /// has gone can see nothing.** The alternative is a page listing the devices
-    /// of a daemon that is no longer running, with rules that appear to match
-    /// them — and then, when a backend comes back, a second copy of every node
-    /// beside the first, since the pass that publishes them diffs against a
-    /// snapshot the new backend has not got. It reports itself from nothing, the
-    /// same way a fresh start does.
-    ///
-    /// Ports first, then nodes, which is the order everything downstream is
-    /// built on: a port names a node, and a port whose node has gone is half a
-    /// row.
     pub(crate) fn clear_graph(&self) {
         let ports = std::mem::take(&mut *self.inner.graph_ports.lock());
 
@@ -5584,246 +4594,61 @@ impl<'a> SharedState<'a> {
             self.notify(ClientEvent::GraphNodeRemoved(id));
         }
 
-        // The wiring livemix could see went with the connection that could see
-        // it. Republished whole rather than diffed, so an empty list is the
-        // whole of saying so.
+        // The wiring went with the connection that could see it. Republished whole
+        // rather than diffed.
         self.set_foreign_links(Vec::new());
     }
 }
 
 pub(super) struct Inner {
-    // What livemix is waiting to hear from a control surface, and until when.
-    //
-    // A mode the *server* is in rather than a browser: a mapping is a stored
-    // fact about the desk, and two browsers each watching for a message would be
-    // two of them writing the same row. See `super::midi`.
     midi_learn: Mutex<Option<super::midi::Learning>>,
-    // Whether each mapping's control has caught up with the hardware yet.
-    //
-    // Runtime rather than stored: it is a fact about a *gesture* in progress,
-    // and a desk that came back believing a fader was already driving would
-    // throw that fader wherever the hardware happened to be left. Starting loose
-    // every time is the safe direction. See `api::midi_binding::Grip`.
     midi_grips: Mutex<HashMap<api::MidiBindingId, api::Grip>>,
-    // Where each configured link to another livemix stands.
-    //
-    // Runtime and not stored, for the reason a grip is: it is a fact about right
-    // now, and a desk that came back up claiming a link it has not made yet
-    // would be a routing matrix drawing cells as live before anything had
-    // answered. A peer with no entry is one nothing has tried yet, which reads
-    // as `Connecting` — the state a link starts in.
     peers: Mutex<HashMap<api::PeerId, api::PeerState>>,
     timings: Mutex<Timings>,
-    // What each device the audio backend has open has had to put up with, and
-    // put the desk through. Written by the audio thread on its publish tick and
-    // polled by the web layer on its own, exactly as the timings beside it are:
-    // one clock per side, and neither waiting on the other.
-    //
-    // Empty for a backend with one clock for the whole of itself, which has
-    // nothing per device to say.
     device_health: Mutex<Vec<api::DeviceHealth>>,
-    // Every published window still being kept, and what is needed to say where
-    // each of them sits and what happened under it. Where `timings` above is the
-    // last second, this is the last hour of them.
     timings_history: Mutex<TimingsHistory>,
-    // The graph's negotiated sample rate in Hz, published by the audio backend
-    // each cycle. Zero until the graph has started. Read by the web layer so the
-    // UI can label spectrum frequencies.
     graph_rate: AtomicU32,
-    // Frames per cycle the graph is running, published the same way and for the
-    // same reason: it is what the last cycle actually saw, not what anything was
-    // configured to want.
     graph_quantum: AtomicU32,
-    // What livemix wants of the graph clock, kept typed beside the JSON it is
-    // stored as. Decoded once where it is written so the audio backend never has
-    // to parse anything to find out what it is enforcing.
     graph_config: Mutex<GraphConfig>,
-    // And what it wants of each device it opens, where a backend opens its own.
-    // Kept typed beside `graph_config` for the same reason and read in the same
-    // breath: `bind` asks both while working out what to open every endpoint at.
     device_periods: Mutex<api::DevicePeriods>,
-    // What the daemon says about the graph clock, and what livemix negotiated
-    // within it. Written by the audio backend from the control plane only, so a
-    // plain mutex is no risk to a cycle.
     graph_clock: Mutex<GraphClock>,
-    // Application-level JSON configuration, persisted by key.
     config: Mutex<BTreeMap<ConfigKey, Value>>,
-    // The saved ways of looking at the mixer. Always holds
-    // `SessionId::DEFAULT`, which is what a client falls back to.
     sessions: Mutex<BTreeMap<SessionId, Session>>,
-    // The same shape as `config`, one set per session: what a surface is
-    // showing, as opposed to what livemix is doing.
     session_config: Mutex<BTreeMap<SessionId, BTreeMap<ConfigKey, Value>>>,
     ports: Mutex<HashMap<PortId, Port>>,
     buses: Mutex<HashMap<BusId, Bus>>,
-    // Faders that carry no signal, only the strips assigned to them.
     dcas: Mutex<HashMap<DcaId, Dca>>,
-    // How soloing listens, kept typed beside the JSON it is stored as for the
-    // same reason `graph_config` is: the audio backend reads it every time it
-    // reconciles, and should never have to parse anything to do so.
     solo_config: Mutex<api::SoloConfig>,
-    // Control groups.
-    // Persistent links to external PipeWire ports.
     graph_links: Mutex<HashMap<GraphLinkId, GraphLink>>,
-    // Live, non-persisted model of the PipeWire graph around us, exactly as it
-    // is sent on: these are observations, so there is nothing for a load-time
-    // form to convert and nothing for this layer to add.
-    //
-    // Ordered by id so a fresh client is told about the graph in the order the
-    // daemon built it, and so two runs of the same reconcile produce the same
-    // sequence of events.
     graph_nodes: Mutex<BTreeMap<GlobalId, api::GraphNode>>,
     graph_ports: Mutex<BTreeMap<GlobalId, api::GraphPort>>,
-    // Links somebody else made onto livemix's ports. Live and non-persisted:
-    // what is stored is the rule, and this is the wiring a rule was not asked
-    // for.
     foreign_links: Mutex<Vec<api::ForeignLink>>,
-    /// What every joined machine is currently sharing.
-    ///
-    /// **Live rather than stored**, which is what tells it apart from the
-    /// `shared[…]` rows beside it: this is what the far ends said while their
-    /// links were up, and it goes when they do. What survives is the
-    /// subscription. See `api::SharedDevice`.
     shared_devices: Mutex<Vec<api::SharedDevice>>,
-    /// Which configured links are carrying over datagrams.
-    ///
-    /// Beside where each link stands rather than folded into it, because they
-    /// are two questions: see `SharedState::set_peer_fast`.
     fast: Mutex<HashSet<api::PeerId>>,
-    /// What each configured link has failed to carry, for the links that have
-    /// failed to carry anything.
-    ///
-    /// Absent rather than zero for a link that is carrying perfectly, which is
-    /// nearly all of them: see `SharedState::set_peer_faults`.
     faults: Mutex<HashMap<api::PeerId, api::PeerFaults>>,
-    /// Which machine currently drives each of *this* desk's shared devices.
-    ///
-    /// Live, and this end's to decide: only one subscriber may drive a device,
-    /// and every subscriber is told which by what this machine shares. A claim
-    /// is held rather than granted, so a link going away releases it — see
-    /// `SharedState::set_driving`.
     driving: Mutex<HashMap<api::ControllerId, api::MachineId>>,
-    /// Everything this desk's own devices have said, for the links to pass on.
-    ///
-    /// **A broadcast, because sharing is one-to-many**: every link that has
-    /// subscribers takes its own copy and filters it against what that
-    /// subscriber asked for, which is the fan-out an advertisement is. A
-    /// subscriber that fell behind loses messages rather than holding the desk
-    /// up, which is the only thing a control surface's traffic may do.
-    ///
-    /// Sent for every message rather than only for a shared device: the check is
-    /// a config read, and doing one per MIDI message on a busy surface would
-    /// cost more than the send it saves — a broadcast nobody is listening to
-    /// does nothing at all.
     heard: broadcast::Sender<(api::ControllerId, Arc<[u8]>)>,
-    /// What this desk is telling devices on *other* machines.
-    ///
-    /// The mirror of `heard` and a broadcast for the same reason: this desk may
-    /// drive devices on several machines at once, and each link filters the
-    /// stream against the ones it holds a claim on.
     telling: broadcast::Sender<(api::ControllerId, Arc<[u8]>)>,
-    /// What machines driving *this* desk's devices have told them, waiting for
-    /// the audio thread to pass it on.
-    ///
-    /// A queue rather than a broadcast, because it has exactly one reader: the
-    /// pass that owns the mouths. Bounded, and the oldest goes first — a link
-    /// that got ahead of the desk is telling a fader where it *was*.
     told: Mutex<Vec<(api::ControllerId, Vec<u8>)>>,
-    /// Everything this desk's devices have said, kept for somebody to look at.
-    ///
-    /// Not part of the model and never persisted — it is a *record of a run*,
-    /// like the log's ring, and a desk that came back believing a knob was
-    /// still where it was left would be inventing hardware. See
-    /// `super::monitor`.
     monitor: Mutex<super::Monitor>,
-    // Plugin chains, keyed by what they are attached to. Each host's chain is
-    // kept in processing order.
     plugins: Mutex<HashMap<ChainHost, Vec<Plugin>>>,
-    // Non-persistent analyzer requirements, one settings map per rendered view.
     analyzer_views: Mutex<HashMap<(usize, u32), AnalyzerView>>,
-    // Non-persistent plugin-output requirements: which plugin's outputs each
-    // rendered view is reading, so the audio thread renders them while — and
-    // only while — a meter somewhere is drawing them.
     plugin_out_views: Mutex<HashMap<(usize, u32), (ChainHost, PluginId)>>,
-    // Recording tracks, each holding the takes on it. Global rather than
-    // session-scoped, like every other part of the model except a view: everyone
-    // connected is looking at the same tape.
     tracks: Mutex<HashMap<TrackId, Track>>,
-    // The recordings on the disk, and what each of them holds.
-    //
-    // Apart from the takes that play them, because one recording may be played
-    // by several: a cut leaves two takes over one recording and a copy makes a
-    // third, and neither touches a byte of audio. Keeping them apart is also the
-    // only thing that can say how *long* a recording is, which is what a take
-    // being resized is bounded by.
-    /// Steps back and forward over take edits; see [`Undo`].
     undo: Mutex<History>,
     recordings: Mutex<HashMap<RecordingId, Recording>>,
-    // The playhead every track shares. Not a mutex and not persisted: see
-    // `shared::transport`.
-    //
-    // An `Arc` because the audio thread holds a handle on it and polls it once
-    // per cycle, exactly as it holds one on every fader's `AtomicState`.
     transport: Arc<Transport>,
-    // Where the audio thread and the disk side hand each other the ring buffers
-    // a track records and plays through. Here rather than owned by either,
-    // because neither exists when the other needs its half; see
-    // `tracks::Exchange`.
     exchange: Arc<crate::tracks::Exchange>,
-    // The waveform of every take *currently being written*, as it accumulates.
-    //
-    // Live rather than persisted, and held apart from the take's own row for the
-    // reason the timings are held apart from the mix: it is a reading that grows
-    // several times a second, and a client asks for the part of it it has not
-    // got. Once a take finishes this is dropped and its summary is read from the
-    // file beside the recording instead, which is where it lives from then on.
-    //
-    // The alternative was to keep rewriting that file as the take grew, which is
-    // quadratic in the length of the take — and pointless, since a summary is
-    // rebuildable from the audio and so a crash mid-take loses nothing.
     live_peaks: Mutex<HashMap<SnippetId, crate::tracks::file::Peaks>>,
-    /// Serializes the *decision* a transport command makes; see
-    /// [`SharedState::set_transport`]. Held for the length of one command and
-    /// never across anything that waits.
+    /// Serializes transport decisions; see `command`.
     commanding: Mutex<()>,
-    // Where takes are written, as the server resolved it. Fixed for the life of
-    // the process once the setting has been read, which is why it is a plain
-    // path and not a cell: changing where recordings go while some are being
-    // written would leave a take split across two directories.
     tracks_directory: Mutex<std::path::PathBuf>,
-    // How those takes are actually kept. Set once alongside the directory above,
-    // and beside it because the pair is one answer: a name, and somewhere the
-    // name means something. See `crate::storage`.
     storage: Mutex<Arc<dyn crate::Storage>>,
-    // Connected clients to update.
     clients: Mutex<Slab<Weak<client::Inner>>>,
 }
 
 impl Inner {
     /// Every client that is still alive, upgraded, **with the lock released**.
-    ///
-    /// **An upgraded handle must never be dropped while `clients` is held.** The
-    /// slab holds `Weak`s, so a walk that upgraded in place and let the handle go
-    /// at the end of the iteration was one drop away from re-entering this very
-    /// lock: [`client::Inner::drop`] calls [`Self::remove_client`], which takes
-    /// `clients`, and `parking_lot::Mutex` is not reentrant. The thread wedged
-    /// holding the lock, and then every other thread that touched shared state
-    /// wedged behind it — the whole control plane, the websockets with it, while
-    /// the audio thread read its lock-free mirrors and played on.
-    ///
-    /// It needs a race to happen at all: `upgrade` only succeeds while somebody
-    /// else holds a strong reference, so the walker becomes the last owner only
-    /// if that somebody lets go in the window between the upgrade and the drop.
-    /// A browser holds its client for as long as the tab is open and never
-    /// offered the window; `livemixctl` connects, reads the burst and closes, so
-    /// a few invocations in a row against a mixer whose samplers are walking this
-    /// list sixty times a second is exactly the shape that finds it.
-    ///
-    /// Collected rather than deferred one at a time, because the drop that is
-    /// dangerous cannot be told apart from the ones that are not: reading a
-    /// strong count says what was true a moment ago, and this is a race about
-    /// exactly that moment. One `Vec` per pass, on the control plane, where the
-    /// callers are already locking maps and pushing into buffers.
     #[inline]
     fn live_clients(&self) -> Vec<Arc<client::Inner>> {
         let clients = self.clients.lock();
@@ -5849,8 +4674,7 @@ impl Inner {
             ids
         };
 
-        // A client that has gone asked for none of this, so it is attributed to
-        // nobody and everyone still here is told.
+        // A client that has gone asked for none of this, so it is unattributed.
         for view_id in removed {
             self.notify(
                 ChannelId::NONE,
@@ -5861,8 +4685,8 @@ impl Inner {
             );
         }
 
-        // Its plugin-output views go the same way, or the audio thread would go
-        // on rendering outputs for a meter nobody is drawing any more.
+        // Its plugin-output views go the same way, or the audio thread renders
+        // outputs for a meter nobody draws.
         let removed = {
             let mut views = self.plugin_out_views.lock();
             let ids = views
@@ -5896,16 +4720,6 @@ impl Inner {
 
     /// Mark control state (gain/mute/solo) dirty on observer clients (web
     /// frontends and persistence), skipping the audio backend.
-    ///
-    /// The audio backend reads control state straight from the [`AtomicState`]
-    /// mirror each process cycle, so it needs no notification at all. Observers
-    /// only need to know *that* something changed (a single coalescing flag
-    /// rather than a queued event per change) and then re-sync current state.
-    ///
-    /// `origin` travels with the flag for the same reason it travels with a
-    /// queued event: the re-sync is a report of somebody's change, and one that
-    /// arrives back at the surface that made it lands on top of wherever the
-    /// hand has moved the control since.
     pub(super) fn mark_observers_state_dirty(&self, origin: ChannelId) {
         for inner in self.live_clients() {
             if inner.is_audio_backend() {
@@ -5951,38 +4765,16 @@ impl SharedBuses<'_> {
 /// One source feeding a bus.
 #[derive(Debug, Clone)]
 pub struct BusInput {
-    /// If the link is enabled.
     pub(crate) enabled: bool,
-    /// The state of the link's own fader.
     pub(crate) state: State,
-    /// How this source sits between the bus channels it is delivered into, from
-    /// -1 (fully left) through 0 (centred) to +1 (fully right). Balance lives on
-    /// the link rather than the bus: a bus sums sources that each have a fader
-    /// of their own, and balance belongs beside a fader.
     pub(crate) balance: f32,
-    /// Whether frequency-domain analysis is enabled for this link. Each source
-    /// carries its own, so one route through a bus can be examined without
-    /// every other route (and the bus itself) drawing a trace beside it.
     pub(crate) analyze: bool,
-    /// Where this link's meter (and analyzer) taps its signal.
     pub(crate) meter_insertion: Insertion,
-    /// Where this route reads the source signal, relative to the source fader.
     pub(crate) insertion: Insertion,
-    /// Which source channels feed which channels of the bus.
     pub(crate) channels: ChannelMap,
-    /// Lock-free mirror of `state` read by the audio backend.
     pub(crate) control: Arc<AtomicState>,
-    /// Lock-free mirror of `balance` read by the audio backend.
     pub(crate) balance_control: Arc<AtomicValue>,
-    /// Lock-free meter level written by the audio backend.
     pub(crate) meter: Arc<AtomicMeter>,
-    /// Latest spectrum magnitudes written by the audio backend when this link
-    /// has analysis enabled.
-    /// Where each of the four tap points publishes its magnitudes.
-    ///
-    /// One per point rather than one per target: a strip can be analysed at its
-    /// meter's point and at a plugin's at the same time, and those are different
-    /// spectra of the same signal.
     pub(crate) spectra: [Arc<AtomicSpectrum>; Insertion::TAPS],
 }
 
@@ -6024,10 +4816,9 @@ impl Default for BusInput {
             0.0,
             false,
             Insertion::PostFaderEffects,
-            // A route takes the source as it finally leaves the strip: past the
-            // fader and past everything shaping it. Anything earlier is a
-            // deliberate choice (a pre-fader send) rather than what routing a
-            // channel somewhere ordinarily means.
+            // A route takes the source as it finally leaves the strip, past the
+            // fader and everything shaping it; anything earlier is a pre-fader
+            // send.
             Insertion::PostFaderEffects,
             ChannelMap::AUTO,
         )
@@ -6036,64 +4827,31 @@ impl Default for BusInput {
 
 /// One strip as the desktop is offered it: a name, a fader and the two switches
 /// beside it.
-///
-/// A flattened reading rather than a borrow of the strip, because it crosses two
-/// boundaries that a borrow cannot: it is taken under three locks at once, and
-/// what consumes it is the tray, on another thread, a moment later. There is
-/// nothing here the panel does not draw — no meter, no channel layout, no
-/// identity beyond the one string that names the strip over D-Bus.
 #[derive(Debug, Clone)]
 pub struct DesktopControl {
-    /// Which strip, and what names it over the bus.
     pub(crate) target: DesktopTarget,
-    /// Where the surface puts it, which is what the panel is ordered by.
     pub(crate) order: u32,
-    /// What the strip is called.
     pub(crate) name: String,
-    /// The fader, its mute and its solo, exactly as every other strip carries
-    /// them.
     pub(crate) state: State,
 }
 
 /// One destination the bus mix is delivered to.
-///
-/// The mix has already passed the bus fader and both of its chains by the
-/// time it reaches here, so a destination is nothing but a channel assignment:
-/// no fader, no meter, no analyzer of its own.
 #[derive(Debug, Clone, Default)]
 pub struct BusOutput {
-    /// Which bus channels feed which channels of the destination.
     pub(crate) channels: ChannelMap,
 }
 
 /// One output port an input is delivered to directly, with no bus in between.
-///
-/// **A direct out is a bus destination with a tap**, and that one extra field is
-/// the whole difference: a bus's destination takes the finished mix, while this
-/// is taken off a *strip*, and every strip here has four points to take it from.
-/// It carries no fader for the same reason a bus destination does not — what
-/// rides it is the source strip's own; see [`api::DIRECT_OUT_INSERTION`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PortOutput {
-    /// Which source channels feed which channels of the destination.
     pub(crate) channels: ChannelMap,
-    /// Where on the source strip the signal is taken. The never-written
-    /// sentinel reads as [`api::DIRECT_OUT_INSERTION`]; resolve it with
-    /// [`Insertion::direct_out`] rather than by hand, so both ends agree.
     pub(crate) insertion: Insertion,
 }
 
 /// One saved way of looking at the mixer.
-///
-/// Everything a session holds is a view: what it is called, the colours the
-/// picker draws it in, and (kept beside it, keyed like every other application
-/// setting) what its surface is showing. Nothing here reaches the audio thread,
-/// so a session has no lock-free mirror of anything.
 #[derive(Debug, Clone)]
 pub struct Session {
-    /// The name the picker lists it under.
     pub(crate) name: String,
-    /// The colours it is drawn with, the same pair a mixer strip carries.
     pub(crate) style: Style,
 }
 
@@ -6134,61 +4892,24 @@ impl Session {
 /// A bus: a mix of the sources routed into it, delivered to the ports routed out
 /// of it.
 pub struct Bus {
-    /// The identifier of the bus.
     pub(crate) id: BusId,
-    /// The order of the bus.
     pub(crate) order: u32,
-    /// The name of the bus.
     pub(crate) name: String,
-    /// The colours the bus is drawn with.
     pub(crate) style: Style,
-    /// The channel layout of the bus: how wide its mix is, and the default
-    /// routing the links on either side of it take. A link with an explicit
-    /// channel map overrides it.
     pub(crate) kind: Kind,
-    /// What the bus carries. Fixed when it was made; see [`api::Signal`]. A
-    /// MIDI bus is a merge point, which is what a bus already is with the
-    /// summing taken out.
     pub(crate) signal: Signal,
-    /// The state of the bus: the gain applied to every route through it,
-    /// plus its mute and solo. A bus is a fader like any other, so it
-    /// carries the same [`State`] a port or a route does.
     pub(crate) state: State,
-    /// How the finished mix sits between the bus's channels, from -1 (fully
-    /// left) through 0 (centred) to +1 (fully right). Applied with the bus
-    /// fader, over the summed signal, the same place an output port applies
-    /// its own. Only a stereo bus has sides to balance.
     pub(crate) balance: f32,
-    /// Where the bus's meter (and analyzer) taps its signal.
     pub(crate) meter_insertion: Insertion,
-    /// Whether frequency-domain analysis is enabled for this bus's links.
     pub(crate) analyze: bool,
-    /// Whether the desktop offers this strip as a volume control. See
-    /// [`api::DesktopTarget`].
     pub(crate) desktop: bool,
-    /// Whether this strip draws a MIDI meter beside its audio one. See
-    /// [`api::MidiMeter`].
     pub(crate) midi: MidiMeter,
-    /// The sources feeding the bus, keyed by input port.
     pub(crate) inputs: HashMap<PortId, BusInput>,
-    /// The destinations the mix is delivered to, keyed by output port.
     pub(crate) outputs: HashMap<PortId, BusOutput>,
-    /// Whether this strip is armed for recording. See [`Port::record`].
     pub(crate) record: bool,
-    /// Lock-free mirror of `state` read by the audio backend.
     pub(crate) control: Arc<AtomicState>,
-    /// Lock-free mirror of `record` read by the audio backend. See
-    /// Lock-free mirror of `balance` read by the audio backend.
     pub(crate) balance_control: Arc<AtomicValue>,
-    /// Lock-free meter level written by the audio backend.
     pub(crate) meter: Arc<AtomicMeter>,
-    /// Latest spectrum magnitudes written by the audio backend when analysis is
-    /// enabled.
-    /// Where each of the four tap points publishes its magnitudes.
-    ///
-    /// One per point rather than one per target: a strip can be analysed at its
-    /// meter's point and at a plugin's at the same time, and those are different
-    /// spectra of the same signal.
     pub(crate) spectra: [Arc<AtomicSpectrum>; Insertion::TAPS],
 }
 
@@ -6211,10 +4932,6 @@ impl Bus {
 
     #[inline]
     /// Store one configuration value, reporting whether it changed anything.
-    ///
-    /// A key this build has no field for, or a value of the wrong shape for the
-    /// field it names, leaves the bus as it was. The stored row is still kept,
-    /// so nothing is lost by a build that does not understand it.
     pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
             return false;
@@ -6232,7 +4949,7 @@ impl Bus {
             ConfigField::Desktop => set_flag(&mut self.desktop, value),
             ConfigField::Midi => set_midi(&mut self.midi, value),
             // A bus is a mix rather than a place in the graph, so it has no
-            // channel; anything else is not its configuration at all.
+            // channel.
             _ => false,
         }
     }
@@ -6250,10 +4967,7 @@ impl Bus {
         Some(Value::from(value))
     }
 
-    // Every argument is a column of the row this is built from, so the width
-    // here is the width of what is stored. Bundling them into a struct would
-    // be the same list under another name, one more type to keep in step with
-    // the schema.
+    // Every argument is a column of the row this is built from.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_state(
         id: BusId,
@@ -6281,8 +4995,7 @@ impl Bus {
             // Keyed rather than columned; see `Port::from_state`.
             desktop: false,
             midi: MidiMeter::Auto,
-            // Derived from the lanes tapping this strip, never given: see
-            // `Bus::record` and `SharedState::sync_strip_record`.
+            // Derived from the lanes tapping this strip; see `Bus::record`.
             record: false,
             inputs: HashMap::new(),
             outputs: HashMap::new(),
@@ -6295,35 +5008,14 @@ impl Bus {
 }
 
 /// A DCA: a fader that carries no signal, only the strips assigned to it.
-///
-/// Its gain multiplies theirs, its mute is theirs, and soloing it is the same as
-/// soloing each of them, which is the whole of what a DCA is. Nothing passes
-/// through it, so it has no channel layout, no meter, no analyzer and no plugin
-/// chain: the audio thread never sees a DCA as a stage, only as one more
-/// [`AtomicState`] folded into the fader of each strip under it.
 pub struct Dca {
-    /// The identifier of the DCA.
     pub(crate) id: DcaId,
-    /// The order of the DCA.
     pub(crate) order: u32,
-    /// The name of the DCA.
     pub(crate) name: String,
-    /// The colours the DCA is drawn with.
     pub(crate) style: Style,
-    /// The state of the DCA: the gain every strip under it is scaled by, plus
-    /// its mute and solo. A DCA is a fader like any other, so it carries the
-    /// same [`State`] a port or a bus does.
     pub(crate) state: State,
-    /// Whether the desktop offers this strip as a volume control. See
-    /// [`api::DesktopTarget`].
     pub(crate) desktop: bool,
-    /// The strips under it.
     pub(crate) targets: BTreeSet<DcaTarget>,
-    /// Lock-free mirror of `state` read by the audio backend.
-    ///
-    /// Every strip under this DCA holds a clone of this one handle, so a DCA
-    /// fader move is a single store no matter how many strips it rides, and
-    /// costs each of them one relaxed load per cycle.
     pub(crate) control: Arc<AtomicState>,
 }
 
@@ -6397,41 +5089,16 @@ impl Dca {
 }
 
 /// The three things about a track the audio thread has to know, together.
-///
-/// Together because they are read as one snapshot from one atomic, exactly as
-/// [`State`] is: a gain that arrived without the mute beside it would be a track
-/// briefly playing at the level it was about to be muted from.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TrackState {
-    /// Whether this track is armed, which is the whole of what decides whether
-    /// a take is captured.
     pub(crate) armed: bool,
-    /// A trim on playback, and the only level a lane carries.
     pub(crate) gain: f32,
-    /// Whether this lane's playback is silenced.
-    ///
-    /// **The lane's own, not the tapped strip's.** Silencing a channel takes
-    /// what is live on it away with the takes; silencing a lane is about which
-    /// of the takes are being listened to. Applied at the lane's fader, which
-    /// is why it is here rather than folded into the strip's [`State`].
     pub(crate) muted: bool,
-    /// Whether this lane is soloed among the lanes.
-    ///
-    /// **Soloing a lane is muting the others, and it stops there.** The desk's
-    /// own solo ([`api::SoloConfig`]) is a question asked across every strip and
-    /// carries dim, cue and solo safe with it; this is asked among lanes and
-    /// resolved where they are polled. Two things called solo, kept apart
-    /// deliberately.
     pub(crate) soloed: bool,
 }
 
 impl Default for TrackState {
     /// A track that has just been created: audible at unity, and not armed.
-    ///
-    /// Not armed even though creating one is almost always something a press on
-    /// the record button did, because arming is the strip's answer and this is
-    /// the track's: a new track that armed itself would start capturing the
-    /// moment the transport rolled, which is not what adding a lane asks for.
     #[inline]
     fn default() -> Self {
         Self {
@@ -6444,17 +5111,6 @@ impl Default for TrackState {
 }
 
 /// What a lane plays, as one number.
-///
-/// Every field a take is *heard* by, and deliberately nothing else: a name, a
-/// colour or a lane's height changing is not a reason to throw away audio that
-/// has already been read.
-///
-/// **A take still being written is not in it.** It contributes nothing to
-/// playback until it is finished — `Store::play` skips it for exactly that
-/// reason — so a recording lane restating its length four times a second must
-/// not read as the arrangement moving under it. That exclusion is what lets
-/// this be recomputed on every snippet event rather than at the handful of call
-/// sites somebody would otherwise have to remember.
 fn arrangement_of(snippets: &BTreeMap<SnippetId, Snippet>) -> u64 {
     use std::hash::{Hash, Hasher};
 
@@ -6471,9 +5127,8 @@ fn arrangement_of(snippets: &BTreeMap<SnippetId, Snippet>) -> u64 {
         snippet.offset.hash(&mut hasher);
         snippet.len.hash(&mut hasher);
         snippet.ord.hash(&mut hasher);
-        // A take silenced is a take the disk side stops reading, which is an
-        // edit to what the lane plays like any other — and the read-ahead is
-        // from before it.
+        // Silencing a take is an edit to what the lane plays, and the read-ahead
+        // is from before it.
         snippet.muted.hash(&mut hasher);
     }
 
@@ -6481,33 +5136,13 @@ fn arrangement_of(snippets: &BTreeMap<SnippetId, Snippet>) -> u64 {
 }
 
 /// One step through the history of take edits.
-///
-/// **What the model was, expressed as the edit that puts it back.** Takes are
-/// rows over files that are never rewritten, so stepping either way is always a
-/// matter of restoring numbers — which is what makes a history here cheap enough
-/// to keep and exact rather than approximate.
-///
-/// It lives on the server rather than in a browser, and that is not a
-/// convenience. A recording nothing names is deleted (`tracks::store::reap`), so
-/// a history held in a browser could offer to bring back a take whose audio had
-/// already gone — and it would be the *only* copy, since nothing here rewrites a
-/// file. Held here, the history is one more thing that names a recording, so the
-/// reaper leaves it alone for exactly as long as it can still be brought back.
-/// It is also then everyone's: a take removed on one screen is undone from any.
 #[derive(Debug, Clone, Encode, Decode)]
 #[musli(Text, tag = "type")]
 pub(crate) enum Undo {
-    /// Put a take back on the lane it was on, exactly as it was.
     RestoreSnippet {
         track_id: TrackId,
         snippet: Box<Snippet>,
     },
-    /// Put a take back where it was, and on the lane it was on.
-    ///
-    /// One variant for moving, resizing, cutting and restacking, because all
-    /// four of them are the same four numbers written differently — and a step
-    /// that restated only the numbers the edit had touched would be one that had
-    /// to be right about which those were.
     PlaceSnippet {
         track_id: TrackId,
         snippet_id: SnippetId,
@@ -6516,44 +5151,22 @@ pub(crate) enum Undo {
         len: u64,
         ord: u32,
     },
-    /// Take back a take that was created — the second half of a cut, a copy, a
-    /// paste.
     DropSnippet { snippet_id: SnippetId },
-    /// Put a lane back, with everything that was on it.
     RestoreTrack { track: Box<StoredTrack> },
-    /// Take back a lane that was put back.
     DropTrack { track_id: TrackId },
-    /// Several of the above as one step.
-    ///
-    /// What makes a cut one press to undo rather than two, and a paste of six
-    /// takes one rather than six: a step is a *gesture*, not a row.
     Batch(Vec<Undo>),
 }
 
 /// How far back and forward the history goes.
-///
-/// Bounded because each step may be the only thing keeping a recording on the
-/// disk, and an unbounded history is a disk that never gets any emptier. Deep
-/// enough that the mistake this exists for — a take removed by a press aimed at
-/// something else — is always still in it.
 const UNDO_DEPTH: usize = 64;
 
 /// A lane as a step holds it: plain data, and everything needed to build it
 /// back.
-///
-/// Not [`Track`] itself, which carries the lock-free cells the audio thread
-/// reads — those are handles rather than values, and a step that held one would
-/// be a step that could not be written down. This is the same list of fields
-/// `Track::from_state` takes, which is what makes restoring one the same
-/// construction the load does.
 #[derive(Debug, Clone, Encode, Decode)]
 pub(crate) struct StoredTrack {
     id: TrackId,
     order: u32,
     name: String,
-    /// The colour pair, as bytes rather than as a `Style`: a step is written
-    /// down, and the wire types it is built from are not all storable in the
-    /// encoding the history is kept in.
     color: [u8; 4],
     text_color: [u8; 4],
     target: Option<TrackTarget>,
@@ -6626,30 +5239,14 @@ impl StoredTrack {
 }
 
 /// Where the history has got to.
-///
-/// **One list and a cursor, not two stacks.** Every entry is the step that
-/// crosses one edit, and which *way* it crosses depends on which side of the
-/// cursor it is on: behind it, it undoes; ahead of it, it redoes. Crossing an
-/// entry replaces it with its own inverse, so the list is always the same length
-/// and the cursor is the whole of "where you are".
-///
-/// That is also the form it is stored in — a run of steps and one number — which
-/// is what lets a redo survive a restart. Two stacks would have to be written as
-/// two lists and read back as a division nothing recorded.
 #[derive(Debug, Default, Encode, Decode)]
 pub(crate) struct History {
     steps: Vec<Undo>,
-    /// How many steps are behind the cursor.
     at: usize,
 }
 
 impl History {
     /// Every recording the history could still bring back.
-    ///
-    /// **Both sides of the cursor**, because a take that has been undone is one
-    /// a redo can restore, and a reaper that only looked backwards would delete
-    /// the audio of a take you had just taken away and could still ask for
-    /// again.
     fn recordings(&self, into: &mut std::collections::HashSet<RecordingId>) {
         fn walk(step: &Undo, into: &mut std::collections::HashSet<RecordingId>) {
             match step {
@@ -6695,61 +5292,15 @@ pub struct Track {
     pub(crate) order: u32,
     pub(crate) name: String,
     pub(crate) style: Style,
-    /// The strip it taps, and plays back into, or `None` for a lane with no
-    /// tap at all.
-    ///
-    /// **A lane outlives the strip it was recording.** Removing a port or a bus
-    /// detaches every lane on it rather than taking them with it, because the
-    /// takes on a lane are the one thing here that cannot be made again. A
-    /// detached lane records nothing and plays nothing — the mixer never hears
-    /// about it at all, since `refresh_tracks` has no strip to point it at —
-    /// and it is waiting to be pointed at something else.
     pub(crate) target: Option<TrackTarget>,
-    /// Where on that strip. The same point answers both directions, which is
-    /// what makes a take play back through exactly what it was recorded
-    /// through.
     pub(crate) insertion: Insertion,
-    /// Which of the strip's channels reach which of the track's.
     pub(crate) channels: ChannelMap,
-    /// Where it plays back, or `None` for its own tap.
-    ///
-    /// **The tap answers where a take comes from; this answers where it goes.**
-    /// They are the same place until somebody says otherwise, which is what
-    /// makes a take heard through exactly what it was recorded through. See
-    /// [`api::TrackFeed`] for why a lane needs to be able to say otherwise, and
-    /// [`Track::feeds`] for the one place the fallback is resolved.
     pub(crate) feed: Option<api::TrackFeed>,
-    /// What it does with a take that does not fit where it feeds.
     pub(crate) fold: api::Fold,
-    /// Arm, playback gain and mute.
     pub(crate) state: TrackState,
-    /// How tall the lane is drawn, in pixels. Zero is "never set", and takes
-    /// whatever the window ships with.
     pub(crate) height: u32,
-    /// The takes on it.
     pub(crate) snippets: BTreeMap<SnippetId, Snippet>,
-    /// Lock-free mirror of `state` read by the audio backend.
     pub(crate) control: Arc<AtomicTrack>,
-    /// **What this lane plays, as one number.**
-    ///
-    /// Both halves of playback read ahead: the disk side fills a ring seconds
-    /// before the playhead reaches it, and the audio thread drains it. So an
-    /// edit to a lane is an edit to audio that has *already been read* — a take
-    /// moved, cut, resized or restacked went on playing the way it used to for
-    /// as long as the read-ahead lasted, and the take it became was heard
-    /// partly, late, or on the lane it had left.
-    ///
-    /// A seek was the only thing that invalidated any of this
-    /// (`TransportState::generation`), and this is the same mechanism for the
-    /// other reason the audio ahead of the playhead stops being what is wanted.
-    /// Both sides hold their own copy and compare, and neither has to be told.
-    ///
-    /// It is a *hash of the arrangement* rather than a counter, which is what
-    /// makes it safe to restate on every snippet event: a take being recorded
-    /// says so four times a second and none of those change what the lane
-    /// plays, because a take still being written is not part of it. So the
-    /// number only moves when the audio does, and nothing has to remember which
-    /// mutators are the interesting ones. See [`SharedState::restate_lane`].
     pub(crate) arrangement: Arc<AtomicU64>,
 }
 
@@ -6812,8 +5363,8 @@ impl Track {
             state,
             height,
             control: AtomicTrack::shared(state),
-            // Seeded from what the lane actually holds, so a mixer that has just
-            // loaded is not one edit behind itself.
+            // Seeded from what the lane holds, so a freshly loaded mixer is not
+            // one edit behind itself.
             arrangement: Arc::new(AtomicU64::new(arrangement_of(&snippets))),
             snippets,
         }
@@ -6835,10 +5386,9 @@ impl Track {
                 _ => false,
             },
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
-            // How tall the lane is drawn. Zero is "never set", which is the lane
-            // taking whatever height the window ships with — a stored zero and
-            // an absent row have to mean the same thing, or a lane collapses to
-            // nothing the first time somebody drags it to the top.
+            // Zero is "never set": a stored zero and an absent row have to mean
+            // the same thing, or a lane collapses the first time it is dragged to
+            // the top.
             ConfigField::Height => match value.as_i64() {
                 Some(height) => {
                     let height = height.clamp(0, i64::from(u32::MAX)) as u32;
@@ -6852,17 +5402,15 @@ impl Track {
                 }
                 None => false,
             },
-            // A track's width is whatever it taps, so it has no channel of its
-            // own to set.
+            // A track's width is whatever it taps.
             _ => false,
         }
     }
 
     /// This track's configuration, as it would be stored.
     pub(crate) fn config(&self, field: ConfigField) -> Option<Value> {
-        // Not text, unlike the three beside it: a height is a number, and the
-        // table's `value` is `ANY` precisely so that what a row *is* depends on
-        // its key. Never written at all when nothing has been set.
+        // Not text, unlike the three beside it: the table's `value` is `ANY` so a
+        // row's type follows its key. Never written when nothing has been set.
         if let ConfigField::Height = field {
             return (self.height > 0).then(|| Value::i64(i64::from(self.height)));
         }
@@ -6877,11 +5425,6 @@ impl Track {
     }
 
     /// Where this lane's playback is summed in: its feed, or its tap.
-    ///
-    /// **One question with one answer, asked in one place.** Every reader of it
-    /// — the audio backend provisioning a ring, the disk side folding a take,
-    /// the browser drawing a lane — has to agree, and a fallback spelled out at
-    /// each of them is one of them eventually spelling it differently.
     #[inline]
     pub(crate) fn feeds(&self) -> Option<(TrackTarget, Insertion)> {
         match self.feed {
@@ -6891,10 +5434,6 @@ impl Track {
     }
 
     /// Where this track's takes end on the transport, in frames.
-    ///
-    /// What an export renders up to, and what the ruler is drawn to. Zero for a
-    /// track that has recorded nothing, which is not the same as a track whose
-    /// only take sits at zero and is empty — but nothing asks the two apart.
     pub(crate) fn end(&self) -> u64 {
         self.snippets
             .values()
@@ -6905,78 +5444,27 @@ impl Track {
 }
 
 /// One take, or one piece of one.
-///
-/// See the `snippets` table for why an edit never rewrites the file this names.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 pub struct Snippet {
     pub(crate) id: SnippetId,
-    /// The recording it plays a stretch of.
-    ///
-    /// A reference rather than a copy of the file's name, rate and width, which
-    /// is the whole of what separating the two rows buys: several takes may name
-    /// one recording — a cut leaves two and a copy makes a third — and they
-    /// cannot come to disagree about what it holds.
     pub(crate) recording_id: RecordingId,
-    /// Where it begins on the transport, in frames.
     pub(crate) at: u64,
-    /// The stretch of the recording it plays, in frames.
     pub(crate) offset: u64,
     pub(crate) len: u64,
-    /// Where this take sits in its lane's stack.
-    ///
-    /// **Highest is on top, and on top is what plays.** Takes may overlap, and
-    /// where two do only one can be heard, so something has to say which — and
-    /// it is this rather than anything derived from where they sit. Both the
-    /// playback walk and the lane draw in this order, which is what makes what
-    /// is on top and what is heard the same take rather than two answers that
-    /// agree by luck.
     pub(crate) ord: u32,
-    /// Whether the take is still being written.
-    ///
-    /// Live state rather than a column: a snippet that was being recorded when
-    /// the mixer stopped is, by the time anything reads it back, simply a
-    /// snippet. Nothing persists it, and a load reads every take as finished.
     pub(crate) recording: bool,
-    /// Whether this take is silenced.
-    ///
-    /// **Answered where `recording` is** — on the disk side, by not reading the
-    /// file at all — because both are the same question: whether this take is
-    /// part of what the lane plays. That is why it is in `arrangement_of`: the
-    /// audio already read ahead was read from an arrangement this take was in.
     pub(crate) muted: bool,
 }
 
 /// One recording: a file on the disk, and what it holds.
-///
-/// **Never rewritten.** Every edit a take can be given — moved, cut, resized,
-/// copied, removed — writes the take's row and leaves the audio exactly as it
-/// was captured. A file goes only when no take names its recording any more,
-/// which is `tracks::store::reap`.
 #[derive(Debug, Clone)]
 pub struct Recording {
     pub(crate) id: RecordingId,
-    /// The name within the tracks directory, never a path: the directory is a
-    /// setting, and a path stored whole would survive a change to it as a row
-    /// pointing at nothing.
     pub(crate) file: String,
-    /// What the file holds. A rate that is not the graph's is refused rather
-    /// than resampled.
     pub(crate) rate: u32,
     pub(crate) channels: u8,
-    /// What its samples are; see [`api::SampleFormat`]. Only ever float for a
-    /// file livemix wrote, and whatever an imported one turned out to be.
     pub(crate) format: api::SampleFormat,
-    /// How long it is, in frames.
-    ///
-    /// **What bounds a resize.** A take may be pulled out to the whole of its
-    /// recording and no further, and before this existed there was nothing to
-    /// ask short of opening the file on every drag. While a take is being
-    /// written this grows with it.
     pub(crate) frames: u64,
-    /// When the recording began, in milliseconds since the epoch.
-    ///
-    /// What the file is named after, kept so the name is derivable rather than
-    /// being the only record of when a take was made.
     pub(crate) started: u64,
 }
 
@@ -6988,9 +5476,6 @@ impl Snippet {
     }
 
     /// Whether this take covers `position` on the transport.
-    ///
-    /// Half-open, so two halves of a cut cover the whole of what one did with
-    /// no frame belonging to both and none to neither.
     #[inline]
     pub(crate) fn covers(&self, position: u64) -> bool {
         position >= self.at && position < self.end()
@@ -6998,91 +5483,29 @@ impl Snippet {
 }
 
 /// Where a take sits in the recording it names.
-///
-/// See [`SharedState::snippet_placement`], which is the only thing that answers
-/// one: three fields that have to be read together, because a stretch of a file
-/// means nothing without the file and neither means anything if the take is
-/// still being written into it.
 pub(crate) struct Placement {
-    /// The recording it plays, within the tracks directory.
     pub(crate) file: String,
-    /// What that file's samples are, which is what says how to read it when a
-    /// summary has to be rebuilt from the audio; see [`api::SampleFormat`].
     pub(crate) format: api::SampleFormat,
-    /// Where in that recording it starts, in frames.
     pub(crate) offset: u64,
-    /// How much of it this take plays, in frames.
     pub(crate) len: u64,
-    /// Whether the recording is still being written, in which case its waveform
-    /// is in shared state rather than on disk.
     pub(crate) recording: bool,
 }
 
 /// One instantiated plugin in a chain.
-///
-/// Settings are kept in their canonical stored form and adopted by the audio
-/// backend between processing cycles.
 #[derive(Debug, Clone)]
 pub struct Plugin {
-    /// The plugin identifier, unique within its host's own table.
     pub(crate) id: PluginId,
-    /// Which builtin plugin this is.
     pub(crate) kind: PluginKind,
-    /// Which of the host's two chains it sits in.
     pub(crate) insertion: Insertion,
-    /// Its position within that chain.
     pub(crate) order: u32,
-    /// Whether it processes, as opposed to being bypassed in place.
     pub(crate) enabled: bool,
-    /// Every setting, keyed by parameter key. Seeded with the descriptor's
-    /// defaults so an instance is fully described by what is stored for it and
-    /// changing a default later cannot silently change an existing patch.
     settings: BTreeMap<ConfigKey, Value>,
-    /// Where this plugin's detector reads instead of its own input.
-    ///
-    /// Not a setting, and deliberately not in [`Self::settings`]: a parameter is
-    /// a number within a range its descriptor declares, and this is a link.
-    /// [`Sidechain::NONE`] is the ordinary case, detecting off its own input.
     pub(crate) sidechain: Sidechain,
-    /// Which of this plugin's outputs carries on down the chain.
-    ///
-    /// `0`, the main output, is what every plugin does until told otherwise, and
-    /// is the only output most of them have. Pointing the chain at another one
-    /// is what turns a reverb in an insert into a reverb in a send.
     pub(crate) output: u8,
-    /// Whether the chain carries on with what this plugin produced.
-    ///
-    /// True is what a plugin in a chain means, and false is the other thing an
-    /// effect can be: one that runs on the signal and hands the result somewhere
-    /// else, leaving the strip carrying what it was carrying. A different
-    /// question from [`Self::output`], which asks *which* of several outputs the
-    /// chain reads. See [`api::SetPluginInChainRequest`].
     pub(crate) in_chain: bool,
-    /// Every output of this plugin that is delivered to a port, at most one
-    /// entry per (output, port) pairing. Usually empty.
-    ///
-    /// Not settings and not a single link: see [`PluginTap`] for why the output
-    /// side is a set where the input side is one link.
     pub(crate) taps: Vec<PluginTap>,
-    /// Lock-free operating levels written by the audio backend.
     pub(crate) levels: Arc<AtomicPluginLevels>,
-    /// The level each of this plugin's outputs is producing, one cell per
-    /// output the descriptor declares.
-    ///
-    /// An output is a channel somebody routes, so it has a meter beside its name
-    /// in the matrix exactly as a port's channel does. Allocated with the plugin
-    /// for the reason the spectrum is: a cell written to later still has to have
-    /// somewhere to publish.
     pub(crate) meters: Arc<AtomicPluginMeters>,
-    /// Latest spectrum magnitudes of the signal *leaving* this plugin.
-    ///
-    /// One cell, not the four a strip carries: a plugin hands the chain a single
-    /// signal, so where its analyzer reads is not a question: a plugin with
-    /// several outputs is read at whichever one [`Self::output`] carries on
-    /// with, which is what that slot contributed. It is allocated with the
-    /// plugin rather than when something starts watching, for the same reason a
-    /// strip's are: a bank allocated later still has to have somewhere to
-    /// publish.
     pub(crate) spectrum: Arc<AtomicSpectrum>,
 }
 
@@ -7104,14 +5527,6 @@ impl Plugin {
     }
 
     /// Another plugin exactly like this one, under a new name.
-    ///
-    /// Everything that says what it *does* is carried: its kind, whether it is
-    /// engaged, every setting, the key its detector reads, which output carries
-    /// on down its chain, and everywhere its outputs are delivered. What is not
-    /// carried is where it sits (the caller is placing it) and the lock-free
-    /// cells, which are fresh: they are where the audio thread publishes what
-    /// this instance is doing, and two plugins sharing a set of them would be
-    /// two signals reported as one.
     pub(crate) fn duplicate(&self, id: PluginId) -> Self {
         Self {
             id,
@@ -7130,10 +5545,7 @@ impl Plugin {
         }
     }
 
-    // Every argument is a column of the row this is built from, so the width
-    // here is the width of what is stored. Bundling them into a struct would
-    // be the same list under another name, one more type to keep in step with
-    // the schema.
+    // Every argument is a column of the row this is built from.
     #[allow(clippy::too_many_arguments)]
     /// Rebuild a plugin from what was stored for it.
     pub(crate) fn from_state(
@@ -7150,9 +5562,8 @@ impl Plugin {
     ) -> Self {
         let descriptor = dsp::descriptor(kind);
         for param in descriptor.params {
-            // A key that was never stored (a plugin from before the parameter
-            // existed, or one just created) takes the default and is recorded,
-            // so what is stored always describes the whole instance.
+            // A key that was never stored takes the default and is recorded, so
+            // what is stored always describes the whole instance.
             let key = param
                 .key
                 .parse::<ConfigKey>()
@@ -7162,16 +5573,13 @@ impl Plugin {
                 .or_insert_with(|| param.encoded_default());
         }
 
-        // Keys we do not recognize are dropped rather than carried: they cannot
-        // reach the audio thread, and keeping them would make the stored form
-        // disagree with what the plugin actually is.
+        // Unrecognized keys are dropped: they cannot reach the audio thread, and
+        // keeping them would make the stored form disagree with the plugin.
         settings.retain(|key, _| descriptor.params.iter().any(|param| key.matches(param.key)));
 
         // An output this build does not declare is dropped for the same reason,
-        // and unlike a stale source port it cannot come back: a port may be
-        // replugged, but a plugin that has lost an output has lost it because
-        // this build says it has none. A chain pointed at one would read a block
-        // nothing renders, which is silence where the signal was.
+        // and unlike a port it cannot come back. A chain pointed at one would read
+        // a block nothing renders.
         taps.retain(|tap| descriptor.has_output(tap.output as usize));
 
         let output = if descriptor.has_output(output as usize) {
@@ -7187,11 +5595,8 @@ impl Plugin {
             order,
             enabled,
             settings,
-            // A source naming a port that has since gone is answered as absent
-            // when the chain is attached rather than being scrubbed here: the
-            // port may well come back, and forgetting the wiring because a
-            // device was unplugged is worse than a detector that reads its own
-            // input until it does.
+            // A source naming a port that has gone is answered as absent when the
+            // chain is attached rather than scrubbed here: the port may come back.
             sidechain,
             output,
             in_chain,
@@ -7209,20 +5614,12 @@ impl Plugin {
     }
 
     /// One setting as it now stands, or nothing where it has never been written.
-    ///
-    /// What persistence reads back at its deadline, having kept only the key of
-    /// the parameter that moved. A knob dragged for a second is one lookup here
-    /// rather than a value carried per pointer event.
     #[inline]
     pub(crate) fn setting(&self, key: &ConfigKey) -> Option<&Value> {
         self.settings.get(key)
     }
 
     /// Set one setting, returning whether it changed anything.
-    ///
-    /// The value is normalized through the parameter's descriptor on the way in,
-    /// so a request cannot store something out of range or of the wrong storage
-    /// class.
     pub(crate) fn set_setting(&mut self, key: &ConfigKey, value: &Value) -> bool {
         let descriptor = dsp::descriptor(self.kind);
 
@@ -7253,35 +5650,14 @@ impl Plugin {
 /// The state of a target, such as a [`Port`] or a [`BusInput`].
 #[derive(Debug, Clone, Copy)]
 pub struct State {
-    /// The gain for the target.
     pub(crate) gain: f32,
-    /// If the target is muted.
     pub(crate) mute: bool,
-    /// If the target is soloed.
     pub(crate) solo: bool,
-    /// Whether the target is exempt from being silenced by an in-place solo,
-    /// and always present in the cue.
-    ///
-    /// Carried here rather than beside `monitor` and `analyze` on each of the
-    /// four things that can be soloed, because a DCA's has to reach the strips
-    /// under it: [`crate::mixer::Dynamics::fold`] `or`s a DCA's solo into every
-    /// strip it rides, and the only handle it has on a DCA is this cell. Living
-    /// in the same packed word as `solo` is also what makes it free: the audio
-    /// thread already reads this once a cycle for every strip.
-    ///
-    /// It is *not* part of [`api::UpdateStateRequest`] for the usual reason: it
-    /// is a statement about what a strip is, not a knob, and folding it into the
-    /// request that carries a fader drag would be one more thing a stale drag
-    /// could put back. See [`api::SetSoloSafeRequest`].
     pub(crate) solo_safe: bool,
 }
 
 impl Default for State {
     /// A strip that has just come into existence: unity, and every switch off.
-    ///
-    /// Spelled out here rather than at each of the four places a fresh port,
-    /// bus, send or DCA is built, so that a switch added later cannot be missed
-    /// at three of them.
     #[inline]
     fn default() -> Self {
         Self {
@@ -7298,14 +5674,6 @@ const SOLO_BIT: u64 = 1 << 33;
 const SOLO_SAFE_BIT: u64 = 1 << 34;
 
 /// A lock-free mirror of a [`State`].
-///
-/// Control changes (gain/mute/solo) are stored here as well as in the
-/// authoritative [`State`]. The audio backend holds an `Arc` to this cell and
-/// reads the latest value once per process cycle, so rapid updates (e.g.
-/// dragging a gain knob) never contend on the `ports`/`buses` mutex or wake the
-/// audio backend: only the latest value matters, and the smoother interpolates
-/// towards it. The whole state is packed into a single atomic so gain, mute and
-/// solo are always read as a consistent snapshot.
 #[derive(Debug)]
 pub struct AtomicState {
     bits: AtomicU64,
@@ -7364,17 +5732,6 @@ const TRACK_MUTED_BIT: u64 = 1 << 33;
 const TRACK_SOLOED_BIT: u64 = 1 << 34;
 
 /// A lock-free mirror of a [`TrackState`].
-///
-/// [`AtomicState`]'s shape and read the same way, once per cycle, for the same
-/// reason: dragging a track's playback fader must not contend on the `tracks`
-/// mutex or wake the backend, and only the latest value matters because the
-/// smoother interpolates towards it.
-///
-/// A cell of its own rather than an [`AtomicState`], because a track's switches
-/// are not a strip's: `armed` is a question no fader asks, and a lane's solo is
-/// resolved among the lanes rather than through the desk's own solo routing.
-/// Sharing the type would mean every reader deciding which of the bits meant
-/// anything here.
 #[derive(Debug)]
 pub struct AtomicTrack {
     bits: AtomicU64,
@@ -7429,13 +5786,6 @@ impl AtomicTrack {
 }
 
 /// A lock-free mirror of an input port's trim.
-///
-/// Trim is published exactly like an [`AtomicState`], and for the same reason:
-/// the audio backend reads the latest value once per process cycle and ramps
-/// towards it, so dragging the trim knob never contends on the `ports` mutex or
-/// wakes the backend. A single `f32` needs no packing, so it is stored on its
-/// own rather than crowding [`State`], which output ports and bus links share
-/// but trim does not apply to.
 #[derive(Debug)]
 pub struct AtomicValue {
     bits: AtomicU32,
@@ -7464,12 +5814,6 @@ impl AtomicValue {
 }
 
 /// A lock-free mirror of an input port's polarity.
-///
-/// Published exactly like an [`AtomicValue`], for the same reason: the audio
-/// backend reads it once per cycle and ramps each channel towards the sign it
-/// asks for. It is a whole number rather than a float because it is a set of
-/// bits, and it is one cell rather than one per channel because a flip on one
-/// side of a pair and a flip on the other are one decision about one port.
 #[derive(Debug)]
 pub struct AtomicPolarity {
     bits: AtomicU32,
@@ -7498,18 +5842,6 @@ impl AtomicPolarity {
 }
 
 /// What one plugin is doing, for its meters and its transfer curve.
-///
-/// Four figures, and they are four rather than two because the audio and the
-/// detector are only the same signal until something is keyed from elsewhere:
-/// the peak in, the peak out, the level the detector reached, and what the curve
-/// maps that level to. The gain reduction the UI shows is the last two's
-/// difference, so it cannot disagree with the point it is drawn at.
-///
-/// All four in one atomic for the same reason [`AtomicMeter`] packs its pair: a
-/// curve drawn from a level and a gain that came from different cycles would
-/// jitter. Four `f32` do not fit in a `u64`, so each is stored as hundredths of
-/// a decibel in an `i16`: 0.01 dB of resolution across ±327 dB, which is finer
-/// than a meter can be read and wider than [`dsp::SILENCE_DB`] reaches.
 #[derive(Debug)]
 pub struct AtomicPluginLevels {
     bits: AtomicU64,
@@ -7583,26 +5915,14 @@ impl AtomicPluginLevels {
 
 /// A near-lock-free store of the latest spectrum magnitudes for a single
 /// target.
-///
-/// The audio backend advances a logarithmic filter bank inline while processing
-/// and stores its per-band magnitudes here; the spectrum broadcaster reads them
-/// at UI frame rate. Unlike a meter level, a spectrum is a small array rather
-/// than a scalar, so it is guarded by a mutex, but the audio thread only ever
-/// `try_lock`s and skips the (rare) frame where the reader holds the lock, so it
-/// never blocks.
 pub struct AtomicSpectrum {
     inner: Mutex<Spectra>,
 }
 
 /// The latest magnitudes for one target, one channel's bins after another.
 struct Spectra {
-    /// Room for every channel a target can have, so a layout change never has
-    /// to reallocate on the audio thread.
     data: Box<[f32]>,
-    /// How many leading channels of `data` are live. Zero until the first frame
-    /// is published.
     channels: usize,
-    /// Number of native logarithmic bands in each channel block.
     bands: usize,
 }
 
@@ -7630,9 +5950,6 @@ impl AtomicSpectrum {
     /// Store the latest magnitudes for `channels` channels, laid out one
     /// channel's bins after another. Skips the update if the reader currently
     /// holds the lock, so the audio thread never blocks on it.
-    ///
-    /// The whole multi-channel frame is stored at once, so a reader never sees
-    /// one channel from this hop beside another from the last.
     #[inline]
     pub(crate) fn store(&self, mags: &[f32], channels: usize, bands: usize) {
         if let Some(mut inner) = self.inner.try_lock() {
@@ -7655,21 +5972,6 @@ impl AtomicSpectrum {
 }
 
 /// A lock-free meter level for a single target, one per channel.
-///
-/// The audio backend computes a peak-meter envelope inline while processing and
-/// stores it here each cycle; the meter broadcaster reads the latest value at
-/// UI frame rate. A single scalar per channel replaces the raw sample buffers
-/// that used to be shipped over a channel.
-///
-/// Both channels are packed into one atomic so a stereo target's levels are
-/// always read as a consistent pair, exactly like [`AtomicState`]. A mono target
-/// leaves the right channel at zero.
-/// One meter cell per output a plugin can declare.
-///
-/// A fixed array rather than a list sized by the descriptor: `dsp::MAX_OUTPUTS`
-/// is three, so the whole thing is three words, and a plugin's outputs are
-/// indexed by the descriptor either way — a cell for an output this kind has not
-/// got is simply never written and never read.
 #[derive(Debug)]
 pub struct AtomicPluginMeters {
     outputs: [AtomicMeter; dsp::MAX_OUTPUTS],
@@ -7708,14 +6010,6 @@ impl AtomicPluginMeters {
 #[derive(Debug)]
 pub struct AtomicMeter {
     bits: AtomicU64,
-    /// **The MIDI reading, in a cell of its own**, because three floats do not
-    /// fit in a word that every target supports a lock-free store of.
-    ///
-    /// So a publish is two relaxed stores rather than one, and a reader can land
-    /// between them. What that costs is stated where the reading is:
-    /// [`MeterLevels`] -- the band is drawn beside the level rather than
-    /// against it, so a frame's disagreement between them is not something an
-    /// eye has anywhere to see.
     midi: AtomicU32,
 }
 
@@ -7756,98 +6050,31 @@ impl AtomicMeter {
 
 #[derive(Debug, Clone)]
 pub struct Port {
-    /// The direction of the port.
     pub(crate) direction: Direction,
-    /// The port identifier.
     pub(crate) id: PortId,
-    /// Order specification for the port.
     pub(crate) order: u32,
-    /// The name of the input port.
     pub(crate) name: String,
-    /// The channel the port is assigned to.
     pub(crate) channel: Channel,
-    /// The channel layout of the port.
     pub(crate) kind: Kind,
-    /// What the port carries: samples, or a sequence of MIDI events. Fixed when
-    /// the port was made — see [`api::Signal`] — so nothing here writes it and
-    /// it takes no lock-free mirror: the audio thread learns it once, when the
-    /// port's channels are stood up.
     pub(crate) signal: Signal,
-    /// The colours the port is drawn with.
     pub(crate) style: Style,
-    /// The port state.
     pub(crate) state: State,
-    /// The input trim, as a linear gain: a correction applied at the head of the
-    /// channel strip, ahead of the meter, the fader and every route the port
-    /// feeds. Only an input port applies it; an output port stays at unity.
     pub(crate) trim: f32,
-    /// Which of the port's channels are inverted. Applied where the trim is, at
-    /// the head of the strip, so the meter, the fader and every route the port
-    /// feeds all see the flipped signal, which is the whole point of it, since
-    /// what a flip fixes is how this port sums with another one.
     pub(crate) polarity: Polarity,
-    /// How the port's signal sits between its channels, from -1 (fully left)
-    /// through 0 (centred) to +1 (fully right). Only a stereo port has sides to
-    /// balance; a mono port stays centred.
     pub(crate) balance: f32,
-    /// Whether frequency-domain analysis is enabled for this port.
     pub(crate) analyze: bool,
-    /// Where this port's meter (and analyzer) taps its signal.
     pub(crate) meter_insertion: Insertion,
-    /// Whether this port is somewhere the solo cue is heard. While anything is
-    /// soloed a monitor carries the cue instead of whatever is normally routed
-    /// into it, so it is the one property of a port that changes what a *different*
-    /// strip's routing does. Only an output port can be one.
     pub(crate) monitor: bool,
-    /// Whether the desktop offers this strip as a volume control. See
-    /// [`api::DesktopTarget`].
     pub(crate) desktop: bool,
-    /// Whether this port stands in the graph as a node of its own rather than as
-    /// a pair of ports on the one livemix node, which is what lets the desktop
-    /// offer it as a device. See [`api::ConfigField::Device`].
     pub(crate) device: bool,
-    /// Whether this strip draws a MIDI meter beside its audio one. See
-    /// [`api::MidiMeter`].
     pub(crate) midi: MidiMeter,
-    /// The output ports this one is delivered to directly, with no bus in
-    /// between, keyed by destination. Only an input port has any; see
-    /// [`api::PortOutputUpdatedEvent`].
-    ///
-    /// On the source rather than in a map of its own, because that is where the
-    /// signal is: a direct out is one more thing this strip feeds, beside the
-    /// sends that leave it, and the destination has no state of its own to hang
-    /// it off. It is also what makes removing a port take its direct outs with
-    /// it without anything having to walk a second table.
     pub(crate) outputs: HashMap<PortId, PortOutput>,
-    /// Whether this strip is armed for recording.
-    ///
-    /// Half of what decides whether a take is captured; the other half is the
-    /// arm on each track pointed at this port, and both have to be set. That
-    /// division is what lets the button on the surface mean "this channel" while
-    /// the tracks window still decides which of the takes on it are wanted.
     pub(crate) record: bool,
-    /// Lock-free mirror of `state` read by the audio backend.
     pub(crate) control: Arc<AtomicState>,
-    /// Lock-free mirror of `record` read by the audio backend.
-    ///
-    /// A cell of its own rather than a bit of [`State`], for the reason `trim`
-    /// has one: `State` is shared by ports, buses, sends and DCAs, and a DCA
-    /// carries no signal to arm. It is also folded differently — a DCA's mute
-    /// Lock-free mirror of `trim` read by the audio backend.
     pub(crate) trim_control: Arc<AtomicValue>,
-    /// Lock-free mirror of `polarity` read by the audio backend.
     pub(crate) polarity_control: Arc<AtomicPolarity>,
-    /// Lock-free mirror of `balance` read by the audio backend.
     pub(crate) balance_control: Arc<AtomicValue>,
-    /// Lock-free meter level written by the audio backend.
     pub(crate) meter: Arc<AtomicMeter>,
-    /// Latest spectrum magnitudes written by the audio backend when analysis is
-    /// enabled.
-    /// Where each of the four tap points publishes its magnitudes.
-    ///
-    /// One per point rather than one per target: a strip can be analysed at its
-    /// meter's point and at a plugin's at the same time, and those are different
-    /// spectra of the same signal.
     pub(crate) spectra: [Arc<AtomicSpectrum>; Insertion::TAPS],
 }
 
@@ -7882,10 +6109,7 @@ impl Port {
         )
     }
 
-    // Every argument is a column of the row this is built from, so the width
-    // here is the width of what is stored. Bundling them into a struct would
-    // be the same list under another name, one more type to keep in step with
-    // the schema.
+    // Every argument is a column of the row this is built from.
     #[allow(clippy::too_many_arguments)]
     /// Construct a port from an explicit state, seeding the lock-free control
     /// mirror. Used when building the shared state from persisted config.
@@ -7919,14 +6143,12 @@ impl Port {
             analyze,
             meter_insertion,
             monitor,
-            // Keyed rather than columned, so these arrive through `set_config`
-            // exactly as the name and the colours do.
+            // Keyed rather than columned; these arrive through `set_config`.
             desktop: false,
             device: false,
             midi: MidiMeter::Auto,
             outputs: HashMap::new(),
-            // Derived from the lanes tapping this strip, never given; see
-            // `Port::record` and `SharedState::sync_strip_record`.
+            // Derived from the lanes tapping this strip; see `Port::record`.
             record: false,
             control: AtomicState::shared(state),
             trim_control: AtomicValue::shared(trim),
@@ -7942,10 +6164,6 @@ impl Port {
     }
 
     /// Store one configuration value, reporting whether it changed anything.
-    ///
-    /// A key this build has no field for, or a value of the wrong shape for the
-    /// field it names, leaves the port as it was. The stored row is still kept,
-    /// so nothing is lost by a build that does not understand it.
     pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) -> bool {
         let Some(field) = ConfigField::from_key(&key) else {
             return false;
@@ -7968,12 +6186,9 @@ impl Port {
             },
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set_flag(&mut self.desktop, value),
-            // **Both of these are ways of meeting the desktop, and the desktop
-            // deals in audio.** A device node carries a media class saying it is
-            // a sink or a source; a strip offered as a volume control is a
-            // slider over a gain. A MIDI port has neither to give, so a row that
-            // carries either flag is read as off rather than standing up a node
-            // that describes itself as something it cannot be.
+            // Both are ways of meeting the desktop, which deals in audio: a MIDI
+            // port has neither a media class nor a gain to offer, so either flag
+            // is read as off rather than describing a node it cannot be.
             ConfigField::Device if self.signal.is_midi() => false,
             ConfigField::Device => set_flag(&mut self.device, value),
             ConfigField::Midi => set_midi(&mut self.midi, value),
@@ -7999,22 +6214,6 @@ impl Port {
 }
 
 /// Apply a stored on-or-off value, answering whether it moved.
-///
-/// A row of the wrong shape leaves the strip as it was, which is the rule every
-/// keyed setting here follows: a database written by a newer build stays
-/// readable, and what it holds is kept rather than corrected.
-///
-/// Named for what it is rather than for the first field to want it: `desktop`
-/// and `device` are both one of these, and a second copy differing only in the
-/// word in its error message is how two flags come to be read differently.
-/// Apply a stored MIDI-meter setting, answering whether it moved.
-///
-/// Shaped exactly like [`set_flag`] and separate because a setting with three
-/// states is not a flag. A row of the *wrong shape* -- anything that is not an
-/// integer -- leaves the setting as it was, which is the rule every keyed
-/// setting here follows; an integer this build has no answer for is `Auto`,
-/// which is [`MidiMeter::from_stored`]'s decision and the same one an unwritten
-/// row gives.
 fn set_midi(current: &mut MidiMeter, value: &Value) -> bool {
     match value.as_i64().map(MidiMeter::from_stored) {
         Some(midi) if midi != *current => {
@@ -8036,69 +6235,34 @@ fn set_flag(current: &mut bool, value: &Value) -> bool {
 }
 
 /// How such a flag is stored: an integer, present either way.
-///
-/// **Off is a `0` and not the absence of the row.** Nothing here removes a
-/// keyed row — `present_ops` resolves a key to a value and writes it, and a
-/// `None` writes nothing at all — so a flag that vanished when it was turned off
-/// would leave the stored `1` standing and the strip would come back in the
-/// panel after a restart. It is the same reading a colour takes, where "no
-/// colour" is a transparent one written down rather than a missing row.
 fn flag_config(flag: bool) -> Option<Value> {
     Some(Value::i64(i64::from(flag)))
 }
 
 /// A persistent link between a livemix port and an external PipeWire port.
-///
-/// The [`GraphLinkId`] is the key of the map this is stored in, so it is not
-/// duplicated here.
 #[derive(Debug, Clone)]
 pub(crate) struct GraphLink {
-    /// The livemix port this link is attached to.
     pub(crate) port: PortId,
-    /// Which channel of that port the link is attached to; `0` for a mono port.
     pub(crate) channel: u32,
-    /// The direction of the livemix port.
     pub(crate) direction: Direction,
-    /// What this link is looking for, over the properties of a graph port and
-    /// the node that owns it.
     pub(crate) rule: Rule,
-    /// Whether the link is active.
     pub(crate) enabled: bool,
 }
 
 /// What the driver says about its clock, as the backend last reported it.
-///
-/// **livemix's own, rather than the audio stack's.** These began as PipeWire's
-/// `clock.*` properties and are still named after them, because that is what the
-/// settings page shows and what a person comparing livemix against `pw-metadata`
-/// needs to see. But shared state is not a backend's to write its vocabulary
-/// into: a backend fills in whichever of these its stack has an answer for and
-/// leaves the rest absent, which is what an absent value already meant.
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct ClockSettings {
-    /// The rate the graph runs at unless a rate is forced.
     pub(crate) rate: Option<u32>,
-    /// The rate every driver is forced to.
     pub(crate) force_rate: Option<u32>,
-    /// The quantum drivers settle on when nothing else constrains them.
     pub(crate) quantum: Option<u32>,
-    /// The quantum every driver is forced to.
     pub(crate) force_quantum: Option<u32>,
-    /// The floor a negotiated quantum is clamped to.
     pub(crate) min_quantum: Option<u32>,
-    /// The ceiling a negotiated quantum is clamped to.
     pub(crate) max_quantum: Option<u32>,
-    /// The largest quantum the driver will run at all, forced or not. Buffers
-    /// everywhere are sized against this.
     pub(crate) quantum_limit: Option<u32>,
 }
 
 impl ClockSettings {
     /// The quantum the graph is being forced to, if it is being forced at all.
-    ///
-    /// PipeWire spells "not forced" as a zero rather than as an absent key, so
-    /// the two collapse here: a caller asking what the graph is pinned to wants
-    /// one answer for "nothing", not two.
     #[inline]
     pub(crate) fn forced_quantum(&self) -> Option<u32> {
         self.force_quantum.filter(|&q| q != 0)
@@ -8113,97 +6277,26 @@ impl ClockSettings {
 }
 
 /// What is known about the graph clock, beyond what the last cycle saw.
-///
-/// The live quantum and rate are not here: they are read from every cycle and so
-/// live in their own atomics (see [`SharedState::graph_quantum`]). These are the
-/// things the daemon or a negotiation told us once, and which no cycle revisits.
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct GraphClock {
-    /// The daemon's own clock settings, as last reported.
     pub(crate) settings: ClockSettings,
-    /// Whether those settings can be written: that is, whether a quantum can be
-    /// enforced at all. False until the daemon's `settings` object is bound.
     pub(crate) writable: bool,
-    /// The sample format livemix's ports negotiated, once one has.
     pub(crate) format: Option<&'static str>,
-    /// Whether livemix is currently asking for a realtime audio thread, which is
-    /// the stored setting resolved against how the server was launched.
-    ///
-    /// Here rather than read back out of the config row, because the row has a
-    /// third state meaning "however the process was started" and only the process
-    /// can answer that. Written by the control plane, unlike everything above it,
-    /// which the audio backend publishes.
     pub(crate) realtime_wanted: bool,
-    /// How the audio thread`s priority was actually come by, which is not the
-    /// same question as what was asked for above.
     pub(crate) realtime: api::Realtime,
-    /// Which audio backend livemix means to run: the stored setting resolved
-    /// against how the process was launched.
-    ///
-    /// **Not the same as what is running**, and the difference is the whole
-    /// point of reporting both. A backend named here that is not running below
-    /// is a setting waiting on something outside livemix — a daemon to come up,
-    /// or a build that has it — and it is deliberately left standing rather than
-    /// corrected. Written by the control plane.
     pub(crate) backend_wanted: Option<api::AudioBackendKind>,
-    /// Which backend is actually running, or `None` when none is.
     pub(crate) backend: Option<api::AudioBackendKind>,
 }
 
 /// How many published windows are kept.
-///
-/// The audio thread publishes one a second, so this is an hour. Long enough that
-/// a graph which stumbles every twenty minutes is on the chart rather than only
-/// ever just missed, and small enough to be worth carrying: an hour of five
-/// `u64`s is well under a hundred kilobytes, which is a cache to write on the way
-/// out rather than a file to manage.
 pub(crate) const TIMINGS_HISTORY: usize = 60 * 60;
 
 /// The published windows, where they sit, and the point the next one's glitch
 /// count is measured from.
-///
-/// One lock over all three because the second two are only meaningful against
-/// the first. A window's own health is the difference between the running totals
-/// now and the totals when the previous window was stored, so a push skipped
-/// because the lock was held is a difference the *next* push has to cover rather
-/// than one that is lost, and that only holds while the counters and the ring
-/// move together.
 pub(crate) struct TimingsHistory {
-    /// Oldest first.
-    ///
-    /// Allocated to its full length once and never grown, because the audio
-    /// thread pushes into it: a `VecDeque` at capacity that pops before it
-    /// pushes does no allocation, and a cycle that allocated would be a cycle
-    /// that might not finish. See [`TIMINGS_HISTORY`].
     samples: VecDeque<api::TimingSample>,
-    /// Which window `samples.front()` is.
-    ///
-    /// Continuous across a restart, because a restore puts back the numbering it
-    /// cached along with the windows (see
-    /// [`SharedState::restore_timings_history`]). That matters because a browser
-    /// stores which stretch of the chart it is looking at in these terms: a run
-    /// that started counting from zero again would put a frozen view on an
-    /// arbitrary minute of the new run rather than on the one it was left on.
     first: u64,
-    /// The cumulative counters as they stood at the end of the last window
-    /// pushed. The audio thread's running total, which only ever goes up: it is
-    /// here to be subtracted from, so that each window can be stored as what
-    /// happened under it alone.
     health: Health,
-    /// The same baseline per device, as each stood at the end of the last window
-    /// pushed. Matched by name rather than by position, because an endpoint
-    /// opened or closed between two windows moves every entry after it.
-    ///
-    /// Replaced whole each window rather than updated per device, which is what
-    /// makes a device that has gone lose its baseline at once. That is the
-    /// answer wanted: one that comes back has been *reopened*, so its totals
-    /// start from zero, and a difference against what it did last time it was
-    /// open would saturate the first window of the new stream to nothing.
-    ///
-    /// A window whose read of the live list was skipped leaves this standing, so
-    /// the next window differences against the last totals actually seen rather
-    /// than against an empty list — a missed read costs a coarser window, never
-    /// an invented burst of faults.
     devices: Vec<api::DeviceHealth>,
 }
 
@@ -8227,39 +6320,14 @@ impl TimingsHistory {
 #[derive(Clone, Copy)]
 pub(crate) struct Timings {
     pub(crate) sum: u64,
-    /// The sum of each measured cycle *squared*, which is the one extra
-    /// accumulation a standard deviation needs: with the sum and the count
-    /// beside it, the variance is `sum_squares / count - (sum / count)^2` and no
-    /// second pass over the window is required.
-    ///
-    /// Accumulated rather than reduced to a deviation here for the same reason
-    /// `sum` and `count` are published instead of an average: the window is the
-    /// audio thread's, and what a reader wants to do with it is the reader's.
     pub(crate) sum_squares: u64,
     pub(crate) count: u64,
     pub(crate) min: u64,
     pub(crate) max: u64,
-    /// Cumulative health counters, published alongside the processing timings
-    /// so the UI can show DSP health, not just latency.
-    ///
-    /// Monotonic as stored here, and as the audio thread writes them.
-    /// [`SharedState::get_timings`] is what hands them out relative to the last
-    /// clear, so nothing outside this module ever sees the running total.
     pub(crate) health: Health,
 }
 
 /// DSP health counters. Any non-zero value is an audible glitch.
-///
-/// The wire type itself rather than a mirror of it. These counters are counted
-/// here, handed to the tray here, published to every browser, and stored against
-/// each window of the history: four readings of one set of six numbers, and a
-/// local struct beside the wire one would mean two definitions to keep in step
-/// and a field-by-field conversion at each of the four. Everything the server
-/// does with them ([`api::HealthEvent::since`], `merge`, `total`) is arithmetic
-/// on the counters and belongs with them.
-///
-/// Monotonic as the audio thread writes them; see [`api::HealthEvent`] for the
-/// difference between that reading and the per-window delta.
 pub(crate) type Health = api::HealthEvent;
 
 #[cfg(test)]
@@ -8274,25 +6342,6 @@ mod tests {
 
     /// **A client walk must not be holding the slab when a handle it upgraded
     /// goes.**
-    ///
-    /// The slab holds `Weak`s, so every walk upgraded one, used it and let it go
-    /// inside the lock. `client::Inner::drop` calls `remove_client`, which takes
-    /// that same lock, and `parking_lot::Mutex` is not reentrant — so a walker
-    /// that happened to be the last owner wedged holding it, and every other
-    /// thread that touched shared state wedged behind it. The audio thread reads
-    /// lock-free mirrors, so the desk went on playing while the whole control
-    /// plane, websockets included, stopped answering.
-    ///
-    /// The window is narrow: `upgrade` succeeds only while somebody else holds a
-    /// strong reference, so the walker becomes the last owner only if that
-    /// somebody lets go between the upgrade and the drop. A browser holds its
-    /// client for as long as the tab is open; `livemixctl` connects, reads the
-    /// burst and closes, which is why a few invocations in a row against a
-    /// running mixer found it and nothing else did.
-    ///
-    /// So this makes and drops clients as fast as it can while another thread
-    /// walks them, and asserts only that both threads finish. There is nothing
-    /// to assert about the *values*: what was wrong was a lock nobody gave back.
     #[test]
     fn a_client_may_be_dropped_by_whoever_is_walking_it() {
         use std::sync::Arc;
@@ -8309,8 +6358,8 @@ mod tests {
 
         let stop = Arc::new(AtomicBool::new(false));
 
-        // The walker, standing in for the meter sampler: it is the one that runs
-        // sixty times a second and so the one that was holding the lock.
+        // The walker, standing in for the meter sampler that runs sixty times a
+        // second and so held the lock.
         let walker = thread::spawn({
             let shared = shared.clone();
             let stop = stop.clone();
@@ -8327,9 +6376,8 @@ mod tests {
             }
         });
 
-        // And the churn: a client made and let go, which is what one `livemixctl`
-        // is. Bounded by a deadline rather than by a count, because what is being
-        // hunted is a race and the useful number is how long to hunt for.
+        // And the churn of one `livemixctl`. Bounded by a deadline rather than a
+        // count: what is hunted is a race.
         let deadline = Instant::now() + Duration::from_secs(2);
 
         while Instant::now() < deadline {
@@ -8341,10 +6389,6 @@ mod tests {
     }
 
     /// **The button on a strip works the lanes recording it.**
-    ///
-    /// One question — is this channel going to tape — asked in one place. It was
-    /// the other half of an AND, which meant a channel could be armed with every
-    /// lane on it disarmed: the button lit, and nothing captured.
     #[test]
     fn arming_a_strip_arms_the_lanes_on_it() {
         let config = crate::config::Config::new();
@@ -8354,8 +6398,7 @@ mod tests {
         let bus_id = *config.buses.keys().next().unwrap();
         let target = api::TrackTarget::Bus { id: bus_id };
 
-        // Arming a channel with no lane makes one, which is what the button
-        // promises: a channel with nowhere to put a take cannot record.
+        // Arming a channel with no lane makes one.
         state.set_strip_record(target, true);
 
         let tracks = state.tracks_on(target);
@@ -8385,10 +6428,6 @@ mod tests {
     /// **What the desktop is offered is a keyed setting**, so it is written and
     /// read through the same door the name and the colours are, and off is a
     /// stored `0` rather than a missing row.
-    ///
-    /// That last part is the one worth a test: nothing here removes a keyed row,
-    /// so a flag that vanished when it was turned off would leave the stored `1`
-    /// standing and the strip would come back in the panel after a restart.
 
     #[test]
     fn a_strip_is_offered_to_the_desktop_by_a_keyed_setting() {
@@ -8407,8 +6446,7 @@ mod tests {
                 .and_then(|b| b.config(api::ConfigField::Desktop))
         };
 
-        // livemix ships the main bus offered: a mixer nobody has arranged has
-        // exactly one thing a panel could sensibly stand for.
+        // livemix ships the main bus offered.
         assert_eq!(stored(), Some(api::Value::i64(1)));
 
         let offered = || {
@@ -8430,17 +6468,13 @@ mod tests {
             "off is written down; a missing row would leave the stored 1 standing"
         );
 
-        // And a value of the wrong shape leaves the strip as it was, which is
-        // what every other keyed setting here does with one.
+        // A value of the wrong shape leaves the strip as it was.
         state.set_bus_config(bus_id, key, api::Value::from(String::from("yes")));
         assert_eq!(offered(), Vec::new());
     }
 
     /// The strip's own switch is the answer to "is anything here armed", and is
     /// recomputed from the lanes rather than set beside them.
-    ///
-    /// So arming a lane in the tracks window lights the button on the mixer, and
-    /// disarming *one* of two leaves it lit.
     #[test]
     fn a_strip_is_lit_while_any_lane_on_it_is_armed() {
         let config = crate::config::Config::new();
@@ -8470,10 +6504,6 @@ mod tests {
 
     /// **Removing the last lane on a channel disarms it**, because there is
     /// nothing left for it to record into.
-    ///
-    /// A lit button over a channel that would capture nothing is the button
-    /// lying about itself — and it would arm the next lane made there without
-    /// anybody asking.
     #[test]
     fn removing_the_last_lane_disarms_the_strip() {
         let config = crate::config::Config::new();
@@ -8550,11 +6580,6 @@ mod tests {
     }
 
     /// **Retapping a lane tells the strip it left, not only the one it joins.**
-    ///
-    /// The button on a strip means "anything on this channel is armed". Moving
-    /// the last armed lane off a channel therefore has to put that button out —
-    /// left lit it promises a take will be made where none can be, and there is
-    /// nothing left on the channel to press it again.
     #[test]
     fn retapping_a_lane_disarms_the_strip_it_left() {
         let config = crate::config::Config::new();
@@ -8610,19 +6635,6 @@ mod tests {
     }
 
     /// **Narrowing a port keeps the rules on the channel it loses.**
-    ///
-    /// It used to delete them: a stereo port taken to mono lost its right-hand
-    /// rules outright, so taking it back to stereo came up with that channel
-    /// unwired and nothing anywhere saying what had gone. That is the opposite
-    /// of what the rules window tells you about a channel that is not there —
-    /// *these rules are kept, and take effect again if it comes back* — and it
-    /// is wrong for the same reason a rule may name a device that is unplugged:
-    /// a rule is written against a graph that moves.
-    ///
-    /// Nothing has to be torn down for that to be safe. A rule's own end is
-    /// resolved per channel, so one naming a channel the port has not got
-    /// resolves to nothing and `reconcile_graph_links` takes its links down —
-    /// the same path an unplugged device already takes.
     #[test]
     fn a_narrowed_port_keeps_the_rules_on_the_channel_it_lost() {
         let config = crate::config::Config::new();
@@ -8657,10 +6669,6 @@ mod tests {
 
     /// **A strip going away detaches its lanes rather than taking them with
     /// it.**
-    ///
-    /// A take is the one thing here that cannot be made again, and unplugging a
-    /// device is not a reason to throw a recording away. The lane survives with
-    /// no tap, keeping its takes, waiting to be pointed somewhere.
     #[test]
     fn removing_a_strip_detaches_its_lanes_and_keeps_their_takes() {
         let config = crate::config::Config::new();
@@ -8684,14 +6692,6 @@ mod tests {
     }
 
     /// **A strip going away takes the feed pointed at it and nothing else.**
-    ///
-    /// Detaching is what happens to a lane's *tap*, because a lane with nowhere
-    /// to record from records nothing and there is nothing else it could mean. A
-    /// feed is not that: the lane still knows where it records from, so losing
-    /// the strip it was being heard through puts it back to being heard where it
-    /// is recorded — which is where every lane is heard until it is told
-    /// otherwise. Detaching it instead would be a device unplugged in one room
-    /// silently disconnecting a channel in another.
     #[test]
     fn a_strip_going_away_takes_the_feed_and_leaves_the_tap() {
         let config = crate::config::Config::new();
@@ -8735,8 +6735,8 @@ mod tests {
             );
         }
 
-        // And the other way round: losing the *tap* leaves the lane with nothing
-        // to record from, which is the detach that has always happened.
+        // And the other way round: losing the tap leaves the lane with nothing to
+        // record from.
         state.set_track_feed(
             track_id,
             Some(api::TrackFeed {
@@ -8756,11 +6756,6 @@ mod tests {
     }
 
     /// **A strip's arm is worked out from its lanes at load, never read back.**
-    ///
-    /// It is a column only so it survives a restart, which makes it a cache —
-    /// and a cache read as the answer is one that can be wrong. A row saying a
-    /// channel is armed with no armed lane under it, or the reverse, is a mixer
-    /// whose two surfaces disagree with nothing to say which is lying.
     #[test]
     fn a_strips_arm_is_derived_from_its_lanes_at_load() {
         let config = crate::config::Config::new();
@@ -8776,11 +6771,6 @@ mod tests {
     }
 
     /// **A removed take comes back, whole.**
-    ///
-    /// The press this exists for. A take is a row over a file nothing rewrites,
-    /// so undoing its removal is putting the numbers back — and the history is
-    /// what keeps the file on the disk in the meantime; see
-    /// `a_history_holds_a_recording_on_the_disk`.
     #[test]
     fn undo_brings_a_removed_take_back() {
         let config = crate::config::Config::new();
@@ -8888,9 +6878,6 @@ mod tests {
     }
 
     /// **A removed lane comes back with everything on it.**
-    ///
-    /// The most expensive press there is: every recording on the lane stops
-    /// being named, and a recording nothing names is deleted.
     #[test]
     fn undo_brings_a_removed_lane_back_with_its_takes() {
         let config = crate::config::Config::new();
@@ -8924,11 +6911,6 @@ mod tests {
     }
 
     /// **The history holds a recording on the disk.**
-    ///
-    /// A removed take is one press from returning, so its audio must not be
-    /// reaped in between — otherwise undo restores a row naming a file that is
-    /// no longer there, and nothing here rewrites a file, so it was the only
-    /// copy. Both sides of the cursor, since an undone take can be redone.
     #[test]
     fn a_history_holds_a_recording_on_the_disk() {
         let config = crate::config::Config::new();
@@ -8952,8 +6934,8 @@ mod tests {
             "and still, because a step can bring it back"
         );
 
-        // Undone, so the take is on the lane again and the step ahead of the
-        // cursor is the one that would remove it. Named either way.
+        // Undone, so the take is back on the lane and the step ahead of the cursor
+        // would remove it.
         assert!(state.undo());
         assert!(state.snippet_files().contains("take.wav"));
     }
@@ -8984,10 +6966,6 @@ mod tests {
     }
 
     /// **A take dragged across lanes leaves the one it was in.**
-    ///
-    /// The lane is not a field on a take — it is which map the take is in — so
-    /// crossing is a removal and an insertion, and getting only half of that
-    /// right is a take that plays in both lanes at once.
     #[test]
     fn a_take_moved_across_lanes_is_in_exactly_one() {
         let config = crate::config::Config::new();
@@ -9004,8 +6982,8 @@ mod tests {
 
         let lane = || super::SharedState::track_of(&state.tracks().lock(), snippet_id);
 
-        // A take still being written cannot travel: the ring feeding it belongs
-        // to the lane it started in.
+        // A take still being written cannot travel: its ring belongs to the lane
+        // it started in.
         state.move_snippet(snippet_id, 100, Some(to));
         assert_eq!(lane(), Some(from), "still open");
 
@@ -9065,11 +7043,6 @@ mod tests {
 
     /// A plugin carried onto a port it was already delivering to loses that tap,
     /// and only that one.
-    ///
-    /// The rule is asked in one place ([`super::tappable`]) precisely so that
-    /// this holds however the plugin got there. Here it *is* a feedback path:
-    /// an output port's chains run after everything has been mixed into it, so a
-    /// tap out of one is summed back in on the following cycle.
     #[test]
     fn a_tap_into_the_port_a_plugin_lands_on_is_dropped() {
         let elsewhere = PortId::new(20);
@@ -9094,8 +7067,7 @@ mod tests {
             [PluginTap::new(1, elsewhere, ChannelMap::AUTO)]
         );
 
-        // A bus hosting the same plugin has no such conflict: a bus is not a
-        // port, so nothing it delivers can arrive back at itself this way.
+        // A bus is not a port, so nothing it delivers can arrive back at itself.
         let mut plugin = Plugin::new(
             PluginId::random(),
             PluginKind::Reverb,
@@ -9114,11 +7086,6 @@ mod tests {
 
     /// A plugin is built from what was stored for it, and what was stored may
     /// name an output this build no longer has.
-    ///
-    /// Unlike a source port, which may well be replugged, an output that is not
-    /// declared is not coming back, so the chain falls back to the main output
-    /// rather than reading a block nothing renders, and the tap naming it is
-    /// dropped rather than sitting in the grid pointing at nothing.
     #[test]
     fn an_output_this_build_does_not_have_is_dropped() {
         let port = PortId::new(20);
@@ -9190,9 +7157,8 @@ mod tests {
     fn atomic_meter_round_trips() {
         const LEVELS: &[f32] = &[0.0, 0.5, 1.0, 2.5, f32::MIN_POSITIVE, f32::MAX];
 
-        // Both channels are packed into one word and the MIDI reading is a
-        // second cell beside it, so every triple has to come back exactly as it
-        // went in -- and the third must not disturb the pair it rides with.
+        // Both channels pack into one word with the MIDI reading beside it, so the
+        // third must not disturb the pair it rides with.
         for &left in LEVELS {
             for &right in LEVELS {
                 let midi = right;
@@ -9286,9 +7252,6 @@ mod plugin_levels_tests {
 
     /// The four figures survive being packed together and come back apart in the
     /// right order.
-    ///
-    /// Four `f32` do not fit in the `u64` they share, so each is quantized; this
-    /// is the assertion that the quantization is a rounding and not a reshuffle.
     #[test]
     fn every_figure_round_trips_into_its_own_slot() {
         let cell = AtomicPluginLevels::shared();
@@ -9341,13 +7304,6 @@ mod plugin_levels_tests {
     }
 
     /// **A route between a MIDI end and an audio one is refused, not stored.**
-    ///
-    /// The matrix does not draw the cell (`Crossing::of`), which covers every
-    /// client that is drawing this build's matrix — and covers nothing else. A
-    /// request naming one is the case that matters: an older browser, a hand-made
-    /// call, or a session that still believes a port is what it was. Stored, it
-    /// would be a route the audio thread silently drops, which looks exactly like
-    /// a route that does not work.
     #[test]
     fn a_route_between_the_two_signals_is_refused() {
         let config = crate::config::Config::new();
