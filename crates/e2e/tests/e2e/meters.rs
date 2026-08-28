@@ -39,8 +39,15 @@ const STRIP_AUDIO_BARS: &str = "strip[data-target-type='port'] meters .meter[dat
 /// destinations across the top carry `.meter`. A selector written for one finds
 /// nothing on the other.
 const MATRIX: &str = "[data-test='routing-matrix']";
-const SIDE_BARS: &str = "[data-test='routing-matrix'] line-meter";
-const SIDE_MIDI_BARS: &str = "[data-test='routing-matrix'] line-meter[data-midi='true']";
+/// **A channel's own band, which is what this is about.** A surface draws a
+/// pair of MIDI bands on its line as well (`controllers::SurfaceMeters`), and
+/// those are a different reading: what a *surface* is saying and being told,
+/// rather than what a channel carries. Excluded by where they sit rather than
+/// by a mark of their own, since the pair is already inside its own element.
+const SIDE_BARS: &str =
+    "[data-test='routing-matrix'] line-meter:not([data-test='surface-meters'] *)";
+const SIDE_MIDI_BARS: &str =
+    "[data-test='routing-matrix'] line-meter[data-midi='true']:not([data-test='surface-meters'] *)";
 
 /// Unlock the surface, make one audio input and one MIDI input, and lock it
 /// again.

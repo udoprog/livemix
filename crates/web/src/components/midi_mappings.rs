@@ -372,6 +372,12 @@ impl Component for MidiMappings {
                             </button>
                         }
 
+                        // The surface's own pair, beside what this row listens
+                        // for: a mapping that is not moving is either a wrong
+                        // number or a surface saying nothing, and until these
+                        // were here the row could not tell somebody which.
+                        <controllers::SurfaceMeters controller={mapping.controller} />
+
                         <span class="midi-listens" data-test="midi-listens">
                             {self.listens(&mapping)}
                         </span>

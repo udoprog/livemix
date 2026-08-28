@@ -13,13 +13,16 @@
 //! it is on is the port's own direction, so nothing here stores a copy of it.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use api::{Controller, ControllerId, Direction, MidiProtocol, PortId};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Choice, ColorInput, Note, Select, Switch};
+use crate::components::{
+    Choice, ColorInput, LineMeter, Meter, Note, SampleSource, Select, Switch,
+};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::Help;
@@ -611,6 +614,11 @@ impl Controllers {
                     title={self.l10n.text("controllers-color")}
                     onchange={link.callback(move |color| Msg::Recolor(id, color))} />
 
+                // What it is saying and what it is being told, beside its name
+                // and before its connections: the first question about a
+                // surface is whether anything is coming out of it.
+                <SurfaceMeters controller={id} />
+
                 <input
                     class="input-text fill"
                     type="text"
@@ -882,4 +890,95 @@ fn reorder(global: &Global, carried: ControllerId, onto: ControllerId) -> bool {
     }
 
     true
+}
+
+#[derive(Properties, PartialEq)]
+pub(crate) struct SurfaceMetersProps {
+    pub(crate) controller: ControllerId,
+    /// Drawn sideways, for a line of a matrix.
+    ///
+    /// **The tight case, and the one this was designed against.** Two bands
+    /// have to fit where a port draws one, so they are the same pair stacked
+    /// rather than a second set of rules for that one place.
+    #[prop_or_default]
+    pub(crate) line: bool,
+    #[prop_or_default]
+    pub(crate) class: Classes,
+}
+
+/// What a surface is saying, and what it is being told.
+///
+/// **Two meters and two colours, wherever a surface is named.** Yellow in, red
+/// out, so a surface that is talking is told apart from one that is only being
+/// talked to at a glance and without reading a label — which is the whole of
+/// what a person wants to know when a fader is not moving and they cannot see
+/// why.
+///
+/// **The loudest of that side's ports, not one bar each.** A surface is joined
+/// to as many ports as somebody gave it, and two ears of one thing are one
+/// thing: a bar apiece would be a row that grows as somebody wires it up. See
+/// [`MeterProps::with`](crate::components::meter), where the reading is taken
+/// across all of them and the motion is advanced once, so a surface's bar
+/// decays exactly as a strip's does.
+///
+/// **Both drawn even where a side has no ports.** A surface with no feedback
+/// port has nothing to be told and reads silence, which is the honest answer
+/// and is also what keeps the pair the same shape wherever it appears: a meter
+/// that came and went would put every row after it out of step.
+#[function_component]
+pub(crate) fn SurfaceMeters(props: &SurfaceMetersProps) -> Html {
+    let global = use_context::<Global>().expect("missing global");
+
+    let held = controllers(&global)
+        .into_iter()
+        .find(|&(id, _)| id == props.controller)
+        .map(|(_, held)| held)
+        .unwrap_or_default();
+
+    let ears = |direction| {
+        side(&global, &held, direction)
+            .into_iter()
+            .map(|(port, _)| SampleSource::Port(port))
+            .collect::<Vec<_>>()
+    };
+
+    let bar = |ports: Vec<SampleSource>, outgoing: bool| {
+        // The first is the meter's own source and the rest ride beside it,
+        // which is what `with` is for.
+        let (source, with) = match ports.split_first() {
+            Some((&first, rest)) => (first, Rc::from(rest)),
+            None => (SampleSource::None, Rc::from([] as [SampleSource; 0])),
+        };
+
+        let class = classes!(outgoing.then_some("outgoing"));
+
+        match props.line {
+            true => html! {
+                // **A port nothing holds, where the side has none.** Nothing
+                // publishes levels for it, so the bar reads silence -- which is
+                // the honest answer and needs no second shape for the empty
+                // case. `PortId::EMPTY` is already how "no port" is spelled.
+                <LineMeter
+                    target={source.target().unwrap_or(api::SampleTarget::Port {
+                        id: PortId::EMPTY,
+                    })}
+                    {with}
+                    midi=true
+                    {class} />
+            },
+            false => html! {
+                <Meter sample_source={source} {with} midi=true {class} />
+            },
+        }
+    };
+
+    html! {
+        <span
+            class={classes!("surface-meters", props.line.then_some("line"), props.class.clone())}
+            data-test="surface-meters"
+        >
+            {bar(ears(Direction::Input), false)}
+            {bar(ears(Direction::Output), true)}
+        </span>
+    }
 }

@@ -506,6 +506,14 @@ add-strip {
         > .meter-peak {
             display: none;
         }
+
+        // What is being *told* to a surface rather than said by one, which is
+        // the pair a surface draws: yellow in, red out, so a surface that is
+        // talking is told from one that is only being talked to at a glance
+        // and without reading a label. See `$meter-midi-out-color`.
+        &.outgoing::before {
+            background-image: linear-gradient(to top, $meter-midi-out-color 0 100%);
+        }
     }
 
     // Dims the scale above the bar rather than hiding it; see
@@ -596,6 +604,11 @@ line-meter {
 
         > .peak {
             display: none;
+        }
+
+        // See `.meter.midi.outgoing`: yellow in, red out.
+        &.outgoing::before {
+            background-image: linear-gradient(to right, $meter-midi-out-color 0 100%);
         }
     }
 

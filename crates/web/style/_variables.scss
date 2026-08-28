@@ -469,6 +469,19 @@ $meter-over-color: #ff3030;
 // takes from a meter: not the green of a healthy level, and not the red of one
 // that is not. A channel it is safe to ignore, and unmistakably not audio.
 $meter-midi-color: #ffe14a;
+
+// What a surface is *told*, as opposed to what it says.
+//
+// **A red of its own, and not `$meter-over-color`.** That red already means
+// *this is the loud one* on an audio meter, which is a different claim
+// altogether: an outgoing MIDI bar at its top is a fader being driven home, not
+// a signal in danger. Two meanings on one colour is how somebody comes to read
+// a working surface as a fault.
+//
+// Warmer and a shade darker than the over red, so the two are told apart when
+// they are on screen together and so it sits beside `$meter-midi-color` as the
+// other half of a pair rather than as a warning beside a reading.
+$meter-midi-out-color: #f2603c;
 // How wide each of a MIDI mapping's two fields stands. Wide enough for the
 // longest answer either offers — "Encoder (sign and magnitude)" — because a
 // closed choice that elides its own answer is a control that cannot be read

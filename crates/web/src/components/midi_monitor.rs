@@ -631,6 +631,12 @@ impl MidiMonitor {
                         </span>
                     </button>
 
+                    // What it is saying and what it is being told, which is
+                    // the reading this window is for: a row that has gone quiet
+                    // and one that never spoke look the same in a table of
+                    // numbers.
+                    <controllers::SurfaceMeters controller={device} />
+
                     // **This surface's state, and nothing else's.** The log is
                     // cleared by the press in the titlebar; this forgets where
                     // one surface's controls are and leaves every message it

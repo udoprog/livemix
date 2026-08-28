@@ -1993,6 +1993,14 @@ impl Routing {
                         <span class="name">{line.label.clone()}</span>
                     </Channel>
 
+                    // A surface has no signal passing through it, so the band
+                    // above draws no bar -- what it has instead is the pair
+                    // that says whether it is speaking and whether it is being
+                    // spoken to. See `controllers::SurfaceMeters`.
+                    if let End::Controller(id) = line.end {
+                        <controllers::SurfaceMeters controller={id} line=true />
+                    }
+
                     {self.ellipsis(ctx, line)}
                     {self.extras(ctx, run, false)}
                 }
@@ -2031,6 +2039,12 @@ impl Routing {
                     >
                         {line.label.clone()}
                     </Channel>
+
+                    // See the column head: a surface's own pair, where the
+                    // band has no signal to draw.
+                    if let End::Controller(id) = line.end {
+                        <controllers::SurfaceMeters controller={id} line=true />
+                    }
 
                     {self.ellipsis(ctx, line)}
                     {self.extras(ctx, run, false)}

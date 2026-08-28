@@ -298,3 +298,40 @@
     color: $hint-color;
     white-space: nowrap;
 }
+
+// What a surface is saying and what it is being told, drawn as a pair wherever
+// a surface is named: the controllers page, its line on the matrix, the traffic
+// window and the mapping list.
+//
+// **Narrow, because it is a glance rather than a reading.** Nobody takes a
+// value off a MIDI meter -- what these answer is *is anything happening*, and
+// which way -- so they are two thin bands beside a name rather than two meters
+// with room to be read.
+.surface-meters {
+    display: flex;
+    flex-direction: row;
+    gap: 2px;
+    flex: 0 0 auto;
+    align-self: stretch;
+    min-height: 1.25em;
+
+    > .meter {
+        width: 4px;
+        flex: 0 0 auto;
+    }
+
+    // Stacked and turned, for a line of a matrix: the two have to fit where a
+    // port draws one band, and the answer is how they are drawn rather than a
+    // second set of rules for that one place.
+    &.line {
+        flex-direction: column;
+        gap: 1px;
+        align-self: center;
+        min-height: 0;
+        width: 100%;
+
+        > line-meter {
+            height: 3px;
+        }
+    }
+}

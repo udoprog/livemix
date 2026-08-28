@@ -36,6 +36,7 @@
 //! that is the precision an assertion can survive a font metric changing under.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use api::{BusId, ChainHost, PluginId, PortId, SampleTarget, ValueExt};
@@ -540,6 +541,19 @@ pub(crate) struct MeterProps {
     /// answer a question that cannot have changed.
     #[prop_or_default]
     pub(crate) midi: bool,
+    /// And these too, the loudest of them all.
+    ///
+    /// **What a surface's meter is.** A surface is joined to as many ports as
+    /// somebody gave it, and what a reader wants to know is whether *the
+    /// surface* is speaking — so its bar is the loudest of its ears rather than
+    /// one of them picked out. One meter, because two ports of one surface are
+    /// two ears of one thing and a bar apiece would be a row that grows as
+    /// somebody wires it up.
+    ///
+    /// Empty for everything else, which is every other meter on the desk: a
+    /// strip has one source and reads it.
+    #[prop_or_default]
+    pub(crate) with: Rc<[SampleSource]>,
     #[prop_or_default]
     pub(crate) class: Classes,
 }
@@ -607,6 +621,26 @@ impl Component for Meter {
             false => level,
         };
 
+        // The loudest of the rest, where there are any; see [`MeterProps::with`].
+        // The *reading* is taken from all of them and the motion is advanced
+        // once, so a surface's bar decays exactly as a strip's does rather than
+        // at the sum of however many ears it has.
+        let level = ctx
+            .props()
+            .with
+            .iter()
+            .map(|source| source.target())
+            .fold(level, |loudest, target| {
+                let levels = self.core.levels(target);
+
+                let level = match ctx.props().midi {
+                    true => self.core.midi_level(target, levels.peak()),
+                    false => levels.peak(),
+                };
+
+                loudest.max(level)
+            });
+
         let (bar, peak) = self.core.advance(source, level, ctx.props().midi);
 
         // The cover masks the meter from the top down, so it is the inverse of
@@ -642,6 +676,10 @@ impl Component for Meter {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct LineMeterProps {
     pub(crate) target: SampleTarget,
+    /// And these too, the loudest of them all; see [`MeterProps::with`], which
+    /// this is the sideways copy of.
+    #[prop_or_default]
+    pub(crate) with: Rc<[SampleSource]>,
     /// Whether this reads a MIDI signal; see [`MeterProps::midi`], which this
     /// is the sideways copy of.
     ///
@@ -696,9 +734,32 @@ impl Component for LineMeter {
             None => levels.peak(),
         };
 
-        let (bar, peak) = self
-            .core
-            .advance(Some(ctx.props().target), level, ctx.props().midi);
+        let midi = ctx.props().midi;
+
+        let level = match midi {
+            true => self.core.midi_level(Some(ctx.props().target), level),
+            false => level,
+        };
+
+        // The loudest of the rest; see [`MeterProps::with`], where the reading
+        // and the single advance below it are argued.
+        let level = ctx
+            .props()
+            .with
+            .iter()
+            .map(|source| source.target())
+            .fold(level, |loudest, target| {
+                let levels = self.core.levels(target);
+
+                let level = match midi {
+                    true => self.core.midi_level(target, levels.peak()),
+                    false => levels.peak(),
+                };
+
+                loudest.max(level)
+            });
+
+        let (bar, peak) = self.core.advance(Some(ctx.props().target), level, midi);
 
         html! {
             <line-meter

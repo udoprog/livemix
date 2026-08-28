@@ -117,6 +117,51 @@ pub async fn a_learned_control_ends_up_mapped(
     Ok(())
 }
 
+/// The pair of meters a surface carries, and the two colours that tell them
+/// apart.
+const METERS: &str = "[data-test='surface-meters']";
+const METER_IN: &str = "[data-test='surface-meters'] .meter.midi:not(.outgoing)";
+const METER_OUT: &str = "[data-test='surface-meters'] .meter.midi.outgoing";
+
+/// **A surface carries two meters wherever it is named**, and they are two
+/// colours: what it says and what it is told.
+///
+/// A surface that is talking and one that is only being talked to look the same
+/// in every table of numbers on the desk, and the question somebody has when a
+/// fader is not moving is exactly which of those it is. So the pair is drawn
+/// beside the name, in the two windows a surface is named in.
+///
+/// **Both bands, even where a side has no ports.** The fixture's surfaces are
+/// heard on one port each and told on none, so the outgoing band reads silence
+/// -- which is the honest answer and is also what keeps the pair the same shape
+/// wherever it appears: a meter that came and went would put every row after it
+/// out of step.
+#[tracing::instrument(skip_all)]
+pub async fn a_surface_carries_two_meters(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // On the traffic window, where a row is a surface.
+    driver.open_window(TRAFFIC_ENTRY).await?;
+    driver.wait_count(SOURCE, 2).await?;
+    driver.wait_count(METERS, 2).await?;
+    driver.wait_count(METER_IN, 2).await?;
+    driver.wait_count(METER_OUT, 2).await?;
+
+    driver.snapshot("surface-meters").await?;
+
+    // And on the surfaces page, which is where a surface is made and named.
+    driver.open_window("toolbar-controllers").await?;
+
+    let rows = driver.find_all(By::Css(CONTROLLER_ROW)).await?.len();
+    ensure!(rows > 0, "no surface was seeded");
+
+    driver.wait_count(METERS, rows).await?;
+    driver.wait_count(METER_IN, rows).await?;
+    driver.wait_count(METER_OUT, rows).await?;
+
+    Ok(())
+}
+
 /// The mark on a mapping nothing can ever arrive on, and the surfaces page it
 /// opens.
 const DEAF: &str = "[data-test='midi-deaf']";
