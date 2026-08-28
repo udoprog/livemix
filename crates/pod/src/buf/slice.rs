@@ -14,17 +14,9 @@ use super::AllocError;
 /// A buffer that represents a slice of bytes.
 #[derive(Clone, Copy)]
 pub struct Slice<'de> {
-    /// The pointer to the start of the slice.
     ptr: NonNull<u8>,
-    ///  The length of the slice in bytes.
     len: usize,
-    /// We need to keep track of some alignment relative to the original slice
-    /// to ensure that we can correctly unpad the slice as it's being read.
-    ///
-    /// Note this means that we don't support alignment requests larger than 256
-    /// bytes.
     off: u8,
-    /// The lifetime of the data in the slice.
     _marker: PhantomData<&'de [u8]>,
 }
 
