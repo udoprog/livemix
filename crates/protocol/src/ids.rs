@@ -6,7 +6,6 @@ use bittle::{Bits, BitsMut};
 
 /// Id allocator for the protocol.
 pub struct IdSet {
-    /// 64 bits indicating which buckets in layer1 are used.
     layer: u128,
 }
 
