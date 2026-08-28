@@ -1,20 +1,5 @@
 //! The graph clock: the buffer size in the toolbar, and the vocabulary the
 //! settings page describing it is written in.
-//!
-//! The quantum is the one setting livemix keeps that is not its own to keep. It
-//! belongs to the whole PipeWire graph (every node in it runs the same number
-//! of frames per cycle), so what the graph is doing and what livemix asks of it
-//! are always reported apart: a wanted quantum that has not been applied must
-//! never look like the one in force.
-//!
-//! The toolbar carries the size itself rather than a way in to the settings.
-//! It is the one clock setting worth reaching for without going looking, and
-//! the number belongs on screen beside the DSP indicator, because a glitch and
-//! a buffer size are read together or not at all. Picking a size there both
-//! stores it and writes it to the graph, which is what "set the buffer size"
-//! means to someone who pressed a number in a toolbar. Everything else about
-//! the clock (whether the size is held, what the graph reports) is a page in
-//! the settings window.
 
 use api::{GraphClockEvent, GraphConfig};
 use wasm_bindgen::UnwrapThrowExt;
@@ -28,9 +13,6 @@ use crate::ui::ContextMenu;
 
 /// The latency a quantum amounts to at a rate, to two decimals of a
 /// millisecond.
-///
-/// `None` before the graph has told us its rate, because a quantum without one
-/// is a number of frames and not an amount of time.
 pub(crate) fn latency_ms(quantum: u32, rate: Option<u32>) -> Option<String> {
     let rate = rate.filter(|&rate| rate != 0)?;
     let ms = f64::from(quantum) * 1000.0 / f64::from(rate);
@@ -63,12 +45,6 @@ pub(crate) fn hz(l10n: &L10n, rate: Option<u32>) -> AttrValue {
 
 /// The window a negotiated quantum is held to, and the ceiling nothing may
 /// pass. Reported as one line because no one of these means much alone.
-///
-/// **A graph's, and an interval rather than a list.** Any size inside the window
-/// is one the daemon takes, so there is no unit to count in and nothing to round
-/// to. A device is the other case — it counts in multiples of its own, which
-/// turns its range into a handful of reachable sizes — and that range is read off
-/// the device, on the row that names it. See `clock-limits-value-step`.
 pub(crate) fn limits(l10n: &L10n, clock: &GraphClockEvent) -> AttrValue {
     let unknown = || l10n.text("clock-unknown");
 
@@ -95,22 +71,9 @@ pub(crate) fn limits(l10n: &L10n, clock: &GraphClockEvent) -> AttrValue {
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct SizesProps {
-    /// The trigger the menu hangs off.
     pub(crate) anchor: NodeRef,
-    /// The size currently wanted, which is the one marked.
     pub(crate) quantum: Option<u32>,
-    /// The rate the graph reports, which is what turns a size into a latency.
     pub(crate) rate: Option<u32>,
-    /// What the device this is about will actually run at, where it said.
-    ///
-    /// **`None` is a size that is nobody's device's.** A graph quantum is one
-    /// the daemon takes anywhere inside its window, and the *desk's* own block
-    /// size is livemix's, held to livemix's bounds and squared against no
-    /// endpoint — so both get the powers of two everything thinks in. A device
-    /// is the case the list has to answer for: it counts in multiples of a
-    /// fundamental, so most of those powers are rounded on the way in and the
-    /// device's own sizes are not on the menu at all. See
-    /// [`api::graph::Periods::offered`].
     #[prop_or_default]
     pub(crate) periods: Option<api::graph::Periods>,
     pub(crate) on_pick: Callback<Option<u32>>,
@@ -118,22 +81,6 @@ pub(crate) struct SizesProps {
 }
 
 /// The buffer sizes on offer, and a field for one that is not among them.
-///
-/// Ten sizes will not fit across a panel as a row of buttons, and a row that
-/// has to shrink to fit is a row of numbers too small to aim at. The one in use
-/// is shown by whatever opens this, and the rest are a click away, where there
-/// is room to say what each of them costs in latency.
-///
-/// **The offered sizes are powers of two and a real buffer size need not be
-/// one.** Every device and every other client thinks in powers of two, so they
-/// are what the list is; but a WASAPI endpoint counts in multiples of a
-/// fundamental that is very often 480 — ten milliseconds at 48 kHz — and a graph
-/// can be told to run at anything inside its limits. So the set is *nearly*
-/// closed, which is [`crate::components::Select`]'s own argument for a field
-/// under the answers, and [`NumberField`] is that field.
-///
-/// Shared by the toolbar and the settings page so that the sizes, and what
-/// each is worth, are described in exactly one place.
 #[function_component(BufferSizes)]
 pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
     let l10n = use_context::<L10n>().expect("missing l10n");
@@ -224,19 +171,14 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
 }
 
 pub(crate) enum Msg {
-    /// Something this component reads moved.
     Changed,
     SetL10n(L10n),
-    /// Open or close the buffer size menu.
     ToggleSizes(bool),
-    /// Run at this size, or `None` to leave the graph to negotiate its own.
     Pick(Option<u32>),
 }
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    /// What livemix wants of the clock, as stored. It is what the menu marks;
-    /// what the indicator reads is the graph's own report.
     pub(crate) config: GraphConfig,
 }
 
@@ -244,13 +186,9 @@ pub(crate) struct Props {
 pub(crate) struct ClockStatus {
     global: Global,
     _global_handle: ContextHandle<Global>,
-    /// What this component watches. Held because dropping a
-    /// listener is how you stop watching.
     _clock: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    /// Kept apart so a stored setting and an applied quantum are never each
-    /// other's cancelled request: picking a size here does both at once.
     sizes_open: bool,
     anchor: NodeRef,
 }
