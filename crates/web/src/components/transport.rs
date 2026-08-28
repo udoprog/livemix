@@ -1,22 +1,4 @@
 //! The transport: rewind, play, stop, record, and where the playhead is.
-//!
-//! One component in two places, and that is the whole reason it is a component.
-//! It heads the tracks window, where a take is looked at — and it sits in the
-//! toolbar, where a take is *started*. Arming a channel is a press on the
-//! mixer, so making the user go and find a window before the tape would roll put
-//! a navigation between the two halves of one gesture.
-//!
-//! Two copies of four buttons and a clock would have been the other answer, and
-//! they would have drifted: the record circle, which of `playing`/`recording`
-//! lights which button, and the reading's format are each one fact.
-//!
-//! ## What it reads
-//!
-//! Whether the tape is *rolling* is state and arrives on a topic
-//! ([`Global::on_transport`]). *Where the playhead is* rides the 60 fps meter
-//! frame, like a meter and for the same reason — it is drawn against rather than
-//! agreed on — so this redraws on the frame as well. That is also why the
-//! reading is tabular: the digits must not shift under each other as it runs.
 
 use wasm_bindgen::UnwrapThrowExt;
 use wasm_bindgen::closure::Closure;
@@ -32,19 +14,6 @@ use crate::state::{GlobalSamples, Listener};
 use crate::ui::is_typing;
 
 /// Seconds as `h:mm:ss.mmm`.
-///
-/// **Always all three fields, even at zero.** A format that grew an hours field
-/// only when it needed one would make `1:30` two different times — a minute and
-/// a half, or an hour and a half — and which of them it was would depend on how
-/// long ago the session started. A leading `0:` costs two characters; a reading
-/// that can be misread costs a take put in the wrong place.
-///
-/// Every field but the first is padded, because a field with something in front
-/// of it has to be a fixed width to be read at all.
-///
-/// The *input* is deliberately not this strict; see [`parse_timecode`]. A
-/// display has to be unambiguous and a field has to be quick, and those pull in
-/// opposite directions — so each is given what it needs.
 pub(crate) fn timecode(seconds: f64) -> String {
     let seconds = seconds.max(0.0);
 
@@ -57,20 +26,6 @@ pub(crate) fn timecode(seconds: f64) -> String {
 }
 
 /// The inverse: a typed time, as seconds.
-///
-/// Counted from the *right*, so every way of writing it works without a mode —
-/// `12` is twelve seconds, `1:30` a minute and a half, `1:00:00` an hour. That
-/// is how a person types a time when they know what they mean, and asking them
-/// to pad it to the shape [`timecode`] prints would be the field being harder to
-/// use than the button beside it.
-///
-/// The asymmetry is deliberate: what is *shown* has to be unambiguous, and so
-/// carries every field; what is *typed* has to be quick, and so carries as few
-/// as the writer likes. Reading from the right is what makes the short forms
-/// unambiguous in their own right — the last field is always seconds.
-///
-/// `None` for anything that is not a time. Refused rather than salvaged: a
-/// half-parsed position would move the playhead somewhere nobody named.
 pub(crate) fn parse_timecode(text: &str) -> Option<f64> {
     let text = text.trim();
 
@@ -105,47 +60,23 @@ pub(crate) fn parse_timecode(text: &str) -> Option<f64> {
 pub(crate) enum Msg {
     SetL10n(L10n),
     Changed,
-    /// Redraw for the playhead, which arrives with the meters rather than on a
-    /// topic of its own.
     Frame,
     Command(TransportCommand),
-    /// A key was pressed somewhere in the document.
     Key(KeyboardEvent),
-    /// Turn "back to where it started" on or off.
     ToggleReturn,
-    /// Tell every MIDI destination to stop.
     Panic,
-    /// Start typing into the readout with this text, or stop.
     Edit(Option<String>),
-    /// Put the grid menu up where the pointer is, or take it down. A
-    /// right-click on the reading, which is where a hand already is when the
-    /// question of what a take lands on comes up.
     GridMenu(Option<(f64, f64)>),
-    /// What is in the field now.
     Typing(String),
-    /// A time was typed. `None` is a value that is not one, which leaves the
-    /// playhead where it is.
     Typed(Option<f64>),
 }
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    /// Whether the reading is worth drawing. A toolbar draws this before the
-    /// socket is up, and a playhead at `0:00.000` that is not being reported is
-    /// a reading that looks live and is not.
     #[prop_or(true)]
     pub(crate) ready: bool,
-    /// Extra classes for the bar, so a host can say where it sits.
     #[prop_or_default]
     pub(crate) class: Classes,
-    /// Whether this copy answers the keyboard.
-    ///
-    /// Space is an *application* shortcut rather than something belonging to a
-    /// bar, but a document listener has to be owned by something, and there are
-    /// two of these on screen: the toolbar's and the tracks window's. Both
-    /// listening would toggle the transport twice per press, which is a press
-    /// that does nothing. The toolbar's is the one that says yes, because it
-    /// is the copy that is always mounted.
     #[prop_or_default]
     pub(crate) shortcuts: bool,
 }
@@ -158,46 +89,12 @@ pub(crate) struct TransportBar {
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     _transport: Listener<()>,
-    /// What the bar draws besides the transport itself lives in a config row, so
-    /// it is watched like any other setting.
     _config: Listener<crate::state::Change<api::ConfigKey>>,
-    /// The panic is an address like any other, so it can be the control being
-    /// learned — and a block that knew it was armed and was never redrawn would
-    /// show nothing. See `Block::address`.
     _midi_learn: Listener<()>,
-    /// What is being typed into the readout, while it is being typed into.
-    ///
-    /// **The text is held here rather than bound to the playhead.** This bar
-    /// re-renders sixty times a second — that is what draws a moving playhead —
-    /// and an `<input>` whose `value` comes from the transport is one whose
-    /// contents are rewritten sixty times a second. Every keystroke was
-    /// overwritten before the next one arrived, which is what "it is not
-    /// possible to edit the readout" was.
-    ///
-    /// `None` the rest of the time, because it is a *reading* then: a permanent
-    /// input box would be sixty redraws of something with a caret in it, as well
-    /// as a control that looks editable while its value runs away from under the
-    /// hand.
     editing: Option<String>,
-    /// The field, so it can be focused the moment it appears. A field you have
-    /// to click twice is not one worth having.
     field: NodeRef,
-    /// Where the grid menu was asked for, while it is up.
     grid_at: Option<(f64, f64)>,
-    /// Its close, made once. **A callback made in `view` is a new closure every
-    /// render**, and this bar renders sixty times a second to move the
-    /// playhead — so a menu handed a fresh one would have props that differ on
-    /// every frame and would be rebuilt, nested `Select` and all, sixty times a
-    /// second while somebody is reading it.
     on_grid_close: Callback<()>,
-    /// The document listener, held so that it outlives its registration **and so
-    /// that the registration can be taken off again**; see `destroy`.
-    ///
-    /// The comment here used to say that dropping it detaches the callback the
-    /// browser is holding. It does not: the browser goes on holding the function
-    /// it was handed, and what dropping a `Closure` does is make calling it a
-    /// panic — *closure invoked recursively or after being dropped*, from a
-    /// keystroke, with nothing on screen to say which component had gone.
     keydown: Option<Closure<dyn FnMut(KeyboardEvent)>>,
 }
 
@@ -267,14 +164,6 @@ impl Component for TransportBar {
     }
 
     /// **Take the document listener off with the bar.**
-    ///
-    /// A `Closure` handed to `addEventListener` is a function the browser goes
-    /// on holding: dropping it does not detach anything, it makes the next call
-    /// a panic. This bar is the toolbar's, and the toolbar is mounted for as
-    /// long as the page is — which is why it went unnoticed, and is no reason
-    /// for it to be the one listener in the application that is never taken
-    /// back. The same shape `ui::ContextMenu` and `components::ControlMenu`
-    /// keep.
     fn destroy(&mut self, _: &Context<Self>) {
         let (Some(keydown), Some(document)) = (
             self.keydown.take(),
@@ -466,10 +355,6 @@ impl Component for TransportBar {
     }
 
     /// Focus the field the moment it appears, and select what is in it.
-    ///
-    /// Selected rather than merely focused, because what is in it is the time
-    /// the playhead is at — which is a fine starting point to edit and a
-    /// nuisance to delete before typing a different one.
     fn rendered(&mut self, _: &Context<Self>, _: bool) {
         if self.editing.is_none() {
             return;
@@ -583,32 +468,6 @@ impl Component for TransportBar {
 impl TransportBar {
     /// **Where the playhead is, said in bars and beats**, beside the clock and
     /// only while there is a tempo to say it in.
-    ///
-    /// A grid of even seconds says where things are; a grid of beats says where
-    /// they *belong*, and somebody working to one is counting bars rather than
-    /// seconds — so the clock alone was the one reading on the bar in the wrong
-    /// unit for the work being done. Beside the time and not instead of it: a
-    /// take is still at a moment on a disk, and the two readings answer
-    /// different questions.
-    ///
-    /// Absent rather than dashed when the grid is not musical, for the reason
-    /// the format chip in the toolbar is absent when it is the usual one: a
-    /// reading with nothing to say is furniture.
-    /// The panic, and only where there is anything to panic about.
-    ///
-    /// **On the transport bar because that is where a hand already is.** What it
-    /// stops is a note somebody is hearing right now, which makes it the one
-    /// control in the application reached for in a hurry — so it stands beside
-    /// the other things pressed while the desk is running rather than behind a
-    /// window somebody has to find first.
-    ///
-    /// Absent on a desk with no MIDI on it, for the reason [`Self::bars`] is
-    /// absent without a tempo: a button that can do nothing is furniture, and
-    /// this one is furniture that looks alarming.
-    ///
-    /// Never lit. Every other block on this bar shows a state, and a panic has
-    /// none — it is over the instant it is pressed, and a light that stayed on
-    /// would be claiming a mode that does not exist.
     fn panic(&self, ctx: &Context<Self>) -> Html {
         if !self.global.has_midi() {
             return Html::default();
@@ -652,12 +511,6 @@ impl TransportBar {
     }
 
     /// A right-click asking for the grid menu, wherever the reading is drawn.
-    ///
-    /// One function because the clock and the bars beside it are two halves of
-    /// one reading, and a gesture that worked on one of them and not the other
-    /// is a gesture nobody would find twice. The browser's own menu is refused,
-    /// which is what every other right-click in the application does with the
-    /// press it answers.
     fn grid_menu(link: &html::Scope<Self>) -> Callback<MouseEvent> {
         link.callback(|e: MouseEvent| {
             e.prevent_default();
@@ -666,15 +519,6 @@ impl TransportBar {
     }
 
     /// Where the last take on any lane ends, in frames.
-    ///
-    /// **The end of the material, not the end of the view.** What End means is
-    /// "the far end of what has been recorded", so it is asked of the takes and
-    /// not of the timeline — a lane zoomed to five seconds and one zoomed to an
-    /// hour answer the same.
-    ///
-    /// Zero when there is nothing on any lane, which is the same place Home is:
-    /// an empty session has one end, and jumping to it from itself is a press
-    /// that does nothing rather than one that goes somewhere invented.
     fn last_take(&self) -> u64 {
         self.global
             .tracks()
@@ -687,16 +531,6 @@ impl TransportBar {
     }
 
     /// Where the playhead is: a reading, and a field once it is pressed.
-    ///
-    /// **Both, in one place, because they are one control.** A time you can read
-    /// is a time you want to be able to *say* — jumping to two minutes in is a
-    /// thing you know the number for, and the alternatives are dragging a ruler
-    /// until it says the right thing or not going there at all.
-    ///
-    /// It is a field only while it is being typed into. The rest of the time it
-    /// is a reading that moves sixty times a second, and an input box would be
-    /// sixty redraws of something with a caret in it — as well as a control that
-    /// looks editable while its value runs away from under the hand.
     fn clock(&self, ctx: &Context<Self>, seconds: f64) -> Html {
         let link = ctx.link();
 
