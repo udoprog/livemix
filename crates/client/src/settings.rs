@@ -1,11 +1,4 @@
 //! The daemon's graph settings, as held in the `settings` metadata object.
-//!
-//! These are the numbers that decide how the whole graph runs, and they belong
-//! to the daemon rather than to any node in it: a client may read them, and may
-//! ask for a different quantum or rate by writing the `force-` keys, but it is
-//! the daemon that then re-drives every driver. Reading and writing therefore
-//! go through exactly one place, a property event on this object, whether the
-//! change came from us or from `pw-metadata` in another terminal.
 
 /// The subject under which the graph's own settings are stored. Any other
 /// subject on this object annotates a specific global (a node's route, the
@@ -21,38 +14,20 @@ pub(crate) const CLOCK_FORCE_QUANTUM: &str = "clock.force-quantum";
 pub(crate) const CLOCK_FORCE_RATE: &str = "clock.force-rate";
 
 /// The daemon's graph settings.
-///
-/// Every field is `None` until the daemon has told us about it, which is not
-/// the same as zero: a missing `clock.max-quantum` means we have not been told,
-/// while a zero `clock.force-quantum` means the daemon is deliberately not
-/// forcing one. See [`GraphSettings::forced_quantum`].
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct GraphSettings {
-    /// `clock.rate`, the rate the graph runs at unless a rate is forced.
     pub rate: Option<u32>,
-    /// `clock.force-rate`, the rate every driver is forced to.
     pub force_rate: Option<u32>,
-    /// `clock.quantum`, the quantum drivers settle on when nothing else
-    /// constrains them.
     pub quantum: Option<u32>,
-    /// `clock.force-quantum`, the quantum every driver is forced to.
     pub force_quantum: Option<u32>,
-    /// `clock.min-quantum`, the floor a negotiated quantum is clamped to.
     pub min_quantum: Option<u32>,
-    /// `clock.max-quantum`, the ceiling a negotiated quantum is clamped to.
     pub max_quantum: Option<u32>,
-    /// `clock.quantum-limit`, the largest quantum the daemon will run at all,
-    /// forced or not. Buffers everywhere in the graph are sized against this.
     pub quantum_limit: Option<u32>,
 }
 
 impl GraphSettings {
     /// The quantum the graph is being forced to, if it is being forced at all.
-    ///
-    /// PipeWire spells "not forced" as a zero rather than as an absent key, so
-    /// the two collapse here: a caller asking what the graph is pinned to wants
-    /// one answer for "nothing", not two.
     #[inline]
     pub fn forced_quantum(&self) -> Option<u32> {
         self.force_quantum.filter(|&q| q != 0)
@@ -67,10 +42,6 @@ impl GraphSettings {
 
     /// Take one property as the daemon reported it, reporting whether anything
     /// we track actually changed.
-    ///
-    /// Values arrive as text and are parsed here. One that will not parse is
-    /// treated as an absent key rather than as a zero, because zero is a
-    /// meaningful setting for half of these and a lie for the other half.
     pub(crate) fn set(&mut self, key: &str, value: Option<&str>) -> bool {
         let field = match key {
             "clock.rate" => &mut self.rate,
