@@ -1,22 +1,4 @@
 //! A source of noise or a tone, mixed over whatever it was handed.
-//!
-//! This is the one builtin that *produces* signal rather than transforming it,
-//! which is only unusual from the outside: it is handed the same block every
-//! other plugin is, and it turns the block down and adds its own signal in its
-//! place. At `mix` fully wet nothing of the input survives, which is what makes
-//! it a test oscillator rather than an effect.
-//!
-//! Two things are worth knowing before changing anything here:
-//!
-//! - The phase accumulator is kept across parameter changes. Moving the
-//!   frequency control changes how fast it advances, never where it is, so a
-//!   swept tone glides instead of clicking on every step of the control.
-//! - Saw and square are band-limited with PolyBLEP. A naive square at 1 kHz is
-//!   mostly aliasing above 10 kHz, which would make the generator useless for
-//!   the one thing it exists for: looking at a system and believing what comes
-//!   back. Triangle is left naive deliberately: its harmonics fall away as
-//!   1/n², so what it folds back is already below the noise floor of anything
-//!   being measured with it.
 
 use std::collections::BTreeMap;
 
@@ -29,42 +11,18 @@ use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting};
 
 /// What the pink filter's output is multiplied by to sit at the same RMS as the
 /// white noise driving it.
-///
-/// Measured rather than guessed: the filter has a power gain of 3.041 against
-/// uniform white, so this is its reciprocal. Getting it wrong is not subtle:
-/// the widely copied value of `0.11` puts pink about 9 dB under white, and then
-/// switching between the two sources moves the level while the control that is
-/// supposed to say how loud the signal is stays where it was.
-///
-/// Note that this makes `level` an **RMS** statement, which is the convention a
-/// test signal is specified at. Pink noise has a crest factor around 4.4, so
-/// above roughly -8 dB its peaks pass full scale. That is a fact about pink
-/// noise rather than a fault here, and quietly attenuating it to hide the fact
-/// would make every measurement taken with it read low.
 const PINK_SCALE: f32 = 0.328821;
 
 /// The seed every noise stream starts from.
-///
-/// Fixed rather than drawn from the clock so that two runs of the same test
-/// produce the same noise, and so a capture can be compared against an earlier
-/// one. The second stream is seeded from a different constant; two streams from
-/// one seed would be the same stream, which is exactly what stereo mode is
-/// asking not to have.
 const SEEDS: [u32; MAX_CHANNELS] = [0x9e37_79b9, 0x85eb_ca6b];
 
 /// Everything decoded from the generator's parameters.
 #[derive(Debug, Clone, Copy)]
 struct Config {
     waveform: usize,
-    /// Cycles per sample, which is what the phase accumulator advances by. Held
-    /// in this form rather than in hertz because the sample rate is only known
-    /// where it is decoded.
     increment: f32,
-    /// Linear amplitude, already out of decibels.
     level: f32,
-    /// Whether the two channels get their own noise stream.
     stereo: bool,
-    /// The share of the output that is generated signal, 0 to 1.
     mix: f32,
 }
 
@@ -81,16 +39,9 @@ impl Default for Config {
 }
 
 /// A xorshift32, which is all a noise source needs.
-///
-/// Held per stream rather than taken from a shared generator so that the two
-/// channels are independent, and so nothing on the audio thread reaches for
-/// state it shares with another thread.
 #[derive(Debug, Clone, Copy)]
 struct Noise {
     state: u32,
-    /// Paul Kellett's pink filter memory: seven one-poles whose corner
-    /// frequencies are spaced an octave apart, summed to approximate a 3 dB per
-    /// octave slope across the audible band.
     pink: [f32; 7],
 }
 
@@ -124,8 +75,6 @@ impl Noise {
     }
 
     /// One pink sample, at roughly the same RMS as [`Self::white`].
-    ///
-    /// See [`PINK_SCALE`] for why the scaling matters more than it looks.
     // The coefficients are a published table, transcribed digit for digit. One
     // of them carries a digit past what an `f32` distinguishes, and it stays:
     // the value is identical either way, and a table with one entry rewritten
@@ -153,12 +102,6 @@ impl Noise {
 }
 
 /// The polynomial correction that band-limits a discontinuity.
-///
-/// A jump in a waveform is a step, and a step sampled directly folds every
-/// harmonic above Nyquist back down into the audible band. PolyBLEP subtracts a
-/// two-sample polynomial approximation of that step's spectrum around wherever
-/// the jump lands between samples, which is cheap enough to do per sample and
-/// removes most of what would have folded.
 #[inline]
 fn poly_blep(mut t: f32, increment: f32) -> f32 {
     if increment <= 0.0 {
@@ -178,17 +121,10 @@ fn poly_blep(mut t: f32, increment: f32) -> f32 {
 
 pub(super) struct Generator {
     config: Config,
-    /// Where in the cycle the oscillator is, in `[0, 1)`.
     phase: f32,
     noise: [Noise; MAX_CHANNELS],
-    /// The two gains the previous block ended on, so a moved control crossfades
-    /// across a block rather than stepping at its edge. They are not simply
-    /// complements of each other: the wet side carries the level as well as the
-    /// mix, and the dry side carries only the mix.
     applied_wet: f32,
     applied_dry: f32,
-    /// The generated signal, before it is mixed in. Held separately because a
-    /// mono source is written once and read by both channels.
     wet: [Vec<f32>; MAX_CHANNELS],
 }
 
