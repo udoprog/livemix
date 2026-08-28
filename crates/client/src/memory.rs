@@ -81,10 +81,6 @@ impl Region<[MaybeUninit<u8>]> {
 
 impl<T> Region<[T]> {
     /// Construct a new region from a slice.
-    ///
-    /// We require mutable access, all though it won't make a difference for
-    /// safety requirements. But it's intended to indicate that whoever
-    /// constructs the region at least has the ability to exclusively access it.
     pub fn from_slice(file: usize, data: &mut [T]) -> Self {
         Self {
             file,
