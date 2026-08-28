@@ -11,16 +11,9 @@ const FRAME: Duration = Duration::from_millis(16);
 
 /// Reads the audio backend's per-target meter levels at UI frame rate and fans
 /// them out to all clients.
-///
-/// The metering itself, a peak envelope with fast-attack / slow-release
-/// ballistics, is computed inline in the audio backend and published to
-/// lock-free per-target cells. This component only snapshots those cells on a
-/// timer, so it can never drift out of sync with the audio and no sample
-/// buffers are shuffled across the thread boundary.
 pub struct GainSampler {
     shared: Shared,
     interval: Interval,
-    /// Reused scratch buffer for the per-frame snapshot.
     samples: Vec<(SampleTarget, MeterLevels)>,
 }
 
