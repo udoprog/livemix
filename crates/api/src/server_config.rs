@@ -1,46 +1,16 @@
 //! Where livemix listens, and how a browser is meant to find it there.
 //!
-//! Like [`GraphConfig`](crate::GraphConfig) and unlike everything else stored as
-//! a JSON payload, this is not a preference about how something is drawn: the
-//! server acts on it, so it is defined here and both ends read the same
-//! envelope out of the `server` config row.
+//! Like [`GraphConfig`](crate::GraphConfig) and unlike everything else stored as a
+//! JSON payload, this is not a preference about how something is drawn: the server
+//! acts on it, so both ends read the same envelope out of the `server` config row.
 //!
-//! **The *address* is applied while livemix runs, and it did not used to be.**
-//! This said, for a long time, that it was the one setting that could not be —
-//! on the reasoning that moving a listening socket means letting go of the
-//! address the browser asking for the move is connected through. That reasoning
-//! is wrong, and it is worth saying why, because it is the intuitive answer:
-//! **a listening socket is only how a connection was made, not what it is made
-//! of.** Closing it does not touch anything already accepted. The browser that
-//! asked for the move keeps its websocket, on a socket that was accepted from a
-//! listener which no longer exists, and never notices.
-//!
-//! So the socket is moved underneath the running server and nothing connected is
-//! disturbed; see `livemix::web::moving`. What is still true is that an address
-//! which cannot be bound leaves livemix on the one it was already serving, and
-//! [`ServerEvent::binding`](crate::ServerEvent::binding) is how a client tells
-//! that apart from a change that took.
-//!
-//! [`RestartRequest`](crate::RestartRequest) remains, because
-//! [`ServerConfig::satellite`] still needs one: what a browser is *shown* is
-//! decided as the process starts.
-//!
-//! [`ServerConfig::level`] is the other kind and shares the row because it is
-//! the same fact about the same process: **it is applied the moment it is
-//! written**, and it has to be, because what it is for is reading a run that is
-//! already going wrong. A log level that waited for a restart would be a setting
-//! whose whole subject the restart throws away.
-//!
-//! # Nothing stored means a port nobody chose
-//!
-//! livemix's default is a port the operating system picks, which is what
-//! `port: 0` means everywhere sockets are bound and therefore what it means
-//! here. That is deliberate and it is not a placeholder: a well-known default
-//! port is one that collides with whatever else on the machine picked the same
-//! number, and livemix does not need one: the tray icon, the desktop entry and
-//! the D-Bus activation all open the UI without anybody having to know the
-//! address. Somebody who *does* want to know it stores one, which is the whole
-//! of what this setting is for.
+//! The address is applied while livemix runs. Moving a listening socket sounds
+//! like letting go of the address the asking browser is connected through, and is
+//! not: a listening socket is only how a connection was made, and closing it does
+//! not touch anything already accepted. See `livemix::web::moving`. An address
+//! that cannot be bound leaves livemix on the one it was serving, which
+//! [`ServerEvent::binding`](crate::ServerEvent::binding) tells apart from a change
+//! that took.
 
 use std::fmt;
 use std::net::IpAddr;
@@ -61,15 +31,10 @@ const VERSION: u32 = 1;
 #[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
-    /// Absent is livemix having no opinion, which for this field means deferring
-    /// to how the process was launched, exactly as
-    /// [`GraphConfig::realtime`](crate::GraphConfig::realtime) does.
     #[musli(default, skip_encoding_if = is_default)]
     bind: Option<Bind>,
     #[musli(default, skip_encoding_if = is_default)]
     satellite: bool,
-    /// Absent the same way [`Stored::bind`] is: nobody has said, so `RUST_LOG`
-    /// and the default it falls back to stand.
     #[musli(default, skip_encoding_if = is_default)]
     level: Option<LogLevel>,
 }
@@ -77,54 +42,8 @@ struct Stored {
 /// Where livemix listens.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ServerConfig {
-    /// The address to listen on, or `None` for however the process was started.
-    ///
-    /// The third state is a real answer rather than an absence: `--bind` is a
-    /// decision made by whoever launches the server, and a machine where livemix
-    /// is started by a script that names an address should not have that address
-    /// silently replaced by one a browser stored months ago on a different
-    /// network.
-    ///
-    /// Read back through [`ServerEvent::binding`](crate::ServerEvent::binding)
-    /// rather than drawn from directly, so a client can tell what is stored from
-    /// what is actually in force. **Not through
-    /// [`launched`](crate::ServerEvent::launched)**, which was the answer while
-    /// this could only be applied at startup and is now merely what the process
-    /// began with: comparing against it would call every address pending forever
-    /// once one had been moved to.
     pub bind: Option<Bind>,
-    /// Whether this machine is a **satellite**: a livemix that carries its
-    /// inputs to another one rather than mixing them itself.
-    ///
-    /// **The same server, pointed at the link.** Not a different binary and not
-    /// a different set of features — a satellite that were a build of its own is
-    /// a build nobody tests. What it changes is what a browser opening it is
-    /// shown: the wiring and the links, and no mixer, because a machine whose
-    /// job is to carry has no mix of its own to make.
-    ///
-    /// Applied at startup and read back through
-    /// [`ServerEvent::satellite`](crate::ServerEvent::satellite), for the reason
-    /// [`ServerConfig::bind`] is: a client that only knew the stored row could
-    /// not tell a setting that has been applied from one that is waiting.
     pub satellite: bool,
-    /// How much this server writes down, or `None` for however the process was
-    /// started.
-    ///
-    /// The floor, not a selection: every level also writes everything more
-    /// serious than itself, which is what [`LogLevel`]'s ordering is for.
-    ///
-    /// **`None` is the third state [`ServerConfig::bind`] has, and it means the
-    /// same thing**: `RUST_LOG` is a decision made by whoever launched the
-    /// process, and a run started with one should not have it silently replaced
-    /// by a level a browser stored on some other day. A stored level *does*
-    /// overrule it once somebody sets one, exactly as a stored address overrules
-    /// `--bind` — what it overrules is the floor, and any `target=level` the
-    /// variable also named is an addition that still stands. See
-    /// `livemix::logging`.
-    ///
-    /// Unlike the two above it this is not read back off a `ServerEvent`,
-    /// because there is nothing to tell apart: it is in force as soon as it is
-    /// written, so the stored row *is* what is running.
     pub level: Option<LogLevel>,
 }
 
@@ -165,18 +84,10 @@ impl ServerConfig {
 }
 
 /// One address to listen on: which interface, and which port.
-///
-/// Kept as the host *as written* rather than as a resolved [`IpAddr`], because
-/// what somebody chose is part of what they chose: `localhost` is a statement
-/// about staying off the network that survives the machine's idea of which
-/// address that is, and it is also what has to be shown back to them.
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub struct Bind {
-    /// The interface to listen on, as a host name or a literal address, without
-    /// the brackets an IPv6 literal wears in text.
     pub host: String,
-    /// The port, where [`Bind::RANDOM`] is one the operating system picks.
     pub port: u16,
 }
 
@@ -189,10 +100,6 @@ impl Bind {
     pub const ANY: &'static str = "0.0.0.0";
 
     /// The port meaning "whichever one is free".
-    ///
-    /// Zero is not a sentinel standing in for something livemix invented: it is
-    /// what a zero port means to the operating system, and asking for it is how
-    /// every program that does not want a fixed address gets one.
     pub const RANDOM: u16 = 0;
 
     /// What livemix listens on before anybody has said otherwise.
@@ -204,12 +111,6 @@ impl Bind {
     }
 
     /// Whether this address keeps livemix reachable only from this machine.
-    ///
-    /// The question a warning hangs off: livemix has no authentication of any
-    /// kind, so anything that can reach the address can mix, mute and reconfigure
-    /// the audio. A name that is not an address at all is treated as *not* local,
-    /// which is the safe way round to be wrong: the alternative is a name that
-    /// happens to resolve off-machine going unremarked.
     pub fn is_local(&self) -> bool {
         match self.host.parse::<IpAddr>() {
             Ok(ip) => ip.is_loopback(),
