@@ -1,21 +1,4 @@
 //! A livemix port standing in the graph as a node of its own.
-//!
-//! **The node is an adapter hanging off the livemix node, not a replacement for
-//! one of its ports.** It carries the media class a desktop's device list is
-//! built from, which is the whole reason it exists, and it is wired to the mixer
-//! by an ordinary PipeWire link: the port keeps its place on the livemix node
-//! exactly as it always had, and this node gains an *auxiliary* port facing it
-//! per channel.
-//!
-//! **That link is what makes the scheduling somebody else's problem.** A node's
-//! activation is only signalled once everything it depends on has finished
-//! (`trigger_target_v1`), and a link is how a dependency is stated — so with one
-//! here PipeWire runs the mixer and this node in the order the audio travels, and
-//! hands the block between them through buffers it owns. Livemix hid that edge
-//! behind a scratch buffer once, and every one of the questions that followed —
-//! which node to run first, whether a block had already been carried, what to do
-//! when the two came a cycle apart — was this one, asked in a place that could
-//! only ever guess at the answer.
 
 use std::mem::{self, MaybeUninit};
 use std::ptr;
@@ -42,78 +25,16 @@ use super::format::{
 use super::graph::Endpoint;
 
 /// One livemix port standing in the graph as a node of its own.
-///
-/// **The node is an adapter hanging off the livemix node, not a replacement for
-/// one of its ports.** It carries the media class a desktop's device list is
-/// built from, which is the whole reason it exists, and it is wired to the
-/// mixer by an ordinary PipeWire link: the port keeps its place on the livemix
-/// node exactly as it always had, and this node gains an *auxiliary* port
-/// facing it per channel.
-///
-/// **That link is what makes the scheduling somebody else's problem.** A node's
-/// activation is only signalled once everything it depends on has finished
-/// (`trigger_target_v1`), and a link is how a dependency is stated — so with one
-/// here PipeWire runs the mixer and this node in the order the audio travels,
-/// and hands the block between them through buffers it owns. Livemix hid that
-/// edge behind a scratch buffer once, and every one of the questions that
-/// followed — which node to run first, whether a block had already been carried,
-/// what to do when the two came a cycle apart — was this one, asked in a place
-/// that could only ever guess at the answer.
 pub(super) struct Device {
-    /// The livemix port this stands for.
     pub(super) port: ApiPortId,
-    /// Which side of the graph it is, which is also which media class it
-    /// published: a livemix *input* is something the desktop sends to, so it is
-    /// an `Audio/Sink`, and an output is an `Audio/Source`.
     pub(super) direction: Direction,
-    /// The client node, once the server has answered. `None` between asking for
-    /// one and being handed it.
     pub(super) node: Option<ClientNodeId>,
-    /// The ports the *desktop* reaches, in channel order: a sink's inputs, a
-    /// source's outputs. These are what the media class promises, and they face
-    /// the same way the livemix port does.
     pub(super) channels: Vec<PortId>,
-    /// The ports facing *livemix*, in channel order, one per entry of
-    /// `channels` and on the opposite side of this node.
-    ///
-    /// A sink takes from the desktop and hands on to the mixer, so its auxiliary
-    /// ports are outputs; a source is the same sentence backwards. What crosses
-    /// between them is `process_device`, which is now the whole of what a device
-    /// does in a cycle.
     pub(super) aux: Vec<PortId>,
-    /// The link joining each auxiliary port to the livemix node's own port for
-    /// that channel, once there is one.
-    ///
-    /// `None` for a channel whose link has not been made yet: a link is asked
-    /// for by *global* id and a global arrives from the registry some time after
-    /// the port does, so this is filled in by `reconcile_device_links` as the
-    /// answers come back rather than at the moment the port is built.
     pub(super) links: Vec<Option<GraphLinkObjectId>>,
-    /// Whether anything is linked to this node, left here by its own callback
-    /// because that is the only side that can see. See `Transport::has_peers`,
-    /// which is what it is for.
     pub(super) peers: bool,
-    /// The strip's own lock-free control cell, which is what the node's volume
-    /// *is*.
-    ///
-    /// Held rather than looked up, so following a fader is a relaxed load per
-    /// wakeup instead of the `ports` mutex; the same cell and the same reason
-    /// the mixer holds one. `None` between asking for the node and the pass that
-    /// attaches the port to it.
     pub(super) control: Option<Arc<AtomicState>>,
-    /// The gain and mute this node last told the graph about.
-    ///
-    /// **What is published is compared against, not what is read.** A desktop
-    /// mixer is a client of the fader like any other, so the node has to restate
-    /// itself whenever the fader moves — and a fader moves at knob rate, which
-    /// queues no event at all (it writes the cell above and sets a dirty flag),
-    /// so there is nothing to be woken by and the only way to notice is to look.
-    /// Looking is two loads; *saying* so is a message, and this is what keeps
-    /// one from being sent per cycle.
     pub(super) published: Option<State>,
-    /// The rate and width this node last described itself as carrying, so that
-    /// the description is restated when one of them moves and not otherwise.
-    /// See `Bridge::publish_device_format`.
     pub(super) format: Option<(u32, usize)>,
 }
 
@@ -131,18 +52,6 @@ impl Device {
 }
 
 /// The identifier a device is known by in the graph: `livemix.<port name>`.
-///
-/// **Both halves earn their place.** The prefix is what tells a patchbay row, a
-/// `pactl` listing and a stored default apart from whatever else on the machine
-/// happens to be called *microphone*; the port's own name is what the hand that
-/// made it recognises. A name is not a description, so it is folded to the
-/// alphanumerics and the hyphens every other device on the system spells itself
-/// with (`alsa_input.usb-…`) rather than carrying the spaces and punctuation a
-/// strip may be called by.
-///
-/// A channel nobody has named, or one named entirely in punctuation, falls back
-/// to its identifier: a device that ends up called `livemix.` is one nothing can
-/// be aimed at, and two of them are the same device twice.
 pub(super) fn device_node_name(port: ApiPortId, port_name: &str) -> String {
     let mut slug = String::with_capacity(port_name.len());
 
@@ -164,12 +73,6 @@ pub(super) fn device_node_name(port: ApiPortId, port_name: &str) -> String {
 }
 
 /// Everything a device's node says about itself.
-///
-/// **One list, used to make the node and to restate it.** A port is renamed and
-/// re-widened from the same window the switch is on, and a device whose
-/// properties were only ever set at creation would go on offering the desktop
-/// the name the channel used to have — which is worse than never having been
-/// named, since it is a device list saying something that was true once.
 pub(super) fn device_props(
     port: ApiPortId,
     direction: Direction,
@@ -265,8 +168,6 @@ pub(super) fn device_props(
 impl Bridge {
     /// The transport index of a local port on the livemix node, refusing one
     /// that has run into the range the devices use.
-    ///
-    /// A device by its place in the slab.
     #[inline]
     pub(super) fn device(&self, index: usize) -> Option<&Device> {
         self.devices.get(index)?.as_ref()
@@ -279,11 +180,6 @@ impl Bridge {
     }
 
     /// The device a client node belongs to, if it is one.
-    ///
-    /// Walked rather than indexed: a process callback arrives a few hundred
-    /// times a second and there are as many devices as the user has asked for,
-    /// which is a handful. A map would be one more thing to keep in step for a
-    /// scan that fits in a cache line.
     pub(super) fn device_for_node(&self, node: ClientNodeId) -> Option<usize> {
         self.devices
             .iter()
@@ -303,13 +199,6 @@ impl Bridge {
 
     /// Stand a port in the graph as a node of its own, answering its place in
     /// the slab.
-    ///
-    /// **What a node carries that a port cannot is a media class**, which is the
-    /// whole reason this exists: a desktop's device list is built from nodes, so
-    /// a channel an application picks by name has to be one. The class follows
-    /// the direction and reads backwards until it is said out loud — a livemix
-    /// *input* is somewhere audio is sent *to*, so it is an `Audio/Sink`, which
-    /// is what the desktop offers as an output device.
     pub(super) fn open_device(
         &mut self,
         port: ApiPortId,
@@ -358,26 +247,6 @@ impl Bridge {
 
     /// Say what a device's audio *is*, which is what a desktop mixer needs
     /// before it will list the node at all.
-    ///
-    /// **A node with no `EnumFormat` is not a device as far as the desktop is
-    /// concerned.** `pipewire-pulse` builds every sink and source it offers from
-    /// the graph's nodes, and it refuses one whose sample spec, channel map or
-    /// volume it cannot read — `validate_device_info` in `pulse-server.c`, which
-    /// logs "source not ready" and moves on. Everything that draws a device list
-    /// is a pulse client: `pactl`, `pavucontrol`, Plasma's applet, and the
-    /// microphone picker in every application there is. So a device node
-    /// published as an `Audio/Source` with a volume and no format was in the
-    /// graph, patchable by hand, and absent from every one of them.
-    ///
-    /// It is a **description rather than a negotiation**. What a link actually
-    /// agrees is the *port* format (`add_port_params`: one mono float plane per
-    /// port, at the graph rate), which is how anything reaches these ports at
-    /// all; this says what those planes add up to, so `F32` is the honest word
-    /// for it — the interleaving a reader infers is not a claim about our
-    /// buffers, which nothing here hands out.
-    ///
-    /// Stated only when it moves, since it is `set` and `set` bumps the serial:
-    /// a width that changed, a graph clock that moved, or a node just made.
     pub(super) fn publish_device_format(
         &mut self,
         index: usize,
@@ -433,12 +302,9 @@ impl Bridge {
         // and therefore never offers: the device sat in the graph, patchable by
         // hand, and no application's microphone list had it.
         //
-        // `dsp` is the only mode offered because it is the only one true: a
-        // strip *is* one mono plane per channel, and a node that claimed it
-        // could convert would be claiming a resampler and a channel mixer it has
-        // not got. The mode is reported as already in force, so what a manager
-        // asks for is what is already the case — see `apply_device_config`,
-        // which is the other half of saying so.
+        // `dsp` is the only mode offered because it is the only true one: a strip is
+        // one mono plane per channel, and claiming otherwise would claim a resampler
+        // it has not got. Reported as already in force; see `apply_device_config`.
         node.params.set(
             id::Param::ENUM_PORT_CONFIG,
             [pod.clear_mut().embed_object(
@@ -497,46 +363,6 @@ impl Bridge {
     }
 
     /// Answer a session manager that has just configured this device.
-    ///
-    /// **This is the other half of advertising `EnumPortConfig`.** Saying a node
-    /// *can* be configured is a promise that it will say so when it has been:
-    /// WirePlumber's `si-audio-adapter` reads `EnumFormat`, picks a layout,
-    /// writes `PortConfig` — and then waits for the node to restate what is now
-    /// in force before it will build a session item for it. livemix advertised
-    /// the first half and dropped the write on the floor (`SetNodeParam` was
-    /// matched for `Props` alone), so the item was never configured, nothing was
-    /// ever linked to the device, and the failed configure took WirePlumber's
-    /// whole routing pass with it — every application on the machine, not just
-    /// this strip, stopped being able to start or resume playback.
-    ///
-    /// Nothing is *applied*, and that is not a shortcut: a strip's width and
-    /// rate are livemix's own, `dsp` is the only mode offered, and the ports are
-    /// already standing in exactly that shape. What was asked for is what is
-    /// already the case, so the answer is to restate it — through
-    /// [`Bridge::publish_device_format`], which is the one writer of these three
-    /// params and whose `set` bumps `SPA_PARAM_INFO_SERIAL`. Without that serial
-    /// the restatement is a message nobody is told to read.
-    ///
-    /// **The answer it waits for is new ports, not a new param.** Restating
-    /// `PortConfig` is not enough and neither is any acknowledgement livemix
-    /// could invent: `si_audio_adapter_set_ports_format` stores its transition,
-    /// writes the param, and its own comment says *"the task finishes with new
-    /// ports being emitted -> on_node_ports_changed"*. The skip-without-waiting
-    /// path compares the request against WirePlumber's **own** cached mode and
-    /// format, which are empty on a freshly made item, so a first configure
-    /// always waits. A node whose ports never move never finishes it.
-    ///
-    /// So the ports are torn down and built again. That is not a trick to
-    /// produce a signal — it is what an adapter genuinely does when it is
-    /// reconfigured, and it is safe here because the manager suspends the node
-    /// before writing the param. Only the **desktop-facing** side is rebuilt:
-    /// the auxiliaries are livemix's own wiring to the mixer, no session manager
-    /// has an opinion about them, and taking them down would drop the internal
-    /// links for nothing.
-    ///
-    /// Each port keeps the name and channel it had, so what the desktop draws
-    /// does not flicker; only the identity the graph knows it by is new, which
-    /// is precisely the part that has to change to be noticed.
     pub(super) fn apply_device_config(
         &mut self,
         node_id: ClientNodeId,
@@ -569,15 +395,10 @@ impl Bridge {
         let node = stream.node_mut(node_id)?;
         let mut rebuilt = Vec::with_capacity(channels.len());
 
-        // **The new ports are made before the old ones are taken away**, and the
-        // order is the whole of whether this works. `Ports::remove` queues an id
-        // for destruction *and* hands it straight back to `Ports::insert` to be
-        // used again — so removing first gave the replacement the very id that
-        // was about to be destroyed, and the destroy won: the node was left a
-        // sink with no input ports at all, which is what WirePlumber then
-        // reported as "Failed to create links because of wrong ports". Building
-        // first leaves the recycler empty, so each replacement is a genuinely new
-        // port — which is also exactly the change the manager is waiting to see.
+        // The new ports are made before the old ones are taken away: `Ports::remove`
+        // queues an id for destruction and hands it back to `Ports::insert`, so
+        // removing first gives the replacement the id about to be destroyed and the
+        // destroy wins. Building first leaves the recycler empty.
         for &local in &channels {
             // Carried off the old port before it goes, so the new one is the
             // same channel of the same strip by every name a peer reads.
@@ -617,24 +438,6 @@ impl Bridge {
 
     /// Say where this device's fader is, in the words the desktop's own volume
     /// control reads.
-    ///
-    /// **A device node stands for exactly one strip, so its volume is that
-    /// strip's fader** — which is what makes this expressible at all. The livemix
-    /// node stands for the whole desk and has no such answer, so it publishes
-    /// none; a slider on it would have to mean one of thirty channels.
-    ///
-    /// `Props` is writable as well as readable, and that is the point: a
-    /// desktop mixer is one more client of the fader, exactly as the tray's
-    /// slider is. What crosses is a **gain** rather than a slider position,
-    /// which is the opposite of the tray (`api::fader`) and right for the same
-    /// reason: `SPA_PROP_channelVolumes` is defined as a linear gain, and every
-    /// reader of it draws that on a taper of its own. A position would be
-    /// livemix's taper applied twice.
-    ///
-    /// `volume` is stated beside `channelVolumes` because the two are read by
-    /// different consumers and a reader that finds one and not the other reports
-    /// silence; `mute` is the strip's own, since a desktop mute and a strip mute
-    /// are one question.
     pub(super) fn publish_device_props(
         &mut self,
         index: usize,
@@ -679,12 +482,6 @@ impl Bridge {
     }
 
     /// Follow every device's fader, saying so only when one has moved.
-    ///
-    /// Once per wakeup rather than on an event, because there is no event: gain
-    /// and mute are knob-rate, so they are written into the lock-free cell and
-    /// coalesced behind a dirty flag, and nothing wakes the audio thread for
-    /// them. What this costs when nothing has moved is one relaxed load and one
-    /// comparison per device.
     pub(super) fn sync_device_props(&mut self, stream: &mut Stream) -> Result<()> {
         for index in 0..self.devices.len() {
             let Some(device) = self.devices.get(index).and_then(Option::as_ref) else {
@@ -714,15 +511,6 @@ impl Bridge {
     }
 
     /// Take a volume set from outside and put it through the strip's own fader.
-    ///
-    /// The same door the tray's slider goes through, and for the same reason: a
-    /// desktop mixer is one more client of the mix rather than a second path
-    /// into it, so what it moves is the fader everything else already reads.
-    ///
-    /// `channelVolumes` wins where both are given, because that is what actually
-    /// carries a per-channel setting and what every desktop mixer writes; the
-    /// loudest channel is taken, since livemix has one fader per strip and a
-    /// balance beside it that this must not silently overwrite.
     pub(super) fn apply_device_props(
         &mut self,
         node_id: ClientNodeId,
@@ -791,16 +579,11 @@ impl Bridge {
             update.mute = mute;
         });
 
-        // **And say what was done with it**, which is the half without which the
-        // slider does not move. What a client node reports is what it last
-        // *announced*: the request itself changes nothing on the server's copy,
-        // so a node that applied a volume and said nothing was one every desktop
-        // mixer went on drawing at the old value — including the one whose hand
-        // was on it, which is a slider that springs back.
-        //
-        // Read out of the strip rather than echoed, so what is reported is what
-        // the fader actually took. This is also what keeps the pass that follows
-        // the fader from announcing it a second time.
+        // And say what was done with it: a client node reports what it last
+        // announced, and the request changes nothing on the server's copy, so a node
+        // that applied a volume silently leaves every desktop mixer at the old
+        // value. Read out of the strip rather than echoed, so what is reported is
+        // what the fader took.
         let state = control.map_or(
             State {
                 gain,
@@ -814,15 +597,6 @@ impl Bridge {
     }
 
     /// Take a device's node back out of the graph.
-    ///
-    /// **The links go first, by name rather than by implication.** Destroying
-    /// the node takes its ports with it and the server drops the links that
-    /// named them, but the handles on this side would be left behind pointing at
-    /// objects that no longer exist — and a handle nothing can destroy is one
-    /// this bridge would go on believing in.
-    ///
-    /// The livemix node's own port is untouched: it never moved, and the strip
-    /// goes back to being an ordinary port with nothing hanging off it.
     pub(super) fn drop_device(&mut self, index: usize, stream: &mut Stream) -> Result<()> {
         let Some(device) = self.devices.get_mut(index).and_then(Option::take) else {
             return Ok(());
@@ -844,17 +618,6 @@ impl Bridge {
 
     /// Build a device node's two sets of ports to the strip's width, and restate
     /// what the node says about itself.
-    ///
-    /// **Two ports per channel, facing opposite ways.** The desktop-facing one
-    /// is what the media class promises — a sink's input, a source's output —
-    /// and the auxiliary one is what the link to the livemix node is made
-    /// against. They are built and dropped together, so a channel is never half
-    /// a crossing.
-    ///
-    /// Names go on the desktop-facing side alone: those are the rows a patchbay
-    /// draws under the device, where an auxiliary port is livemix's own wiring
-    /// and is named after the port it carries rather than dressed up as a
-    /// channel somebody might connect to.
     pub(super) fn sync_device_ports(
         &mut self,
         index: usize,
@@ -985,26 +748,6 @@ impl Bridge {
 
     /// Where the rest of the graph should reach one channel of a strip: its
     /// device node when it has one, and the livemix node otherwise.
-    ///
-    /// **A device node is the strip's public face, and an external link belongs
-    /// on it.** The port on the livemix node is livemix's own wiring once a
-    /// device stands beside it — it is what the auxiliary port is linked to, and
-    /// nothing else should be attaching there. Wiring both would be the same
-    /// audio arriving twice on the way in, and on the way out a peer taking the
-    /// mix straight from the mixer while the device it was told to use carried
-    /// the same block a second time.
-    ///
-    /// The direction never changes: a device's desktop-facing ports face the
-    /// same way the strip does, which is what its media class promises.
-    ///
-    /// **Three answers, not two.** A channel a rule names that the port does not
-    /// have is [`Endpoint::Absent`] — a real answer, and the one that lets a
-    /// narrowed port take its links down while keeping the rules that put them
-    /// up. An end that is merely *not resolved yet* is [`Endpoint::Pending`],
-    /// and the two must not be confused: reading a pending end as an absent one
-    /// tears the links down and answers the question, so nothing ever asks
-    /// again. That is a rule that applies or does not depending on what the
-    /// registry had answered by the time the first pass ran.
     pub(super) fn strip_endpoint(
         &self,
         port: ApiPortId,
@@ -1046,15 +789,6 @@ impl Bridge {
 
     /// Make the link each of a device's auxiliary ports wants to the livemix
     /// port it stands beside, for every one that does not have it yet.
-    ///
-    /// **Asked again whenever the graph moves rather than once when the port is
-    /// built**, because a link names its ends by *global* id and a global is
-    /// something the registry answers with a moment later. Until both ends have
-    /// one there is nothing to ask for, and the pass simply comes back.
-    ///
-    /// Which way the link points is the livemix port's direction, read the way
-    /// the audio travels: into livemix from a sink's auxiliary output, out of
-    /// livemix into a source's auxiliary input.
     pub(super) fn reconcile_device_links(
         &mut self,
         node_id: ClientNodeId,
@@ -1152,14 +886,6 @@ impl Bridge {
 /// Carry one channel of a device across, from the input port it arrives on to
 /// the output port it leaves by, answering whether anything is linked to the
 /// input side.
-///
-/// **The input side is drained whether or not there is anywhere to put it**, and
-/// that is the second half of settling a cycle. Every buffer a peer hands over
-/// has to be given back with `need_data`, or the peer never gets it round again:
-/// walk away from a full input because the output was busy and the *producer*
-/// runs out of buffers a cycle or two later and stops producing. When the
-/// producer is livemix's own mixer, that is the whole desk going quiet over one
-/// device's blocked output.
 pub(super) fn cross_channel(
     node: &ClientNode,
     source: PortId,
@@ -1240,13 +966,10 @@ pub(super) fn cross_channel(
                 continue;
             }
 
-            // **Nothing ready from a peer that is linked**, so this cycle
-            // carries silence where that peer's block should have been. On the
-            // auxiliary side of an output device that peer is the mixer itself,
-            // which makes this the counter to watch when a device crackles: it
-            // says the two ends of livemix's own link are not meeting cycle for
-            // cycle -- but only once it has met at all, since a peer that has
-            // never delivered has dropped nothing.
+            // Nothing ready from a linked peer, so this cycle carries silence where
+            // its block should have been. On the auxiliary side of an output device
+            // that peer is the mixer itself, which makes this the counter to watch
+            // when a device crackles. Only once it has met at all.
             if !mix.have_data(cycle) {
                 if mix.has_delivered() {
                     health.input_xruns += 1;
@@ -1340,11 +1063,6 @@ mod tests {
 
     /// A device is found in a list by its name, so a channel nobody has named
     /// still needs one: an empty `node.description` is a row with nothing in it.
-    ///
-    /// **The strip's own name is what a hand looks for**, so it is what the row
-    /// is built from; `node.name` already carries `livemix.` for anything asking
-    /// whose the device is. How the row is decorated beyond that is taste, and
-    /// this asserts the part that is not.
     #[test]
     fn a_device_is_named_after_its_port_and_never_after_nothing() {
         let named = |name| {
@@ -1394,19 +1112,10 @@ mod tests {
         assert!(props.contains(&(prop::AUDIO_POSITION.as_str(), "FL,FR".to_owned())));
     }
 
-    /// **A device says its name twice, and both have to be there.** A node
-    /// hanging off no card gets no `device.nick` from `pipewire-pulse`, which
-    /// fills one from the device object and finds none — and a nick is what a
-    /// surprising amount of software keys a microphone on, because on a machine
-    /// of nothing but sound cards it is never missing. A livemix channel without
-    /// one is a blank row rather than an absent one, which is worse: it is
-    /// offered and cannot be picked.
-    ///
-    /// The two agreeing is the point. A nick that lagged the description would
-    /// be a device list naming a channel by what it used to be called, and
-    /// `device_props` is restated on every rename precisely so that cannot
-    /// happen — so a test that pinned one string would not catch the half of it
-    /// that matters.
+    /// A device says its name twice and both have to be there: a node hanging off no
+    /// card gets no `device.nick` from `pipewire-pulse`, and a nick is what a lot of
+    /// software keys a microphone on. Without one a livemix channel is a blank row
+    /// that is offered and cannot be picked.
     #[test]
     fn a_device_carries_a_nick_a_card_would_have_given_it() {
         let props =
@@ -1434,11 +1143,6 @@ mod tests {
 
     /// **The identifier is the mixer's name and the strip's**, folded to what a
     /// device name is spelled with everywhere else on the machine.
-    ///
-    /// It is what a patchbay row, a `pactl` listing and a stored default are all
-    /// keyed on, so it has to say livemix — and it has to stay a name rather
-    /// than becoming a description, which is why the spaces and punctuation a
-    /// strip may be called by do not survive it.
     #[test]
     fn a_device_is_identified_as_livemixs() {
         let name = |port, given| {
@@ -1488,13 +1192,6 @@ mod tests {
     }
 
     /// **A device says nothing about who schedules it.**
-    ///
-    /// It used to name `node.group`, which is PipeWire's blunt instrument for
-    /// "put these on one driver" and the only way to say it while the mixer and
-    /// the device were joined by nothing the graph could see. They are joined by
-    /// a link now, so the driver follows from the topology — and the group is
-    /// worth standing against rather than merely dropping, because what it did
-    /// was drag *whatever a device was linked to* onto livemix's driver with it.
     #[test]
     fn a_device_asks_for_no_scheduling_group() {
         let props = device_props(
@@ -1513,14 +1210,6 @@ mod tests {
     }
 
     /// **A device is held to the cycle, where the mixer is excused from it.**
-    ///
-    /// `node.async` is that excuse, and it is the mixer's alone: it runs a desk
-    /// of plugins and must be allowed to be late rather than take the graph with
-    /// it. A device does one memcpy per channel, so the exemption buys it
-    /// nothing — and costs it the guarantee of running exactly once per cycle,
-    /// which is what the alternating buffer of a link is keyed on. A device that
-    /// asked for async again would not fail a build or fall silent; it would
-    /// repeat or skip a block, which is heard as distortion.
     #[test]
     fn a_device_is_held_to_the_cycle() {
         let props = device_props(
