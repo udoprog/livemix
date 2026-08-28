@@ -1,8 +1,5 @@
 //! The channel picker: a drill-down over the channel positions a mono port can
 //! be mapped to.
-//!
-//! There are far too many positions to lay out flat, so the common few sit at
-//! the top level and the rest are reached through categories.
 
 use api::{AuxPort, Channel};
 use web_sys::HtmlInputElement;
