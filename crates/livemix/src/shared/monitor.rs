@@ -1,37 +1,22 @@
 //! Everything the desk's devices have said, kept so somebody can look at it.
 //!
-//! **A controller that does nothing is the hardest fault on a desk**,
-//! because there are four places it can be wrong and none of them says which:
-//! the device may not be named, the cable may carry nothing, the controller may
-//! send a message nobody expected, or the mapping may listen for a different
-//! one. Every one of those looks the same from a fader that will not move — and
-//! livemix could answer none of them, because nothing kept what arrived.
+//! A controller that does nothing is the hardest fault on a desk: the device may
+//! not be named, the cable may carry nothing, the controller may send a message
+//! nobody expected, or the mapping may listen for a different one. All four look
+//! the same from a fader that will not move, so every message is written down
+//! here on its way past.
 //!
-//! So every message a device sends is written down here on its way past, and the
-//! monitor window reads it.
+//! Two readings of one stream. What has happened is a log — message, arrival,
+//! device, oldest first — the same shape and the same `after`/`missed`/`next`
+//! arithmetic as [`crate::logging`]'s ring, and a tail rather than the whole run.
+//! What is happening is a fold of the same stream, per source. A log alone cannot
+//! answer "is this knob sending anything" and a fold alone cannot answer "what
+//! did it send when I pressed that", so both come out of one pass and are
+//! answered together ([`api::MidiMonitorResponse`]).
 //!
-//! # Two readings of one stream
-//!
-//! What *has* happened is a log: a message, when it arrived, and which device
-//! sent it, oldest first — the same shape (and the same `after`/`missed`/`next`
-//! arithmetic) as [`crate::logging`]'s ring, for the same reason. It is a tail
-//! rather than the whole run, and it says so.
-//!
-//! What *is* happening is a fold of the same stream: per source, where every
-//! control it has touched is now. A log alone cannot answer "is this knob
-//! sending anything" without somebody reading timestamps, and a fold alone
-//! cannot answer "what did it send when I pressed that" — so both are kept, out
-//! of one pass, and answered together ([`api::MidiMonitorResponse`]) so that the
-//! two can never disagree.
-//!
-//! # Kept whether or not anybody is looking
-//!
-//! Unlike the meters, and deliberately: what somebody opening this window wants
-//! first is the message they *just* sent, and a ring that started filling when
-//! the window opened would be empty exactly then. The cost is bounded and small
-//! — a controller running a clock is some forty messages a second, against a ring
-//! of [`KEEP_EVENTS`] — and it is paid on the control plane, beside the
-//! broadcast that already copies every message for the links.
+//! Kept whether or not anybody is looking, unlike the meters: what somebody
+//! opening this window wants first is the message they just sent. The cost is
+//! bounded by [`KEEP_EVENTS`] and paid on the control plane.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -41,55 +26,14 @@ use api::{ControllerId, MidiControl, MidiMessage, PortId};
 use super::SharedState;
 
 /// How many messages are kept.
-///
-/// A fader sweep is a hundred and twenty of them and a chord is a dozen, so this
-/// is a few minutes of somebody working a controller — long enough that a window
-/// opened *after* the thing that went wrong still has it, and short enough that
-/// a desk left running with a clock ticking into it never grows.
 const KEEP_EVENTS: usize = 2_000;
 
 /// What has been heard, and what is being heard.
 #[derive(Default)]
 pub(crate) struct Monitor {
-    /// The tail, oldest first.
     events: VecDeque<api::MidiEvent>,
-    /// The sequence the next message will take, counting from one — so `0` is a
-    /// sequence no message has, which is what "everything you have" is asked
-    /// with.
     next: u64,
-    /// The oldest sequence this ring can still answer for.
-    ///
-    /// **Held rather than derived, because a hole is not a roll.** It used to
-    /// be `next - events.len()`, which was exact while the ring was a
-    /// contiguous run — and stopped being so when
-    /// [`SharedState::forget_midi_source`] began dropping a removed device's
-    /// lines out of the middle of it. Length arithmetic then reports the hole
-    /// as messages the desk could no longer keep, and a window that already
-    /// holds them is told it fell behind.
-    ///
-    /// So this moves for exactly one reason: a message evicted to make room.
-    /// What [`api::MidiMonitorResponse::missed`] counts is what was lost
-    /// because the ring is finite, and a device deliberately forgotten is not
-    /// that.
-    ///
-    /// The same slip has a second home, on the window's side: see
-    /// [`api::ClearMidiMonitorResponse`], where asking again from `0` after a
-    /// clear would have reported the whole run as missed. Reading *gone* as
-    /// *lost* is easy to write twice, so both places say the other exists.
     oldest: u64,
-    /// Every source that has said anything this run, **keyed by the controller
-    /// that read it**.
-    ///
-    /// A port joined to two controllers is two rows here, because two things read
-    /// what crossed it and each read it its own way; a controller heard on two
-    /// ports is one row, because it is one thing somebody owns. Which ear a
-    /// control came in on is on the control (`Held::port`).
-    ///
-    /// Pruned when a control port is *removed* and at no other time — see
-    /// [`SharedState::forget_midi_source`]. A controller that has merely gone
-    /// quiet is precisely what somebody opens the window to find out about, and
-    /// a row that vanished when the cable was pulled would take the evidence
-    /// with it.
     sources: HashMap<ControllerId, Source>,
 }
 
@@ -110,13 +54,6 @@ impl Monitor {
 struct Source {
     count: u64,
     at: u64,
-    /// Where each control it has touched is now.
-    ///
-    /// Ordered by the control rather than by when it moved, because that is the
-    /// order it is *read* in: a table that reshuffled itself as somebody played
-    /// would be one nobody can take a value off. Bounded by what a channel can
-    /// name — sixteen channels of a hundred and twenty-eight — so a controller
-    /// sweeping every controller it has is a table and not a leak.
     state: BTreeMap<MidiControl, Held>,
 }
 
@@ -131,8 +68,6 @@ impl Source {
 /// Where one control is.
 #[derive(Clone, Copy)]
 struct Held {
-    /// Which ear it came in on, or [`PortId::EMPTY`] for a controller fed over a
-    /// link; see [`api::MidiState::port`].
     port: PortId,
     value: i32,
     held: bool,
@@ -142,36 +77,16 @@ struct Held {
 impl SharedState<'_> {
     /// Write down one message on its way past.
     ///
-    /// Called from [`SharedState::on_midi_message`] before anything is done
-    /// with it, so what the monitor shows is what *arrived* rather than what
-    /// livemix made of it: a message that matched no mapping, or that arrived
-    /// while the desk was learning and was deliberately not applied, is exactly
-    /// the message somebody is looking for.
+    /// Called from [`SharedState::on_midi_message`] before anything is done with
+    /// it, so what the monitor shows is what arrived rather than what livemix made
+    /// of it. That path is the one a control port livemix listens to comes in on,
+    /// and only that: an ordinary MIDI strip's traffic never passes this way, so
+    /// the window stays empty for a strip that is working. The window says so
+    /// itself, and `midi-monitor-hint` points at the strip's own MIDI meter.
     ///
-    /// # Fed by the control-port path, and only by it
-    ///
-    /// Everything written down here arrives through
-    /// [`SharedState::on_midi_message`] — the path a control port livemix
-    /// *listens* to comes in on. An ordinary MIDI strip's traffic never passes
-    /// this way, so the window stays empty for a strip that is working
-    /// perfectly well, and no amount of staring at it will say otherwise.
-    ///
-    /// **The window says so itself**, which it did not: it was titled for MIDI
-    /// rather than for which half of it, and `midi-monitor-hint` promised
-    /// "every MIDI message this desk has received", which invited exactly the
-    /// wrong reading of an empty table. Both that hint and
-    /// `midi-monitor-silent` point at the strip's own MIDI meter, which is
-    /// where a channel's traffic can be read.
-    ///
-    /// **The attribution that stood in the way of widening this is gone.** What
-    /// was written here was that a MIDI channel had no identity inside the
-    /// mixer to file its traffic under, so there was no key for it. A source is
-    /// keyed by the *port* now, and every channel has one — the messages are
-    /// already buffered per channel in `PortChannel::events` and survive the
-    /// cycle, so the transport half costs the audio thread nothing either. What
-    /// is left is a decision rather than a wall: whether a monitor showing
-    /// every MIDI port on the desk is the window somebody wants, or whether
-    /// control traffic is worth a window of its own.
+    /// Widening it is now a decision rather than a wall: a source is keyed by the
+    /// port, and messages are already buffered per channel in
+    /// `PortChannel::events`.
     pub(crate) fn note_midi(&self, controller: ControllerId, port: PortId, data: &[u8]) {
         let at = now_ms();
         let mut monitor = self.inner_monitor().lock();
@@ -231,25 +146,6 @@ impl SharedState<'_> {
     }
 
     /// Forget everything one control port ever said.
-    ///
-    /// **Hung off removal rather than off absence, and that difference is the
-    /// whole of it.** Dropping every source missing from the desk's ports would
-    /// also drop the one that is sending *now* on a port that has just gone —
-    /// and a source that has outlived its port is exactly what this window is
-    /// for showing. So the prune is driven by the port being *removed*: a port
-    /// that never carried anything never had a source to lose.
-    ///
-    /// **Both halves go in one pass**, because the monitor's whole argument is
-    /// that its table and its tail cannot disagree: a source dropped from the
-    /// fold has its messages dropped from the log with it. That is what leaves
-    /// the log discontiguous, which is why [`Monitor::oldest`] is a field and
-    /// not arithmetic over the ring's length: this drops messages without
-    /// losing them, and only the second of those is something to report.
-    /// **Keyed by the controller now, so a port is forgotten by what it left
-    /// behind.** A source is a controller and a controller outlives any one of its
-    /// ports, so removing a port drops that port's *lines* and the controls
-    /// that came in on it, and leaves the controller standing wherever it is still
-    /// being heard. A controller with nothing left goes with the last of them.
     pub(crate) fn forget_midi_source(&self, port: PortId) {
         let mut monitor = self.inner_monitor().lock();
 
@@ -284,16 +180,6 @@ impl SharedState<'_> {
     }
 
     /// Forget where one controller's controls are, and nothing else.
-    ///
-    /// **The ring is not touched, and that is the point.** `Monitor::oldest`
-    /// moves for exactly one reason — a message evicted to make room — so a
-    /// clear that reached in here would open a hole and be reported as messages
-    /// the desk could no longer keep. What this forgets is the *fold*; every
-    /// message that made it stays in the log.
-    ///
-    /// The count and the stamp go with the controls: they are the fold's own
-    /// summary of what this controller has done, and leaving them behind would be
-    /// a row saying a hundred messages over a table with nothing in it.
     pub(crate) fn clear_controller_state(&self, controller: ControllerId) {
         let mut monitor = self.inner_monitor().lock();
 
@@ -304,24 +190,6 @@ impl SharedState<'_> {
     }
 
     /// Throw away the log, and only the log.
-    ///
-    /// **The clear a person can reach.** One already existed — `MidiMonitor`'s
-    /// own guard empties the log when the desk's sequence goes backwards, which
-    /// is a restart — but nothing offered it, so a window that had become too
-    /// much stayed too much.
-    ///
-    /// **The log alone**, which is the half it is named for. Where the controls
-    /// are is a different question and was never something the log held, so a
-    /// press that wiped both was one gesture answering two — and somebody who
-    /// wanted a controller's stale rows gone had to throw away the evidence of how
-    /// they got there. See [`SharedState::clear_controller_state`].
-    ///
-    /// `next` is deliberately *not* reset. It is what tells a window reading
-    /// this desk that it is still the same run (see the restart guard), and
-    /// numbering from one again would read as a restart to every window
-    /// already open. `oldest` follows it, so nothing is reported as missed:
-    /// this loses no message it was still willing to hand over, it stops being
-    /// willing to hand over any.
     pub(crate) fn clear_midi_monitor(&self) -> u64 {
         let mut monitor = self.inner_monitor().lock();
 
@@ -332,9 +200,6 @@ impl SharedState<'_> {
     }
 
     /// Everything kept after `after`, and what every source is doing.
-    ///
-    /// `after` is a sequence rather than a time, for the reason
-    /// [`api::MidiEvent::seq`] gives.
     pub(crate) fn midi_monitor(&self, after: u64) -> api::MidiMonitorResponse {
         // What each controller is called, read here rather than written down
         // beside each message: a controller renamed is renamed everywhere at once,
@@ -416,10 +281,6 @@ impl SharedState<'_> {
 }
 
 /// Now, in milliseconds since the Unix epoch.
-///
-/// A clock that reports itself as before the epoch answers zero rather than
-/// dropping the message, exactly as `logging::now_ms` does: the message is the
-/// point and the stamp is what is beside it.
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -435,21 +296,11 @@ mod tests {
 
     /// Put a control port on the desk, so that removing it again is a removal
     /// rather than the absence a source that never had a port already has.
-    ///
-    /// A port and a controller joined to it, because that is what makes a port
-    /// one: the monitor is fed by `on_midi_message`, which hands a message to
-    /// every controller the port belongs to, and a port belonging to none is never
-    /// read as control at all.
     fn control_port(state: &crate::shared::SharedState<'_>) -> (ControllerId, PortId) {
         crate::shared::midi_testing::deaf_controller(state, api::MidiProtocol::Raw)
     }
 
     /// A controller joined to one port that need not be on the desk.
-    ///
-    /// **Nothing is written down for a port no controller is joined to**, which is
-    /// what makes this a helper rather than a `PortId` conjured on the spot: a
-    /// message is read by the controllers its port is joined to and by nothing
-    /// else, so a test speaking on a bare port is a test where nothing happens.
     fn heard_on(state: &crate::shared::SharedState<'_>, port: PortId) -> ControllerId {
         crate::shared::midi_testing::own(state, api::MidiProtocol::Raw, Some(port), None)
     }
