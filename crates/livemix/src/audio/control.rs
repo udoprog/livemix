@@ -1,36 +1,24 @@
 //! What reconciling the mixer means, with no audio stack in it.
 //!
-//! **Everything here was a backend's, and none of it should have been.** Drawing
-//! a strip's gain from shared state, folding in the DCAs riding it, pointing the
-//! meter at the right tap — none of that is a question about PipeWire or WASAPI,
-//! but all of it lived inside the PipeWire backend, because that was the only
-//! place it had ever been asked. A second backend is what makes the difference
-//! visible: it needs exactly this and none of what surrounds it.
-//!
-//! So this is not an abstraction invented in advance. Each function here is a
-//! block lifted out of `pipewire::Bridge::update_from_client` once a second
-//! caller wanted it, which is the only way to know where the seam actually runs
-//! rather than where it looks like it should.
+//! Drawing a strip's gain from shared state, folding in the DCAs riding it and
+//! pointing the meter at the right tap are not questions about PipeWire or
+//! WASAPI, but all of it lived in the PipeWire backend until a second backend
+//! made the seam visible. Each function here was lifted out of
+//! `pipewire::Bridge::update_from_client` once a second caller wanted it.
 //!
 //! # What stays behind
 //!
-//! Anything that answers to a graph. Creating the ports a strip is carried on,
-//! standing one up as a device, reconciling links, forcing a quantum: those are
-//! the backend's, and they differ so completely between the two that sharing
-//! them would mean inventing a vocabulary neither speaks. The seam is at the
-//! *transport index* — once a backend has said which index each channel of a
-//! strip sits at, everything downstream of that is here.
+//! Anything that answers to a graph: creating the ports a strip is carried on,
+//! standing one up as a device, reconciling links, forcing a quantum. The seam is
+//! at the *transport index* — once a backend has said which index each channel of
+//! a strip sits at, everything downstream of that is here.
 //!
 //! # The pass itself
 //!
-//! With two backends real, the *shape* of the pass turned out to be shared too,
-//! and not only its pieces: drain the client, answer the events that are the
-//! same everywhere, and close with the same coalesced tail — the chains to
-//! adopt, the DCAs to restate, the tracks and the solo to refresh, the mixer to
-//! settle. [`Reconcile`] is that shape written once. What it hands back to the
-//! backend is exactly the list in the paragraph above: a port appearing or
-//! going, a link moving, the graph's own settings, and the events one stack
-//! has that the other has no word for.
+//! The shape of the pass is shared as well as its pieces: drain the client,
+//! answer the events that are the same everywhere, and close with the same
+//! coalesced tail. [`Reconcile`] is that shape written once, and what it hands
+//! back to the backend is the list above.
 
 use api::PortId as ApiPortId;
 
@@ -51,39 +39,13 @@ use crate::shared::{
 
 /// One pass over what the client has said, with every answer that is the same
 /// on every backend given once.
-///
-/// **The backend keeps the loop and this keeps the arms.** A backend drains
-/// [`SharedClient::next`] itself — it owns the thread and knows what else has to
-/// happen between events — and offers each event to [`Reconcile::event`], which
-/// answers the ones that are no question about an audio stack and hands the
-/// rest back. [`Reconcile::finish`] is the tail every pass ends with. Between
-/// the two the backend answers for what is its own: which transport index each
-/// channel of a strip sits at, which is the whole of the seam this module is
-/// written around.
-///
-/// Held for exactly one pass, which is what makes the coalescing correct: a
-/// strip touched a dozen times in one burst is one attach, and a DCA assigned to
-/// a handful of strips is one restatement.
 pub(crate) struct Reconcile {
-    /// Chains to (re)attach once the pass is done, coalesced.
     attach: Vec<api::ChainHost>,
-    /// Whether a DCA appeared, went, or picked up a strip. A DCA moving its
-    /// fader needs no event at all: every strip under it polls the same
-    /// lock-free cell. What the events carry is the *membership* changing,
-    /// which is a change to the strips.
     dcas_dirty: bool,
 }
 
 impl Reconcile {
     /// Open a pass.
-    ///
-    /// **The tape is adopted here, and nowhere else.** This is the control
-    /// plane, and it is the only place the process callback's state may be
-    /// reached from something holding a lock — the same reason every other
-    /// lock-free cell is adopted on this pass. Without it the cycle has no tape
-    /// to poll, so `Running` stays at its default: nothing ever records, no
-    /// take ever plays, and the playhead never moves. The rings are built
-    /// either way, which is what made it look like a recorder that worked.
     pub(crate) fn begin(mixer: &mut Processor, client: &SharedClient) -> Self {
         if mixer.tape.is_none() {
             mixer.tape = Some(client.shared().transport().clone());
@@ -96,24 +58,12 @@ impl Reconcile {
     }
 
     /// Note that `host`'s chain is to be adopted once the pass is done.
-    ///
-    /// For a backend that has just attached a port: one that has only just
-    /// appeared has a chain waiting for it in shared state with no event of
-    /// its own, so every port update re-adopts one. Rebuilding reuses slots by
-    /// identifier, so doing so repeatedly costs nothing and resets no filter.
     pub(crate) fn attach(&mut self, host: api::ChainHost) {
         self.attach.push(host);
     }
 
     /// Answer `event` where the answer is the same on every backend, and hand
     /// it back where it is not.
-    ///
-    /// `strip` is where a livemix port sits in the mixer, if it is one this
-    /// backend has attached: the slot every route is keyed on, and which side
-    /// of the desk it is. The one thing here that is the backend's to know.
-    /// `dcas` is the backend's scratch for the handles riding one strip or
-    /// bus, handed in rather than held so the backend can use the same one in
-    /// the arms it keeps.
     pub(crate) fn event(
         &mut self,
         mixer: &mut Processor,
@@ -242,21 +192,6 @@ impl Reconcile {
     }
 
     /// Close the pass.
-    ///
-    /// `strips` is every port this backend has attached, as [`Reconcile::event`]
-    /// answers `strip` for one of them: the tail walks all of them, and it is
-    /// cheaper to be handed the table once than to ask a closure per strip per
-    /// step.
-    ///
-    /// **The tracks and the solo are restated on every pass rather than behind a
-    /// dirty flag**, and that is deliberate. A track's rings are sized against
-    /// the graph rate, which is not known until the first cycle has run, and
-    /// against the width of the strip it taps, which moves on a port update that
-    /// says nothing about tracks; how soloing listens is moved by the `solo`
-    /// config row and by whether any output is flagged a monitor, including the
-    /// port that quietly stopped being one by being removed. A flag would have
-    /// to be set at every point any of those can change. Both compare rather
-    /// than rebuild, and cost a walk on a path that already takes several locks.
     pub(crate) fn finish(
         self,
         mixer: &mut Processor,
@@ -300,14 +235,6 @@ impl Reconcile {
 }
 
 /// What one track contributes to a pass, read out from under the tracks lock.
-///
-/// A named tuple rather than seven positional fields, because it is read back
-/// apart in [`refresh_tracks`] and a `.4` there says nothing about which handle
-/// it is.
-///
-/// The tap is an `Option` and the feed is not, which is the two halves of a lane
-/// said exactly: a lane may have nothing to record from, and one with nothing to
-/// play into is not a track here at all. See `shared::Track::feeds`.
 pub(crate) type TrackHandles = (
     TrackId,
     Option<api::TrackTarget>,
@@ -319,14 +246,6 @@ pub(crate) type TrackHandles = (
 );
 
 /// Attach one port's controls, layout and channel indices to the mixer.
-///
-/// `channels` is what the backend answered with: the transport index of each
-/// channel of this strip, in order, and `None` for a channel that has no index
-/// yet. That is the whole of what a backend contributes here.
-///
-/// `is_new` decides whether the strip snaps to its stored gain or ramps to it. A
-/// port seen for the first time snaps — a desk that faded every strip up from
-/// silence on connect would be a desk that cannot be left set up.
 pub(crate) fn attach_port(
     mixer: &mut Processor,
     shared: &SharedState<'_>,
@@ -408,11 +327,6 @@ pub(crate) fn attach_port(
 }
 
 /// Attach one bus's controls to the mixer, making it if it is new.
-///
-/// **A bus is a fader like any other**, which is most of why this is here: what a
-/// bus needs doing to it is what a port needs doing to it, minus the part a
-/// backend carries. There is no graph in any of it — a bus is not published, not
-/// linked and not opened; it exists only inside the mixer.
 pub(crate) fn attach_bus(
     mixer: &mut Processor,
     shared: &SharedState<'_>,
@@ -478,10 +392,6 @@ pub(crate) fn attach_bus(
 }
 
 /// Attach one route *into* a bus, at the slot the backend resolved for its port.
-///
-/// The slot is the seam again, in its other form: a route is keyed on the slot of
-/// its port — the first channel's, which stays put across layout changes — and
-/// which slot that is is the backend's to know.
 pub(crate) fn attach_bus_input(
     mixer: &mut Processor,
     bus_id: ApiBusId,
@@ -580,15 +490,6 @@ pub(crate) fn attach_direct_out(
 }
 
 /// Every external port a rule currently names, as (node, port) pairs.
-///
-/// **A rule is matched against properties, and properties are all this needs to
-/// know.** That is what makes wiring the same question on both platforms: one
-/// backend's ports come from a PipeWire registry and the other's from endpoints
-/// it published itself, but both arrive as [`api::GraphNode`] and
-/// [`api::GraphPort`], and a rule cannot tell the difference.
-///
-/// `direction` is livemix's own end, so what is matched is the opposite: an
-/// input of the desk is fed by an *output* out there.
 pub(crate) fn matching_ports(
     nodes: &BTreeMap<GlobalId, api::GraphNode>,
     ports: &BTreeMap<GlobalId, api::GraphPort>,
@@ -618,10 +519,6 @@ pub(crate) fn matching_ports(
 }
 
 /// Take a bus out of the mixer.
-///
-/// **Swapped out rather than shifted down**, because `buses` is walked once per
-/// cycle and shifting would move every bus after it — so the one that took its
-/// place is re-keyed here instead. Nothing about that is a backend's business.
 pub(crate) fn remove_bus(mixer: &mut Processor, bus_id: ApiBusId) {
     let Some(bus_id) = mixer.to_bus.remove(&bus_id) else {
         return;
@@ -655,9 +552,6 @@ pub(crate) fn remove_bus(mixer: &mut Processor, bus_id: ApiBusId) {
 }
 
 /// Put one chain of plugins into whatever hosts it.
-///
-/// `strip` answers where a port sits, which is the one thing a backend knows and
-/// this does not — everything else about a chain is the mixer's.
 pub(crate) fn attach_plugins(
     mixer: &mut Processor,
     host: api::ChainHost,
@@ -697,11 +591,6 @@ pub(crate) fn attach_plugins(
 }
 
 /// Apply what solo means on this desk.
-///
-/// **Resolved here and not in the cycle**: whether anything is a monitor is a
-/// question about the desk's own list, and a process callback that had to walk it
-/// before it knew what a fader meant would be asking at the worst possible
-/// moment.
 pub(crate) fn apply_solo(mixer: &mut Processor, config: &api::SoloConfig) {
     mixer.solo.insertion = config.insertion;
     mixer.solo.ignores_mute = config.ignores_mute;
@@ -715,23 +604,6 @@ pub(crate) fn apply_solo(mixer: &mut Processor, config: &api::SoloConfig) {
 }
 
 /// Tell every strip and every bus which DCAs are riding it, again.
-///
-/// **A DCA rides strips that already exist**, so a strip picks its DCAs up as it
-/// is attached and nothing re-adopts them afterwards. Without this, making a DCA,
-/// assigning a strip to one, or deleting one does nothing at all until that strip
-/// happens to be rebuilt for some unrelated reason.
-///
-/// Called once at the end of a pass rather than per event: a handful of strips
-/// assigned in one burst is one restatement, not one apiece.
-///
-/// The strips arrive as an iterator because the two backends keep entirely
-/// different books about what carries a port — the mapping is the one thing in
-/// the control plane that really is a question about an audio stack — and all
-/// this needs of it is which port sits at which slot, in which direction.
-///
-/// The smoother is deliberately left where it is: putting a strip under a DCA
-/// that is pulled down, or taking one back out, is a fader move and ramps like
-/// one.
 pub(crate) fn restate_dcas(
     mixer: &mut Processor,
     shared: &SharedState<'_>,
@@ -759,15 +631,6 @@ pub(crate) fn restate_dcas(
 }
 
 /// Act on everything livemix's ears heard last cycle.
-///
-/// **The seam between the two halves of a controller.** The cycle hears
-/// and may lock nothing; this decides, and needs the model for every part of
-/// it: which mappings answer to the message, what the control they move is
-/// worth now, whether a learn is armed. See [`crate::mixer::Ear`].
-///
-/// Here rather than in the backend that calls it because there is nothing about
-/// it that is PipeWire's, and because a seam nothing can reach without a graph
-/// is a seam nothing can test.
 #[cfg_attr(
     not(any(unix, test, feature = "bench")),
     allow(dead_code, reason = "only a graph has an ear to listen with")
@@ -789,39 +652,13 @@ pub(crate) fn deliver_controllers(
 }
 
 /// What each mapping's control was last reported to its controller as.
-///
-/// Held by the caller for the reason [`TrackScratch`] is: this runs on every
-/// control-plane pass, and most passes move nothing.
-///
-/// **The comparison is the whole mechanism.** A fader drag is one gesture and a
-/// hundred and twenty messages down a 31250-baud wire is a controller that lags a
-/// second behind the hand — so what goes out is the *difference*, and a pass
-/// that finds every control where it left it says nothing at all. That is also
-/// what makes a poll acceptable where the plan said "on change": noticing a
-/// change by looking is still only telling the controller about changes.
 #[derive(Default)]
 pub(crate) struct Feedback {
-    /// What machines driving this desk's controllers have told them, by the
-    /// controller each is for. Reused across passes so that a link nobody is
-    /// driving costs no allocation.
     pub(crate) told_here: Vec<(api::ControllerId, Vec<u8>)>,
-    /// On the *control's* own scale rather than seven bits, which is what makes
-    /// the comparison honest for an MCU fader: two positions a fourteen-bit
-    /// message can tell apart must not fold into one number here, or the second
-    /// of them is never sent and the controller sits an inch behind the mix.
     told: HashMap<api::MidiBindingId, i32>,
 }
 
 /// Tell every controller with motors where the controls it drives are.
-///
-/// **Between cycles, like [`deliver_controllers`] and for the same reason**: what
-/// a control is worth is the model's, and reading the model takes a lock. What
-/// comes out of here is bytes in a buffer the cycle publishes.
-///
-/// Only where a value means a *position*. An endless encoder has none — its
-/// messages say "one step that way", so a value sent to one would be read as a
-/// step and the controller would walk the control across the room. The three modes
-/// with a position are the three that are told.
 #[cfg_attr(
     not(any(unix, test, feature = "bench")),
     allow(dead_code, reason = "only a graph has a port to speak on")
@@ -831,13 +668,9 @@ pub(crate) fn deliver_feedback(
     mixer: &mut Processor,
     shared: &SharedState<'_>,
 ) {
-    // **Where each controller is told**, worked out once per pass rather than per
-    // mapping: it reads the stored controllers, and the mappings below are
-    // walked anyway.
-    //
-    // A controller may be told on several ports, so this is a list rather than an
-    // answer — and one with no feedback port has an empty list, which is the
-    // whole of what "no motors" means now that there is no flag for it.
+    // Where each controller is told, worked out once per pass rather than per
+    // mapping. A list rather than an answer, since a controller may be told on
+    // several ports; an empty one is what "no motors" means.
     let mouths = shared
         .controllers()
         .into_iter()
@@ -903,18 +736,12 @@ pub(crate) fn deliver_feedback(
             continue;
         };
 
-        // **Told on every feedback port the controller has that speaks the
-        // message's own protocol**, and `tell` answering false on all of them
-        // is what stops this remembering a message that never went: a controller
-        // with no feedback port has nothing to move.
-        //
-        // **The protocol has to match**, and that is the item's whole point:
-        // the encoding belongs to the connection rather than to the delivery
-        // path. An MCU fader's pitch bend sent down a raw connection is three
-        // bytes a raw controller reads as its pitch wheel, and a raw controller
-        // message sent to an MCU controller is one it has no word for. A controller
-        // joined on both is told on the connection the mapping was learned
-        // over, which is the one that can act on it.
+        // Told on every feedback port that speaks the message's own protocol, and
+        // `tell` answering false on all of them stops this remembering a message
+        // that never went. The protocol has to match because the encoding belongs
+        // to the connection: an MCU fader's pitch bend down a raw connection is
+        // three bytes read as a pitch wheel. A controller joined on both is told on
+        // the connection the mapping was learned over.
         let wanted = match mapping.trigger.mcu.is_some() {
             true => api::MidiProtocol::Mcu,
             false => api::MidiProtocol::Raw,
@@ -950,12 +777,6 @@ pub(crate) fn deliver_feedback(
 }
 
 /// What was said to a controller, so the next pass knows whether to say it again.
-///
-/// Recorded when a message *arrives* as well as when one is sent, which is what
-/// stops a knob being answered with what it just said: moving a fader from the
-/// controller moves the mix to exactly where the controller already has it, and a
-/// message going back would be livemix and the desk each telling the other
-/// something neither needed to hear.
 #[cfg_attr(
     not(any(unix, test, feature = "bench")),
     allow(dead_code, reason = "only a graph has an ear to listen with")
@@ -994,9 +815,6 @@ fn scaled(position: i32, min: i32, max: i32, full: i32) -> i32 {
 /// The message that says where one control is, in the shape the mapping is
 /// listening for: a pad is told with the note it sends, a knob with the
 /// controller it sends, and a named MCU control with its own message.
-///
-/// `None` is a control there is nothing to say to; see
-/// [`api::McuControl::feedback`], which is the one case there is.
 fn message(trigger: &api::Trigger, value: i32) -> Option<[u8; 3]> {
     if let Some(mcu) = trigger.mcu {
         return mcu.feedback(value);
@@ -1013,10 +831,6 @@ fn message(trigger: &api::Trigger, value: i32) -> Option<[u8; 3]> {
 }
 
 /// Everything that has to be true again once a pass has finished changing things.
-///
-/// Called at the end of a control-plane pass rather than after each change: every
-/// one of these is a whole-desk answer, and asking for it per event would be the
-/// same answer computed a dozen times.
 pub(crate) fn settle(mixer: &mut Processor) {
     // After the chains, since a plugin tap is one of the three things that can
     // reach an output port.
@@ -1036,17 +850,11 @@ pub(crate) fn settle(mixer: &mut Processor) {
 
 /// Scratch the track pass reuses, so a desk full of takes does not allocate
 /// four vectors every time anything moves.
-///
-/// Held by the caller rather than made here for exactly that reason: this runs
-/// on every control-plane pass, and most passes change no tracks at all.
 #[derive(Default)]
 pub(crate) struct TrackScratch {
-    /// What was read out from under the tracks lock, so that the handles below
-    /// can be asked for without holding it. See [`refresh_tracks`].
     pub(crate) read: Vec<TrackHandles>,
     pub(crate) captures: Vec<crate::mixer::WantedCapture>,
     pub(crate) playbacks: Vec<crate::mixer::WantedPlayback>,
-    /// Which tracks still exist, so the exchange can forget the rest.
     pub(crate) live: HashSet<TrackId>,
 }
 
@@ -1094,20 +902,11 @@ pub(crate) fn refresh_tracks(
     {
         let tracks = shared.tracks().lock();
 
-        // **A lane with no tap is not a track here at all.** It has nowhere
-        // to read from and nowhere to play into, so the mixer is never told
-        // about it — which also means the audio thread never learns that
-        // being detached is a state, and every walk goes on comparing a
-        // strip against a target that is definitely there.
-        // **A lane with no tap *and* no feed is not a track here at all.** It
-        // has nowhere to read from and nowhere to play into, so the mixer is
-        // never told about it — which also means the audio thread never
-        // learns that being detached is a state, and every walk goes on
-        // comparing a strip against a target that is definitely there.
-        //
-        // A lane with a feed and no tap is still a track: it records nothing
-        // and plays into the strip it was pointed at, which is a perfectly
-        // ordinary thing to want of a lane holding takes recorded elsewhere.
+        // A lane with no tap and no feed is not a track here at all: it has nowhere
+        // to read from or play into, so the mixer is never told about it and the
+        // audio thread never learns that being detached is a state. A lane with a
+        // feed and no tap is still a track — it plays into the strip it was pointed
+        // at.
         read.extend(tracks.values().filter_map(|t| {
             let feeds = t.feeds()?;
 
@@ -1235,9 +1034,6 @@ pub(crate) fn refresh_tracks(
 }
 
 /// How wide a track's rings have to be, which is how wide the strip it taps is.
-///
-/// `None` for a strip that is not there or is carrying nothing: a ring of zero
-/// width would be a take with no frames in it.
 pub(crate) fn track_width(
     strip: impl Fn(ApiPortId) -> Option<(usize, Direction)>,
     mixer: &Processor,
@@ -1264,10 +1060,6 @@ pub(crate) fn track_width(
 }
 
 /// Change one setting of one plugin, wherever its chain is hosted.
-///
-/// Separate from [`attach_plugins`] because it is the hot path of the two: a
-/// knob being turned sends one of these per movement, where a chain is attached
-/// only when its shape changes.
 pub(crate) fn set_plugin_setting(
     mixer: &mut Processor,
     host: api::ChainHost,
@@ -1306,20 +1098,6 @@ pub(crate) fn set_plugin_setting(
 }
 
 /// Publish the window of cycle times the mixer has been collecting.
-///
-/// **Summed here rather than shipped.** The window is a few hundred numbers and
-/// what is wanted of it is four: a mean, a deviation, and the two ends. Working
-/// them out on this side means the audio thread hands over a fixed-size answer
-/// instead of a growing array, and it is the same arithmetic whatever stack the
-/// cycles came from.
-///
-/// **The health counters ride along, and do not depend on the times.** A
-/// transport that cannot observe how long a cycle took still knows what went
-/// wrong in it, and a window with no times in it is a window with `count` zero —
-/// which readers already treat as "nothing measured yet" — rather than a window
-/// that is never published. Gating the whole update on having a timing meant a
-/// backend reporting none had a permanently clean DSP panel, status badge and
-/// tray, however badly it was actually glitching.
 pub(crate) fn publish_timings(mixer: &mut Processor, client: &SharedClient) {
     if !mixer.publish_timings {
         return;
@@ -1331,9 +1109,6 @@ pub(crate) fn publish_timings(mixer: &mut Processor, client: &SharedClient) {
 
 /// Reduce the window the mixer has been collecting to the fixed-size reading
 /// that is published.
-///
-/// Split out from [`publish_timings`] so what it does can be asserted on without
-/// a shared client behind it.
 pub(crate) fn summarize_timings(mixer: &Processor) -> crate::shared::Timings {
     let timings = &mixer.timings;
 
@@ -1373,11 +1148,6 @@ pub(crate) fn summarize_timings(mixer: &Processor) -> crate::shared::Timings {
 }
 
 /// Forget a strip that has gone, and everything routed to or from it.
-///
-/// **Not just the strip.** A slot is reused as soon as it is given back, so a
-/// strip left half-cleared is one the *next* port to take that slot inherits —
-/// its fader, its plugins, and every route into it. That is a desk where deleting
-/// a channel and adding another gives you the deleted one back.
 pub(crate) fn remove_port(mixer: &mut Processor, slot: usize, direction: Direction) {
     match direction {
         Direction::Input => {
@@ -1450,23 +1220,9 @@ mod tests {
     use crate::mixer::testing::{Availability, Rig};
 
     /// Cycles to close one health window at a 64-frame quantum and 48 kHz.
-    ///
-    /// A cycle is `64 * 1e9 / 48000` nanoseconds and a window is a second of
-    /// them, so 751 would do; the rounding up is so a change to either number
-    /// makes this fail loudly rather than by one cycle.
     const WINDOW: usize = 800;
 
     /// **Health reaches shared state even when no cycle could be timed.**
-    ///
-    /// [`Transport::end_cycle`] is allowed to answer `None` — a backend that
-    /// owns its own thread has no graph bookkeeping to read a cycle time out of,
-    /// which is exactly the WASAPI case — and the published window used to be
-    /// suppressed outright whenever nothing had been measured. The health
-    /// counters ride in that same window, so a backend reporting no times left
-    /// the DSP panel, the status badge and the tray reading clean no matter what
-    /// the cycles actually did.
-    ///
-    /// [`Transport::end_cycle`]: crate::mixer::Transport::end_cycle
     #[test]
     fn health_is_published_without_cycle_times() {
         let mut rig = Rig::builder()
@@ -1529,16 +1285,6 @@ mod tests {
         assert!(update.min <= update.max);
     }
     /// **A knob on a controller moves a fader, with nobody watching.**
-    ///
-    /// The whole arc, and the one test that crosses the seam: a mapping is
-    /// stored, a message arrives on livemix's ear in a cycle, the pass between
-    /// cycles delivers it, and the mix moves. No browser is connected and none
-    /// has to be — that is the argument the address moved into `api` for, and
-    /// this is what it bought.
-    ///
-    /// Everything but PipeWire itself. What is left uncovered is one call in
-    /// the backend's loop, which is why [`super::deliver_controllers`] is a
-    /// function here rather than a closure there.
     #[test]
     fn a_knob_on_a_controller_moves_a_fader() {
         let config = crate::config::Config::new();
@@ -1619,15 +1365,6 @@ mod tests {
     }
     /// A controller, under the identifiers the rig hands out to its first input
     /// and its first output.
-    ///
-    /// **Both models have to agree on what a port is called**, because these
-    /// tests deliberately run two: the rig is the mixer and `shared` is what
-    /// the control plane writes, and the whole point is a message crossing
-    /// between them. See `SharedState::add_port_with_id`.
-    ///
-    /// The controller is what joins the two ports into one controller, and what a
-    /// mapping names — there is no flag on either port and no rule pairing
-    /// them.
     fn controller_ports(
         state: &crate::shared::SharedState<'_>,
     ) -> (api::ControllerId, api::PortId, api::PortId) {
@@ -1650,11 +1387,6 @@ mod tests {
     /// **A fader moved on screen reaches the controller driving it**, which is the
     /// whole of what a motor is for: the fader on the desk is wrong the moment
     /// the mix moves without it.
-    ///
-    /// And it is said once. A drag is one gesture and a hundred and twenty
-    /// messages down a 31250-baud wire is a controller a second behind the hand, so
-    /// what goes out is the difference and a pass that finds nothing moved says
-    /// nothing at all.
     #[test]
     fn a_fader_moved_on_screen_is_told_to_the_controller() {
         let config = crate::config::Config::new();
@@ -1738,18 +1470,6 @@ mod tests {
 
     /// **A fader moved on screen reaches an MCU controller as a fader**, which is
     /// the done-criterion of the item that put the encoding on the connection.
-    ///
-    /// Three things are being asserted and each of them was a different bug:
-    ///
-    /// - the path runs *through the controller* -- the mapping names a controller,
-    ///   the controller names its feedback connections, and nothing anywhere
-    ///   matches a rule to work out where to speak;
-    /// - what goes out is the fader's own message, fourteen bits of pitch bend
-    ///   on the strip's channel, rather than the seven-bit controller message
-    ///   the delivery path used to write for everything;
-    /// - and it is still said only once, because the comparison is kept on the
-    ///   *control's* scale: folded to seven bits, two positions a fourteen-bit
-    ///   message tells apart become one number and the second is never sent.
     #[test]
     fn an_mcu_fader_is_told_as_a_fader() {
         let config = crate::config::Config::new();
@@ -1831,11 +1551,6 @@ mod tests {
     }
 
     /// **A knob turned on the controller is not answered with what it just said.**
-    ///
-    /// The mix ends up exactly where the controller already has it, so a message
-    /// going back would be livemix and the desk each telling the other something
-    /// neither needed to hear — and on a controller that echoes what it is sent,
-    /// the beginning of a loop.
     #[test]
     fn a_knob_is_not_answered_with_its_own_value() {
         let config = crate::config::Config::new();
