@@ -1,26 +1,10 @@
 //! Writing a Desktop Entry value.
-//!
-//! Not autostart, and deliberately not platform-gated: this is the *file
-//! format*, which is the same whether the entry is being written into
-//! `autostart` so a session launches livemix, or into `applications` so a menu
-//! lists it. Both are entries; only where they go differs. It lives here because
-//! this crate is what already knew the format, and a second copy of the escaping
-//! rules is how the two come to disagree about a path with a space in it.
-//!
-//! [`escape`] and [`exec`] are the two a caller wants; [`quote`] is what `exec`
-//! is made of, exposed because a caller building an `Exec` some other way needs
-//! the same rule.
 
 /// Characters which end an argument unless it is quoted, per the Desktop Entry
 /// specification's Exec grammar.
 const RESERVED: &str = " \t\n\"'\\><~|&;$*?#()`";
 
 /// An argument vector as an `Exec` value.
-///
-/// Two layers of escaping apply and the order is not a matter of taste: a value
-/// is unescaped by the desktop-entry rules first, and only what comes out of
-/// that is split into arguments. So the quoting goes on first and the value
-/// escaping goes on over the top of it.
 pub fn exec<I>(argv: I) -> String
 where
     I: IntoIterator,
