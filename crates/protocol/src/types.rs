@@ -18,10 +18,6 @@ pub struct Header {
 
 impl Header {
     /// Construct a new header.
-    ///
-    /// Only ever *written* by the connection, which is the one part of this crate
-    /// a target without a unix socket does not build; reading one back is what
-    /// the rest of the format does with it.
     #[cfg_attr(
         not(unix),
         allow(dead_code, reason = "only a connection sends a message")
