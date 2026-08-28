@@ -1,12 +1,5 @@
 //! Cycle-level tests: a whole `process` call driven over a synthetic transport,
 //! asserting on the samples that actually come out.
-//!
-//! These exist because nothing else covers the mix as a whole. The kernel tests
-//! in `audio_math` and the plugin tests check their own arithmetic, but until
-//! there was a [`Transport`](super::Transport) there was no way to assert that a
-//! fader ramp, a mute fade, a channel map and an insertion point compose into
-//! the right block. That composition is exactly what optimization work
-//! disturbs.
 
 use api::{ChannelMap, Insertion, Kind, SoloRouting};
 
@@ -16,24 +9,9 @@ use super::PortIndex;
 use super::testing::{Availability, Rig, Target};
 
 /// Cycles to run for a meter to release all the way to its silence floor.
-///
-/// The release is exponential with a 300 ms time constant and a floor at
-/// `dsp::SILENCE_DB`, so falling from half scale needs
-/// `ln(0.5 / 6.31e-8) ~= 15.9` time constants. At the 64-frame quantum these
-/// tests use, one cycle is 1.33 ms, so that is ~3580 cycles, far more than a
-/// gain smoother needs, which is why it has its own count rather than reusing
-/// `SETTLE`.
-///
-/// It was ~2950 when the floor was -120 dB. The margin here is what absorbed
-/// that; a floor much deeper than this one would need the count raised with it.
 const RELEASE: usize = 4000;
 
 /// Cycles to run for a gain change to settle.
-///
-/// The smoother closes on its target with a 15 ms time constant and snaps home
-/// once within `EPSILON`, so this is comfortably enough for `current` to equal
-/// the target *exactly*, which is what lets the assertions below be exact
-/// rather than approximate.
 const SETTLE: usize = 200;
 
 fn ramp_block(len: usize) -> Vec<f32> {
@@ -67,9 +45,6 @@ fn unity_passthrough_is_bit_exact() {
 
 /// **A direct out needs no bus at all**, and is bit exact through the same path
 /// the bus one is.
-///
-/// This is the whole of the feature: an input port summed into an output port's
-/// accumulator with nothing in between, at the source's own fader.
 #[test]
 fn a_direct_out_reaches_the_output_without_a_bus() {
     let mut rig = Rig::builder()
@@ -107,10 +82,6 @@ fn a_direct_out_carries_the_source_fader() {
 
 /// A direct out and a bus feeding the same output are two paths that sum, which
 /// is what makes "direct" an addition to the mix rather than a mode of it.
-///
-/// Also the folding rule, on both: with no explicit map a mono source reaches
-/// both sides of a stereo destination, and it does so by the same
-/// [`ChannelMap`] resolution a bus destination uses.
 #[test]
 fn a_direct_out_sums_with_the_bus_feeding_the_same_output() {
     let mut rig = Rig::builder()
@@ -479,12 +450,6 @@ fn a_missed_delivery_contributes_silence_and_counts_an_xrun() {
 }
 
 /// A source that has nothing to give yet is silent without being an xrun.
-///
-/// A mix is listed from the moment its IO area is mapped, which is before its
-/// buffers exist and before the peer has run a cycle, so every source that
-/// starts playing is empty for a few cycles by construction. Counted as xruns
-/// that painted a fault across a rolling minute of the whole desk's health every
-/// time anything began to play.
 #[test]
 fn a_source_that_has_not_started_is_inactive_not_an_xrun() {
     let mut rig = Rig::builder()
@@ -533,10 +498,6 @@ fn a_short_block_leaves_a_silent_tail() {
 
 /// A source that delivers *more* than a whole cycle is the same disagreement
 /// seen from the other side, and is counted the same.
-///
-/// Only the shortfall used to be, which made a rate deficit and a rate surplus
-/// read as two different conditions -- and a source running through an adaptive
-/// resampler alternates between them.
 #[test]
 fn a_long_block_is_truncated_and_counted() {
     let mut rig = Rig::builder()
@@ -557,10 +518,6 @@ fn a_long_block_is_truncated_and_counted() {
 }
 
 /// An empty block is a peer with nothing to say this cycle, not a truncated one.
-///
-/// It reads as a block of zero samples, so the size check called it a
-/// mismatch -- which points at a rate or quantum disagreement, and is the wrong
-/// thing to go looking for when a stream is merely paused or not yet rolling.
 #[test]
 fn an_empty_block_is_inactive_not_a_size_mismatch() {
     let mut rig = Rig::builder()
@@ -636,9 +593,6 @@ fn an_unnegotiated_output_is_not_an_xrun() {
 /// An output nobody outside has linked is still an output. The bus routed into
 /// it reaches it, its strip is walked, and its meter says what it is carrying —
 /// the only thing missing is the publish, because there is nobody to publish to.
-///
-/// It read as an output receiving nothing, which is also why an effect could not
-/// be set up on a channel before it was patched.
 #[test]
 fn an_unlinked_output_is_still_mixed_into() {
     let mut rig = Rig::builder()
@@ -717,10 +671,6 @@ fn a_lane_keeps_an_unlinked_output_in_the_cycle() {
 
 /// A plugin tap is the third of the three things that can reach an output, so it
 /// keeps an unlinked one in the cycle exactly as a bus route and a lane do.
-///
-/// This is the case the whole change is *for*: a reverb's wet output pointed at
-/// a pair of speakers that have not been patched yet. The routing is made first
-/// and the cable second, which is the order anyone works in.
 #[test]
 fn a_tap_keeps_an_unlinked_output_in_the_cycle() {
     use api::PluginKind;
@@ -1005,12 +955,6 @@ fn a_post_fader_chain_does_not_double_apply_the_fader() {
 }
 
 /// Taking a plugin out of circuit must not step the signal.
-///
-/// A compressor holding six decibels off a signal is six decibels away from the
-/// signal beside it. Switching between them between one sample and the next is
-/// a discontinuity, and a discontinuity is a click, which is what bypass used
-/// to be before it became a ramp. The makeup cases matter because makeup moves
-/// how far apart the two signals are, and so how loud the click was.
 #[test]
 fn bypassing_a_plugin_crosses_rather_than_steps() {
     for makeup_db in [0.0f32, 6.0, -6.0] {
@@ -1524,11 +1468,6 @@ fn a_keyed_compressor_ducks_on_the_port_it_is_keyed_off() {
 }
 
 /// A key from a port that is never fed is *silence*, not the plugin's own input.
-///
-/// The bug this pins is the quiet one: if an unresolvable link fell back to
-/// internal detection, a compressor keyed off a microphone that is not running
-/// would duck on the programme it is sitting on, behaving exactly as though the
-/// routing had never been made, and saying nothing about it.
 #[test]
 fn a_key_from_a_port_that_never_runs_is_silence() {
     use std::collections::BTreeMap;
@@ -1616,13 +1555,6 @@ fn a_key_from_a_port_that_never_runs_is_silence() {
 
 /// A pre-fader analyzer keeps reading a muted strip, and a post-fader one does
 /// not.
-///
-/// This is the bug the per-view tap exists for. Mute rides in the fader, so a
-/// tap ahead of it is untouched by one, exactly as a pre-fader insert is. The
-/// analyzer behind an equalizer reads where the *equalizer* sits, so muting the
-/// strip must not blank the picture the band is being dragged over, while the
-/// strip's own analyzer, which reads where its meter does, follows the fader
-/// down as it always did.
 #[test]
 fn a_pre_fader_analyzer_survives_a_mute_and_a_post_fader_one_does_not() {
     let tone = |len: usize| -> Vec<f32> {
@@ -1682,16 +1614,6 @@ fn a_pre_fader_analyzer_survives_a_mute_and_a_post_fader_one_does_not() {
 
 /// A muted strip put on solo is heard on the monitor, and still contributes
 /// nothing to the mix.
-///
-/// Those two halves are the whole of what a cue is for. Muting a channel and
-/// then soloing it to hear what is on it is the ordinary way to identify one,
-/// so a cue that followed the mute would be silent exactly when it was reached
-/// for; meanwhile the mix must go on hearing nothing, because the channel
-/// really is muted.
-///
-/// Tapped after the fader, which is the point a mute would otherwise reach. A
-/// pre-fader cue never followed one, because mute rides in the fader it sits
-/// ahead of.
 #[test]
 fn a_muted_strip_on_solo_is_heard_on_the_monitor_but_not_in_the_mix() {
     let mut rig = Rig::builder()
@@ -1736,10 +1658,6 @@ fn a_muted_strip_on_solo_is_heard_on_the_monitor_but_not_in_the_mix() {
 }
 
 /// Told to follow the mute instead, the same cue goes quiet.
-///
-/// The setting is what makes this a choice rather than livemix's opinion:
-/// consoles genuinely disagree about whether a muted channel should be
-/// inaudible everywhere, including on the monitor.
 #[test]
 fn a_cue_told_to_follow_the_mute_does() {
     let mut rig = Rig::builder()
@@ -1781,10 +1699,6 @@ fn a_cue_told_to_follow_the_mute_does() {
 
 /// Solo in place, with no monitor anywhere: the soloed strip is heard in the
 /// mix and the one beside it is not.
-///
-/// The case the mode exists for. A desktop user with one pair of speakers and
-/// nothing flagged a monitor pressed solo and heard nothing at all, because the
-/// cue was delivered only to monitors and there were none.
 #[test]
 fn in_place_silences_what_was_not_soloed() {
     let mut rig = Rig::builder()
@@ -1849,10 +1763,6 @@ fn a_solo_safe_strip_survives_an_in_place_solo() {
 
 /// The dim is a level rather than a switch: told to drop the rest by half, an
 /// in-place solo leaves it audible underneath.
-///
-/// It is also applied exactly once along a path. Folding it into every strip a
-/// signal passes would take it at the input, at the send and at the bus, and a
-/// dim set to a half would come out an eighth.
 #[test]
 fn the_dim_attenuates_rather_than_silencing() {
     let mut rig = Rig::builder()
@@ -2002,10 +1912,6 @@ fn a_solo_safe_strip_is_in_the_cue() {
 }
 
 /// Soloing a bus in place opens what feeds it, rather than silencing the lot.
-///
-/// The upstream half of the path rule: nothing feeding the bus carries a solo
-/// switch of its own, so a dim decided strip by strip would pull every source
-/// down and leave the soloed bus with nothing in it.
 #[test]
 fn soloing_a_bus_in_place_keeps_what_feeds_it() {
     let mut rig = Rig::builder()
@@ -2035,10 +1941,6 @@ fn soloing_a_bus_in_place_keeps_what_feeds_it() {
 
 /// One input feeding two buses, soloed into one of them: it stays up, and is
 /// cut out of the bus it was not soloed into.
-///
-/// The downstream half of the same rule, and the case that decides *where* the
-/// dim is applied. Cutting at the input would take the soloed send with it;
-/// cutting at both would take the dim twice.
 #[test]
 fn soloing_a_send_cuts_the_other_sends_from_the_same_source() {
     let mut rig = Rig::builder()
@@ -2093,13 +1995,6 @@ fn plugin_settings(
 
 /// A plugin output that is routed reaches the port it names, and one that is not
 /// reaches nothing.
-///
-/// The whole of the output side of sidechain routing, asserted exactly rather
-/// than approximately: a reverb's dry output is the signal precisely as it
-/// arrived, so a tap of it into an idle output port is the input block and
-/// nothing else. That also pins the two things a tap deliberately does *not*
-/// pick up on the way: the host strip's fader is downstream of where the tap
-/// leaves, and nothing else is mixed into the destination.
 #[test]
 fn a_tapped_plugin_output_reaches_the_port_it_names() {
     use api::PluginKind;
@@ -2155,13 +2050,6 @@ fn a_tapped_plugin_output_reaches_the_port_it_names() {
 }
 
 /// Every output an effect actually renders reads what it is producing.
-///
-/// **An output is a channel somebody routes**, so it carries a level beside its
-/// name in the routing matrix exactly as a port's channel does. What is *not*
-/// rendered reads silence, and that is the honest answer rather than a gap: an
-/// output nothing carries on with and nothing taps is not computed at all, and
-/// running a stage to draw a bar nobody is listening to would be the picture
-/// deciding what the DSP does.
 #[test]
 fn an_effects_outputs_read_what_they_are_producing() {
     use api::PluginKind;
@@ -2210,14 +2098,6 @@ fn an_effects_outputs_read_what_they_are_producing() {
 }
 
 /// An output nothing routes still reads while something is watching it.
-///
-/// The routing matrix draws a meter beside every output of an effect, and a bar
-/// that only moves once the output is routed reads as an effect producing
-/// nothing — which is the report this exists to prevent. A rendered view
-/// therefore asks for the outputs it is drawing
-/// ([`api::SetPluginOutViewRequest`]), the audio thread renders them for as long
-/// as the ask stands, and the ask ends with the view: the picture decides what
-/// the DSP does only while somebody is looking at it.
 #[test]
 fn a_watched_output_reads_without_being_routed() {
     use api::PluginKind;
@@ -2280,13 +2160,6 @@ fn a_watched_output_reads_without_being_routed() {
 
 /// A slot the chain does not carry on with leaves the strip carrying what it was
 /// carrying, and still delivers everywhere it is tapped.
-///
-/// **This is what an effect in a send is**, and it is a different question from
-/// which output the chain reads: that one moves what carries on, this one says
-/// whether any of it does. A reverb at full mix is the case worth asserting on,
-/// because the two answers are as far apart as they get — the strip either
-/// carries the reverberation or the signal that caused it, and one of them is
-/// the input block exactly.
 #[test]
 fn a_slot_out_of_the_chain_leaves_the_strip_alone_and_still_delivers() {
     use api::PluginKind;
@@ -2343,11 +2216,6 @@ fn a_slot_out_of_the_chain_leaves_the_strip_alone_and_still_delivers() {
 
 /// Pointing a slot at another of its outputs changes what the chain carries on
 /// with, and nothing else about the strip.
-///
-/// A reverb at full mix is the case worth asserting on, because the two answers
-/// are unmistakable: down the main output the strip carries reverberation alone,
-/// and down the dry output it carries exactly what arrived, with a reverb still
-/// engaged in front of it.
 #[test]
 fn a_chain_pointed_at_the_dry_output_carries_it_on() {
     use api::PluginKind;
@@ -2399,17 +2267,6 @@ fn a_chain_pointed_at_the_dry_output_carries_it_on() {
 
 /// A tap of output `0` leaves the strip where the *plugin* is rather than where
 /// the strip ends, so the fader never reaches it.
-///
-/// The one output no plugin renders into scratch, because it has already
-/// produced it into the block it was handed. Asserted through the fader, which
-/// is what proves where it was taken: the strip is pulled right down and the tap
-/// is unmoved.
-///
-/// Not to be confused with a **direct out** (`port_output_links`), which is an
-/// input port delivered straight to an output port and does carry the source
-/// fader; see `a_direct_out_carries_the_source_fader`. The two are opposite
-/// answers to "does the strip move this", so they are worth telling apart by
-/// name.
 #[test]
 fn a_tap_of_the_main_output_is_taken_ahead_of_the_strip_fader() {
     use api::PluginKind;
@@ -2453,11 +2310,6 @@ fn a_tap_of_the_main_output_is_taken_ahead_of_the_strip_fader() {
 
 /// A bypassed plugin delivers nothing, rather than delivering the last block it
 /// rendered for as long as the routing stands.
-///
-/// The stale-buffer bug, which is invisible while a plugin keeps running: a tap
-/// scratch is only ever written when its plugin is run, so a slot taken out of
-/// circuit has to stop the delivery rather than leave one cycle's audio looping
-/// in the destination.
 #[test]
 fn a_bypassed_plugin_stops_delivering_its_tap() {
     use api::PluginKind;
@@ -2493,10 +2345,6 @@ fn a_bypassed_plugin_stops_delivering_its_tap() {
 }
 
 /// A track captures what actually arrived at the point it taps.
-///
-/// The point is what the whole feature turns on: a take is heard through exactly
-/// what it was recorded through, so what it recorded has to be what that point
-/// carried and nothing else.
 #[test]
 fn a_track_captures_the_point_it_taps() {
     let mut rig = Rig::builder()
@@ -2567,15 +2415,6 @@ fn a_track_plays_into_the_point_it_taps() {
 }
 
 /// **The head of the strip happens first, and `PreFader` is after it.**
-///
-/// Trim is the first gain a channel meets, so a take played in at the first of
-/// the four points is *not* put through it: the point is already past it, and
-/// what is injected there travels the rest of the strip as it stands.
-///
-/// It was the other way round — the injection was taken ahead of the head-of-
-/// strip pass — which made `PreFader` mean two different things at once: the
-/// meter and the pre-fader chain read the trimmed signal and a take recorded
-/// there did not.
 #[test]
 fn a_pre_fader_take_is_played_in_past_the_head_of_the_strip() {
     let mut rig = Rig::builder()
@@ -2607,12 +2446,6 @@ fn a_pre_fader_take_is_played_in_past_the_head_of_the_strip() {
 
 /// The other half of the same rule: a take recorded at `PreFader` holds the head
 /// of the strip, because the point is after it.
-///
-/// **Which is what makes recording and playing one back the identity** it is at
-/// every other point: the take holds the trim, and playing it in at the same
-/// point does not apply the trim again. Recorded ahead of the trim and played
-/// back through it, the round trip came out scaled — the one asymmetry among the
-/// four points.
 #[test]
 fn a_pre_fader_take_is_recorded_through_the_head_of_the_strip() {
     let mut rig = Rig::builder()
@@ -2679,11 +2512,6 @@ fn balance_does_not_place_a_pre_fader_take() {
 }
 
 /// **A track never records itself.**
-///
-/// The one rule the realtime half is built around: capture reads a point before
-/// playback sums into it, so a track armed and playing on the same point picks
-/// up what arrived rather than what it just contributed. Get this wrong and the
-/// take is a feedback path with a block of delay in it.
 #[test]
 fn a_track_does_not_record_its_own_playback() {
     let mut rig = Rig::builder()
@@ -2717,13 +2545,6 @@ fn a_track_does_not_record_its_own_playback() {
 }
 
 /// **A take played in past the fader is heard downstream, chain or no chain.**
-///
-/// The point between an input port's fader and its post-fader chain is the one
-/// place in the mixer that is never written anywhere, so injecting *after* it
-/// has to materialize the faded block and say that everything downstream should
-/// read that instead. With a chain present the chain does the materializing; the
-/// case that is easy to get wrong is a strip with no post-fader effects at all,
-/// where nothing else would have written it down.
 #[test]
 fn a_take_played_in_after_the_effects_is_heard_with_no_effects_there() {
     let mut rig = Rig::builder()
@@ -2794,10 +2615,6 @@ fn a_take_played_in_after_a_buss_effects_is_heard() {
 
 /// **A lane's mute is the lane's own**, and it silences what the lane plays
 /// without touching the strip it plays into.
-///
-/// It used to be the tapped strip's mute, which is a different question wearing
-/// the same word: silencing a channel takes what is live on it away with the
-/// takes. Here the output port is untouched and only the take goes.
 #[test]
 fn a_muted_lane_plays_nothing() {
     let mut rig = Rig::builder().output(Kind::Mono).build();
@@ -2831,10 +2648,6 @@ fn a_muted_lane_plays_nothing() {
 /// **Soloing a lane is muting the other lanes**, and that is the whole of what
 /// it means: it never reaches the desk's own solo, which is a question asked of
 /// strips and carries dim, cue and solo safe with it.
-///
-/// Two lanes into one output, so what is asserted is the *sum* falling to one
-/// of them — a solo that silenced nothing would read as the pair, and one that
-/// silenced everything as nothing at all.
 #[test]
 fn soloing_a_lane_silences_the_others() {
     let mut rig = Rig::builder().output(Kind::Mono).build();
@@ -2884,13 +2697,6 @@ fn soloing_a_lane_silences_the_others() {
 }
 
 /// **A route hears a take played in at or before its own tap, and not after.**
-///
-/// The boundary the three above sit on, pinned so it stays deliberate: a send
-/// tapping the middle of a strip does not hear something injected at the end of
-/// it. That is the same rule a post-fader *chain* follows — a route reading
-/// between the fader and the chain reads the block without it — and it is why a
-/// take played in at the end of a strip is silent through a send that was moved
-/// off the point sends default to.
 #[test]
 fn a_route_does_not_hear_a_take_played_in_past_its_own_tap() {
     let mut rig = Rig::builder()
@@ -2916,16 +2722,6 @@ fn a_route_does_not_hear_a_take_played_in_past_its_own_tap() {
 
 /// **And the strip's own meter moves the whole time it is doing so**, which is
 /// what makes the rule above read as a fault rather than as a rule.
-///
-/// A meter taps `PostFaderEffects` by default and a send made before livemix's
-/// default moved reads `PostFader`, so a take played in at the end of the strip
-/// lands exactly where the meter is watching and one point past where the send
-/// reads. Every symptom of "the bus is not receiving data even though it is
-/// linked" is in here: a moving meter, a silent bus, and two channels that
-/// differ only in a number nobody chose.
-///
-/// Asserted together because apart they are two correct behaviours, and it is
-/// the pair that is worth recognising.
 #[test]
 fn a_take_past_a_sends_tap_moves_the_meter_and_not_the_bus() {
     let mut rig = Rig::builder()
@@ -2960,11 +2756,6 @@ fn a_take_past_a_sends_tap_moves_the_meter_and_not_the_bus() {
 }
 
 /// **A lane records on its own arm, with no second flag to agree.**
-///
-/// The strip's record button is a proxy for the lanes tapping it — it arms them
-/// and is lit while any of them is armed — so anding the two was asking one
-/// question twice, and could only ever answer "no" when the derived half had
-/// drifted. A take that does not happen with nothing saying why.
 #[test]
 fn a_lane_records_on_its_own_arm() {
     let mut rig = Rig::builder().input(Kind::Mono).build();
@@ -2982,17 +2773,6 @@ fn a_lane_records_on_its_own_arm() {
 }
 
 /// **A take plays into a port with nothing patched to it.**
-///
-/// The bug this guards is the one that made a take dragged to another lane go
-/// silent. A strip is walked because the graph delivered something to it, and a
-/// livemix input with no links is a port the graph never visits — so the lane
-/// pointed at it was skipped whole and its take was heard nowhere, however loud
-/// it was and however it was routed downstream.
-///
-/// It is not a signal that is missing. There is nothing coming in, which is
-/// silence; what was missing is the strip being *run*, and a take is a reason to
-/// run it. Note the port is `unplug`ged rather than merely unfed — every rig
-/// port is delivered silence by default, which is the case that already worked.
 #[test]
 fn a_take_plays_into_a_port_the_graph_never_visits() {
     let mut rig = Rig::builder()
@@ -3018,14 +2798,6 @@ fn a_take_plays_into_a_port_the_graph_never_visits() {
 }
 
 /// And an output port with nothing routed into it.
-///
-/// Also already the case, and for a different reason from the bus: an output is
-/// walked because the graph handed it a buffer, which has nothing to do with
-/// whether anything inside the mixer fills it. Worth an assertion because it is
-/// the one of the three hosts where "nothing is routed to it" and "the graph is
-/// not driving it" really are two different things, and only the second is
-/// beyond reach — a port the graph gives no buffer for has nowhere to put a
-/// take, whatever the mixer does.
 #[test]
 fn a_take_plays_into_an_output_nothing_is_routed_to() {
     let mut rig = Rig::builder().output(Kind::Mono).build();
@@ -3041,10 +2813,6 @@ fn a_take_plays_into_an_output_nothing_is_routed_to() {
 }
 
 /// The same for a bus nothing feeds.
-///
-/// A bus is walked whatever is on it, so this is the case that already worked —
-/// asserted so it goes on working, since the fix next door is about *when* a
-/// strip is walked and a bus is the one host that answers that differently.
 #[test]
 fn a_take_plays_into_a_bus_nothing_feeds() {
     let mut rig = Rig::builder()
@@ -3064,11 +2832,6 @@ fn a_take_plays_into_a_bus_nothing_feeds() {
 }
 
 /// **Two lanes tapping two strips each play into their own.**
-///
-/// The lane is what decides where a take is heard — its strip and its point on
-/// it — so this is the last link in "a take dragged to another lane plays on
-/// that lane": everything before it is about which lane's ring the audio is
-/// read into, and this is about the ring going to the right place.
 #[test]
 fn each_lane_plays_into_the_strip_it_taps() {
     let mut rig = Rig::builder()
@@ -3103,10 +2866,6 @@ fn each_lane_plays_into_the_strip_it_taps() {
 }
 
 /// A track playing past the fader is not then scaled by it.
-///
-/// The point between an input port's fader and its post-fader chain is the one
-/// place in the mixer that is never written down, so injecting there forces the
-/// faded block to be materialized. If that is missed, the take is faded twice.
 #[test]
 fn a_take_played_after_the_fader_is_not_faded_again() {
     let mut rig = Rig::builder()
@@ -3136,12 +2895,6 @@ fn a_take_played_after_the_fader_is_not_faded_again() {
 }
 
 /// **A lane with nothing to play is not starving.**
-///
-/// An xrun is audio that did not arrive in time. A ring emptied on purpose — by
-/// a seek, or by an edit to what the lane plays — has nothing in it because it
-/// was told to have nothing, and it refills on the disk's own clock. Counted,
-/// the badge lit every time the playhead was dragged, which is a fault report
-/// nobody can use.
 #[test]
 fn a_lane_waiting_for_the_disk_is_not_an_xrun() {
     let mut rig = Rig::builder().output(Kind::Mono).build();
@@ -3170,11 +2923,6 @@ fn a_lane_waiting_for_the_disk_is_not_an_xrun() {
 }
 
 /// **A lane has no mute of its own — the strip it taps does.**
-///
-/// A lane plays back *into* a strip, so what silences it is that strip's mute,
-/// applied where the strip is walked. This is the assertion that the injection
-/// goes through it rather than around it: two mutes over one signal would be two
-/// answers to one question, and the audio thread was applying both.
 #[test]
 fn muting_the_tapped_strip_silences_what_a_lane_plays() {
     let mut rig = Rig::builder()
@@ -3235,13 +2983,6 @@ fn a_dropped_block_is_counted_as_an_xrun() {
 }
 
 /// **A seek empties what was read ahead.**
-///
-/// The disk side keeps a playback ring three quarters of a second ahead of the
-/// playhead, which is what makes pressing play immediate. A seek makes every
-/// frame of that the wrong audio — so the ring has to be *emptied*, not merely
-/// left unread for a cycle: the refill from the new position queues up behind
-/// whatever is still in there, and the take then plays late by the whole
-/// read-ahead. That is what "playback is not aligned with the playhead" was.
 #[test]
 fn a_seek_throws_away_what_was_read_ahead() {
     let mut rig = Rig::builder()
@@ -3282,10 +3023,6 @@ fn a_seek_throws_away_what_was_read_ahead() {
 
 /// The same, for a seek made while the transport is stopped — which is the
 /// commonest one there is: drag the playhead, then press play.
-///
-/// The generation was checked *after* the stopped early-return, so on this path
-/// the ring was never emptied at all and pressing play started with the whole
-/// read-ahead from wherever the playhead had been.
 #[test]
 fn a_seek_while_stopped_throws_away_what_was_read_ahead() {
     let mut rig = Rig::builder()
@@ -3320,13 +3057,6 @@ fn a_seek_while_stopped_throws_away_what_was_read_ahead() {
 }
 
 /// **Every one of an output port's four points plays a take.**
-///
-/// Reported as "playing tracks back on output ports does not work at all, for
-/// any tap: the meter moves but audio does not play", which is the shape of a
-/// fault where the take reaches the accumulator (so the strip's own tap sees it)
-/// and something after that drops it. Asked of all four rather than of the one
-/// that was described, because the claim was about all four and a test naming
-/// one would not have said so.
 #[test]
 fn every_point_on_an_output_port_plays_a_take() {
     for at in Insertion::ALL {
@@ -3347,11 +3077,6 @@ fn every_point_on_an_output_port_plays_a_take() {
 }
 
 /// And every one of an input port's, heard through the bus below it.
-///
-/// The post-fader pair is the interesting half — the point between the fader and
-/// the post-fader chain is the one place in the mixer never written down, so a
-/// take played into either has to force it into existence — and the send here
-/// reads the *end* of the strip, which is where a send actually defaults to.
 #[test]
 fn every_point_on_an_input_port_plays_a_take() {
     for at in Insertion::ALL {
@@ -3402,12 +3127,6 @@ fn every_point_on_a_bus_plays_a_take() {
 }
 
 /// **Two devices into one channel sum, they do not take turns.**
-///
-/// A strip patched to two capture endpoints is two transport ports landing on
-/// one channel. The cycle used to decide "first delivery overwrites, the rest
-/// add" per *port*, so the second one started over and copied across what the
-/// first had put there — patching a second device silently replaced the first
-/// instead of adding to it.
 #[test]
 fn two_devices_on_one_input_channel_are_summed() {
     let mut rig = Rig::builder()
@@ -3451,11 +3170,6 @@ fn two_devices_on_one_input_channel_are_summed() {
 
 /// **A MIDI channel routes through a whole cycle**, on the same four phases the
 /// audio one does and with none of its arithmetic.
-///
-/// The counterpart of `a_direct_out_reaches_the_output_without_a_bus`, which is
-/// the same route with samples on it — deliberately, because the point is that
-/// nothing about the *routing* changed: one input, one output, one direct out,
-/// and what arrives is what was handed over.
 #[test]
 fn a_midi_direct_out_carries_its_messages_through_a_cycle() {
     let mut rig = Rig::builder()
@@ -3495,10 +3209,6 @@ fn a_midi_direct_out_carries_its_messages_through_a_cycle() {
 }
 
 /// **Two sources into one destination interleave by when they happened.**
-///
-/// The MIDI answer to summing, and the reason a MIDI bus is a merge point rather
-/// than a mix: two keyboards patched to one synth is two streams of one
-/// timeline, and what leaves is both of them in order.
 #[test]
 fn two_midi_sources_into_one_output_interleave() {
     let mut rig = Rig::builder()
@@ -3527,10 +3237,6 @@ fn two_midi_sources_into_one_output_interleave() {
 }
 
 /// **What does not fit a cycle leads the next one**, rather than being lost.
-///
-/// A dropped note-off is a note that sounds until somebody finds it, so a
-/// destination that cannot take everything takes what it can and the mixer holds
-/// the rest. See `Events::commit`.
 #[test]
 fn a_midi_output_that_cannot_take_everything_carries_the_rest() {
     let mut rig = Rig::builder()
@@ -3575,12 +3281,6 @@ fn a_midi_output_that_cannot_take_everything_carries_the_rest() {
 }
 
 /// **Unticking a MIDI route stops it, and finishes what it was holding.**
-///
-/// Unrouting a direct out is a channel map that assigns nothing rather than a
-/// row that goes — which the audio path resolves per cycle, and which a MIDI
-/// path that ignored the map would sail straight past. Both ends are one
-/// channel, so the whole of that map is its one bit; reading it is what makes
-/// the tick in the matrix mean anything.
 #[test]
 fn unticking_a_midi_route_stops_it_and_finishes_the_note() {
     let mut rig = Rig::builder()
@@ -3614,12 +3314,6 @@ fn unticking_a_midi_route_stops_it_and_finishes_the_note() {
 
 /// **A source that is removed finishes what it left sounding**, on the cycle
 /// after.
-///
-/// The one case the cycle cannot see for itself: removing the port takes its
-/// routes and their trackers with it, so by the time the next cycle runs there
-/// is nothing left to walk. It cannot be said from the control plane either —
-/// what a cycle publishes is cleared at the top of it — so the tracker is handed
-/// over and drained on the way in. See `Processor::midi_pending`.
 #[test]
 fn removing_a_midi_source_finishes_the_notes_it_left() {
     let mut rig = Rig::builder()
@@ -3655,16 +3349,6 @@ fn removing_a_midi_source_finishes_the_notes_it_left() {
 /// the key was hit.** A cycle carrying something pins it to that reading; a
 /// cycle carrying nothing lets it fall at the rate the desk releases everything
 /// else.
-///
-/// That is what makes it legible beside an audio meter rather than a blinking
-/// light next to one.
-///
-/// **This test used to assert the opposite** — that a velocity of 1 read the
-/// same as a velocity of 127, because "what the bar says is that something came
-/// through". That was a true description of what the code did, and it is no
-/// longer what the desk is for: the user asked for the height to be the
-/// velocity. The ballistics half of the old test is kept exactly as it was,
-/// because that half was never in question.
 #[test]
 fn a_midi_meter_reads_how_hard_a_note_was_played_and_then_falls() {
     let mut rig = Rig::builder()
@@ -3718,11 +3402,6 @@ fn a_midi_meter_reads_how_hard_a_note_was_played_and_then_falls() {
 
 /// **A quiet note and no note at all have to look different**, and on a scale
 /// where velocity `0` is a real message that is not free.
-///
-/// This is the encoding the meter turns on: every message reads strictly above
-/// zero, so zero is left to mean the one thing no message ever says. A release
-/// is an event, and a desk that went blank on one would hide half of what a
-/// keyboard sends.
 #[test]
 fn every_midi_message_reads_above_the_silence_reserved_for_none() {
     let mut rig = Rig::builder()
@@ -3760,9 +3439,6 @@ fn every_midi_message_reads_above_the_silence_reserved_for_none() {
 
 /// **The loudest thing in the cycle is what the bar shows**, exactly as an audio
 /// meter shows a block's peak rather than its last sample.
-///
-/// A chord arrives inside one cycle, so a bar showing whichever note happened to
-/// be last would flicker on the order the keys were scanned in.
 #[test]
 fn a_midi_meter_shows_the_hardest_note_in_the_cycle() {
     let mut rig = Rig::builder()
@@ -3784,11 +3460,6 @@ fn a_midi_meter_shows_the_hardest_note_in_the_cycle() {
 
 /// **A MIDI bus is a merge point**: several keyboards in, one synth out, in the
 /// order things happened.
-///
-/// The counterpart of `two_midi_sources_into_one_output_interleave`, which is
-/// the same shape without the bus in the middle. A bus earns its place here for
-/// the reason it does on the audio side: it is a named thing to route to, with
-/// one mute over everything meeting at it.
 #[test]
 fn a_midi_bus_merges_its_sources_into_every_destination() {
     let mut rig = Rig::builder()
@@ -3852,12 +3523,6 @@ fn muting_a_midi_bus_finishes_every_destination() {
 }
 
 /// **What a control surface sends is heard and mixed nowhere.**
-///
-/// The ear is the delivery every mapping was waiting for: without it a desk
-/// with a device named, a role given and a mapping learned still does nothing
-/// when somebody turns a knob. It is deliberately not a strip — nothing here
-/// routes, meters or publishes it — so what this asserts is the pair: the
-/// control plane hears it, and no output does.
 #[test]
 fn what_a_control_surface_sends_reaches_the_control_plane() {
     let mut rig = Rig::builder()
@@ -3901,13 +3566,6 @@ fn what_a_control_surface_sends_reaches_the_control_plane() {
 }
 
 /// **Unticking a route mid-chord finishes what it started.**
-///
-/// The third way a path closes, after a mute and a removal, and the one that is
-/// easiest to miss in the cycle: unrouting does not remove the row, it empties
-/// the channel map. A cycle that asked only whether the row was there would go
-/// on delivering down a route nobody has, and one that noticed but said nothing
-/// would leave the chord sounding — which is the same stuck note a mute would
-/// have left, arriving by a different door.
 #[test]
 fn unrouting_a_midi_channel_finishes_the_notes_it_started() {
     let mut rig = Rig::builder()
@@ -3944,11 +3602,6 @@ fn unrouting_a_midi_channel_finishes_the_notes_it_started() {
 }
 
 /// **Muting a MIDI channel mid-chord finishes what it started.**
-///
-/// The one way a mute can make a desk *louder*: cut the path and every note of
-/// the chord goes on sounding on the far synth until somebody finds it. Said
-/// once, because releasing empties the tracker — a strip left muted does not
-/// repeat itself every cycle.
 #[test]
 fn muting_a_midi_channel_finishes_the_notes_it_started() {
     let mut rig = Rig::builder()
@@ -3992,10 +3645,6 @@ fn muting_a_midi_channel_finishes_the_notes_it_started() {
 }
 
 /// **A panic says stop whatever the tracker believes.**
-///
-/// It is reached for exactly when the record is wrong — a device unplugged
-/// mid-note, a message dropped on a link — so it goes out unconditionally, to
-/// every MIDI destination, including one nothing has ever routed to.
 #[test]
 fn a_panic_reaches_a_destination_nothing_has_played_through() {
     let mut rig = Rig::builder()
@@ -4028,10 +3677,6 @@ fn a_panic_reaches_a_destination_nothing_has_played_through() {
 }
 
 /// **After a panic the tracker is forgotten rather than released.**
-///
-/// The receivers have already been told to stop, so finishing those notes later
-/// would be note-offs for notes nothing is holding — harmless on most synths and
-/// wrong on any that counts them.
 #[test]
 fn a_panic_leaves_nothing_for_a_later_mute_to_finish() {
     let mut rig = Rig::builder()
@@ -4059,13 +3704,6 @@ fn a_panic_leaves_nothing_for_a_later_mute_to_finish() {
 }
 
 /// **A sequence matches by existing, and audio still has to agree on a rate.**
-///
-/// The rate check is what keeps a source that negotiated at 44100 from being
-/// read at the graph's 48000 and starving by the ratio. A MIDI event is placed
-/// against the cycle that carried it rather than sampled against a clock, so
-/// there is no second rate for it to be wrong about — and a MIDI port skipped
-/// for failing a rate comparison it has no answer to would be a channel that is
-/// patched, drawn, and silent, with nothing saying why.
 #[test]
 fn a_sequence_has_no_rate_to_disagree_about() {
     use super::Format;
