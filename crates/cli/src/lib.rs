@@ -1,25 +1,16 @@
 //! `livemixctl`: the mixer from a terminal.
 //!
-//! livemix's websocket API is the only way in — the browser uses it, and so does
-//! this. Nothing here is a second route to the model: a fader moved from a shell
-//! is `UpdateState` arriving on a socket, reported to every browser like anyone
-//! else's edit, which is what makes a script and a hand the same kind of client.
+//! livemix's websocket API is the only way in, and nothing here is a second route
+//! to the model: a fader moved from a shell is `UpdateState` arriving on a socket,
+//! reported to every browser like anyone else's edit.
 //!
-//! # Where livemix is
+//! There is no fixed address to assume — the default launch is `--bind
+//! localhost:0` — so the running mixer is asked, and `--url` or `LIVEMIX_URL`
+//! overrules that. See [`mod@locate`].
 //!
-//! There is no fixed address to assume: the default launch is `--bind
-//! localhost:0`, a port nobody chose. So the running mixer is asked — the tray
-//! already publishes the URL its Open entry goes to — and `--url` or
-//! `LIVEMIX_URL` overrules that where somebody knows better. See
-//! [`mod@locate`].
-//!
-//! # What it can reach
-//!
-//! Every strip that carries a fader — input and output ports, buses, DCAs —
-//! which is [`api::ControlTarget`], the same set the surface draws. A send is a
-//! fader too and is deliberately *not* here yet: it is named by a pair (which
-//! bus, from which port) and there is no one-word way to say that on a command
-//! line.
+//! It reaches every strip that carries a fader, which is [`api::ControlTarget`].
+//! A send is a fader too and is deliberately not here: it is named by a pair, and
+//! there is no one-word way to say that on a command line.
 
 mod channel;
 mod locate;
@@ -34,11 +25,6 @@ use self::channel::Selector;
 use self::state::Strips;
 
 /// How long to wait for livemix to state everything it is holding.
-///
-/// The burst is one message per port, bus, DCA and configuration value, so it is
-/// bounded by the size of the desk rather than by anything that can hang; this
-/// is only here so a socket that opens and then says nothing ends as an error
-/// rather than as a command that never returns.
 const STATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[derive(Parser)]
@@ -48,11 +34,6 @@ const STATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
     version
 )]
 pub struct Args {
-    /// Where livemix is listening, as `host:port`, `http://host:port` or
-    /// `ws://host:port/ws`.
-    ///
-    /// With nothing said, the running mixer is asked where it is; failing that,
-    /// the default address is tried.
     #[clap(long, global = true, env = "LIVEMIX_URL")]
     pub url: Option<String>,
     #[command(subcommand)]
@@ -61,17 +42,8 @@ pub struct Args {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// List every strip that carries a fader, and what it is set to.
     List,
-    /// Change what one strip is set to.
-    ///
-    /// Every flag left out is left alone, so this is a partial edit rather than
-    /// a restatement: gain, mute and solo travel to the server together (they
-    /// are one request, because a solo can move another strip's mute), and what
-    /// is not being changed is sent back as it was read.
     Set {
-        /// Which strip: its name, or its identifier. Prefix with `in:`, `out:`,
-        /// `bus:` or `dca:` where a name is used more than once.
         channel: String,
         #[command(flatten)]
         change: Change,
@@ -82,17 +54,12 @@ pub enum Command {
 /// muting a strip while pulling it down is one command and one round trip.
 #[derive(ClapArgs)]
 pub struct Change {
-    /// Where the fader goes, in decibels. `-inf` is all the way down.
     #[clap(long, allow_hyphen_values = true)]
     pub gain: Option<String>,
-    /// Whether the strip is muted.
     #[clap(long, num_args = 0..=1, default_missing_value = "true")]
     pub mute: Option<bool>,
-    /// Whether the strip is soloed.
     #[clap(long, num_args = 0..=1, default_missing_value = "true")]
     pub solo: Option<bool>,
-    /// Where the strip sits between its channels, from -1 (fully left) through
-    /// 0 (centred) to +1 (fully right).
     #[clap(long, allow_hyphen_values = true)]
     pub balance: Option<f32>,
 }
@@ -117,10 +84,6 @@ pub async fn run(args: Args) -> Result<()> {
 }
 
 /// One command against one livemix, answering whatever there is to print.
-///
-/// Split from [`run`] so that it can be called against a livemix started
-/// in-process, which is how this crate's own tests reach a real server without
-/// a subprocess and without a port anybody has to guess.
 pub async fn control(url: &str, command: Command) -> Result<Option<String>> {
     // Descriptive, for the reason `crates/web` asks for it: a configuration
     // value crosses as `musli::value::Value`, and decoding one asks the decoder
@@ -183,11 +146,6 @@ async fn talk(
 }
 
 /// Where to point the socket.
-///
-/// Said, then asked, then guessed; see [`mod@locate`] for what each of those
-/// three means. Whichever answers, it is put through [`websocket_url`], so a
-/// tray publishing an `http://` address and a person typing `host:port` reach
-/// the same place.
 async fn url(args: &Args) -> Result<String> {
     if let Some(url) = &args.url {
         return Ok(websocket_url(url));
@@ -205,10 +163,6 @@ async fn url(args: &Args) -> Result<String> {
 }
 
 /// The three spellings of one address, said the one way the socket wants.
-///
-/// A person reaches for whichever of them is already on the screen — the
-/// `host:port` livemix logs, the `http://` a browser is showing — and none of
-/// them is wrong about where livemix is.
 fn websocket_url(url: &str) -> String {
     let url = url.trim();
 
