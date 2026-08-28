@@ -54,11 +54,6 @@ pub async fn rename_bus(driver: &mut TestDriver, _: &mut Session) -> Result<()> 
 
 /// **Whether the desktop offers a strip as a volume control is a keyed setting**
 /// on the strip, edited where everything else about what a strip *is* is edited.
-///
-/// The reload is what makes this worth a test: `desktop` is stored in
-/// `bus_config` rather than as a column, and off is a written `0` rather than
-/// a missing row — so a strip taken back out of the panel has to *stay* out
-/// across a restart rather than coming back on the stored `1`.
 #[tracing::instrument(skip_all)]
 pub async fn a_strip_is_offered_to_the_desktop_and_taken_back(
     driver: &mut TestDriver,
@@ -88,13 +83,6 @@ pub async fn a_strip_is_offered_to_the_desktop_and_taken_back(
 
 /// **Standing a port in the graph as a node of its own is a port's question and
 /// nobody else's**, and it survives a restart on the same terms `desktop` does.
-///
-/// A bus is checked in the same test rather than in one of its own, because what
-/// is being asserted is the *pair*: a media class is carried by a node and what a
-/// node exposes is ports, so a bus has nothing to stand as — and the way that
-/// shows up is the switch being absent there while `desktop`, which every fader
-/// answers, is still present beside it. Two tests could each pass while the
-/// switch was drawn on both.
 #[tracing::instrument(skip_all)]
 pub async fn only_a_port_can_stand_as_its_own_device(
     driver: &mut TestDriver,
