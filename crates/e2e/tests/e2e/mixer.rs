@@ -1,9 +1,5 @@
 //! What one mixer shows is the mixer's own, and it is said while the controller is
 //! unlocked.
-//!
-//! Both of these go through the edit lock, because that is where every decision
-//! about the arrangement now lives: which strips a view holds, and which inputs
-//! feed a bus. Locked, the controller is faders and nothing else.
 
 use e2e::prelude::*;
 
@@ -28,12 +24,6 @@ const SENDS_TITLE: &str = "[data-test='sends-title']";
 
 /// The Edit toggle of the mixer showing a bus's sends, and its close button,
 /// both named through the window they are in.
-///
-/// A sends mixer is a mixer of its **own**, so once one is up there are two
-/// pencils on screen and neither of them is "the" pencil: each guards the
-/// arrangement under its own titlebar, which is the whole reason the lock is
-/// asked per view. The window is found by what it is showing, since its
-/// identifier is drawn at random and is not something a test can spell.
 const SENDS_EDIT: &str =
     "//*[@data-window][.//*[@data-test='sends-title']]//*[@data-test='mix-edit']";
 
@@ -44,19 +34,11 @@ const SENDS_CLOSE: &str =
 /// showing what it feeds by its heading rather than by its identifier, which is
 /// drawn at random. Two mixers of routes can be up at once, one per direction,
 /// which is exactly what has to be told apart.
-///
-/// The headings are `What feeds X` and `What X feeds`, one question asked both
-/// ways round, so what tells them apart is which word comes first.
 const RECEIVES_EDIT: &str = "//*[@data-window][.//*[@data-test='sends-title']\
      [starts-with(text(),'What feeds ')]]//*[@data-test='mix-edit']";
 
 /// The bus strip on the desk, and its menu button, in the mixer that is *not*
 /// showing a bus's sends.
-///
-/// Scoped for the same reason the two above are, from the other side: a sends
-/// mixer draws the bus it is showing as well, so once one is up every plain
-/// strip selector matches twice. Before one is up this still names the only
-/// mixer there is, so it reads the same either way.
 const MAIN_BUS_MENU: &str = "//*[@data-window][not(.//*[@data-test='sends-title'])]\
      //strip[@data-target-type='bus']//*[@data-test='strip-menu']";
 
@@ -76,12 +58,6 @@ const STRIP_LINK: &str = "[data-test='strip-link']";
 const INPUT_PORTS: &str = "strip[data-target-type='port']";
 
 /// Every strip's name band, and the ones the browser will pick up.
-///
-/// The band is the drag handle and the whole of it: `draggable` is what decides
-/// whether a gesture starting there is a drag at all, so counting the marked
-/// bands against all of them says which strips can be moved without depending on
-/// a drag actually being driven — which WebDriver cannot do for HTML5
-/// drag-and-drop.
 const STRIP_BANDS: &str = "strip > channel";
 const STRIP_HANDLES: &str = "strip > channel[draggable='true']";
 
@@ -94,25 +70,12 @@ const SENDS_HANDLES: &str =
 
 /// The menu button on a port strip **of the desk**, which is where both
 /// directions a strip is looked along now live.
-///
-/// It used to be the two buttons themselves, taken by `not(.unavailable)` —
-/// which also happened to say *which* strip was being pressed, since only an
-/// input offers sends and only an output offers receives. A menu button is the
-/// same button on every strip, so what tells them apart here is the order the
-/// ports were made in, which is what every test below already decides.
-///
-/// Scoped to the mixer that is not showing routes for the reason
-/// [`MAIN_BUS_MENU`] is: a routes window draws the strip it is *about* at the
-/// head of its run, so once one is up every port-strip selector matches there
-/// too and an index counts strips in two windows at once.
 const PORT_MENUS: &str = "//*[@data-window][not(.//*[@data-test='sends-title'])]\
      //strip[@data-target-type='port']//*[@data-test='strip-menu']";
 
-/// What every strip in a route section calls itself, in the order the run is
-/// drawn in. Scoped to the window showing routes for the reason the two above
-/// are: the desk is still on screen behind it and every plain strip selector
-/// matches there too. The name band holds a glyph and a name, and only the
-/// second of them is a bare `span`.
+/// What every strip in a route section calls itself, in draw order. Scoped to the
+/// routes window, the desk being still on screen behind it. Only the name is a
+/// bare `span`; the band also holds a glyph.
 const ROUTE_NAMES: &str = "//*[@data-window][.//*[@data-test='sends-title']]\
      //strip/channel/span[not(@class)]";
 
@@ -137,23 +100,12 @@ const PAGE: &str = "[data-test='mix-page']";
 const PAGE_ACTIVE: &str = "[data-test='mix-page'].active";
 
 /// The menu button on an input strip, and on a send strip.
-///
-/// Both presses about whether a strip is on the controller at all — hidden from
-/// this view, or taken off the mixer entirely — live behind it now: they are
-/// decisions about the arrangement, made once and left, and the column is for
-/// what a hand goes to while a mix is running.
 const PORT_TOOLS: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
 const SEND_TOOLS: &str = "strip[data-target-type='bus-input'] [data-test='strip-menu']";
 
 /// Locked, a mixer is faders: the row that says what this view shows — its name,
 /// the group toggles, the page size — belongs to the arrangement rather than to
 /// the mix, so it appears with the edit lock and goes with it.
-///
-/// **What the lock does not gate is the strip's own menu.** Hiding a strip and
-/// taking it off the desk live there, and a menu is already two presses from a
-/// running mix; behind the lock as well they were four, for the ordinary reason
-/// to open the menu at all. What guards the destructive one is its prompt, which
-/// is a better guard than a mode — a mode only asks you to have turned it on.
 #[tracing::instrument(skip_all)]
 pub async fn what_a_view_shows_is_said_only_while_unlocked(
     driver: &mut TestDriver,
@@ -188,16 +140,6 @@ pub async fn what_a_view_shows_is_said_only_while_unlocked(
 /// **Putting two channels the right way round is not a decision that wants a
 /// mode.** A strip is dragged into place on a locked controller, like every other
 /// mixer there is.
-///
-/// It is the one arrangement edit that needs no guard: a drag is taken hold of
-/// by the *name band* — never by a fader, never by a switch — so no hand
-/// reaching for a control can start one by accident, and the worst a wrong drop
-/// costs is a second drag. What the lock still guards is what a view *holds*:
-/// adding a strip, taking one off, hiding one from this mixer.
-///
-/// The handle is the assertion, since HTML5 drag-and-drop is not a gesture
-/// WebDriver can drive. A band the browser will not pick up is a strip that
-/// cannot be moved, whatever the handlers behind it say.
 #[tracing::instrument(skip_all)]
 pub async fn a_strip_is_dragged_into_place_without_unlocking(
     driver: &mut TestDriver,
@@ -219,11 +161,9 @@ pub async fn a_strip_is_dragged_into_place_without_unlocking(
     driver.find_one_by(EDIT).await?.click().await?;
     driver.wait_count(EDIT_BAR, 0).await?;
 
-    // A route is the exception, and stays one: it stands beside the strip whose
-    // routes are on show, in a run that is the model's own, so there is nowhere
-    // on the controller for it to be moved among. The bus's own strip is drawn at
-    // the head of that run and is still a strip, so the window holds two bands
-    // and one handle.
+    // A route is the exception: it stands in a run that is the model's own, so
+    // there is nowhere for it to be moved among. The bus's own strip heads that run
+    // and is still a strip, so the window holds two bands and one handle.
     driver
         .strip_menu(By::XPath(MAIN_BUS_MENU), 0, "sends")
         .await?;
@@ -239,10 +179,6 @@ pub async fn a_strip_is_dragged_into_place_without_unlocking(
 /// showing the sends feeding that bus and saying whose they are. Unlocked, every
 /// input is there whether or not it is routed, each with the button that makes
 /// the route.
-///
-/// A mixer rather than the inputs section given over in place, which is what it
-/// used to be: a desk shows you the sends *and* the inputs, and a section that
-/// has to be handed back is one you cannot work either side of.
 #[tracing::instrument(skip_all)]
 pub async fn sends_open_in_a_mixer_of_their_own_and_are_wired_from_there(
     driver: &mut TestDriver,
@@ -294,11 +230,9 @@ pub async fn sends_open_in_a_mixer_of_their_own_and_are_wired_from_there(
     driver.wait_count(INPUT_STRIPS, 1).await?;
     driver.wait_count(STRIP_LINK, 1).await?;
 
-    // Read from the bus's side, the far end of a send is its *source*, so
-    // that is what it is called here. The same link is called "main" in the
-    // run read from the port's side; one send, two names, neither of them
-    // the strip the run is already titled after. The bus itself is drawn
-    // below the run, which is what a send is read beside.
+    // Read from the bus's side, the far end of a send is its source, so that is
+    // what it is called here; the same link is "main" read from the port's side.
+    // The bus itself is drawn below the run.
     driver
         .wait_texts(By::XPath(ROUTE_NAMES), ["main", "input1"])
         .await?;
@@ -325,12 +259,9 @@ pub async fn sends_open_in_a_mixer_of_their_own_and_are_wired_from_there(
     driver.wait_count(INPUT_STRIPS, 0).await?;
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
 
-    // Pressing the bus again only ever *opens*, like every press that names
-    // what to look at: a window already up is not an answer to close it.
-    // The inputs never went anywhere, so there is nothing to hand back.
-    //
-    // The desk is brought forward first: the routes mixer opened as a tab
-    // beside it, so it is behind one now.
+    // Pressing the bus again only opens: a window already up is not an answer to
+    // close it. The desk is brought forward first, the routes mixer having opened
+    // as a tab beside it.
     driver.raise_tab("Mixer").await?;
     driver
         .strip_menu(By::XPath(MAIN_BUS_MENU), 0, "receives")
@@ -351,17 +282,6 @@ pub async fn sends_open_in_a_mixer_of_their_own_and_are_wired_from_there(
 }
 
 /// **Every channel is between two sets of strips, and both are on offer.**
-///
-/// The gesture that used to be a bus's alone now reads either way and for any
-/// channel: an input port says what it sends to, an output port says what feeds
-/// it, and a bus does both. Which side a strip offers is decided by which side
-/// has an answer — nothing inside livemix feeds an input port, and an output
-/// port feeds nothing inside it, so the button on that side is *absent* rather
-/// than opening an empty run.
-///
-/// The routes drawn are the fader-less kind, which is the other half of the
-/// change: a bus destination and a direct out carry no level, so what the strip
-/// shows is the far end's name and meter and the one button that wires it.
 #[tracing::instrument(skip_all)]
 pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
     driver: &mut TestDriver,
@@ -381,16 +301,10 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
         .await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
-    // **Every channel strip offers both**, one press in: the two directions
-    // live in the strip's own menu now, which is where everything about a
-    // strip that is set once and left has gone. What differs is which of
-    // them has an answer — an input only sends, an output only receives, and
-    // a bus does both — and the side with none is drawn *unavailable* rather
-    // than left out, so one strip's menu is the same shape as the next's.
-    //
-    // Read a strip at a time because only one menu is ever up; the run
-    // itself is what the strips said before this moved, and what is worth
-    // holding is that neither side is ever simply missing.
+    // Every channel strip offers both, one press in. What differs is which has an
+    // answer — an input only sends, an output only receives, a bus does both — and
+    // the side with none is drawn unavailable rather than left out. Read a strip at
+    // a time, only one menu ever being up.
     for (menu, index, empty) in [
         (INPUT_PORTS, 0, "receives"),
         (INPUT_PORTS, 1, "sends"),
@@ -433,20 +347,16 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
         .wait_count("strip[data-target-type='direct']", 1)
         .await?;
 
-    // **And each is named after the far end**, which is the whole of what
-    // the run says: read from the source's side, a send is the *bus* it
-    // feeds. Named after the source instead, every strip here would carry
-    // the name of the one port the section is already titled after, with
-    // nothing anywhere saying which bus any of them went to.
+    // And each is named after the far end: read from the source's side, a send is
+    // the bus it feeds. Named after the source, every strip here would carry the
+    // name of the port the section is already titled after.
     driver
         .wait_texts(By::XPath(ROUTE_NAMES), ["input1", "main", "output1"])
         .await?;
 
-    // **A route rides the far end's fader**, which is the only level there
-    // is: the model carries no gain on a link, and what moves a direct out
-    // is the source strip's own. So the fader, the mute and the solo are
-    // there and they are that strip's — which is what the address on them
-    // says, and is why a controller holding that fader recognises it here.
+    // A route rides the far end's fader, which is the only level there is: the
+    // model carries no gain on a link. The address on the fader, mute and solo says
+    // so, which is why a controller holding that fader recognises it here.
     driver
         .wait_count("strip[data-target-type='direct'] fader", 1)
         .await?;
@@ -553,11 +463,6 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
 /// end.** The bus's own side of that is asserted above; this is the same link
 /// seen from the input port feeding it, which is the reading with no test until
 /// now.
-///
-/// Locked, a route section is what is *there* — so a send that has just been
-/// wired has to still be drawn once the pencil goes back down. It is the whole
-/// of what that section is for: the sends a channel actually has, with the
-/// faders that ride them.
 #[tracing::instrument(skip_all)]
 pub async fn an_input_ports_sends_survive_the_lock(
     driver: &mut TestDriver,
@@ -599,20 +504,6 @@ pub async fn an_input_ports_sends_survive_the_lock(
 }
 
 /// **One routes mixer, aimed somewhere else.**
-///
-/// A press naming a strip's routes is a press naming what to *look at*, so the
-/// answer is the panel that is already there with something else in it — the
-/// same reading `WindowKind::same_window` gives the routing, rules and links
-/// windows. One per strip was a stored view and a stored window for every strip
-/// a hand had ever pressed, each with a page size and a set of hidden strips
-/// nobody chose, stacking up as tabs for as long as the desk was worked on.
-///
-/// Counted in *tabs*, because that is the only thing that tells one box holding
-/// two windows from one holding three: a window behind another is not rendered,
-/// so the panel would look the same either way. A routes mixer docks centre with
-/// the mixer it was opened from, so two is the answer throughout — the desk and
-/// the one panel being re-aimed — and what it is aimed at is read off the tab
-/// that is up, which is where a tabbed window carries its name.
 #[tracing::instrument(skip_all)]
 pub async fn one_mixer_shows_whichever_routes_were_asked_for(
     driver: &mut TestDriver,
@@ -654,20 +545,6 @@ pub async fn one_mixer_shows_whichever_routes_were_asked_for(
 
 /// **Where a route is taken from is the route's own, and it is set where the
 /// route is drawn.**
-///
-/// A send and a direct out are each taken off a *strip*, and a strip has four
-/// points; which one travels is the ordinary pre/post-fader question every desk
-/// asks of a send. A bus's destination is the one route with no answer, because
-/// what it is handed is the finished mix and there is nothing before it left to
-/// read — so that strip carries no such button, which is the rule every other
-/// control here follows.
-///
-/// **It stands on the route's own rail**, beside the meter's tap, rather than
-/// behind the menu every other strip keeps its tap in. A route is not a strip
-/// whose tap is set once and left: where it reads decides what actually travels,
-/// and a send taken from before a take is played in carries the strip without
-/// it — a bus that is silent while the strip's meter moves, with the one control
-/// that explains it two presses away on a strip drawn only in a run of routes.
 #[tracing::instrument(skip_all)]
 pub async fn a_route_says_where_it_is_taken_from(
     driver: &mut TestDriver,
@@ -714,11 +591,8 @@ pub async fn a_route_says_where_it_is_taken_from(
         )
         .await?;
 
-    // Wired first, so that what follows survives the controller being locked:
-    // choosing a point on a route that is not wired says what it *will*
-    // read and leaves it unwired, which is the whole reason the row it makes
-    // assigns nothing. The link is one of the presses that stayed on the
-    // strip: it is what a hand is doing while the routes are on screen.
+    // Wired first, so what follows survives the controller being locked: choosing a
+    // point on an unwired route says what it will read and leaves it unwired.
     driver
         .press_nth(
             "strip[data-target-type='direct'] [data-test='strip-link']",
@@ -813,16 +687,6 @@ pub async fn hiding_a_strip_shows_on_the_controller_that_asked(
 
 /// **The two questions a strip is read for, a row each**: where the fader has
 /// been pushed, and how loud that came out.
-///
-/// Both stand on a ground at control height, so they read as part of the run of
-/// buttons above them rather than as a caption somebody put there — which is
-/// what a bare bold number between two rows of blocks was. Neither says `dB`:
-/// there is no room for it on a strip sixty-four pixels wide, and the fader's
-/// own scale says it an inch below.
-///
-/// The peak's *band* is asserted at silence only, which is all a suite running
-/// livemix without audio can see; where the bands meet is `meter::peak_band`'s
-/// own test.
 #[tracing::instrument(skip_all)]
 pub async fn a_fader_reads_out_its_position_and_its_peak(
     driver: &mut TestDriver,
@@ -848,12 +712,9 @@ pub async fn a_fader_reads_out_its_position_and_its_peak(
         .wait_count(&format!("{READOUTS} [data-test='peak'].under"), 1)
         .await?;
 
-    // **The peak is pressable, and says so.** A held marker is the one reading
-    // here that goes stale — it is the loudest moment of whatever has already
-    // happened — so clearing it is how the question gets asked again from now.
-    // What is asserted is the affordance and that the press lands: a suite
-    // running livemix without audio never sees a peak above silence, so there
-    // is no marker for it to be seen falling from.
+    // The peak is pressable and says so, a held marker being the one reading here
+    // that goes stale. What is asserted is the affordance and that the press lands:
+    // a suite without audio never sees a peak above silence.
     driver
         .wait_count(&format!("{READOUTS} [data-test='peak'].clickable"), 1)
         .await?;
@@ -868,11 +729,8 @@ pub async fn a_fader_reads_out_its_position_and_its_peak(
         .wait_count(&format!("{READOUTS} [data-test='peak'].under"), 1)
         .await?;
 
-    // And both stand on a ground, which is the whole of what "not a caption"
-    // means here.
-    // Both are a `readout` — the position and the peak are the same reading
-    // twice over and are drawn the same — so each is named by what it says
-    // rather than by its element.
+    // And both stand on a ground, which is what "not a caption" means here. Both
+    // are a `readout`, so each is named by what it says rather than by its element.
     for selector in [
         format!("{READOUTS} > [data-test='position']"),
         format!("{READOUTS} > [data-test='peak']"),
@@ -893,17 +751,6 @@ pub async fn a_fader_reads_out_its_position_and_its_peak(
 }
 
 /// **A row of tabs is part of the titlebar, and says which window is up.**
-///
-/// The strip used to be a row of its own outside the frame, which made a box
-/// holding two windows a taller thing than one holding one and left the row
-/// hanging over the panel it belonged to. A tab names a window and so does a
-/// titlebar: there is one row now, and which of the two it draws depends only on
-/// how many windows are in the box.
-///
-/// Asserted as grounds rather than as a picture, because that is the whole of
-/// what a row of tabs has to say: the one that is up is lighter than the bar it
-/// stands in, and every other one melts into it. Six equally-lit buttons say
-/// neither.
 #[tracing::instrument(skip_all)]
 pub async fn a_tab_row_is_part_of_the_titlebar(
     driver: &mut TestDriver,
@@ -1037,15 +884,6 @@ pub async fn a_tab_row_is_part_of_the_titlebar(
 
 /// **A channel's rules are one press from its strip**, on the row under the one
 /// that shows its links.
-///
-/// The two are halves of one question — what a port is wired to *now*, and what
-/// it asks to be wired to — and only the first had a way in. A rule outlives the
-/// device it names, so the case that most wants the second is exactly the one
-/// where the patchbay has nothing to show, and reaching it meant opening the
-/// patchbay anyway and finding the button in it.
-///
-/// Narrowed to the strip it was opened from, which is the whole of what "its
-/// rules" means: `RulesFilter::Port` is part of the window's identity.
 #[tracing::instrument(skip_all)]
 pub async fn a_strips_menu_opens_its_own_rules(
     driver: &mut TestDriver,
@@ -1078,19 +916,6 @@ pub async fn a_strips_menu_opens_its_own_rules(
 }
 
 /// **A mixer given over to a run of routes is that run and nothing else.**
-///
-/// The run stands where the inputs would, and the rest of the desk used to stand
-/// beside it — so a window opened to answer "what does this channel feed" came
-/// up holding the buses, the outputs and the DCAs as well, each with the slot
-/// that makes another one. Adding a bus from inside a question about routing is
-/// not something anybody meant to do, and the groups around the answer are the
-/// answer's competition.
-///
-/// Nor is there anything to say about what it shows: every control on the edit
-/// bar is about which strips a *view* holds, and this one holds what the channel
-/// can be fed by or feeds, all of it. Unlocking still means something — it is
-/// what puts the link button on every route that could be wired — which is what
-/// the last half of this asserts.
 #[tracing::instrument(skip_all)]
 pub async fn a_routes_mixer_is_one_run_and_nothing_else(
     driver: &mut TestDriver,
@@ -1141,13 +966,6 @@ pub async fn a_routes_mixer_is_one_run_and_nothing_else(
 }
 
 /// **Removing a strip is asked about, from inside the menu that armed it.**
-///
-/// The bin used to be a row at the top of the column, one line above the name
-/// and two above the mutes — the one press on a strip that cannot be pressed
-/// again to undo it, sitting where the hand is already working. It is the last
-/// row of the strip's menu now, and the prompt has to land *over* that menu:
-/// both are drawn through the portal at the root of the document and both stand
-/// at the same height off the page, so the one written last is the one on top.
 #[tracing::instrument(skip_all)]
 pub async fn removing_a_strip_is_asked_about_from_its_menu(
     driver: &mut TestDriver,
@@ -1297,10 +1115,6 @@ pub async fn a_turned_page_is_remembered_across_a_reload(
 /// being used that way for as long as that bus is being worked on, and a controller
 /// that came back showing its inputs is a controller that forgot what it was set
 /// to.
-///
-/// A reload is the only way to ask what the *server* holds: everything drawn
-/// after an edit is this browser's own copy, since a change is never reported
-/// back to whoever made it.
 #[tracing::instrument(skip_all)]
 pub async fn send_to_fader_is_remembered_across_a_reload(
     driver: &mut TestDriver,
@@ -1512,16 +1326,6 @@ pub async fn the_status_bar_opens_another_mixer(
 
 /// Every window the toolbar can open is a **named row of one menu**, grouped
 /// by what it is about, and a row says in words what its picture opens.
-///
-/// This is the whole of what the change bought, so it is what is asserted: the
-/// bar carries one button rather than nine glyphs, the rows read as names, and
-/// routing is a section of its own with the signal's own order down it. A run of
-/// icons would still have passed a test that only checked that the windows can
-/// be opened.
-///
-/// The last look is the one worth having: a row is *marked* once its window is
-/// up, which is what the lit glyph used to say and is the only thing in the menu
-/// that has to be read back out of the model.
 #[tracing::instrument(skip_all)]
 pub async fn the_status_bar_opens_every_window_from_one_menu(
     driver: &mut TestDriver,
@@ -1606,11 +1410,6 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
 
 /// A fader's travel is the whole point of a mixer, so a strip takes the height
 /// of the window it is in rather than the height of its own controls.
-///
-/// This is worth a test because it breaks *silently*: the strips still render,
-/// still work, and simply end up stubs in a window with room to spare. It broke
-/// when the workspace stopped being a grid whose one row was `1fr` and became a
-/// flex column, where filling has to be asked for.
 #[tracing::instrument(skip_all)]
 pub async fn strips_fill_the_height_of_the_window_they_are_in(
     driver: &mut TestDriver,
@@ -1673,12 +1472,6 @@ pub async fn the_last_mixer_can_be_closed(driver: &mut TestDriver, _: &mut Sessi
 
 /// A maximized window is drawn over the whole workspace, so nothing else in it
 /// can be seen.
-///
-/// **Measured, because the failure is a sliver.** A box laid out inside its own
-/// dock covers that dock and leaves the rest of the row showing, which looks
-/// like a maximize that half worked — and which of the two it is depends on
-/// which dock the window happened to be in, so it is exactly the kind of thing
-/// that passes a glance.
 #[tracing::instrument(skip_all)]
 pub async fn a_maximized_window_covers_the_workspace(
     driver: &mut TestDriver,
@@ -1718,12 +1511,9 @@ pub async fn a_maximized_window_covers_the_workspace(
              workspace, so what is behind it is still on screen"
     );
 
-    // **And it paints what it covers.** Covering the room is only half of
-    // it: a box is a tab strip and a panel, and only the panel has a
-    // background of its own — so a maximized box with tabs was a band of
-    // nothing across the top through which the titlebar of the window
-    // behind could be read. Which is exactly what "still visible" looked
-    // like, and exactly what a rectangle comparison cannot see.
+    // And it paints what it covers: only the panel has a background of its own, so
+    // a maximized box with tabs left a band of nothing across the top through
+    // which the window behind could be read.
     let ground = box_.css("background-color").await?;
 
     ensure!(
@@ -1742,11 +1532,6 @@ const TAB_TEXT: &str = ".window-tabs .tab:not(.tab-ghost) .tab-text";
 const FIRST_TAB: &str = ".window-tabs .tab:first-child";
 
 /// **A tab being dragged along its own row gives its place to its own ghost.**
-///
-/// The ghost says where the drop lands; the tab says where it is now. Both at
-/// once is one tab drawn twice, in a row that is a tab longer than it can end up
-/// — and the thing being aimed along is that row. Aimed at another box, the tab
-/// stays where it is, because a drag moves nothing until it is dropped.
 #[tracing::instrument(skip_all)]
 pub async fn a_tab_dragged_along_its_row_is_replaced_by_its_ghost(
     driver: &mut TestDriver,
@@ -1807,20 +1592,6 @@ pub async fn a_tab_dragged_along_its_row_is_replaced_by_its_ghost(
 
 /// **A window's titlebar is the drop region, not the window — and what it offers
 /// is the tab it would make.**
-///
-/// A drop is measured against a titlebar or a tab strip and nothing else
-/// (`tab_target_at`), but the offer was drawn by ringing the whole panel — so a
-/// window aimed at anywhere in its body lit up and then refused, which is a
-/// controller saying one thing and doing another. This is that difference: the same
-/// carry, aimed at the body and then at the bar above it, answering nothing and
-/// then answering.
-///
-/// What it answers *with* is the second half. A ring said "something is offered"
-/// without saying what, so joining a box was drawn one way when the box already
-/// had tabs (the ghost, standing in the row at the place it would take) and
-/// another way when it held one window. A box being offered a drop grows its
-/// strip now, so the picture is the ghost either way — the same one dragging a
-/// tab along its own row gives.
 #[tracing::instrument(skip_all)]
 pub async fn a_titlebar_is_the_drop_region_and_the_body_is_not(
     driver: &mut TestDriver,
@@ -1904,11 +1675,6 @@ pub async fn a_titlebar_is_the_drop_region_and_the_body_is_not(
 }
 
 /// **A window opened while one is maximized joins it as a tab.**
-///
-/// A maximized box is drawn over the whole workspace, so a window placed into a
-/// dock behind one opens where nothing can be seen: the press does something and
-/// the something is invisible until the box is un-maximized, which reads exactly
-/// like a button that does nothing.
 #[tracing::instrument(skip_all)]
 pub async fn a_window_opened_over_a_maximized_one_joins_it(
     driver: &mut TestDriver,
@@ -1944,18 +1710,6 @@ pub async fn a_window_opened_over_a_maximized_one_joins_it(
 }
 
 /// **A titlebar answers a drop over the whole of itself, tabs or no tabs.**
-///
-/// A box with two windows in it draws a row of tabs *inside* its titlebar, where
-/// the title would have been — and the strip is only as wide as its own tabs, so
-/// the rest of the bar is empty space and the window's own buttons. What was
-/// measured for the drop was the strip wherever there was one, which left every
-/// pixel of that head past the last tab answering nothing: a window aimed there
-/// fell through to the dock band underneath and stood a *second box* up over the
-/// one it was aimed at. Dropping on a tab made a tab; dropping on the titlebar
-/// two centimetres to the right of it made a window on top of it.
-///
-/// Which is one rule, said here on the half that was wrong: the bar is the
-/// target, and standing a box over another is aimed at the gap above it.
 #[tracing::instrument(skip_all)]
 pub async fn a_titlebar_past_its_tabs_still_offers_a_tab(
     driver: &mut TestDriver,
@@ -2011,11 +1765,9 @@ pub async fn a_titlebar_past_its_tabs_still_offers_a_tab(
         (tabs.y + tabs.height / 2.0) as i64,
     );
 
-    // **By the name, not by the middle of the bar.** A titlebar is a name and
-    // then its buttons, and on a side dock's narrow one the middle is one of
-    // those buttons: pressing there is a press on the button rather than the
-    // start of a carry. The name fills what the buttons leave (`flex: 1`), so it
-    // is what a hand takes hold of.
+    // By the name, not the middle of the bar: on a side dock's narrow titlebar the
+    // middle is one of the buttons. The name fills what the buttons leave, so it is
+    // what a hand takes hold of.
     let carried = driver
         .find_one_by("[data-window='settings'] .window-title-text")
         .await?;
@@ -2043,14 +1795,6 @@ pub async fn a_titlebar_past_its_tabs_still_offers_a_tab(
 }
 
 /// **The playhead reads the same wherever it is drawn.**
-///
-/// It is one component in two places — the head of the tracks window and the
-/// toolbar — which is exactly the claim that was false on sight: the bar made
-/// everything in it bold, so the same reading came out as two different controls
-/// depending on which one you were looking at.
-///
-/// Asserted on the computed style rather than on the markup, because that is
-/// where the difference was: nothing about the component differed at all.
 #[tracing::instrument(skip_all)]
 pub async fn the_playhead_reads_the_same_in_both_places(
     driver: &mut TestDriver,
@@ -2104,17 +1848,6 @@ pub async fn the_playhead_reads_the_same_in_both_places(
 
 /// **A strip is what a hand reaches for while a mix is running, and nothing
 /// else.**
-///
-/// A strip is a column the width of a fader, read across a run of twenty of
-/// them, so every button standing in it is one more thing to look past to find
-/// the mute. What it keeps is the fader, mute, solo, arm, the analyzer, the
-/// effects rail and the controller's own eye and bin; what it is *set up* with —
-/// what it is, where it is wired, what feeds it, its polarity, trim, balance and
-/// where it is metered — is one press further in.
-///
-/// Asserted from both sides, because only one of them is the point: a control
-/// that had quietly stayed on the strip as well would pass a test that only
-/// looked in the menu.
 #[tracing::instrument(skip_all)]
 pub async fn a_strips_settings_are_behind_its_menu(
     driver: &mut TestDriver,
@@ -2142,11 +1875,9 @@ pub async fn a_strips_settings_are_behind_its_menu(
     // The strip itself carries one of them: the button that opens the rest.
     driver.wait_count(PORT_MENU, 1).await?;
 
-    // **Mute and solo are a pair; arming is not one of them.** A row divides
-    // its line equally between the blocks in it, so a third button on that line
-    // cost each of the other two a third of a strip sixty-four pixels wide —
-    // and what it bought was a switch whose consequence is a file rather than a
-    // sound sitting between the two that are asked together.
+    // Mute and solo are a pair; arming is not one of them. A row divides its line
+    // equally, so a third button would cost each of the other two a third of a
+    // strip sixty-four pixels wide.
     driver
         .wait_count(
             "strip[data-target-type='port'] \
@@ -2186,16 +1917,10 @@ pub async fn a_strips_settings_are_behind_its_menu(
     // should be able to answer it by setting a variable. See `snapshot`.
     driver.snapshot("strip-menu").await?;
 
-    // **Every line of the menu starts in the same place**, the controls of a
-    // headed section included. A knob is the one thing here that does not size
-    // itself by default — it takes a share of its row and centres its dial in it
-    // — so a polarity button left where the reading starts and a trim knob in the
-    // section below it were two controls on two axes, with the headings above
-    // them on a third.
-    //
-    // Asserted as the left edges themselves rather than as a `justify-content`,
-    // because lining up is the claim and the property is only one way of getting
-    // there.
+    // Every line of the menu starts in the same place, headed sections included. A
+    // knob is the one thing that does not size itself, taking a share of its row
+    // and centring its dial. Asserted as the left edges rather than a
+    // `justify-content`, since lining up is the claim.
     let polarity = driver
         .find_one_by(".context-menu .menu-field [data-test='polarity']")
         .await?
@@ -2228,15 +1953,6 @@ pub async fn a_strips_settings_are_behind_its_menu(
 }
 
 /// **Every block in the open menu is drawn as a button.**
-///
-/// A `block` whose purpose has no tint of its own has no ground, no hover and no
-/// lit state. On a strip's rail that is merely dull; in a menu, where a block
-/// carries its name beside its glyph, it is a line of text among the buttons.
-/// That is what "Fed by", "Feeds" and the eye were.
-///
-/// Asked of every block rather than of those three, because the failure is a
-/// *missing* rule: a control added later is exactly as likely to arrive without
-/// one, and a check naming the ones that did would not notice.
 async fn every_block_is_a_button(driver: &TestDriver) -> Result<()> {
     let blocks = driver.find_all(By::Css(".context-menu block")).await?;
     ensure!(!blocks.is_empty(), "the menu is not open");
@@ -2255,17 +1971,6 @@ async fn every_block_is_a_button(driver: &TestDriver) -> Result<()> {
 }
 
 /// **A name too long for the band is set smaller, not cut off.**
-///
-/// A strip is sixty-four pixels wide, which is about six characters at the size
-/// the rest of it is set in: "main", "input1", and very little else somebody
-/// would actually call a channel. Everything longer used to be clipped
-/// mid-word — and a run of strips whose names all end at the same place is a run
-/// with no names on it.
-///
-/// Read off the *computed* size rather than off the markup, because half of the
-/// answer is the stylesheet's: what crosses from the frontend is only how long
-/// the name is (`components::name_length`), and a rule that stopped fitting it
-/// would leave that property standing and say nothing.
 #[tracing::instrument(skip_all)]
 pub async fn a_long_name_is_fitted_to_the_strip(
     driver: &mut TestDriver,
@@ -2326,14 +2031,6 @@ pub async fn a_long_name_is_fitted_to_the_strip(
 }
 
 /// **A block is a control a hand can reach without a pointer.**
-///
-/// `components::Block` is most of what a strip, a rail and a strip's menu are
-/// made of, and it is a `<block>` rather than a `<button>` because a row of
-/// blocks divides its line between them and a browser's button brings a box with
-/// it. What it did not bring either was the rest of what a button is — the tab
-/// order, Enter and Space, and a name for what an assistive technology is
-/// looking at — so the whole controller below the level of a form was pointer-only,
-/// and the arrows walked a `Select`'s menu and straight past a strip's.
 #[tracing::instrument(skip_all)]
 pub async fn a_strips_controls_can_be_reached_by_keyboard(
     driver: &mut TestDriver,
@@ -2404,17 +2101,6 @@ const RIGHT_DOCK: &str = ".window-dock-right";
 const DROP_REGION: &str = ".window-dock-drop-region";
 
 /// **A drop is previewed by the room it takes, not by an outline around a dock.**
-///
-/// A ring around the side said *this dock* where the question being asked is
-/// *where in it*, and an empty dock previewed itself as an overlay so that
-/// nothing moved — which is a preview of a drop that moves everything. The
-/// region stands in the row at the share the drop gives it, so the centre is
-/// pushed over by exactly the width the new dock is about to take.
-///
-/// A side dock that is holding nothing is reached from the edge of the browser
-/// window and nowhere else: the middle of the screen is what a window is dragged
-/// *through* on the way out of a dock, and a side that claimed a fifth of the
-/// screen while empty would be reserving it for a panel that is not there.
 #[tracing::instrument(skip_all)]
 pub async fn a_drop_region_stands_where_the_window_would_land(
     driver: &mut TestDriver,
@@ -2505,12 +2191,6 @@ pub async fn a_drop_region_stands_where_the_window_would_land(
 }
 
 /// **A drop that puts a window back where it already is does nothing.**
-///
-/// A lone centre window aimed at the centre's own band is a gesture that has
-/// asked for the arrangement it is looking at. It used to be answered like any
-/// other drop — the controller lit up, and the drop took the window out of its
-/// column and put it back — where the honest answer is no offer at all, so that
-/// a hand which has changed its mind can simply let go.
 #[tracing::instrument(skip_all)]
 pub async fn a_drop_where_the_window_already_is_offers_nothing(
     driver: &mut TestDriver,
@@ -2560,11 +2240,6 @@ pub async fn a_drop_where_the_window_already_is_offers_nothing(
 }
 
 /// **A dock already holding a window is divided by a drop below it.**
-///
-/// Which is the other half of the rule the titlebar carries: aimed at the bar,
-/// the drop makes a tab of the box that is there; aimed anywhere else down the
-/// side, it stands a box of its own beside it. The region says which by standing
-/// where that box would, at the share the two of them will divide the side into.
 #[tracing::instrument(skip_all)]
 pub async fn a_drop_below_a_docked_window_divides_the_dock(
     driver: &mut TestDriver,
@@ -2635,12 +2310,6 @@ pub async fn a_drop_below_a_docked_window_divides_the_dock(
 }
 
 /// **The middle button closes a window from its titlebar, tabs or no tabs.**
-///
-/// It closed a *tab*, which is the gesture every tabbed thing has — and a box
-/// holding one window draws its name in the titlebar instead of a tab, so the
-/// gesture stopped working at exactly the box most likely to be closed. The bar
-/// and the tab are one row (`title` is `tabs.is_none()`); they answer the same
-/// press.
 #[tracing::instrument(skip_all)]
 pub async fn the_middle_button_closes_a_window_from_its_titlebar(
     driver: &mut TestDriver,
@@ -2679,11 +2348,6 @@ pub async fn the_middle_button_closes_a_window_from_its_titlebar(
 }
 
 /// **A titlebar maximizes on a second click, and a drag restores it.**
-///
-/// The two window gestures every desktop has that the workspace had no answer
-/// for but the button: a maximized box stayed maximized through a drag, so it
-/// went on covering the workspace wherever it was aimed and the gesture read as
-/// having done nothing at all.
 #[tracing::instrument(skip_all)]
 pub async fn a_titlebar_maximizes_on_a_second_click_and_a_drag_restores_it(
     driver: &mut TestDriver,
@@ -2700,11 +2364,9 @@ pub async fn a_titlebar_maximizes_on_a_second_click_and_a_drag_restores_it(
     driver.find_one_by(bar).await?.double_click().await?;
     driver.wait_count(MAXIMIZED, 1).await?;
 
-    // **A maximized box is flush with the workspace's own edges**, so its
-    // corners have nothing to be corners of: an absolutely positioned box is
-    // laid against its ancestor's padding box, which is to say over the margin
-    // a docked window keeps, and a radius there is a rounded corner against a
-    // square screen with the page showing through the notch.
+    // A maximized box is flush with the workspace's edges, so its corners have
+    // nothing to be corners of: it is laid against its ancestor's padding box, and
+    // a radius there shows the page through the notch.
     let cut = driver
         .find_one_by(&format!("{MAXIMIZED} > .window-panel"))
         .await?
@@ -2750,11 +2412,6 @@ pub async fn a_titlebar_maximizes_on_a_second_click_and_a_drag_restores_it(
 }
 
 /// **A divider evens up on a second press.**
-///
-/// A dock dragged nearly shut, or a column shoved to one end, is the one thing
-/// on the workspace with no way back but dragging it out again — past a handle
-/// that is by then a few pixels from the edge. Every editor with a rail answers
-/// that with a double-click, and so does this.
 #[tracing::instrument(skip_all)]
 pub async fn a_divider_evens_up_on_a_second_press(
     driver: &mut TestDriver,
@@ -2801,11 +2458,6 @@ pub async fn a_divider_evens_up_on_a_second_press(
 }
 
 /// **A tab closes from the tab.**
-///
-/// The bar's own button closes whatever is in *front*, so a background tab could
-/// only be closed by raising it first — and the middle button is a gesture you
-/// have to already know. The cross is on the tab in front and on the one under
-/// the pointer, which is every row of tabs anybody has used.
 #[tracing::instrument(skip_all)]
 pub async fn a_tab_closes_from_the_tab(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
     const CLOSE: &str = ".window-tabs [data-test='tab-close']";
@@ -2847,11 +2499,6 @@ pub async fn a_tab_closes_from_the_tab(driver: &mut TestDriver, _: &mut Session)
 }
 
 /// **A right-click on a titlebar or a tab opens the window's own menu.**
-///
-/// Every desktop window answers one, and every row of tabs does. It is not a
-/// second place to keep window commands: every row in it is a button that is
-/// already on the bar — which is what makes it the answer for a *background*
-/// tab, whose window has no bar of its own on screen at all.
 #[tracing::instrument(skip_all)]
 pub async fn a_right_click_opens_the_windows_own_menu(
     driver: &mut TestDriver,
@@ -2914,16 +2561,6 @@ pub async fn a_right_click_opens_the_windows_own_menu(
 }
 
 /// **A desk too wide for its dock keeps its inset at the far end too.**
-///
-/// The strips used to overflow all the way out to the window body, and a scroll
-/// container's own trailing padding is no part of the region a scroll can reach
-/// — so the run ended hard against the edge of the panel while it began eight
-/// pixels inside it, and the mixer read as though it had been cut off rather
-/// than scrolled. What moves is the run of strips now, in a box the body has
-/// already inset on every side.
-///
-/// Measured rather than looked at: the far end of the run against the far edge
-/// of the panel, once the last strip has been scrolled to.
 #[tracing::instrument(skip_all)]
 pub async fn a_scrolled_mixer_keeps_its_inset(
     driver: &mut TestDriver,
@@ -2978,15 +2615,6 @@ pub async fn a_scrolled_mixer_keeps_its_inset(
 
 /// **A titlebar carries the box and everything taking turns in it; a tab carries
 /// one window out of it.**
-///
-/// That is what `DragFrom` has said all along and what the drop did not do:
-/// every placement named the one window the bar happened to be showing, so a box
-/// dragged by its bar arrived somewhere holding one tab and left the rest of
-/// itself behind in the dock it came from. Two windows went in and two came out,
-/// in different places, from a gesture that moves a window.
-///
-/// The second half is asserted beside it, because "never split" is the wrong fix
-/// and passes the first half on its own.
 #[tracing::instrument(skip_all)]
 pub async fn a_box_dragged_by_its_titlebar_carries_every_tab_in_it(
     driver: &mut TestDriver,
@@ -3030,19 +2658,6 @@ pub async fn a_box_dragged_by_its_titlebar_carries_every_tab_in_it(
 }
 
 /// **A mixer outlives the window it is drawn in.**
-///
-/// Closing that window used to unmake the mixer with it, on the argument that a
-/// mixer holds nothing but a set of hidden strips and a new one is a new
-/// identifier. What that missed is that a set of hidden strips *somebody chose*
-/// — beside a name, a colour, which groups are on show and how many at a time —
-/// is exactly the thing there was nowhere to get back to: a mixer narrowed to
-/// the four channels a job needs was one press from gone.
-///
-/// The windows menu's run of mixers is the way back, and the one place a mixer
-/// is unmade on purpose. The same test as
-/// `surface::a_closed_controller_is_kept_and_reopened_from_the_windows_menu`,
-/// deliberately: the two are the same kind of thing and are now managed side by
-/// side in the one menu, so the day they stop behaving alike is a bug.
 #[tracing::instrument(skip_all)]
 pub async fn a_closed_mixer_is_kept_and_reopened_from_the_windows_menu(
     driver: &mut TestDriver,
@@ -3105,17 +2720,6 @@ pub async fn a_closed_mixer_is_kept_and_reopened_from_the_windows_menu(
 }
 
 /// **A menu carrying a sentence is not as wide as the sentence.**
-///
-/// A popover is sized by what is in it and has nowhere to wrap to, so
-/// `.context-menu` being `width: fit-content` with only the viewport above it
-/// meant a `Confirm`'s cost line — a couple of hundred characters saying what an
-/// unmaking takes with it — was drawn as one long line across the desk, with the
-/// two buttons it is about strung out along the bottom of it.
-///
-/// Measured rather than read off the stylesheet: what is being asked is whether
-/// the cap the cascade arrived at actually bounds the box, and a rule agreeing
-/// with itself answers nothing. The number is `$popover-max-width` (28rem) at
-/// the browser's own root size, with room for the border and a sub-pixel.
 #[tracing::instrument(skip_all)]
 pub async fn a_menu_carrying_a_sentence_is_not_as_wide_as_the_sentence(
     driver: &mut TestDriver,
@@ -3154,18 +2758,6 @@ pub async fn a_menu_carrying_a_sentence_is_not_as_wide_as_the_sentence(
 }
 
 /// **What tells two mixers apart in a menu that lists both.**
-///
-/// Every unnamed mixer is called *Mixer*, so a run of three offered the same row
-/// three times and picking the right one meant trying one — which is word for
-/// word the complaint a controller's colour already answers. A mixer has a colour
-/// from the moment it exists, worked out from its own identifier
-/// (`components::auto_color`, shared with the controller so the two runs standing
-/// in one menu cannot be told apart by two different wheels), and a name typed
-/// on its edit bar is what the row says.
-///
-/// What is asserted about the colour is the *difference*, not either value:
-/// which hue a mixer lands on is the identifier's business and the identifier is
-/// random.
 #[tracing::instrument(skip_all)]
 pub async fn a_mixer_is_named_and_coloured_and_the_menu_says_so(
     driver: &mut TestDriver,
@@ -3216,22 +2808,6 @@ pub async fn a_mixer_is_named_and_coloured_and_the_menu_says_so(
 }
 
 /// **A run of blocks is one control, so the hairline goes round the run.**
-///
-/// Every block draws `block-variant`'s or `block-plain`'s edge on all four
-/// sides. Between two blocks that abut — which is every `row`, since a `row` has
-/// no gap — that is a double line saying nothing, and where the run is all one
-/// tint it is invisible and harmless.
-///
-/// The transport is where it was neither. Four plain buttons and the record
-/// button, so the tinted one was the only block in the run wearing a line
-/// anybody could see: a red box drawn round one button, among neighbours with no
-/// visible edge at all, which reads as a *bigger* button. It is not bigger — all
-/// five are the same rect to the pixel, which this asserts first, because it is
-/// the half of the report that turned out to be about the drawing rather than
-/// the layout.
-///
-/// What is asserted about the edge is where it is drawn, not what colour it is:
-/// the colour is the variant's business and differs per button by design.
 #[tracing::instrument(skip_all)]
 pub async fn a_run_of_buttons_carries_one_edge_around_it(
     driver: &mut TestDriver,
@@ -3240,15 +2816,10 @@ pub async fn a_run_of_buttons_carries_one_edge_around_it(
     /// The horizontal offset of each shadow in a computed `box-shadow`, which is
     /// the first length in each — so a hairline down a *side* is one whose
     /// offset is not zero, and one along the top or bottom is one whose is.
-    ///
-    /// Read off the computed value rather than off the stylesheet, so what is
-    /// checked is what the browser drew.
     fn sides_drawn(shadow: &str) -> usize {
-        // Every length in the whole value, in order, four to a shadow: x, y,
-        // blur, spread. Collected out of the string rather than by splitting it
-        // into shadows first, because a computed colour has commas *and* spaces
-        // in it (`rgb(55, 56, 60)`, `color(srgb 0.87 0.34 0.30 / 0.32)`) and no
-        // lengths, so it cannot be told from a separator by either.
+        // Every length in the value, in order, four to a shadow: x, y, blur, spread.
+        // Collected out of the string rather than split into shadows first, since a
+        // computed colour has commas and spaces in it and no lengths.
         let lengths = shadow
             .split_whitespace()
             .filter(|word| word.ends_with("px"))
@@ -3308,18 +2879,6 @@ pub async fn a_run_of_buttons_carries_one_edge_around_it(
 
 /// **The lamp that says something is soloed stands at the far end of the bar,
 /// and its appearing moves nothing.**
-///
-/// Solo is the one control that changes what is heard from a window that may not
-/// even be open, so the bar carries a lamp for it — drawn only while it is true,
-/// which means it is a control that comes and goes in a row that is otherwise
-/// fixed. Standing among the readings, every appearance shoved the run after it
-/// sideways, the windows button most of all: the one thing in the bar a hand
-/// goes to by position, moving out from under the pointer at the exact moment
-/// somebody reached for it.
-///
-/// It is in `.toolbar-end` now, which is flush right and grows leftward, so the
-/// lamp arrives at the end of the eye's sweep of the bar and pushes nothing.
-/// What is asserted is both halves: where it lands, and what did not move.
 #[tracing::instrument(skip_all)]
 pub async fn the_solo_lamp_stands_at_the_end_of_the_bar(
     driver: &mut TestDriver,
@@ -3350,11 +2909,9 @@ pub async fn the_solo_lamp_stands_at_the_end_of_the_bar(
         after.x
     );
 
-    // And the lamp is *in* the right-hand group rather than merely somewhere to
-    // the right of the readings: it stands immediately before the session
-    // picker, one gap away. Asserted as adjacency rather than as "left of the
-    // picker", which is also true of every position in the bar — including the
-    // one this moved out of.
+    // And the lamp is in the right-hand group rather than merely right of the
+    // readings: it stands immediately before the session picker. Asserted as
+    // adjacency, since "left of the picker" is true of every position in the bar.
     let lamp = driver.find_one_by(LAMP).await?.rect().await?;
     let session = driver.find_one_by(SESSION).await?.rect().await?;
 
@@ -3372,16 +2929,6 @@ pub async fn the_solo_lamp_stands_at_the_end_of_the_bar(
 }
 
 /// **The way out of the readout, for somebody who typed nothing.**
-///
-/// Pressing the toolbar's clock turns it into a field, and the field closed on
-/// `change` — which fires on Enter and on losing focus, but on losing focus
-/// *only if the value moved*. So pressing the reading and then clicking anywhere
-/// else left a text field standing in the toolbar, with no way back to a reading
-/// short of typing a time and pressing Enter. It is `blur` that always fires,
-/// and that is what closes it now.
-///
-/// Escape is asserted beside it, because it is the other way out that changes
-/// nothing and the two have to keep agreeing.
 #[tracing::instrument(skip_all)]
 pub async fn the_readout_closes_when_it_is_left_alone(
     driver: &mut TestDriver,
@@ -3416,18 +2963,6 @@ pub async fn the_readout_closes_when_it_is_left_alone(
 }
 
 /// **The cross that closes a tab is inset the same on every side.**
-///
-/// Two different numbers decided that, and neither knew about the other: the
-/// tab's own padding set the distance from the end of the tab, and the button's
-/// `1.5em` height set the distance from the top and bottom of it. At the
-/// titlebar's type they came out eight pixels and two and a half — a square very
-/// nearly touching the row above and below while standing a clear gap from the
-/// end, which is what "the margin is not the same vertically as horizontally"
-/// was.
-///
-/// Measured rather than eyeballed, and asserted as *equality* rather than
-/// against a number: which gap it settles on is a taste, and that the four agree
-/// is the claim.
 #[tracing::instrument(skip_all)]
 pub async fn a_tabs_close_button_is_inset_alike_on_every_side(
     driver: &mut TestDriver,
@@ -3480,15 +3015,6 @@ pub async fn a_tabs_close_button_is_inset_alike_on_every_side(
 }
 
 /// **A MIDI channel is made, drawn as one, and will not cross with audio.**
-///
-/// The whole of what a MIDI strip is, from the controller: it is added by the same
-/// slot every other channel is, it is drawn with everything a sequence has no
-/// use for taken away, and the matrix will not join it to an audio end.
-///
-/// The absences are the assertions. What tells a MIDI strip apart is that it has
-/// no fader, no trim and no record arm — so a test that only looked for the
-/// glyph would pass on a strip carrying a full set of controls that mean
-/// nothing, which is exactly the thing this is drawn to avoid.
 #[tracing::instrument(skip_all)]
 pub async fn a_midi_channel_is_made_and_drawn_without_a_fader(
     driver: &mut TestDriver,
