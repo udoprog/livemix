@@ -164,14 +164,14 @@ mod tests {
 
     /// A key names the peer it was made from, and nothing else names one: the
     /// rows all live in one table, so a reader that took any keyed row for a
-    /// peer would try to dial a MIDI device.
+    /// peer would try to dial a control surface.
     #[test]
     fn only_a_peers_row_names_a_peer() {
         let id = PeerId::new(0x1f);
         assert_eq!(Peer::id_of(&Peer::key_of(id)), Some(id));
 
-        let device = crate::MidiDevice::key(crate::MidiDeviceId::new(0x1f));
-        assert_eq!(Peer::id_of(&device), None);
+        let controller = crate::Controller::key(crate::ControllerId::new(0x1f));
+        assert_eq!(Peer::id_of(&controller), None);
         assert_eq!(Peer::id_of(&crate::PeerConfig::KEY), None);
     }
 }

@@ -1,23 +1,23 @@
-//! What MIDI devices this desk knows about, and the presses that change them.
+//! What MIDI hardware this machine is offering, and the press that names one.
 //!
-//! **One answer, rendered three ways.** The settings page names devices and sets
-//! what each is for; the rules window writes the rule that finds one; the
-//! traffic window lists what has been heard and offers to connect what has not.
-//! All three are asking the same two questions — *what is the graph offering*
-//! and *what have we stored* — and all three were about to answer them
-//! separately.
+//! **One reading of the graph, rendered wherever hardware is named.** The
+//! traffic window asks whether a control port's rules reach anything plugged
+//! in; the rules window offers the machine's hardware as a press rather than a
+//! rule to be typed. Both are asking the same question — *what is the graph
+//! offering* — and both were about to answer it separately.
 //!
-//! That is not a tidy-up. The first duplicate was already written and already
-//! divergent: a second `retire` that could retire but not restore, beside the
-//! one that could do both. **Two doors onto one decision is how a decision stops
-//! being one**, and this decision in particular — that removing a device *marks*
-//! its row rather than dropping it — is the one that cost every MIDI mapping the
-//! user had made when it was got wrong.
+//! So the answer is one function over the graph, and the actions are plain
+//! functions over [`Global`]. A window renders them in its own shape and none
+//! of them owns the answer.
 //!
-//! So the actions here are plain functions over [`Global`]. A window renders
-//! them in its own shape and none of them owns the answer.
+//! There is nothing stored here any more. Naming a device used to write a
+//! `midi-device[…]` row that the server never read, which is the fault the
+//! controllers page was written to end: hardware is reached by a rule on a port
+//! of the desk, and a port is joined to a controller. So the press below writes
+//! a rule on a port, which is the thing that actually connects.
 
-use api::MidiDeviceId;
+use std::rc::Rc;
+
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::MouseEvent;
 use yew::prelude::*;
@@ -26,46 +26,15 @@ use crate::Global;
 use crate::l10n::L10n;
 use crate::ui::ContextMenu;
 
-/// Every MIDI device this desk holds, **retired ones included**.
+/// Which offers no rule already names.
 ///
-/// Retirement is not a filter on this list. A retired device still exists —
-/// that is the whole point of marking rather than deleting — and every view has
-/// a reason to see one: the settings page offers to restore it, the rules window
-/// is where its rule is read, and the traffic window has to say *retired* rather
-/// than leaving a device that stopped working unexplained.
-///
-/// What retirement changes is that nothing is listened to, which is the
-/// server's business and enforced in `midi_surfaces`.
-pub(crate) fn devices(global: &Global) -> Vec<(MidiDeviceId, api::MidiDevice)> {
-    global
-        .configs()
-        .borrow()
-        .iter()
-        .filter_map(|(key, payload)| {
-            Some((
-                api::MidiDevice::id_of(key)?,
-                api::MidiDevice::decode(payload)?,
-            ))
-        })
-        .collect()
-}
-
-/// Which offers nothing stored already names.
-///
-/// **The stored rows are matched whether or not they are retired, and this must
-/// not be "fixed" to skip a retired one.** Excluding them would offer the same
-/// keyboard to add again, and adding mints a fresh identifier — which orphans
-/// every mapping learned against the old one. That is the entire bug this
-/// feature exists downstream of. A retired device is *restored*, not re-added;
-/// that is what keeps the identifier, and the identifier is what the mappings
-/// name.
-pub(crate) fn unclaimed<'a>(
-    offers: &'a [MidiOffer],
-    devices: &[(MidiDeviceId, api::MidiDevice)],
-) -> Vec<&'a MidiOffer> {
+/// What is already patched is not offered again: pressing it would write the
+/// same rule on the same port twice, and a port with one wire drawn twice is a
+/// list that reads as two connections.
+pub(crate) fn unclaimed<'a>(offers: &'a [MidiOffer], rules: &[api::Rule]) -> Vec<&'a MidiOffer> {
     offers
         .iter()
-        .filter(|offer| !devices.iter().any(|(_, d)| offer.matched(&d.rule)))
+        .filter(|offer| !rules.iter().any(|rule| offer.matched(rule)))
         .collect()
 }
 
@@ -80,87 +49,7 @@ pub(crate) fn offers_of(global: &Global) -> Vec<MidiOffer> {
     offers(nodes.values(), ports.values())
 }
 
-/// Read one device back, move it, and write the whole row.
-///
-/// One editor for every field, because they are one gesture apiece and the same
-/// three steps either way: read the row back, move one thing, write the whole
-/// row. Answers whether anything moved, so a press that changes nothing is not
-/// a write and not a redraw.
-pub(crate) fn edit(
-    global: &Global,
-    id: MidiDeviceId,
-    edit: impl FnOnce(&mut api::MidiDevice) -> bool,
-) -> bool {
-    let key = api::MidiDevice::key(id);
-
-    let Some(mut device) = global
-        .configs()
-        .borrow()
-        .get(&key)
-        .and_then(api::MidiDevice::decode)
-    else {
-        return false;
-    };
-
-    if !edit(&mut device) {
-        return false;
-    }
-
-    if let Some(payload) = device.encode() {
-        global.set_config(key, payload, api::MidiDevice::SCOPE);
-    }
-
-    true
-}
-
-/// Retire a device, or bring one back.
-///
-/// **The one door for this, and it has to stay the one door.** Removing a
-/// device marks the row rather than dropping it, because a mapping names its
-/// device by the identifier this row is keyed by — deleting the row orphaned
-/// every mapping against an id nothing would ever match again. See
-/// [`api::MidiDevice::gone`].
-///
-/// It takes `gone` rather than only retiring, because **restore is not a
-/// settings-page gesture just because that is where it was first drawn**: any
-/// window listing a retired device is a window that may offer to bring it back,
-/// and a door that only shuts is half a door.
-pub(crate) fn retire(global: &Global, id: MidiDeviceId, gone: bool) -> bool {
-    edit(global, id, |device| {
-        if device.gone == gone {
-            return false;
-        }
-
-        device.gone = gone;
-        true
-    })
-}
-
-/// Name a new device by a rule.
-///
-/// The identifier is minted here and nowhere else. It is drawn at random for
-/// the reason every stored identifier is, and **it names the act of adding**:
-/// re-adding the same hardware makes a different device, which is why a retired
-/// row is restored rather than added again.
-pub(crate) fn add(global: &Global, rule: api::Rule) {
-    let device = api::MidiDevice {
-        rule,
-        // Unnamed: a page draws what the graph calls it, so a stored copy would
-        // be a second name to keep in step with the first.
-        name: None,
-        gone: false,
-    };
-
-    if let Some(payload) = device.encode() {
-        global.set_config(
-            api::MidiDevice::key(MidiDeviceId::new(crate::ui::random_u64())),
-            payload,
-            api::MidiDevice::SCOPE,
-        );
-    }
-}
-
-/// One MIDI device the graph is offering, as the settings page lists it.
+/// One MIDI device the graph is offering, as a window lists it.
 pub(crate) struct MidiOffer {
     /// What to call it.
     pub(crate) label: String,
@@ -678,8 +567,18 @@ mod tests {
     }
 }
 
+
 #[derive(Properties, PartialEq)]
 pub(crate) struct AddDeviceProps {
+    /// The port the rule is written on, and the channel of it. What the press
+    /// does: a rule naming hardware is a rule on a port, which is the only
+    /// place a rule lives.
+    pub(crate) port: api::PortId,
+    pub(crate) channel: u32,
+    /// The rules the port already carries, so what is patched is not offered
+    /// again. Passed in rather than read here: the caller has them in hand,
+    /// having just drawn them.
+    pub(crate) rules: Rc<Vec<api::Rule>>,
     /// What a browser test finds this by. The button is `<test>`, the menu
     /// `<test>-menu`, and each row in it `<test>-row`, which is the naming the
     /// address menu already uses: a menu named the same as the press that opens
@@ -687,23 +586,20 @@ pub(crate) struct AddDeviceProps {
     pub(crate) test: AttrValue,
 }
 
-/// **Naming a device, as one control drawn the same wherever it appears.**
+/// **Naming hardware, as one control drawn the same wherever it appears.**
 ///
-/// The settings page and the traffic window both offer to connect what the graph
-/// is showing, and both wrote their own list: a run of rows with a button on
-/// each, which is a form and not a menu. It reads as a wall of near-identical
-/// lines with no way in, it grows down the page with every device on the machine,
-/// and the two copies were free to drift.
+/// A rule is the only thing that reaches a MIDI device, and a rule is text.
+/// Somebody who knows what their keyboard is called can write one; everybody
+/// else is looking at a blank field with no way to find out. So the machine's
+/// own list is a press: pick the hardware, and the rule that names it is
+/// written on the port.
 ///
-/// So it is a press that opens a menu, the way every other "choose one of these"
-/// on the desk is. The list is as long as the machine has hardware, which is the
-/// case a popover exists for.
+/// It is a menu rather than a run of rows with a button on each. The list is as
+/// long as the machine has hardware, which is the case a popover exists for,
+/// and a form of near-identical lines has no way in.
 ///
-/// **Retired devices are not offered.** [`unclaimed`] matches a stored rule
-/// whether or not the row is retired, deliberately: adding mints a fresh
-/// identifier and every mapping names the old one. A retired device comes back
-/// through *restore*, and that is the whole reason this list is not simply
-/// "everything the graph has".
+/// What it writes is an ordinary rule on an ordinary port, editable in the field
+/// beside it afterwards. Nothing here is a second kind of connection.
 #[function_component]
 pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
     let global = use_context::<Global>().expect_throw("missing global");
@@ -713,8 +609,7 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
     let anchor = use_node_ref();
 
     let offers = offers_of(&global);
-    let stored = devices(&global);
-    let rows = unclaimed(&offers, &stored);
+    let rows = unclaimed(&offers, &props.rules);
 
     // Toggles rather than only opening: the press that put a menu up is the
     // first place somebody reaches to take it down again, and a button that
@@ -732,16 +627,17 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
     let menu = open.then(|| {
         let choices = rows.iter().map(|offer| {
             // `None` is a device the graph gives nothing stable to write a rule
-            // against. Offered unpressable rather than left out, which is the
-            // settings page's own reasoning: what is on the machine is what the
-            // list is for, and a device missing from it reads as one livemix
-            // cannot see at all.
+            // against. Offered unpressable rather than left out: what is on the
+            // machine is what the list is for, and a device missing from it
+            // reads as one livemix cannot see at all.
             let onclick = offer.rule.clone().map(|rule| {
                 let global = global.clone();
                 let open = open.clone();
+                let port = props.port;
+                let channel = props.channel;
 
                 Callback::from(move |_: MouseEvent| {
-                    add(&global, rule.clone());
+                    global.add_graph_link(port, channel, rule.clone());
                     open.set(false);
                 })
             });
@@ -816,5 +712,3 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
         </>
     }
 }
-
-

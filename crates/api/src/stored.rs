@@ -119,20 +119,6 @@ mod tests {
         );
 
         survives_a_column(
-            "MidiDevice",
-            MidiDevice {
-                rule: Rule::parse("node.name = \"Launchkey\"").unwrap(),
-                name: Some("Keys".to_owned()),
-                // Set, because `skip_encoding_if` means a `false` is not
-                // written at all — a sample left at the default would round-trip
-                // an absent field and prove nothing about this one.
-                gone: true,
-            },
-            MidiDevice::encode,
-            MidiDevice::decode,
-        );
-
-        survives_a_column(
             "Controller",
             Controller {
                 name: Some("Minilab".to_owned()),

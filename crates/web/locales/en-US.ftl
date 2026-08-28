@@ -191,31 +191,6 @@ dsp-health-output-inactive = Output inactive
 dsp-health-cycles-skipped = Cycles skipped
 dsp-health-cycles-skipped-hint = The graph asked for a cycle livemix cannot run and the cycle was skipped whole: either its clock had not been reported yet, which is a not-yet rather than a fault, or its quantum is past the limit livemix advertises its buffers against. The second means the daemon is configured with a larger clock.quantum-limit than this build was made for; lower the buffer size, or the daemon's limit. It clears itself the moment the graph comes back inside it.
 dsp-health-output-inactive-hint = An output port took no part in the cycle because its format was not negotiated or it had no buffers yet, so its peers re-read the previous block. Expected briefly while a link is being set up; sustained counts mean a port never finished negotiating.
-midi-title = MIDI
-midi-hint = Which MIDI devices this desk listens to, and as what.
-midi-hint-detail = A device is remembered by what it says about itself rather than by the number the graph gave it, so unplugging it and plugging it back in is the same device. A control surface drives whatever controls have been learned onto it; anything else is patched to a MIDI channel like any other node.
-midi-none-named = Nothing is being listened to yet. Add a device from the list below.
-midi-named-title = Devices this desk is listening to
-midi-device-remove = Stop listening to this device
-midi-device-absent = This device is not plugged in. It is remembered, and comes back as it was.
-midi-device-name-hint = What to call this device here and in the patchbay. Left empty it takes the name the graph gives it, which is what the port is called today.
-midi-device-gone = This device was retired. It is remembered and its mappings are kept, so restoring it makes them work again.
-midi-device-restore = Listen to this device again
-# Whether livemix tells a surface where its controls are. A short word on the
-# button because it sits in a segmented row with the roles; the sentence is the
-# hover.
-# One word for the same reason Motors is one, and the sentence is the hover.
-# "Share" rather than "advertise": what it does is let other machines use this
-# device, and advertise reads as marketing.
-# The run of devices other machines on the network are sharing.
-midi-shared-title = Shared by other machines
-midi-none-shared = No machine you are joined to is sharing a surface. Sharing one is a press on its row, on the machine it is plugged into.
-midi-shared-listen = Listen on
-midi-shared-listen-none = Not listening
-midi-shared-listen-hint = Which control port on this desk this surface arrives on. Pick one and it is mapped here exactly as if it were plugged in, on that port's own mappings. A control port fed from a link needs no rule of its own, since there is nothing here for a rule to match.
-midi-shared-drive = Drive
-midi-shared-drive-hint = Also tell this device where the controls it drives actually are, so its motorised faders follow this mix. Only one machine can, because two mixes feeding one surface make its faders fight.
-midi-shared-drive-taken = Another machine is driving this device. Only one can.
 mix-add-signal = What does it carry?
 mix-add-signal-audio = Audio
 mix-add-signal-midi = MIDI
@@ -1234,7 +1209,6 @@ window-dsp = DSP health
 window-inspector = Inspector
 window-inspector-open = Show what the graph publishes
 window-rules = Rules
-window-rules-control = Control device rules
 window-rules-port = Rules: { $name }
 window-rules-link = Rule: { $name }
 window-rules-open = Show the rules behind these links
@@ -1269,6 +1243,11 @@ controllers-detach-hint = Take this port off the surface. The port stays on the 
 controllers-join-control = Hear it on
 controllers-join-feedback = Tell it on
 controllers-from = From { $machine }
+controllers-listen = Listen
+controllers-listen-hint = Take this surface up. It joins the list above with its name still on it, so it can be mapped here exactly as if it were plugged in.
+controllers-drive = Drive
+controllers-drive-hint = Also tell this surface where the controls it drives actually are, so its motorised faders follow this mix. Only one machine can, because two mixes feeding one surface make its faders fight.
+controllers-drive-taken = Another machine is driving this surface. Only one can.
 window-session = Session
 window-session-target = Session: { $name }
 window-fx-port = { $direction }: { $name }
@@ -1375,8 +1354,6 @@ rules-matches-none = Nothing in the graph matches this right now.
 rules-direction-input = Input: wired from graph outputs
 rules-direction-output = Output: wired to graph inputs
 rules-filter-port = Show only this port's rules
-rules-filter-control = Show only the rules that name control devices
-rules-control = Control devices
 
 ## Graph inspector (inspector.rs)
 
@@ -1448,11 +1425,11 @@ midi-monitor-hint-detail = Grouped by the device it came from. The table is wher
 # traffic window. A press that opens a menu rather than a run of rows with a
 # button on each: the list is as long as the machine has hardware.
 midi-add-device = Add device
-midi-add-device-hint = Name a device the graph is offering, so this desk starts listening to it.
-midi-add-device-none = Everything this machine offers is already named. A device you removed is restored from its own row rather than added again, which is what keeps the mappings learned against it.
+midi-add-device-hint = Name a device this machine is offering, and the rule that reaches it is written here.
+midi-add-device-none = Everything this machine offers is already named here. A device that is not listed can still be reached by writing the rule yourself.
 
-midi-devices-title = Control ports on this desk
-midi-devices-none = This desk has no control port, so there is nothing for a surface to be patched into and nothing to show here. Make one by adding a MIDI input and marking it a control port.
+midi-devices-title = Control ports
+midi-devices-none = No control port yet. Join a MIDI input to a controller and it becomes one.
 midi-devices-listening = Listening, and something has arrived
 midi-devices-silent-port = Patched, and nothing has arrived yet
 midi-devices-unplugged = Its rule names hardware that is not plugged in

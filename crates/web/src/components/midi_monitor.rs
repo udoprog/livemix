@@ -169,14 +169,15 @@ impl Component for MidiMonitor {
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _graph = global.on_graph(ctx.link().callback(|()| Msg::Changed));
 
-        // Only the device rows, because every other config write on the desk
-        // would redraw this window for nothing. `Change::All` is everything
-        // restated at once, which the list has to read again whatever it holds.
+        // Only the controller rows, because every other config write on the
+        // desk would redraw this window for nothing. `Change::All` is
+        // everything restated at once, which the list has to read again
+        // whatever it holds.
         let _config =
             global.on_config(
                 ctx.link()
                     .callback(|change: Change<api::ConfigKey>| match &change {
-                        Change::One(key) if api::MidiDevice::id_of(key).is_none() => Msg::Ignore,
+                        Change::One(key) if api::Controller::id_of(key).is_none() => Msg::Ignore,
                         _ => Msg::Changed,
                     }),
             );

@@ -905,15 +905,16 @@ mod tests {
         format!("file:midi-restart-{id}?mode=memory&cache=shared")
     }
 
-    /// **A learned mapping still names its device after a restart.**
+    /// **A learned mapping still names its controller after a restart.**
     ///
     /// Written to settle a report — *"MIDI mappings disappear when livemix is
     /// restarted"* — guessed to be "an issue with which identifier is assigned
-    /// to a device". Reading the code found no mechanism for it: a device is
-    /// keyed `midi-device[<MidiDeviceId>]`, so the identifier is *part of the
+    /// to a device". Reading the code found no mechanism for it: a controller is
+    /// keyed `controller[<ControllerId>]`, so the identifier is *part of the
     /// stored key* and comes back exactly as it went in; the `random_u64()` that
-    /// mints one runs when a device is **added** and never when one is read; and
-    /// both rows are `ConfigScope::Global`, so neither is a session's to lose.
+    /// mints one runs when a controller is **added** and never when one is read;
+    /// and both rows are `ConfigScope::Global`, so neither is a session's to
+    /// lose.
     ///
     /// So this is the check that the reading was right, and it is deliberately
     /// end-to-end rather than a unit test of any one of those claims: the
@@ -928,11 +929,11 @@ mod tests {
     /// it is here rather than in the identity work.
     ///
     /// The likelier explanation for what the user saw, and one no test here can
-    /// reach: a stored device reads as *absent* at startup — the settings page
-    /// has a `midi-device-absent` state — because the config loads before the
-    /// graph has published its nodes. Pressing add again then mints a fresh id
-    /// and orphans every mapping, which is the identity bug arrived at by
-    /// another road.
+    /// reach: a stored device read as *absent* at startup, because the config
+    /// loads before the graph has published its nodes. Pressing add again then
+    /// minted a fresh id and orphaned every mapping, which is the identity bug
+    /// arrived at by another road. There is no such row to press twice now: a
+    /// controller is joined to a port, and a port is patched by a rule.
     #[tokio::test]
     async fn a_mapping_survives_a_restart() -> Result<()> {
         let db = crate::Db::open(memory_db())?.without_default_desk();

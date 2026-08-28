@@ -220,6 +220,15 @@ pub(crate) enum Msg {
     /// Pick a row up, and put it down where another one is.
     Drag(Option<ControllerId>),
     DropOn(ControllerId),
+    /// Take up a surface another machine is sharing, or put it back.
+    ///
+    /// Taking one up **makes a controller for it**, named after what the far
+    /// end calls it: everything downstream names a controller, so a shared
+    /// surface given one is a surface like any other from that point on.
+    Listen(api::MachineId, ControllerId, bool),
+    /// Ask to drive one this desk has taken up. Asking is not having: which
+    /// machine holds the claim is the sharing end's to say.
+    Drive(api::MachineId, ControllerId, bool),
 }
 
 /// Every control surface this desk answers to, and the two sides of each.
@@ -242,6 +251,9 @@ pub(crate) struct Controllers {
     /// Redrawn when a *port* moves as well: a row names the ports it is joined
     /// to, and those names are the ports' own.
     _ports: Listener<Change<PortId>>,
+    /// What the machines this one is joined to are offering, which is the whole
+    /// of the remote half and moves without anything here being touched.
+    _shared: Listener<()>,
     /// The row being dragged, if one is. Held rather than read off the event so
     /// that a drop knows what was picked up.
     dragging: Option<ControllerId>,
@@ -264,6 +276,7 @@ impl Component for Controllers {
 
         let _configs = global.on_config(link.callback(|_| Msg::Changed));
         let _ports = global.on_ports(link.callback(|_| Msg::Changed));
+        let _shared = global.on_shared_devices(link.callback(|()| Msg::Changed));
 
         Self {
             global,
@@ -272,6 +285,7 @@ impl Component for Controllers {
             _l10n_handle,
             _configs,
             _ports,
+            _shared,
             dragging: None,
         }
     }
@@ -329,6 +343,98 @@ impl Component for Controllers {
                 self.dragging = id;
                 false
             }
+            Msg::Listen(machine, remote, on) => {
+                let key = api::Subscription::key(machine, remote);
+
+                let held = self
+                    .global
+                    .configs()
+                    .borrow()
+                    .get(&key)
+                    .and_then(api::Subscription::decode);
+
+                match (on, held) {
+                    // Already taken up: nothing to do rather than a second
+                    // controller for one surface.
+                    (true, Some(_)) => false,
+                    (true, None) => {
+                        let name = self
+                            .global
+                            .shared_devices()
+                            .borrow()
+                            .iter()
+                            .find(|d| d.machine == machine && d.controller == remote)
+                            .map(|d| d.name.clone());
+
+                        let local = ControllerId::new(crate::ui::random_u64());
+
+                        let one = Controller {
+                            name,
+                            // Joined to nothing: what feeds it arrives over the
+                            // link, so there is no local port to hear it on.
+                            ..Controller::default()
+                        };
+
+                        let Some(payload) = one.encode() else {
+                            return false;
+                        };
+
+                        self.global
+                            .set_config(Controller::key(local), payload, Controller::SCOPE);
+
+                        let Some(payload) = (api::Subscription {
+                            local,
+                            driving: false,
+                        })
+                        .encode() else {
+                            return false;
+                        };
+
+                        self.global
+                            .set_config(key, payload, api::Subscription::SCOPE);
+
+                        true
+                    }
+                    // Putting it back takes the claim with it: driving
+                    // something this desk is not listening to is not a state to
+                    // be in. The controller goes too — it stood for the
+                    // subscription and nothing else.
+                    (false, Some(held)) => {
+                        self.global.remove_config(key, api::Subscription::SCOPE);
+                        remove(&self.global, held.local);
+                        true
+                    }
+                    (false, None) => false,
+                }
+            }
+            Msg::Drive(machine, remote, driving) => {
+                let key = api::Subscription::key(machine, remote);
+
+                let Some(mut held) = self
+                    .global
+                    .configs()
+                    .borrow()
+                    .get(&key)
+                    .and_then(api::Subscription::decode)
+                else {
+                    return false;
+                };
+
+                if held.driving == driving {
+                    return false;
+                }
+
+                held.driving = driving;
+
+                let Some(payload) = held.encode() else {
+                    return false;
+                };
+
+                self.global
+                    .set_config(key, payload, api::Subscription::SCOPE);
+
+                true
+            }
             Msg::DropOn(onto) => {
                 let Some(carried) = self.dragging.take() else {
                     return false;
@@ -354,10 +460,16 @@ impl Component for Controllers {
             .map(|(id, one)| self.row(ctx, *id, one))
             .collect::<Vec<_>>();
 
-        let shared = held
+        // **What other machines are offering**, rather than what this desk has
+        // taken up: a surface that is shared and not taken up is exactly what
+        // somebody opens this half to find, and one that is taken up is drawn
+        // in the same row saying so.
+        let shared = self
+            .global
+            .shared_devices()
+            .borrow()
             .iter()
-            .filter_map(|(id, one)| Some((id, one, remote.get(id)?)))
-            .map(|(id, one, machine)| self.remote_row(ctx, *id, one, *machine))
+            .map(|device| self.remote_row(ctx, device, &held))
             .collect::<Vec<_>>();
 
         html! {
@@ -595,31 +707,49 @@ impl Controllers {
         }
     }
 
-    /// One surface another machine is sharing, as this desk holds it.
+    /// One surface another machine is sharing.
     ///
-    /// It cannot be given local ports: what feeds it arrives over the link, so
-    /// the two sides are not something to configure here. What it keeps is
-    /// everything else a surface has — a name, a colour, its mappings.
+    /// **Taken up here, and taking it up makes a controller for it.** Everything
+    /// downstream names a controller — a mapping, the message that moves a
+    /// fader — so a shared surface given one is a surface like any other from
+    /// that point on, and nothing below has to learn the word "peer".
+    ///
+    /// The controller it makes is joined to no local port: what feeds it
+    /// arrives over the link, so there is nothing here for it to be heard on.
     fn remote_row(
         &self,
         ctx: &Context<Self>,
-        id: ControllerId,
-        held: &Controller,
-        machine: api::MachineId,
+        device: &api::SharedDevice,
+        held: &[(ControllerId, Controller)],
     ) -> Html {
         let link = ctx.link();
+        let machine = device.machine;
+        let remote = device.controller;
+
+        let taken = self.subscription(machine, remote);
+        let local = taken.map(|held| held.local);
+
+        // Held by somebody else, which is a state rather than a refusal: the
+        // press is there and it is not this machine's to press. Read off what
+        // was shared, so both subscribers draw the same thing.
+        let elsewhere = device
+            .driven_by
+            .is_some_and(|by| Some(by) != self.machine());
+
+        let name = local
+            .and_then(|local| held.iter().find(|&&(id, _)| id == local))
+            .map(|(id, one)| label(*id, one))
+            .unwrap_or_else(|| device.name.clone());
 
         html! {
             <div
                 class="data-row"
                 data-test="controller-remote"
-                data-controller={id.to_string()}
-                style={held.style().port_style()}
-                key={id.to_string()}
+                data-taken={local.is_some().to_string()}
+                key={format!("{machine}:{remote}")}
             >
                 <span class="icon globe-alt" aria-hidden="true" />
-
-                <span class="fill">{label(id, held)}</span>
+                <span class="fill">{name}</span>
 
                 // **Which machine it is from**, which is the whole of what
                 // tells it from one of this desk's own.
@@ -630,12 +760,57 @@ impl Controllers {
                     )}
                 </span>
 
-                <ColorInput
-                    value={held.color}
-                    title={self.l10n.text("controllers-color")}
-                    onchange={link.callback(move |color| Msg::Recolor(id, color))} />
+                <Switch
+                    check=true
+                    on={local.is_some()}
+                    label={self.l10n.text("controllers-listen")}
+                    title={self.l10n.text("controllers-listen-hint")}
+                    test="controller-listen"
+                    onchange={link.callback(move |on| Msg::Listen(machine, remote, on))}
+                />
+
+                // Only where there is anything to drive: a surface with no
+                // feedback side has nothing to be told, so a press on it would
+                // do nothing whoever held it.
+                if device.feedback {
+                    <Switch
+                        check=true
+                        on={taken.is_some_and(|held| held.driving)}
+                        label={self.l10n.text("controllers-drive")}
+                        disabled={elsewhere || local.is_none()}
+                        title={self.l10n.text(match elsewhere {
+                            true => "controllers-drive-taken",
+                            false => "controllers-drive-hint",
+                        })}
+                        test="controller-drive"
+                        onchange={link.callback(move |on| Msg::Drive(machine, remote, on))}
+                    />
+                }
             </div>
         }
+    }
+
+    /// What this machine is, as the machines it is joined to know it.
+    fn machine(&self) -> Option<api::MachineId> {
+        self.global
+            .configs()
+            .borrow()
+            .get(&api::PeerConfig::KEY)
+            .and_then(api::PeerConfig::decode)?
+            .machine
+    }
+
+    /// What this desk has stored against one machine's surface, if anything.
+    fn subscription(
+        &self,
+        machine: api::MachineId,
+        remote: ControllerId,
+    ) -> Option<api::Subscription> {
+        self.global
+            .configs()
+            .borrow()
+            .get(&api::Subscription::key(machine, remote))
+            .and_then(api::Subscription::decode)
     }
 
     /// Every MIDI port on one side of the desk, by name.

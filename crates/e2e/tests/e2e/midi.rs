@@ -467,9 +467,6 @@ pub async fn the_log_can_be_cleared_and_the_desk_forgets_it(
     Ok(())
 }
 
-/// The MIDI tab of the settings window: what the graph is offering, the press
-/// that names one of them, and the rows of what has been named.
-const MIDI_TAB: &str = "[data-test='settings-tab-midi']";
 /// **The traffic window lists what the desk can *hear on*, not only what has
 /// spoken.**
 ///
@@ -522,20 +519,30 @@ const TRAFFIC_NONE: &str = "[data-test='midi-devices-none']";
 /// now; see the test above.
 const TRAFFIC_ADD: &str = "[data-test='midi-devices-add']";
 
-/// Naming a device is a press that opens a menu now, in both windows, so a test
-/// that used to read a row and press the button on it opens the menu, reads the
-/// rows in it, and presses one.
-const ADD_DEVICE: &str = "[data-test='midi-device-add']";
-const OFFERED: &str = "[data-test='midi-device-add-row']";
-const DEVICE: &str = "[data-test='midi-device'] .form-label";
+/// Naming hardware is a press that opens a menu, on the channel the rule is
+/// written on: the trigger opens it and a row in it writes the rule.
+const ADD_DEVICE: &str = "[data-test='rule-hardware']";
+const OFFERED: &str = "[data-test='rule-hardware-row']";
 
-/// **A MIDI device is not a node, and the list has to say the device's name.**
+/// The mixer presses this test drives to get a port and its rules on screen.
+const PORT_STRIPS: &str = "strip[data-target-type='port']";
+const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+const RULES_WINDOW: &str = "[data-window^='rules:']";
+const RULE_INPUT: &str = "[data-test='rule-input']";
+
+/// **A MIDI device is not a node, and the menu has to say the device's name.**
 ///
 /// PipeWire's ALSA sequencer bridge publishes one node — `Midi-Bridge` — and
 /// hangs every MIDI device on the machine off it as port pairs. A list built by
 /// node offered a single row called *Midi-Bridge*, which is not a device
 /// anybody has: the keyboard could not be named, and the rule that row stored
 /// named every other keyboard with it.
+///
+/// **What a press writes is a rule on a port**, which is the change since this
+/// was first written: naming a device used to store a `midi-device` row that
+/// nothing on the server read. Hardware is reached by a rule on a port of the
+/// desk, so that is what the menu writes, in the window where every other rule
+/// is written and editable by hand afterwards.
 ///
 /// The graph is seeded (`harness::Setup::graph`) because a session here runs
 /// without a backend and a graph is written by nothing else.
@@ -545,13 +552,19 @@ pub async fn a_bridged_keyboard_is_offered_by_its_own_name(
     _: &mut Session,
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
-    driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(MIDI_TAB).await?.click().await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth(ADD_INPUT, 0).await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.strip_menu(PORT_MENU, 0, "rules").await?;
+    driver.wait_count(RULES_WINDOW, 1).await?;
 
     // Nothing is named yet, which is what makes the count below mean something.
-    driver.wait_count(DEVICE, 0).await?;
+    driver.wait_count(RULE_INPUT, 0).await?;
 
-    driver.find_one_by(ADD_DEVICE).await?.click().await?;
+    driver.press_nth(ADD_DEVICE, 0).await?;
 
     // Each device on the bridge, by the name it goes by — and the bridge
     // itself is not one of them.
@@ -559,136 +572,18 @@ pub async fn a_bridged_keyboard_is_offered_by_its_own_name(
         .wait_texts(OFFERED, [Session::THROUGH, Session::KEYBOARD])
         .await?;
 
-    // The keyboard is the second row, and the press on it names that device and
-    // not the bridge: what is left offered is the one that was not pressed.
+    // The keyboard is the second row, and the press on it writes a rule naming
+    // that device and not the bridge.
     driver.press_nth(OFFERED, 1).await?;
-
-    driver.wait_texts(DEVICE, [Session::KEYBOARD]).await?;
+    driver.wait_count(RULE_INPUT, 1).await?;
 
     // Asked again, because picking closes the menu: what is still on offer is
-    // the one that was not pressed.
-    driver.find_one_by(ADD_DEVICE).await?.click().await?;
+    // the one that was not pressed, since the rule just written claims the
+    // other.
+    driver.press_nth(ADD_DEVICE, 0).await?;
     driver.wait_texts(OFFERED, [Session::THROUGH]).await?;
 
     driver.snapshot("midi-devices").await?;
-
-    Ok(())
-}
-
-const DEVICE_ROW: &str = "[data-test='midi-device']";
-const GONE_ROW: &str = "[data-test='midi-device'][data-gone='true']";
-const GONE_MARK: &str = "[data-test='midi-device-gone']";
-const REMOVE_DEVICE: &str = "[data-test='midi-device-remove']";
-/// **A device can be given a name, and the name is what the port is called.**
-///
-/// `MidiDevice::name` has been in the row and unused since the beginning, on the
-/// reasoning that the page draws what the graph calls a device so a stored copy
-/// would be a second name to keep in step. That holds right up until somebody
-/// wants their own, and `MidiDevice::label` was always the one place that
-/// decides -- name first, then the rule's client half, then the node, then the
-/// identifier -- so setting it moves what `reconcile_ears` calls all three of
-/// the device's endpoints too.
-///
-/// **The field is empty when there is no override, not pre-filled with the
-/// derived name.** A field showing `Minilab3` on a device nobody has named
-/// makes it look named, and stores that name the moment anybody edits anything
-/// else on the row.
-#[tracing::instrument(skip_all)]
-pub async fn a_device_can_be_named_and_the_name_sticks(
-    driver: &mut TestDriver,
-    _: &mut Session,
-) -> Result<()> {
-    driver.wait_page("page-mix").await?;
-    driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(MIDI_TAB).await?.click().await?;
-
-    driver.find_one_by(ADD_DEVICE).await?.click().await?;
-    driver.press_nth(OFFERED, 1).await?;
-    driver.wait_texts(DEVICE, [Session::KEYBOARD]).await?;
-
-    // Nothing stored, so the field is empty and the graph's name is showing
-    // through as the placeholder.
-    let field = driver.find_one_by(DEVICE_NAME).await?;
-    let before = field.value().await?;
-    ensure!(
-        before.is_empty(),
-        "an unnamed device pre-filled its name field with {before:?}"
-    );
-
-    field.send_keys("Left hand").await?;
-    driver.find_one_by(MIDI_TAB).await?.click().await?;
-
-    // The row says what it was called, which is the whole of the change: the
-    // label reads the same `label` the port is named from.
-    driver.wait_texts(DEVICE, ["Left hand"]).await?;
-
-    Ok(())
-}
-
-const RESTORE_DEVICE: &str = "[data-test='midi-device-restore']";
-const DEVICE_NAME: &str = "[data-test='midi-device-name']";
-
-/// **Retiring a device keeps it, and it can be brought back.**
-///
-/// Remove used to delete the row, and a mapping names its device by the
-/// identifier that row is keyed by — so removing a keyboard orphaned every
-/// mapping learned against it, and re-adding the same hardware minted a fresh
-/// identifier rather than recovering the old one. What the person did was
-/// "remove it and add it back"; what the desk heard was "forget this device,
-/// and here is an unrelated new one".
-///
-/// So the assertions here are about the row *surviving*: it is still listed
-/// after removal, it says it is retired rather than merely absent, and the
-/// hardware is **not** offered to add again — that last is what keeps the
-/// identifier, since adding is what mints a new one.
-///
-/// The three states are told apart by markup rather than by style, deliberately:
-/// the visual treatment is its own item, and a test that waited for CSS would be
-/// a test that cannot be written yet.
-#[tracing::instrument(skip_all)]
-pub async fn a_retired_device_is_kept_and_can_come_back(
-    driver: &mut TestDriver,
-    _: &mut Session,
-) -> Result<()> {
-    driver.wait_page("page-mix").await?;
-    driver.open_window(SETTINGS_ENTRY).await?;
-    driver.find_one_by(MIDI_TAB).await?.click().await?;
-
-    driver.find_one_by(ADD_DEVICE).await?.click().await?;
-    driver.press_nth(OFFERED, 1).await?;
-    driver.wait_texts(DEVICE, [Session::KEYBOARD]).await?;
-
-    // Nothing is retired yet, which is what makes the count below mean
-    // something.
-    driver.wait_count(GONE_ROW, 0).await?;
-
-    driver.find_one_by(REMOVE_DEVICE).await?.click().await?;
-
-    // **Still there**, which is the whole change: the row is what the mappings
-    // name, and dropping it is what lost them.
-    driver.wait_count(DEVICE_ROW, 1).await?;
-    driver.wait_count(GONE_ROW, 1).await?;
-    driver.wait_count(GONE_MARK, 1).await?;
-
-    // What retired *looks* like, which is the half no count can check: the two
-    // absences have to be told apart by eye or the treatment has not worked.
-    driver.snapshot("midi-device-retired").await?;
-
-    // And not offered back, because adding would mint a new identifier and
-    // orphan the mappings all over again. Restoring is the way back.
-    driver.find_one_by(ADD_DEVICE).await?.click().await?;
-    driver.wait_texts(OFFERED, [Session::THROUGH]).await?;
-
-    // Put down the way a hand puts one down: the page behind it. Pressing the
-    // button again would be aimed *through* the backdrop, which is the thing
-    // that makes a menu a menu.
-    driver.close_menu().await?;
-    driver.wait_count(OFFERED, 0).await?;
-
-    driver.find_one_by(RESTORE_DEVICE).await?.click().await?;
-
-    driver.wait_count(GONE_ROW, 0).await?;
-    driver.wait_texts(DEVICE, [Session::KEYBOARD]).await?;
 
     Ok(())
 }

@@ -20,8 +20,8 @@
 //! is a *setting* — a row somebody wrote, that the server reads and acts on, and
 //! that nothing on the realtime path ever sees.
 //!
-//! The closer precedent is [`crate::MidiDevice`], which is the other half of
-//! this feature and went into the keyed `config` table one item earlier. Using
+//! The closer precedent is [`crate::Controller`], which is the other half of
+//! this feature and goes into the keyed `config` table the same way. Using
 //! that same mechanism costs no migration, no `Op`, no endpoints and no
 //! `ClientEvent` variants, rides the config broadcast every browser already
 //! watches, and — the real argument — puts both halves of "what this desk does

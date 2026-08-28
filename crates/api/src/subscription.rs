@@ -34,13 +34,12 @@ use musli::{Decode, Encode};
 use crate::{ConfigField, ConfigKey, ConfigScope, ControllerId, MachineId, Value, ValueExt};
 
 /// Bumped only if the shape changes incompatibly. An unrecognized row reads as
-/// nothing rather than as a half-understood subscription, for the reason a
-/// half-understood device row does: a control surface livemix has misread is one
-/// sending the mixer messages nobody asked for.
+/// nothing rather than as a half-understood subscription: a control surface
+/// livemix has misread is one sending the mixer messages nobody asked for.
 ///
-/// **Three, because both halves of the key are controllers now** — and the bump is what
-/// makes that safe rather than silent. A [`MidiDeviceId`](crate::MidiDeviceId)
-/// and a [`ControllerId`] are both opaque numbers written to the column the same way,
+/// **Three, because both halves of the key are controllers now** — and the bump
+/// is what makes that safe rather than silent. A [`PortId`](crate::PortId) and a
+/// [`ControllerId`] are both opaque numbers written to the column the same way,
 /// so a row from before this would decode *perfectly* and name a port that was
 /// never there: a subscription pointing at nothing, indistinguishable from one
 /// pointing at a port somebody has since removed. The version is the only thing

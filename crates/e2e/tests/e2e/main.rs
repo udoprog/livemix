@@ -297,8 +297,6 @@ e2e::harness! {
         a_learned_control_ends_up_mapped,
         a_bridged_keyboard_is_offered_by_its_own_name(graph),
         midi_ports_are_their_own_rows_and_can_be_filtered_to(graph, desk),
-        a_retired_device_is_kept_and_can_come_back(graph),
-        a_device_can_be_named_and_the_name_sticks(graph),
         udp_settings_are_disabled_rather_than_hidden,
         a_udp_address_that_cannot_be_opened_says_so,
         the_traffic_window_says_when_nothing_has_been_heard,

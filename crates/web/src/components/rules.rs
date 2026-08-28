@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use api::{Direction, GraphLinkId, MidiDeviceId, ParseRuleError, PortId, Rule, Span, Style};
+use api::{Direction, GraphLinkId, ParseRuleError, PortId, Rule, Span, Style};
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
@@ -33,53 +33,35 @@ use crate::ui::{GraphFilter, Help, OpenWindows, RulesFilter, WindowKind};
 
 /// What one rule in this window *is*.
 ///
-/// **Two stores, deliberately not one.** A graph link and a MIDI device are both
-/// "a rule somebody edits here", and that is the whole of what they have in
-/// common: a link is a row in the graph model with a channel, a direction and an
-/// enable switch; a device is a `midi-device[…]` config row with a role, motors
-/// and a sharing flag. Widening [`GraphLinkId`] to carry both, or moving
-/// `MidiDevice` into `GraphLink` to make the types line up, would throw away
-/// what a device *is* and buy a migration of every stored row.
-///
-/// So the window is honest about having two kinds, and this is the seam.
+/// A graph link, which is now the only thing a rule is written on. It used to
+/// be one of two, the other being a MIDI device row beside the desk; a surface
+/// is a controller joined to ports now, so its rules are the ports' and go
+/// through the same store as every other. The enum is kept over a bare
+/// [`GraphLinkId`] because it names the *question* — what a draft or an edit is
+/// about — rather than the row that happens to answer it today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum RuleId {
     Link(GraphLinkId),
-    Device(MidiDeviceId),
 }
 
 /// What one *section* of this window is about.
 ///
-/// A channel of a port, or the control devices. Separate from [`RuleId`]
-/// because the two answer different questions — what a section holds, versus
-/// what a draft or an edit names — and keeping them narrow is what stops the
-/// two stores bleeding into one another.
+/// A channel of a port. Separate from [`RuleId`] because the two answer
+/// different questions: what a section holds, versus what a draft or an edit
+/// names.
+///
+/// **There is no control target any more.** A surface used to have rules of its
+/// own, on a device row beside the desk; a surface is a controller joined to
+/// ports now, and a rule belongs to the port it is written on like every other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RuleTarget {
     Channel(PortId, u32),
-    Control,
-}
-
-impl RuleTarget {
-    /// Which way livemix's own side of this faces.
-    ///
-    /// A control device is heard, so its section stands where an *input* does:
-    /// the match list below a rule looks for the opposite side, and what a
-    /// keyboard presents to the graph is an output. That is the same
-    /// arithmetic a strip's port does, which is why it is stated once here
-    /// rather than branched on at the point of use.
-    fn direction(self, port: Direction) -> Direction {
-        match self {
-            RuleTarget::Channel(..) => port,
-            RuleTarget::Control => Direction::Input,
-        }
-    }
 }
 
 pub(crate) enum Msg {
     SetL10n(L10n),
     SetOpenWindows(OpenWindows),
-    /// Narrow this window to one livemix port, or to the control devices.
+    /// Narrow this window to one livemix port.
     Filter(RuleTarget),
     /// A property was pressed in the inline inspector under one rule: narrow
     /// that rule by it.
@@ -98,9 +80,8 @@ pub(crate) enum Msg {
     /// Wire this rule again, whatever livemix believes it already wired.
     Reapply(GraphLinkId),
     Remove(RuleId),
-    /// Add a rule to one channel of one port, or a device to the control
-    /// section. It starts matching nothing, which is the only honest thing an
-    /// empty rule can do.
+    /// Add a rule to one channel of one port. It starts matching nothing, which
+    /// is the only honest thing an empty rule can do.
     Add(RuleTarget),
 }
 
@@ -182,7 +163,6 @@ impl Component for Rules {
                 // so asking to see part of what it is about navigates it.
                 let filter = match target {
                     RuleTarget::Channel(port, _) => RulesFilter::port(port),
-                    RuleTarget::Control => RulesFilter::Control,
                 };
 
                 self.open_windows.show(WindowKind::Rules(filter));
@@ -212,16 +192,11 @@ impl Component for Rules {
                 // rule edited from another browser is not held off the screen by
                 // a field somebody typed into and left.
                 let links = self.global.graph_links().borrow();
-                let devices = midi_devices::devices(&self.global);
 
                 self.drafts.retain(|id, draft| match id {
                     RuleId::Link(id) => links
                         .get(id)
                         .is_some_and(|gl| gl.rule.to_string() != *draft),
-                    RuleId::Device(id) => devices
-                        .iter()
-                        .find(|(had, _)| had == id)
-                        .is_some_and(|(_, d)| d.rule.to_string() != *draft),
                 });
 
                 true
@@ -297,9 +272,6 @@ impl Component for Rules {
                     // the user. A rules view that deleted would undo that from
                     // somewhere nobody would think to look, which is exactly why
                     // marking lives behind one call rather than at each caller.
-                    RuleId::Device(id) => {
-                        midi_devices::retire(&self.global, id, true);
-                    }
                 }
 
                 true
@@ -314,12 +286,6 @@ impl Component for Rules {
                     RuleTarget::Channel(port, channel) => {
                         self.global.add_graph_link(port, channel, Rule::never());
                     }
-                    // A device row rather than a graph link, which is the whole
-                    // reason this window has two kinds in it. Everything a
-                    // device *is* beyond its rule — the role, the motors, the
-                    // sharing — is the settings page's, so it starts at the
-                    // same defaults naming one from there would give.
-                    RuleTarget::Control => midi_devices::add(&self.global, Rule::never()),
                 }
 
                 true
@@ -358,7 +324,7 @@ impl Component for Rules {
         // any rules: a channel with none is exactly where one is most likely to
         // be wanted, and a section that appeared only once something was in it
         // would be a channel with nowhere to press Add.
-        let mut sections = ports
+        let sections = ports
             .values()
             .filter(|p| match filter {
                 RulesFilter::All => true,
@@ -367,8 +333,6 @@ impl Component for Rules {
                 // channels are no more part of what was asked for than another
                 // port's are.
                 RulesFilter::Link(_) => only.is_some_and(|(_, port, _)| p.id == port),
-                // Its own section and nothing else's.
-                RulesFilter::Control => false,
             })
             .flat_map(|p| {
                 // **Past the port's own width, as far as its rules reach.**
@@ -421,26 +385,6 @@ impl Component for Rules {
             })
             .collect::<Vec<_>>();
 
-        // **The control devices, as a section of this window rather than a
-        // window of their own.** What names a MIDI device is a rule in the same
-        // language, read against the same graph, and the machinery for writing
-        // one is all here — parsed on the keystroke, committed on blur, with
-        // what it matches listed underneath. A second view would be those
-        // decisions made again, worse.
-        //
-        // Last, because the ports are what this window has always been about
-        // and a section pushing them down would be the tail wagging the dog.
-        // **Not when the port sections came out empty**, which is a desk with no
-        // ports yet: that case says which press fills the window, and a control
-        // section pushed in beside it would take that answer away by making the
-        // window non-empty. Asking for the control devices *by name* still
-        // reaches them, so nothing is unreachable — see the filter below.
-        let no_ports = sections.is_empty();
-
-        if filter == RulesFilter::Control || (filter == RulesFilter::All && !no_ports) {
-            sections.push(self.control_section(ctx));
-        }
-
         // Filtered to a port that is no longer there, or open before there are
         // any ports at all. Says which press fills it rather than drawing an
         // empty page, exactly as the edit window does.
@@ -482,27 +426,13 @@ impl Rules {
                 .borrow()
                 .get(&id)
                 .map(|gl| gl.rule.clone()),
-            RuleId::Device(id) => midi_devices::devices(&self.global)
-                .into_iter()
-                .find(|(had, _)| *had == id)
-                .map(|(_, device)| device.rule),
         }
     }
 
-    /// Write a rule back, to whichever store the identifier names.
+    /// Write a rule back.
     fn set_rule(&self, id: RuleId, rule: Rule) {
         match id {
             RuleId::Link(id) => self.global.set_graph_link_rule(id, rule),
-            RuleId::Device(id) => {
-                midi_devices::edit(&self.global, id, |device| {
-                    if device.rule == rule {
-                        return false;
-                    }
-
-                    device.rule = rule;
-                    true
-                });
-            }
         }
     }
 
@@ -531,22 +461,30 @@ impl Rules {
         graph_links: &BTreeMap<GraphLinkId, GraphLink>,
         only: Option<RuleId>,
     ) -> Html {
-        let RuleTarget::Channel(port, channel) = target else {
-            return Html::default();
-        };
+        let RuleTarget::Channel(port, channel) = target;
 
         let rows = graph_links
             .iter()
             .filter(|(_, gl)| gl.port == port && gl.channel == channel)
             .filter(|&(&id, _)| only.is_none_or(|only| only == RuleId::Link(id)))
             .map(|(&id, gl)| {
-                self.rule_row(ctx, RuleId::Link(id), &gl.rule, Some(gl.enabled), direction)
+                self.rule_row(ctx, RuleId::Link(id), &gl.rule, gl.enabled, direction)
             })
             .collect::<Vec<_>>();
 
         let onadd = ctx.link().callback(move |_: MouseEvent| Msg::Add(target));
 
         let onfilter = ctx.link().callback(move |()| Msg::Filter(target));
+
+        // What this channel already looks for, so the hardware menu beside Add
+        // does not offer a device that is patched here already.
+        let claimed = Rc::new(
+            graph_links
+                .values()
+                .filter(|gl| gl.port == port && gl.channel == channel)
+                .map(|gl| gl.rule.clone())
+                .collect::<Vec<_>>(),
+        );
 
         // The channel is drawn as the strip draws it (its own colours, in the
         // element the whole application uses for a port), because which strip a
@@ -599,6 +537,19 @@ impl Rules {
                     // sense of yet, and the channel has to come back before
                     // anything on it can.
                     if only.is_none() && present {
+                        // **The machine's own hardware, beside the empty
+                        // rule.** A rule is text, and somebody who does not
+                        // know what their keyboard is called has nothing to
+                        // type; this writes the rule that names it. The empty
+                        // Add stays, because a rule that names something not
+                        // plugged in yet is the whole reason rules are text.
+                        <midi_devices::AddDevice
+                            port={port}
+                            channel={channel}
+                            rules={claimed.clone()}
+                            test="rule-hardware"
+                        />
+
                         <button
                             class="btn btn-primary"
                             title={self.l10n.text("rules-add-hint")}
@@ -622,92 +573,15 @@ impl Rules {
 
     /// One rule: the text of it, what is wrong with it if anything, and what it
     /// reaches right now.
-    /// Every MIDI device's rule, drawn as a channel's section is.
     ///
-    /// **The same band, with no meter.** `Channel`'s source is defaulted and
-    /// `SampleSource::None` is that default, read in one place — whether to draw
-    /// a bar. A control device has no audio passing through it, so a band
-    /// without one is not this section getting away with something; it is the
-    /// correct reading, and it is why no synthetic port had to be invented for
-    /// the header. See [`RulesFilter::Control`].
-    ///
-    /// Stood where an input stands, because a device is *heard*: the match list
-    /// under each rule looks for the opposite side, and what a keyboard offers
-    /// the graph is an output.
-    fn control_section(&self, ctx: &Context<Self>) -> Html {
-        let target = RuleTarget::Control;
-        let direction = target.direction(Direction::Input);
-
-        // In identifier order, which is random — so the order means nothing and
-        // does not move under somebody reading it when another device is named.
-        let mut devices = midi_devices::devices(&self.global);
-        devices.sort_by_key(|&(id, _)| id);
-
-        let rows = devices
-            .into_iter()
-            .map(|(id, device)| {
-                self.rule_row(ctx, RuleId::Device(id), &device.rule, None, direction)
-            })
-            .collect::<Vec<_>>();
-
-        let onadd = ctx.link().callback(move |_: MouseEvent| Msg::Add(target));
-        let onfilter = ctx.link().callback(move |()| Msg::Filter(target));
-
-        let arrow = WindowKind::Graph(GraphFilter::side(direction)).icon();
-
-        html! {
-            <div class="rows rules-section" data-test="rules-control">
-                <div class="columns columns-center">
-                    <Channel
-                        class="rules-port"
-                        title={self.l10n.text("rules-filter-control")}
-                        data_test="rules-filter"
-                        onclick={onfilter}
-                    >
-                        <span class={classes!("icon", arrow)} />
-                        <span>{self.l10n.text("rules-control")}</span>
-                    </Channel>
-
-                    <span class="rules-direction fill">
-                        {self.l10n.text("rules-direction-input")}
-                    </span>
-
-                    <button
-                        class="btn btn-primary"
-                        title={self.l10n.text("rules-add-hint")}
-                        data-test="rule-add"
-                        onclick={onadd}
-                    >
-                        <span class="icon plus" />
-                        <span>{self.l10n.text("rules-add")}</span>
-                    </button>
-                </div>
-
-                if rows.is_empty() {
-                    <span class="form-hint">{self.l10n.text("rules-none")}</span>
-                } else {
-                    {for rows}
-                }
-            </div>
-        }
-    }
-
-    /// One rule, of either kind.
-    ///
-    /// `enabled` is `None` for a MIDI device, and that absence is the whole of
-    /// what differs. A graph link carries a switch — nothing is wired while it
-    /// is off — and a press that asks the daemon to wire it again. **A device
-    /// has neither**, and inventing them would be worse than leaving them out:
-    /// there is no "off" for a named device short of retiring it, and nothing to
-    /// re-ask, since an ear follows from the row rather than from a request that
-    /// can go unanswered. What a device *is* beyond its rule stays on the
-    /// settings page, which is where its role and its motors are.
+    /// `enabled` is the link's switch — nothing is wired while it is off — and
+    /// it comes with a press that asks the daemon to wire the link again.
     fn rule_row(
         &self,
         ctx: &Context<Self>,
         id: RuleId,
         rule: &Rule,
-        enabled: Option<bool>,
+        enabled: bool,
         direction: Direction,
     ) -> Html {
         // The draft while there is one, what the rule says otherwise; but
@@ -735,14 +609,10 @@ impl Rules {
             }
         });
 
-        // Both are a graph link's, and both are absent on a device for the
-        // reason this function's own note gives.
-        let link = match id {
-            RuleId::Link(link) => Some(link),
-            RuleId::Device(_) => None,
-        };
+        let RuleId::Link(link) = id;
+        let on = enabled;
 
-        let switch = link.zip(enabled).map(|(link, on)| {
+        let switch = {
             let onenabled = ctx
                 .link()
                 .callback(move |_: MouseEvent| Msg::SetEnabled(link, !on));
@@ -757,20 +627,18 @@ impl Rules {
                     <span class="icon bolt" />
                 </button>
             }
-        });
+        };
 
-        let reapply = link.map(|link| {
-            html! {
-                <button
-                    class="btn"
-                    title={self.l10n.text("rules-reapply-hint")}
-                    data-test="rule-reapply"
-                    onclick={ctx.link().callback(move |_: MouseEvent| Msg::Reapply(link))}
-                >
-                    <span class="icon arrow-path" />
-                </button>
-            }
-        });
+        let reapply = html! {
+            <button
+                class="btn"
+                title={self.l10n.text("rules-reapply-hint")}
+                data-test="rule-reapply"
+                onclick={ctx.link().callback(move |_: MouseEvent| Msg::Reapply(link))}
+            >
+                <span class="icon arrow-path" />
+            </button>
+        };
 
         html! {
             <div class="rows rules-rule">
@@ -818,7 +686,7 @@ impl Rules {
                 // Nothing is wired while the switch is off, whatever the rule
                 // says, so it is worth saying outright rather than leaving the
                 // match list to be read as connections that exist.
-                if enabled == Some(false) {
+                if !enabled {
                     <span class="form-hint">{self.l10n.text("rules-disabled")}</span>
                 }
             </div>

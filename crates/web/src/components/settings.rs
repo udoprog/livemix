@@ -52,11 +52,9 @@ use crate::Global;
 use crate::components::ballistics::{Attack, PeakHold, Release};
 use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::{Headroom, MeterConfig, Silence};
-use crate::components::controllers;
-use crate::components::midi_devices::{self, MidiOffer};
 use crate::components::mix_view::MixView;
 use crate::components::{
-    AddDevice, AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings,
+    AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings,
     Choice, Note, NumberField, Select, Switch, TapSelect, TextInput, form, include_current,
 };
 use crate::l10n::{L10n, args};
@@ -123,26 +121,16 @@ pub(crate) enum SettingsTab {
     /// somebody looking for which port signal arrives on was not looking for a
     /// list of machines.
     Network,
-    /// Which MIDI devices this desk listens to, and as what.
-    ///
-    /// Beside the audio page rather than among the mixing ones: both are about
-    /// which of the machine's hardware livemix has a claim on, and neither is
-    /// about what happens to a signal once it is in.
-    Midi,
 }
 
 impl SettingsTab {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 9] = [
         Self::Meters,
         // Beside the meters: both are about how a level is *read*, and the one
         // answer they share — the headroom — is on the page above.
         Self::Analyzer,
         Self::Solo,
         Self::Audio,
-        // Beside the audio page for the reason tracks is, and ahead of it: both
-        // name hardware the mixer has a claim on, where where a take is written
-        // is a directory.
-        Self::Midi,
         // Beside the audio page: both are about what livemix does with the
         // machine it is running on rather than with the mix.
         Self::Tracks,
@@ -176,7 +164,6 @@ impl SettingsTab {
             Self::Startup => "startup-title",
             Self::Server => "server-title",
             Self::Network => "network-title",
-            Self::Midi => "midi-title",
             Self::Tracks => "tracks-title",
             Self::Layout => "layout-title",
         }
@@ -196,7 +183,6 @@ impl SettingsTab {
             Self::Startup => "startup",
             Self::Server => "server",
             Self::Network => "network",
-            Self::Midi => "midi",
             Self::Tracks => "tracks",
             Self::Layout => "layout",
         }
@@ -224,7 +210,6 @@ impl SettingsTab {
             Self::Network => "link",
             // The glyph a MIDI strip wears on the desk, so the page and the
             // channels it is about are recognizable as one subject.
-            Self::Midi => "musical-note",
             // The same picture the tracks window wears, so a tab is
             // recognizable from whatever led here.
             Self::Tracks => "film",
@@ -240,9 +225,6 @@ impl SettingsTab {
 const NARROW_BELOW: f64 = 30.0 * 16.0;
 
 pub(crate) enum Msg {
-    /// A config row moved that this page does not read. A message rather than
-    /// a filtered listener because a `Callback` has to answer with one.
-    Ignore,
     /// Something this component reads moved.
     Changed,
     SetL10n(L10n),
@@ -274,9 +256,7 @@ pub(crate) enum Msg {
     /// How many runs out of order an arriving stream will wait through.
     SetJitter(u32),
     /// Whether this desk listens to one device on another machine.
-    Subscribe(api::MachineId, api::ControllerId, Option<api::ControllerId>),
     /// And whether it is asking to drive it as well as hear it.
-    Drive(api::MachineId, api::ControllerId, bool),
     /// One field of the peer being typed in.
     SetPeerDraft(PeerField, String),
     /// Write the peer being typed in, and clear the fields.
@@ -286,11 +266,6 @@ pub(crate) enum Msg {
     /// Put this machine's own key on the clipboard, which is what joining takes:
     /// it is pasted into the *other* machine.
     CopyPeerKey,
-    /// Stop listening to one.
-    RemoveMidiDevice(api::MidiDeviceId),
-    /// Bring a retired device back. The counterpart to `RemoveMidiDevice`, which
-    /// no longer deletes anything; see `Settings::retire_midi_device`.
-    RestoreMidiDevice(api::MidiDeviceId),
     /// Change which strips the mixer shows, or how many of each at a time.
     /// Where a soloed strip is tapped.
     SetSolo(Insertion),
@@ -439,9 +414,6 @@ pub(crate) struct Settings {
     /// Where the links to other livemix instances stand, which is the one thing
     /// on the network page that moves without anybody touching it.
     _peers: Listener<()>,
-    _shared_devices: Listener<()>,
-    /// The MIDI device rows; see `create`.
-    _midi_devices: Listener<crate::state::Change<api::ConfigKey>>,
     _ports: Listener<crate::state::Change<api::PortId>>,
     /// The patchbay, which is where every reading about a *device* lives: what
     /// it will take, and what livemix has it open at.
@@ -593,7 +565,6 @@ impl Component for Settings {
         let _peers = global.on_peers(ctx.link().callback(|()| Msg::Changed));
         // What the joined machines are sharing, which moves when one of them is
         // edited or when a link comes up or goes.
-        let _shared_devices = global.on_shared_devices(ctx.link().callback(|()| Msg::Changed));
         // The solo page lists which output ports are monitors, so it follows
         // the ports as well as the setting it edits.
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
@@ -602,25 +573,6 @@ impl Component for Settings {
         // that endpoint's node, and both move without anything else on this page
         // moving.
         let _graph = global.on_graph(ctx.link().callback(|()| Msg::Changed));
-
-        // **The MIDI device rows, which this page no longer writes on its own.**
-        // Naming a device is `AddDevice` now, shared with the traffic window, so
-        // it writes the config row directly rather than through a message here —
-        // and this page used to redraw only because it had handled that message
-        // itself. Without this the row appears in one window and not the other,
-        // which is the two-lists-that-disagree fault the shared module exists to
-        // prevent, arrived at through the redraw rather than through the data.
-        //
-        // Only the device rows: every other config write on the desk would
-        // redraw the whole settings page for nothing.
-        let _midi_devices = global.on_config(ctx.link().callback(
-            |change: crate::state::Change<api::ConfigKey>| match &change {
-                crate::state::Change::One(key) if api::MidiDevice::id_of(key).is_none() => {
-                    Msg::Ignore
-                }
-                _ => Msg::Changed,
-            },
-        ));
 
         let (l10n, _l10n_handle) = ctx
             .link()
@@ -639,8 +591,6 @@ impl Component for Settings {
             _autostart,
             _server,
             _peers,
-            _shared_devices,
-            _midi_devices,
             _ports,
             _graph,
             l10n,
@@ -707,7 +657,6 @@ impl Component for Settings {
 
         match msg {
             Msg::Changed => true,
-            Msg::Ignore => false,
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
                 true
@@ -961,59 +910,6 @@ impl Component for Settings {
                 self.store_tracks(ctx, next);
                 true
             }
-            Msg::Subscribe(machine, remote, local) => {
-                let key = api::Subscription::key(machine, remote);
-
-                match local {
-                    // **A control port somebody made, not a name drawn here.**
-                    // This used to draw a random identifier, which was safe
-                    // while what it named was a device: nothing had to exist for
-                    // one. Everything downstream names a *port* now, and a port
-                    // is something on the desk — so what a remote surface
-                    // arrives on is a control port that is already there,
-                    // chosen, rather than one conjured by a press.
-                    Some(local) => {
-                        // The claim is kept across a move: pointing a
-                        // subscription at another port is a change of where it
-                        // lands, not a decision to stop driving it.
-                        let driving = self
-                            .global
-                            .configs()
-                            .borrow()
-                            .get(&key)
-                            .and_then(api::Subscription::decode)
-                            .is_some_and(|held| held.driving);
-
-                        let Some(payload) = api::Subscription { local, driving }.encode() else {
-                            return false;
-                        };
-
-                        self.global
-                            .set_config(key, payload, api::Subscription::SCOPE);
-                    }
-                    // Which takes the claim with it: driving something this desk
-                    // is not listening to is not a state to be in.
-                    None => self.global.remove_config(key, api::Subscription::SCOPE),
-                }
-
-                true
-            }
-            // Asking is not having: which machine drives a device is the sharing
-            // end's answer, and this only says that this one would like to. What
-            // is drawn is what came back.
-            Msg::Drive(machine, device, driving) => self.edit_subscription(machine, device, |s| {
-                if s.driving == driving {
-                    return false;
-                }
-
-                s.driving = driving;
-                true
-            }),
-            // Off is `None` and on is a port, so turning it on has to pick one.
-            // **The same number every time rather than one the system chose**,
-            // because a firewall rule written against a port that moves is a rule
-            // that stops working at the next restart. Somebody who needs another
-            // edits the row.
             Msg::SetJitter(depth) => self.edit_peer_config(|mine| {
                 if mine.jitter == depth {
                     return false;
@@ -1134,8 +1030,6 @@ impl Component for Settings {
 
                 false
             }
-            Msg::RemoveMidiDevice(id) => self.retire_midi_device(id, true),
-            Msg::RestoreMidiDevice(id) => self.retire_midi_device(id, false),
             Msg::SetZoomFocus(zoom_focus) => {
                 let next = api::TracksConfig {
                     zoom_focus,
@@ -1245,7 +1139,6 @@ impl Component for Settings {
             SettingsTab::Startup => self.startup_page(ctx),
             SettingsTab::Server => self.server_page(ctx),
             SettingsTab::Network => self.network_page(ctx),
-            SettingsTab::Midi => self.midi_page(ctx),
             SettingsTab::Tracks => self.tracks_page(ctx),
             SettingsTab::Layout => self.layout_page(ctx),
         };
@@ -2836,465 +2729,6 @@ impl Settings {
         }
     }
 
-    /// How the surface is arranged, which is not set here: it is set by moving
-    /// windows about. What this page offers is the one thing moving windows
-    /// cannot do, which is to give the whole arrangement up at once.
-    ///
-    /// The settings window is itself part of that arrangement, so a reset takes
-    /// this page off the screen with everything else. That is the confirmation.
-    /// Where recordings are written.
-    ///
-    /// One setting and one reading, and the difference between them is the whole
-    /// of what the page has to say: what has been *chosen*, which may be
-    /// nothing, and what livemix is actually writing into, which it resolved
-    /// against this machine. A page that showed only the first would leave the
-    /// default a mystery; one that showed only the second would make a choice
-    /// look like a fact.
-    /// Which MIDI devices this desk listens to, and as what.
-    ///
-    /// **Two lists, and the order matters.** What is already named comes first,
-    /// because that is what somebody arriving here is usually coming to change;
-    /// what the graph is currently offering comes second, as the thing to add
-    /// from. A device that is named *and* present appears once, in the first
-    /// list, marked as being there.
-    ///
-    /// A named device whose rule matches nothing stays in the first list, drawn
-    /// as absent. That is the whole point of naming one by rule: coiling the
-    /// cable is not the mixer forgetting a control surface.
-    fn midi_page(&self, ctx: &Context<Self>) -> Html {
-        let link = ctx.link();
-        let devices = self.midi_devices();
-
-        // Which of the graph's MIDI devices some named device already matches,
-        // so a device is offered to add exactly once and never when it is
-        // already there.
-        let offers = self.midi_offers();
-
-        let named = devices.iter().map(|(id, device)| {
-            let id = *id;
-
-            // What it is called: whatever it was named, else what the device it
-            // matches calls itself, else the rule. The last is not a name and
-            // reads like what it is — but a row with nothing in it is worse.
-            let present = offers.iter().find(|offer| offer.matched(&device.rule));
-
-            let name = device
-                .name
-                .clone()
-                .or_else(|| present.map(|offer| offer.label.clone()))
-                .unwrap_or_else(|| device.rule.to_string());
-
-            // **What it would be called if nobody named it**, which is what the
-            // field shows as its placeholder. Not the same as `name` above: that
-            // one falls back to the derived label so the row always says
-            // something, and a field pre-filled with a derived name would make a
-            // device look named when it is not, and store that name the first
-            // time anybody edited anything else on the row.
-            let derived = present
-                .map(|offer| offer.label.clone())
-                .unwrap_or_else(|| device.rule.to_string());
-
-            // **Setting `MidiDevice::name`, which has been there and unused.**
-            // The field exists deliberately empty: the page draws what the graph
-            // calls a device, so storing a copy would be a second name to keep
-            // in step. That reasoning holds right up until somebody wants their
-            // own name, and it is `MidiDevice::label` that decides -- name
-            // first, then the rule's client half, then the node, then the
-            // identifier -- so setting this moves the *port* too, since
-            // `reconcile_ears` names all three of its endpoints from that one
-            // string.
-            //
-            // Cleared goes back to `None` rather than storing an empty string,
-            // so the fallback chain resumes and the reasoning above survives for
-            // everybody who never sets one.
-            let rename = {
-                let global = self.global.clone();
-
-                Callback::from(move |e: Event| {
-                    let input: HtmlInputElement = e.target_unchecked_into();
-                    let typed = input.value().trim().to_owned();
-                    let wanted = (!typed.is_empty()).then_some(typed);
-
-                    midi_devices::edit(&global, id, |device| {
-                        if device.name == wanted {
-                            return false;
-                        }
-
-                        device.name = wanted.clone();
-                        true
-                    });
-                })
-            };
-
-            let remove = link.callback(move |_: MouseEvent| Msg::RemoveMidiDevice(id));
-            let restore = link.callback(move |_: MouseEvent| Msg::RestoreMidiDevice(id));
-
-            // **Retired is not the same absence as unplugged, and the row must
-            // not say it the same way.** Unplugged is a fact about the graph
-            // this second, nobody chose it, and the device is expected back —
-            // that is the warning triangle below. This is a choice somebody
-            // made, it persists, and the device is not coming back on its own.
-            // Drawing them alike would make pressing remove indistinguishable
-            // from switching a keyboard off.
-            //
-            // Said in the markup rather than in a stylesheet, for now: the
-            // visual treatment is a follow-up item and `crates/web/style` is
-            // somebody else's this week. `data-gone` is what a test asserts on
-            // and what that item will hang a rule off.
-            let gone = device.gone;
-
-            html! {
-                <div class="form-field" data-test="midi-device" data-gone={gone.to_string()}>
-                    <span class="form-label">
-                        {name}
-                        // Retired wins the label, because it explains the
-                        // absence: a device nobody is listening to is not
-                        // *also* worth reporting as unplugged, and saying both
-                        // would read as two faults where there is one choice.
-                        if gone {
-                            <span
-                                class="icon archive-box"
-                                data-test="midi-device-gone"
-                                title={self.l10n.text("midi-device-gone")}
-                            />
-                        } else if present.is_none() {
-                            <span
-                                class="icon exclamation-triangle warning"
-                                title={self.l10n.text("midi-device-absent")}
-                            />
-                        }
-                    </span>
-
-                    // **A run of things, not a run of one thing's answers.**
-                    // `.chips` says so and it wraps, which is what a row of
-                    // controls has to do in a dock.
-                    //
-                    // **Three controls where there were six.** The role, the
-                    // motors and the sharing all belonged to a device that
-                    // might be a control surface, and a surface is a control
-                    // port now: its rule, its mappings, its feedback and its
-                    // sharing are all on that port. What a row here names is an
-                    // instrument, and an instrument has a name and nothing
-                    // else to decide.
-                    <span class="form-value chips">
-                        // **The name is a control here rather than the label
-                        // itself.** The label says what the device is *called*,
-                        // which is the derived name until somebody overrides it;
-                        // this is the override, and it is empty when there is
-                        // none. A field pre-filled with the derived name would
-                        // make an unnamed device look named, and would store
-                        // that name the first time anybody touched the row.
-                        <input
-                            class="input-text midi-device-name"
-                            type="text"
-                            data-test="midi-device-name"
-                            value={device.name.clone().unwrap_or_default()}
-                            placeholder={derived}
-                            title={self.l10n.text("midi-device-name-hint")}
-                            onchange={rename}
-                        />
-
-                        // **Remove and restore are one control in two states**,
-                        // rather than a remove button that stays pressable on a
-                        // device already retired. Pressing it again would be a
-                        // no-op that looks like a second removal.
-                        if gone {
-                            <button
-                                class="btn"
-                                data-test="midi-device-restore"
-                                title={self.l10n.text("midi-device-restore")}
-                                onclick={restore}
-                            >
-                                <span class="icon arrow-uturn-left" />
-                            </button>
-                        } else {
-                            <button
-                                class="btn"
-                                data-test="midi-device-remove"
-                                title={self.l10n.text("midi-device-remove")}
-                                onclick={remove}
-                            >
-                                <span class="icon trash" />
-                            </button>
-                        }
-                    </span>
-                </div>
-            }
-        });
-
-        // And everything another machine is sharing, which is a device like the
-        // ones above rather than a second kind of thing: it is taken up here,
-        // given a role there, and learned against exactly as a local one is.
-        let shared = self
-            .global
-            .shared_devices()
-            .borrow()
-            .iter()
-            .map(|device| self.shared_device(ctx, device))
-            .collect::<Vec<_>>();
-
-        html! {
-            <div class="form">
-                <Note
-                    text={self.l10n.text("midi-hint")}
-                    detail={self.l10n.text("midi-hint-detail")}
-                />
-
-                <div class="columns midi-devices-head">
-                    <h3 class="form-heading fill">{self.l10n.text("midi-named-title")}</h3>
-
-                    // **The same control the traffic window uses.** This was a
-                    // run of rows with an Add on each, one per device the
-                    // machine has, which grows down the page and reads as a wall
-                    // of near-identical lines. It is a press that opens a menu
-                    // now, the way every other "choose one of these" here is.
-                    <AddDevice test="midi-device-add" />
-                </div>
-
-                if devices.is_empty() {
-                    <Note text={self.l10n.text("midi-none-named")} />
-                } else {
-                    {for named}
-                }
-
-                <h3 class="form-heading">{self.l10n.text("midi-shared-title")}</h3>
-
-                if shared.is_empty() {
-                    <Note text={self.l10n.text("midi-none-shared")} />
-                } else {
-                    {for shared}
-                }
-            </div>
-        }
-    }
-
-    /// One editor for every field of a subscription, for the reason
-    /// [`Self::edit_midi_device`] is one: read the row back, move one thing,
-    /// write the whole row. Answers whether anything moved, so a press that
-    /// changes nothing is not a write and not a redraw.
-    ///
-    /// A row that is not there is not written: taking a device up is the press
-    /// above, and moving a field of something nobody has taken up would put a
-    /// subscription there by a side door.
-    fn edit_subscription(
-        &self,
-        machine: api::MachineId,
-        device: api::ControllerId,
-        edit: impl FnOnce(&mut api::Subscription) -> bool,
-    ) -> bool {
-        let key = api::Subscription::key(machine, device);
-
-        let Some(mut subscription) = self
-            .global
-            .configs()
-            .borrow()
-            .get(&key)
-            .and_then(api::Subscription::decode)
-        else {
-            return false;
-        };
-
-        if !edit(&mut subscription) {
-            return false;
-        }
-
-        let Some(payload) = subscription.encode() else {
-            return false;
-        };
-
-        self.global
-            .set_config(key, payload, api::Subscription::SCOPE);
-        true
-    }
-
-    /// One editor for every field of this machine's own peer row, for the reason
-    /// [`Self::edit_midi_device`] is one: read the row back, move one thing,
-    /// write the whole row. Several settings share this row, so an editor that
-    /// built a fresh one would be a press on either clobbering the other.
-    fn edit_peer_config(&self, edit: impl FnOnce(&mut api::PeerConfig) -> bool) -> bool {
-        let mut mine = self
-            .global
-            .configs()
-            .borrow()
-            .get(&api::PeerConfig::KEY)
-            .and_then(api::PeerConfig::decode)
-            .unwrap_or_default();
-
-        if !edit(&mut mine) {
-            return false;
-        }
-
-        let Some(payload) = mine.encode() else {
-            return false;
-        };
-
-        self.global
-            .set_config(api::PeerConfig::KEY, payload, api::PeerConfig::SCOPE);
-
-        true
-    }
-
-    /// What this machine *is*, as the machines it is joined to know it.
-    ///
-    /// Read out of the same row the key is in, because that is where the server
-    /// puts it: what a shared device says about who drives it is one of these,
-    /// and this is how the page tells "somebody" from "you".
-    fn machine(&self) -> Option<api::MachineId> {
-        self.global
-            .configs()
-            .borrow()
-            .get(&api::PeerConfig::KEY)
-            .and_then(api::PeerConfig::decode)?
-            .machine
-    }
-
-    /// One device another machine is sharing.
-    ///
-    /// Two presses, because they are two things to want: **listen**, which any
-    /// number of machines may do, and **drive**, which exactly one may — two
-    /// mixers with different mixes both feeding one motorised surface is the
-    /// monitor engineer's desk, and the faders visibly fight. Who holds the
-    /// second is the sharing end's answer, restated to everybody, so this draws
-    /// what it was told rather than what it asked for.
-    fn shared_device(&self, ctx: &Context<Self>, device: &api::SharedDevice) -> Html {
-        let link = ctx.link();
-        let key = api::Subscription::key(device.machine, device.controller);
-
-        let subscription = self
-            .global
-            .configs()
-            .borrow()
-            .get(&key)
-            .and_then(api::Subscription::decode);
-
-        let machine = device.machine;
-        let id = device.controller;
-
-        let listening = subscription.is_some();
-        let listen = link.callback(move |local| Msg::Subscribe(machine, id, local));
-
-        // **Where it lands on this desk**, which is a control port somebody
-        // made rather than a name this page draws. A remote surface is one more
-        // thing a control port can be fed from — the port's own rule is how a
-        // *local* surface reaches it, and a port pointed at a link simply has
-        // no rule to match. See `api::Subscription::local`.
-        let mut options = self
-            .control_port_choices()
-            .into_iter()
-            .map(|(held, name)| {
-                Choice::new(Some(held), AttrValue::from(name)).key(held.to_string())
-            })
-            .collect::<Vec<_>>();
-
-        // First, so that stopping is where a reader looks for it: the answers
-        // below it are places to land, and this one is the absence of one.
-        options.insert(
-            0,
-            Choice::new(None, self.l10n.text("midi-shared-listen-none")).key("none"),
-        );
-
-        let landed = subscription.map(|held| held.local);
-
-        // Whether *this* machine is the one driving it, which is what the far
-        // end said and not what this one asked for.
-        let driving = subscription.is_some_and(|subscription| subscription.driving);
-        let drive = link.callback(move |on| Msg::Drive(machine, id, on));
-
-        // Held by somebody else, which is a state rather than a refusal: the
-        // press is there and it is not this machine's to press. Read off what
-        // was shared, so both subscribers draw the same thing.
-        let taken = device
-            .driven_by
-            .is_some_and(|held| Some(held) != self.machine());
-
-        html! {
-            <div class="form-field" data-test="midi-shared">
-                <span class="form-label">{device.name.clone()}</span>
-
-                // Wrapping for the reason the device row above wraps: two
-                // switches and nothing joined.
-                <span class="form-value chips">
-                    <Select<Option<api::ControllerId>>
-                        current={landed}
-                        options={options}
-                        prompt={self.l10n.text("midi-shared-listen")}
-                        test="midi-shared-listen"
-                        onchange={listen} />
-
-                    // Only where there is anything to drive. A device with no
-                    // motors has nothing to be told, so a press on it would do
-                    // nothing whoever held it.
-                    if device.feedback {
-                        <Switch
-                            check=true
-                            on={driving}
-                            label={self.l10n.text("midi-shared-drive")}
-                            disabled={taken || !listening}
-                            title={self.l10n.text(match taken {
-                                true => "midi-shared-drive-taken",
-                                false => "midi-shared-drive-hint",
-                            })}
-                            test="midi-shared-drive"
-                            onchange={drive}
-                        />
-                    }
-                </span>
-            </div>
-        }
-    }
-
-    /// Every device this desk has been told about, in a stable order.
-    ///
-    /// Read out of the stored rows each time rather than kept decoded, for the
-    /// reason the other pages read theirs: a settings page is drawn when
-    /// somebody opens it, and a device is a row that changes when a person
-    /// changes it.
-    ///
-    /// One editor for every field of a device, because they are one gesture
-    /// apiece and the same three steps either way: read the row back, move one
-    /// thing, write the whole row. Answers whether anything moved, so a press
-    /// that changes nothing is not a write and not a redraw.
-    /// Retire a device, or bring one back.
-    ///
-    /// **The one door for this, and it has to stay the one door.** Removing a
-    /// device marks the row rather than dropping it, because a mapping names its
-    /// device by the identifier this row is keyed by — deleting the row orphaned
-    /// every mapping against an id nothing would ever match again. See
-    /// [`api::MidiDevice::gone`].
-    ///
-    /// It is [`midi_devices::retire`] rather than two lines in the message
-    /// handler because **there is more than one caller**: the rules window
-    /// removes a device too, and the traffic window lists retired ones and will
-    /// offer to bring them back. A second entry point that deleted would undo
-    /// this decision silently, from somewhere nobody would think to look — and a
-    /// second *implementation* is the same failure arriving more slowly, which
-    /// is what this file had until the rules window needed it.
-    fn retire_midi_device(&self, id: api::MidiDeviceId, gone: bool) -> bool {
-        midi_devices::retire(&self.global, id, gone)
-    }
-
-    fn midi_devices(&self) -> Vec<(api::MidiDeviceId, api::MidiDevice)> {
-        midi_devices::devices(&self.global)
-    }
-
-    /// Every surface on this desk, by name, as somewhere a shared one can be
-    /// told to arrive.
-    ///
-    /// In the user's own order, which is what `controllers::controllers`
-    /// answers in: a list that reshuffled between redraws is one nobody can
-    /// point at.
-    fn control_port_choices(&self) -> Vec<(api::ControllerId, String)> {
-        controllers::controllers(&self.global)
-            .into_iter()
-            .map(|(id, held)| (id, controllers::label(id, &held)))
-            .collect()
-    }
-
-    /// Every MIDI device the graph is offering, labelled as a person would
-    /// recognise it and named by a rule that finds it again.
-    fn midi_offers(&self) -> Vec<MidiOffer> {
-        midi_devices::offers_of(&self.global)
-    }
 
     fn tracks_page(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
@@ -3889,6 +3323,33 @@ impl Settings {
     /// [`Settings::store_bind`] gives: the two things in this envelope are set
     /// by two controls, and one edited against a stale copy of the other would
     /// put that other back.
+    /// One editor for this machine's own peer row: read the row back, move one
+    /// thing, write the whole row. Several settings share this row, so an
+    /// editor that built a fresh one would be a press on either clobbering the
+    /// other.
+    fn edit_peer_config(&self, edit: impl FnOnce(&mut api::PeerConfig) -> bool) -> bool {
+        let mut mine = self
+            .global
+            .configs()
+            .borrow()
+            .get(&api::PeerConfig::KEY)
+            .and_then(api::PeerConfig::decode)
+            .unwrap_or_default();
+
+        if !edit(&mut mine) {
+            return false;
+        }
+
+        let Some(payload) = mine.encode() else {
+            return false;
+        };
+
+        self.global
+            .set_config(api::PeerConfig::KEY, payload, api::PeerConfig::SCOPE);
+
+        true
+    }
+
     fn store_tracks(&mut self, ctx: &Context<Self>, next: api::TracksConfig) {
         if next == ctx.props().tracks {
             return;

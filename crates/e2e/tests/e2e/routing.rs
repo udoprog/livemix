@@ -964,10 +964,6 @@ pub async fn a_midi_port_survives_a_reload(driver: &mut TestDriver, _: &mut Sess
     Ok(())
 }
 
-/// The bus strip's menu, for the one target that is a mix rather than a place
-/// in the graph.
-const BUS_MENU: &str = "strip[data-target-type='bus'] [data-test='strip-menu']";
-
 /// Every line of the matrix, on either axis.
 const LINE: &str = "[data-test='routing-line']";
 /// The ellipsis one line of the matrix carries.

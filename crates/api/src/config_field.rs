@@ -316,13 +316,6 @@ fields! {
     // a reason to restate every other surface the session has. A new word rather
     // than a reuse: nothing else here means a grid of borrowed controls.
     Surface = "surface",
-    // One MIDI device this desk has been told about, addressed by its
-    // identifier: `midi-device[0x1f]`. A row per device for the reason a window
-    // has one — naming a second control surface is not a reason to restate the
-    // first — and global rather than session-scoped, because which hardware the
-    // mixer listens to is a fact about the machine rather than about who is
-    // looking at it.
-    MidiDevice = "midi-device",
     // One mapping from a message to a control, addressed by its identifier:
     // `midi-binding[0x1f]`. A row each, global, and beside the devices for the
     // reason they are keyed at all — both halves of what this desk does with
