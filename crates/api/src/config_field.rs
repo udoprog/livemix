@@ -8,16 +8,6 @@ use crate::{ConfigKey, ConfigSegment};
 macro_rules! fields {
     ($($variant:ident = $text:literal),* $(,)?) => {
         /// One field name in a configuration path.
-        ///
-        /// A closed set rather than a string, so a [`ConfigKey`] is `Copy` and
-        /// two keys compare as a handful of integers rather than as text. It
-        /// spans everything that stores settings by key: a plugin's parameters,
-        /// and a port's or a bus's own configuration.
-        ///
-        /// Adding a plugin parameter therefore means adding a variant here. A
-        /// name that is not one of these does not parse, so a stored setting
-        /// this build has no field for is skipped at load rather than carried
-        /// around as something nothing can read.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum ConfigField {
             $($variant),*
@@ -53,31 +43,17 @@ fields! {
     Channel = "channel",
     Color = "color",
     TextColor = "text-color",
-    // Whether the desktop offers this strip as a volume control: a slider in the
-    // panel with the mute and the solo beside it. See `api::DesktopTarget`.
-    //
-    // Keyed rather than a column on each of the three tables, which is what the
-    // keyed tables are *for*: it is a fact about what the strip is rather than
-    // about how it is mixed, nothing on the audio path reads it, and the one
-    // thing it costs a `port_config` row is a row.
+    // Whether the desktop offers this strip as a volume control. Keyed rather than
+    // columned on all three tables: nothing on the audio path reads it. See
+    // `api::DesktopTarget`.
     Desktop = "desktop",
 
-    // Whether this port stands in the graph as a **node of its own** rather than
-    // as a pair of ports on the one big livemix node.
-    //
-    // The two are not the same thing said differently. A port on the livemix
-    // node is something another application can be *patched* to, by livemix's
-    // own patchbay or by a tool like `qpwgraph`; a node of its own is something
-    // the desktop can pick from a list — an application's output device, or the
-    // system's default microphone — because a media class is carried by a node
-    // and there is nowhere on a port to put one. Neither replaces the other: the
-    // dedicated node still has ports and is still patchable.
-    //
-    // A port and not a bus or a DCA, because only a port has anything in the
-    // graph to expose. See [`ConfigField::Desktop`], which is the other question
-    // about how a strip meets the desktop and is deliberately separate: one is
-    // about being *mixed* from the panel, this one about being *selected* as a
-    // device.
+    // Whether this port stands in the graph as a node of its own rather than as a
+    // pair of ports on the livemix node. A port is something to be patched to; a
+    // node is something the desktop can pick from a list, a media class being
+    // carried by a node. Neither replaces the other. A port only, since only a
+    // port has anything to expose. See [`ConfigField::Desktop`], which is about
+    // being mixed from the panel rather than selected as a device.
     Device = "device",
 
     // Whether this strip draws a MIDI meter beside its audio one: `auto`, `on`
@@ -86,36 +62,17 @@ fields! {
     // routing matrix, so nothing that is *routed* can answer the question.
     Midi = "midi",
 
-    // One control surface: its name, its colour, its place in the user's own
-    // order, whether it is shared, and every port joined to it. See
-    // [`Controller`](crate::Controller).
-    //
-    // **A port carries no mark of its own.** A MIDI port is a surface's because
-    // a controller's connection names it, which is one fact in one place — a
-    // flag beside the connection could only disagree with it.
+    // One control surface: its name, colour, order, whether it is shared, and every
+    // port joined to it. See [`Controller`](crate::Controller). A port carries no
+    // mark of its own — a connection naming it is one fact in one place.
     Controller = "controller",
 
-    // **Everything else a strip is, which used to be a column each.**
-    //
-    // A `ports` row is now an identifier and a direction, a `buses` row and a
-    // `dcas` row are an identifier, and all of this lives in the keyed table
-    // beside the name and the colours — which is what those tables were made
-    // for and what the schema already said about them: "keyed rather than
-    // columned so a setting can be added without a schema change".
-    //
-    // What made that worth doing is the flush. Persistence coalesces by *key*
-    // and writes on a clock, so a column and a keyed row cost the same
-    // transaction; what a column costs extra is a schema change every time the
-    // model grows a field, and a widening `UpsertPort` statement that every
-    // layer has to be kept in step with. A `Key::PortConfig(id, field)` also
-    // coalesces per *field*, so a fader drag settles into one `gain` row rather
-    // than restating the whole strip.
-    //
-    // `gain` and `solo` are not among them because they are already here — the
-    // equalizer's band gain, and the key the global solo settings are stored
-    // under. One word is one field: what a name means is decided by what it is a
-    // key *into*, so `solo` in `config` is how solo behaves and `solo` in
-    // `port_config` is whether this port is in one.
+    // Everything else a strip is, which used to be a column each. Persistence
+    // coalesces by key and writes on a clock, so a column and a keyed row cost the
+    // same transaction; what a column costs extra is a schema change every time the
+    // model grows a field. `Key::PortConfig(id, field)` also coalesces per field,
+    // so a fader drag settles into one `gain` row. `gain` and `solo` are already
+    // here under other keys — what a name means is decided by what it keys into.
     Ord = "ord",
     Kind = "kind",
     Trim = "trim",
@@ -127,47 +84,29 @@ fields! {
     Meter = "meter",
     Monitor = "monitor",
 
-    // **And everything a lane is, apart from its two targets**, which stay
-    // columned because a target is a discriminant and two foreign keys rather
-    // than a value — see the `tracks` table.
-    //
-    // `insertion` rather than `meter`, because they are not the same question
-    // said twice: a strip's `meter` is where its *reading* is taken, and a
-    // lane's `insertion` is where it records from and plays back into. A lane
-    // has no meter of its own.
-    //
-    // `ord`, `gain` and `kind` are shared with the strips above, which is the
-    // point of a closed set of names: `ord` is a position in a run wherever it
-    // appears.
+    // And everything a lane is apart from its two targets, which stay columned
+    // because a target is a discriminant and two foreign keys. `insertion` rather
+    // than `meter`: a strip's meter is where its reading is taken, a lane's
+    // insertion is where it records from and plays into. `ord`, `gain` and `kind`
+    // are shared with the strips above.
     Insertion = "insertion",
     Channels = "channels",
     FeedInsertion = "feed-insertion",
     Fold = "fold",
     Armed = "armed",
 
-    // **And everything a take is, apart from the lane it is on and the
-    // recording it plays**, which stay columned because they are foreign keys:
-    // a take whose keyed rows failed to read is a take in the wrong place, and
-    // one whose recording failed to read is a take pointed at no audio at all.
-    //
-    // These are numbers a hand moves — a drag writes `at`, a resize writes
-    // `offset` and `len` — so they are exactly what the keyed treatment is for:
-    // the flush coalesces them by key and no schema change is needed to give a
-    // take another one. `ord` and `mute` are shared with the strips above,
-    // which is the point of a closed set of names.
+    // And everything a take is apart from the lane it is on and the recording it
+    // plays, which stay columned as foreign keys. These are numbers a hand moves,
+    // so the flush coalesces them by key. `ord` and `mute` are shared with the
+    // strips above.
     At = "at",
     Offset = "offset",
     Len = "len",
 
-    // **And everything a recording is, which is everything about the file it
-    // names.** A `recordings` row is an identifier, and the identifier is the
-    // whole of what a take references — so there is nothing here a half-load
-    // could put in the wrong place, only a recording that reads as unplayable
-    // and is skipped, which is what an unreadable row already did.
-    //
-    // `channels` is shared with a lane's, which is the point of a closed set of
-    // names: what one means is decided by what it is a key *into*. A lane's is
-    // a `ChannelMap`; a recording's is how many channels the file holds.
+    // And everything a recording is, which is everything about the file it names. A
+    // `recordings` row is an identifier, so a half-load leaves a recording that
+    // reads as unplayable and is skipped. `channels` is a lane's `ChannelMap` there
+    // and a count of the file's channels here.
     File = "file",
     Rate = "rate",
     Format = "format",
@@ -177,15 +116,10 @@ fields! {
     // One rule wiring a channel of this port to the wider graph, addressed by
     // its identifier: `graph-link[0x1f]`.
     //
-    // A row on the port rather than a table of its own, for the reason a window
-    // is a row on the session rather than a list inside `layout`: a link belongs
-    // to exactly one port, it is found by asking that port, and editing one
-    // writes one small row rather than restating every link the port has.
-    //
-    // What it holds is a whole `crate::GraphLinkConfig` rather than a scalar,
-    // which is what a keyed value being JSON buys: the rule is a tree, and it
-    // stays one in the column instead of being flattened into text nothing but
-    // livemix could read.
+    // A row on the port rather than a table of its own: a link belongs to one port,
+    // is found by asking it, and editing one writes one small row. It holds a whole
+    // `crate::GraphLinkConfig` rather than a scalar, so the rule stays a tree in
+    // the column.
     GraphLink = "graph-link",
 
     // Shared dynamics parameters.
@@ -228,8 +162,7 @@ fields! {
     Size = "size",
     Width = "width",
 
-    // Generator. `freq` and `mix` are the equalizer's and the reverb's, which is
-    // the point of a shared field name: the same word means the same thing.
+    // Generator. `freq` and `mix` are shared with the equalizer and the reverb.
     Waveform = "waveform",
     Level = "level",
     Stereo = "stereo",
@@ -241,52 +174,28 @@ fields! {
     Time = "time",
     Feedback = "feedback",
 
-    // What the `cache` table holds. Not a setting anybody edits: a cache key is
-    // a name for something livemix worked out and would rather not work out
-    // again, and it is a `ConfigField` for the same reason every other key here
-    // is, so the key is a closed set that compares as integers and a stored row
-    // this build has no name for is skipped at load rather than carried around.
+    // What the `cache` table holds. Not a setting anybody edits, but a
+    // `ConfigField` for the reason every key here is: a closed set that compares as
+    // integers, so an unknown row is skipped at load.
     Timings = "timings",
-    // The history of take edits: a run of steps and where the cursor is. A cache
-    // rather than configuration, and it fits that definition exactly — nobody
-    // chose it, and losing the row costs a restart its undo and nothing else.
-    // Here rather than in a table of its own because it is written *whole*: what
-    // moves is as often the cursor as the list, so rows would be one thing
-    // stored as two that can be written apart.
+    // The history of take edits: a run of steps and where the cursor is. Written
+    // whole rather than as a table, since the cursor moves as often as the list.
     History = "history",
 
-    // The application-level settings, one row of `config` or `session_config`
-    // each. These are keys rather than fields *within* a key: what livemix
-    // stores against one of them is a JSON payload the component that owns it
-    // decodes, and this is the name it is stored under.
-    // `mix` is not among them: it is already here as the reverb's dry/wet, and
-    // one word is one field, exactly as `freq` is the equalizer's and the
-    // generator's. What a name means is decided by what it is a key *into*.
+    // The application-level settings, one row of `config` or `session_config` each.
+    // Keys rather than fields within a key: what is stored against one is a JSON
+    // payload the component that owns it decodes.
     Meters = "meters",
-    // How the analyzer is *read*: how far down its plot reaches, and the ramp
-    // its levels are coloured on. A key of its own beside the meters rather
-    // than a field inside them, because what it answers is a different
-    // question about a different picture — a meter is a ladder read by height
-    // and the analyzer is a field read by colour — and the one thing they do
-    // share, the headroom, stays where every meter on the desk reads it from.
-    // `analyzer` and not `analyze`: that word is already a port's own, and
-    // means whether the mixer is measuring it at all.
+    // How the analyzer is read: how far its plot reaches, and the ramp its levels
+    // are coloured on. Its own key beside the meters, the headroom staying where
+    // every meter reads it from. `analyzer` and not `analyze`, which is a port's.
     Analyzer = "analyzer",
     Graph = "graph",
-    // What one device is asked to run at, keyed by the name it is published
-    // under: a whole `DevicePeriods` in one row.
-    //
-    // Beside `graph` rather than inside it, because it is a different setting
-    // about a different thing. `graph` is one envelope for the *desk* — the
-    // cycle length, the rate, whether to hold them — and there is exactly one
-    // of each however many devices are open. This is a map as long as the
-    // machine's device count, and every entry is optional, so packing it into
-    // the desk's envelope would mean rewriting the desk's settings to change
-    // one device's.
-    //
-    // Global for the reason `server` and `tracks` are: a device belongs to the
-    // machine, and two people looking at one livemix are looking at one set of
-    // sound cards.
+    // What one device is asked to run at, keyed by the name it is published under.
+    // Beside `graph` rather than inside it: `graph` is one envelope for the desk,
+    // where this is a map as long as the machine's device count, and packing it in
+    // would mean rewriting the desk's settings to change one device's. Global, a
+    // device belonging to the machine.
     Periods = "periods",
     Solo = "solo",
     Layout = "layout",
@@ -333,16 +242,9 @@ fields! {
     // looking at it.
     Peers = "peers",
     // One device on another machine that this one listens to, addressed by the
-    // machine sharing it and that machine's own identifier for it:
-    // `shared[0x1f][0x2c]`. Two identifiers because neither is enough on its own
-    // — a device's number is the sharing machine's, and two machines number
-    // theirs separately.
-    //
-    // **Stored on the subscriber's side and nowhere else.** The sharing end
-    // offers and forgets, so a subscriber that goes away takes its subscription
-    // with it and there is nothing over there to clean up. Global, because which
-    // hardware the mixer listens to is a fact about the machine whichever machine
-    // the hardware is plugged into.
+    // sharing machine and that machine's own identifier for it. Two identifiers,
+    // since machines number their devices separately. Stored on the subscriber's
+    // side only: the sharing end offers and forgets. Global.
     Shared = "shared",
     // Where recorded audio is kept. Global rather than session-scoped: every
     // session is looking at the same tape, and where it is written is the
@@ -378,20 +280,9 @@ impl core::error::Error for UnknownConfigField {}
 impl ConfigField {
     /// Everything the `cache` table may hold, and the type each one's value
     /// takes.
-    ///
-    /// A cache row is `key TEXT, value ANY`, so what a row *is* depends on its
-    /// key and on nothing else: [`ConfigField::Timings`] is a blob, and a key
-    /// added later says here what it is. Listing them is what lets a load skip a
-    /// row whose key this build does not know rather than guessing at its type.
     pub const CACHE: [ConfigField; 2] = [ConfigField::Timings, ConfigField::History];
 
     /// The configuration a port carries, in the order a dialog lays it out.
-    ///
-    /// **What is *announced* as a configuration value**, which is a shorter list
-    /// than what is *stored* as one; see [`ConfigField::PORT_ROW`]. Gain, mute
-    /// and solo are stored keyed and travel on the coalescing state flag
-    /// instead: a config event per fader move is exactly the traffic that flag
-    /// exists to avoid.
     pub const PORT: [ConfigField; 7] = [
         ConfigField::Name,
         ConfigField::Channel,
@@ -404,12 +295,6 @@ impl ConfigField {
 
     /// Everything one port keeps in `port_config`, which is everything about it
     /// except which side of the graph it is on.
-    ///
-    /// A `ports` row is an identifier and a direction. Direction stays a column
-    /// because it is the one thing with no safe default: a port whose keyed row
-    /// failed to load would become an input by accident, and an input is not
-    /// merely a differently-configured output — it is on the other side of the
-    /// machine.
     pub const PORT_ROW: [ConfigField; 19] = [
         ConfigField::Ord,
         ConfigField::Kind,
@@ -469,13 +354,6 @@ impl ConfigField {
 
     /// The keys a knob-rate burst can have moved, and the only ones
     /// `restate_mixer` writes.
-    ///
-    /// The dirty flag names nothing — it is a bool and an origin, written by
-    /// every fader, mute, solo, trim and balance alike — so what it *can* mean
-    /// is this list and nothing else. Writing the whole strip for it would put
-    /// a port's name and its colours through the same transaction as a fader
-    /// drag, which is the write amplification moving these into keyed rows was
-    /// supposed to remove rather than invent.
     pub const KNOB_ROW: [ConfigField; 6] = [
         ConfigField::Gain,
         ConfigField::Mute,
@@ -515,9 +393,6 @@ impl ConfigField {
 
     /// The configuration a recording track carries: what it is called, and the
     /// colours its lane is drawn in.
-    ///
-    /// No channel, for the reason a bus has none: a track's width is the width
-    /// of whatever it taps, so it is read off the strip rather than set here.
     pub const TRACK: [ConfigField; 4] = [
         ConfigField::Name,
         ConfigField::Color,
@@ -527,15 +402,6 @@ impl ConfigField {
 
     /// Everything a **send** keeps in `bus_input_link_config`, which is
     /// everything about it except the two strips it joins.
-    ///
-    /// A send is the one link here with a strip's worth of settings on it — a
-    /// fader, a mute, a solo, a tap point — because a send *is* a fader. Keyed,
-    /// a drag on one settles into a `gain` row rather than restating the whole
-    /// link, which is the same thing the strips gained.
-    ///
-    /// `enabled` is among them and is what makes a send a send rather than a row
-    /// that happens to be there: a missing key reads as `0`, which is a link
-    /// that carries nothing.
     pub const SEND_ROW: [ConfigField; 10] = [
         ConfigField::Enabled,
         ConfigField::Gain,
@@ -552,34 +418,14 @@ impl ConfigField {
     /// Everything a **bus's destination** keeps in `bus_output_link_config`,
     /// which is the map and nothing else: what is delivered there is a finished
     /// mix, so there is no fader and nowhere earlier to read it from.
-    ///
-    /// An absent map is `ChannelMap::NONE`, which is a row that delivers
-    /// nothing — and that is how the last tick of a route unticks it rather than
-    /// removing the row.
     pub const BUS_OUTPUT_ROW: [ConfigField; 1] = [ConfigField::Channels];
 
     /// Everything a **direct out** keeps in `port_output_link_config`: the map,
     /// and the point on the source strip it is taken from.
-    ///
-    /// It has a tap where a bus's destination has none, because it is taken off
-    /// a strip rather than off a finished mix. `0` is the never-written sentinel
-    /// and means [`crate::DIRECT_OUT_INSERTION`]; resolve it with
-    /// `Insertion::direct_out` rather than by hand.
     pub const DIRECT_OUT_ROW: [ConfigField; 2] = [ConfigField::Channels, ConfigField::Insertion];
 
     /// Where a plugin stands in its chain, which is everything its row used to
     /// carry apart from its kind.
-    ///
-    /// These share a table with the plugin's *parameters* and are told apart by
-    /// being in this list. That is safe rather than merely tidy: no descriptor
-    /// names a bare `insertion`, `ord`, `enabled`, `output` or `in_chain` — the
-    /// equalizer's `output.gain` is a different key — and a plugin refuses a setting its
-    /// descriptor does not name, so a request naming one of these is already
-    /// refused and the structure has one door into it.
-    ///
-    /// `kind` is not here, for the reason `direction` is not in
-    /// [`ConfigField::PORT_ROW`]: it decides which plugin is instantiated at
-    /// all, so it is the one value with no safe default.
     pub const PLUGIN_ROW: [ConfigField; 5] = [
         ConfigField::Insertion,
         ConfigField::Ord,
@@ -591,15 +437,6 @@ impl ConfigField {
     /// Everything one lane keeps in `track_config`, which is everything about
     /// it except the two targets — the tap and the feed — that stay columned
     /// because each is a discriminant and a foreign key rather than a value.
-    ///
-    /// `feed-insertion` is here without the feed target it belongs to, and that
-    /// is deliberate rather than an oversight: an insertion has a safe default
-    /// and a foreign key does not, so the one that can be read back wrongly is
-    /// the one that stays where the schema can cascade it.
-    /// `mute` and `solo` are the *lane's own*, not the tapped strip's: a lane
-    /// is a thing you silence and audition against the other lanes, which is a
-    /// different question from silencing the channel it plays into. See
-    /// [`crate::SetTrackStateRequest`].
     pub const TRACK_ROW: [ConfigField; 13] = [
         ConfigField::Ord,
         ConfigField::Name,
@@ -618,12 +455,6 @@ impl ConfigField {
 
     /// Everything one take keeps in `snippet_config`, which is everything
     /// about it except the two rows it names — its lane and its recording.
-    ///
-    /// Those stay columned for the reason a lane's targets do: they are foreign
-    /// keys, where a half-load is a take on the wrong lane or a take pointed at
-    /// no audio rather than a value that quietly took its default. Everything
-    /// here has a safe one — a take at nothing, of no length, at the bottom of
-    /// the stack, playing.
     pub const SNIPPET_ROW: [ConfigField; 5] = [
         ConfigField::At,
         ConfigField::Offset,
@@ -634,15 +465,6 @@ impl ConfigField {
 
     /// Everything one recording keeps in `recording_config`, which is
     /// everything about it: a `recordings` row is an identifier and no more.
-    ///
-    /// **Nothing here is a foreign key and nothing is queried by**, which is
-    /// what leaves the row empty where a take's keeps two columns. A recording
-    /// is referenced *by* takes, and the reference is to its identifier.
-    ///
-    /// `file` is among them even though a recording with no file is unplayable:
-    /// a missing key reads as an empty name, and an empty name is exactly what
-    /// the loader already skipped a row for. Keyed or columned, an unreadable
-    /// recording is dropped with a line in the log rather than carried around.
     pub const RECORDING_ROW: [ConfigField; 6] = [
         ConfigField::File,
         ConfigField::Rate,
@@ -669,20 +491,12 @@ impl ConfigField {
 }
 
 /// The key one window's state is stored under.
-///
-/// One place rather than one per caller: the client writes it, the server keys a
-/// row by it and every other client reads it back, and a key spelled twice is
-/// two rows for one window the first time the two spellings drift.
 #[inline]
 pub fn window_key(id: crate::WindowId) -> ConfigKey {
     ConfigKey::field(ConfigField::Window).with_id(id.into())
 }
 
 /// Which window a key names, if it names one at all.
-///
-/// The inverse of [`window_key`], and the only way anything reads one back:
-/// a key of some other shape is not a window's, which is what lets every
-/// session-scoped key arrive by one door and be sorted here.
 #[inline]
 pub fn window_of(key: &ConfigKey) -> Option<crate::WindowId> {
     match key.as_slice() {
@@ -715,10 +529,6 @@ pub fn graph_link_of(key: &ConfigKey) -> Option<crate::GraphLinkId> {
 }
 
 /// The key one side dock's share of the viewport is stored under.
-///
-/// `side` is [`ConfigField::Left`] or [`ConfigField::Right`]; the centre has no
-/// share of its own, being what the two of them leave over, so there is no key
-/// for it to have.
 #[inline]
 pub const fn dock_key(side: ConfigField) -> ConfigKey {
     ConfigKey::field(ConfigField::Dock).with_field(side)
@@ -737,14 +547,6 @@ pub fn dock_of(key: &ConfigKey) -> Option<ConfigField> {
 }
 
 /// The key one mixer view's settings are stored under: `mix[0x1f]`.
-///
-/// A key per view rather than one holding all of them, for the reason a window
-/// has a key: turning a page or hiding a strip in one mixer used to rewrite
-/// every mixer the session had, and hand all of them to every other screen.
-///
-/// By identifier rather than by position, for the reason [`ConfigSegment::Id`]
-/// exists: a mixer outlives the run of tabs it happens to be in, and a position
-/// is only a name for as long as nothing before it is closed.
 #[inline]
 pub fn mix_key(view: crate::MixId) -> ConfigKey {
     ConfigKey::field(ConfigField::Mix).with_id(view.into())
@@ -764,11 +566,6 @@ pub fn mix_of(key: &ConfigKey) -> Option<crate::MixId> {
 }
 
 /// The key one control surface's arrangement is stored under: `surface[0x1f]`.
-///
-/// By identifier and one row each, for the two reasons [`mix_key`] gives: a
-/// surface outlives the run of tabs it happens to be in, and moving one cell on
-/// one surface is not a reason to hand every other surface to every other
-/// screen.
 #[inline]
 pub fn surface_key(surface: crate::SurfaceId) -> ConfigKey {
     ConfigKey::field(ConfigField::Surface).with_id(surface.into())
