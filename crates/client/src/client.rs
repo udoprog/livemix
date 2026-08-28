@@ -216,12 +216,6 @@ impl Client {
     }
 
     /// Ask the daemon to destroy a global object, naming it by its *global* id.
-    ///
-    /// The counterpart of [`Client::core_destroy`], and the only way to reach an
-    /// object this client never created: `Core::Destroy` names a client-side
-    /// proxy, and a link somebody else made has none here. Whether it happens is
-    /// the daemon's answer — a global this client has no permission over is
-    /// simply left standing, and nothing is reported.
     pub fn registry_destroy(&mut self, registry: LocalId, global_id: GlobalId) -> Result<()> {
         let mut pod = pod::array();
 
@@ -238,11 +232,6 @@ impl Client {
     }
 
     /// Store one value in a metadata object.
-    ///
-    /// A `None` value removes the key instead of storing something empty, which
-    /// is the difference between "no opinion" and "this, specifically" for
-    /// everything reading it, so both are written as an absent pod rather than
-    /// as text.
     pub fn metadata_set_property(
         &mut self,
         id: LocalId,
@@ -353,24 +342,12 @@ impl Client {
             node_change_mask |= flags::NodeChangeMask::PARAMS;
         }
 
-        // **Nothing is claimed that is not implemented**, and the dynamic-port
-        // flags were the largest such claim. They say "the server may add and
-        // remove ports on me" (`SPA_NODE_FLAG_IN_DYNAMIC_PORTS` in
-        // `spa/node/node.h`), which livemix cannot honour and should never want
-        // to: a node's ports *are* the strip layout, decided here and nowhere
-        // else. The events that answer the claim — `AddPort` and `RemovePort` —
-        // have never been dispatched.
-        //
-        // It has been harmless only by accident. `pw_impl_node_get_free_port_id`
-        // refuses when `n_ports >= max_ports`, and the maxima below have always
-        // been zero, so `module-link-factory`'s node-to-node path (a link naming
-        // no ports, which is what `pw-link <node> <node>` asks for) died before
-        // reaching this client. Anything that set a maximum would have made it
-        // live, against a client that answers with a log line.
-        //
-        // Withdrawn rather than implemented, so a link that names no port is
-        // refused by the daemon with a reason instead of being handed to a node
-        // that will not build it.
+        // Nothing is claimed that is not implemented. The dynamic-port flags say
+        // the server may add and remove ports on this node, which livemix cannot
+        // honour — a node's ports are the strip layout — and `AddPort` and
+        // `RemovePort` have never been dispatched. Withdrawn rather than
+        // implemented, so a link naming no port is refused by the daemon with a
+        // reason instead of being handed to a node that will not build it.
         let node_flags = flags::Node::NONE;
 
         pod.as_mut().write_struct(|st| {
