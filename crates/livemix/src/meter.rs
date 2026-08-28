@@ -1,37 +1,9 @@
 //! Digital peak metering.
-//!
-//! A [`PeakMeter`] models the ballistics of a typical mixer channel meter:
-//! **instant attack** (it jumps immediately to any louder peak) and **slow,
-//! exponential release** (it falls back smoothly). Because the release is
-//! advanced by the audio clock, the real wall-clock time of each process
-//! cycle, a captured peak is held long enough to be seen across UI frames, so
-//! the meter never drifts out of sync with the audio regardless of how often it
-//! is read.
-//!
-//! It is decoupled from the audio backend: each cycle you [`decay`] it by the
-//! cycle's nanoseconds, [`attack`] it with the block's peak sample, and read the
-//! smoothed [`level`].
-//!
-//! [`decay`]: PeakMeter::decay
-//! [`attack`]: PeakMeter::attack
-//! [`level`]: PeakMeter::level
 
 /// The release time constant, in nanoseconds (~300 ms).
-///
-/// The meter falls by `1 - 1/e` (~63%) of its level over this span, giving a
-/// snappy-but-readable decay similar to a digital peak meter.
 pub(crate) const RELEASE_NANOS: u64 = 300_000_000;
 /// The amplitude a meter has finished falling at: [`dsp::SILENCE_DB`], as a
 /// gain.
-///
-/// **The same floor everything else calls silence**, written here in the unit a
-/// meter holds its level in. It was `1.0e-6` with a comment saying it matched
-/// -120 dBFS, which is how it went on meaning -120 after the floor moved — a
-/// meter that stopped falling twenty-four decibels above the level the fader,
-/// the solo dim and every dB conversion had agreed was nothing.
-///
-/// A literal because this is a `const` and `dsp::from_db` is not; the test below
-/// is what holds it to the floor it is a conversion of.
 const SILENCE: f32 = 6.309_573e-8;
 
 /// A peak level with fast-attack / slow-release ballistics.
@@ -64,10 +36,6 @@ impl PeakMeter {
     }
 
     /// Release the meter over `nanos` nanoseconds of elapsed time.
-    ///
-    /// This is the exponential fall-back applied once per process cycle before
-    /// the cycle's peak is folded in. It is frame-rate independent: decaying
-    /// once by `2 * dt` matches decaying twice by `dt`.
     #[inline]
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn decay(&mut self, nanos: u64) {
@@ -75,9 +43,6 @@ impl PeakMeter {
     }
 
     /// Attack the meter with a `peak` (an absolute sample magnitude).
-    ///
-    /// Attack is instantaneous: the level jumps up to any louder peak and is
-    /// otherwise left to keep releasing.
     #[inline]
     pub(crate) fn attack(&mut self, peak: f32) {
         if peak > self.level {
@@ -97,14 +62,6 @@ mod tests {
     use super::{PeakMeter, RELEASE_NANOS, SILENCE};
 
     /// **The floor is one number, and this is it in another unit.**
-    ///
-    /// `SILENCE` is a gain and `dsp::SILENCE_DB` is decibels, so the two cannot
-    /// be tied together by a `const` assert the way the decibel copies are —
-    /// `from_db` is not const. This is that assert, run instead of compiled.
-    ///
-    /// It is worth having because the failure is silent and the drift already
-    /// happened once: the constant was written as `1.0e-6` with a comment saying
-    /// it matched -120 dBFS, and it went on meaning -120 after the floor moved.
     #[test]
     fn silence_is_the_floor_everything_else_uses() {
         // Not `dsp::from_db`, which answers a flat zero at the floor by
