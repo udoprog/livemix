@@ -1,33 +1,19 @@
 //! The menu a right-click on any control opens.
 //!
-//! # Why this is one handler and not one per control
+//! One handler rather than one per control: every control that can be put on a
+//! surface carries `data-control`, and this listens for `contextmenu` once over
+//! the whole workspace, walking up with `closest("[data-control]")`. A handler per
+//! control would be twenty-odd callbacks rebuilt on every render, and — the real
+//! argument — a control added later gets this menu by saying what it is rather
+//! than by being added to a hand-written list.
 //!
-//! Every control that can be put on a surface carries `data-control`, its
-//! [`ControlAddress`] as a token, and this component listens for
-//! `contextmenu` once — over the whole workspace — walking up from whatever was
-//! pressed with `closest("[data-control]")`.
+//! The caveat on [`crate::ui::ContextMenu`]'s `anchor` is about assuming
+//! `event.target()` is the element a handler was written on; nothing here does.
 //!
-//! Wiring a handler per control would be twenty-odd callbacks rebuilt on every
-//! render of every strip, which is the cost the `Presses` convention exists to
-//! avoid. But the real argument is the other one: with delegation, **a control
-//! added later gets this menu by saying what it is**, where a per-control
-//! handler is a hand-written list, and this codebase knows what hand-written
-//! lists become.
-//!
-//! The caveat noted on [`crate::ui::ContextMenu`]'s `anchor` — that event
-//! targets are unreliable under Yew's delegated dispatch — is about assuming
-//! `event.target()` *is* the element a handler was written on. Nothing here
-//! assumes that: it walks up from the real DOM target, which is what `closest`
-//! is for.
-//!
-//! # Two presses
-//!
-//! The first right-click over a control opens this and suppresses the browser's
-//! own menu. The second gives the browser's, because `prevent_default` is called
-//! on exactly one path — the one that opens this — and a press arriving while
-//! the menu is up takes the early return instead. That check comes *first*, and
-//! not only for tidiness: the menu's backdrop covers the viewport, so the second
-//! press lands on that and `closest` would find nothing under it anyway.
+//! Two presses: the first opens this and suppresses the browser's menu, and the
+//! second gives the browser's, `prevent_default` being called on exactly one path.
+//! That check comes first, since the menu's backdrop covers the viewport and
+//! `closest` would find nothing under it anyway.
 
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -51,8 +37,6 @@ pub(crate) struct Aim {
 pub(crate) enum Msg {
     Open(Aim),
     Close,
-    /// Nothing was under the pointer, so the browser's menu is what was asked
-    /// for and nothing here answers.
     Ignore,
     Add(SurfaceId),
     AddToNew,
@@ -60,10 +44,7 @@ pub(crate) enum Msg {
     SetWidget(Option<Widget>),
     Reset,
     Copy,
-    /// Wait for a control surface to move, and bind whatever it sends here —
-    /// or stop waiting, when this control is already the one armed.
     Learn(bool),
-    /// Open the window where the mappings onto this control can be read.
     Mappings,
     SetView(SurfaceView),
     SetL10n(L10n),
@@ -79,18 +60,7 @@ pub(crate) struct ControlMenu {
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     aim: Option<Aim>,
-    /// Whether the menu is up, as the listener sees it. Shared because the
-    /// listener must answer that question while the event is still live; see
-    /// [`Self::rendered`].
     open: std::rc::Rc<std::cell::Cell<bool>>,
-    /// The one `contextmenu` listener, on the document.
-    ///
-    /// On the document rather than on an element of this component's own,
-    /// because a delegated handler has to be *above* everything it delegates
-    /// for — and an element covering the workspace to catch the press would
-    /// swallow every ordinary click on the way. Held so it can be taken off
-    /// again: a listener outliving the component that answers it is a press
-    /// dispatched into a dead scope.
     listener: Option<Closure<dyn FnMut(MouseEvent)>>,
 }
 
@@ -141,16 +111,10 @@ impl Component for ControlMenu {
         let open = self.open.clone();
 
         let closure = Closure::<dyn FnMut(MouseEvent)>::new(move |event: MouseEvent| {
-            // Asked first, and *synchronously*: whether to suppress the
-            // browser's menu has to be decided while the event is still being
-            // dispatched, which is why this is a shared cell rather than a read
-            // of the component's own state — a message would be answered a turn
-            // too late, with the browser's menu already suppressed or already
-            // shown.
-            //
-            // A menu that is up means this press is the browser's. It is also
-            // why nothing below would find anything: the menu's backdrop covers
-            // the viewport, so `closest` walks up through that instead.
+            // Asked first and synchronously: whether to suppress the browser's menu
+            // has to be decided while the event is still being dispatched, hence a
+            // shared cell rather than component state. A menu that is up means this
+            // press is the browser's.
             if open.get() {
                 link.send_message(Msg::Close);
                 return;
