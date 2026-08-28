@@ -8,9 +8,6 @@ use yew::virtual_dom::VNode;
 
 /// A language identified by its 3-letter ISO 639-3 code, stored as four bytes:
 /// the three ASCII letters followed by a `0` pad.
-///
-/// The all-zero value is [`Language::DEFAULT`], an "unset" sentinel that is never
-/// a real language. The in-memory representation is the code's bytes directly.
 #[derive(Default, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Language([u8; 4]);
 
