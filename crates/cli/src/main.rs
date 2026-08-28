@@ -1,8 +1,4 @@
 //! The binary: read the arguments, stand up a runtime, hand over.
-//!
-//! Everything else is in the library beside this, so that the browser suite's
-//! trick — a livemix started in-process, on a database in memory — is available
-//! to this crate's own tests without going through a subprocess.
 
 use anyhow::{Context, Result};
 use clap::Parser;
