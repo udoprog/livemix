@@ -1,23 +1,14 @@
 //! Which browser the suite drives, and the WebDriver server that drives it.
 //!
-//! **The suite is written against WebDriver, not against Firefox.** Everything
-//! a test says goes over the wire as a WebDriver command, and `thirtyfour`
-//! speaks it to whatever is listening — so the engine is a fact about how the
-//! run was started rather than something the tests know. What differs between
-//! two of them is small and lives here: which binary serves WebDriver, how it is
-//! told which port to serve on, how it says it is ready, and what capabilities
-//! ask for a window nobody has to watch.
+//! The suite is written against WebDriver rather than against Firefox: everything
+//! a test says goes over the wire as a WebDriver command, so the engine is a fact
+//! about how the run was started. What differs between two of them lives here —
+//! which binary serves WebDriver, how it is told which port, how it says it is
+//! ready, and what capabilities ask for an unwatched window.
 //!
-//! # Why two engines rather than one
-//!
-//! A UI tested on one engine is a UI tested on one engine, and the two do not
-//! lay text out identically — so a suite that reads rendered geometry is
-//! measuring one browser's opinion of it. That is worth knowing about.
-//!
-//! The immediate reason is smaller and more practical: the machine livemix's
-//! Windows backend is developed on has Chrome and no Firefox, so every change to
-//! the frontend made there was shipped unseen. A suite that cannot run is a
-//! suite that is not testing anything.
+//! Two engines because the two do not lay text out identically, so a suite that
+//! reads rendered geometry is measuring one browser's opinion of it — and because
+//! the machine the Windows backend is developed on has Chrome and no Firefox.
 
 use std::fmt;
 use std::net::SocketAddr;
@@ -28,10 +19,6 @@ use anyhow::{Context, Result, anyhow, bail};
 use thirtyfour::prelude::*;
 
 /// A browser this suite knows how to drive.
-///
-/// Not a list of browsers that *work* — that is a fact about the machine, and
-/// [`Engine::found`] is what asks it. This is the list of ones the suite has
-/// been told the two or three things about that differ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Engine {
     Firefox,
@@ -40,16 +27,9 @@ pub enum Engine {
 
 impl Engine {
     /// Every engine, in the order a run with no preference tries them.
-    ///
-    /// Firefox first because it is what the suite was written against and what
-    /// CI has, so a machine with both keeps behaving the way it did.
     pub const ALL: [Engine; 2] = [Engine::Firefox, Engine::Chrome];
 
     /// The WebDriver server that drives this engine.
-    ///
-    /// Neither ships with the browser and neither can be conjured: `geckodriver`
-    /// is a Mozilla release and `chromedriver` is published per Chrome major
-    /// version by Chrome for Testing. A machine has to have been given one.
     pub fn driver(self) -> &'static str {
         match self {
             Engine::Firefox => "geckodriver",
@@ -67,13 +47,6 @@ impl Engine {
 
     /// The capabilities a session is opened with, headless unless asked
     /// otherwise.
-    ///
-    /// **Two spellings of one request.** Firefox has taken `--headless` since it
-    /// had a headless mode at all. Chrome's old headless was a separate binary
-    /// with its own bugs, and `--headless=new` is the one that is the browser
-    /// with the window left undrawn — which is what a UI suite has to be
-    /// testing, since the old one differed in exactly the layout and paint
-    /// behaviour a test looks at.
     pub fn capabilities(self, headed: bool) -> Result<Capabilities> {
         match self {
             Engine::Firefox => {
@@ -99,12 +72,6 @@ impl Engine {
 
     /// Where this engine's driver already is, or `None` for a machine that has
     /// not got one.
-    ///
-    /// **`PATH` first, and a fetched copy second.** Somebody who installed a
-    /// driver deliberately has answered the question, and a cached download that
-    /// won out over it would be the suite quietly ignoring what it was given —
-    /// which is also the escape hatch when a Chrome is newer than the index (see
-    /// [`crate::fetch`]).
     pub(crate) fn installed(self) -> Option<PathBuf> {
         if let Some(path) = on_path(self.driver()) {
             return Some(path);
@@ -122,19 +89,11 @@ impl Engine {
     }
 
     /// Whether this engine can be driven without fetching anything.
-    ///
-    /// Asked rather than assumed so that a run with no `--browser` works on
-    /// either machine without being told which one it is on. See
-    /// [`Engine::detect`].
     pub fn available(self) -> bool {
         self.installed().is_some()
     }
 
     /// Whether this engine's browser is here, whether or not its driver is.
-    ///
-    /// The question [`Engine::detect`] falls back on: a machine with Chrome and
-    /// no chromedriver can be *made* to work, and one with neither cannot, so
-    /// they are different answers and only the second is worth refusing over.
     pub fn browser_present(self) -> bool {
         match self {
             // Fetching is Chrome's alone; see `crate::fetch`. Firefox is not
@@ -146,10 +105,6 @@ impl Engine {
 
     /// The first engine whose driver this machine has — failing that, the first
     /// whose *browser* it has, which a fetch can finish.
-    ///
-    /// `None` is not an error here: the run has not started, and the message
-    /// worth printing names every engine rather than the one that was tried
-    /// first. See [`Engine::require`].
     pub fn detect() -> Option<Engine> {
         Engine::ALL
             .into_iter()
@@ -162,10 +117,6 @@ impl Engine {
     }
 
     /// [`Engine::detect`], or an error naming what would have satisfied it.
-    ///
-    /// **The one place the suite explains itself to somebody who cannot run
-    /// it.** "No such file or directory: geckodriver" is what this used to say,
-    /// from inside a spawn, on a machine that had Chrome sitting right there.
     pub fn require() -> Result<Engine> {
         if let Some(engine) = Engine::detect() {
             return Ok(engine);
@@ -183,10 +134,6 @@ impl Engine {
     }
 
     /// Where this engine's driver is, fetching one if that is the only way.
-    ///
-    /// Called once at the start of a run rather than per browser, so a machine
-    /// that has to download one does it while nothing is waiting on it and says
-    /// so once.
     pub(crate) fn provision(self) -> Result<PathBuf> {
         if let Some(path) = self.installed() {
             return Ok(path);
@@ -230,9 +177,6 @@ impl FromStr for Engine {
 
 /// Where `name` is on `PATH`, taking the platform's executable suffix into
 /// account.
-///
-/// Hand-rolled rather than a crate: it is one directory walk, and what it is
-/// used for is a question the suite asks twice at startup and never again.
 fn on_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
 
@@ -273,13 +217,6 @@ pub(crate) struct Driver {
 
 impl Driver {
     /// Start one, and do not return until it says where it is answering.
-    ///
-    /// **The driver picks its own port and says which**, which is what keeps
-    /// this race-free with several browsers starting at once: nothing here binds
-    /// a socket and lets it go in the hope that it is still free by the time the
-    /// driver gets to it. Both take a zero and both announce the result; what
-    /// differs is how the flag is spelled and what the announcement reads like.
-    /// See [`Engine::port_args`] and [`Engine::address_of`].
     pub(crate) async fn new(engine: Engine, buf: &mut String) -> Result<Self> {
         use std::process::Stdio;
 
@@ -312,17 +249,10 @@ impl Driver {
         let mut stdout = BufReader::new(process.stdout.take().context("missing stdout")?);
         let stderr = BufReader::new(process.stderr.take().context("missing stderr")?);
 
-        // **Read until it says it is listening, rather than reading one line.**
-        // geckodriver's first line is its announcement; chromedriver's is a
-        // banner, followed by a note about local connections and a link, and the
-        // announcement is fourth. Reading one line and looking in it was right
-        // for exactly one of them.
-        //
-        // Everything read on the way is kept, because the case worth debugging
-        // is a driver that said something *else* — a usage message from a flag
-        // it did not like, a version mismatch with the browser — and reporting
-        // "it stopped" while holding the reason is the least useful thing this
-        // could do with it.
+        // Read until it says it is listening rather than reading one line:
+        // geckodriver announces on its first, where chromedriver's is fourth.
+        // Everything read on the way is kept, since the case worth debugging is a
+        // driver that said something else.
         let mut said = String::new();
 
         let address = loop {
@@ -410,17 +340,6 @@ const READY_LINES: usize = 16;
 
 impl Engine {
     /// How this engine's driver is told to serve on a port of its own choosing.
-    ///
-    /// **Both take a zero and pick one**, which is what makes this race-free:
-    /// nothing here binds a socket and lets it go in the hope that it is still
-    /// free a moment later, and two drivers started at once cannot be handed the
-    /// same number.
-    ///
-    /// The two spellings are not interchangeable. geckodriver uses a
-    /// conventional parser and takes the value as the next argument;
-    /// chromedriver rolls its own, wants `--port=N` joined, and answers a
-    /// separated one by printing its usage and exiting — which reaches this
-    /// suite as a driver that stopped before it said anything.
     fn port_args(self) -> &'static [&'static str] {
         match self {
             Engine::Firefox => &["--port", "0"],
@@ -430,13 +349,6 @@ impl Engine {
 
     /// The address a line of the driver's greeting announces, if it is the line
     /// that announces one.
-    ///
-    /// **One function rather than "is it ready" and "where is it", because the
-    /// two cannot be allowed to disagree.** chromedriver says `on port` twice:
-    /// once in its banner, where the number is the *zero it was given*, and
-    /// again at the end with the port it actually took. A readiness test that
-    /// matched the banner would hand back port zero and be right about the
-    /// readiness.
     fn address_of(self, line: &str) -> Option<SocketAddr> {
         match self {
             // `1730000000\tgeckodriver\tINFO\tListening on 127.0.0.1:51234`
@@ -509,12 +421,6 @@ mod tests {
 
     /// **Each driver's greeting is read for the port it took, and only the line
     /// that carries one counts.**
-    ///
-    /// The trap this is here for is chromedriver's banner. Started with
-    /// `--port=0` it writes `on port 0` first — the number it was *given* — and
-    /// the port it actually took only in its last line. Anything that treated
-    /// the banner as the announcement would be right about the driver being up
-    /// and would then talk to port zero.
     #[test]
     fn each_driver_is_read_for_the_port_it_took() {
         use std::net::SocketAddr;
