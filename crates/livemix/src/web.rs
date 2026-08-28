@@ -28,38 +28,13 @@ mod moving;
 #[derive(Clone)]
 pub(crate) struct WebState {
     shared: Shared,
-    /// How to install livemix at login, or `None` on a server which was not
-    /// told how to relaunch itself. Autostart is then reported as something
-    /// this server cannot change, which is the truth.
     autostart: Option<Arc<autostart::Autostart>>,
-    /// Where this process is listening. Fixed for the life of the server, which
-    /// is the whole reason the setting behind it needs a restart to apply.
     bound: Arc<Bound>,
-    /// How a client asks for that restart.
     stopping: crate::application::Stopping,
-    /// Every take's waveform that has been read from the disk lately, and the
-    /// only place one is read at all.
-    ///
-    /// Shared across sockets, because what it holds is a fact about the disk
-    /// rather than about a browser: two lanes drawing the two halves of a cut
-    /// are two takes over one file, and a second browser looking at the same
-    /// session is asking the same questions again.
     peaks: Arc<crate::tracks::peaks::Cache>,
-    /// Channel identifiers, allocated across every socket rather than per
-    /// socket. A channel names one browser for as long as it is connected, which
-    /// is what lets a change be reported with where it came from, and so lets
-    /// the client that made it recognise its own work instead of every client
-    /// having to tell its changes from everyone else's by comparing values.
     channels: ws::Channels,
-    /// Trips when this server is going away, so a socket the router does not own
-    /// can go with it. See [`Closing`].
     closed: tokio::sync::watch::Receiver<bool>,
-    /// What a link carries. Handed to the peer sockets and to nothing else: a
-    /// browser has no business reaching it, which is the same rule the whole of
-    /// `/peer` is kept apart under.
     engine: Arc<crate::network::Engine>,
-    /// Which port this machine takes datagrams on. Handed to the peer sockets
-    /// for the reason the engine is, and to nothing else.
     taking: crate::network::Offer,
 }
 
@@ -69,16 +44,7 @@ pub(crate) struct WebState {
 #[derive(Clone)]
 pub(crate) struct PeerState {
     pub(crate) shared: Shared,
-    /// What a link carries, which is the network's business rather than the
-    /// model's; see [`crate::network`].
     pub(crate) engine: Arc<crate::network::Engine>,
-    /// Which port this machine takes datagrams on, and where this socket hears
-    /// that it has moved.
-    ///
-    /// The answering end of a link needs it for both halves: it answers a
-    /// `Datagrams` question with what is *bound* rather than with what is
-    /// stored, and it is the only thing that can tell the far end the answer has
-    /// changed — a broadcast, because an answering websocket cannot ask.
     pub(crate) taking: crate::network::Offer,
     pub(crate) closed: tokio::sync::watch::Receiver<bool>,
 }
@@ -107,13 +73,10 @@ pub(crate) fn common_routes(router: Router, state: WebState) -> Router {
             "/tracks/export",
             axum::routing::get(export).with_state(state.clone()),
         )
-        // And the way back in, which is a *request* body for the same reason
-        // the export is a response: a WAV somebody is adding to a lane is
-        // megabytes, and the socket the faders are on is no place for it.
-        //
-        // The body limit is lifted because the default is two megabytes, which
-        // is about eleven seconds of stereo audio — every import worth making
-        // would have been refused with a 413 and no explanation.
+        // And the way back in, a request body for the reason the export is a
+        // response: a WAV is megabytes, and the socket the faders are on is no
+        // place for it. The body limit is lifted because the default two megabytes
+        // is about eleven seconds of stereo audio.
         .route(
             "/tracks/import",
             axum::routing::post(import)
@@ -123,14 +86,8 @@ pub(crate) fn common_routes(router: Router, state: WebState) -> Router {
 }
 
 /// What an import was aimed at: a lane, and a place on the timeline.
-///
-/// Parsed by hand for the reason [`Export`] is: this is two keys, and reaching
-/// for a deserializer to read two keys is how the export came to answer every
-/// request it was ever sent with a 400.
 struct Import {
     track: Option<api::TrackId>,
-    /// Where the take lands, in frames. Absent is the start, which is what a
-    /// browser that has not said means.
     at: u64,
 }
 
@@ -155,19 +112,6 @@ impl Import {
 }
 
 /// Take a WAV into a lane.
-///
-/// **The file is written before anything names it**, which is the whole of the
-/// ordering here. A take announced before its audio is on the disk is one a lane
-/// asks the waveform of and is answered nothing — and an ask that came back
-/// empty is not made again (see `Ask` in `components/tracks.rs`), so the take
-/// would have stayed a flat bar until something else moved. That is why the
-/// identifier is drawn *here* rather than handed out by the model: the name is
-/// built from it, so the file can exist before the rows do.
-///
-/// What is written is the bytes as they arrived, under a livemix stem. No
-/// transcoding, no resampling and no rewriting: the header says what the file
-/// holds and that is recorded against it, which is exactly the description
-/// a lane reads it back from.
 async fn import(
     State(state): State<WebState>,
     uri: axum::http::Uri,
@@ -228,28 +172,14 @@ async fn import(
 }
 
 /// What an export was asked for: whole lanes, individual takes, or both.
-///
-/// **Parsed by hand rather than through `Query<T>`.** Axum's extractor is
-/// `serde_urlencoded`, which has no way to build a sequence out of a repeated
-/// key — `?track=a&track=b` is not a `Vec<String>` to it, it is an error — so
-/// the extractor rejected every request this route has ever been sent and the
-/// answer was always a 400. A query of two repeated keys does not need a
-/// deserializer.
 #[derive(Default)]
 struct Export {
-    /// Repeated once per lane: `?track=…&track=…`. A whole timeline, rendered.
     tracks: Vec<api::TrackId>,
-    /// Repeated once per take: `?snippet=…`. The stretch of the recording that
-    /// take plays, and nothing else.
     snippets: Vec<api::SnippetId>,
 }
 
 impl Export {
     /// Read the two lists out of a raw query string.
-    ///
-    /// Anything unrecognized is skipped rather than refused: an identifier this
-    /// build cannot parse names nothing here, and a link with a stray parameter
-    /// on it is still a request for what it does name.
     fn parse(query: Option<&str>) -> Self {
         let mut export = Export::default();
 
@@ -274,11 +204,6 @@ impl Export {
 }
 
 /// Render the selected tracks and hand them back.
-///
-/// One track comes down as a WAV and several as a zip, because a single file is
-/// what somebody exporting one track wants and a folder is what somebody
-/// exporting six does. Rendered on a blocking task: it reads every take on every
-/// lane, and doing that on the runtime would stall every other socket.
 async fn export(State(state): State<WebState>, uri: axum::http::Uri) -> Response {
     use axum::http::{StatusCode, header};
 
@@ -374,52 +299,19 @@ async fn export(State(state): State<WebState>, uri: axum::http::Uri) -> Response
 }
 
 /// Where this process is listening, and what it was told to listen on.
-///
-/// Both halves are wanted, and they are not the same fact: the first is the
-/// address a browser is actually connected through, resolved and with the port
-/// filled in even when the operating system chose it, and the second is what was
-/// *asked for*, which is what a stored setting has to be compared against to
-/// know whether it is in force yet.
-/// How this process was *started*, as opposed to what is stored now.
-///
-/// One value because they are one question — is what is stored in force, or is
-/// it waiting for a restart — and because they come out of one row, read before
-/// there was anything to serve. See `api::ServerConfig`.
 #[derive(Debug, Default, Clone)]
 pub struct Launched {
-    /// The stored address this server started from, or `None` where `--bind`
-    /// stood.
     pub bind: Option<api::Bind>,
-    /// Whether it started as a satellite.
     pub satellite: bool,
 }
 
 struct Bound {
-    /// Where this server is listening *now*, which moves.
-    ///
-    /// A watch rather than a `String`, because the address is no longer fixed
-    /// for the life of the process: `web::moving` swaps the socket underneath
-    /// the server, and this is where it says where it landed. Read as the
-    /// resolved form, since `:0` has no port and `localhost` has no address
-    /// until one is bound.
     bound: tokio::sync::watch::Receiver<moving::Serving>,
     launched: Option<api::Bind>,
-    /// Whether this process started as a satellite, which is a different
-    /// question from what is stored; see `api::ServerConfig::satellite`.
     satellite: bool,
 }
 
 /// Says, once it is dropped, that this server is going away.
-///
-/// **A guard rather than a signal somebody remembers to send**, because livemix
-/// stops by returning from `Application::run` and there are several ways it gets
-/// there. Dropping the `serve` future is the one thing every one of them does.
-///
-/// What it is for is the sockets the router does not own. An upgraded websocket
-/// runs in a task of its own, so a router that has been dropped does not take
-/// one with it — which is invisible for a browser, since the page goes when the
-/// server does, and is not for a *peer*: the far end went on being told the link
-/// was up long after there was nothing at the other end of it.
 struct Closing(tokio::sync::watch::Sender<bool>);
 
 impl Drop for Closing {
@@ -512,21 +404,12 @@ pub async fn serve(
     // rather than telling you what it is.
     tracing::info!("Listening on http://{}", bound.bound.borrow().address);
 
-    // **Every connection told not to wait**, which is worth more here than the
-    // name suggests. Nagle holds a small write back until the last one has been
-    // acknowledged, and a delayed acknowledgement is tens of milliseconds — so a
-    // link carrying a run of MIDI or a block of audio would pay that whenever
-    // two went out close together. Measured at forty milliseconds on the first
-    // run across a loopback link, and two hundred microseconds with this.
-    //
-    // It costs a packet per message on a path that is already sending one
-    // message per wakeup, which is the trade this whole side of livemix is set
-    // up to make.
-    // **The socket moves; the server does not.** `axum::serve` owns its listener
-    // for as long as it runs, and its graceful shutdown cannot stop accepting
-    // without also ending every open websocket — so the address is moved
-    // underneath it instead. Nothing already connected is disturbed. See
-    // `web::moving`.
+    // Every connection told not to wait: Nagle holds a small write back until the
+    // last is acknowledged, and a delayed acknowledgement is tens of milliseconds.
+    // Measured at forty milliseconds across a loopback link, and two hundred
+    // microseconds with this. The socket moves and the server does not — its
+    // graceful shutdown cannot stop accepting without ending every open websocket,
+    // so the address is moved underneath it; see `web::moving`.
     let (asked, wanted) = tokio::sync::watch::channel(None);
 
     let _wanted = moving::watch_wanted(moved, asked);
@@ -547,11 +430,6 @@ pub async fn serve(
 }
 
 /// The socket, bound to the origin of the change currently being reported.
-///
-/// [`ws::Server::broadcast_in`] takes the origin per call, which would make
-/// attributing a change something every arm of the drain has to remember, and
-/// one arm forgetting is a client fighting its own edit. Binding it once instead
-/// means an arm cannot forget, including an arm written later.
 struct Reporting<'a> {
     server: &'a mut ws::Server<axum08::AxumServer, MyHandler>,
     origin: ChannelId,
@@ -722,14 +600,10 @@ async fn handler(
                 // audio thread, and the only evidence of it is a synth going
                 // quiet.
                 ClientEvent::MidiPanic => {}
-                // Broadcast rather than answered, so that a *second* browser
-                // draws the control as waiting too. That is the whole reason
-                // the arming lives on the server: one place holds it, and every
-                // controller reads the same answer.
-                // Every link at once rather than the one that moved, because
-                // they are drawn as a set: a page listing four reads them
-                // together, and four messages to say one moved is four renders
-                // of the same list.
+                // Broadcast rather than answered, so a second browser draws the
+                // control as waiting too: the arming lives on the server so every
+                // controller reads one answer. Every link at once rather than the one
+                // that moved, since a page listing four reads them together.
                 ClientEvent::PeersChanged => {
                     server.broadcast(api::StateEvent::Peers(api::PeersEvent {
                         peers: shared.peer_states(),
@@ -1095,17 +969,11 @@ async fn handler(
             }
         }
 
-        // Control state (gain/mute/solo) arrives via a coalescing dirty flag,
-        // not per-change events, so a knob drag doesn't queue up work. On any
-        // change re-broadcast current state; the mixer state is small, so a full
-        // re-sync per burst is cheap and naturally coalesced.
-        //
-        // Attributed like everything above it, and this is the one place it
-        // matters most: a fader drag is coalesced *because* it moves faster than
-        // it can be reported, so a re-sync going back to the browser that caused
-        // it restates a gain the hand has already moved past. Whoever asked
-        // drops this, exactly as they drop the events in the drain, and their
-        // own local copy is what the control is left showing.
+        // Control state arrives via a coalescing dirty flag rather than per-change
+        // events, so a knob drag queues no work; the state is small enough that a
+        // full re-sync per burst is cheap. Attributed, and this is where it matters
+        // most: a drag is coalesced because it outruns reporting, so a re-sync would
+        // restate a gain the hand has moved past. Whoever asked drops it.
         if let Some(origin) = client.take_state_dirty() {
             let server = &mut Reporting {
                 server: &mut *server,
@@ -1289,10 +1157,6 @@ async fn handler(
     }
 
     /// Move this socket into a session and state everything it is showing.
-    ///
-    /// A session nobody has (a browser remembering one from another database,
-    /// or one removed while it was being joined) lands on the default rather
-    /// than leaving the client looking at nothing.
     fn join_session(
         server: &mut ws::Server<axum08::AxumServer, MyHandler>,
         client: &SharedClient,
@@ -1401,10 +1265,6 @@ async fn handler(
     }
 
     /// What the playhead is doing, and where takes are written.
-    ///
-    /// The directory is reported rather than derived, for the reason
-    /// `ServerEvent::bound` is: an absent setting means whatever data directory
-    /// the platform hands out, which only the server can resolve.
     fn transport_event(shared: &shared::SharedState<'_>) -> api::StateEvent {
         api::StateEvent::TransportUpdated(api::TransportEvent {
             transport: shared.transport().load(),
@@ -1491,15 +1351,6 @@ async fn handler(
 
     /// What the graph clock is doing, gathered from the cells the audio backend
     /// publishes into.
-    ///
-    /// The live quantum and rate are what the last cycle saw; everything else is
-    /// what the daemon says it will allow. Zero reads as "no cycle yet" rather
-    /// than as a quantum of nothing.
-    ///
-    /// The audio thread's own priority rides along, which is livemix's rather than
-    /// the daemon's, because it is read in the same breath and moves as rarely.
-    /// Whether it can be raised *at all* is a fact about the platform and so is a
-    /// constant here, not something the shared state has to carry.
     fn graph_clock_event(client: &SharedClient) -> api::GraphClockEvent {
         let shared = client.shared();
         let clock = shared.graph_clock();
@@ -1527,11 +1378,6 @@ async fn handler(
     }
 
     /// Whether livemix starts with the session, asked of the platform.
-    ///
-    /// A server which cannot read it says so rather than saying "off": a toggle
-    /// that will not work is worse than one that is not offered, and reporting
-    /// the failure this way means a broken installation is announced once and
-    /// not once a second.
     async fn autostart_event(autostart: Option<&Arc<autostart::Autostart>>) -> api::AutostartEvent {
         let Some(autostart) = autostart else {
             return api::AutostartEvent::default();
@@ -1550,11 +1396,6 @@ async fn handler(
     }
 
     /// Where this server is listening, and where else it could be.
-    ///
-    /// The addresses are asked of the machine each time rather than worked out
-    /// once, because they move: a cable is plugged in, a VPN comes up, a phone
-    /// is tethered. It is one `getifaddrs` against a page somebody may have open,
-    /// which is the same trade the autostart poll beside it makes.
     fn server_event(bound: &Bound, taking: &crate::network::Offer) -> api::ServerEvent {
         let mut addresses = system::interfaces()
             .into_iter()
@@ -1624,16 +1465,11 @@ async fn handler(
         peaks: Arc<crate::tracks::peaks::Cache>,
         channels: ws::Channels,
     ) -> Result<()> {
-        // Channels are allocated across every socket rather than per socket, so
-        // an identifier names one browser for the whole server. Without that a
-        // change made on one socket could be attributed to a channel that some
-        // other socket had handed out the same number for.
-        // **Nothing is written until the format is negotiated.** `connect` sends
-        // the hello, waits for the client's answer and flushes the reply before
-        // it hands back a `Server` — so there is no way to broadcast a body the
-        // client cannot decode, which is what a configuration value being a
-        // dynamic `musli::value::Value` needs: decoding one asks the decoder
-        // what it is looking at, and only a self-describing format can answer.
+        // Channels are allocated across every socket rather than per socket, so an
+        // identifier names one browser for the whole server. Nothing is written
+        // until the format is negotiated: `connect` sends the hello and flushes the
+        // reply before handing back a `Server`, so no body can be broadcast that
+        // the client cannot decode — which a dynamic `musli::value::Value` needs.
         let mut server = axum08::server(
             socket,
             MyHandler {
@@ -1902,9 +1738,6 @@ struct MyHandler {
     client: SharedClient,
     autostart: Option<Arc<autostart::Autostart>>,
     stopping: crate::application::Stopping,
-    /// Every take's waveform read from the disk lately. Shared across sockets,
-    /// because what it holds is a fact about the disk rather than about a
-    /// browser; see [`crate::tracks::peaks::Cache`].
     peaks: Arc<crate::tracks::peaks::Cache>,
 }
 
@@ -2591,12 +2424,9 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                // Nothing is broadcast here. What was asked for is not what is
-                // true until the platform says so, and the poll in `run` is
-                // already reading that back, for every socket rather than only
-                // for the one that asked. A server with nowhere to install
-                // itself answers just the same, having already said as much in
-                // the state it reported.
+                // Nothing is broadcast here: what was asked for is not true until the
+                // platform says so, and the poll in `run` reads that back for every
+                // socket.
                 if let Some(autostart) = &self.autostart
                     && let Err(error) = autostart.set(request.enabled).await
                 {
@@ -2624,12 +2454,9 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 }
 
-                // On the server's machine, which is the only machine that has
-                // the folder. A page open from somewhere else is reading the
-                // path out of `ServerEvent::logs` instead, and this is a button
-                // it should not have been shown; nothing here can tell the two
-                // apart, and launching a file browser on the host is harmless
-                // either way.
+                // On the server's machine, which is the only one that has the folder.
+                // A page open elsewhere reads the path out of `ServerEvent::logs`
+                // instead; nothing here can tell the two apart.
                 if let Some(dir) = crate::logging::directory() {
                     browser::reveal(&dir);
                 }
@@ -2911,14 +2738,10 @@ impl ws::Handler for MyHandler {
 
                 let want = request.bucket;
 
-                // A take with no placement is one that has gone since the lane
-                // asked, which answers an empty waveform rather than an error.
-                //
-                // Two sources and no third: a take still being *written* has its
-                // waveform in shared state, because the file beside the
-                // recording is written once, when it stops. Everything else is
-                // the disk, and `tracks::peaks::Cache` is the only thing here
-                // that touches it.
+                // A take with no placement has gone since the lane asked, which
+                // answers an empty waveform rather than an error. Two sources and no
+                // third: a take still being written has its waveform in shared state,
+                // and everything else is the disk through `tracks::peaks::Cache`.
                 let answer = match shared.snippet_placement(request.snippet_id) {
                     Some(placement) if placement.recording => {
                         // A take being written starts at the beginning of its
@@ -2957,17 +2780,11 @@ impl ws::Handler for MyHandler {
                     None => None,
                 };
 
-                // A take with no audio, or one that cannot be read, answers an
-                // empty waveform rather than an error: the take is still there,
-                // still placed and still removable, and a lane that refused to
-                // draw would be hiding it.
-                //
-                // The bucket it is answered *at* is the one that was asked for
-                // all the same, resolved the same way a real answer resolves it:
-                // a client compares what it asked for against what it got and
-                // starts again when they differ, so a stand-in reporting the
-                // finest level would have every empty take re-asked on every
-                // tick for as long as it stayed empty.
+                // A take with no audio answers an empty waveform rather than an
+                // error: it is still there, still placed and still removable. The
+                // bucket is the one that was asked for, resolved as a real answer
+                // resolves it — a client compares the two and starts again when they
+                // differ, so a stand-in would have every empty take re-asked.
                 let (bucket, channels, origin, min, max) = answer.unwrap_or_else(|| {
                     use crate::tracks::file::{PEAK_BUCKET, level_for};
 
@@ -3000,12 +2817,6 @@ mod tests {
 
     /// The export query is two repeated keys, and **that is the whole reason it
     /// is parsed by hand.**
-    ///
-    /// `Query<T>` is `serde_urlencoded`, which has no way to turn a repeated key
-    /// into a sequence: `?track=a&track=b` is not a list to it. The extractor
-    /// therefore rejected the request before this route ever ran, and the answer
-    /// to every export was a 400 — which is what "it is not possible to export
-    /// tracks" was.
     #[test]
     fn an_export_names_every_track_and_take_asked_for() {
         let a = api::TrackId::new(1);
