@@ -1,27 +1,9 @@
 //! Persistence for the mixer configuration.
-//!
-//! The configuration lives in a small SQLite database accessed through a
-//! [`sqll::Pool`]. State is written incrementally as change events arrive from
-//! the shared client rather than rewriting the whole file, and read back once at
-//! startup (see [`Db::load`]).
-//!
-//! Writing is two steps and not one. [`Db::drain`] takes what the client has to
-//! say into [`Pending`] as *identities*, on every wake and without touching the
-//! database; [`Db::flush`] resolves those identities against shared state and
-//! writes the lot as one transaction, at most once a second. That is what makes
-//! a drag a row rather than a row per pointer event: a key dirtied sixty times
-//! is one entry, and what it is worth writing is read at the deadline rather
-//! than carried from each move on the way there.
 
-// **The lint is `sqll`'s, and the fix it offers is the text already there.**
-// The derive builds `Read` and `Write` from their own fields and hands back the
-// declaration's span, so every statement in them reads as a redundant field
-// name — eighty-seven across the two. A derive's output is a sibling item, so
-// an `allow` on the struct does not reach it and this has to be the module's.
-//
-// Not noise that can be lived beside: eight real warnings sat in `web`
-// unnoticed until somebody looked past these. The cost is that a genuine one
-// written by hand in here would be missed too, which is the smaller loss.
+// The lint is `sqll`'s, and the fix it offers is the text already there: the
+// derive hands back the declaration's span, so every statement reads as a
+// redundant field name. A derive's output is a sibling item, so an `allow` on the
+// struct does not reach it and this has to be the module's.
 #![allow(clippy::redundant_field_names)]
 // A `TypedStatement<Params, Row>` names the parameters and the columns of the
 // query it sits above, so what clippy reads as a complex type is the row shape
@@ -73,27 +55,11 @@ struct Migrations;
 
 /// Kind discriminant for which strip a row names, stored in `dca_targets.kind`
 /// and in `tracks.kind`.
-///
-/// The numbering is wider than the two values written today because it outlived
-/// the `control_targets` table it was shared with. It is left alone rather than
-/// closed up: the values are on disk, and renumbering them would silently point
-/// every stored row at the wrong kind.
-///
-/// Shared by both tables rather than numbered again for tracks, because both are
-/// answering the same question — which strip — and two numberings would be two
-/// things to keep in step for no gain.
 const TARGET_PORT: i64 = 0;
 /// A bus. Uses the `bus_id` column, with the port column left null.
 const TARGET_BUS: i64 = 2;
 
 /// One strip a row names, as the discriminant and the two nullable keys.
-///
-/// **Which is not simply the discriminant**, because `TARGET_PORT` is zero: a
-/// row naming nothing and a row naming a port carry the same kind, and what
-/// tells them apart is that both keys are null. Written once because a track now
-/// names two strips — where it taps and where it feeds — and two copies of that
-/// subtlety is one of them eventually reading a lane with no feed as a lane
-/// feeding port zero.
 fn track_target(target: Option<TrackTarget>) -> (i64, Option<PortId>, Option<BusId>) {
     match target {
         Some(TrackTarget::Port { id }) => (TARGET_PORT, Some(id), None),
@@ -103,9 +69,6 @@ fn track_target(target: Option<TrackTarget>) -> (i64, Option<PortId>, Option<Bus
 }
 
 /// The other way round, and the same subtlety: the key decides, not the kind.
-///
-/// A kind this build has no variant for reads as naming nothing rather than
-/// failing the load, which is the forgiveness every other sentinel here is given.
 fn read_target(kind: i64, port_id: Option<PortId>, bus_id: Option<BusId>) -> Option<TrackTarget> {
     match kind {
         TARGET_PORT => port_id.map(|id| TrackTarget::Port { id }),
@@ -131,21 +94,14 @@ struct Read {
     select_cache: TypedStatement<(), (ConfigKey, Vec<u8>)>,
     #[sql = "SELECT id FROM sessions"]
     select_sessions: TypedStatement<(), (SessionId,)>,
-    // **What a session is and what it is showing, in one table.** Which of the
-    // two a row is, is decided by its key and by nothing else: `name`, `color`
-    // and `text-color` (`ConfigField::SESSION`) are what a session *is*, and
-    // everything else — `layout`, `window[0x1f]`, `dock.left` — is what it
-    // shows. Read as text, because a payload is a JSON document this side never
-    // looks inside and a keyed value is JSON too; see `session_value`.
+    // What a session is and what it is showing, in one table, told apart by key
+    // alone: `ConfigField::SESSION` is what it is and everything else is what it
+    // shows. Read as text, a payload being JSON this side never looks inside; see
+    // `session_value`.
     #[sql = "SELECT session_id, key, value FROM session_config"]
     select_session_config: TypedStatement<(), (SessionId, ConfigKey, String)>,
-    // Everything one session holds, in the order it reads best.
-    //
-    // Since the workspace became a row per window and a row per dock there are
-    // as many rows as there are things on screen, against keys like
-    // `window[0x1f]` that only mean something beside each other — which is what
-    // made answering "what is this session set to" worth a statement of its
-    // own.
+    // Everything one session holds, in the order it reads best: there is a row per
+    // window and per dock, against keys that only mean something beside each other.
     #[sql = "SELECT key, value FROM session_config WHERE session_id = ?1 ORDER BY 1"]
     select_session_settings: TypedStatement<(SessionId,), (ConfigKey, String)>,
     // **A port is an identifier, a side of the graph, and what it carries.**
@@ -180,15 +136,10 @@ struct Read {
     #[sql = "SELECT dca_id, kind, port_id, bus_id FROM dca_targets"]
     select_dca_targets: TypedStatement<(), (DcaId, i64, Option<PortId>, Option<BusId>)>,
 
-    // Plugins live in one pair of tables per host kind. The two pairs are
-    // deliberately identical in shape and kept adjacent, so that anything true
-    // of one is visibly true of the other.
-    //
-    // `kind` is read as text and parsed by the loader rather than by a column
-    // decoder: a plugin whose kind we do not recognize has to be skipped, and a
-    // decoder can only fail the whole query.
-    // **A plugin row is its chain and its kind.** Where it stands in that chain
-    // comes out of the settings table below, keyed; see the schema.
+    // Plugins live in one pair of tables per host kind, identical in shape and kept
+    // adjacent. `kind` is read as text and parsed by the loader rather than a column
+    // decoder, so an unknown kind is skipped rather than failing the query. A row is
+    // its chain and its kind; where it stands comes out of the settings table below.
     #[sql = "SELECT id, port_id, kind FROM port_plugins"]
     select_port_plugins: TypedStatement<(), (PluginId, PortId, String)>,
     #[sql = "SELECT plugin_id, source_port, insertion, channels FROM port_plugin_sidechains"]
@@ -207,17 +158,11 @@ struct Read {
     #[sql = "SELECT plugin_id, key, value FROM bus_plugin_config"]
     select_bus_plugin_config: TypedStatement<(), (PluginId, String, String)>,
 
-    // Recording tracks. `kind` with two nullable columns is how a strip is named
-    // here, exactly as `dca_targets` names one, so it is read the same way: as
-    // the discriminant and both columns, resolved by the loader rather than by a
-    // column decoder, since a row naming neither is a row to skip and a decoder
-    // could only fail the whole query.
-    // The feed's three columns are read exactly the same way and for the same
-    // reason: a lane whose feed names neither table has no feed, which is the
-    // ordinary state and not an error.
-    // **A lane's row is its two targets.** Everything else it is comes out of
-    // `track_config` below, keyed; see the schema for why the targets are the
-    // exception.
+    // Recording tracks. `kind` with two nullable columns names a strip here as
+    // `dca_targets` does, resolved by the loader rather than a column decoder so a
+    // row naming neither is skipped. The feed's three columns read the same way: a
+    // lane whose feed names neither table has no feed, which is ordinary. A lane's
+    // row is its two targets; everything else comes out of `track_config` below.
     #[sql = "SELECT id, kind, port_id, bus_id, feed_kind, feed_port_id, feed_bus_id FROM tracks"]
     select_tracks: TypedStatement<
         (),
@@ -266,11 +211,9 @@ fn session_config_ops(s: &Session) -> impl Iterator<Item = Op> + '_ {
 /// can also read.
 #[derive(Statements)]
 struct Write {
-    // A batch is one transaction, so a second's worth of coalesced changes is
-    // either all there on the next start or none of it is. Prepared like every
-    // other statement here rather than run as text: this pair runs on every
-    // write, and it is also the only way to reach the connection from a batch —
-    // an `ExclusiveGuard` hands out these statements and nothing else.
+    // A batch is one transaction, so a second's coalesced changes are all there on
+    // the next start or none are. Prepared rather than run as text: this pair runs
+    // on every write, and is the only way to reach the connection from a batch.
     #[sql = "BEGIN"]
     begin: TypedStatement<(), ()>,
     #[sql = "COMMIT"]
@@ -292,11 +235,9 @@ struct Write {
     upsert_session: TypedStatement<(SessionId,), ()>,
     #[sql = "DELETE FROM sessions WHERE id = ?"]
     delete_session: TypedStatement<(SessionId,), ()>,
-    // **One statement for both halves of the table**, because both write JSON
-    // into one column: what a session *is* arrives as a `Value` and is
-    // rendered on the way in, and what it is *showing* is already a document
-    // and goes in verbatim. Two statements over the same row would be two
-    // spellings of one write.
+    // One statement for both halves of the table, both writing JSON into one
+    // column: what a session is arrives as a `Value` and is rendered on the way in,
+    // and what it shows is already a document.
     #[sql = "INSERT INTO session_config (session_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(session_id, key) DO UPDATE SET value = excluded.value"]
     upsert_session_config: TypedStatement<(SessionId, ConfigKey, String), ()>,
@@ -469,12 +410,9 @@ struct Write {
     #[sql = "DELETE FROM tracks WHERE id = ?"]
     delete_track: TypedStatement<(TrackId,), ()>,
 
-    // The two rows a take names, and nothing else: where it sits and what it
-    // plays are keyed rows beside it.
-    //
-    // Both *are* updated, unlike the file a recording names: a take may be moved
-    // between lanes, and a copy names the same recording as its original, so
-    // which lane and which recording are part of what an edit writes.
+    // The two rows a take names, and nothing else. Both are updated, unlike the
+    // file a recording names: a take may move between lanes, and a copy names the
+    // same recording as its original.
     #[sql = "INSERT INTO snippets (id, track_id, recording_id) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET track_id = excluded.track_id,"]
     #[sql = "recording_id = excluded.recording_id"]
@@ -485,11 +423,9 @@ struct Write {
     // The keyed rows go with it through the schema's cascade.
     #[sql = "DELETE FROM snippets WHERE id = ?"]
     delete_snippet: TypedStatement<(SnippetId,), ()>,
-    // An identifier and nothing else: the file and what it holds are keyed rows
-    // beside it. There is nothing to update, so the conflict clause is a
-    // no-op — the row is stated by the same pass that states its keys, and a
-    // recording is named a moment after it is created because the name is built
-    // from the identifier this row hands out.
+    // An identifier and nothing else, so the conflict clause is a no-op: the file
+    // and what it holds are keyed rows beside it, and a recording is named from the
+    // identifier this row hands out.
     #[sql = "INSERT INTO recordings (id) VALUES (?) ON CONFLICT(id) DO NOTHING"]
     upsert_recording: TypedStatement<(RecordingId,), ()>,
     #[sql = "INSERT INTO recording_config (recording_id, key, value) VALUES (?, ?, ?)"]
@@ -507,24 +443,16 @@ enum Op {
         key: ConfigKey,
         value: Value,
     },
-    /// One row of the `cache` table: something worked out that is worth not
-    /// working out again. What the value *is* depends on the key; see
-    /// [`api::ConfigField::CACHE`].
     UpsertCache {
         key: ConfigKey,
         value: Vec<u8>,
     },
     UpsertSession(SessionId),
-    /// One of a session's configuration values: its name or a colour. Keyed
-    /// exactly as a port's or a bus's is.
     UpsertSessionConfig {
         id: SessionId,
         key: ConfigKey,
         value: Value,
     },
-    /// One of a session's application-level JSON settings.
-    /// A setting that is gone rather than changed: a window nothing can open
-    /// again, whose row would otherwise be read back on the next join.
     RemoveConfig {
         key: ConfigKey,
     },
@@ -533,23 +461,17 @@ enum Op {
         key: ConfigKey,
     },
     RemoveSession(SessionId),
-    /// A port's row: its identifier, the side of the graph it is on, and what
-    /// it carries. What it *is* rides `UpsertPortConfig` beside it, one op per
-    /// key; see [`api::ConfigField::PORT_ROW`].
     UpsertPort {
         id: PortId,
         direction: Direction,
         signal: Signal,
     },
-    /// One of a port's configuration values. Keyed rather than columned, so
-    /// adding a setting adds no variant here.
     UpsertPortConfig {
         id: PortId,
         key: ConfigKey,
         value: Value,
     },
     RemovePort(PortId),
-    /// A bus's row: its identifier and what it carries; see [`Op::UpsertPort`].
     UpsertBus {
         id: BusId,
         signal: Signal,
@@ -560,7 +482,6 @@ enum Op {
         value: Value,
     },
     RemoveBus(BusId),
-    /// A DCA's row, which is nothing but its identifier.
     UpsertDca {
         id: DcaId,
     },
@@ -570,8 +491,6 @@ enum Op {
         value: Value,
     },
     RemoveDca(DcaId),
-    /// Membership stated rather than toggled, so applying it twice writes the
-    /// same row twice and leaves the same one row behind.
     AssignDcaTarget {
         dca_id: DcaId,
         target: DcaTarget,
@@ -607,35 +526,20 @@ enum Op {
         key: ConfigKey,
         value: Value,
     },
-    /// One keyed row of a port's, taken back.
-    ///
-    /// The only key that is ever removed on its own: a graph link is a row
-    /// somebody made and can unmake, where every other key a port has is a
-    /// setting that is written rather than deleted.
     RemovePortConfig {
         id: PortId,
         key: ConfigKey,
     },
-    /// The host decides which table the row goes in; the statement it is
-    /// executed against is chosen in [`apply_ops`], so no SQL is polymorphic.
     UpsertPlugin {
         host: ChainHost,
         id: PluginId,
         kind: PluginKind,
     },
-    /// Make or break the one link a plugin's detector can have. `None` is the
-    /// break, which is a deleted row rather than a stored "none".
     SetPluginSidechain {
         host: ChainHost,
         id: PluginId,
         sidechain: Option<Sidechain>,
     },
-    /// Everywhere a plugin's outputs are delivered, as a whole set.
-    ///
-    /// A set rather than a link at a time, because that is what the state
-    /// carries and what the event restates: the rows for the plugin are cleared
-    /// and rewritten, so a tap that is gone from the state is gone from the
-    /// table without anything having to have noticed which one it was.
     ReplacePluginTaps {
         host: ChainHost,
         id: PluginId,
@@ -651,16 +555,9 @@ enum Op {
         key: String,
         value: Value,
     },
-    /// A recording track. `target` decides which of the two nullable columns is
-    /// filled, and the discriminant beside them; the split happens in
-    /// [`apply_ops`], so no SQL is polymorphic.
     UpsertTrack {
         id: TrackId,
-        /// `None` is a lane with no tap, written as kind 0 with both keys null.
         target: Option<TrackTarget>,
-        /// `None` is a lane heard where it is recorded, written the same way.
-        /// Only the *target* of the feed is written here; its insertion is a
-        /// keyed row like everything else a lane carries.
         feed: Option<TrackTarget>,
     },
     UpsertTrackConfig {
@@ -693,11 +590,6 @@ enum Op {
 
 /// The last word on one identity: that it is there and should be written down as
 /// it now stands, or that it is gone.
-///
-/// This is the whole of what a drained event carries that cannot be read back
-/// out of shared state. Every value, name and colour is left where it is and
-/// read at the deadline, which is what makes a fader held for a second one row
-/// rather than one row per pointer event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tense {
     Present,
@@ -705,17 +597,6 @@ enum Tense {
 }
 
 /// One thing that has changed, named rather than described.
-///
-/// The declaration order is the schema's, and a [`BTreeMap`] keyed by this hands
-/// the batch back with every parent ahead of anything that references it. That
-/// is the whole of the ordering discipline, and it is deliberate that arrival
-/// order is not kept: once changes are coalesced, the order they happened in
-/// carries no information, so what a write needs is a topological order and not
-/// a chronological one.
-///
-/// Moving a variant is therefore a correctness change and not a tidy-up. A row
-/// written before the row it references fails the foreign key, which is what
-/// `a_port_created_and_routed_in_one_batch_writes` is there to catch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Key {
     Config(ConfigKey),
@@ -724,8 +605,6 @@ enum Key {
     SessionSetting(SessionId, ConfigKey),
     Port(PortId),
     PortConfig(PortId, ConfigKey),
-    /// Every port's `ord`, restated together: a reorder moves most of them, and
-    /// which ones is not worth working out.
     PortOrder,
     Bus(BusId),
     BusConfig(BusId, ConfigKey),
@@ -733,60 +612,26 @@ enum Key {
     Dca(DcaId),
     DcaConfig(DcaId, ConfigKey),
     DcaOrder,
-    /// Rows naming two things, so they come after both of them.
     BusInput(BusId, PortId),
     BusOutput(BusId, PortId),
-    /// A direct out, which names two ports. After [`Key::Port`] for the reason
-    /// the two above are after [`Key::Bus`]: both ends have to be down before a
-    /// row referencing them can be.
     PortOutput(PortId, PortId),
-    /// Membership, whose tense is the assignment itself: [`Tense::Removed`] is a
-    /// strip taken back out from under a DCA, not a DCA that has gone.
     DcaTarget(DcaId, DcaTarget),
-    /// A graph link, which is a keyed row on the port it belongs to.
-    ///
-    /// The port is carried here rather than looked up, because a removal has to
-    /// name the row and by then the link is gone from shared state — the same
-    /// reason [`Key::DcaTarget`] carries what it names.
     GraphLink(PortId, GraphLinkId),
-    /// A whole chain restated, which is what a structural change to one means.
-    /// Ahead of anything keyed against a plugin, because this is what puts a
-    /// newly added plugin's own row down.
     Chain(ChainHost),
     Plugin(ChainHost, PluginId),
     PluginSetting(ChainHost, PluginId, ConfigKey),
-    /// After [`Key::Port`] and [`Key::Bus`], because a track names one of them.
-    /// A take recorded onto a channel that was created in the same batch — which
-    /// is every take on a newly added port — is written after the port it taps.
     Track(TrackId),
     TrackConfig(TrackId, ConfigKey),
     TrackOrder,
-    /// Before [`Key::Snippet`], because a take names the recording it plays.
-    ///
-    /// This is the batch the first press of record actually exercises: a track
-    /// created, a recording opened and a take started inside one flush interval,
-    /// which is three foreign keys resolved by this order and by nothing else.
     Recording(RecordingId),
-    /// After [`Key::Track`] and [`Key::Recording`], because a take names both.
     Snippet(SnippetId),
-    /// The history of take edits, written whole.
-    ///
-    /// Last, and it does not matter: it is one cache row holding an encoded run
-    /// of steps, and it references nothing. Whole rather than per step because
-    /// what moves is as often the *cursor* as the list, and a history stored as
-    /// rows plus a separate cursor is two things that can be written apart.
     History,
 }
 
 /// Everything owed to the database, coalesced.
-///
-/// One entry per identity however many times it moved, which is what turns a
-/// drag into a row. Nothing here carries a value: see [`Tense`].
 #[derive(Default)]
 struct Pending {
     keys: BTreeMap<Key, Tense>,
-    /// Whether the knob-rate flag has been seen since the last write. Not a key,
-    /// because it names nothing: it says the mix may have moved anywhere.
     state_dirty: bool,
 }
 
@@ -798,9 +643,6 @@ impl Pending {
 
     /// Take everything the client has to say, without touching the database and
     /// without locking any of the state the events name.
-    ///
-    /// Persistence writes down every change whoever made it, so the channel it
-    /// came from says nothing it needs.
     fn drain(&mut self, client: &SharedClient) {
         while let Some((_, ev)) = client.next() {
             let (key, tense) = match ev {
@@ -923,11 +765,9 @@ impl Pending {
                 | ClientEvent::PeersChanged
                 | ClientEvent::ForceQuantum { .. } => {
                     // Live-only graph state, who is looking at what, where the
-                    // playhead is, and the command that writes the graph's
-                    // quantum. What livemix *wants* of the clock is persisted as
-                    // a config row like any other setting; the act of imposing
-                    // it is not a thing to store, and neither is who is watching
-                    // or whether the tape is rolling.
+                    // playhead is, and the command that writes the graph's quantum.
+                    // What livemix wants of the clock is a config row; imposing it
+                    // is not a thing to store.
                     continue;
                 }
             };
@@ -976,42 +816,16 @@ impl Pending {
 }
 
 /// Handle to the configuration database.
-///
-/// Public, but only just: [`Db::open`] and [`Db::session_settings`] are the two
-/// things outside this crate can reach, and they are what asks a *running*
-/// livemix what it has actually written down. Everything else here is the
-/// crate's own. There was a free function that opened a database, read those
-/// rows and closed it again — which is a handle with the holding taken out, and
-/// a caller polling for a write to land reopened the whole thing every time it
-/// looked.
 #[derive(Clone)]
 pub struct Db {
     pool: Arc<Pool<Read, Write>>,
-    /// What is owed but not yet written. Held here rather than in the loop that
-    /// drives it so that [`Op`], the schema order and [`apply_ops`] stay one
-    /// unit of knowledge; see [`Db::flush`].
     pending: Arc<Mutex<Pending>>,
-    /// Whether a database with nothing in it is given the desk livemix ships;
-    /// see [`Db::without_default_desk`].
     desk: bool,
-    /// Whether such a database still has the introduction to read; see
-    /// [`Db::without_tutorial`].
     tutorial: bool,
 }
 
 impl Db {
     /// Open (creating if necessary) the configuration database at `path`.
-    ///
-    /// `path` may also be a SQLite **URI**, which is how a database that lives
-    /// only in memory is asked for: `file:name?mode=memory&cache=shared`. That
-    /// is what the browser tests use, so a run neither reads nor writes the
-    /// developer's own configuration, and each test starts from nothing.
-    ///
-    /// A shared-cache memory database exists for exactly as long as one
-    /// connection to it is open, which is why the migration connection below is
-    /// held until the pool has been built. Dropping it first would take the
-    /// freshly migrated schema with it and leave the pool opening an empty
-    /// database — a file would simply have been reopened.
     pub fn open(path: impl AsRef<Path>) -> Result<Db> {
         let path = path.as_ref();
         let uri = is_uri(path);
@@ -1067,25 +881,12 @@ impl Db {
 
     /// Initialise an empty database with the bare default — the one session and
     /// the `main` bus — instead of the desk livemix ships.
-    ///
-    /// **The opt-out is the browser suite's.** A test asks what livemix is
-    /// holding, so it has to be holding nothing beyond what the test itself put
-    /// there; four channels and their routing would be four strips every
-    /// selector had to be written around. The shipped desk is what everything
-    /// else gets, so forgetting to ask for it is not a way of losing it.
     pub fn without_default_desk(mut self) -> Self {
         self.desk = false;
         self
     }
 
     /// Initialise an empty database with livemix's introduction already read.
-    ///
-    /// The browser suite's too, and for the same reason said the other way: the
-    /// introduction is drawn *over* the workspace until it is answered, so
-    /// nothing underneath it can be pressed. What is written is
-    /// [`api::TutorialConfig::READ_EVERYTHING`] rather than the highest version
-    /// there happens to be, because which sections a build ships is the
-    /// frontend's to know and this is the server.
     pub fn without_tutorial(mut self) -> Self {
         self.tutorial = false;
         self
@@ -1136,11 +937,6 @@ impl Db {
 
     /// Read one cached value back, or `None` if nothing was stored under that
     /// key.
-    ///
-    /// Kept apart from [`Db::load`] rather than folded into `Config`, because a
-    /// cache is not configuration: the model must load whether or not any of
-    /// this is there, and a caller that wants a cached value asks for it and
-    /// copes with not getting one.
     pub(crate) async fn load_cache(&self, field: api::ConfigField) -> Result<Option<Vec<u8>>> {
         let mut r = self.pool.clone().shared().await?;
 
@@ -1162,16 +958,6 @@ impl Db {
 
     /// Everything one session holds, in key order, each value as the JSON it is
     /// stored as.
-    ///
-    /// Read rather than loaded: this is not part of building the model (the
-    /// model is assembled once at startup by [`Db::load`] and kept in shared
-    /// state from then on), but for looking at what a session is actually set
-    /// to, which is otherwise as many rows as the session has things on screen.
-    ///
-    /// **The JSON, not a `Value`.** Half of these rows are documents that
-    /// have no reading as one — a `layout` is an object — and printing what is
-    /// in the column is the honest answer for something whose whole job is to
-    /// say what the database holds. See `select_session_settings`.
     pub async fn session_settings(
         &self,
         session_id: SessionId,
@@ -1194,18 +980,6 @@ impl Db {
     }
 
     /// The stored address to listen on, if there is one this build can read.
-    ///
-    /// Three answers collapsed into two on purpose: a row that is not there and
-    /// a row this build cannot decode both come back as `None`, because both
-    /// mean the same thing to the caller: nothing overrules how the process was
-    /// started. A stored setting that cannot be read must not be a server that
-    /// refuses to listen anywhere.
-    ///
-    /// **The one setting that has to be known before the server exists**, which
-    /// is why it is asked here rather than read out of the configuration
-    /// [`Db::load`] builds: the address decides what socket to bind, and the
-    /// application is handed one already bound. `main` opens the database, asks
-    /// this, and hands the same handle on.
     pub async fn server_config(&self) -> Result<Option<api::ServerConfig>> {
         let mut r = self.pool.clone().shared().await?;
 
@@ -1231,12 +1005,6 @@ impl Db {
     }
 
     /// What this machine calls itself to another livemix, and who it lets in.
-    ///
-    /// **Public for the browser suite**, which is the only caller outside this
-    /// crate: joining two mixers means reading one's key and typing it into the
-    /// other, and a test driving both ends has to be able to do the reading.
-    /// Inside livemix the same row is read through shared state, which is where
-    /// every other setting is read from once the server is up.
     pub async fn peer_config(&self) -> Result<Option<api::PeerConfig>> {
         let mut r = self.pool.clone().shared().await?;
 
@@ -1256,13 +1024,6 @@ impl Db {
     }
 
     /// Write one cached value.
-    ///
-    /// **Public for the browser suite**, which is the only caller outside this
-    /// crate and seeds a timing history with it. That is the one thing the DSP
-    /// panel cannot be driven to any other way: the windows it charts come from
-    /// the audio thread, and the suite runs livemix `without_audio` — so a
-    /// history put in through the very door the last run's history comes in
-    /// through is both the honest fixture and a test of the restore itself.
     pub async fn store_cache(&self, field: api::ConfigField, value: Vec<u8>) -> Result<()> {
         let ops = vec![Op::UpsertCache {
             key: field.key(),
@@ -1371,10 +1132,6 @@ impl Db {
 
     /// Take everything the client has to say into the batch owed, answering
     /// whether anything is now owed. Writes nothing.
-    ///
-    /// Called on every wake rather than at the deadline, for two reasons: the
-    /// client's queue would otherwise grow for a whole second under a drag, and
-    /// what the caller does after this reads what the drain took out.
     pub(crate) fn drain(&self, client: &SharedClient) -> bool {
         let mut pending = self.pending.lock();
         pending.drain(client);
@@ -1384,13 +1141,10 @@ impl Db {
     /// Write everything owed, as one transaction, leaving nothing behind.
     pub(crate) async fn flush(&self, client: &SharedClient) -> Result<()> {
         let ops = {
-            // Resolved and emptied under the lock, and the guard dropped before
-            // the await below. Nothing here forces this future to be `Send`, so
-            // a guard held across it is a deadlock the compiler will not catch:
-            // the next drain would wait on a lock this task is not running to
-            // release. Anything landing while the write is in flight belongs to
-            // the next batch, which has already been decided by the time the
-            // block ends.
+            // Resolved and emptied under the lock, and the guard dropped before the
+            // await below: nothing forces this future to be `Send`, so a guard held
+            // across it is a deadlock the compiler will not catch. Anything landing
+            // while the write is in flight belongs to the next batch.
             let mut pending = self.pending.lock();
             pending.resolve(&client.shared())
         };
@@ -1406,11 +1160,6 @@ impl Db {
 }
 
 /// The ops that state one identity as it now stands.
-///
-/// The other half of [`Pending`]: a key says what moved and this reads what it
-/// now is. An identity whose entity has since gone answers nothing, which is
-/// what makes resolving late safe — a port removed after it was touched is not
-/// written back before the removal that follows it in the batch.
 fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
     match key {
         Key::Config(key) => {
@@ -1552,11 +1301,9 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
         Key::PortOutput(from, to) => {
             let ports = state.ports().lock();
 
-            // Read back against both ends, which is the point of resolving at
-            // the deadline rather than at drain time: removing either port drops
-            // the direct out from shared state without an event of its own, and
-            // an insert naming a port this batch has just deleted is a foreign
-            // key failure that takes the whole transaction with it.
+            // Read back against both ends, which is the point of resolving at the
+            // deadline: removing either port drops the direct out without an event,
+            // and an insert naming a deleted port fails the whole transaction.
             if !ports.contains_key(&to) {
                 return;
             }
@@ -1566,11 +1313,9 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
             }
         }
         Key::DcaTarget(dca_id, target) => {
-            // Read back like everything else here, and it matters more than it
-            // looks: removing a DCA drops its assignments in shared state
-            // without saying so event by event, so an assignment whose DCA has
-            // gone would otherwise be an insert against a row this batch never
-            // wrote — a foreign key failure taking the whole batch with it.
+            // Read back like everything else here: removing a DCA drops its
+            // assignments without an event each, so one whose DCA has gone would be
+            // an insert against a row this batch never wrote.
             let dcas = state.dcas().lock();
 
             if dcas
@@ -1587,11 +1332,9 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
         Key::GraphLink(port, id) => {
             let graph_links = state.graph_links().lock();
 
-            // Read back against the port as well, which is the point of
-            // resolving at the deadline: removing a port drops its links from
-            // shared state without an event each, and a keyed row naming a port
-            // this batch has just deleted is a foreign key failure that takes
-            // the whole transaction with it.
+            // Read back against the port as well: removing one drops its links
+            // without an event each, and a keyed row naming a deleted port fails
+            // the whole transaction.
             if !state.ports().lock().contains_key(&port) {
                 return;
             }
@@ -1679,13 +1422,9 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
             }
         }
         Key::History => {
-            // Encoded here rather than carried on the event, which is the rule
-            // every key follows: the value is read back at the deadline, so a
-            // burst of edits costs one encoding rather than one per step.
-            //
-            // A history that will not encode is dropped with a line in the log,
-            // exactly as the timings cache is: it is a convenience, and a
-            // convenience that fails must not take a flush down with it.
+            // Encoded here rather than carried on the event, as every key is: the
+            // value is read back at the deadline, so a burst costs one encoding. A
+            // history that will not encode is dropped with a line in the log.
             match state.history_blob() {
                 Ok(bytes) => ops.push(Op::UpsertCache {
                     key: api::ConfigField::History.key(),
@@ -1695,11 +1434,9 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
             }
         }
         Key::Snippet(id) => {
-            // Read back through the tracks, which is also what keeps a take
-            // whose lane has gone from being written: removing a track drops its
-            // snippets in shared state without saying so one by one, so an
-            // insert here would name a row this batch just deleted. The same
-            // hazard `Key::DcaTarget` guards against, from the other end.
+            // Read back through the tracks, which keeps a take whose lane has gone
+            // from being written: removing a track drops its snippets without saying
+            // so one by one. The same hazard `Key::DcaTarget` guards against.
             let tracks = state.tracks().lock();
 
             if let Some((track, snippet)) = tracks
@@ -1718,10 +1455,6 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
 }
 
 /// The op that states one identity is gone.
-///
-/// Nothing is read back: a removal is a fact, and it is the whole of what the
-/// tense carries. The schema's cascades take the children, so only the row
-/// itself is named here.
 fn removed_ops(key: Key, ops: &mut Vec<Op>) {
     match key {
         Key::Config(key) => ops.push(Op::RemoveConfig { key }),
@@ -1778,21 +1511,6 @@ fn removed_ops(key: Key, ops: &mut Vec<Op>) {
 
 /// State every knob in the mix, which is the only thing the knob-rate flag can
 /// ask for.
-///
-/// A knob-rate change names nothing — the flag is a bool and an origin, written
-/// by every fader, mute, solo, trim and balance alike — so there is nothing to
-/// look up and every one of them is restated.
-///
-/// **What it restates is [`ConfigField::KNOB_ROW`] and not the whole strip.**
-/// Now that a strip's name, colours, width and tap point are keyed rows like its
-/// gain, "the whole strip" would put every one of them through the transaction a
-/// fader drag causes — which is the write amplification moving them into keyed
-/// rows was meant to remove rather than invent. A key the flag cannot have moved
-/// is a key this pass has no business writing.
-///
-/// Plugin parameters are deliberately *not* in here either, and for the same
-/// reason: a plugin knob queues an event of its own, which coalesces by key like
-/// everything else.
 fn restate_mixer(state: &SharedState<'_>, ops: &mut Vec<Op>) {
     let ports = state.ports().lock();
 
@@ -1851,11 +1569,10 @@ fn restate_mixer(state: &SharedState<'_>, ops: &mut Vec<Op>) {
 
     drop(buses);
 
-    // A track's playback fader and mute are knob-rate like any other fader's, so
-    // they arrive by this flag rather than as an event each. Its takes are not:
-    // a snippet coalesces by key, exactly as a plugin's parameters do, and
-    // restating every take in the mixer because a fader moved would be the write
-    // amplification this pass is otherwise careful to avoid.
+    // A track's playback fader and mute are knob-rate, so they arrive by this flag
+    // rather than an event each. Its takes are not: a snippet coalesces by key, and
+    // restating every take because a fader moved is the write amplification this
+    // pass avoids.
     let tracks = state.tracks().lock();
 
     for t in tracks.values() {
@@ -1877,12 +1594,6 @@ fn restate_mixer(state: &SharedState<'_>, ops: &mut Vec<Op>) {
 }
 
 /// Whether this database has never held a schema.
-///
-/// Asked before the bookkeeping table is created, so the question is simply
-/// whether *anything* is there: a database that has been migrated has the tables
-/// those migrations built, and one that has not has nothing at all. Reading
-/// `migrations` instead would be circular, and would answer wrongly for a
-/// database patched by hand.
 fn is_empty(c: &sqll::Connection) -> Result<bool> {
     let mut q = c.prepare(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1",
@@ -1891,18 +1602,6 @@ fn is_empty(c: &sqll::Connection) -> Result<bool> {
 }
 
 /// Bring the schema up to date, by whichever of the two routes applies.
-///
-/// The base schema is *complete*: it spells out the whole of the current schema
-/// rather than the schema as it was when the project started, so an empty
-/// database is built by it alone and every later migration is recorded without
-/// being run. That is what lets `0000-00-00-00-initial.sql` be edited in place
-/// and still be read as the definition of what livemix stores: a migration
-/// adding a column that the base schema now declares would fail against a fresh
-/// database, and rightly so, since it has nothing to do.
-///
-/// A database that already holds a schema takes the other route: every embedded
-/// migration that has not run yet, in filename order, recorded so it runs
-/// exactly once across the lifetime of that database.
 fn do_migrations(c: &sqll::Connection) -> Result<()> {
     let empty = is_empty(c).context("Checking whether the database is empty")?;
 
@@ -1985,20 +1684,6 @@ fn record(c: &sqll::Connection, id: &str) -> Result<()> {
 }
 
 /// Per-connection PRAGMA setup, run on every pooled connection.
-///
-/// `foreign_keys` is off by default in SQLite and is per-connection, so it must
-/// be turned on everywhere for the schema's `ON DELETE CASCADE` rules to fire.
-/// The remaining PRAGMAs put the database in WAL mode with the companion
-/// `synchronous = NORMAL` setting: `journal_mode` persists in the database
-/// header (so it only actually changes on the first connection to set it),
-/// while `synchronous` and `busy_timeout` are per-connection and reset to their
-/// defaults on every open, so they are set unconditionally.
-/// Whether this is a SQLite URI rather than a path to a file.
-///
-/// URIs are what asks for a database that is not a file at all — the browser
-/// tests ask for one in memory — and they have to be opened with the flag that
-/// says so, or the whole URI is taken as a filename and a file appears with a
-/// `?` in its name.
 fn is_uri(path: &Path) -> bool {
     path.to_str().is_some_and(|path| path.starts_with("file:"))
 }
@@ -2015,11 +1700,6 @@ fn configure_connection(c: &mut sqll::Connection) -> Result<(), sqll::Error> {
 }
 
 /// Apply a batch of ops to the write connection, as one transaction.
-///
-/// The wrapping is here rather than in [`Db::flush`] so that every caller has
-/// it: [`Db::load`]'s default-session insert writes a session row and the config
-/// rows referencing it, and [`Db::persist_initial`] seeding half a default
-/// configuration is the worst state a fresh database can be left in.
 fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
     w.begin.execute(())?;
 
@@ -2029,11 +1709,9 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
             Ok(())
         }
         Err(error) => {
-            // A batch that failed halfway is worse than one that never ran: it
-            // is a snapshot of the mixer, so half of it is a state the mixer was
-            // never in. Rolling back leaves the last good one, and a rollback
-            // that fails in its turn is reported beside the failure that caused
-            // it rather than instead of it.
+            // A batch that failed halfway is worse than one that never ran: half a
+            // snapshot is a state the mixer was never in. A rollback that fails in
+            // its turn is reported beside the failure that caused it.
             if let Err(error) = w.rollback.execute(()) {
                 tracing::error!("Failed to roll back a failed batch: {error}");
             }
@@ -2274,11 +1952,9 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                 }
             },
             Op::UpsertTrack { id, target, feed } => {
-                // The discriminant and the two nullable columns, split here so
-                // that no SQL is polymorphic over what a track taps. The same
-                // shape `AssignDcaTarget` takes, and the same constants.
-                // Kind 0 with both keys null is a lane with no tap, which is
-                // the same sentinel every other integer here reserves.
+                // The discriminant and the two nullable columns, split so no SQL is
+                // polymorphic over what a track taps; the shape `AssignDcaTarget`
+                // takes. Kind 0 with both keys null is a lane with no tap.
                 let (kind, port_id, bus_id) = track_target(target);
 
                 // And the feed, written exactly the same way: kind 0 with both
@@ -2336,10 +2012,6 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
 }
 
 /// Which op a failure was applying.
-///
-/// The variant's name and nothing more: an op carries values that are somebody's
-/// mixer, and a log line is not the place for them. What a failed write needs
-/// said is which statement it was — the rest is in the error.
 fn op_name(op: &Op) -> &'static str {
     match op {
         Op::UpsertConfig { .. } => "UpsertConfig",
@@ -2384,23 +2056,11 @@ fn op_name(op: &Op) -> &'static str {
 }
 
 /// A value as the JSON one row of a `*_config` table holds.
-///
-/// A value with no JSON of its own is written as `null`, which `json_valid`
-/// accepts and reads back as nothing — and therefore as the key's default. It is
-/// not reachable from anything keyed; what it is, is the answer to a question
-/// the column has to have one for.
 fn json_value(value: &Value) -> String {
     value.to_json().unwrap_or_else(|| String::from("null"))
 }
 
 /// One value of a strip, as it is stored.
-///
-/// **Read off the struct rather than through a `set_config`/`config` pair on the
-/// shared model**, and deliberately. A settable key is a key a client can write
-/// through `SetPortConfig`, and gain, mute and solo must not be: they carry the
-/// exclusive-solo rule and the lock-free mirror the audio thread reads, so a
-/// second door into them would be one that skips both. Persistence reads; only
-/// `update_state` writes.
 pub(crate) fn port_value(p: &crate::shared::Port, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::Ord => Value::i64(i64::from(p.order)),
@@ -2552,11 +2212,6 @@ fn track_ops(t: &crate::shared::Track, ops: &mut Vec<Op>) {
 /// reads the struct rather than a settable `config()` pair — here there is no
 /// other choice, since nothing about a take is a client-settable configuration
 /// value at all.
-///
-/// `len` is whatever has been written so far, which for a take still recording
-/// is a snapshot rather than a total. That is the right thing to store: a mixer
-/// killed mid-take comes back holding as much of it as reached the disk, and
-/// `hound`'s own flush leaves the file readable to the same point.
 pub(crate) fn snippet_value(s: &crate::shared::Snippet, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::At => Value::i64(s.at as i64),
@@ -2590,11 +2245,6 @@ fn snippet_ops(track_id: TrackId, s: &crate::shared::Snippet, ops: &mut Vec<Op>)
 }
 
 /// One value of a recording, as it is stored.
-///
-/// `frames` is whatever has been written so far, which for a recording still
-/// being made is a snapshot rather than a total — the same choice a take's `len`
-/// makes, and for the same reason: a mixer killed mid-take comes back holding as
-/// much of it as reached the disk.
 pub(crate) fn recording_value(r: &crate::shared::Recording, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::File => Value::from(r.file.clone()),
@@ -2708,9 +2358,6 @@ pub(crate) fn plugin_value(p: &crate::shared::Plugin, field: ConfigField) -> Opt
 
 /// Queue the row for a plugin, where it stands in its chain, and a row for each
 /// of its settings.
-///
-/// The structure and the parameters share one table and are told apart by
-/// [`ConfigField::PLUGIN_ROW`]; see the schema for why they cannot collide.
 fn push_plugin_ops(ops: &mut Vec<Op>, host: ChainHost, p: &crate::shared::Plugin) {
     ops.push(Op::UpsertPlugin {
         host,
@@ -2812,11 +2459,9 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut ports = Vec::new();
     let mut q = r.select_ports.query()?;
 
-    // **A port row is its identifier, its side of the graph, and what it
-    // carries.** Everything else starts at its default here and is filled in
-    // from `port_config` below, which means a strip nobody has touched is a row
-    // and nothing else — and a missing key is the default rather than a failed
-    // load.
+    // A port row is its identifier, its side of the graph, and what it carries.
+    // Everything else defaults here and is filled in from `port_config` below, so a
+    // missing key is the default rather than a failed load.
     while let Some((id, direction, signal)) = q.next()? {
         ports.push(Port {
             direction,
@@ -2851,11 +2496,9 @@ fn load_all(r: &mut Read) -> Result<Config> {
         });
     }
 
-    // A key this build has no field for is skipped rather than failing the load:
-    // a database written by a newer build stays readable by an older one.
-    // Graph links come out of this pass too: a link is a keyed row on its port
-    // (`graph-link[0x1f]`) rather than a table of its own, so the one query that
-    // reads what a port holds reads them as well.
+    // A key this build has no field for is skipped, so a database written by a
+    // newer build stays readable. Graph links come out of this pass too, a link
+    // being a keyed row on its port rather than a table of its own.
     let mut graph_links = Vec::new();
     let mut q = r.select_port_config.query()?;
 
@@ -2898,11 +2541,9 @@ fn load_all(r: &mut Read) -> Result<Config> {
         port.set_config(key, &value);
     }
 
-    // A direct out is held on its source, so a row whose source is gone has
-    // nowhere to land and is dropped — the same forgiveness every other orphaned
-    // reference gets here. The destination is not checked: an output port that
-    // is missing is a route the mixer simply never resolves, and forgetting the
-    // row would throw away a wiring decision over a port that may come back.
+    // A direct out is held on its source, so a row whose source is gone is dropped.
+    // The destination is not checked: a missing output is a route the mixer never
+    // resolves, and forgetting the row would discard a wiring decision.
     let mut q = r.select_port_output_links.query()?;
 
     while let Some((from, to)) = q.next()? {
@@ -3167,13 +2808,10 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut q = r.select_tracks.query()?;
 
     while let Some((id, kind, port_id, bus_id, feed_kind, feed_port_id, feed_bus_id)) = q.next()? {
-        // The same discriminant `dca_targets` carries, read the same way —
-        // except that here a row naming nothing is **kept**. A lane with no tap
-        // is a real state rather than a broken row: it outlives the strip it was
-        // recording, holding takes that cannot be made again, and waits to be
-        // pointed at something else. A kind this build has no variant for reads
-        // as one of those rather than failing the load, which is the same
-        // forgiveness every other sentinel here is given.
+        // The same discriminant `dca_targets` carries, except that a row naming
+        // nothing is kept: a lane with no tap outlives the strip it was recording
+        // and holds takes that cannot be made again. An unknown kind reads as one
+        // of those rather than failing the load.
         let target = read_target(kind, port_id, bus_id);
 
         // And the feed, which has one more way of being absent and is none the
@@ -3352,12 +2990,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
 /// One plugin, with its structure taken back out of the settings it shares a
 /// table with.
-///
-/// The two are told apart by [`ConfigField::PLUGIN_ROW`] and nothing else, which
-/// is what makes the split one rule rather than one per field. A key that is a
-/// *parameter* stays in the map, since that is what the DSP is handed; a key
-/// this build has no name for stays there too, which is the same forgiveness
-/// every keyed table here gives a database written by a newer build.
 fn plugin_from(
     id: PluginId,
     kind: PluginKind,
@@ -3430,9 +3062,6 @@ fn load_settings(
 }
 
 /// Collect a sidechain table into a link per plugin.
-///
-/// A plugin with no row here is not keyed; there is no stored form of "none" to
-/// decode, which is the point of the link being a row rather than a column.
 fn load_sidechains(
     mut q: sqll::BoundStatement<'_, (), (PluginId, PortId, Insertion, ChannelMap)>,
 ) -> Result<BTreeMap<PluginId, Sidechain>> {
@@ -3446,11 +3075,6 @@ fn load_sidechains(
 }
 
 /// Collect a tap table into the set of links each plugin has.
-///
-/// A set rather than a link, unlike [`load_sidechains`]: an output may be
-/// delivered to as many ports as it is pointed at. An output index too large for
-/// this build's descriptor is kept here and dropped when the plugin is built
-/// from it, which is the one place that knows what the plugin declares.
 fn load_taps(
     mut q: sqll::BoundStatement<'_, (), (PluginId, i64, PortId, ChannelMap)>,
 ) -> Result<BTreeMap<PluginId, Vec<PluginTap>>> {
@@ -3489,21 +3113,6 @@ mod tests {
     use crate::shared::Shared;
 
     /// A database of this test's own, living only in memory.
-    ///
-    /// Shared-cache, because [`Db::open`] builds a pool of four connections and
-    /// a plain `:memory:` would hand each of them a private, empty database —
-    /// the same spelling, for the same reason, as the browser tests use. Named
-    /// from a counter so tests running side by side in this binary cannot see
-    /// each other's rows.
-    ///
-    /// **A test that closes a database and opens it again cannot use one.** Such
-    /// a database exists for exactly as long as one connection to it is open, so
-    /// dropping the last one is not a close, it is a deletion — which is the
-    /// opposite of what a test asking what survived a close is asking. Those
-    /// three (`load_initializes_and_persists_default`,
-    /// `migrations_are_recorded_and_idempotent`,
-    /// `an_empty_database_takes_only_the_base_schema`) keep a `tempdir`, and are
-    /// the only ones here that write a file.
     fn memory_db() -> String {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -3519,11 +3128,6 @@ mod tests {
     }
 
     /// A drag is a row.
-    ///
-    /// The headline property, and the whole reason the accumulator holds
-    /// identities: twenty moves of one control are one entry, and what is worth
-    /// writing is read once at the end rather than carried from each move on the
-    /// way there.
     #[test]
     fn a_burst_of_writes_to_one_key_is_one_row() {
         let shared = Shared::from_config(&Config::new()).unwrap();
@@ -3618,13 +3222,6 @@ mod tests {
     }
 
     /// A DCA ridden and then removed inside one batch leaves nothing behind.
-    ///
-    /// Removing a DCA drops its assignments in shared state without saying so
-    /// assignment by assignment, so this is the one identity whose stated tense
-    /// can outlive what it names. Resolving it against live state is what keeps
-    /// the batch from inserting a row referencing a DCA it never wrote — which,
-    /// with foreign keys on and one transaction per batch, would take everything
-    /// beside it down as well.
     #[tokio::test]
     async fn an_assignment_whose_dca_went_away_is_not_written() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
@@ -3685,10 +3282,6 @@ mod tests {
     }
 
     /// A knob-rate change states the mix whole, and the mix is not the plugins.
-    ///
-    /// The guard on the block that used to restate every parameter of every
-    /// plugin whenever any fader moved. Without it that comes back the next time
-    /// somebody sets out to "fix" plugin persistence.
     #[test]
     fn a_fader_move_does_not_restate_every_plugin() {
         let mut config = Config::new();
@@ -3804,9 +3397,6 @@ mod tests {
     /// correctness invariant: a port and the bus input naming it are written in
     /// one batch, having never been written before, so the row has to go down
     /// before the row referencing it.
-    ///
-    /// Foreign keys are on, so moving `Key::BusInput` above `Key::Port` fails
-    /// this outright rather than quietly.
     #[tokio::test]
     async fn a_port_created_and_routed_in_one_batch_writes() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
@@ -3842,12 +3432,6 @@ mod tests {
 
     /// **Where a lane taps and where it feeds are two answers, and both are
     /// written down.**
-    ///
-    /// They share a shape and nearly share a name, which is exactly why this is
-    /// worth pinning: `TARGET_PORT` is zero, so a lane with no feed and a lane
-    /// feeding port zero are the same discriminant, and what tells them apart is
-    /// that the keys are null. Read wrongly, every lane ever made comes back
-    /// pointed at whichever port happens to be first.
     #[tokio::test]
     async fn a_lane_stores_its_tap_and_its_feed_apart() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
@@ -3910,16 +3494,6 @@ mod tests {
     }
 
     /// **What a port carries survives a restart, and is not a keyed row.**
-    ///
-    /// The two halves of that are one test because the second is what makes the
-    /// first true. A signal is a column on `ports`, so it is written by the row
-    /// op and by nothing else — and a port whose signal came back wrong would be
-    /// a MIDI channel negotiating an audio format on the next start, taking
-    /// every route through it down with it.
-    ///
-    /// A MIDI port is mono whatever was asked for, which is asserted here rather
-    /// than where it is decided: a sequence has no channel layout, and a stereo
-    /// MIDI port would be two graph ports where the format writer stands one up.
     #[tokio::test]
     async fn a_port_keeps_what_it_carries_across_a_restart() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
@@ -3963,10 +3537,6 @@ mod tests {
     }
 
     /// **The history survives a restart, cursor and all.**
-    ///
-    /// Stored as one cache row rather than a table, which is what makes the
-    /// *forward* half persist: a run of steps and one number is one thing, where
-    /// rows plus a cursor kept elsewhere would be two that can be written apart.
     #[tokio::test]
     async fn the_edit_history_and_its_cursor_survive_a_restart() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
@@ -4028,10 +3598,6 @@ mod tests {
 
     /// **A detached lane survives a restart, still detached and still holding
     /// its takes.**
-    ///
-    /// Kind 0 with both keys null is a lane with no tap — a real state, not a
-    /// broken row — so the load has to keep it. Skipped as malformed, a port
-    /// unplugged would quietly take its recordings with it on the next start.
     #[tokio::test]
     async fn a_detached_lane_and_its_takes_survive_a_restart() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
@@ -4063,14 +3629,6 @@ mod tests {
     }
 
     /// **A take survives a restart, files and all.**
-    ///
-    /// The whole round trip in one: a take recorded, written down, read back
-    /// into a fresh shared state, and then met by the reaper that runs at
-    /// startup — which deletes every file no take names. So a load that dropped
-    /// the recording (an unreadable row, a key the two halves of the schema
-    /// spell differently) would not merely lose a row: the audio would be gone
-    /// from the disk by the time anybody noticed, and this is the only test that
-    /// puts those two together.
     #[tokio::test]
     async fn a_take_survives_a_restart() -> Result<()> {
         /// Somewhere to write that is not a filesystem; see `tracks::store`'s
@@ -4144,14 +3702,6 @@ mod tests {
     }
 
     /// **A restack is written down, and the disk side is told.**
-    ///
-    /// Which take is on top is an edit like any other, and it used to be
-    /// announced as `TrackUpdated`: an event carrying no takes, keyed by the
-    /// drain as the lane's own row, and invisible to the funnel that restates
-    /// what a lane plays. So no other browser saw the new order, nothing was
-    /// stored, and the disk side went on playing the stack it had already read
-    /// ahead — for the rest of the read-ahead, and then for ever, since the hash
-    /// it compares against had not been recomputed either.
     #[tokio::test]
     async fn a_restacked_take_is_stored_and_the_lane_restated() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
@@ -4216,12 +3766,6 @@ mod tests {
     }
 
     /// **What a recording's file holds is stored.**
-    ///
-    /// Everything livemix records is 32-bit float at the graph's rate, so
-    /// nothing it wrote itself exercises the format column — which is exactly
-    /// why it is worth a test: the one thing that reads a non-default back is a
-    /// file livemix did not write, and the round trip is what stands between an
-    /// imported take and being played.
     #[tokio::test]
     async fn a_recording_says_what_its_file_holds() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
@@ -4279,11 +3823,6 @@ mod tests {
     }
 
     /// **A take dragged to another lane stays there across a restart.**
-    ///
-    /// The lane is not a column on the take's row from this side's point of
-    /// view — it is which track's map the take is in — so the write has to
-    /// resolve it at flush time rather than remembering it from the event. This
-    /// is the assertion that the two agree.
     #[tokio::test]
     async fn a_take_moved_between_lanes_is_written_to_the_new_one() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
@@ -4327,10 +3866,6 @@ mod tests {
     }
 
     /// A batch is all of it or none of it.
-    ///
-    /// Half a batch is a snapshot of a mixer that never existed, so a failing op
-    /// takes the rest of its batch with it rather than leaving the good half
-    /// behind.
     #[tokio::test]
     async fn a_failed_batch_leaves_nothing_behind() -> Result<()> {
         let db = Db::open(memory_db())?.without_default_desk();
@@ -4530,12 +4065,6 @@ mod tests {
     }
 
     /// An empty database is built by the base schema alone.
-    ///
-    /// That the open *succeeded* is most of the assertion. The rest is the
-    /// things the schema grew one at a time, each of which arrived as a dated
-    /// migration and had to be written into the base schema as well: those
-    /// migrations have since been removed, having run everywhere they were
-    /// going to, so this is now the only thing standing over what they added.
     #[tokio::test]
     async fn an_empty_database_takes_only_the_base_schema() -> Result<()> {
         // A file: the schema is read back after the database that built it has
@@ -4548,20 +4077,15 @@ mod tests {
 
         let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
 
-        // **A strip is a row and a keyed table, and the row is its identifier.**
-        // Asked as a count of *every* column rather than for the absence of one
-        // of them, because that is the property the two routes have to agree on:
-        // a fresh database is built by the base schema and an existing one is
-        // carried by `2026-08-17-02-strips-are-keyed.sql`, and a column the
-        // first still declared would be one nothing ever reads and everything
-        // that writes the strip leaves at its default.
+        // A strip is a row and a keyed table, and the row is its identifier. Asked
+        // as a count of every column, since that is what the two routes have to
+        // agree on: a column the base schema still declared would be one nothing
+        // reads and every write leaves at its default.
         for (table, columns) in [
-            // Three, and the third is the exception that says what the rule is.
-            // A port's `signal` is not a *setting* — it cannot be changed once
-            // the port exists, so there is no write for the keyed table to
-            // coalesce, and it decides the format the port negotiates before
-            // anything keyed has been read. See `api::Signal`, and
-            // `2026-08-26-00-port-signal.sql`, which is the other route to it.
+            // Three, the third being the exception: a port's `signal` cannot change
+            // once the port exists, so there is no write to coalesce, and it decides
+            // the negotiated format before anything keyed is read. See
+            // `api::Signal`.
             ("ports", 3),
             // Two, and the second is the port's `signal` said about a bus: not a
             // setting, since it cannot change once the bus exists, and read
@@ -4612,12 +4136,9 @@ mod tests {
             "the base schema declares no graph_links table"
         );
 
-        // A lane's row is its two targets and nothing else, counted whole for the
-        // reason a strip's is above: a column the base schema still declared
-        // would be one nothing reads and every write leaves at its default. Both
-        // triples asked for by name as well, because a base schema missing one
-        // opens perfectly well and then fails the first time a lane is written,
-        // which is every lane.
+        // A lane's row is its two targets, counted whole for the reason a strip's
+        // is. Both triples asked for by name as well: a base schema missing one
+        // opens perfectly well and then fails the first time a lane is written.
         let mut q = c.prepare("SELECT count(*) FROM pragma_table_info('tracks')")?;
         assert_eq!(
             q.next::<i64>()?,
@@ -4651,19 +4172,10 @@ mod tests {
         Ok(())
     }
 
-    /// The two routes have to agree, and this is the one change where nothing
-    /// else would notice if they did not: a fresh database is built by the base
-    /// schema and never runs the dated migration, so a migration that copied the
-    /// wrong column — or spelled a key differently from the way
-    /// [`ConfigField`] does — would leave every *existing* mixer with a strip at
-    /// its defaults and every test passing.
-    ///
-    /// So the old shape is put back by hand and the migration is then reached
-    /// the way an existing database reaches it: unrecorded, so the second
-    /// `Db::open` takes the ordinary route and runs it.
-    ///
-    /// A file, because the database has to survive the connection that built it
-    /// being closed. See `memory_db`.
+    /// The two routes have to agree and nothing else would notice if they did not:
+    /// a fresh database never runs the dated migration, so one that copied the
+    /// wrong column would leave every existing mixer at its defaults with every
+    /// test passing.
     #[tokio::test]
     async fn a_database_that_already_had_columns_is_carried_into_the_keyed_tables() -> Result<()> {
         const IDS: [&str; 8] = [
@@ -5113,13 +4625,9 @@ mod tests {
             .map(|(key, value)| (key.to_string(), value))
             .collect::<Vec<_>>();
 
-        // Both halves, in one keyspace and in key order. Which half a row is in
-        // is not said, because the key says it: the two take disjoint parts of
-        // one closed set of fields.
-        //
-        // **Every value is the JSON in its column**, which is what makes the two
-        // halves one table: a name is a JSON string, a dock share is a JSON
-        // number, and a layout is the document it always was.
+        // Both halves, in one keyspace and in key order, the key saying which half a
+        // row is in. Every value is the JSON in its column, which is what makes the
+        // two halves one table.
         assert_eq!(
             rows,
             vec![
@@ -5445,13 +4953,10 @@ mod tests {
         assert_eq!(port_chain[0].insertion, Insertion::PreFader);
         assert!(port_chain[0].enabled);
 
-        // **A number comes back as a number, and is read as whatever the
-        // parameter is.** JSON cannot tell `120` from `120.0` — a whole real is
-        // written without its fraction — so what survives is the *reading*
-        // rather than the storage class it was written with, and the descriptor
-        // is what says which reading a key wants. Asserted through the accessors
-        // for that reason: a frequency read as a real and a toggle read as an
-        // integer are what the DSP is handed.
+        // A number comes back as a number and is read as whatever the parameter is:
+        // JSON cannot tell `120` from `120.0`, so the reading survives rather than
+        // the storage class, and the descriptor says which reading a key wants.
+        // Asserted through the accessors for that reason.
         let highpass_freq = "highpass.freq".parse::<ConfigKey>().unwrap();
         let highpass_enabled = "highpass.enabled".parse::<ConfigKey>().unwrap();
         assert_eq!(
