@@ -24,9 +24,6 @@ pub(crate) enum Add {
 
 impl Add {
     /// Whether this is something that can carry either signal.
-    ///
-    /// A DCA is not: it carries nothing at all, and a MIDI one would be a fader
-    /// over notes twice removed. So it gets no menu and its press stays a press.
     fn has_signal(self) -> bool {
         matches!(self, Add::Port(_) | Add::Bus)
     }
@@ -43,42 +40,16 @@ impl Add {
 }
 
 pub(crate) enum Msg {
-    /// Something the mixer draws moved. Which one is not worth distinguishing
-    /// here: what this surface decides is which strips there are and where they
-    /// stand, and every one of them is rebuilt from the model on each render.
-    ///
-    /// What is *on* a strip does not reach here at all. A strip watches its own
-    /// fader; see [`Strip`].
     Redraw,
     SetMixView(MixView),
     SetL10n(L10n),
-    /// Turn one group to another page of its strips.
     SetPage(Group, usize),
-    /// Change this view's own arrangement: which groups it shows, how many at a
-    /// time, and what it is called.
     SetConfig(MixConfig),
-    /// Set this mixer's colour, or [`api::Color::EMPTY`] to put it back to the
-    /// one its identifier gives it. Its own message rather than a `SetConfig`
-    /// carrying a colour, so the picker's clear button means the same thing here
-    /// as it does in the windows menu — both land on `MixView::set_color`.
     SetColor(api::Color),
-    /// Add a port to one side of the surface, with a default configuration.
     AddPort(Direction, Signal),
-    /// Add a bus, with a default configuration.
     AddBus(Signal),
-    /// Add a DCA. It carries no signal, so there is no layout to choose.
     AddDca,
-    /// Put the menu asking which signal to make up where the pointer is, or take
-    /// it down.
-    ///
-    /// A right-click on the slot that adds one, which is where the hand already
-    /// is when the question comes up. The press itself still adds an audio
-    /// channel, because that is what nearly every press means — the same
-    /// arrangement the transport's grid menu has: the press for the usual thing,
-    /// the right-click for the choice.
     AddMenu(Option<(f64, f64, Add)>),
-    /// A strip was carried over one of a group's pages, off it again, or
-    /// released on it, which sends it to the end of that page.
     DragOverPage(Group, usize),
     DragLeavePage(Group, usize),
     DropOnPage(Group, usize),
@@ -86,8 +57,6 @@ pub(crate) enum Msg {
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    /// Which mixer this is. Part of the window's identity, so two mixers are two
-    /// windows with two arrangements.
     pub(crate) view: MixViewId,
     pub(crate) ready: bool,
     pub(crate) onwebsocketerror: Callback<ws::Error>,
@@ -96,27 +65,14 @@ pub(crate) struct Props {
 pub(crate) struct Mix {
     global: Global,
     _global_handle: ContextHandle<Global>,
-    /// What this component is watching. Held because dropping a listener is how
-    /// you stop watching.
     _ports: Listener<Change<api::PortId>>,
     _order: Listener<()>,
     _buses: Listener<Change<api::BusId>>,
     _dcas: Listener<Change<api::DcaId>>,
-    /// What every mixer shows, which of them are unlocked, which sends are on
-    /// show and what a drag is carrying. Owned above the mixer because the first
-    /// of those is persisted (the surface comes back the way it was left) and
-    /// because the strips read the rest of it for themselves. All of it is asked
-    /// by `ctx.props().view`: this component is one mixer, and no answer is the
-    /// same for the tab beside it.
     view: MixView,
     _view_handle: ContextHandle<MixView>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    /// Where the "which signal" menu was asked for, and what it would make.
-    ///
-    /// `None` while it is down, which is nearly always: adding a channel is a
-    /// press, and this is only the answer for the press that wanted the other
-    /// kind. See [`Msg::AddMenu`].
     add_at: Option<(f64, f64, Add)>,
 }
 
@@ -549,14 +505,6 @@ impl Component for Mix {
 impl Mix {
     /// Which signal the channel about to be made carries, asked only when
     /// somebody asks.
-    ///
-    /// **The press is the answer nearly every time**, so the choice is a
-    /// right-click on the slot rather than a step in front of it: a desk is
-    /// mostly audio, and a dialog between "add a channel" and a channel would be
-    /// paid for by every press to serve the rare one. The same arrangement the
-    /// transport's grid menu has.
-    ///
-    /// Opened where the pointer is, because it was asked for by pointing.
     fn add_menu(&self, ctx: &Context<Self>) -> Html {
         let Some((x, y, what)) = self.add_at else {
             return Html::default();
@@ -594,12 +542,6 @@ impl Mix {
     }
 
     /// One strip of the surface.
-    ///
-    /// The whole of what a strip is told: which fader it is, which mixer it is
-    /// in, and whether the connection is up. Everything else it reads and writes
-    /// itself; see [`Strip`], and "Changing something from the browser" in
-    /// `AGENTS.md` for why that is the only arrangement that keeps one idea in
-    /// one place.
     fn strip(&self, ctx: &Context<Self>, target: StripTarget) -> Html {
         // Keyed by the fader rather than by the section it happens to be drawn
         // in, so that giving the inputs section over to a DCA's assignments and
@@ -628,17 +570,6 @@ impl Mix {
     }
 
     /// The sends feeding one bus, drawn where the input strips would be.
-    ///
-    /// This is a console's "send to fader": the same hands that were on the
-    /// inputs are now on what each of them is sending to the selected bus, in
-    /// the same places, so the gesture is a press rather than a hunt across the
-    /// surface.
-    ///
-    /// Locked, only routed sends are here: a send that is not routed has no
-    /// fader to ride. Unlocked, *every* input is, each carrying a button that
-    /// makes or breaks the route, so the surface that shows the sends is also
-    /// the one they are wired up on. An unrouted input's fader is its route's
-    /// default, which is what it will be the moment the button is pressed.
     fn send_strips(&self, ctx: &Context<Self>, bus: &crate::state::Bus) -> Vec<Html> {
         let editing = self.view.editing(ctx.props().view);
         let ports = self.global.ports().borrow();
@@ -660,11 +591,6 @@ impl Mix {
 
     /// What the section is named after, and the picture that stands with it:
     /// the strip whose routes are on show, or `None` where that strip is gone.
-    ///
-    /// A strip that has been removed answers `None` and the section goes back to
-    /// being the inputs, rather than the inputs disappearing along with the bus
-    /// somebody removed: what a mixer is given over to is *stored*, so it
-    /// outlives the thing it names.
     fn route_head(&self, key: StripKey) -> Option<(String, &'static str)> {
         Some(match key {
             StripKey::Port(direction, id) => {
@@ -681,18 +607,6 @@ impl Mix {
     }
 
     /// The strip a route section is *about*, drawn at the head of its own run.
-    ///
-    /// **A run of routes is unreadable without the channel they belong to**, and
-    /// the head of the run is the one place that works for all four of them: a
-    /// bus can be drawn in the buses group below (which is where it used to be),
-    /// but an input port cannot be drawn among the inputs, because the inputs
-    /// section is the very one given over. One rule, one place, and it reads the
-    /// way a desk does — the channel, then what it feeds.
-    ///
-    /// It is that strip *whole*, exactly as a strip in a DCA's assignments is:
-    /// the fader is the one on the surface, so there is nothing to be gained by
-    /// drawing a reduced copy that offers less than the same channel offers one
-    /// window over.
     fn subject_strip(&self, ctx: &Context<Self>, key: StripKey) -> Option<Html> {
         Some(match key {
             StripKey::Port(direction, id) => self.strip(ctx, StripTarget::Port(direction, id)),
@@ -704,13 +618,6 @@ impl Mix {
 
     /// The strips on the other end of one strip's routes, drawn where the input
     /// strips would be.
-    ///
-    /// **Locked, only what is actually wired is drawn; unlocked, everything that
-    /// could be**, each carrying the link button that makes or breaks it at
-    /// `ChannelMap::AUTO` — which is the rule the sends have always followed,
-    /// applied to the other three directions.
-    ///
-    /// The run opens with the strip it is about ([`Self::subject_strip`]).
     fn route_strips(&self, ctx: &Context<Self>, key: StripKey, flow: Flow) -> Vec<Html> {
         let mut out = self.subject_strip(ctx, key).into_iter().collect::<Vec<_>>();
         out.extend(self.route_far_strips(ctx, key, flow));
@@ -842,11 +749,6 @@ impl Mix {
 
     /// The ports of one side, in surface order, filtered to those that are wired
     /// while the surface is locked and all of them while it is not.
-    ///
-    /// Said once because all four of the runs above need it and the rule is the
-    /// same for every one of them: locked, a route section is what is *there*;
-    /// unlocked, it is everything that could be, so the link beside each is what
-    /// makes it.
     fn port_strips(
         &self,
         ctx: &Context<Self>,
@@ -869,17 +771,6 @@ impl Mix {
     }
 
     /// The strips one DCA is riding, drawn where the input strips would be.
-    ///
-    /// The same gesture as a bus's sends, and the same place, but what a DCA has
-    /// is membership rather than a route: there is no per-assignment fader, so
-    /// what is drawn here is each strip's *own* strip, whole, with a button
-    /// saying whether this DCA rides it. Riding one does not move it, which is
-    /// exactly why it is safe to show the real fader, and why these are the
-    /// same components the inputs column draws, rather than reduced copies of
-    /// them that could offer less than the same port offers elsewhere.
-    ///
-    /// Only the input ports. A DCA can ride a bus too, and a bus says so on its
-    /// own strip in the group below, which is where a bus already is.
     fn ride_strips(&self, ctx: &Context<Self>, dca: &crate::state::Dca) -> Vec<Html> {
         let editing = self.view.editing(ctx.props().view);
         let ports = self.global.ports().borrow();
@@ -900,11 +791,6 @@ impl Mix {
     }
 
     /// What this view shows, offered only while the surface is unlocked.
-    ///
-    /// Everything here is about the *view* rather than about the mix: a name to
-    /// tell one tab from another, which runs of strips it holds, and how many of
-    /// each it shows at a time. Nothing here changes a signal, which is exactly
-    /// why it is behind the same lock that guards adding and removing strips.
     fn edit_bar(&self, ctx: &Context<Self>, config: &MixConfig) -> Html {
         if !self.view.editing(ctx.props().view) {
             return html!();
@@ -1057,16 +943,6 @@ impl Mix {
     }
 
     /// How far `source` has to move to land in the last place on `page`.
-    ///
-    /// Dropping on a page is "put this at the end of it", and everything
-    /// between here and there shifting up to make room is what a plain signed
-    /// move already does: a strip is taken out of the run before it is put
-    /// back in, so the last place on a page is the same index whichever side
-    /// the strip is coming from.
-    ///
-    /// The run is the whole of the group rather than what is on screen. That is
-    /// only true because a strip can be dragged only while the surface is
-    /// unlocked, and an unlocked surface hides none of them.
     fn distance_to_page(
         &self,
         ctx: &Context<Self>,
@@ -1084,10 +960,6 @@ impl Mix {
 
     /// The empty slot at the end of a run of strips, standing where the next one
     /// would, which adds one when it is pressed.
-    ///
-    /// Ports and buses are made and unmade from the surface they are used on
-    /// rather than from pages of their own, so this is the only place either
-    /// happens.
     fn add_strip(&self, ctx: &Context<Self>, what: Add) -> Html {
         // The press makes an audio channel, because that is what nearly every
         // press means. The other kind is a right-click away; see `Msg::AddMenu`.
@@ -1127,10 +999,6 @@ impl Mix {
     }
 
     /// The page of a group that is on screen, and the strips it holds.
-    ///
-    /// The page is clamped rather than corrected: strips come and go without
-    /// anyone turning a page, and a group that has shrunk past where you were
-    /// looking should show its last page, not nothing at all.
     fn page_of<'a, T>(&self, ctx: &Context<Self>, group: Group, all: &'a [T]) -> (usize, &'a [T]) {
         let config = self.view.config(ctx.props().view);
         let page = config.page(group).min(config.pages(all.len()) - 1);
@@ -1141,17 +1009,6 @@ impl Mix {
 
     /// The pages of a group, standing where its first strip would, or nothing
     /// at all when the group fits on one page.
-    ///
-    /// A button names the strips on its page rather than its own number,
-    /// because a surface is read by where a strip is and not by how the run
-    /// happens to have been cut. It is also where a strip is dropped to send it
-    /// to the end of that page, which is the only way to move one onto a page
-    /// that is not on screen; the chevrons this replaces meant carrying a
-    /// strip to the edge, turning the page, and picking it up again.
-    ///
-    /// Neither turning a page nor dropping onto one is behind the edit lock,
-    /// for the same reason the drag itself is not: where a strip stands is not
-    /// what a *view* holds.
     fn page_column(&self, ctx: &Context<Self>, group: Group, page: usize, total: usize) -> Html {
         let config = self.view.config(ctx.props().view);
         let pages = config.pages(total);
