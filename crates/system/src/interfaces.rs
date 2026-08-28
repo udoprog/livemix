@@ -55,8 +55,6 @@ pub use self::imp::interfaces;
 /// One address on one interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Interface {
-    /// What the system calls the interface: `lo`, `wlan0`, `Ethernet`.
     pub name: String,
-    /// The address itself.
     pub address: IpAddr,
 }
