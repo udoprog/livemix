@@ -1,31 +1,9 @@
 //! A fixed-capacity delay line, and the arithmetic for sizing one.
-//!
-//! Every plugin that holds signal back (the reverb's network, an alignment
-//! delay, an echo, a limiter's lookahead) is the same buffer read at an offset,
-//! and the one thing they must all agree on is that **the buffer is provisioned
-//! once, off the audio thread**. [`Plugin::reconfigure`](super::Plugin) runs on
-//! the audio thread, so it may compute an *index* into that memory and never a
-//! new allocation. [`memory_for`] is what a constructor asks for the longest it
-//! will ever be asked to hold; [`delay_samples`] is what a reconfigure turns a
-//! control into, bounded by what actually exists.
-//!
-//! The offset lives *here* rather than in each plugin's configuration, because
-//! moving one is the one parameter change that cannot be interpolated and so is
-//! the one that has to be crossfaded. See [`Delay::retarget`]: a line is asked
-//! for a new offset and reaches it over [`FADE_MS`] on its own, so no plugin has
-//! to remember to do it and no plugin can do it differently.
 
 /// The highest sample rate delay memory is provisioned for.
-///
-/// Above it a delay is clamped to the memory that exists, so a graph running
-/// faster than this holds a shorter time rather than reading past the end of a
-/// buffer or asking the audio thread for more.
 pub(super) const MAX_RATE: f32 = 192_000.0;
 
 /// How long a change of read offset takes to cross over, in milliseconds.
-///
-/// Long enough that neither end of it is heard as an edge, short enough that a
-/// control being dragged does not feel like it is trailing the hand.
 const FADE_MS: f32 = 30.0;
 
 /// How much delay memory a line of `ms` needs, in samples.
@@ -71,34 +49,14 @@ fn fade_step(rate: f32) -> f32 {
 }
 
 /// A fixed-capacity delay line.
-///
-/// The buffer is the plugin's whole memory footprint and is never resized: a
-/// shorter delay is a nearer read, not a smaller buffer.
 pub(super) struct Delay {
-    /// Visible to the rest of `plugins` so a test can assert that reconfiguring
-    /// moves an index rather than the allocation.
     pub(super) buffer: Vec<f32>,
     write: usize,
-    /// The offset being read.
     delay: usize,
-    /// The offset being faded out of. Meaningless once the fade has landed.
     previous: usize,
-    /// How far through a change of offset, `0.0` to `1.0`. At `1.0` nothing is
-    /// crossfading and only [`Self::delay`] is read.
     fade: f32,
-    /// How much of the fade one sample covers, from the rate the line was last
-    /// retargeted at.
     fade_step: f32,
-    /// The offset most recently asked for, which is [`Self::delay`] unless a
-    /// fade is in flight and something has since asked for a third one.
     wanted: usize,
-    /// Whether anything has been written since the line was last cleared.
-    ///
-    /// A line holding nothing has no signal to be continuous with, so the first
-    /// offset it is given is simply taken. Fading in from a buffer of zeros
-    /// would put a fade nobody asked for on the front of the first block, and
-    /// for an alignment delay it would put one there every time a chain is
-    /// built.
     primed: bool,
 }
 
@@ -123,29 +81,6 @@ impl Delay {
     }
 
     /// Ask this line to read `delay` samples back.
-    ///
-    /// Control rate, and the only way the offset ever moves. Moving it outright
-    /// splices the signal the line is already holding: the read lands somewhere
-    /// the write never was, which is a step discontinuity; and inside a
-    /// feedback network it is not even a discontinuity that passes, it is fed
-    /// back and smeared through everything after it. So the old offset is kept
-    /// and faded out of instead.
-    ///
-    /// A change asked for while a fade is still in flight is *remembered*
-    /// rather than started. Restarting would step by however much of the
-    /// previous fade was left, which for a control being dragged is a step
-    /// every cycle, precisely the artefact this exists to remove. A drag is
-    /// therefore a staircase of complete crossfades, each one continuous, at
-    /// the cost of the line settling a moment behind the hand.
-    ///
-    /// The blend is **linear** rather than equal-power, which is a choice about
-    /// which caller is protected. Two taps of the same programme are correlated,
-    /// so linear leaves the level alone, and for an alignment or a pre-delay,
-    /// where the fade is across the dry signal itself, that matters more than
-    /// anything else. Two taps of a reverb tail are not correlated, so the same
-    /// blend dips about 3 dB half way through: an equal-power one would hold that
-    /// level, at the price of *lifting* the dry signal by as much whenever the
-    /// two taps happen to agree, which is exactly the case a short move is.
     pub(super) fn retarget(&mut self, delay: usize, rate: f32) {
         self.fade_step = fade_step(rate);
         self.wanted = delay;
@@ -163,9 +98,6 @@ impl Delay {
     }
 
     /// Start fading toward the offset most recently asked for.
-    ///
-    /// Only ever called with the fade landed, so it is safe to overwrite what it
-    /// is fading out of.
     #[inline]
     fn begin(&mut self) {
         if self.wanted == self.delay {
@@ -178,11 +110,6 @@ impl Delay {
     }
 
     /// One offset's worth of the buffer, with no fade applied.
-    ///
-    /// The clamp is deliberately kept here rather than hoisted to the caller.
-    /// It is the second line of defence behind [`delay_samples`], and dropping
-    /// it turns a total function into one whose misuse panics on the audio
-    /// thread, worth more than the few percent it costs the feedback network.
     #[inline]
     fn at(&self, delay: usize) -> f32 {
         let len = self.buffer.len();
@@ -199,9 +126,6 @@ impl Delay {
 
     /// The sample the current offset points at, crossfaded across a change of
     /// it.
-    ///
-    /// Settled, which is almost always, this is the single read it was before
-    /// the offset could move.
     #[inline]
     pub(super) fn peek(&self) -> f32 {
         let near = self.at(self.delay);
@@ -240,11 +164,6 @@ impl Delay {
     }
 
     /// Push a sample and take the one the current offset points at.
-    ///
-    /// A delay of nothing is the sample itself rather than the nearest one the
-    /// buffer holds, so a pre-delay turned all the way down is transparent
-    /// instead of costing a sample. That has to hold at either *end* of a
-    /// crossfade, which is why it is here and not in [`Self::at`].
     #[inline]
     pub(super) fn step(&mut self, input: f32) -> f32 {
         let near = self.read(input, self.delay);
@@ -272,12 +191,6 @@ impl Delay {
     }
 
     /// One stage of allpass diffusion through this line.
-    ///
-    /// Mid-crossfade this is a two-tap comb rather than an allpass, since the
-    /// stage reads a blend of two offsets and recirculates through both. It
-    /// stays bounded for the same reason the allpass does: the two taps *share*
-    /// `g` between them, so the total gain around the loop is `g` however far
-    /// through the fade it is, and `g` is bounded below one by whoever set it.
     #[inline]
     pub(super) fn allpass(&mut self, input: f32, g: f32) -> f32 {
         let delayed = self.peek();
@@ -314,11 +227,6 @@ mod tests {
     }
 
     /// The smallest and largest step between one read and the next.
-    ///
-    /// Asserted on rather than the reads themselves, because exactly which
-    /// sample a fade lands on is a matter of how `1.0 / (30 ms × rate)`
-    /// accumulates in binary, and a test that pins that down is a test about
-    /// floating point rather than about crossfading.
     fn steps(reads: &[f32]) -> (f32, f32) {
         reads
             .windows(2)
