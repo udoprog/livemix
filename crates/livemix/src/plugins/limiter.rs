@@ -1,27 +1,4 @@
 //! A peak limiter with lookahead, which holds a ceiling rather than a ratio.
-//!
-//! This is not the compressor with its ratio wound up, and the difference is the
-//! whole reason it exists. A compressor's attack is a time constant: it starts
-//! reducing after the peak has arrived, so the transient that matters is the one
-//! thing that gets through. A limiter delays the audio by its lookahead and
-//! computes the gain from what is *about* to happen, so the reduction is already
-//! in place when the peak lands and the ceiling actually holds.
-//!
-//! Three things are worth knowing before changing anything here:
-//!
-//! - **Lookahead is latency.** The signal really is held back by exactly that
-//!   much, and nothing in livemix compensates any other path for it. A limiter
-//!   on a master output with 1 ms of lookahead puts that output 1 ms behind
-//!   every other one.
-//! - Lookahead is *not* what makes the ceiling hold; it holds at any
-//!   setting, including zero. What it buys is the *time to get there*: with a
-//!   window the gain slides down over the samples before the peak, and without
-//!   one it steps on the sample itself, which is a waveshaper and is audible as
-//!   distortion rather than as an overshoot.
-//! - The gain is the **minimum over the lookahead window**, not a filtered
-//!   level, which is what [`SlidingMin`] is for. A one-pole would have to be
-//!   fast enough to reach the target within the window, and one that fast is
-//!   itself distortion on anything with low-frequency content.
 
 use std::collections::BTreeMap;
 
@@ -34,12 +11,8 @@ use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting};
 /// Everything decoded from the limiter's parameters.
 #[derive(Debug, Clone, Copy)]
 struct Config {
-    /// The most the output may reach, as a linear amplitude.
     ceiling: f32,
     lookahead: usize,
-    /// How much of the previous gain is kept per sample as it recovers, in the
-    /// same form [`dsp::dynamics::time_coeff`] gives every other time constant
-    /// in the mixer.
     release: f32,
     linked: bool,
 }
@@ -56,22 +29,11 @@ impl Default for Config {
 }
 
 /// The running minimum of the last `window` values.
-///
-/// A monotonic deque over a fixed ring: each value is pushed once and dropped
-/// once, so a window of any length costs amortized constant time per sample
-/// rather than the length of the window. Rescanning the window per sample is
-/// what would make a long lookahead unaffordable, and a lookahead long enough to
-/// see the peak coming is the entire point.
 struct SlidingMin {
-    /// Candidates, increasing from `head` towards `tail`. A value larger than
-    /// one arriving after it can never be the minimum again, so it is dropped as
-    /// the newer one arrives.
     values: Vec<f32>,
-    /// The index each candidate stops counting at.
     expiry: Vec<usize>,
     head: usize,
     tail: usize,
-    /// How many values have been pushed, ever. What expiry is measured against.
     now: usize,
 }
 
@@ -146,17 +108,10 @@ impl SlidingMin {
 
 pub(super) struct Limiter {
     config: Config,
-    /// The audio, held back by the lookahead so the gain arrives before it does.
     lines: [Delay; MAX_CHANNELS],
     windows: [SlidingMin; MAX_CHANNELS],
-    /// The gain actually applied, which may only rise at the release rate.
     applied: [f32; MAX_CHANNELS],
-    /// The signal as it arrived. Processing is in place, and the delay line
-    /// needs what went in after the block has been written over.
     dry: [Vec<f32>; MAX_CHANNELS],
-    /// The gain for every sample of the block, computed before any of it is
-    /// applied, the same order [`super::dynamics`] works in, and for the same
-    /// reason: the detector never reads a sample the write has already touched.
     gain: [Vec<f32>; MAX_CHANNELS],
 }
 
