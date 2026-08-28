@@ -1,11 +1,5 @@
 //! The fader: that a move stays put, and that the control is drawn to the room
 //! it is given.
-//!
-//! `UpdateState` carries gain, mute and solo together, and the surface reads the
-//! two it is not changing out of its own copy of the model. So a move that never
-//! reached that copy left the next press of mute or solo restating the gain from
-//! before it: the server was told to put the fader back, and did. Pressing S
-//! moved the fader, which is the one thing solo is not allowed to do.
 
 use std::time::Duration;
 
@@ -16,11 +10,6 @@ use tokio::time;
 const BUS_FADER: &str = "strip[data-target-type='bus'] fader";
 
 /// Where a fader says what it is worth.
-///
-/// It is a `role="slider"` rather than an `<input type="range">` now, so its
-/// position is an ARIA attribute and not a DOM value — and that is the one
-/// spelling there is, which is the point: what the browser suite reads is what a
-/// screen reader reads.
 const POSITION: &str = "aria-valuenow";
 
 /// The bus strip's solo button, and the same button once it is engaged.
@@ -81,24 +70,10 @@ const BUS_MARKS: &str = "strip[data-target-type='bus'] .fader-tick";
 /// while there is room; the short case is a panel that has not got it, which is
 /// what the whole control was rebuilt for — everything below a fader was cut off
 /// by a panel shorter than the artwork it was drawn from.
-///
-/// The short one is chosen so the *strip* still fits: squeezed further, what
-/// gives is no longer the fader but the rows above it, which stand at control
-/// height and cannot be squeezed at all. That case is a `strips` that wants to
-/// scroll, and is not a question about this control.
 const TALL: (u32, u32) = (1280, 1100);
 const SHORT: (u32, u32) = (1280, 700);
 
 /// **A fader is drawn to the box it is in, and everything on it follows.**
-///
-/// It was an `<input type="range">` whose thumb was a fixed 56×28 and whose
-/// scale was `notches.svg` scaled to a group pinned at exactly the height that
-/// drawing was cut for. Nothing about that could answer a smaller box: the group
-/// overflowed the panel and the strip's rows below it went off the bottom.
-///
-/// Three readings, because a fader that shrank while its thumb did not would
-/// pass a check on the group alone: the box, the cap standing on it, and how
-/// many marks of the scale there was room to draw.
 #[tracing::instrument(skip_all)]
 pub async fn a_fader_is_drawn_to_the_room_it_is_given(
     driver: &mut TestDriver,
@@ -174,17 +149,6 @@ const BUS_BARS: &str = "strip[data-target-type='bus'] meters .meter";
 const ANY_MONO: &str = "strip meters.mono";
 
 /// **Every meter stands together on one side of the fader, in one run.**
-///
-/// A stereo strip put one either side, which made the pair a frame around the
-/// fader rather than a reading: two channels are read *against each other* — is
-/// the left louder, has one of them died — and two bars with a fader between
-/// them cannot be compared at a glance. Which side the run takes is a layout
-/// decision and has moved once; that they are *together* is the rule.
-///
-/// Asserted as document order rather than as pixels, because that is what the
-/// claim actually is: the run comes first and the fader follows it. Positions
-/// would be the same claim measured through a layout engine, which is a slower
-/// way to be told the same thing and a flakier one.
 #[tracing::instrument(skip_all)]
 pub async fn a_strips_meters_stand_together_left_of_its_fader(
     driver: &mut TestDriver,
@@ -207,16 +171,6 @@ pub async fn a_strips_meters_stand_together_left_of_its_fader(
 }
 
 /// **A mono strip's one bar is as wide as a stereo strip's two.**
-///
-/// With every meter on one side, a mono strip would otherwise leave the room its
-/// second bar would have taken — which reads as a channel that is *missing*
-/// rather than as a strip that has one. One wide bar says mono at a glance, and
-/// a run of strips keeps one width whatever each of them is, so the faders
-/// beside them still line up.
-///
-/// Measured rather than read off a class, because the width is the claim: the
-/// class is how it is done and could be there while the rule that acts on it was
-/// not.
 #[tracing::instrument(skip_all)]
 pub async fn a_mono_strip_meter_is_as_wide_as_a_stereo_pair(
     driver: &mut TestDriver,
