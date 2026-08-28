@@ -1,37 +1,19 @@
 //! Putting livemix into the Start menu, and taking it out again.
 //!
-//! **One file, and it is a shortcut.** Windows has no equivalent of a desktop
-//! entry — nothing declaring that a program exists, what it is called and how to
-//! start it — because the Start menu *is* that declaration: a folder of
-//! shortcuts, one per program, and a shortcut is a file anybody may write. So
-//! `--install` writes `livemix.lnk` into the current user's `Programs` folder
-//! and `--uninstall` removes it, and there is nothing else to keep in step.
+//! One file, and it is a shortcut. Windows has no desktop entry because the Start
+//! menu is that declaration: a folder of shortcuts, one per program. So
+//! `--install` writes `livemix.lnk` into the current user's `Programs` folder and
+//! `--uninstall` removes it. Per-user, for the reason the freedesktop backend is.
 //!
-//! Per-user rather than for the machine, for the reason the freedesktop backend
-//! is: this is a command somebody runs as themselves, and the machine's Start
-//! menu needs rights livemix has no business asking for.
-//!
-//! # Why the folder is asked for rather than built
-//!
+//! The folder is asked for rather than built:
 //! `%APPDATA%\Microsoft\Windows\Start Menu\Programs` is what it almost always
-//! is, and building that path by hand is wrong on exactly the machines where
-//! being wrong matters: the folder can be redirected by policy, which is
-//! ordinary in a managed estate. [`FOLDERID_Programs`] is the question actually
-//! being asked, so it is the one that gets asked.
+//! is, and it can be redirected by policy, which is ordinary in a managed estate.
+//! [`FOLDERID_Programs`] is the question actually being asked.
 //!
-//! # A shortcut is a COM object
-//!
-//! There is no "write a .lnk" call. The format is the shell's, and the only
-//! supported way to produce one is to make an `IShellLink`, tell it what it
-//! points at, and ask its `IPersistFile` to save it — which is why this file
-//! declares two vtables. They are hand-written for the same reason
-//! `audio`'s are: `windows-sys` has every constant and no interfaces,
-//! and reaching two of them is not worth a second binding generator.
-//!
-//! **The slots are the ABI.** Both tables below list every method the header
-//! declares, in the order it declares them, because a slot in the wrong place is
-//! a call into the wrong function. The ones livemix never calls are declared as
-//! plain pointers, which documents the layout and makes calling them impossible.
+//! A shortcut is a COM object — the format is the shell's, and the only supported
+//! way to produce one is an `IShellLink` saved through its `IPersistFile` — which
+//! is why this file declares two vtables. Hand-written for the reason `audio`'s
+//! are: `windows-sys` has every constant and no interfaces.
 
 use std::ffi::{OsString, c_void};
 use std::fs;
@@ -56,9 +38,6 @@ const IID_IPERSIST_FILE: GUID = GUID::from_u128(0x0000010b_0000_0000_c000_000000
 const LINK: &str = "livemix.lnk";
 
 /// The shortcut's comment, which is what the Start menu shows beside it.
-///
-/// Its own rather than the freedesktop entry's, which says PipeWire - true of
-/// the desktop that reads it and not of this one.
 const COMMENT: &str = "Low-latency audio mixer";
 
 /// `IShellLinkW`, as `shobjidl_core.h` declares it.
@@ -82,8 +61,6 @@ struct IShellLinkW {
     set_icon_location: unsafe extern "system" fn(*mut c_void, PCWSTR, i32) -> HRESULT,
     set_relative_path: *const c_void,
     resolve: *const c_void,
-    /// Last, and the one that matters most. A slot missing above puts this
-    /// somewhere else and the call lands in whatever is there instead.
     set_path: unsafe extern "system" fn(*mut c_void, PCWSTR) -> HRESULT,
 }
 
@@ -171,11 +148,6 @@ pub(crate) async fn uninstall() -> Result<Report> {
 }
 
 /// No themed icon on Windows.
-///
-/// An icon name is an icon *theme* lookup, which is a freedesktop idea: here a
-/// shortcut carries the path of the thing it draws, and the thing it draws is
-/// the executable's own icon. So there is nothing to hand back, and an autostart
-/// entry that asked is told none rather than a name nothing resolves.
 pub(crate) fn installed_icon() -> Option<String> {
     None
 }
