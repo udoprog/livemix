@@ -10,10 +10,6 @@ use musli::{Allocator, Context, Decode, Decoder, Encode, Encoder};
 use crate::{ConfigField, ParseRawIdError, RawId};
 
 /// How many segments a key can hold.
-///
-/// The deepest key anything uses is `band[0].enabled`, which is three. Four
-/// leaves room for one more without making the key big enough to be worth
-/// putting behind a pointer.
 pub const MAX_SEGMENTS: usize = 4;
 
 /// One component of a [`ConfigKey`].
@@ -21,31 +17,12 @@ pub const MAX_SEGMENTS: usize = 4;
 pub enum ConfigSegment {
     Field(ConfigField),
     Index(usize),
-    /// A member named by identifier rather than by position, written with the
-    /// same indexing operator an index is: `window[0x1f]`. A position is only a
-    /// name for as long as nothing before it is removed, so anything keyed
-    /// against a thing that outlives the run is keyed by its identifier.
-    ///
-    /// The identifier carries no kind. A key is only read by something that
-    /// already knows what it is a path into (everything under `window` is a
-    /// window), and `0x` is what tells it from the index beside it.
     Id(RawId),
 }
 
 /// A canonical, navigable configuration path.
-///
-/// Used by everything that stores settings by key: a plugin's parameters, and a
-/// port's or a bus's own configuration. Stored and sent as text, but parsed at
-/// every boundary, so whitespace between tokens is insignificant and every
-/// consumer observes the same key for `band[0].gain` and ` band [ 0 ] . gain `.
-///
-/// Held inline rather than in a `Vec`, which makes it `Copy` and keeps a lookup
-/// while preparing an audio block away from the allocator. A key that would need
-/// more than [`MAX_SEGMENTS`] does not parse.
 #[derive(Clone, Copy)]
 pub struct ConfigKey {
-    /// Only the first `len` are initialised. Nothing reads past `len`, and
-    /// nothing advances `len` past an entry it has not just written.
     segments: [MaybeUninit<ConfigSegment>; MAX_SEGMENTS],
     len: usize,
 }
@@ -60,22 +37,12 @@ impl ConfigKey {
     }
 
     /// The same key with one member addressed by identifier: `window[0x1f]`.
-    ///
-    /// Silently answers the key unchanged when it is already full, which cannot
-    /// happen for any key livemix builds: the deepest is three segments and
-    /// nothing constructs one near the limit. A parsed key reports the overflow
-    /// instead, because there the text is the caller's rather than this crate's.
     #[inline]
     pub const fn with_id(self, id: RawId) -> Self {
         self.push_const(ConfigSegment::Id(id))
     }
 
     /// The same key with one member addressed by position: `band[0]`.
-    ///
-    /// A position rather than an identifier, for the things that *are* numbered
-    /// rather than named: an equalizer's third band is the third band and
-    /// nothing else, and a key spelling that as an opaque identifier would be
-    /// inventing one to store.
     #[inline]
     pub const fn with_index(self, index: usize) -> Self {
         self.push_const(ConfigSegment::Index(index))
@@ -118,10 +85,6 @@ impl ConfigKey {
     }
 
     /// Whether this key is the same path as `input`.
-    ///
-    /// Parsing is what decides, so the two cannot disagree about the grammar.
-    /// Nothing is allocated doing it, which is what lets a descriptor lookup sit
-    /// on the path that prepares an audio block.
     #[inline]
     pub fn matches(&self, input: &str) -> bool {
         input.parse::<ConfigKey>().is_ok_and(|key| key == *self)
@@ -404,10 +367,6 @@ enum TokenKind {
 
 /// Characters a word is made of. `-` is not an operator here, so allowing it
 /// lets a key read as `text-color` rather than `text_color`.
-///
-/// Hex digits and the `x` of the `0x` prefix are alphanumeric, so an identifier
-/// is one word like everything else and the lexer needs no separate mode for
-/// one.
 #[inline]
 fn is_word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
