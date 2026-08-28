@@ -1,11 +1,4 @@
 //! How one strip is named on a command line.
-//!
-//! A strip has a name somebody typed and an identifier livemix made up, and both
-//! are worth accepting: the name is what is on the screen, and the identifier is
-//! what a script has if it made the strip itself. Names are not unique — two
-//! desks' worth of channels may all be called `Ch 1` — so a prefix narrows to
-//! one kind, and an ambiguity that survives that is an error naming the
-//! candidates rather than a guess.
 
 use std::fmt;
 
@@ -51,19 +44,12 @@ impl fmt::Display for Kind {
 /// A strip named on the command line: what to match, and what to match it
 /// against.
 pub(crate) struct Selector {
-    /// The kind the prefix narrowed to, if there was one.
     pub(crate) kind: Option<Kind>,
-    /// The name or identifier, as written.
     pub(crate) name: String,
 }
 
 impl Selector {
     /// Read what was typed.
-    ///
-    /// A colon only counts as a prefix when what stands before it is a kind:
-    /// `bus:main` names a bus, where `Vocals: dry` is a strip somebody called
-    /// that. Which is the same rule that lets an identifier through untouched,
-    /// since none of them holds a colon.
     pub(crate) fn parse(written: &str) -> Self {
         let written = written.trim();
 
@@ -83,10 +69,6 @@ impl Selector {
     }
 
     /// Whether this names `strip`.
-    ///
-    /// The name is matched without regard to case, because a name is prose and
-    /// nobody types prose the same way twice; the identifier is matched exactly,
-    /// because it is base64 and case is what half of it *is*.
     pub(crate) fn matches(&self, kind: Kind, name: &str, id: &str) -> bool {
         if self.kind.is_some_and(|want| want != kind) {
             return false;
