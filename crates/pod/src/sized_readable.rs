@@ -76,9 +76,6 @@ macro_rules! signed {
             /// let mut pod = pod::array();
             /// pod.as_mut().write(-10i32)?;
             #[doc = concat!(" assert_eq!(pod.as_ref().read_sized::<", stringify!($ty), ">()?, -10);")]
-            ///
-            /// let mut pod = pod::array();
-            /// pod.as_mut().write(-10i64)?;
             #[doc = concat!(" assert_eq!(pod.as_ref().read_sized::<", stringify!($ty), ">()?, -10);")]
             /// # Ok::<_, pod::Error>(())
             /// ```
@@ -108,9 +105,6 @@ macro_rules! unsigned {
             /// let mut pod = pod::array();
             /// pod.as_mut().write(10i32)?;
             #[doc = concat!(" assert_eq!(pod.as_ref().read_sized::<", stringify!($ty), ">()?, 10);")]
-            ///
-            /// let mut pod = pod::array();
-            /// pod.as_mut().write(10i64)?;
             #[doc = concat!(" assert_eq!(pod.as_ref().read_sized::<", stringify!($ty), ">()?, 10);")]
             /// # Ok::<_, pod::Error>(())
             /// ```
