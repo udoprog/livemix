@@ -1,11 +1,6 @@
 //! The session picker in the toolbar: which saved surface this browser is
 //! looking through, who else is looking through each of them, and the way in to
 //! making, naming and unmaking them.
-//!
-//! Joining is not this component's to do. The session a browser is in is
-//! remembered by the browser and confirmed by the server, so the choice is
-//! handed up and comes back as a property, which is what keeps the button
-//! showing where you actually are rather than where you last clicked.
 
 use api::SessionId;
 use yew::prelude::*;
@@ -16,32 +11,19 @@ use crate::state::{Global, Session};
 use crate::ui::{ContextMenu, OpenWindows, WindowKind};
 
 pub(crate) enum Msg {
-    /// Something this component reads moved.
     Changed,
     SetL10n(L10n),
-    /// Open or close the dropdown.
     Toggle(bool),
-    /// Join a session, which closes the dropdown behind it.
     Join(SessionId),
-    /// Make a session. What comes back is joined and opened for naming.
     Add,
-    /// A session was made, and is the one now being joined and named.
     Added(SessionId),
-    /// Aim the session window at a session and show it.
     Configure(SessionId),
     SetOpenWindows(OpenWindows),
 }
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
-    /// The session this client is in, as the server last confirmed it.
     pub(crate) current: SessionId,
-    /// Whether the surface is up and able to be asked for a window.
-    ///
-    /// Here for one reason, and it is a timing one; see [`SessionSelector::
-    /// changed`]. Joining a session takes the workspace down until the new one
-    /// has been stated, and a window asked for while it is down is asked of
-    /// nothing.
     pub(crate) ready: bool,
     pub(crate) onselect: Callback<SessionId>,
 }
@@ -49,19 +31,12 @@ pub(crate) struct Props {
 pub(crate) struct SessionSelector {
     global: Global,
     _global_handle: ContextHandle<Global>,
-    /// What this component watches. Held because dropping a
-    /// listener is how you stop watching.
     _sessions: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    /// Where the session window is asked for. Which session it is naming is the
-    /// *window's* to remember, not this picker's: it is stored in the layout, so
-    /// it survives a reload, and it can be aimed from anywhere.
     open_windows: OpenWindows,
     _open_windows_handle: ContextHandle<OpenWindows>,
     open: bool,
-    /// A session just made here, waiting for the join to land before it is
-    /// named. See [`Self::changed`].
     naming: Option<SessionId>,
     anchor: NodeRef,
 }
@@ -107,18 +82,6 @@ impl Component for SessionSelector {
     /// opened to name it with everything else. So the aim waits here, for the
     /// join to actually land, rather than being made at the moment the session
     /// comes back.
-    ///
-    /// It waits for the surface to be **ready**, and not merely for the session
-    /// to have moved, because those are not the same moment: a join takes the
-    /// workspace down (`App::ready`) until the new session has been stated, and
-    /// the window manager that comes back publishes what *it* holds over
-    /// whatever was asked for while it was away. A window asked for in that gap
-    /// is therefore asked of nothing — which is what left a new session
-    /// joined, named `session1`, and never opened to be named.
-    ///
-    /// Waiting cannot fire twice or fire for the wrong session: the aim is taken
-    /// only when the session it names is the one now current, and taking it is
-    /// what clears it.
     fn changed(&mut self, ctx: &Context<Self>, _: &Self::Properties) -> bool {
         if ctx.props().ready
             && self
