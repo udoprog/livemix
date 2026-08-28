@@ -1,41 +1,23 @@
 //! Moving a control the server was only told the *name* of.
 //!
-//! **This is the server's half of a pair, and the other half is in the
-//! browser.** `web::components::control::write_strip` does the same job against
-//! the browser's own model; the two really are one decision made against two
-//! copies of the mixer, and they have to agree — a mapping that moved a fader
-//! and a press that moved the same fader must end in the same request.
+//! The server's half of a pair; `web::components::control::write_strip` is the
+//! other, against the browser's own model. The two are one decision made against
+//! two copies of the mixer and have to agree — a mapping that moved a fader and a
+//! press that moved the same fader must end in the same request.
 //!
-//! # Why there are two at all
+//! There are two because they read different things: the browser holds what it
+//! was last broadcast and sends a request, where the server holds the model and
+//! writes it. What is not duplicated is the address ([`api::ControlAddress`]) and
+//! the units, both going through the shared conversions.
 //!
-//! They read different things. The browser holds what it was last broadcast and
-//! sends a request; the server holds the model itself and writes it. Sharing one
-//! function would mean an abstraction over "somewhere a fader's current value
-//! can be read", which is two trait impls and an indirection to save a dozen
-//! lines that are mostly a `match` either way.
-//!
-//! What is *not* duplicated is the thing that matters: the address
-//! ([`api::ControlAddress`]) and the units. A position here means exactly what a
-//! position means there, because both go through [`crate::mixer`]'s and
-//! `web::gain`'s shared conversions and neither invents one.
-//!
-//! # Why the server needs it
-//!
-//! A MIDI mapping is a stored address acted on with no browser necessarily
-//! connected. A fader moved on a controller has to move the mix whether or
-//! not anybody has a tab open, so resolving an address cannot be something only
-//! a browser can do.
+//! The server needs its own because a MIDI mapping is a stored address acted on
+//! with no browser necessarily connected.
 
 use api::{ControlAddress, ControlTarget, Direction, GlobalControl, StripControl, TrackTarget};
 
 use super::SharedState;
 
 /// The full travel of a fader, in the integer steps an address is moved in.
-///
-/// The same number `web::gain::FADER_STEPS` is, and for the same reason it is a
-/// number at all: a position is an integer so that a knob, a MIDI controller and
-/// a stored cell all step the same distance, and converting to a gain is one
-/// function rather than one per caller.
 pub(crate) const FADER_STEPS: u32 = 1000;
 
 /// Trim runs from -20 dB to +40 dB in tenths of a decibel; see
@@ -50,15 +32,6 @@ const BALANCE_MAX: i32 = 100;
 
 impl SharedState<'_> {
     /// Where one control is now, and how far it travels.
-    ///
-    /// **Both, because neither is any use alone.** An absolute controller has to
-    /// be scaled onto the travel, and a relative one has to step from where the
-    /// control already is — and a fader runs 0..1000 where a switch runs 0..1,
-    /// so the travel is a fact about the control rather than a constant.
-    ///
-    /// `None` for a control that is not there: a mapping made against a strip
-    /// that has since been removed, or against one that never carried that
-    /// control. It moves nothing rather than moving something else.
     pub(crate) fn control_position(&self, address: ControlAddress) -> Option<(i32, (i32, i32))> {
         // A panic is a press rather than a place. Read as off, which is what a
         // button on a controller does with it either way: a momentary one
@@ -83,21 +56,9 @@ impl SharedState<'_> {
             StripControl::Gain => (position_of(fader.gain), (0, FADER_STEPS as i32)),
             StripControl::Mute => (i32::from(fader.mute), (0, 1)),
             StripControl::Solo => (i32::from(fader.solo), (0, 1)),
-            // **These five are read, and reading them is the whole of what a
-            // toggle is.** They used to answer a constant `0` on the argument
-            // that "a toggle flips from what is reported and a momentary one
-            // ignores it entirely" -- true of momentary, and exactly backwards
-            // for toggle, where what is reported *is* the mechanism.
-            // `midi_binding::apply` computes `if current != 0 { 0 } else { 1 }`,
-            // so a `current` pinned at zero makes every press a press to `1`:
-            // the five switched on, repeatedly, and could never be switched
-            // back off.
-            //
-            // Nothing had to be built to fix it. Every one of them already
-            // holds its state somewhere a reader can reach -- the write side a
-            // few dozen lines below reads `port.polarity` to flip one channel
-            // and leave the other, which is the same read this needed all
-            // along.
+            // These five are read, and reading them is the whole of what a toggle
+            // is: `midi_binding::apply` computes `if current != 0 { 0 } else { 1 }`,
+            // so a `current` pinned at zero makes every press a press to `1`.
             //
             // Where a target genuinely does not carry the switch, this answers
             // `None` rather than a zero: `None` moves nothing, while a zero is
@@ -207,17 +168,6 @@ impl SharedState<'_> {
     }
 
     /// Move one control to `position`, whatever and wherever it is.
-    ///
-    /// **What it is beside is read now**, out of the model, rather than carried
-    /// in by the caller. Gain, mute and solo travel together in one write, so a
-    /// mute applied against a gain that has since moved would put the fader
-    /// back — the same failure the browser's half documents, and the reason
-    /// neither of them takes a snapshot.
-    ///
-    /// A control its strip does not carry does nothing: a DCA has no trim, an
-    /// input has no monitor. Silently, because a mapping naming one is a mapping
-    /// made against a strip that has since changed, and there is nobody at the
-    /// far end of a MIDI cable to tell.
     pub(crate) fn apply_control(&self, address: ControlAddress, position: i32) {
         // On the way down and not on the way back up. A pad sends a note-on and
         // then a note-off, and a panic fired twice a press would be one of them
@@ -332,11 +282,6 @@ impl SharedState<'_> {
 }
 
 /// A fader position as a linear gain.
-///
-/// The same curve `web::gain::to_gain` draws, which is what makes a MIDI fader
-/// and the one on screen land in the same place: squared, so the travel is
-/// coarse at the top where a decibel is small and fine at the bottom where it is
-/// not.
 fn gain_at(position: i32) -> f32 {
     let t = (position.clamp(0, FADER_STEPS as i32) as f32) / FADER_STEPS as f32;
     t * t
@@ -418,11 +363,6 @@ mod tests {
     }
 
     /// **Moving one of the three does not disturb the other two.**
-    ///
-    /// Gain, mute and solo are written together, so a mute applied against a
-    /// stale gain would put the fader back — the documented failure the browser
-    /// half carries the same note about. Reading the model at the moment of the
-    /// write is what prevents it, and this is what says so.
     #[test]
     fn a_mute_does_not_put_the_fader_back() {
         let config = Config::new();
@@ -471,10 +411,6 @@ mod tests {
 
     /// A control its strip does not carry does nothing, rather than doing
     /// something to the wrong strip.
-    ///
-    /// A mapping naming one is a mapping made against a strip that has since
-    /// changed — a stereo port narrowed to mono, a take removed — and there is
-    /// nobody at the far end of a MIDI cable to tell.
     #[test]
     fn a_control_a_strip_does_not_carry_does_nothing() {
         let config = Config::new();
@@ -512,15 +448,6 @@ mod tests {
     /// a constant `0` as where they were, so every press computed "switch on".
     /// The user's report was exactly this -- "toggle doesn't toggle a switch
     /// that is already on back".
-    ///
-    /// **Pressed through the whole path rather than through `apply_control`**,
-    /// because the fault was not in applying a position: it was in the position
-    /// the desk read before deciding one. A test that called `apply_control(1)`
-    /// and then `apply_control(0)` passed throughout, which is why this class
-    /// went unnoticed -- the assertion has to start at the message.
-    ///
-    /// Two presses, and the second has to put the switch back. That is the one
-    /// thing a toggle promises and the one thing nothing here checked.
     #[test]
     fn a_second_toggle_press_returns_a_switch_to_where_it_started() {
         /// Where a switch stands, read from the model the press writes.
@@ -615,13 +542,6 @@ mod tests {
     }
 
     /// **Polarity toggles too, and is tested one level down.**
-    ///
-    /// The four above are pressed through the whole path, from the MIDI message
-    /// in. Polarity cannot be: a polarity mapping does not survive being
-    /// stored, so there is nothing for a message to match. What is proved here
-    /// is the part this file owns -- that the position it reports follows the
-    /// model, which is what makes the second press a press to zero. When the
-    /// stored form is fixed this belongs upstairs with the others.
     #[test]
     fn a_polarity_reports_where_the_channel_actually_is() {
         let config = Config::new();
@@ -654,16 +574,6 @@ mod tests {
     }
 
     /// **A switch a target does not carry answers nothing, rather than zero.**
-    ///
-    /// The distinction is the whole reason the five stopped answering a
-    /// constant: a zero is indistinguishable from a switch that is off, so a
-    /// toggle mapped onto it would look like it worked and only ever switch on.
-    /// `None` moves nothing, which is what the doc on `control_position`
-    /// promises for a control that is not there.
-    ///
-    /// An input's monitor is the case that exists in practice --
-    /// `set_port_monitor` refuses anything but an output, so a mapping made
-    /// against one could never have done anything.
     #[test]
     fn a_switch_the_target_does_not_carry_reports_nothing() {
         let config = Config::new();
