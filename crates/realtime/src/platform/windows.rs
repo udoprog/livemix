@@ -1,22 +1,4 @@
 //! Scheduling on Windows.
-//!
-//! **Two mechanisms, and they are not interchangeable.**
-//!
-//! What this module implements is thread priority: `SetThreadPriority` against a
-//! handle opened from a thread id, which is what the contract above asks for and
-//! the only one of the two that can be done *to* another thread.
-//! `THREAD_PRIORITY_TIME_CRITICAL` in an ordinary priority class is base priority
-//! 15 — the highest a process gets without `REALTIME_PRIORITY_CLASS`, which needs
-//! a privilege livemix should not be asking for and which starves the machine
-//! when misused.
-//!
-//! The other is MMCSS, and it is the better answer for audio: a thread registered
-//! with the `Pro Audio` task is boosted past 15 *and* given a guaranteed share of
-//! each scheduling period, which is the part priority alone does not buy. It
-//! cannot live here, because `AvSetMmThreadCharacteristics` only ever affects the
-//! thread that calls it, and this is called from the control loop about a thread
-//! that is somewhere else. See [`crate::ProAudio`], which is the audio thread
-//! asking on its own behalf; the two compose, and livemix uses both.
 
 use std::io;
 
@@ -74,11 +56,6 @@ impl Drop for Thread {
 
 /// Raise `thread` to the highest priority a process gets without asking for a
 /// privilege.
-///
-/// The POSIX priority number the contract carries is ignored: it is a value on
-/// the `SCHED_FIFO` scale, which Windows does not have and would not read the
-/// same way. What "as high as livemix may go" means is decided per platform, and
-/// here it is `THREAD_PRIORITY_TIME_CRITICAL`.
 pub(crate) async fn promote(thread: u32, _: u32) -> Granted {
     let thread = match Thread::open(thread) {
         Ok(thread) => thread,
