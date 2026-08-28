@@ -4,52 +4,16 @@ use crate::l10n::L10n;
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    /// Whether the setting is on.
     pub(crate) on: bool,
-    /// Fired with the state the press would put it in, never with the state it
-    /// is already in.
     pub(crate) onchange: Callback<bool>,
-    /// What a browser test presses it by, and what a `data-test` selector finds
-    /// it as. The setting's own key on the pages that have one.
     #[prop_or_default]
     pub(crate) test: Option<AttrValue>,
-    /// Tooltip. The row's label and its hint say what the setting is on most
-    /// surfaces, so this is left unset there.
     #[prop_or_default]
     pub(crate) title: Option<AttrValue>,
-    /// Whether the setting cannot be changed from here.
-    ///
-    /// **Still drawn, and still saying which state it is in.** A setting the
-    /// running audio backend has no answer for is one somebody stored and one
-    /// that comes back the day they run on a stack that does have an answer, so
-    /// the value is worth showing even where the press does nothing. Why it is
-    /// disabled belongs beside it, in the words of whoever knows: see
-    /// `BackendCapabilities`, which is where every use of this so far comes from.
     #[prop_or_default]
     pub(crate) disabled: bool,
-    /// Draw it as a box that is ticked or empty, rather than as a stated On or
-    /// Off.
-    ///
-    /// **The same control and the same question, for a row that has already
-    /// asked it.** A form row names the setting in its label and answers it in
-    /// its value column, so the answer can be a word: *On*. A run of settings
-    /// *inside* one row — a MIDI device's motors and its sharing, beside the
-    /// role and the button that forgets it — has no label column to be named
-    /// from, so each control carries its own name ([`Props::label`]) and there
-    /// is no room left for a word saying On beside it.
-    ///
-    /// A tick in a box is what that shape has meant for forty years, and it is
-    /// the one form that reads at a glance in a *run*: ticked boxes are scanned
-    /// down, where several buttons each reading *On* have to be matched back to
-    /// their own names one at a time.
     #[prop_or_default]
     pub(crate) check: bool,
-    /// What the setting is called, drawn beside the box.
-    ///
-    /// Only meaningful with [`Props::check`], which is the form that has no row
-    /// label to be named by. Inside the control rather than beside it, so the
-    /// name is part of what is pressed — which is what a checkbox's label has
-    /// always been, and what makes a small box a reasonable thing to aim at.
     #[prop_or_default]
     pub(crate) label: Option<AttrValue>,
 }
