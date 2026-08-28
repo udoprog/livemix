@@ -1,13 +1,4 @@
 //! In-memory localization.
-//!
-//! The whole translation dictionary is compiled into the binary and parsed once
-//! into a [`FluentBundle`] per shipped language. Descendants reach it through
-//! context as an [`L10n`] handle, an `Rc` to the shared bundles plus the
-//! currently selected [`Locale`]. The handle is compared by pointer and
-//! language, so handing it down only re-renders when the language changes.
-//!
-//! Only `en-US` ships today; the structure keeps room for more (add a bundle
-//! here, a `.ftl` file, and an entry to [`Locale::ALL`]).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -86,28 +77,6 @@ const STORAGE_KEY: &str = "lang";
 /// The full dictionary, built once and shared behind the `Rc` in [`L10n`].
 struct Inner {
     en: FluentBundle<FluentResource>,
-    /// Every message with no placeables that has been asked for, as it came
-    /// out, per language.
-    ///
-    /// **A lookup is not a cheap thing to do in `view`, and `view` is where they
-    /// all are.** Resolving one is a hash lookup into the bundle, a walk of the
-    /// message's pattern and a `String` at the end of it, and a component draws
-    /// a dozen or more of them every time anything it watches moves: a fader
-    /// under the hand rebuilds every title on its strip once per pointer event,
-    /// and none of them said anything different.
-    ///
-    /// A message with no placeables is the same text every time it is asked
-    /// for, until the language changes, so it is resolved once and handed out
-    /// as an [`AttrValue`], which is a pointer clone. That is the whole of the
-    /// amortization: the cost is paid when the answer actually changes.
-    ///
-    /// Keyed by language as well, because the handle a component holds is one
-    /// language's view of a dictionary every language shares; two handles at two
-    /// languages must not read each other's answers.
-    ///
-    /// [`L10n::msg`] is deliberately not cached: its answer depends on the
-    /// arguments it is given, so a cache keyed by the message alone would hand
-    /// back somebody else's numbers.
     resolved: RefCell<HashMap<Locale, HashMap<Box<str>, AttrValue>>>,
 }
 
@@ -256,19 +225,6 @@ mod tests {
     }
 
     /// **And every key the code asks for exists.**
-    ///
-    /// The test above walks the *file*, which says nothing about whether
-    /// anything asks for a key that is not in it — and a missing key renders as
-    /// its own name, so the surface reads `tracks-name` where a sentence should
-    /// be and nothing anywhere says so. That is exactly how `tracks-name` came
-    /// to be shipped missing.
-    ///
-    /// Only the keys written as literals, which is nearly all of them: one
-    /// reached through a `match` or a helper returning `&'static str` is not
-    /// visible here, and those are the ones the file test covers from the other
-    /// end. Reading the sources at test time rather than embedding them, because
-    /// what is being checked is *every* call site and there is no list of the
-    /// files to embed that would not itself go stale.
     #[test]
     fn every_key_the_code_asks_for_exists() {
         let l10n = L10n::new(Locale::EN_US);
@@ -291,17 +247,6 @@ mod tests {
     }
 
     /// **Both halves of the clock page's vocabulary exist.**
-    ///
-    /// The settings page names its clock readings in the running backend's
-    /// words: the keys as they stand are the graph's, and `Settings::word`
-    /// appends `-device` for a backend that opens its own devices. Appending is
-    /// invisible to the scan above — it only ever sees the first spelling — so
-    /// without this a key added to the page and to the locale file in its graph
-    /// form alone would draw its own name on Windows and pass every test on
-    /// Linux, which is the one place nobody would look.
-    ///
-    /// Scanned rather than listed for the reason the test above is: a list of
-    /// the readings would be a second place to forget one.
     #[test]
     fn both_clock_vocabularies_are_complete() {
         let l10n = L10n::new(Locale::EN_US);
@@ -326,10 +271,6 @@ mod tests {
 
     /// Every key passed as a literal to one of `calls`, with the file it was
     /// asked in.
-    ///
-    /// Reading the sources at test time rather than embedding them, because what
-    /// is being checked is *every* call site and there is no list of the files to
-    /// embed that would not itself go stale.
     fn asked_for(calls: &[&str]) -> Vec<(String, String)> {
         fn used(dir: &std::path::Path, calls: &[&str], into: &mut Vec<(String, String)>) {
             let entries = std::fs::read_dir(dir).expect("the crate's own sources");
@@ -369,11 +310,6 @@ mod tests {
     }
 
     /// Every `.rs` under `src`, as one string.
-    ///
-    /// The other direction from [`asked_for`], which reads *calls*: what is
-    /// wanted below is whether a key is written down anywhere at all, and by the
-    /// time a key is being reached for it may be a `match` arm or a `&'static
-    /// str` on a struct rather than an argument to anything.
     fn sources() -> String {
         fn read(dir: &std::path::Path, into: &mut String) {
             let entries = std::fs::read_dir(dir).expect("the crate's own sources");
@@ -401,28 +337,6 @@ mod tests {
     }
 
     /// **And every key in the file is one something asks for.**
-    ///
-    /// The two tests above walk the file and the code from one end each and both
-    /// pass on a key nothing wants: it resolves, and no call site names it. So
-    /// twelve keys outlived the *Mixer settings page* — a page that has not
-    /// existed for some time — plus `rta-range`, replaced by `analyzer-range`,
-    /// and `fx-empty`, replaced by nothing. Dead prose is worse here than dead
-    /// code, because it is *translated*: somebody is paid to put twelve
-    /// sentences into another language that nobody will ever read.
-    ///
-    /// Three ways of asking count, and they are the three the frontend has:
-    ///
-    /// - the key written down as a literal, wherever and however;
-    /// - a literal with one of `SUFFIXES` appended, which is how a `Help` mark
-    ///   beside a named thing finds its sentence (`format!("{name}-hint")`) and
-    ///   how a `components::Note` finds the rest of its line;
-    /// - a `FAMILIES` prefix, for a key named after a value rather than after a
-    ///   place in the code — the backends, whose keys are `kind.name()`.
-    ///
-    /// The suffix rule is the loose one: a dead `x-hint` beside a live `"x"` is
-    /// reachable by this test and is not reachable by anything else. That is one
-    /// of the fourteen it would have caught thirteen of, and tightening it means
-    /// listing the append sites, which is a second place to forget one.
     #[test]
     fn every_key_is_one_something_asks_for() {
         const SUFFIXES: [&str; 3] = ["-hint", "-detail", "-device"];
@@ -455,21 +369,6 @@ mod tests {
     }
 
     /// **What is read on the surface is written in ASCII punctuation.**
-    ///
-    /// Not a rule about characters: an em dash in a message is a clause that was
-    /// never given a conjunction, and forty of them made the desk read like an
-    /// essay about itself. What replaced each one is what the sentence actually
-    /// wanted — a comma, a colon, brackets, or a full stop and a second
-    /// sentence — so the guard is against the dash coming back, and with it the
-    /// habit.
-    ///
-    /// Values only. The comments in the file are prose for whoever is editing
-    /// it, which is the same distinction the sweep drew by hand, and a `#` line
-    /// is not read by anybody using livemix.
-    ///
-    /// The technical symbols are *not* in this: `∞`, `μ`, `→` and `×` are what
-    /// those readings are called wherever they are read, and none of them is
-    /// punctuation standing in for a word.
     #[test]
     fn the_surface_is_written_in_ascii_punctuation() {
         const TYPOGRAPHIC: [(char, &str); 6] = [
@@ -522,19 +421,6 @@ mod tests {
     }
 
     /// **One question is asked in one vocabulary.**
-    ///
-    /// Where a strip is wired is asked both ways round — what feeds it, and what
-    /// it feeds — and that pair is written in six places: the two buttons, the
-    /// two windows they open, the heading inside each, and the refusal drawn
-    /// where that side has nothing on it. It had drifted into three vocabularies
-    /// (*Fed by* on the button, *Sends · X* on the window it opened, *X sends
-    /// to* on the heading inside), which leaves the reader to work out that they
-    /// are the same thing.
-    ///
-    /// What is checked is the verb rather than the phrasing: the phrasings are
-    /// deliberately mirror images of each other and no containment test can say
-    /// so, but a heading that has gone back to *sends to* has stopped using the
-    /// word every other one of these uses, and that is exactly the drift.
     #[test]
     fn a_route_is_described_with_one_verb_wherever_it_is_described() {
         let l10n = L10n::new(Locale::EN_US);
@@ -564,19 +450,6 @@ mod tests {
     }
 
     /// **A `-detail` is the rest of a line, and the line has to be there.**
-    ///
-    /// `components::Note` draws a message and hangs the paragraph behind it off
-    /// the mark beside it, and the paragraph is the line's own key with
-    /// `-detail` on the end. Four call sites build that name with `format!`
-    /// (`Settings::why`, the backend mismatch, `rate_refused`,
-    /// `device_running_hint`), so the pair is invisible to
-    /// [`every_key_the_code_asks_for_exists`] from both ends: renaming the line
-    /// leaves a detail nothing can reach, and nothing renders wrong until
-    /// somebody is already in the trouble the note is about.
-    ///
-    /// Which direction this catches is the *orphan*. A line that grows a new
-    /// arm and forgets its detail is the one case still uncovered — say both
-    /// halves when adding one.
     #[test]
     fn every_detail_has_the_line_it_explains() {
         let l10n = L10n::new(Locale::EN_US);
