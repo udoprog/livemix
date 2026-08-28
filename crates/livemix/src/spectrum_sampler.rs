@@ -10,30 +10,13 @@ use crate::shared::AtomicSpectrum;
 use crate::{Shared, SpectraFrame};
 
 /// Spectrum refresh interval (~30 fps).
-///
-/// Spectra are much larger than the scalar meter levels, so they are sampled at
-/// half the meter rate: still smooth for a bar display, but a fraction of the
-/// bytes on the wire.
 const FRAME: Duration = Duration::from_millis(33);
 
 /// Reads the audio backend's per-target spectrum cells at UI frame rate and fans
 /// them out to all clients.
-///
-/// Only targets with analysis enabled or temporarily requested by a rendered
-/// view are read, so when nothing needs analysis this does no work beyond the
-/// timer tick. The logarithmic filter bank is advanced inline in the audio
-/// backend and published to shared cells; this component only snapshots those
-/// cells, mirroring [`GainSampler`].
-///
-/// The per-frame snapshot is built into a reused [`SpectraFrame`] and handed to
-/// each client's double-buffered exchange, so a steady stream of frames never
-/// allocates.
-///
-/// [`GainSampler`]: crate::GainSampler
 pub struct SpectrumSampler {
     shared: Shared,
     interval: Interval,
-    /// Reused source frame built each tick and published to every client.
     frame: SpectraFrame,
 }
 
@@ -152,10 +135,6 @@ impl SpectrumSampler {
 }
 
 /// Append one entry per point this target is being analysed at.
-///
-/// A strip's own analyzer reads where its meter does; every other want comes
-/// from a view that named its own point. Two views on the same point share the
-/// one entry, since they are asking for the same spectrum.
 fn push_taps(
     frame: &mut SpectraFrame,
     target: SampleTarget,
