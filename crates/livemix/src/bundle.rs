@@ -1,8 +1,4 @@
 //! Serves the compiled web frontend embedded into the binary.
-//!
-//! Only compiled with the `bundle` feature. `rust-embed` embeds every file under
-//! `crates/web/dist` (produced by `trunk build`); the fallback handler serves the
-//! requested path, falling back to `index.html` so client-side routes resolve.
 
 use axum::http::{StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
