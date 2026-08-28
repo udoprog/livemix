@@ -1,17 +1,5 @@
 //! What a take is placed against: no grid, a grid of clock time, or a grid of
 //! beats.
-//!
-//! **One menu, two ways in.** It was the tracks window's own — a method on
-//! `Tracks`, put up by the grid button in its head — and it is a component now
-//! because the *readout* asks for it too: a right-click on the clock is where a
-//! hand already is when the question comes up, and the clock stands in the
-//! toolbar as well as in the tracks window. A second spelling of it would be two
-//! menus that could come to word the same setting differently.
-//!
-//! It reads and writes `api::TracksConfig` directly rather than being handed the
-//! settings, for the reason every other component here does: the model is
-//! context, and a menu that took its answers as props would be one whose host
-//! has to watch a config row on its behalf.
 
 use api::TracksConfig;
 use yew::prelude::*;
@@ -24,27 +12,17 @@ use crate::ui::ContextMenu;
 
 pub(crate) enum Msg {
     SetL10n(L10n),
-    /// A setting this menu draws landed. Every answer here is a stored row, so
-    /// nothing moves until the write comes back.
     Changed,
-    /// How far apart the lines are, in seconds. Zero is *no grid*, which is a
-    /// choice rather than an absence.
     SetGrid(f64),
-    /// A grid of beats, or `None` to give it up and go back to clock time.
     SetTempo(Option<api::Tempo>),
 }
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    /// The button this hangs off, for a menu opened by pressing one.
     #[prop_or_default]
     pub(crate) anchor: NodeRef,
-    /// Where the pointer was, for a menu asked for by right-clicking a reading.
-    /// Takes precedence over [`Props::anchor`]; see [`ContextMenu`]'s own `at`.
     #[prop_or_default]
     pub(crate) at: Option<(f64, f64)>,
-    /// Put it away, which is the host's to do: what holds a menu open is the
-    /// host's state, since the host is what put it up.
     pub(crate) onclose: Callback<()>,
 }
 
@@ -53,8 +31,6 @@ pub(crate) struct GridMenu {
     _global_handle: ContextHandle<Global>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    /// Held only so it outlives the registration: every answer in this menu is a
-    /// stored row, so what redraws it is that row coming back.
     _config: Listener<Change<api::ConfigKey>>,
 }
 
@@ -340,14 +316,6 @@ impl GridMenu {
 }
 
 /// How far apart the grid's lines are, said in whichever unit reads.
-///
-/// Whole seconds as seconds and anything under one as a fraction of a second,
-/// which is how the numbers are actually said out loud — a quarter-second grid
-/// is "two fifty", not "nought point two five".
-///
-/// One function because the same string is the label on the answer *and* the
-/// name a browser test presses it by (`Choice::key`), and two spellings of a
-/// grid spacing would be a stop the test cannot find the day either moves.
 fn grid_label(grid: f64) -> String {
     if grid >= 1.0 {
         format!("{grid:.0}s")
