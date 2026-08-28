@@ -4,11 +4,6 @@ use std::os::fd::{AsRawFd, RawFd};
 use crate::EventFd;
 
 /// An eventfd, which is the whole of what a doorbell needs to be here.
-///
-/// A counter with a descriptor on it: writing adds, reading takes the total and
-/// resets it. That the total is a count rather than a flag costs nothing, since
-/// [`Wake::take`] only ever asks whether it was more than zero — and it is what
-/// makes raising the doorbell a single write with nothing to synchronise.
 pub struct Wake {
     event_fd: EventFd,
 }
