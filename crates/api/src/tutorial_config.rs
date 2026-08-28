@@ -1,24 +1,4 @@
 //! How much of livemix's own introduction has been read.
-//!
-//! **What has been read is one number, not a list.** Every tutorial section
-//! names the version of livemix it arrived with, and what is stored is a
-//! *cutoff*: the highest version anybody has said they are done with. Everything
-//! above it is still owed. A list of dismissed sections would go stale the
-//! moment one was renamed, and would say nothing at all about a section written
-//! after it was stored — which is the case this exists to answer, since the same
-//! row is what introduces a new feature to somebody who has been using livemix
-//! for a year.
-//!
-//! An absent row is somebody who has never been told anything, and is not the
-//! same as a cutoff of `0.0.0`, which is somebody who has read the introduction.
-//! That is why [`TutorialConfig::cutoff`] is an `Option` rather than a version
-//! starting at zero.
-//!
-//! The *sections* live in the web crate, beside the markdown they are: what is
-//! shipped to read is a fact about the frontend, and only this — the answer —
-//! is stored. It is here rather than there because the server writes one itself:
-//! see `livemix::Db::without_tutorial`, which is how the browser suite starts a
-//! livemix with nothing left to read.
 
 use core::fmt;
 use core::str::FromStr;
@@ -37,8 +17,6 @@ const VERSION: u32 = 1;
 #[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
-    /// The highest section version that has been read, as text, so a row can be
-    /// read by eye on the raw settings page. Absent is nobody having said so.
     #[musli(default, skip_encoding_if = is_default)]
     cutoff: Option<String>,
 }
@@ -46,7 +24,6 @@ struct Stored {
 /// How much of the introduction has been read.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct TutorialConfig {
-    /// The highest version anybody has finished with, or `None` for never.
     pub cutoff: Option<Version>,
 }
 
@@ -60,11 +37,6 @@ impl TutorialConfig {
     pub const SCOPE: ConfigScope = ConfigScope::Global;
 
     /// Nothing left to read, whatever is shipped now or later.
-    ///
-    /// A real cutoff and not a flag beside one, so there is one question here
-    /// and not two. What writes it is the browser suite, which needs a livemix
-    /// with no introduction over it and cannot know which versions this build
-    /// happens to ship.
     pub const READ_EVERYTHING: Self = Self {
         cutoff: Some(Version::MAX),
     };
@@ -96,11 +68,6 @@ impl TutorialConfig {
 }
 
 /// A release of livemix, as a tutorial section names it.
-///
-/// Three numbers and no pre-release or build metadata: this is only ever
-/// compared against versions written in this repository, so the parts of
-/// semantic versioning that exist for a registry are parts nothing here would
-/// ever read.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version {
     major: u32,
