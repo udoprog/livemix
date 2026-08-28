@@ -1,11 +1,4 @@
 //! The endpoints Windows is offering, and what they are called.
-//!
-//! **An endpoint is not a strip.** What a livemix port *is* on Windows is still
-//! an open question — PipeWire answers it by publishing a node per strip and
-//! letting a patchbay wire the desk up, and WASAPI has nothing of the kind — so
-//! nothing here decides anything about the desk. It reads what the machine has,
-//! which is the one part of the answer that is the same whatever the rest turns
-//! out to be.
 
 use std::ffi::c_void;
 use std::ptr;
@@ -25,10 +18,6 @@ use super::com::{self, IMMDevice, IMMDeviceCollection, IMMDeviceEnumerator, IPro
 
 /// `PKEY_Device_FriendlyName`, the name a device calls itself in every list the
 /// user has ever seen it in.
-///
-/// Spelled out rather than imported: `windows-sys` publishes this key only as a
-/// `DEVPROPKEY`, which is the same fmtid and pid under a type `IPropertyStore`
-/// will not take.
 const PKEY_DEVICE_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
     pid: 14,
@@ -44,16 +33,9 @@ const PKEY_DEVICE_RAW_PROCESSING_SUPPORTED: PROPERTYKEY = PROPERTYKEY {
 
 /// Which way audio travels through an endpoint, said in livemix's terms rather
 /// than Windows'.
-///
-/// The two vocabularies are mirror images and it is worth being explicit about
-/// it: a *render* endpoint is one applications play into, so what livemix takes
-/// from it is a capture — the same inversion the PipeWire backend spells out
-/// between a sink and a livemix input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Flow {
-    /// Audio leaving the machine: speakers, headphones, a virtual cable's input.
     Render,
-    /// Audio entering it: microphones, line inputs, loopback.
     Capture,
 }
 
@@ -69,27 +51,10 @@ impl Flow {
 
 /// One endpoint, as much of it as can be read without opening a stream.
 pub(super) struct Endpoint {
-    /// The stable string Windows knows this endpoint by, which is what a stored
-    /// choice of device has to be written down as: a friendly name is what the
-    /// user renamed last week, and an index is whatever happened to be plugged
-    /// in at the time.
     pub(super) id: String,
-    /// What the endpoint calls itself, for anything a person reads.
     pub(super) name: String,
     pub(super) flow: Flow,
-    /// Whether this endpoint says it will take a raw stream — one with the
-    /// vendor's own signal processing taken out from in front of it.
-    ///
-    /// **Read here rather than at open time** because it is a fact about the
-    /// device that does not change while it is plugged in, and because the
-    /// property store is a second object to open and a second thing to fail.
-    ///
-    /// Absent is `false`, which is the useful reading of a device that does not
-    /// answer: raw is asked for only where something said yes. See
-    /// [`super::stream::Stream::open`].
     pub(super) raw: bool,
-    /// The endpoint itself, kept so a stream can be opened on it without going
-    /// back through the enumerator.
     pub(super) device: Ptr<IMMDevice>,
 }
 
@@ -113,10 +78,6 @@ impl Devices {
     }
 
     /// Every endpoint of one direction that is plugged in and switched on.
-    ///
-    /// Active only. An endpoint that is disabled, unplugged or not present is
-    /// one nothing can be opened on, and a device list that offers those is a
-    /// list where most of the entries fail when chosen.
     pub(super) fn endpoints(&self, flow: Flow) -> Result<Vec<Endpoint>> {
         let mut raw = ptr::null_mut();
 
@@ -170,10 +131,6 @@ impl Devices {
     }
 
     /// The endpoint the system would use if nobody chose one.
-    ///
-    /// `eConsole` rather than `eCommunications` or `eMultimedia`: those are the
-    /// roles a *voice chat* and a *media player* are supposed to follow, and a
-    /// mixer is neither. It is the desk the machine is plugged into.
     pub(super) fn default(&self, flow: Flow) -> Result<Endpoint> {
         let mut raw = ptr::null_mut();
 
@@ -194,16 +151,6 @@ impl Devices {
     }
 
     /// The endpoint with this identifier, whichever way it faces.
-    ///
-    /// **Looked up rather than searched for.** An identifier is what a stored
-    /// patch is written down as, and asking the enumerator for it directly is
-    /// both cheaper than walking every endpoint and correct for one that is
-    /// present but not `ACTIVE` — which a device being reconfigured briefly is.
-    ///
-    /// The flow is passed in rather than asked of the device: which way an
-    /// endpoint faces follows from which side of the desk is patched to it — an
-    /// output of the desk is played into a render endpoint — and reading it back
-    /// would mean declaring `IMMEndpoint` to be told something already known.
     pub(super) fn by_id(&self, id: &str, flow: Flow) -> Result<Endpoint> {
         let wide = id.encode_utf16().chain([0]).collect::<Vec<_>>();
         let mut raw = ptr::null_mut();
@@ -275,10 +222,6 @@ fn property_store(device: &Ptr<IMMDevice>) -> Result<Ptr<IPropertyStore>> {
 }
 
 /// Whether this endpoint will carry a stream in raw processing mode.
-///
-/// See [`Endpoint::raw`]; the caller decides what a refusal means, because a
-/// property store that would not open and a device that answered no are the same
-/// answer here and only one of them is worth a line in the log.
 fn raw_processing_supported(device: &Ptr<IMMDevice>) -> Result<bool> {
     let properties = property_store(device)?;
 
@@ -410,10 +353,6 @@ mod tests {
     /// thread. This walks the whole chain — enumerator, collection, endpoint,
     /// property store — so that a layout that has drifted from `mmdeviceapi.h` is
     /// caught here instead.
-    ///
-    /// Deliberately not asserting that any endpoints came back. A build machine
-    /// with no sound card is a real thing, and what is under test is the calling,
-    /// not the machine.
     #[test]
     fn every_endpoint_can_be_asked_what_it_is() {
         let _apartment = Apartment::enter(Threading::Multi).expect("a multithreaded apartment");
