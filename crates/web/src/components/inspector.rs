@@ -1,24 +1,5 @@
 //! What the graph says about itself: every node livemix can see, the ports that
 //! belong to it, and the whole property set each of them published.
-//!
-//! This is the reference a rule is written against. A rule names properties, and
-//! nothing else in livemix ever shows one (the patchbay draws names and the
-//! rules window draws matches, both of which are *conclusions*), so writing
-//! anything past `node.name` meant guessing at what a device publishes, or
-//! leaving the mixer for `pw-dump`.
-//!
-//! Three depths of the same shape: a node has properties and ports, and a port
-//! has properties. So it is one nested `data-table` rather than three panels,
-//! and everything below the top level is closed until it is asked for: a graph
-//! of any size is thousands of properties, and all of them at once is not a list
-//! anybody reads.
-//!
-//! It is embedded as readily as it is a window. Under a rule in the rules window
-//! it is the same component, narrowed to what that rule matched, opened out
-//! because a handful of objects is not a list to go digging in, and handed a
-//! callback so that each property carries a button that adds it to the rule. One
-//! component rather than two: an inline reading of a property that did not look
-//! exactly like the window's would be a second answer to what a port publishes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -36,90 +17,36 @@ use crate::ui::{ContextMenu, Help, Inspecting, OpenWindows, WindowKind};
 
 pub(crate) enum Msg {
     SetL10n(L10n),
-    /// Something this component reads moved.
     Changed,
-    /// Open or close one node or one port.
     Toggle(GlobalId),
-    /// A property was pressed, and goes to whoever asked for the button.
     Add(String, String),
-    /// Show the properties that only identify an object, or hide them again.
     SetBookkeeping(bool),
-    /// A keystroke in the field that narrows the list to what a rule catches.
     Filter(String),
-    /// Which face of the menu that gives that rule to a channel is up, if any.
     Pick(Option<Picking>),
-    /// Write the rule in the field onto one channel of one strip.
     Attach(PortId, u32),
-    /// Show one object in the inspector *window*, with everything around it
-    /// that a narrowed list is leaving out.
     Whole(GlobalId),
     SetOpenWindows(OpenWindows),
 }
 
 /// Which face of the menu that gives a rule to a channel is up.
-///
-/// **Two faces and not one flat list**, which is the same answer the matrix
-/// gives about the same desk: a run of channels is read as the things it is
-/// made of, and a list naming every side of every strip is twice as long and
-/// says *Ch 1* four times. The windows menu's `Pane` is the shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Picking {
-    /// Which strip, which is where it opens.
     Strip,
-    /// Which side of the one that was pressed. Only ever reached for a stereo
-    /// port: a mono one is a single channel, and a face offering the one answer
-    /// already given is a press that can only say what is true.
     Side(PortId),
 }
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    /// What a press elsewhere asked this list to show, and the press that asked.
-    ///
-    /// The press is part of it because asking twice is a real gesture: a match
-    /// in the rules window is pressed to *go there*, and the second press has
-    /// to go there again even though the answer has not changed. Every press
-    /// carries a new revision, so two of them are two different values.
-    ///
-    /// One value and not two, because the two answers are exclusive: see
-    /// [`Inspecting`].
     #[prop_or_default]
     pub(crate) aim: Option<(Inspecting, u64)>,
-    /// What is open otherwise, as a set of *toggles* out of [`Self::opened`].
-    ///
-    /// A starting point rather than a controlled value (what is open is this
-    /// list's own business while it is up), but every change is reported back
-    /// through `ontoggle`, so what the window it is in remembers is what the
-    /// list decided. The window is where it is remembered because there is a
-    /// list per window, and the layout holding it is the *session's*: a row
-    /// opened on one screen is opened on the screen beside it.
-    ///
-    /// These name PipeWire globals, which belong to one run of the daemon, so
-    /// what a restart puts back may be a triangle opened against whatever
-    /// object inherited the number. An id naming nothing at all opens nothing,
-    /// which is how this comes up anyway.
     #[prop_or_default]
     pub(crate) toggled: Rc<BTreeSet<GlobalId>>,
-    /// Reports what is open now, so the window can remember it.
     #[prop_or_default]
     pub(crate) ontoggle: Callback<Rc<BTreeSet<GlobalId>>>,
-    /// Which ports to list, and by implication which nodes: the ones owning at
-    /// least one of them. `None` is the whole graph, which is what the window
-    /// shows.
     #[prop_or_default]
     pub(crate) only: Option<Rc<BTreeSet<GlobalId>>>,
-    /// Whether everything starts on show.
-    ///
-    /// For a list already narrowed to what one rule matched, where a disclosure
-    /// triangle would be one press between a question and its answer. The
-    /// window's own list is thousands of properties and starts closed.
     #[prop_or_default]
     pub(crate) opened: bool,
-    /// Given a property, what to do about it, which is how the rules window
-    /// puts a button beside every one of them.
-    ///
-    /// The button is offered only where this is, so the window has none: there
-    /// is nothing there for a condition to be added *to*.
     #[prop_or_default]
     pub(crate) on_add: Option<Callback<(String, String)>>,
 }
@@ -127,83 +54,24 @@ pub(crate) struct Props {
 pub(crate) struct Inspector {
     global: Global,
     _global_handle: ContextHandle<Global>,
-    /// What this component watches. Held because dropping a listener is how you
-    /// stop watching.
     _graph: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     open_windows: OpenWindows,
     _open_windows_handle: ContextHandle<OpenWindows>,
-    /// Which nodes and ports have been *toggled* out of whatever
-    /// [`Props::opened`] says. One set for both: a PipeWire global id is unique
-    /// across every kind of object there is, so a port cannot collide with the
-    /// node that owns it.
-    ///
-    /// Toggles rather than a set of what is open, so that a list which starts
-    /// opened stays that way as objects come and go: a port appearing in a
-    /// rule's matches is already on show, without this having to notice it
-    /// arrived.
     toggled: BTreeSet<GlobalId>,
-    /// The row a press elsewhere asked to be taken to, held so that it can be
-    /// scrolled to once it has been drawn.
     revealed: NodeRef,
-    /// Whether that scroll is still owed. Cleared as soon as it is done, or the
-    /// list would jump back every time anything in the graph moved.
     scroll: bool,
-    /// Whether the properties that only identify an object to PipeWire are on
-    /// show; see [`BOOKKEEPING`].
-    ///
-    /// **Not persisted**, like the mixer's edit lock and for the same reason: it
-    /// is a mode you turn on to answer one question, and a mode that outlives
-    /// the session it was needed in is one nobody remembers turning on.
     bookkeeping: bool,
-    /// What has been typed into the field that narrows the list, and the last
-    /// rule that text parsed to.
-    ///
-    /// **Both, because a rule is typed a character at a time.** `node.name =
-    /// "Fir` is not a rule and never will be, but it is the ordinary state of a
-    /// field somebody is in the middle of using — so the text is what the field
-    /// shows and the *last rule that parsed* is what the list is narrowed by.
-    /// Read as "no rule", every keystroke inside a quoted string would flash the
-    /// whole graph back on screen; read as "matches nothing", the list would
-    /// empty itself under the hand instead. It holds still, and the field says
-    /// `invalid` while it does.
-    ///
-    /// Stored nowhere, like [`Self::bookkeeping`] and the log window's search:
-    /// it is a question somebody asked once.
     filter: String,
     rule: Option<Rule>,
-    /// Which face of the menu that gives that rule to a channel is up.
     picking: Option<Picking>,
-    /// The button that menu is anchored to.
     wire: NodeRef,
-    /// The channel the rule was last written onto, so the row it was pressed on
-    /// can say so.
-    ///
-    /// **A press whose whole result is elsewhere has to answer where it was
-    /// pressed.** What this writes is a rule on a channel, which shows up in the
-    /// rules window and on the patchbay and nowhere in here — so the row wears a
-    /// tick, exactly as the windows menu's does for a mixer handed to another
-    /// session. Forgotten when the menu goes away or the rule moves, since after
-    /// either of those it would be a tick about something else.
     wired: Option<(PortId, u32)>,
 }
 
 /// The properties that say *which* object this is to PipeWire, rather than
 /// anything about what it is.
-///
-/// **Every one of them appears on both a node and its ports**, which is what
-/// makes them noise here rather than merely uninteresting: a node's list and
-/// each of its ports' lists all open with the same four keys, and the two or
-/// three lines that actually distinguish a port from its neighbour are pushed
-/// down under them. `object.serial` and `object.path` are per object and so are
-/// not even the *same* values — they are the same question asked at every level,
-/// which is worse, because two numbers that differ read as though they mean
-/// something.
-///
-/// Hidden rather than dropped: a rule is written against properties, and this
-/// window is where you come to find out what an object publishes. The switch at
-/// the head of the window puts them back.
 const BOOKKEEPING: [&str; 6] = [
     "object.serial",
     "object.path",
@@ -482,19 +350,6 @@ impl Component for Inspector {
 
 impl Inspector {
     /// The field that narrows the list, and what stands beside it.
-    ///
-    /// **It takes a rule, not a search.** This window is the reference a rule is
-    /// written against, so the way to ask "which of these would that rule
-    /// catch" is to write the rule — matched by the very
-    /// [`Rule::is_match`] the server matches with, against the very properties
-    /// listed underneath. A substring search over the drawn text would answer a
-    /// different question and answer it differently: `node.name = "Firefox"`
-    /// finds one device, the word *Firefox* finds every port of it and every
-    /// stream that mentions it.
-    ///
-    /// Parsed on every keystroke and never committed, because nothing here is
-    /// stored: what a rules field commits *to* is a link, and this one has no
-    /// link until the press beside it is given a channel.
     fn filter_row(&self, ctx: &Context<Self>) -> Html {
         let oninput = ctx.link().callback(|e: InputEvent| {
             let input: HtmlInputElement = e.target_unchecked_into();
@@ -564,13 +419,6 @@ impl Inspector {
     }
 
     /// The menu that gives the rule in the field to a channel.
-    ///
-    /// **Two faces in one popover**, swapped in place: one backdrop, one Escape
-    /// and one arrow walk, which is what `ui::ContextMenu` already keeps and
-    /// what the windows menu's `Pane` is built out of. A strip first, then which
-    /// side of it — and only where there is a side to ask about, since a mono
-    /// port is one channel and a face offering it alone is a press that can only
-    /// say what is already true.
     fn wire_menu(&self, ctx: &Context<Self>) -> Html {
         let Some(picking) = self.picking else {
             return Html::default();
@@ -751,20 +599,6 @@ impl Inspector {
 
     /// Whether one port is drawn, and by implication whether the node that owns
     /// it is.
-    ///
-    /// **Two narrowings and not one**, because they answer two different
-    /// people. `only` is what the surface around this list handed it — the
-    /// rules window's matches — and the rule is what whoever is reading it
-    /// typed into the field. Either alone is the ordinary case; both at once
-    /// is a rule being tried out against a list already narrowed to what
-    /// another one caught, and dropping one for the other would be answering a
-    /// question nobody asked.
-    ///
-    /// The rule is matched exactly as the server matches it, against the port's
-    /// properties over its node's ([`api::GraphPort::matched`]) — the same call
-    /// `Rules` makes to say what a stored rule reaches. What is being tried out
-    /// here is therefore the thing that would be stored, not a search over the
-    /// text of a list.
     fn in_scope(&self, ctx: &Context<Self>, node: &GraphNode, port: &GraphPort) -> bool {
         if let Some(only) = &ctx.props().only
             && !only.contains(&port.id)
@@ -779,9 +613,6 @@ impl Inspector {
     }
 
     /// Whether one row is on show.
-    ///
-    /// What is held is a set of *toggles*, so this is the starting state with
-    /// whatever has been pressed since flipped out of it.
     fn is_open(&self, ctx: &Context<Self>, id: GlobalId) -> bool {
         ctx.props().opened != self.toggled.contains(&id)
     }
@@ -798,11 +629,6 @@ impl Inspector {
     }
 
     /// Say what is open now.
-    ///
-    /// Every write of the set goes through here, for the reason every other
-    /// thing a window shows is reported: the window is what remembers it, and a
-    /// write that skipped this would leave the list showing one thing and the
-    /// arrangement holding another.
     fn report(&self, ctx: &Context<Self>) {
         ctx.props().ontoggle.emit(Rc::new(self.toggled.clone()));
     }
@@ -817,11 +643,6 @@ impl Inspector {
     }
 
     /// A property set as rows of the table it is placed in.
-    ///
-    /// Every property, in key order, and never a chosen few: which of them turns
-    /// out to matter is the question this exists to answer. Where a caller has
-    /// given somewhere for a property to go, each row grows a button that sends
-    /// it there.
     fn properties(&self, ctx: &Context<Self>, props: &api::Props) -> Html {
         // **What is left once the bookkeeping is out of the way**, which is what
         // the emptiness below is asked about: an object whose every property
@@ -890,14 +711,6 @@ impl Inspector {
 
     /// Do what a press elsewhere asked: open one object and everything above it,
     /// or narrow the list to what a rule catches.
-    ///
-    /// A port is drawn inside its node, so revealing one means opening the node
-    /// as well; otherwise the row being scrolled to is not on the page at all.
-    ///
-    /// **Each answer puts the other down.** A press naming an object is asking
-    /// for everything around it, which is exactly what a filter left standing
-    /// would be hiding — and a press naming a rule is asking for everything else
-    /// gone, which is not a list to scroll somewhere in.
     fn aim(&mut self, ctx: &Context<Self>) {
         let Some((aim, _)) = ctx.props().aim.clone() else {
             return;
@@ -1088,12 +901,6 @@ mod tests {
     use super::identifies;
 
     /// **What is hidden identifies, and what identifies is all that is hidden.**
-    ///
-    /// The list is short and the cost of getting it wrong is asymmetric: one key
-    /// too many and a property somebody needs is invisible until they find a
-    /// switch; one too few and the noise this exists to remove is still there.
-    /// So both directions are stated, and the second is the one worth having —
-    /// it is the keys a rule is actually written against.
     #[test]
     fn only_the_keys_that_merely_identify_are_hidden() {
         for key in [
