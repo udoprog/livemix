@@ -1,19 +1,4 @@
 //! livemix's icon, drawn rather than shipped.
-//!
-//! Three faders, which is livemix in as few pixels as it takes to be told apart
-//! from everything else in a tray. It has to carry a [`Level`] as well as the
-//! identity, so a set is one drawing per band; the `systray` crate holds no
-//! opinion about any of that and is handed the finished pixels.
-//!
-//! It is rendered two ways from one description of the geometry ([`rects`]),
-//! because the tray and a browser tab want different things and the icon is only
-//! recognisably the same icon for as long as the two agree:
-//!
-//! - [`pngs`] rasterizes it at the sizes a host picks between. PNG rather than
-//!   the raw ARGB32 a tray eventually wants, because these are committed files:
-//!   a fifth of the size, and any viewer will open one to show what changed.
-//!   `systray` unpacks them at startup.
-//! - [`svg`] emits markup, which is what the frontend's favicon is.
 
 use std::fmt::Write;
 use std::io::Cursor;
@@ -27,8 +12,6 @@ use systray::Level;
 pub(crate) const SIZES: [i32; 2] = [22, 44];
 
 /// Where each fader's track sits across the icon.
-///
-/// Coordinates are fractions of the icon so the same drawing serves every size.
 const TRACKS: [f32; 3] = [0.24, 0.5, 0.76];
 /// Where each fader's cap sits along its track, measured from the top. Uneven
 /// on purpose: three caps in a row reads as a progress bar rather than a mixer.
@@ -93,10 +76,6 @@ fn rgb(level: Level) -> (u8, u8, u8) {
 }
 
 /// The filename and identifier stem for a level.
-///
-/// `systray` spells it, because the same word is also what the tray interface
-/// puts on the wire for the GNOME extension to pick an icon by: a file named
-/// here and a level named there would be two words for one thing, free to drift.
 pub(crate) fn name(level: Level) -> &'static str {
     level.name()
 }
@@ -114,10 +93,6 @@ pub(crate) fn pngs(level: Level) -> Result<Vec<(i32, Vec<u8>)>> {
 }
 
 /// Wrap raw RGBA8 up as a PNG.
-///
-/// `image` compresses deterministically, so an icon which has not moved encodes
-/// to the same bytes and `write_bytes` leaves the file alone. Upgrading `image`
-/// may rewrite all eight once, which is a diff of noise and nothing else.
 fn encode(size: i32, data: Vec<u8>) -> Result<Vec<u8>> {
     let size = size as u32;
 
@@ -205,11 +180,6 @@ fn draw(size: i32, level: Level) -> Vec<u8> {
 }
 
 /// The same icon as markup, for a browser rather than a tray.
-///
-/// The level tints the root element and every rectangle inherits it, so the one
-/// thing about the icon that varies appears once. There is no background: an
-/// icon sits on a tab strip or a tray whose colour is not ours to pick, exactly
-/// as the pixmap does.
 pub(crate) fn svg(level: Level) -> String {
     let (r, g, b) = rgb(level);
 
@@ -248,30 +218,13 @@ pub(crate) fn svg(level: Level) -> String {
 }
 
 /// The sizes an `.ico` carries.
-///
-/// More than the tray's two, because this file is what Windows draws the binary
-/// with and the shell picks a size per place it is shown: 16 in a title bar, 32
-/// on the desktop, 48 in a folder, 256 in the extra-large view. Every one of
-/// them is drawn rather than scaled from a neighbour, which is the whole reason
-/// an icon file holds several pictures.
 pub(crate) const ICO_SIZES: [i32; 7] = [16, 20, 24, 32, 48, 64, 256];
 
 /// Above this size the picture goes into the file as a PNG rather than as a
 /// bitmap.
-///
-/// A 256 pixel bitmap is a quarter of a megabyte and a PNG of it is two
-/// kilobytes; every shell since Vista reads either. Below it the bitmap is kept,
-/// since that is what every reader has always understood and the saving is
-/// nothing.
 const ICO_PNG_FROM: i32 = 256;
 
 /// livemix's icon as a Windows `.ico`, at every size in [`ICO_SIZES`].
-///
-/// **The one rendering that is not for a tray.** It is what the shell draws the
-/// executable with — in Explorer, on the taskbar, in alt-tab and on the shortcut
-/// `livemix --install` writes — so it is drawn at [`Level::Clear`] like the
-/// favicon: a binary sitting on the desktop is not the thing on screen reporting
-/// how the DSP is doing.
 pub(crate) fn ico(level: Level) -> Result<Vec<u8>> {
     let mut images = Vec::new();
 
@@ -312,9 +265,6 @@ pub(crate) fn ico(level: Level) -> Result<Vec<u8>> {
 /// The twelve bytes every directory entry starts with, in a file and in the
 /// resource a build embeds. What follows them is the only difference between the
 /// two: a file says where the picture is, a resource says which resource it is.
-///
-/// A side of 256 is written as `0`, which is the format's way of saying that the
-/// byte it is stored in cannot hold it.
 fn entry(size: i32, len: usize) -> Result<[u8; 12]> {
     let side = u8::try_from(size % 256).context("Icon side does not fit a byte")?;
     let len = u32::try_from(len)?;
@@ -331,10 +281,6 @@ fn entry(size: i32, len: usize) -> Result<[u8; 12]> {
 
 /// One picture as the bitmap an icon holds: a header claiming twice the height,
 /// the colour rows bottom-up as BGRA, and a one-bit mask after them.
-///
-/// **The mask is all zeroes and still has to be there.** Every pixel of a 32-bit
-/// icon is decided by its own alpha, so the mask says "draw this" everywhere;
-/// leaving it out is a file that some readers show and others do not.
 fn dib(size: i32, rgba: &[u8]) -> Vec<u8> {
     let size = size as usize;
     // One bit per pixel, rows padded out to whole four-byte words.
@@ -366,11 +312,6 @@ fn dib(size: i32, rgba: &[u8]) -> Vec<u8> {
 }
 
 /// A number as short as it can be written without moving.
-///
-/// The geometry is stated as fractions, so printing a scaled one plainly leaves
-/// a trail of binary-rounding digits behind it; three decimals of a hundred-unit
-/// box is a hundred-thousandth of the icon, which is far finer than any renderer
-/// will resolve.
 fn num(value: f32) -> String {
     let formatted = format!("{value:.3}");
 
