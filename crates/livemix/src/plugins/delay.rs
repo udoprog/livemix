@@ -1,15 +1,4 @@
 //! An echo: a delay that feeds back, damped as it repeats.
-//!
-//! The filters sit *inside* the loop rather than across the output, which is the
-//! difference between an echo that recedes and one that simply repeats until it
-//! runs out. Each pass through is filtered again, so the tenth repeat has been
-//! damped ten times over and has already sunk into the background by the time it
-//! is quiet enough not to matter.
-//!
-//! Delay memory is provisioned once, when the plugin is instantiated, for
-//! [`param::MAX_TIME_MS`] at the highest rate the graph might run at.
-//! [`Plugin::reconfigure`] runs on the audio thread and may only ever compute an
-//! index into it.
 
 use std::collections::BTreeMap;
 
@@ -24,9 +13,6 @@ use super::{
 };
 
 /// Everything the per-sample loop needs, derived once per parameter change.
-///
-/// Every field is continuous. The time is not here: it is a read offset, which
-/// no interpolation can express, and the line it belongs to crossfades it.
 #[derive(Debug, Clone, Copy, Default)]
 struct Config {
     feedback: f32,
@@ -63,15 +49,9 @@ impl Glide for Config {
 pub(super) struct Echo {
     config: Smoothed<Config>,
     lines: [Delay; MAX_CHANNELS],
-    /// The damping filter's memory, one per channel, living in the loop.
     damped: [f32; MAX_CHANNELS],
-    /// The low-cut filter's memory, one per channel, likewise.
     cut: [f32; MAX_CHANNELS],
-    /// The signal as it arrived. The main output is a mix *of* it and processing
-    /// is in place, so by the time the mix happens the block no longer holds
-    /// what went into it.
     dry: [Vec<f32>; MAX_CHANNELS],
-    /// The repeats alone, with none of the signal that caused them.
     wet: [Vec<f32>; MAX_CHANNELS],
 }
 
@@ -94,9 +74,6 @@ impl Default for Echo {
 
 impl Echo {
     /// One sample through one channel's loop, returning the repeat.
-    ///
-    /// `config` is handed in rather than read off `self` because it is one
-    /// block's worth of glided parameters, held still for the whole of it.
     #[inline]
     fn step(&mut self, config: &Config, channel: usize, input: f32) -> f32 {
         let delayed = self.lines[channel].peek();
