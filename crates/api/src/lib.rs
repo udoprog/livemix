@@ -503,10 +503,8 @@ api::define! {
     }
 
     // Recording tracks. Appended rather than filed beside the requests they
-    // resemble, because wire identifiers are allocated in declaration order:
-    // inserting one here would silently renumber every endpoint below it, and a
-    // browser held open across the change would go on asking for what its number
-    // used to mean.
+    // resemble: wire identifiers are allocated in declaration order, so inserting
+    // one would renumber every endpoint below it.
 
     pub type AddTrack;
     impl Endpoint for AddTrack {
@@ -643,10 +641,7 @@ api::define! {
         impl Event for SpectraBody;
     }
 
-    // Appended at the very end for the reason spelled out above the tracks
-    // block: identifiers are allocated in declaration order, so the only place a
-    // new one can go without renumbering something a browser is already asking
-    // for is after everything else.
+    // Appended at the very end, for the reason spelled out above the tracks block.
 
     pub type OpenLogs;
     impl Endpoint for OpenLogs {
@@ -688,9 +683,6 @@ macro_rules! id {
     ) => {
         $(
             $(#[doc = $doc])*
-            ///
-            /// Identifiers are opaque 64-bit numbers, stored directly as
-            /// integers in the database and displayed as URL-safe base64.
             #[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
             #[repr(transparent)]
             $vis struct $name(u64);
@@ -701,18 +693,6 @@ macro_rules! id {
             /// the stored JSON, which is what every `*_config` table holds —
             /// carries the URL-safe base64 that identifier is called everywhere
             /// a person reads one.
-            ///
-            /// Hand-written rather than `#[musli(transparent)]` for exactly
-            /// that: a transparent `u64` put a bare number in the column, which
-            /// is not what the identifier is *named* by anywhere else — not in a
-            /// key (`window[0x1f]` is `RawId`'s own spelling), not in a log, not
-            /// in a filename, and not in the token a surface stores a control
-            /// under. A row that has to be read against a running mixer is worth
-            /// the two lines.
-            ///
-            /// One impl over any mode rather than one per mode, tested with
-            /// `TypeId` the way musli tests its own (`impls::platform_tag`), so
-            /// a mode this crate has never heard of still gets an answer.
             impl<M> Encode<M> for $name
             where
                 M: 'static,
@@ -838,15 +818,10 @@ macro_rules! id {
                     use ::base64::Engine as _;
                     let mut bytes = [0u8; 8];
 
-                    // **Exactly eight bytes, or it is not an identifier.**
-                    // `decode_slice` fills what it can and leaves the rest of
-                    // the buffer as it found it, which here is zeroed — so
-                    // without this a short string decodes to a perfectly valid
-                    // identifier that is not the one written down, and the empty
-                    // string decodes to zero. Both are a wrong answer where the
-                    // only useful answer is a refusal: an identifier is looked
-                    // up, and one that names the wrong thing is worse than one
-                    // that names nothing.
+                    // Exactly eight bytes, or it is not an identifier:
+                    // `decode_slice` fills what it can and leaves the rest zeroed,
+                    // so a short string would decode to a valid identifier that is
+                    // not the one written down.
                     let written = ::base64::engine::general_purpose::URL_SAFE_NO_PAD
                         .decode_slice(s.as_bytes(), &mut bytes)?;
 
@@ -911,11 +886,6 @@ id! {
     /// A persistent link between a livemix port and an external PipeWire port.
     pub struct GraphLinkId;
     /// One instantiated plugin in a chain.
-    ///
-    /// Plugins are stored one table per host kind, so an identifier is only
-    /// unique within its own table. Everything that names a plugin names it as
-    /// a [`ChainHost`] and a [`PluginId`] together, so uniqueness across tables
-    /// is never relied on.
     pub struct PluginId;
     /// One saved way of looking at the mixer.
     pub struct SessionId;
@@ -928,94 +898,31 @@ id! {
     /// One take: a stretch of one recording, placed on one lane.
     pub struct SnippetId;
     /// One recording: a file on the disk, and what it holds.
-    ///
-    /// Separate from the takes that play it, because one recording may be played
-    /// by several — a cut leaves two over one recording and a copy makes a third,
-    /// none of which touches a byte of audio.
-    ///
-    /// The identifier travels into the filename the recording is written under
-    /// (see `livemix::tracks::file`), which is safe without escaping because
-    /// every identifier here prints as URL-safe base64. That is also what keeps
-    /// two recordings started in the same millisecond apart.
     pub struct RecordingId;
     /// One mixer of the workspace: a name, which strips it shows and how many
     /// at a time.
-    ///
-    /// Opaque and drawn at random for the same reason a [`WindowId`] is: a
-    /// session is looked at from more than one screen, and a mixer numbered one
-    /// past the highest is two browsers opening one at the same moment and each
-    /// taking the other's stored arrangement for its own.
     pub struct MixId;
     /// One control surface of the workspace: a grid of live references to
     /// controls that live somewhere else.
-    ///
-    /// Opaque and drawn at random for the reason a [`MixId`] is: a session is
-    /// looked at from more than one screen, and a surface numbered one past the
-    /// highest is two browsers each taking the other's arrangement for its own.
     pub struct SurfaceId;
     /// One control surface: what it is called, what it looks like, and which of
     /// the desk's ports are joined to it.
-    ///
-    /// Opaque and drawn at random for the reason a [`SurfaceId`] is: what it
-    /// names is a thing somebody made, not anything the graph handed out.
     pub struct ControllerId;
     /// One mapping: a message from a device, and the control it moves.
-    ///
-    /// Opaque and drawn at random for the reason a [`ControllerId`] is.
     pub struct MidiBindingId;
     /// One livemix instance this one is joined to.
-    ///
-    /// This machine's own name for a link, and only this machine's: a peer is
-    /// configured on one side and the far end has no row for this one. Drawn at
-    /// random rather than derived from the address, so that a desk moved to
-    /// another port is the same peer.
     pub struct PeerId;
     /// One livemix *install*, as every machine it has ever been joined to knows
     /// it.
-    ///
-    /// **Not a [`PeerId`], and the two must not be confused.** That one is this
-    /// machine's private name for a link it configured, so the end that answered
-    /// has none — which is fine for saying where a link stands and useless for
-    /// anything that has to be *stored* against the far machine. A subscription
-    /// is exactly that, and either end may be the one holding it, so what it is
-    /// keyed by has to be a name both ends have.
-    ///
-    /// Said in the greeting, generated once beside the key, and drawn at random
-    /// rather than derived from anything: a host name is not unique on a stage,
-    /// an address changes when a desk is moved, and the key is a credential that
-    /// has no business in a row or a log.
     pub struct MachineId;
     /// One box of the workspace that several windows take turns in.
-    ///
-    /// A region is *found* rather than stored (it is the set of windows naming
-    /// it, and it exists for as long as more than one of them does), so this
-    /// names nothing that has a row of its own. Drawn at random for the reason a
-    /// [`WindowId`] is: two screens making a tab group at the same moment must
-    /// not make the same one.
     pub struct RegionId;
     /// One window of the workspace.
-    ///
-    /// Opaque, like every identifier here, and for a reason worth stating: a
-    /// window used to be identified by *what it showed*, so its identity changed
-    /// shape every time a new kind of window was added, and no two windows
-    /// showing the same thing could exist. What a window shows is now something
-    /// it carries rather than something it is, and an invariant like "settings
-    /// opens in the window already showing settings" is a question asked of the
-    /// windows that exist rather than a property of the number naming one.
     pub struct WindowId;
 }
 
 /// An identifier with the kind stripped off, as a [`ConfigKey`] segment carries
 /// one.
-///
-/// Written `0x` and lower-case hex, which is what tells it from the two other
-/// things that can stand between brackets: an index is decimal and a field
-/// cannot begin with a digit. It carries no kind, because a key is only ever
-/// read by something that already knows what it is a path *into* (`window[0x…]`
-/// is a window whatever else is in the database), and a kind travelling with
-/// the number was one more thing that had to agree for a key to resolve.
-///
-/// Converting to and from a concrete identifier is [`From`] and never fails.
 #[derive(Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(transparent)]
 pub struct RawId(u64);
@@ -1061,15 +968,13 @@ impl FromStr for RawId {
     type Err = ParseRawIdError;
 
     fn from_str(input: &str) -> Result<Self, Self::Err> {
-        // The prefix is required rather than merely allowed: without it a hex
-        // identifier of all digits would read as an index, and the two would
-        // name different members of the same key.
+        // The prefix is required rather than merely allowed, or an all-digit hex
+        // identifier would read as an index.
         let Some(hex) = input.strip_prefix("0x") else {
             return Err(ParseRawIdError::MissingPrefix);
         };
 
-        // Lower case only, so one identifier has one spelling and two keys
-        // naming the same thing compare equal as text as well as as keys.
+        // Lower case only, so two keys naming the same thing compare equal as text.
         if hex.is_empty() || hex.bytes().any(|b| b.is_ascii_uppercase()) {
             return Err(ParseRawIdError::InvalidId);
         }
@@ -1080,15 +985,9 @@ impl FromStr for RawId {
 }
 
 /// Why a [`RawId`] could not be parsed.
-///
-/// It carries no detail of the text, and is `Copy` for the same reason
-/// [`ConfigKeyErrorKind`] is: a key reports a kind and a byte offset, and one
-/// error in the chain that was not `Copy` would take that from all of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParseRawIdError {
-    /// No `0x` in front of it.
     MissingPrefix,
-    /// Not lower-case hex that fits in a 64-bit identifier.
     InvalidId,
 }
 
@@ -1108,10 +1007,6 @@ impl core::error::Error for ParseRawIdError {}
 
 impl SessionId {
     /// The session a client joins when it has chosen none.
-    ///
-    /// Zero, so a client that names nothing and a client that names the default
-    /// are asking for the same thing. It is configured like any other session
-    /// but cannot be removed, which is what makes it somewhere to fall back to.
     pub const DEFAULT: Self = Self::EMPTY;
 
     /// Whether this is the default session, the one session that always exists.
@@ -1122,46 +1017,23 @@ impl SessionId {
 }
 
 /// Which set of application-level settings a key belongs to.
-///
-/// The same `key`/`payload` pair means two different things depending on this:
-/// a global setting is one row for the whole machine, a session setting is one
-/// row per session. A client only ever reads or writes the settings of the
-/// session it has joined, so nothing outside the server names a session to
-/// address them.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text)]
 pub enum ConfigScope {
-    /// Stored once for everyone: what livemix is doing, rather than how it is
-    /// being looked at.
     #[musli(Text, name = "global")]
     Global,
-    /// Stored per session: what one surface is showing.
     #[musli(Text, name = "session")]
     Session,
 }
 
 /// One row of one keyed configuration table: what a raw settings view is aimed
 /// at.
-///
-/// **Everything livemix stores keyed is here**, because everything livemix
-/// stores keyed is stored the same way — a `<thing>_config` table of key against
-/// JSON payload — and a surface that reads one of them can read all of them.
-/// What tells them apart is which row, which is the identifiers below.
-///
-/// [`RawTarget::Global`] and [`RawTarget::Session`] are the two application-level
-/// scopes said in this vocabulary; see [`ConfigScope`], which is the same
-/// distinction made where a *write* names it. A session names none, for the
-/// reason a write does not: a client only ever reads the session it has joined.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 #[musli(Text, tag = "type")]
 pub enum RawTarget {
-    /// The `config` table: settings for the machine.
     #[default]
     #[musli(Text, name = "global")]
     Global,
-    /// The `session_config` table, for the session this client has joined: the
-    /// session's own name and colours beside the documents its surface is
-    /// showing.
     #[musli(Text, name = "session")]
     Session,
     #[musli(Text, name = "port")]
@@ -1170,27 +1042,18 @@ pub enum RawTarget {
     Bus { id: BusId },
     #[musli(Text, name = "dca")]
     Dca { id: DcaId },
-    /// One send: `bus_input_link_config`, keyed by the pair it joins.
     #[musli(Text, name = "send")]
     Send { bus: BusId, port: PortId },
-    /// One bus destination: `bus_output_link_config`.
     #[musli(Text, name = "bus-output")]
     BusOutput { bus: BusId, port: PortId },
-    /// One direct out: `port_output_link_config`, which is a delivery with the
-    /// bus taken out of it.
     #[musli(Text, name = "direct-out")]
     DirectOut { from: PortId, to: PortId },
-    /// One effect: `port_plugins`/`bus_plugins` settings, which is where it
-    /// stands in its chain *and* every parameter it has stored.
     #[musli(Text, name = "plugin")]
     Plugin { host: ChainHost, id: PluginId },
     #[musli(Text, name = "track")]
     Track { id: TrackId },
-    /// One take: `snippet_config`.
     #[musli(Text, name = "snippet")]
     Snippet { id: SnippetId },
-    /// One recording: `recording_config`, which is everything about the file it
-    /// names.
     #[musli(Text, name = "recording")]
     Recording { id: RecordingId },
 }
@@ -1198,10 +1061,6 @@ pub enum RawTarget {
 impl RawTarget {
     /// Whether this is one of the two application-level scopes, which are the
     /// only rows anything *removes*.
-    ///
-    /// Everywhere else off is a written `0` and a missing key is the default, so
-    /// removing a row is not a thing a keyed table has a meaning for; see
-    /// [`RemoveConfigRequest`].
     #[inline]
     pub fn scope(self) -> Option<ConfigScope> {
         match self {
@@ -1213,18 +1072,6 @@ impl RawTarget {
 }
 
 /// One thing somebody *made* inside a session: a mixer, a control surface.
-///
-/// **The two rows of `session_config` that are worth handing to another
-/// session**, and the reason it is these two and nothing else: each is one
-/// keyed row holding one arrangement, and each *outlives the window it is drawn
-/// in* — so it is a thing rather than a state of the room. Everything else a
-/// session holds is either about the room (`layout`, `window[0x…]`, `dock.left`)
-/// or about the session itself (its name, its colours), and neither means
-/// anything anywhere but where it is.
-///
-/// Carries the identifier because that is how the row is keyed, and the key is
-/// the only thing that has to survive the trip; see [`SendToSessionRequest`],
-/// where it is a preference rather than a promise.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, tag = "type")]
 pub enum SessionItem {
@@ -1246,10 +1093,6 @@ impl SessionItem {
     }
 
     /// Which item a key names, if it names one at all.
-    ///
-    /// The inverse of [`SessionItem::key`], and what tells the two rows worth
-    /// sending from every other session-scoped key: they arrive by one door and
-    /// are sorted by answering here, exactly as [`window_of`] sorts a window's.
     #[inline]
     pub fn of(key: &ConfigKey) -> Option<Self> {
         if let Some(id) = mix_of(key) {
@@ -1263,9 +1106,6 @@ impl SessionItem {
 
     /// The same kind of thing under a fresh identifier: what a copy lands as
     /// where the one it asked for is already taken.
-    ///
-    /// Drawn at random rather than counted past the highest, which is the rule
-    /// both identifiers are made under in the first place — see [`MixId`].
     #[cfg(feature = "rand")]
     #[inline]
     pub fn redrawn(self) -> Self {
@@ -1291,34 +1131,20 @@ impl SessionItem {
 }
 
 /// Anything carrying a fader that a client can move.
-///
-/// Every strip moves through the one `UpdateState` request, and this is what
-/// that request names.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, tag = "type")]
 pub enum ControlTarget {
     #[musli(Text, name = "port")]
     Port { id: PortId },
-    /// One source feeding a bus. A bus's output side carries no fader of its
-    /// own, it is the fader that everything through the bus passes, so only the
-    /// input side is a control target.
     #[musli(Text, name = "bus-input")]
     BusInput { bus: BusId, port: PortId },
     #[musli(Text, name = "bus")]
     Bus { id: BusId },
-    /// A DCA. It carries no signal, but it carries a fader, and everything that
-    /// moves a fader moves this one the same way, which is what lets one
-    /// request shape serve every strip on the surface.
     #[musli(Text, name = "dca")]
     Dca { id: DcaId },
 }
 
 /// What a DCA is assigned to.
-///
-/// A narrower set than [`ControlTarget`] on purpose: a DCA rides a strip's own
-/// fader, and a bus's input side is a send rather than a strip, so there is no
-/// fader there for a DCA to be riding. Making that a fact about the type rather
-/// than a rule enforced at each layer is what keeps the four of them agreeing.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, tag = "type")]
 pub enum DcaTarget {
@@ -1341,19 +1167,6 @@ impl DcaTarget {
 }
 
 /// A strip livemix offers to the desktop as a volume control.
-///
-/// [`ControlTarget`] minus the send, and a type of its own for the reason
-/// [`DcaTarget`] is one: a send is a route into a bus rather than a channel
-/// anybody would look for in a panel. What a desktop volume widget is *for* is
-/// the handful of things a user thinks of as "the sound" — a microphone, the
-/// speakers, a group — and every one of those is a strip with a fader of its
-/// own. Offering the sends as well would fill the panel with the mixer's
-/// internals.
-///
-/// Its text form is what names one over D-Bus (`se.tedro.Livemix.Tray`), where
-/// there is no room for a tagged enum: `port:1`, `bus:2`, `dca:3`. Parsed back
-/// through [`FromStr`], so the panel's press and the mixer's model name the same
-/// strip.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, tag = "type")]
 pub enum DesktopTarget {
@@ -1410,18 +1223,6 @@ impl FromStr for DesktopTarget {
 }
 
 /// What a recording track is bound to.
-///
-/// The same two members [`DcaTarget`] names, and a type of its own all the same,
-/// because it narrows for a different reason: a DCA is excluded from a DCA's
-/// assignments to keep one fader from riding another, where a track taps a
-/// *signal* and so names the two things that carry one. Two rules that happen to
-/// arrive at the same pair today, and nothing that would keep them there if
-/// either changed.
-///
-/// A send is deliberately not among them even though it has a tap of its own. A
-/// send is a route rather than a strip, and the four points it could be tapped
-/// at are the source port's — which is already a target here, so offering both
-/// would be two ways of naming one signal.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, tag = "type")]
 pub enum TrackTarget {
@@ -1443,10 +1244,6 @@ impl TrackTarget {
     }
 
     /// The chain this track's tap points sit around.
-    ///
-    /// A track's [`Insertion`] is read against the same two chains a plugin is
-    /// placed in, so resolving one to the other is asked here rather than at
-    /// each of the three walks that has to do it.
     #[inline]
     pub fn chain_host(self) -> ChainHost {
         match self {
@@ -1471,37 +1268,12 @@ impl TrackTarget {
 pub enum SampleTarget {
     #[musli(Text, name = "port")]
     Port { id: PortId },
-    /// One source feeding a bus, metered where its fader taps it. See
-    /// [`ControlTarget::BusInput`].
     #[musli(Text, name = "bus-input")]
     BusInput { bus: BusId, port: PortId },
     #[musli(Text, name = "bus")]
     Bus { id: BusId },
-    /// The signal as it leaves one plugin, which is the only point a plugin's
-    /// own analyzer can honestly be drawn over its curve.
-    ///
-    /// A target of its own rather than an [`Insertion`] on the host, because
-    /// there are only four of those and they sit around the *whole* chain: a
-    /// plugin in the middle of one has no point among them, and asking for the
-    /// nearest is asking to be shown a different signal. Every other target has
-    /// four taps and this has exactly one, so the [`Insertion`] carried beside
-    /// it is [`Insertion::Unknown`]: not a choice that was left unmade, but a
-    /// question a plugin does not have.
     #[musli(Text, name = "plugin")]
     Plugin { host: ChainHost, id: PluginId },
-    /// The signal one of a plugin's outputs is producing.
-    ///
-    /// **A meter and not a spectrum.** [`SampleTarget::Plugin`] is the one point
-    /// a plugin's *analyzer* can honestly be drawn at; an output is one of
-    /// several things a plugin makes, and each of them is a channel somebody
-    /// routes — so each has a level beside its name in the matrix, exactly as a
-    /// port's channel does. `output` indexes the descriptor, `0` being the main
-    /// signal.
-    ///
-    /// **What is not rendered reads silence**, and that is the honest answer: an
-    /// output nothing carries on with and nothing taps is not computed at all,
-    /// and running a reverb's wet stage to draw a bar nobody is listening to
-    /// would be the picture deciding what the DSP does.
     #[musli(Text, name = "plugin-out")]
     PluginOut {
         host: ChainHost,
@@ -1512,16 +1284,6 @@ pub enum SampleTarget {
 
 impl SampleTarget {
     /// The point a spectrum of this target is keyed at.
-    ///
-    /// A plugin hands the chain one signal and so has one tap; everything else
-    /// is asked which of its four points is meant. Both ends of the wire resolve
-    /// it through here, so there is nothing for them to disagree about.
-    ///
-    /// A plugin with several outputs does not change that: it is read at
-    /// whichever one the chain carries on with (see [`SetPluginOutputRequest`]),
-    /// because that is what the slot contributed. The others leave the chain
-    /// entirely, and something reading one is reading the destination it went
-    /// to.
     #[inline]
     pub fn tap(self, insertion: Insertion) -> Insertion {
         match self {
@@ -1532,50 +1294,32 @@ impl SampleTarget {
 }
 
 /// What a plugin chain is attached to.
-///
-/// This is what selects which pair of tables a plugin lives in, `port_plugins`
-/// or `bus_plugins`, so it is never itself a stored column. Nothing in the
-/// schema is polymorphic over it.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, tag = "type")]
 pub enum ChainHost {
-    /// The chain of an input or output port.
     #[musli(Text, name = "port")]
     Port { id: PortId },
-    /// The chain of a mix bus, around its fader.
     #[musli(Text, name = "bus")]
     Bus { id: BusId },
 }
 
 /// Which builtin plugin an instance is.
-///
-/// Serialized as the text the user sees, `builtin:<name>`, so the database says
-/// what a row is without a discriminant table to consult. Only builtin plugins
-/// exist today; the prefix is what leaves room for anything else.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PluginKind {
-    /// A parametric equalizer with switchable high-pass and low-pass filters.
     #[musli(Text, name = "builtin:eq")]
     Eq,
-    /// A compressor with a soft knee.
     #[musli(Text, name = "builtin:compressor")]
     Compressor,
-    /// A downward expander, which at high ratios is a noise gate.
     #[musli(Text, name = "builtin:expander")]
     Expander,
-    /// An algorithmic reverb, carrying its dry and wet signals separately.
     #[musli(Text, name = "builtin:reverb")]
     Reverb,
-    /// A source of noise or a tone, mixed over whatever it was handed.
     #[musli(Text, name = "builtin:generator")]
     Generator,
-    /// A peak limiter with lookahead, which holds a ceiling rather than a ratio.
     #[musli(Text, name = "builtin:limiter")]
     Limiter,
-    /// A plain time offset, for aligning one source against another.
     #[musli(Text, name = "builtin:align")]
     Align,
-    /// An echo: a delay that feeds back, damped as it repeats.
     #[musli(Text, name = "builtin:delay")]
     Delay,
 }
@@ -1680,40 +1424,6 @@ impl ::sqll::BindValue for PluginKind {
 }
 
 /// Everything a keyed configuration value can be.
-///
-/// **`musli::value::Value` rather than an enum of our own.** A stored setting is
-/// a number, a flag or a name, and a type that says so already exists in a
-/// dependency this crate already has — one that reads a number written either
-/// way as either, which is what an enum of ours had to be taught.
-///
-/// **The allocator is pinned, so this is an alias and not the type itself.** A
-/// value is a leaf — a number, a flag, a name — and nothing is gained by
-/// threading an allocator through the model for it, so every one of the couple
-/// of hundred places a value is named would say `Global` and say it identically.
-/// Written once here, they say what they mean and there is one place to change
-/// should a value ever need an allocator of its own. Anything genuinely generic
-/// over the allocator names `musli::value::Value` directly.
-///
-/// **Decoding one asks the decoder what it is looking at**, which only a
-/// self-describing format can answer — so the websocket negotiates
-/// [`Format::Descriptive`] (`crates/web/src/main.rs`) where it would otherwise
-/// speak `musli::wire`. That is safe to rely on because neither peer may write
-/// anything until the format is settled, the opening burst of state included.
-/// Every wire type carrying a value says `#[musli(global)]`, since the allocator
-/// has to be pinned for one to live in a derived struct.
-///
-/// In the database it is JSON, which is the other place a value is written
-/// down; see [`ValueExt::to_json`] and [`value_from_json`].
-///
-/// [`Format::Descriptive`]: musli_web::api::Format::Descriptive
-///
-/// **What survives is the reading, not the storage class.** JSON cannot tell
-/// `120` from `120.0`, so a real written whole comes back as an integer — which
-/// is why every accessor below is forgiving about which it was given, and why
-/// nothing compares two values for equality to decide whether a setting moved.
-/// What a value *means* is not its own business either: for a plugin the
-/// parameter descriptor says whether `1` is a boolean or the second variant of
-/// an enum, and for a port the key does.
 pub type Value = musli::value::Value<Global>;
 
 /// The allocator every [`Value`] is held in. Exported because the bounds that
@@ -1722,28 +1432,8 @@ pub use musli::alloc::Global;
 
 /// Reading a [`Value`] as the handful of things livemix stores in one, and
 /// writing one down.
-///
-/// An extension trait rather than free functions, because these read at the call
-/// site the way an enum's accessors would — and because what they add is
-/// *forgiveness*: a value musli cannot decode as what was asked for is a setting
-/// left at its default here, never a load that fails.
 pub trait ValueExt {
     /// The value as whatever it was written from.
-    ///
-    /// **The one door**: every reading below is this with the type filled in,
-    /// and anything a `*_config` table holds that is not a scalar — a graph
-    /// link's rule, a versioned settings envelope — comes back through it too.
-    /// A type is read out of a stored value by implementing [`musli::Decode`]
-    /// in [`Text`] mode, rather than by a helper here that spells out the
-    /// same conversion by hand.
-    ///
-    /// **Text mode, matching [`Self::to_json`]**, so a value written by
-    /// `musli::json` and read by this is the same value: named fields rather
-    /// than field order, and an enum spelled as the word the column holds.
-    ///
-    /// `None` for anything that does not decode, which reads as an absent row
-    /// and therefore as the key never having been written — the same
-    /// forgiveness a key with no [`ConfigField`] is given.
     fn decode<'de, T>(&'de self) -> Option<T>
     where
         T: Decode<'de, Text, Global>;
@@ -1765,20 +1455,10 @@ pub trait ValueExt {
     fn as_string(&self) -> Option<String>;
 
     /// The value as the JSON one row of a `*_config` table holds.
-    ///
-    /// **Every keyed table stores JSON**, so a database livemix wrote can be
-    /// read by anything that reads JSON rather than only by something that knows
-    /// which storage class each key was written with. `None` for a value with no
-    /// JSON of its own, which nothing keyed produces.
     fn to_json(&self) -> Option<String>;
 
     /// The same JSON as [`Self::to_json`], laid out to be read: two spaces per
     /// level of nesting, one member to a line.
-    ///
-    /// It is the same encoder writing the same value, so what is laid out here
-    /// and what a row holds are the one document rather than two spellings of
-    /// it — which is what makes it safe for a surface to show this and save
-    /// what [`Self::to_json`] writes.
     fn to_pretty_json(&self) -> Option<String>;
 }
 
@@ -1827,39 +1507,16 @@ impl ValueExt for Value {
 }
 
 /// One graph link, as the keyed row on its port holds it.
-///
-/// **A keyed value is not only a scalar.** The rule is a tree and the rest is
-/// three small fields, so what the row holds is the whole of a link as one JSON
-/// object — which is what a keyed value being `musli::value::Value` and a column
-/// being JSON together buy: a table of its own would be five columns and an
-/// index, for something that belongs to exactly one port and is only ever asked
-/// for by that port.
-///
-/// The port itself is not in here: it is the row the value sits on.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub struct GraphLinkConfig {
-    /// Which channel of the port the link is attached to; `0` for a mono port.
     pub channel: u32,
-    /// The direction of the livemix port, which decides which side of the graph
-    /// the far end is looked for on.
     pub direction: Direction,
-    /// What this link is looking for, over the properties a graph port and its
-    /// owning node publish.
     pub rule: Rule,
-    /// Whether the link is active.
     pub enabled: bool,
 }
 
 /// Write something down as a [`Value`], so a keyed row can hold it.
-///
-/// The counterpart of [`ValueExt::decode`], and a free function where that is a
-/// method because it is the *source* type this is about rather than the value:
-/// there is nothing to call it on yet.
-///
-/// **Text mode, matching [`ValueExt::to_json`]**, so the JSON in the column is
-/// keyed by name rather than by field order — a row a person can read, and one
-/// a later build can grow a field in.
 #[inline]
 pub fn value_of<T>(value: &T) -> Option<Value>
 where
@@ -1869,31 +1526,6 @@ where
 }
 
 /// A value read back out of a `*_config` table.
-///
-/// `None` for JSON this build cannot read, which reads as an absent row and
-/// therefore as the key's default — the same forgiveness a key with no
-/// [`ConfigField`] is given.
-///
-/// **Text mode, matching [`ValueExt::to_json`]**: `musli::json` speaks it, so a
-/// value written by one and read by the other is the same value — **with one
-/// exception, which has already cost a feature.**
-///
-/// An **externally tagged** enum does not survive the trip. `{"strip": {…}}`
-/// nests its payload into an inner object, and what comes back does not decode
-/// to the type that wrote it. It round-trips through `musli::value` alone, so
-/// a test that stops at [`value_of`] proves nothing about the column — which is
-/// exactly how every MIDI mapping came to be dropped at load while a test named
-/// `a_mapping_round_trips_through_its_row` passed. See [`crate::MidiMapping`].
-///
-/// Safe: scalars, strings, plain structs, unit-only enums (a bare string), and
-/// enums tagged internally with `#[musli(tag = "…")]` **whose variants carry
-/// named fields**. An internally tagged *tuple* variant is worse still and does
-/// not even survive [`value_of`] — see [`crate::ControlStrip`] for the full
-/// three-shape table.
-///
-/// **A persisted type holding any enum variant that carries something needs a
-/// round-trip test through this function rather than through `Value`**, which
-/// is what [`crate::stored`]'s guard is.
 #[inline]
 pub fn value_from_json(text: &str) -> Option<Value> {
     musli::json::from_str::<Value>(text).ok()
@@ -1901,22 +1533,14 @@ pub fn value_from_json(text: &str) -> Option<Value> {
 
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Direction {
-    /// The port is in the input direction.
     #[musli(Text, name = "in")]
     Input,
-    /// The port is in the output direction.
     #[musli(Text, name = "out")]
     Output,
 }
 
 impl Direction {
     /// The direction something facing this one has.
-    ///
-    /// A livemix input is fed by a graph *output*, and a livemix output feeds a
-    /// graph *input*. Stated once because both the server, when it decides what
-    /// a link may reach, and every surface that lists what it reaches have to
-    /// agree about it, and a rule broad enough to name a whole node names both
-    /// sides of it.
     #[inline]
     pub fn opposite(self) -> Self {
         match self {
@@ -1944,8 +1568,6 @@ impl Direction {
     }
 
     /// Get a short string for the given direction.
-    ///
-    /// This is the same that's used when parsing the direction from a string.
     #[inline]
     pub fn short(&self) -> &'static str {
         match self {
@@ -2012,74 +1634,26 @@ impl ::sqll::BindValue for Direction {
 
 /// Where a signal is tapped, by a meter and analyzer, or by a bus route reading
 /// its source, relative to the fader and the plugin chains around it.
-///
-/// A channel strip runs `pre-fader chain -> fader -> post-fader chain`, which
-/// gives four distinct points a tap can sit at. The two `Effects` variants sit
-/// after the chain on their side of the fader; the two plain ones sit ahead of
-/// it. A host with no plugins in a chain makes the two variants on that side
-/// identical, which is why the plain ones remain the defaults.
-///
-/// The same type also records which of a host's two chains a *plugin* sits in.
-/// A plugin is only ever stored as `PreFader` or `PostFader`, there is no chain
-/// for it to sit after other than the one it is in, and everything that places
-/// plugins splits on [`Insertion::is_post_fader`] alone.
-///
-/// Serialized to the database as an integer via [`sqll::ty::Integer`]: the
-/// `Unknown` sentinel is encoded as `0`, `PreFader` as `1`, `PostFader` as `2`,
-/// `PreFaderEffects` as `3` and `PostFaderEffects` as `4`. `Unknown` behaves
-/// exactly as `PostFader` at runtime, so a defaulted or unrecognized value
-/// falls back to the safe post-fader default.
-///
-/// The variants are declared in signal order, so the derived ordering runs from
-/// the head of the strip to its tail.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Insertion {
-    /// Unknown/unspecified; encoded as `0` and treated as
-    /// [`Insertion::PostFader`].
     #[musli(Text, name = "unknown")]
     Unknown,
-    /// Ahead of the fader and ahead of the pre-fader chain: the raw signal as
-    /// the strip received it.
     #[musli(Text, name = "pre")]
     PreFader,
-    /// Ahead of the fader but after the pre-fader chain, so the chain's work is
-    /// included and the fader's is not.
     #[musli(Text, name = "pre-fx")]
     PreFaderEffects,
-    /// After the fader but ahead of the post-fader chain.
     #[musli(Text, name = "post")]
     PostFader,
-    /// After the fader and after the post-fader chain: the finished signal, as
-    /// it leaves the strip.
     #[musli(Text, name = "post-fx")]
     #[default]
     PostFaderEffects,
 }
 
 /// Where a plugin's detector reads, when it is keyed off another strip.
-///
-/// A link rather than a port identifier, and that is the whole reason it is
-/// stored as one. Which strip is only the first of three questions:
-///
-/// - **Where on it.** A key taken ahead of that strip's fader follows what the
-///   source *is*; one taken after it follows what the source is *contributing*:
-///   the difference between a microphone that is switched on and one that is
-///   being spoken into.
-/// - **Which channels.** A stereo source feeding a detector is the same
-///   question a source feeding a bus asks, and is answered the same way, by a
-///   [`ChannelMap`]. [`ChannelMap::AUTO`] is the natural fold, which is what an
-///   unset map means everywhere else.
-///
-/// Three fields with their own meanings is a row in a table of its own, not a
-/// column beside the plugin.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 pub struct Sidechain {
-    /// The port the detector reads. [`PortId::EMPTY`] is not keyed at all, and
-    /// is what every plugin is until it is told otherwise.
     pub port: PortId,
-    /// Where on that port's strip the key is tapped.
     pub insertion: Insertion,
-    /// Which of the source's channels reach which of the detector's.
     pub channels: ChannelMap,
 }
 
@@ -2109,41 +1683,10 @@ impl Sidechain {
 }
 
 /// Where one of a plugin's outputs is delivered, beyond the chain it sits in.
-///
-/// The other half of sidechain routing, and deliberately not the same shape as
-/// [`Sidechain`]. A detector has exactly one input, so a key is *one* link and
-/// making a second breaks the first; an output is a source like any other source
-/// in this mixer, so it may feed as many destinations as it is pointed at, and
-/// each of them is a row of its own.
-///
-/// A destination is an **output port**. It is not a bus: a bus takes its sources
-/// through the fader of the strip they sit on, and there is no fader on a tap:
-/// what a tap carries is the signal the plugin produced, at the level it
-/// produced it. Delivering that into a bus would put a send in the mix that no
-/// strip on the surface can be found to ride.
-///
-/// The tap does not follow the host strip's fader, its mute or its solo, for the
-/// same reason: it leaves the chain where the plugin is, which is *inside* the
-/// strip rather than at the end of it. That is what makes a reverb's wet output
-/// usable as a return feeding a different pair of speakers, which is the whole
-/// point of having one.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 pub struct PluginTap {
-    /// Which of the plugin's outputs this carries, as its descriptor indexes
-    /// them. Output `0` is the main signal, which also carries on down the
-    /// chain: tapping it is legitimate rather than a mistake — it is that
-    /// signal taken where the *plugin* is, which the strip's fader never
-    /// reaches. (A [`PortOutputUpdatedEvent`] is the other thing called a direct
-    /// out, and it is the opposite: it leaves at the end of the strip and does
-    /// carry the fader.)
     pub output: u8,
-    /// The output port it is delivered to.
     pub port: PortId,
-    /// Which of the plugin's channels reach which of the destination's.
-    ///
-    /// A map that assigns nothing delivers nothing, which is how a tap is
-    /// broken, exactly as unticking the last cell of a bus output link is.
-    /// [`ChannelMap::AUTO`] is the natural fold.
     pub channels: ChannelMap,
 }
 
@@ -2167,43 +1710,11 @@ impl PluginTap {
 
 /// Where a direct out reads its source until somebody moves it: as the channel
 /// finally leaves the strip.
-///
-/// A **direct out** is one input port delivered straight to an output port, with
-/// no bus in between; see [`PortOutputUpdatedEvent`]. It is the link a mixing
-/// desk has had for far longer than it has had a matrix, and it exists because a
-/// bus is a *mix*: sending one channel to one destination through one is a bus
-/// nobody named, a master fader nobody rides and two links where one would do —
-/// which is the ordinary case on a desktop, the microphone that goes to the call
-/// and nowhere else.
-///
-/// It carries **no fader**: what rides it is the source strip's own, which is
-/// the one on the surface. A level of its own would be a level with no strip
-/// anywhere to move it — the argument [`PluginTap`] makes about a bus, from the
-/// other end.
-///
-/// **This is the default, not the rule.** It was a constant for as long as there
-/// was nowhere to set one — a stored field nothing on any surface could set is a
-/// setting claimed and not offered — and a route reading somewhere earlier than
-/// the end of the strip is the ordinary pre-fader send every desk has, so the
-/// surface offers it and `port_output_links` carries the column. What is left
-/// here is what a route means when nobody has said otherwise, which is also what
-/// [`Insertion::Unknown`] resolves to on this link: every row written before the
-/// column existed has always read here.
-///
-/// Note that is *not* [`Insertion::Unknown`]'s general answer, which is
-/// [`Insertion::PostFader`]. A direct out is the one place the two differ, and
-/// it differs because reading a channel as it leaves the strip is what routing
-/// it somewhere ordinarily means.
 pub const DIRECT_OUT_INSERTION: Insertion = Insertion::PostFaderEffects;
 
 impl Insertion {
     /// Where a direct out carrying this reads, resolving the never-written
     /// sentinel to [`DIRECT_OUT_INSERTION`].
-    ///
-    /// One place, because both ends resolve it: a browser drawing the tap and
-    /// the audio thread reading it have to agree, and a point drawn on a surface
-    /// that is not the point the signal is taken from is a routing bug nothing
-    /// shows.
     #[inline]
     pub const fn direct_out(self) -> Self {
         match self {
@@ -2215,12 +1726,6 @@ impl Insertion {
 
 impl Insertion {
     /// How this is stored, as an integer.
-    ///
-    /// **One conversion, used by both homes a stored value has**: a column
-    /// (through [`sqll::BindValue`]) and a keyed row (through
-    /// [`Value::Int`]). Written twice, the two would eventually disagree
-    /// about a number, and a tap point read back as a different point is a
-    /// meter that quietly moved.
     #[inline]
     pub const fn to_stored(self) -> i64 {
         match self {
@@ -2259,9 +1764,6 @@ impl Insertion {
     pub const CHAINS: [Insertion; 2] = [Insertion::PreFader, Insertion::PostFader];
 
     /// Whether this insertion point sits after the fader.
-    ///
-    /// `PostFader`, `PostFaderEffects` and the `Unknown` sentinel all count as
-    /// post-fader, matching the default behavior applied to existing rows.
     #[inline]
     pub fn is_post_fader(self) -> bool {
         !matches!(self, Insertion::PreFader | Insertion::PreFaderEffects)
@@ -2269,10 +1771,6 @@ impl Insertion {
 
     /// Whether this insertion point sits after the plugin chain on its own side
     /// of the fader.
-    ///
-    /// A tap that does not is unaffected by anything in that chain, which is
-    /// what lets an analyzer show a signal as it was before an equalizer shaped
-    /// it.
     #[inline]
     pub fn has_effects(self) -> bool {
         matches!(
@@ -2282,29 +1780,15 @@ impl Insertion {
     }
 
     /// How many distinct points a signal can be tapped at.
-    ///
-    /// Four rather than five: `Unknown` is a decoding sentinel and answers the
-    /// predicates below exactly as [`Insertion::PostFader`] does, so it is the
-    /// same tap rather than one of its own.
     pub const TAPS: usize = 4;
 
     /// Which of the [`Insertion::TAPS`] points this one is.
-    ///
-    /// The pair of predicates *is* a tap's identity (two points a host cannot
-    /// tell apart are the same block), so the index is built from them rather
-    /// than from the variant, and two insertions that compare equal for tapping
-    /// cannot land in different slots.
     #[inline]
     pub fn tap_index(self) -> usize {
         (usize::from(self.is_post_fader()) << 1) | usize::from(self.has_effects())
     }
 
     /// The insertion point one of the [`Insertion::TAPS`] slots stands for.
-    ///
-    /// The inverse of [`Insertion::tap_index`], for anything that walks the
-    /// slots and has to name the point it is looking at. Out of range answers
-    /// with the default rather than failing, matching how every other stored
-    /// insertion decodes.
     #[inline]
     pub fn from_tap_index(index: usize) -> Insertion {
         match index {
@@ -2360,12 +1844,6 @@ impl Insertion {
 }
 
 /// One plugin, as the chain-placement rules below see it.
-///
-/// Both ends of the wire arrange a chain: the server because it owns it, the
-/// client because it applies a move to its own copy as it sends it, the change
-/// never being reported back to whoever made it. Two implementations of the
-/// arithmetic would be a plugin that jumps when the server's word arrives, so
-/// there is one, here, and each end says only what its own plugin is.
 pub trait ChainPlugin {
     fn plugin_id(&self) -> PluginId;
     fn insertion(&self) -> Insertion;
@@ -2384,17 +1862,6 @@ where
 }
 
 /// Where in a whole chain the `position`-th gap of one side lands.
-///
-/// A chain is one run holding both sides of the fader, so a gap addressed
-/// against a side has to be resolved against the run before anything can be put
-/// in it, including the empty cases, where the side being aimed at has no
-/// member to count from and the answer is the fader's own place in the run.
-///
-/// Shared because it is asked twice for what has to be one answer: by
-/// [`place_plugin`], moving something already in the chain, and by
-/// [`open_chain_gap`], making room for something the server has yet to name.
-/// The two disagreeing is a plugin that lands in a different slot on the screen
-/// that asked for it than on every other.
 pub fn chain_destination<P>(chain: &[P], insertion: Insertion, position: usize) -> usize
 where
     P: ChainPlugin,
@@ -2424,16 +1891,6 @@ where
 }
 
 /// Renumber a chain around a gap left free for a plugin about to arrive.
-///
-/// The one chain edit a client cannot apply as it sends it: the server names a
-/// plugin, so there is nothing to insert until it says what it called it, but
-/// the *numbering* is the client's to keep straight, and leaving it alone means
-/// the new plugin arrives holding a number one of its new neighbours also
-/// holds, and the two sort by whichever identifier the server happened to
-/// generate. Every existing member is therefore numbered as though it were
-/// already there, which is the arrangement the server will state.
-///
-/// Answers the number the gap has, which is the one the new plugin will carry.
 pub fn open_chain_gap<P>(chain: &mut [P], insertion: Insertion, position: u32) -> u32
 where
     P: ChainPlugin,
@@ -2458,10 +1915,6 @@ where
 
 /// Take a plugin out of a chain, leaving the rest numbered as if it had never
 /// been there.
-///
-/// The other half of a move across hosts; see [`attach_plugin`]. Answers the
-/// plugin itself, since the chain it is going into is the only thing that still
-/// wants it.
 pub fn detach_plugin<P>(chain: &mut Vec<P>, plugin_id: PluginId) -> Option<P>
 where
     P: ChainPlugin,
@@ -2476,15 +1929,6 @@ where
 }
 
 /// Put a plugin into a chain it is not already in, at one of its visible gaps.
-///
-/// Answers the number it ends up with, which is what a client that opened the
-/// gap is expecting it to have.
-///
-/// Separate from [`place_plugin`] because that one is a *move within* a chain,
-/// and has to take an index back when something travels toward the tail of the
-/// side it already occupies. Nothing arriving from elsewhere is in the run being
-/// counted, so there is no such correction to make; applying it anyway lands
-/// the plugin one slot above where it was dropped.
 pub fn attach_plugin<P>(
     chain: &mut Vec<P>,
     mut plugin: P,
@@ -2508,13 +1952,6 @@ where
 }
 
 /// Put a plugin in one of the visible gaps around the fader.
-///
-/// `position` addresses a gap in the chain before the dragged plugin is
-/// removed. Moving an item toward the tail of its current side therefore needs
-/// one index taken back after removal.
-///
-/// Reports whether anything moved, so a move onto the gap a plugin already
-/// occupies costs nothing.
 pub fn place_plugin<P>(
     chain: &mut Vec<P>,
     plugin_id: PluginId,
@@ -2566,9 +2003,8 @@ impl FromStr for Insertion {
             "pre-fx" => Ok(Insertion::PreFaderEffects),
             "post" => Ok(Insertion::PostFader),
             "post-fx" => Ok(Insertion::PostFaderEffects),
-            // The sentinel is what [`Insertion::short`] writes, so it has to be
-            // readable back: a row holding it would otherwise fail the load
-            // outright, which is the one thing reserving a sentinel is for.
+            // The sentinel is what [`Insertion::short`] writes, so it has to read
+            // back rather than fail the load.
             "unknown" => Ok(Insertion::Unknown),
             _ => Err(()),
         }
@@ -2594,29 +2030,11 @@ impl ::sqll::BindValue for Insertion {
 }
 
 /// What a lane does with a take that does not fit where the lane feeds.
-///
-/// A take is a stretch of a recording, and a recording has a width of its own —
-/// the width of whatever was tapped when it was made. Where a lane feeds is a
-/// strip with a width of its own too, and the two are only the same until
-/// something is repointed or a take is copied across.
-///
-/// **Refusing is the default**, and it is the same answer a take at the wrong
-/// sample rate already gets: silence with a reason on the surface beats audio
-/// that is quietly wrong. Reading a stereo file into a mono lane does not
-/// produce a mono mix of it — the frames are interleaved, so it comes out
-/// garbled and at half speed — which is exactly what a refusal is worth having.
-///
-/// Serialized to the database as an integer via [`sqll::ty::Integer`]: `Refuse`
-/// is `0`, which is also the "never written" sentinel every other stored enum
-/// here reserves, and the safe behaviour a defaulted row falls back to.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Fold {
-    /// Not played at all, and drawn as refused.
     #[musli(Text, name = "refuse")]
     #[default]
     Refuse,
-    /// Summed down or spread across, whichever the two widths call for — the
-    /// natural fold, which is what [`ChannelMap::AUTO`] means everywhere else.
     #[musli(Text, name = "natural")]
     Natural,
 }
@@ -2662,36 +2080,15 @@ impl ::sqll::BindValue for Fold {
 }
 
 /// What the samples in a recording's file are.
-///
-/// **livemix writes exactly one of these** — 32-bit float at the graph's own
-/// rate, because that is what it captured and there is nothing to decide. This
-/// exists for the files it did *not* write: a take imported from somewhere else
-/// is whatever the machine that made it produced, and a WAV read as the wrong
-/// format is not quietly a bit wrong, it is noise.
-///
-/// It is also *editable*, which is the part worth explaining. A WAV header says
-/// what it holds and is normally believed; a header that lies, or one written by
-/// something that rounded a rate, leaves a take that will not play with nothing
-/// to do about it. Saying what a file actually is costs one row and is the
-/// difference between a recording that is usable and one that is a red bar.
-///
-/// Serialized to the database as an integer via [`sqll::ty::Integer`]:
-/// [`SampleFormat::Float32`] is `0`, which is also the "never written" sentinel
-/// every other stored enum here reserves — and here the sentinel and the safe
-/// answer are the same thing, since every row livemix ever wrote is a float.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SampleFormat {
-    /// 32-bit float. What livemix records, and what a row nobody has edited is.
     #[musli(Text, name = "float32")]
     #[default]
     Float32,
-    /// 16-bit signed integer: the ordinary WAV, and most of what is imported.
     #[musli(Text, name = "int16")]
     Int16,
-    /// 24-bit signed integer, packed three bytes to a sample.
     #[musli(Text, name = "int24")]
     Int24,
-    /// 32-bit signed integer.
     #[musli(Text, name = "int32")]
     Int32,
 }
@@ -2708,9 +2105,6 @@ impl SampleFormat {
     ];
 
     /// How many bits one sample is written in.
-    ///
-    /// What a WAV header carries beside the format, and the only other thing
-    /// needed to open one; kept here so the two cannot come to disagree.
     #[inline]
     pub fn bits(self) -> u16 {
         match self {
@@ -2727,12 +2121,6 @@ impl SampleFormat {
     }
 
     /// What one sample divides by to reach the -1..1 a mixer works in.
-    ///
-    /// One for a float, which is already there. For an integer it is the
-    /// magnitude of the most negative value it can hold, which is the *larger*
-    /// of the two ends: dividing by the positive maximum instead lets a sample
-    /// at the negative rail come out past -1, and what is past -1 is clipping
-    /// invented by the reader.
     #[inline]
     pub fn scale(self) -> f32 {
         match self {
@@ -2744,10 +2132,6 @@ impl SampleFormat {
     }
 
     /// How this is stored, and how it is read back.
-    ///
-    /// **One conversion**, shared by both homes the value has — the keyed row
-    /// it lives in now, and the column it used to be. Two spellings of the same
-    /// mapping is how a format written by one path comes back as another.
     #[inline]
     pub fn to_stored(self) -> i64 {
         match self {
@@ -2790,59 +2174,26 @@ impl ::sqll::BindValue for SampleFormat {
 }
 
 /// Where a lane plays back, when that is not where it taps.
-///
-/// **A lane taps one place and feeds another.** The tap is where a take is
-/// captured from, and by default it is also where the take is heard — which is
-/// what makes a take play back through exactly what it was recorded through. A
-/// feed overrides the second half of that and nothing of the first: what is
-/// recorded is unchanged, and where it is heard moves.
-///
-/// It exists for the case a lane cannot otherwise express: summing every lane
-/// into one aux bus. Without it, the only place a take can be heard is the
-/// channel it came off, so a rough monitor mix of ten lanes is ten strips to
-/// ride rather than one.
-///
-/// It *replaces* the tap as a destination rather than adding to it, so there is
-/// one answer to where a lane is heard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 pub struct TrackFeed {
-    /// The strip it plays into.
     pub target: TrackTarget,
-    /// Where on that strip, read exactly as the tap's own point is.
     pub insertion: Insertion,
 }
 
 /// The channel layout of a port or a bus: mono (one channel) or stereo (two).
-///
-/// A stereo port is backed by two PipeWire ports behind a single fader, and is
-/// patched and routed a channel at a time. A bus's layout is the width its
-/// routes fold through by default (see [`ChannelMap`]): a mono bus sums a
-/// stereo source on the way through, a stereo bus keeps both channels apart.
-///
-/// Serialized to the database as an integer via [`sqll::ty::Integer`]: the
-/// `Unknown` sentinel is encoded as `0`, `Mono` as `1` and `Stereo` as `2`.
-/// Both `Unknown` and `Mono` are one channel at runtime (see
-/// [`Kind::channels`]), so a defaulted or unrecognized value falls back to the
-/// safe mono default.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
-    /// Unknown/unspecified; encoded as `0` and treated as mono.
     #[musli(Text, name = "unknown")]
     Unknown,
-    /// A single channel.
     #[default]
     #[musli(Text, name = "mono")]
     Mono,
-    /// Two channels, left and right.
     #[musli(Text, name = "stereo")]
     Stereo,
 }
 
 impl Kind {
     /// The number of channels in this layout.
-    ///
-    /// The `Unknown` sentinel counts as one channel, matching the default
-    /// applied to existing rows.
     #[inline]
     pub fn channels(self) -> usize {
         match self {
@@ -2930,42 +2281,17 @@ impl ::sqll::BindValue for Kind {
 }
 
 /// What a port carries: blocks of samples, or a sequence of MIDI events.
-///
-/// **Decided when the port is made, and never afterwards.** Widening a mono port
-/// to stereo adds a graph port beside the one that is there; changing what a
-/// port *carries* would renegotiate a format under a running graph and take
-/// every route through the port with it, so there is deliberately no request
-/// that sets this. It rides on [`AddPortRequest`] and on nothing else, and the
-/// honest gesture for changing one's mind is removing the port and making
-/// another.
-///
-/// [`Kind`] is the other half of what a port is, and the two are not
-/// independent: a sequence has no channel layout, so a MIDI port is always
-/// [`Kind::Mono`] and nothing reads it. The sixteen channels inside a MIDI
-/// stream are a property of the *events*, not of the port carrying them, which
-/// is why they are not a layout here.
-///
-/// Serialized to the database as an integer via [`sqll::ty::Integer`], with
-/// `Audio` as the zero: a row written before ports had a signal reads back as
-/// the audio port it has always been, and so does a value from a build that
-/// knows a signal this one does not.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Signal {
-    /// Blocks of `f32` samples, at the graph's rate.
     #[default]
     #[musli(Text, name = "audio")]
     Audio,
-    /// A sequence of MIDI events, timestamped within the cycle that carries
-    /// them.
     #[musli(Text, name = "midi")]
     Midi,
 }
 
 impl Signal {
     /// Whether this is a MIDI signal.
-    ///
-    /// The question is asked far more often than its opposite — every phase of
-    /// a cycle asks it once — so it is the one spelled out.
     #[inline]
     pub fn is_midi(self) -> bool {
         matches!(self, Signal::Midi)
@@ -3040,32 +2366,13 @@ impl ::sqll::BindValue for Signal {
 }
 
 /// Whether a strip draws a MIDI meter beside its audio one.
-///
-/// **A setting rather than a deduction**, because the deduction on its own is
-/// not enough to be worth having. `Crossing::of` in the routing matrix voids any
-/// pairing whose two ends carry different signals, so nothing that is routed can
-/// ever make a channel carry MIDI that its own [`Signal`] did not already say it
-/// carried: an automatic rule reading what is fed into a bus is dead code that
-/// reads as live. See `routing::a_midi_source_and_an_audio_bus_do_not_join`,
-/// which is what proves it rather than this comment.
-///
-/// So [`MidiMeter::Auto`] is that deduction, and the two beside it are what the
-/// setting is for: a hand saying a channel carries messages when nothing livemix
-/// can see says so, or saying it does not when the signal says it does.
-///
-/// Serialized to the database as an integer via [`sqll::ty::Integer`], with
-/// `Auto` as the zero, so a row written before this existed reads back as the
-/// behaviour it had then.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MidiMeter {
-    /// Draw one when the channel's own [`Signal`] is [`Signal::Midi`].
     #[default]
     #[musli(Text, name = "auto")]
     Auto,
-    /// Draw one whatever the channel carries.
     #[musli(Text, name = "on")]
     On,
-    /// Draw none, even on a channel that carries nothing else.
     #[musli(Text, name = "off")]
     Off,
 }
@@ -3073,11 +2380,6 @@ pub enum MidiMeter {
 impl MidiMeter {
     /// Whether a channel carrying `signal` draws a MIDI meter under this
     /// setting.
-    ///
-    /// The whole of the rule, in the one place every view asking the question
-    /// reads it: a strip, a matrix row and a control all draw the same channel,
-    /// and three copies of a three-armed match is how two of them come to
-    /// disagree.
     #[inline]
     pub fn draws(self, signal: Signal) -> bool {
         match self {
@@ -3163,24 +2465,6 @@ impl ::sqll::BindValue for MidiMeter {
 pub const MAX_CHANNELS: usize = 2;
 
 /// Which of a port's channels are inverted, one bit each.
-///
-/// Polarity inversion is multiplication by −1: broadband, and free. It is the
-/// first thing reached for when two microphones on one source disagree about
-/// which way is up (a snare mic above the drum against one below it, a cabinet
-/// mic against a DI), because summing those cancels the fundamental and the
-/// source goes thin. It is *not* phase alignment, which is a matter of arrival
-/// time and wants the delay in `plugins::align` instead; flipping is what is
-/// tried first because it costs nothing.
-///
-/// Per channel rather than per port, because the two sides of a stereo pair can
-/// arrive from different preamps and only one of them be wrong, which is the
-/// case that vanishes when the pair is summed to mono.
-///
-/// Serialized to the database as an integer via [`sqll::ty::Integer`]. Zero is
-/// [`Polarity::FLAT`], every channel as it arrived, which is what an unwritten
-/// column and an unrecognized value both decode to: a port whose polarity could
-/// not be read passes its signal through rather than inverting an unknown part
-/// of it.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, Hash)]
 #[musli(transparent)]
 pub struct Polarity(u32);
@@ -3208,10 +2492,6 @@ impl Polarity {
     }
 
     /// Whether `channel` is inverted.
-    ///
-    /// A channel beyond what a layout can have is never inverted, so narrowing a
-    /// port to mono leaves the rest of the set intact and widening it again puts
-    /// back what was chosen.
     #[inline]
     pub const fn inverted(self, channel: usize) -> bool {
         match Self::bit(channel) {
@@ -3235,11 +2515,6 @@ impl Polarity {
     }
 
     /// The gain `channel` is multiplied by: unity, or its negation.
-    ///
-    /// A gain rather than a flag because that is what the audio thread wants:
-    /// it rides with the trim and the balance at the head of the strip, and a
-    /// sign folded into a gain is a multiply that was happening anyway rather
-    /// than a branch per channel.
     #[inline]
     pub fn gain(self, channel: usize) -> f32 {
         if self.inverted(channel) { -1.0 } else { 1.0 }
@@ -3282,23 +2557,6 @@ impl ::sqll::BindValue for Polarity {
 const CHANNEL_MAP_EXPLICIT: u16 = 1 << 15;
 
 /// Which channels of one side of a route feed which channels of the other.
-///
-/// A bus is routed a side at a time: an input link maps a source port's
-/// channels onto the bus's, and an output link maps the bus's onto a
-/// destination port's. Either way it is a small matrix, every channel on the
-/// near side can contribute to every channel on the far side, and a far-side
-/// channel sums whatever is mapped onto it. That covers the obvious cases and
-/// some useful ones besides, a diagonal keeps a stereo signal intact, a filled
-/// row duplicates a mono signal across both sides, a filled column sums a
-/// stereo signal down to mono, and a single cell hard-pans a signal to one
-/// side.
-///
-/// Serialized to the database as an integer via [`sqll::ty::Integer`]. Zero is
-/// [`ChannelMap::AUTO`]: the map is unset and the natural fold for whatever
-/// layouts are in play applies (see [`ChannelMap::fold`]). Any other value
-/// carries [`CHANNEL_MAP_EXPLICIT`] alongside its assignment bits, so unticking
-/// every cell is a choice the route keeps rather than a silent return to
-/// `AUTO`.
 #[derive(Default, Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, Hash)]
 #[musli(transparent)]
 pub struct ChannelMap(u16);
@@ -3330,9 +2588,6 @@ impl ChannelMap {
     }
 
     /// Whether source channel `from` feeds bus channel `to`.
-    ///
-    /// Assignments to channels beyond the layouts in play are simply not
-    /// reported, so narrowing a port leaves the rest of an explicit map intact.
     #[inline]
     pub const fn get(self, from: usize, to: usize) -> bool {
         match Self::bit(from, to) {
@@ -3342,9 +2597,6 @@ impl ChannelMap {
     }
 
     /// This map with the `from` -> `to` assignment set or cleared.
-    ///
-    /// The result is always explicit, so clearing the last assignment leaves
-    /// the route silent rather than reverting it to the automatic fold.
     #[inline]
     pub const fn with(self, from: usize, to: usize, on: bool) -> Self {
         let Some(bit) = Self::bit(from, to) else {
@@ -3368,11 +2620,6 @@ impl ChannelMap {
     }
 
     /// The natural fold between two layouts.
-    ///
-    /// A mono source is duplicated across every destination channel, a wider
-    /// source is summed into a narrower destination, and equal widths map
-    /// channel for channel. This is the whole of the routing behaviour before a
-    /// map is set on a link, on either side of a bus.
     pub const fn fold(from: usize, to: usize) -> Self {
         let mut bits = 0u16;
         let mut f = 0;
@@ -3456,39 +2703,11 @@ impl ::sqll::BindValue for ChannelMap {
 
 /// Everything one target's meters read: a level per channel, and how hard it
 /// was last played.
-///
-/// A mono target only ever reports `left`; a stereo target reports both, in the
-/// order the channels are laid out on the port or bus. Kept as fixed fields
-/// rather than a vector so the per-frame meter broadcast stays a flat,
-/// allocation free copy.
-///
-/// **The audio pair is one atomic store and the MIDI reading is a second**;
-/// see `shared::AtomicMeter`. They are read a frame apart from the audio
-/// thread's point of view and drawn as separate bars, so a reader landing
-/// between the two stores gets a band one frame out of step with the level
-/// beside it -- which is invisible at sixty frames a second, and is what a
-/// third reading costs against a second cell and a second list carrying one
-/// float.
 #[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq)]
 #[musli(Binary, packed)]
 pub struct MeterLevels {
-    /// The level of the first (left, or mono) channel.
     pub left: f32,
-    /// The level of the second (right) channel; zero for a mono target.
     pub right: f32,
-    /// **How hard the last MIDI event on this target was played**, on the same
-    /// `0.0..=1.0` encoding the two channels use, and beside them rather than
-    /// among them: a channel may carry samples *and* be played into, so this is
-    /// a third reading rather than a third channel.
-    ///
-    /// Zero means nothing has arrived (or that what did has fallen back to the
-    /// floor), which is why the mixer only ever writes a value strictly greater
-    /// than zero: a message with no velocity reads as full rather than as
-    /// silence. See `mixer::Analysis::mark_event`.
-    ///
-    /// `default` so that a build reading a frame from one that had no such
-    /// reading gets the zero that means "nothing arrived", which is what such a
-    /// build was in fact saying.
     #[musli(default)]
     pub midi: f32,
 }
@@ -3796,13 +3015,10 @@ impl core::error::Error for InvalidChannelError {}
 channels! {
     /// A channel mapping for a port.
     pub enum Channel {
-        /// An aux port.
         Aux(AuxPort),
-        /// Unspecified.
         #[prop = "UNKNOWN", value = 0, title = "No Channel", repr = "?"]
         #[default]
         Unknown,
-        /// N/A, silent.
         #[prop = "NA", value = 1, title = "Silent", repr = "∅"]
         Silent,
         #[prop = "MONO", value = 2, title = "Mono Stream"]
@@ -3894,19 +3110,9 @@ impl core::error::Error for ParseColorError {}
 
 /// The pair of colours a port or a bus is drawn with: the band behind its name,
 /// and the colour that name is written in.
-///
-/// They are one value because they only mean anything together, a caller that
-/// sets one and forgets the other leaves a name in the inherited colour on a
-/// band chosen to contrast with something else. Every layer that carries a
-/// colour carries the pair.
-///
-/// [`Color::EMPTY`] means "not chosen" for either half, which is where both
-/// start: see [`Style::port_style`] for what that draws as.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Style {
-    /// The band behind the name.
     pub color: Color,
-    /// The colour the name is written in.
     pub text_color: Color,
 }
 
@@ -3920,10 +3126,6 @@ impl Style {
     }
 
     /// The custom properties a port or a bus is drawn with.
-    ///
-    /// A half that was never chosen falls back rather than painting: the band
-    /// goes transparent, and the name, along with any glyph beside it, keeps
-    /// whatever colour it would otherwise have had.
     #[inline]
     pub fn port_style(self) -> PortStyle {
         PortStyle(self)
@@ -3937,9 +3139,6 @@ impl Style {
 
     /// Apply one half of the pair from a stored configuration value, reporting
     /// whether it changed anything.
-    ///
-    /// A field that is not one of the two is not this type's to store, and
-    /// reports no change, so a caller can hand the whole match arm over.
     pub fn set_config(&mut self, field: ConfigField, value: &Value) -> bool {
         let target = match field {
             ConfigField::Color => &mut self.color,
@@ -3960,42 +3159,20 @@ impl Style {
     }
 
     /// **One colour strategy for everything on the desk that has one.**
-    ///
-    /// A band and its ink, from a number. What varies is the *hue* and nothing
-    /// else: the saturation and the lightness are the same for every one of
-    /// them, so a desk of ten strips reads as a set somebody chose rather than
-    /// as ten colours that happened. That is the whole of the rule, and it is
-    /// here rather than at each of the three places that make something
-    /// coloured, because three copies of it is three palettes.
-    ///
-    /// **From a seed rather than from a source of randomness**, because every
-    /// caller already has one: an identifier that is a random `u64` to begin
-    /// with, or, for the channels a fresh desk ships with, which of the four it
-    /// is. Hues are stepped by the golden angle, which is what keeps a *run* of
-    /// them apart: consecutive seeds land two thirds of the way around the
-    /// wheel from one another, and no small number of them clusters.
-    ///
-    /// Started from the blue livemix has always drawn its first channel in, so a
-    /// desk out of the box looks like the one it used to be.
     pub fn seeded(seed: u64) -> Style {
-        // The golden angle, as a turn rather than as degrees: the fraction
-        // whose multiples are the furthest thing from repeating.
+        // The golden angle as a turn: the fraction whose multiples are furthest
+        // from repeating.
         const GOLDEN: f64 = 0.618_033_988_749_895;
         const FIRST: f64 = 199.0 / 360.0;
 
-        // Multiplied in the fraction and wrapped there, since a `u64` seed is
-        // as often as not an identifier with every bit set: taking the product
-        // modulo one is the whole of what the hue is.
+        // Multiplied and wrapped in the fraction, since a seed is as often as not an
+        // identifier with every bit set.
         let turn = (FIRST + (seed as f64) * GOLDEN).fract();
         Style::of_hue(turn as f32 * 360.0)
     }
 
     /// The band of one hue, at the saturation and lightness the desk draws
     /// every colour it chooses at, with the ink that reads on it.
-    ///
-    /// Light and not very dark: a band carries a name written over it, and one
-    /// ink for all of them is what keeps a run of strips reading as one desk.
-    /// See [`Style::INK`].
     pub fn of_hue(hue: f32) -> Style {
         /// How much colour is in a band. High enough that two neighbouring hues
         /// are told apart at a glance, short of the point where a run of them
@@ -4009,10 +3186,6 @@ impl Style {
     }
 
     /// What a name is written in on a band the desk chose.
-    ///
-    /// One colour for all of them: every band [`Style::of_hue`] makes is light,
-    /// so the name has to be dark on every one of them, and an ink that followed
-    /// the band would be a value per strip saying the same thing.
     pub const INK: Color = Color::new(0x10, 0x14, 0x18, 0xff);
 
     /// One half of the pair in the form it is stored in.
@@ -4040,9 +3213,8 @@ impl fmt::Display for PortStyle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Style { color, text_color } = self.0;
 
-        // A colour that was never chosen is left unsaid rather than stated as a
-        // neutral one, so what an unstyled band looks like is the stylesheet's
-        // `var()` fallback to decide.
+        // A colour that was never chosen is left unsaid, so the stylesheet's `var()`
+        // fallback decides what an unstyled band looks like.
         if color != Color::EMPTY {
             write!(f, "--port-color: {color};")?;
         }
@@ -4085,11 +3257,9 @@ impl fmt::Display for IconStyle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Style { text_color, .. } = self.0;
 
-        // Unlike a port's band, an unchosen icon colour is *said* — as
-        // `currentColor`, the glyph taking the colour of whatever is written
-        // beside it. Custom properties inherit, so a glyph inside something that
-        // set one would otherwise be drawn in a colour chosen for its container
-        // rather than for it.
+        // Unlike a port's band, an unchosen icon colour is said, as `currentColor`:
+        // custom properties inherit, so a glyph would otherwise take a colour
+        // chosen for its container.
         if text_color != Color::EMPTY {
             write!(f, "--icon-color: {text_color};")
         } else {
@@ -4130,9 +3300,8 @@ impl Color {
     }
 
     /// Returns the red component of the color.
-    // The shift by zero is the first row of a table: four accessors that differ
-    // only in their offset are read down, and dropping this one's would leave
-    // the odd one out to be worked out rather than seen.
+    // The shift by zero is the first row of a table of four accessors that differ
+    // only in their offset.
     #[allow(clippy::identity_op)]
     #[inline]
     pub fn red(&self) -> u8 {
@@ -4159,20 +3328,13 @@ impl Color {
 
     /// One colour from a hue in degrees, and a saturation and lightness in
     /// `0..=1`.
-    ///
-    /// Opaque, because everything the desk colours is a band behind something:
-    /// there is nothing here for a colour to be transparent *against*. Values
-    /// outside their ranges are wrapped (the hue) or clamped (the other two),
-    /// so a caller doing arithmetic on a hue does not have to say `% 360.0`.
     pub fn of_hsl(hue: f32, saturation: f32, lightness: f32) -> Self {
         let hue = hue.rem_euclid(360.0);
         let saturation = saturation.clamp(0.0, 1.0);
         let lightness = lightness.clamp(0.0, 1.0);
 
-        // The usual reading of HSL: a chroma decided by how far the lightness is
-        // from either end, a middle value that places it in the sixth of the
-        // wheel the hue falls in, and a lift that carries the whole triple to
-        // the lightness asked for.
+        // The usual reading of HSL: a chroma from the lightness, a middle value
+        // placing it in a sixth of the wheel, and a lift to the lightness asked for.
         let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
         let sixth = hue / 60.0;
         let middle = chroma * (1.0 - (sixth % 2.0 - 1.0).abs());
@@ -4406,11 +3568,6 @@ mod tests {
     };
 
     /// **The colour rule, which is one rule.**
-    ///
-    /// Everything the desk colours for somebody -- a port it makes, a controller
-    /// somebody adds, the four channels it ships with -- comes through here, so
-    /// what this holds to is the thing that makes a desk read as a set: the hue
-    /// is the only part that moves.
     #[test]
     fn a_seeded_colour_varies_only_in_its_hue() {
         // The saturation and the lightness of a colour, read back off it the way
@@ -4444,15 +3601,13 @@ mod tests {
             assert!((saturation - 0.72).abs() < 0.01, "{saturation}");
             assert!((lightness - 0.68).abs() < 0.01, "{lightness}");
 
-            // One ink on all of them, and it is opaque: a band with a
-            // transparent name on it is a strip nobody can read.
+            // One ink on all of them, and opaque.
             assert_eq!(style.text_color, Style::INK);
             assert_eq!(style.color.alpha(), 0xff);
         }
 
-        // **And no two of a run land on the same colour**, which is what the
-        // golden step is for and the whole reason four channels are not one
-        // colour four times.
+        // And no two of a run land on the same colour, which is what the golden
+        // step is for.
         for (i, a) in styles.iter().enumerate() {
             for b in &styles[i + 1..] {
                 assert_ne!(a.color, b.color);
@@ -4482,12 +3637,6 @@ mod tests {
     }
 
     /// **A sendable thing is its row, and the row is read back the one way.**
-    ///
-    /// What may be handed to another session is decided by asking this of a key
-    /// (`SessionItem::of`), so a spelling that did not survive the round trip
-    /// would be a mixer the server stored under a key nothing reads back — or,
-    /// worse, a `layout` accepted as one because the question was asked of the
-    /// text instead.
     #[test]
     fn a_sendable_item_round_trips_through_its_key() {
         let mix = SessionItem::Mix {
@@ -4502,8 +3651,7 @@ mod tests {
         assert_eq!(SessionItem::of(&mix.key()), Some(mix));
         assert_eq!(SessionItem::of(&surface.key()), Some(surface));
 
-        // And nothing else a session stores answers here: the room's own rows
-        // arrive by the same door and mean nothing anywhere but where they are.
+        // And nothing else a session stores answers here.
         for key in [
             ConfigField::Layout.key(),
             ConfigField::Window.key(),
@@ -4532,11 +3680,6 @@ mod tests {
     }
 
     /// A source that has not started yet is reported, but it is not a fault.
-    ///
-    /// A link is silent by construction until both of its ends have run a cycle,
-    /// so `input_inactive` moves every time anything begins to play. In the
-    /// total it coloured the tray and the status badge for a rolling minute
-    /// afterwards — a warning that has to be ignored to be used.
     #[test]
     fn an_inactive_input_is_reported_without_being_a_fault() {
         let health = HealthEvent {
@@ -4565,15 +3708,6 @@ mod tests {
     }
 
     /// **An identifier is written as what it is called.**
-    ///
-    /// A `*_config` table holds JSON, and a row that has to be read against a
-    /// running mixer is one whose identifiers are spelled the way every other
-    /// place spells them: the URL-safe base64 a log line, a filename and a
-    /// surface's own token all use. Transparent over the `u64`, it was a bare
-    /// number nothing else in livemix names an identifier by.
-    ///
-    /// The binary side is untouched and has to be: it is what the websocket
-    /// carries, and a number is both smaller and exactly what an identifier is.
     #[test]
     fn an_identifier_is_stored_as_the_text_it_prints_as() {
         let id = PortId::new(0x0102_0304_0506_0708);
@@ -4599,18 +3733,6 @@ mod tests {
     }
 
     /// **Every rule survives the wire, including the two empty ones.**
-    ///
-    /// `Rule::All`/`Any` skip an empty `rules`, which is a fact about the shape
-    /// of the *stored JSON*: an `all` with no rules is the identity rather than
-    /// a special case, and `{"type":"all"}` is what livemix has always written.
-    /// Said without naming a mode it took the field out of the binary encoding
-    /// as well — and a variant of a tagged enum whose every field is skipped is
-    /// one the descriptive decoder reads off the end of.
-    ///
-    /// What that cost was every request carrying one: `AddGraphLink` sends
-    /// `Rule::never()` and nothing else, so **adding a rule was refused by the
-    /// server without a word**. A refused body is answered by returning, which
-    /// is silence on the wire and a button that does nothing on the surface.
     #[test]
     fn a_rule_survives_the_wire() {
         for rule in [
@@ -4633,9 +3755,8 @@ mod tests {
 
             assert_eq!(back.rule, rule);
 
-            // And the same rule the other way, which is how a stored one
-            // reaches a browser: the opening burst states every link there is,
-            // so one that cannot be read costs the whole of it.
+            // And the same rule the other way: the opening burst states every link
+            // there is, so one that cannot be read costs the whole of it.
             let event = StateEvent::GraphLinkUpdated(GraphLinkUpdatedEvent {
                 id: GraphLinkId::new(1),
                 port: PortId::new(1),
@@ -4666,11 +3787,6 @@ mod tests {
     /// **A stored value is read by decoding it**, which is what lets a type say
     /// once — in its own `Text` decoder — how it is written down, instead of
     /// each reader spelling the same conversion out by hand.
-    ///
-    /// A channel and a colour are the two that used to have a helper apiece,
-    /// and both are stored as the text they print as. What decodes is what a
-    /// database actually holds, so the JSON is what is decoded from here rather
-    /// than a value built in memory.
     #[test]
     fn a_stored_value_is_read_by_decoding_it() {
         let channel = value_from_json("\"FL\"").expect("a stored channel");
@@ -4682,9 +3798,8 @@ mod tests {
             Some(Color::new(0x33, 0x66, 0x99, 0xff))
         );
 
-        // The scalars are the same door with the type filled in, and the
-        // reading is what survives rather than the storage class: JSON cannot
-        // tell `120` from `120.0`.
+        // The scalars are the same door with the type filled in; the reading is what
+        // survives, since JSON cannot tell `120` from `120.0`.
         let whole = value_from_json("120").expect("a stored number");
         assert_eq!(whole.decode::<i64>(), Some(120));
         assert_eq!(whole.as_f64(), Some(120.0));
@@ -4695,14 +3810,6 @@ mod tests {
     }
 
     /// **What an identifier prints as is what it parses from.**
-    ///
-    /// The two halves are written separately — `Display` encodes base64, and
-    /// `FromStr` decodes it — so nothing but this says they agree. They did not:
-    /// `decode_slice` refuses an output buffer smaller than its *estimate* of
-    /// the decoded length, and eight bytes of identifier print as eleven
-    /// characters, which it estimates at nine. Every parse failed, and the one
-    /// caller that parses an identifier out of text is the export route, so
-    /// exporting a track answered "no tracks named" whatever was asked for.
     #[test]
     fn an_identifier_parses_back_from_what_it_prints() {
         for raw in [0u64, 1, 0x2a, u64::MAX, 0x0102_0304_0506_0708] {
@@ -4716,9 +3823,8 @@ mod tests {
             );
         }
 
-        // Not merely a decode, but the decode nothing else is: a string of the
-        // right length that is not this identifier must not answer as if it
-        // were.
+        // A string of the right length that is not this identifier must not answer
+        // as if it were.
         let a = PortId::new(1).to_string();
         let b = PortId::new(2).to_string();
         assert_ne!(a, b);
@@ -4726,13 +3832,6 @@ mod tests {
     }
 
     /// **Anything that is not a whole identifier is refused, not rounded off.**
-    ///
-    /// `decode_slice` fills what it can and leaves the rest of the buffer alone,
-    /// so a short string used to decode into a valid identifier that was simply
-    /// not the one written down — and the empty string decoded to zero. An
-    /// identifier exists to be looked up, so one that names the wrong thing is
-    /// worse than one that names nothing: `?track=` answered as though a track
-    /// had been asked for.
     #[test]
     fn a_partial_identifier_is_not_an_identifier() {
         let whole = PortId::new(0x0102_0304_0506_0708).to_string();
@@ -4794,8 +3893,8 @@ mod tests {
         // the empty identifier.
         assert_eq!("0x".parse::<RawId>(), Err(ParseRawIdError::InvalidId));
         assert_eq!("0xzz".parse::<RawId>(), Err(ParseRawIdError::InvalidId));
-        // One identifier, one spelling: two keys naming the same window have to
-        // compare equal as text as well as as keys.
+        // One identifier, one spelling, so two keys naming the same window compare
+        // equal as text.
         assert_eq!("0x2A".parse::<RawId>(), Err(ParseRawIdError::InvalidId));
         assert_eq!(
             "0x11223344556677889".parse::<RawId>(),
@@ -4866,8 +3965,8 @@ mod tests {
 
     impl super::ChainPlugin for Slot {
         fn plugin_id(&self) -> super::PluginId {
-            // Its name, so a chain can be written as characters and still be
-            // addressed by identifier the way a real one is.
+            // Its name, so a chain written as characters is still addressed by
+            // identifier.
             super::PluginId::new(self.name as u64)
         }
 
@@ -5111,16 +4210,6 @@ mod tests {
     }
 
     /// **A colour nobody chose is left unsaid, not written out.**
-    ///
-    /// `Color::EMPTY` is `(0, 0, 0, 0)`, which renders as `#00000000` —
-    /// transparent black. So a caller that states both halves unconditionally
-    /// paints an unstyled band in an invisible colour and writes its name in
-    /// one: the text is there, laid out and selectable, and cannot be seen.
-    /// That is what the tracks window did by formatting the two properties by
-    /// hand instead of coming through here.
-    ///
-    /// Saying nothing is what lets the stylesheet's `var()` fallback decide,
-    /// which is the whole point of this type.
     #[test]
     fn an_unchosen_colour_is_not_written_out() {
         use super::{Color, Style};
@@ -5147,13 +4236,6 @@ mod tests {
     }
 
     /// **The lane a take is moved to survives the wire.**
-    ///
-    /// Both of these grew a field after they shipped, and the encoding is
-    /// positional — so this is the assertion that a request built by a browser
-    /// arrives at the server still saying which lane it meant. Without it the
-    /// server reads a move as "slide it along the lane it is already in", which
-    /// is a take that appears to move and is back where it started after a
-    /// restart.
     #[test]
     fn a_snippet_request_carries_its_lane() {
         use super::{CopySnippetRequest, MoveSnippetRequest, SnippetId, TrackId};
@@ -5219,11 +4301,6 @@ mod tests {
 
     /// **A port written before ports had a signal is an audio port**, and so is
     /// one written by a build that knows a signal this one does not.
-    ///
-    /// The whole reason `Audio` is the zero rather than an `Unknown` sentinel
-    /// beside it: `ALTER TABLE ... DEFAULT 0` has to mean what every existing
-    /// row already is, or the migration is a backfill and every desk in
-    /// existence comes back with its channels carrying nothing.
     #[test]
     fn an_unwritten_or_unreadable_signal_is_audio() {
         assert_eq!(Signal::from_stored(0), Signal::Audio);
