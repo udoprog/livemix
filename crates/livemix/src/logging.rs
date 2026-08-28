@@ -1,67 +1,39 @@
 //! Where livemix's log goes, and how to find it afterwards.
 //!
-//! **A log that only exists in a terminal is a log a desktop launch does not
-//! have.** livemix is normally started by the session rather than from a prompt,
-//! and on Windows a GUI build has no console attached at all — so stderr, which
-//! was the only place any of this went, is nowhere. What is left when something
-//! goes wrong is a mixer that misbehaved and nothing at all to read about it.
-//!
-//! So every run writes a file, on every platform, whether or not there is also a
-//! terminal to print to. The terminal is the addition: where there is one it
-//! still gets the same lines, so running livemix from a prompt is unchanged.
+//! livemix is normally started by the session rather than from a prompt, and on
+//! Windows a GUI build has no console at all — so stderr, which was the only
+//! place any of this went, is nowhere. Every run writes a file on every platform;
+//! a terminal, where there is one, still gets the same lines.
 //!
 //! # One file per run, and the last few kept
 //!
-//! The interesting run is almost always the one that just ended — livemix
-//! crashed, or the audio dropped out, and it has since been started again to ask
-//! about it. A single file appended to forever would have the answer buried
-//! under everything since; a file per run named by the clock would be a
-//! directory nobody ever cleans out. So the current run is always
-//! [`CURRENT`], and starting a run pushes the previous one down to `livemix.1.log`
-//! and so on, dropping whatever falls off the end. See [`rotate`].
+//! The interesting run is almost always the one that just ended. A single
+//! appended file would bury it and a file per clock reading would never be
+//! cleaned out, so the current run is always [`CURRENT`] and starting a run
+//! pushes the previous one down to `livemix.1.log`. See [`rotate`].
 //!
 //! # And the tail of it, without a filesystem
 //!
-//! A file is only readable by somebody who can reach the machine's filesystem,
-//! which on Windows means going and finding it, and over the network means not
-//! at all. So the last [`KEEP_LINES`] lines are also kept in memory
-//! ([`RECENT`]), where the websocket can hand them to a page — see
-//! [`api::LogsRequest`] for why they are asked for rather than pushed.
-//!
-//! **The ring is the file's tail and not a second log.** It is filled from the
-//! same events, past the same filter, so a line that is not in the file is not
-//! here either; what it cannot do is go back further than the run's last few
-//! hundred lines, which is exactly what [`api::LogsResponse::missed`] says out
-//! loud.
+//! A file is only readable by somebody who can reach the machine, so the last
+//! [`KEEP_LINES`] lines are also kept in [`RECENT`] for the websocket to hand to
+//! a page; see [`api::LogsRequest`]. The ring is the file's tail and not a second
+//! log — same events, same filter — and what it cannot do is go back further,
+//! which [`api::LogsResponse::missed`] says out loud.
 //!
 //! # And the filter moves, because the run being asked about is already going
 //!
 //! [`FILTER`] is read once, before there is a database to read anything else
-//! from, so for a long time it was the *only* answer: a mixer that had started
-//! misbehaving could be turned up to `debug` by stopping it, setting a variable
-//! and starting it again — which throws away the run the question was about.
-//! The log window's level picker looked like the way to do it and was not: it
-//! filtered lines out of a ring nothing had put `debug` into, so turning it *up*
-//! showed nothing and turning it down was the only direction that did anything.
+//! from, so turning a misbehaving mixer up to `debug` used to mean restarting it
+//! and throwing away the run in question. It is installed behind a
+//! [`reload::Layer`] and [`set_level`] swaps it, from `api::ServerConfig::level`,
+//! which is what a restart reads back.
 //!
-//! So the filter is installed behind a [`reload::Layer`], and
-//! [`set_level`] swaps it — from `api::ServerConfig::level`, which is
-//! where the answer is stored and therefore what a restart reads back. One
-//! filter still, in one place, gating the file, the terminal and the ring
-//! together; what changed is that it is no longer decided once.
-//!
-//! **A level set here is a floor and not a replacement.** Whatever `RUST_LOG`
-//! named per target it still names: somebody who launched with
-//! `livemix::audio=trace` and then asks the window for `warn` gets a quiet log
-//! with the backend still in it, which is what both of those instructions meant.
-//! See [`targets`].
-//!
-//! And it is a floor for livemix rather than for everything livemix is built
-//! out of: [`QUIET`] holds a handful of dependencies where they were, so that
-//! turning the mixer up does not answer with somebody else's connection pool.
-//!
-//! **It reaches the audio thread, and that is the price of it.** See
-//! [`Collector`].
+//! A level set here is a floor rather than a replacement: whatever `RUST_LOG`
+//! named per target it still names, so `livemix::audio=trace` plus a window set
+//! to `warn` is a quiet log with the backend still in it. See [`targets`]. And a
+//! floor for livemix rather than for what it is built out of — [`QUIET`] holds a
+//! handful of dependencies where they were. It reaches the audio thread, and that
+//! is the price of it; see [`Collector`].
 
 use std::collections::VecDeque;
 use std::env;
@@ -92,24 +64,6 @@ const FILTER: &str = "RUST_LOG";
 const DEFAULT: LevelFilter = LevelFilter::INFO;
 
 /// Dependencies held at [`DEFAULT`] when the floor goes below it.
-///
-/// **Turning livemix up must not mean turning the transport up.** These crates
-/// answer at `debug` in volumes that have nothing to do with the mixer — a line
-/// per pooled HTTP connection, a line per websocket frame — and a run at `debug`
-/// without this is nine parts plumbing to one part livemix. The [`KEEP_LINES`]
-/// ring is the sharp end of it: the answer somebody turned the level up to read
-/// rolls out of it while they are reading, buried under traffic about the socket
-/// carrying the page they are reading it on.
-///
-/// `musli_web` is the one that is livemix's own wire rather than somebody's
-/// library, and it is here for the same reason and a worse case: it writes a
-/// line per broadcast, so an idle mixer with one browser open fills the whole
-/// ring in half a minute without anything having happened.
-///
-/// It is a floor for these targets and not a ceiling, and it is applied *under*
-/// [`FILTER`]: `RUST_LOG=musli_web=trace` still means exactly what it says.
-/// Somebody debugging the transport is asking for this on purpose, and asking
-/// for it names it.
 const QUIET: [&str; 6] = [
     "hyper",
     "hyper_util",
@@ -120,65 +74,25 @@ const QUIET: [&str; 6] = [
 ];
 
 /// How many previous runs are kept beside it.
-///
-/// Enough that "it happened a couple of restarts ago" is still answerable, and
-/// few enough that the directory stays something a person can look at. A run's
-/// log is a few tens of kilobytes at the default level.
 const KEEP: usize = 5;
 
 /// How many lines of the run in progress are kept in memory for a page to read.
-///
-/// Bounded because everything livemix holds is; see the root `AGENTS.md`. A line
-/// is a couple of hundred bytes with its target and its message, so this is
-/// about half a megabyte at worst and rather less in practice — the price of a
-/// mixer that can be asked what it has been saying without anybody finding a
-/// filesystem.
-///
-/// Enough to cover a start-up and whatever went wrong after it. A reader who
-/// needs further back than this has the file, and the page says so.
 const KEEP_LINES: usize = 2000;
 
 /// The tail of this run, as the pages read it.
-///
-/// One ring for the process because there is one subscriber for the process:
-/// this is the subscriber's storage, not a mixer's, and a `livemix` linked into
-/// something that runs several (the browser suite does) still logs through one
-/// `tracing` install.
 static RECENT: Recent = Recent::new();
 
 /// How to put a new filter in force, with the subscriber it belongs to erased.
-///
-/// A `reload::Handle` carries the whole subscriber type as a parameter — here
-/// `Layered<Targets, Layered<Collector, FmtSubscriber<…>>>`, and something else
-/// again in the browser suite, which builds its own. Neither is a type a static
-/// can name, and naming one of them would tie this to the shape of that
-/// subscriber besides. A closure that has swallowed the handle is the same
-/// operation with the parameter gone.
-///
-/// `OnceLock` and therefore **first one wins**, which is the right way round:
-/// there is one subscriber per process, and the process that has already
-/// installed one (the browser suite) is the one whose filter is live. A
-/// [`init`] arriving afterwards fails `try_init` and would otherwise leave a
-/// handle here pointing at a layer nothing is asking.
 static RELOAD: OnceLock<Box<dyn Fn(Targets) + Send + Sync>> = OnceLock::new();
 
 /// Where livemix writes its logs, or `None` where this user has no data
 /// directory to write them in.
-///
-/// A directory rather than a file, because that is what is offered to the tray
-/// menu and the settings page: what is wanted there is the *previous* runs as
-/// much as this one, and those are siblings.
 pub fn directory() -> Option<PathBuf> {
     let dirs = directories_next::ProjectDirs::from("se", "tedro", "livemix")?;
     Some(dirs.data_local_dir().join("logs"))
 }
 
 /// Start logging, and say where the file went.
-///
-/// `None` means there is no file — no data directory, or one that could not be
-/// written — in which case the terminal is all there is and livemix runs anyway.
-/// **Never an error**: a mixer that refused to start because it could not open a
-/// log file would be trading the whole feature for the diagnostics about it.
 pub fn init() -> Option<PathBuf> {
     let writer = match file_writer() {
         Ok(Some((dir, file))) => {
@@ -244,11 +158,6 @@ pub fn init() -> Option<PathBuf> {
 }
 
 /// The layer that keeps the tail, for a subscriber somebody else is building.
-///
-/// The browser suite is the caller: it installs a subscriber of its own, and
-/// without this the pages it drives would be looking at a log nothing had
-/// written to. Handed out rather than installed here because there is one
-/// subscriber per process and the suite already owns it.
 pub fn collector<S>() -> impl Layer<S>
 where
     S: Subscriber,
@@ -258,15 +167,6 @@ where
 
 /// The layer that decides what is written at all, and the one thing here that
 /// can be changed while the mixer runs.
-///
-/// Handed out for the reason [`collector`] is — the browser suite builds its own
-/// subscriber and has to be able to put this in it, or the window under test
-/// would be looking at a filter nothing could move. **Both callers want it in
-/// the same place**: outermost, so that one answer gates the file, the terminal
-/// and the ring together rather than each of them separately.
-///
-/// Registers the handle [`set_level`] swaps through; see [`RELOAD`] for why that
-/// is a closure and why the first caller is the one that keeps it.
 pub fn filter<S>() -> impl Layer<S>
 where
     S: Subscriber + 'static,
@@ -288,21 +188,6 @@ where
 }
 
 /// Put a stored level in force, now, for the file, the terminal and the ring.
-///
-/// `None` is nobody having said, which hands the run back to [`FILTER`] and
-/// [`DEFAULT`] — the same three-state answer `api::ServerConfig::level` holds,
-/// and the reason it is an `Option` there.
-///
-/// Called twice by a normal run and neither time is redundant: once by `main`
-/// as soon as the database has been read, so that a mixer starts at the level it
-/// was left at, and again by `shared::Shared::set_config` whenever a browser
-/// writes the row. The second is the point of the whole thing — **the run being
-/// asked about is the run already going**, and a level that waited for a restart
-/// would be answered by throwing the question away.
-///
-/// Silently nothing before a subscriber exists, which is a test that never
-/// installed one rather than a mixer: there is no filter to move, and refusing
-/// would only mean a caller having to know that.
 pub fn set_level(level: Option<api::LogLevel>) {
     let Some(reload) = RELOAD.get() else {
         return;
@@ -312,8 +197,6 @@ pub fn set_level(level: Option<api::LogLevel>) {
 }
 
 /// Every kept line after `after`, and what is no longer there to be kept.
-///
-/// `after` is a sequence rather than a time; see [`api::LogEntry::seq`].
 pub fn since(after: u64) -> api::LogsResponse {
     RECENT.since(after)
 }
@@ -326,8 +209,6 @@ struct Recent {
 
 struct Ring {
     lines: VecDeque<api::LogEntry>,
-    /// The sequence the next line will take, counting from one — so `0` is a
-    /// sequence no line has and what "everything you have" is asked with.
     next: u64,
 }
 
@@ -387,21 +268,6 @@ impl Recent {
 }
 
 /// The [`Layer`] that puts an event in [`RECENT`].
-///
-/// It allocates and takes a lock, which is everything the audio thread may not
-/// do — and the audio thread does log, at `debug`, when a cycle goes wrong. At
-/// [`DEFAULT`] the filter above this layer refuses those events before either of
-/// us is reached, which is why a plain run never pays for this at all.
-///
-/// **Below `info` it is reached, and that is a real cost rather than an
-/// oversight.** It was always reachable — `RUST_LOG=debug` has always meant an
-/// audio thread writing to a file through a `Mutex` — and what [`set_level`]
-/// changed is who can do it and how easily: a picker in a window rather than a
-/// variable set before start-up. That is the whole point of the feature (the run
-/// worth turning up is the one already going) and it is not free, so the window
-/// offering it says so rather than letting somebody discover it as an xrun. The
-/// alternative was a level picker that only ever went quieter, which is what was
-/// there and what nobody could use.
 #[derive(Clone, Copy)]
 struct Collector;
 
@@ -426,10 +292,6 @@ where
 
 /// What one event *said*, gathered the way the formatter writes it: the message
 /// first, and whatever fields came with it after.
-///
-/// Fields rather than the message alone because half of what livemix logs
-/// carries its subject in one — a port, an endpoint, a period — and a tail
-/// showing "Refused" with no field is a line that answers nothing.
 #[derive(Default)]
 struct Line {
     message: String,
@@ -440,9 +302,6 @@ impl Line {
     /// One field, however it arrived. The two `Visit` methods below differ only
     /// in how they render a value, so the rule about *where it goes* is written
     /// once — which is also what makes it something a test can call.
-    ///
-    /// `message` is the field a `tracing::info!("…")` writes its text into, and
-    /// it is the only one not written as `name=value`.
     fn record(&mut self, name: &str, value: fmt::Arguments<'_>) {
         if name == "message" {
             _ = write!(self.message, "{value}");
@@ -486,9 +345,6 @@ impl Visit for Line {
 }
 
 /// A `tracing` level as the wire says it.
-///
-/// The two sets are the same five words; what differs is that
-/// [`api::LogLevel`] orders them by severity. See it for why.
 fn level_of(level: Level) -> api::LogLevel {
     match level {
         Level::ERROR => api::LogLevel::Error,
@@ -500,10 +356,6 @@ fn level_of(level: Level) -> api::LogLevel {
 }
 
 /// Now, in milliseconds since the Unix epoch.
-///
-/// A clock that reports itself as before the epoch answers zero rather than
-/// refusing the line: the line is the point, and a timestamp is what is beside
-/// it.
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -513,19 +365,6 @@ fn now_ms() -> u64 {
 
 /// What this run logs: [`FILTER`] where it says, [`DEFAULT`] otherwise, and
 /// `level` over the top of both where somebody has stored one.
-///
-/// **A stored level replaces the floor and leaves the rest of the variable
-/// standing.** `RUST_LOG=livemix::audio=trace` names two things — turn the
-/// backend right up, leave everything else alone — and only the second of them
-/// is what a picker in a window is answering. Overwriting the whole filter would
-/// mean a browser asking for `warn` silently switching the backend off, which is
-/// not what either instruction said. It is the same rule the variable's own
-/// reading already follows, said from the other side; see below.
-///
-/// Three answers in one, then, and they are applied in the order of how
-/// deliberately they were given: the floor, then [`QUIET`] over it, then
-/// whatever [`FILTER`] named explicitly over both.
-///
 
 /// **Nothing read the variable before this.** `fmt().try_init()` on the
 /// *builder* installs the formatter's own level and stops there — it is the
@@ -533,29 +372,11 @@ fn now_ms() -> u64 {
 /// build its own subscriber to tee the file and the terminal. So every
 /// `tracing::debug!` in the tree, the seventeen in the WASAPI backend among
 /// them, was unreachable by any means: no flag, no setting, no variable.
-///
-/// [`Targets`] rather than `EnvFilter`, which would be a feature to turn on and
-/// a pile of dependencies to go with it. It parses the same
-/// `target=level` list, which is what anybody reaching for this types; what it
-/// does not do is filter on span fields, and nothing here has ever asked to.
-///
-/// **A target named without a level of its own leaves the rest at [`DEFAULT`]
-/// rather than silencing it**, which is the one place this departs from the
-/// usual reading of the variable, and deliberately. Asking for the audio
-/// backend in more detail is asking for an addition; the alternative is that
-/// `RUST_LOG=livemix::audio=debug` writes a log with the backend in it and no
-/// record of what the rest of the mixer was doing at the time, which is not what
-/// anybody typing it wanted. Say `off` — or any bare level — to set the floor
-/// deliberately, and that is taken as given.
 fn targets(level: Option<api::LogLevel>) -> Targets {
     over(env::var(FILTER).ok().as_deref(), level)
 }
 
 /// [`targets`] with the variable handed to it, which is what the tests can ask.
-///
-/// A seam rather than a convenience: this is where the two instructions meet,
-/// and it is the one part of the arrangement that has an answer worth asserting
-/// on without a subscriber, an environment or a running mixer.
 fn over(value: Option<&str>, level: Option<api::LogLevel>) -> Targets {
     let named = parse(value);
 
@@ -582,9 +403,6 @@ fn over(value: Option<&str>, level: Option<api::LogLevel>) -> Targets {
 }
 
 /// One wire level as the floor a [`Targets`] is built with.
-///
-/// The inverse of [`level_of`], and between them the only two places the five
-/// words are matched up: everywhere else a level travels as itself.
 fn floor(level: api::LogLevel) -> LevelFilter {
     match level {
         api::LogLevel::Error => LevelFilter::ERROR,
@@ -596,10 +414,6 @@ fn floor(level: api::LogLevel) -> LevelFilter {
 }
 
 /// [`targets`] with the variable handed to it, which is what the tests can ask.
-///
-/// `None` is the variable being unset, and an unreadable one — a value that is
-/// not UTF-8 — is the same answer for the same reason: nothing was said that can
-/// be acted on.
 fn parse(value: Option<&str>) -> Targets {
     let Some(value) = value else {
         return Targets::new().with_default(DEFAULT);
@@ -623,9 +437,6 @@ fn parse(value: Option<&str>) -> Targets {
 }
 
 /// Make the log directory, rotate what is in it, and open this run's file.
-///
-/// `Ok(None)` is the one case that is not a failure: a user with no data
-/// directory at all.
 fn file_writer() -> Result<Option<(PathBuf, File)>> {
     let Some(dir) = directory() else {
         return Ok(None);
@@ -642,14 +453,6 @@ fn file_writer() -> Result<Option<(PathBuf, File)>> {
 }
 
 /// Push every kept run one place down, and drop the oldest.
-///
-/// Walked from the back so that each rename lands on a name that has just been
-/// vacated; going forwards would overwrite `livemix.2.log` with `livemix.1.log`
-/// and then find nothing left to move.
-///
-/// Nothing here is checked. A rename that fails leaves an older run where it was
-/// and costs a name at the bottom of the pile, which is not a reason to refuse to
-/// log the run that is starting.
 fn rotate(dir: &Path) {
     for index in (1..KEEP).rev() {
         _ = fs::rename(dir.join(previous(index)), dir.join(previous(index + 1)));
