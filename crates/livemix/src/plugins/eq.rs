@@ -1,10 +1,5 @@
 //! A parametric equalizer: a high-pass, a low-pass, and as many bells or
 //! shelves as have been asked for.
-//!
-//! Every section's coefficients and state exist all the time, but the process
-//! loop visits only sections whose coefficients are not the bypass response.
-//! The active indices are rebuilt when parameters move, so a disabled section
-//! costs nothing per sample and the inner loop needs no branch per band.
 
 use std::collections::BTreeMap;
 
@@ -28,15 +23,10 @@ const BANDS: usize = LOWPASS + eq::MAX_STAGES;
 const SECTIONS: usize = BANDS + eq::MAX_BANDS;
 
 pub(super) struct Eq {
-    /// Delay memory, one section per channel.
     filters: [[Biquad; MAX_CHANNELS]; SECTIONS],
-    /// Coefficients, recomputed only when a parameter moves.
     coeffs: [Coeffs; SECTIONS],
-    /// Indices of the sections whose coefficients are not bypassed.
     active_sections: [usize; SECTIONS],
-    /// How many leading entries of [`Self::active_sections`] are live.
     active_len: usize,
-    /// The gain applied after the sections, as a linear amplitude.
     output_gain: f32,
 }
 
