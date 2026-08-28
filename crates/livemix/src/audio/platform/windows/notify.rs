@@ -1,35 +1,22 @@
 //! Being told when the machine's audio devices change.
 //!
-//! **This is the one interface livemix implements rather than calls, and that
-//! inverts everything about it.** Every other COM object here belongs to Windows:
-//! livemix asks for a pointer, calls through a vtable somebody else wrote, and
-//! releases it. `IMMNotificationClient` is the opposite — livemix writes the
-//! vtable, hands Windows a pointer to its own object, and Windows calls *in*, on
-//! a thread livemix does not own and at a moment it does not choose.
+//! The one interface livemix implements rather than calls: every other COM object
+//! here belongs to Windows, where `IMMNotificationClient` has livemix write the
+//! vtable and Windows call in, on a thread livemix does not own. Three
+//! consequences make up this file.
 //!
-//! Three consequences follow, and all three are the whole design of this file.
+//! The object outlives the registration and only it knows when: Windows takes a
+//! reference when it registers and gives it back when it unregisters, so the
+//! object is freed by its own `Release` reaching zero. A callback in flight holds
+//! its own reference, which is what makes unregistering safe.
 //!
-//! # The object has to outlive the registration, and only it knows when
+//! A callback must not touch anything the audio thread owns, since it runs
+//! concurrently with a cycle. It does two atomic things — set a flag, ring the
+//! doorbell — and everything that reads the change happens on the audio thread.
 //!
-//! Windows takes a reference when it registers and gives it back when it
-//! unregisters, so the object is freed by its own `Release` reaching zero rather
-//! than by anything here going out of scope. A callback already in flight on
-//! another thread holds a reference of its own for the duration, which is what
-//! makes unregistering safe while one is running.
-//!
-//! # A callback must not touch anything the audio thread owns
-//!
-//! It runs on a Windows thread, concurrently with a cycle. So it does exactly two
-//! things, both atomic: it sets a flag, and it rings the doorbell the backend is
-//! already waiting on. Everything that *reads* the change — re-enumerating
-//! endpoints, republishing the patchbay — happens on the audio thread afterwards,
-//! where it is allowed to allocate and take locks.
-//!
-//! # A callback must not block, and must not fail
-//!
-//! There is nothing to return a failure to, and a slow callback stalls Windows'
-//! own device plumbing for every process on the machine. `S_OK`, always, as fast
-//! as a store.
+//! And it must not block or fail: there is nothing to return a failure to, and a
+//! slow callback stalls Windows' device plumbing for every process on the
+//! machine. `S_OK`, always.
 
 use std::ffi::c_void;
 use std::ptr;
@@ -47,17 +34,6 @@ use super::com::{self, IMMDeviceEnumerator, Ptr};
 const IID: GUID = GUID::from_u128(0x7991eec9_7e89_4d85_8390_6c703cec60c0);
 
 /// What a callback leaves behind for the audio thread to find.
-///
-/// Two bits rather than a queue of what changed. Every notification means *the
-/// machine is not what you last looked at* and is answered by looking again; a
-/// queue would let livemix act on a device that had already gone by the time
-/// the entry was read. But not every one of them means the *set of endpoints*
-/// moved: a property changing is a name edited or a format moved, and on some
-/// USB drivers a steady trickle of neither, and answering each of those with a
-/// whole repatch — every binding worked out again, the wait rebuilt — was
-/// rebuilding the desk for a device that had not gone anywhere. So what is
-/// remembered is which kind, and a property change repatches only where the
-/// look shows something a rule could see has moved.
 #[derive(Default)]
 pub(super) struct Changed {
     bits: AtomicU8,
@@ -66,13 +42,7 @@ pub(super) struct Changed {
 /// What kind of change was noticed since the last look. See [`Changed`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Change {
-    /// An endpoint arrived, went, changed state, or became the default: the
-    /// set is different and the desk has to be patched again.
     pub(super) endpoints: bool,
-    /// A property of an endpoint changed. A format changed under a running
-    /// stream is one of these, and it is why it is not ignored: an endpoint
-    /// that is still there but is now mixing at another rate is a stream that
-    /// has to be reopened — which the look, and only the look, can tell.
     pub(super) properties: bool,
 }
 
@@ -88,10 +58,6 @@ impl Changed {
     const PROPERTIES: u8 = 2;
 
     /// Take what has happened since it was last taken.
-    ///
-    /// Cleared before the caller acts on it, never after: a notification landing
-    /// mid-pass then costs one extra look rather than being swallowed by the pass
-    /// that had already read past it.
     pub(super) fn take(&self) -> Change {
         let bits = self.bits.swap(0, Ordering::AcqRel);
 
@@ -107,25 +73,11 @@ impl Changed {
 }
 
 /// livemix's own COM object.
-///
-/// **Field order is the layout Windows relies on**: a COM interface pointer *is*
-/// a pointer to a vtable pointer, so that has to come first and this has to be
-/// `#[repr(C)]`. Everything after it is livemix's business and Windows never
-/// looks at it.
 #[repr(C)]
 struct Client {
     vtable: *const NotificationVtbl,
-    /// Windows' references plus livemix's own. Freed when it reaches zero, which
-    /// is what makes a callback in flight safe while unregistering.
     references: AtomicU32,
     changed: Arc<Changed>,
-    /// The doorbell to ring, as a bare handle rather than a borrow.
-    ///
-    /// Sound because of who owns it: the `Wake` behind this belongs to the
-    /// application and outlives every audio thread, and this object is
-    /// unregistered before the backend that made it returns. A handle is also the
-    /// only shape that could be here — a Rust borrow cannot be threaded through a
-    /// pointer Windows holds.
     doorbell: HANDLE,
 }
 
@@ -138,10 +90,6 @@ unsafe impl Send for Client {}
 
 /// The vtable livemix writes: `IUnknown` and then the five notifications, in the
 /// order the interface declares them.
-///
-/// **Order is the entire contract and none of it is checked.** A slot in the
-/// wrong place is Windows calling the wrong function with the wrong arguments, so
-/// the sequence below is the interface's own, top to bottom.
 #[repr(C)]
 struct NotificationVtbl {
     base: IUnknown_Vtbl,
@@ -321,9 +269,6 @@ pub(super) struct Notifications {
 
 impl Notifications {
     /// Ask Windows to report device changes, ringing `doorbell` for each.
-    ///
-    /// The enumerator is cloned rather than borrowed because unregistering needs
-    /// the same one that registered, and it has to still be alive at drop.
     pub(super) fn register(
         enumerator: &Ptr<IMMDeviceEnumerator>,
         doorbell: HANDLE,
@@ -494,11 +439,6 @@ mod tests {
     }
 
     /// **The whole callback path, called the way Windows calls it.**
-    ///
-    /// Windows accepting the registration says the vtable is shaped right; this
-    /// says the slots behind it do the two things they are allowed to do. Driven
-    /// through the vtable rather than by calling the functions directly, so a slot
-    /// wired to the wrong entry would show up here.
     #[test]
     fn a_notification_marks_the_flag_and_rings_the_doorbell() {
         use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
