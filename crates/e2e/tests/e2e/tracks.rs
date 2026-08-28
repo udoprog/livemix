@@ -1,9 +1,5 @@
 //! The tracks window, and the settings that decide what a take is placed
 //! against.
-//!
-//! Nothing here records anything: `e2e::run` starts livemix `without_audio`, so
-//! there is no graph to capture from. What can be asked of it is everything
-//! about the ruler, which is drawn from settings rather than from audio.
 
 use e2e::prelude::*;
 
@@ -45,18 +41,6 @@ fn retype(text: &str) -> String {
 
 /// A grid is any interval in seconds, not only one of the stops the menu offers
 /// — and the stops are behind one button showing the answer.
-///
-/// The stops are the ones worth reaching for; a run of them with no way past it
-/// is a setting that only works for the material somebody happened to think of.
-/// They were a run of six standing open in a menu that is already three sections
-/// tall, which is the shape `components::Select` exists to replace: all but one
-/// of them is always wrong, and the one question anybody opens the menu for was
-/// the longest thing in it.
-///
-/// What is asserted is the *stops*, not the field: a number typed into a field
-/// that never reaches the setting looks exactly like a field that works, and the
-/// stops are lit from the stored grid. So an interval typed here lighting the
-/// stop that means the same thing is the round trip through the model.
 #[tracing::instrument(skip_all)]
 pub async fn a_grid_can_be_any_interval_in_seconds(
     driver: &mut TestDriver,
@@ -116,15 +100,6 @@ pub async fn a_grid_can_be_any_interval_in_seconds(
 
 /// A row of buttons where one of them carries a *name* is sized by what its
 /// buttons hold, not by dividing the line equally.
-///
-/// A half each is right on a strip, where every button is a glyph. It is wrong
-/// here: the name is as long as it is and the glyph beside it is a square
-/// whatever happens, so an equal share clipped "Main out" into half a menu while
-/// the caret next to it sat in four times the room it needed.
-///
-/// Measured rather than eyeballed because it fails *quietly*: both buttons are
-/// there, both work, and the only thing wrong is that one of them cannot be
-/// read.
 #[tracing::instrument(skip_all)]
 pub async fn a_named_button_takes_the_room_the_glyph_beside_it_does_not(
     driver: &mut TestDriver,
@@ -224,11 +199,6 @@ const LANE_FORMAT: &str = "[data-test='lane-format']";
 const FORMAT_FIELD: &str = ".format-field";
 
 /// Make a lane, and bring a 16-bit mono WAV onto it.
-///
-/// **The only way a take exists in a browser test.** `e2e::run` starts livemix
-/// `without_audio`, so there is no graph to capture from and nothing to record —
-/// which makes importing both the thing under test and the way everything else
-/// about a take is reached.
 async fn import_take(driver: &mut e2e::TestDriver, session: &e2e::Session) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
@@ -264,12 +234,6 @@ async fn import_take(driver: &mut e2e::TestDriver, session: &e2e::Session) -> Re
 
 /// **A WAV livemix did not record can be brought onto a lane**, and what comes
 /// back is what the header said rather than what livemix would have written.
-///
-/// Sixteen-bit mono at 44.1 kHz is deliberately none of livemix's own defaults —
-/// it records 32-bit float at the graph's rate — so every one of the three
-/// fields is read from the file rather than assumed. That is the whole of what
-/// an import has to get right: the bytes are stored untouched, and the row
-/// beside them is the only description there is.
 #[tracing::instrument(skip_all)]
 pub async fn a_wav_can_be_brought_onto_a_lane(
     driver: &mut TestDriver,
@@ -310,14 +274,6 @@ const TAKE_USERS: &str = "[data-test='take-users']";
 const TAKE_COPY_PATH: &str = "[data-test='take-copy-path']";
 
 /// **A take says which file it plays, and how many takes are playing it.**
-///
-/// Both were one dimmed line of prose with a middle dot in it, which read as a
-/// caption rather than as the two facts it is — and the filename, the one thing
-/// there somebody wants to take away, was the least legible part of the menu.
-///
-/// The count is worth its own field because it is what you need before removing
-/// a take: with company, a removal is a row going away; alone, it takes the
-/// audio with it.
 #[tracing::instrument(skip_all)]
 pub async fn a_take_names_the_file_it_plays_and_who_else_plays_it(
     driver: &mut TestDriver,
@@ -375,11 +331,6 @@ const HOME: &str = "\u{e011}";
 const END: &str = "\u{e010}";
 
 /// Wait until **every** transport reading says `expected`.
-///
-/// There is more than one on screen — the toolbar's and the tracks window's
-/// head are the same component in two places — and they are drawn from one
-/// model, so a test that accepted either would be one that could not see them
-/// disagree. Which is exactly the failure this is here for.
 async fn clock_reads(driver: &e2e::TestDriver, expected: &str) -> Result<()> {
     driver
         .wait_until(format!("every clock to read {expected}"), async || {
@@ -392,16 +343,6 @@ async fn clock_reads(driver: &e2e::TestDriver, expected: &str) -> Result<()> {
 /// **Home and End move the playhead to the two ends of the tape**, from
 /// anywhere: they are about where the tape is, and the bar that says where the
 /// tape is is always mounted.
-///
-/// End is the far end of the *material* rather than of the view, so it means the
-/// same thing whatever the timeline is zoomed to — which is why it is asked of
-/// the takes and not of the ruler.
-///
-/// The reading is asserted rather than the model, because the two disagreeing is
-/// the bug that came with this: the seek generation moved on the server before
-/// the position did, so a browser watching the generation settled on a frame
-/// that still said where the playhead had been. It jumped, snapped back, and
-/// jumped again.
 #[tracing::instrument(skip_all)]
 pub async fn home_and_end_move_the_playhead_to_the_ends_of_the_tape(
     driver: &mut TestDriver,
@@ -432,11 +373,6 @@ const TO_END: &str = "[data-test='playhead-to-end']";
 
 /// **The two ends of a take are one question with two answers**, so they are one
 /// run of two buttons and not two rows of a list.
-///
-/// Asserted on the geometry rather than on the markup: what makes a pair read as
-/// a pair is that they sit side by side and share an edge, and a test that
-/// looked for a class would go on passing if they were stacked again in a
-/// container that happened to keep it.
 #[tracing::instrument(skip_all)]
 pub async fn a_take_sends_the_playhead_to_either_end_from_one_run(
     driver: &mut TestDriver,
@@ -479,14 +415,6 @@ pub async fn a_take_sends_the_playhead_to_either_end_from_one_run(
 }
 
 /// **A lane says what it records at, drawn with the take's own component.**
-///
-/// Every part of it follows from somewhere else — the rate is the graph's, the
-/// width is that of the strip being tapped, and everything livemix captures is
-/// float — so there is nothing to set, and the whole point of having it on
-/// screen beside a take's is that the two can be compared.
-///
-/// Read as a run of three rather than three fields, because that is what makes
-/// them line up: what is asserted is that the *same* component drew both.
 #[tracing::instrument(skip_all)]
 pub async fn a_lane_says_what_it_records_the_way_a_take_says_what_it_holds(
     driver: &mut TestDriver,
@@ -531,11 +459,6 @@ const LANE_REMOVE: &str = "[data-test='lane-menu-remove']";
 const LANE_REMOVE_CONFIRM: &str = "[data-test='lane-remove-confirm']";
 
 /// **A lane is not removed by the press that asks for it.**
-///
-/// A lane takes every take on it with it, and the last take on a recording takes
-/// the audio — which is the one thing in this model that cannot be made again.
-/// So the bin arms a question, and the question says what it costs rather than
-/// asking whether you are sure: sure is something the presser already decided.
 #[tracing::instrument(skip_all)]
 pub async fn removing_a_lane_is_asked_about_before_it_happens(
     driver: &mut TestDriver,
@@ -580,19 +503,6 @@ const TAKE_MUTED: &str = "[data-test='take'].muted";
 const PORT_MUTE: &str = "strip[data-target-type='port'] [data-test='mute']";
 
 /// **A lane's mute is the lane's, and a take's is the take's.**
-///
-/// The button on a lane head used to press the *tapped strip's* mute, on the
-/// argument that a lane plays back into one and a second mute would be a second
-/// answer to one question. It is a different question wearing the same word:
-/// silencing a channel takes what is live on it away with the takes, where
-/// silencing a lane is about which of the takes you are listening to. So the
-/// assertion that matters here is the negative one — the channel is left alone.
-///
-/// And a take carries its own, because a lane holds a stack of them and one
-/// being in the way of another is the ordinary reason to reach for a mute at
-/// all. Both say so where they are drawn, since neither is visible in a fader:
-/// a muted take is not read from the disk, and nothing else on the surface
-/// would say that its waveform is a picture of audio going nowhere.
 #[tracing::instrument(skip_all)]
 pub async fn a_lane_and_a_take_are_silenced_on_their_own(
     driver: &mut TestDriver,
@@ -643,18 +553,6 @@ pub async fn a_lane_and_a_take_are_silenced_on_their_own(
 
 /// **The reading says bars when the grid is musical, and it is where the grid is
 /// set from.**
-///
-/// A grid of even seconds says where things are; a grid of beats says where they
-/// *belong*, and somebody working to one is counting bars rather than seconds —
-/// so the clock alone was the one reading on the bar in the wrong unit for the
-/// work being done. Beside the time and not instead of it: a take is still at a
-/// moment on a disk, and the two answer different questions.
-///
-/// The second half is the way in. What a take lands on was reachable only from
-/// the tracks window's own head, which on the toolbar's copy of the transport is
-/// in another window that may not even be open — and the reading is exactly
-/// where a hand is when the question comes up. Both readings answer the
-/// right-click, because they are two halves of one thing.
 #[tracing::instrument(skip_all)]
 pub async fn the_readout_says_bars_and_opens_the_grid(
     driver: &mut TestDriver,
@@ -704,20 +602,6 @@ pub async fn the_readout_says_bars_and_opens_the_grid(
 }
 
 /// **A lane names its channel in the channel's own colour, both ways through.**
-///
-/// A lane is about one channel, and what tells one channel from the next on a
-/// mixer is its band — so a menu naming three of them in words alone asked the
-/// reader to match names against a surface that does not go by names. The
-/// swatch is the same one the windows menu and the control menu draw.
-///
-/// *Plays* is the half that had two things wrong with it. It said **Back where
-/// it is recorded**, which is the answer to a question the reader did not ask —
-/// what they are asking is which channel, and the lane knows. It says the
-/// channel now, with a glyph to say it is following the tap rather than pointed
-/// somewhere itself.
-///
-/// And the two stand together: the format used to be wedged between them, which
-/// split one pair of rows into two halves with a fact in the middle.
 #[tracing::instrument(skip_all)]
 pub async fn a_lane_names_its_channel_in_the_channels_colour(
     driver: &mut TestDriver,
@@ -786,17 +670,6 @@ pub async fn a_lane_names_its_channel_in_the_channels_colour(
 
 /// **A lane is put in order by dragging its head**, not only by the two arrows
 /// in its menu.
-///
-/// Reordering a column of lanes and reordering a run of strips are the same
-/// gesture, so they are the same gesture: the head is the handle *and* the
-/// target — a lane's timeline is where takes are worked, and a drop there would
-/// be a second meaning for a press that already has one — and what a carry looks
-/// like is the mixer's own pair of marks. The lane being carried is dimmed so
-/// the column keeps its shape, and the lane whose place it would take is lit.
-///
-/// The drag is **dispatched rather than performed** (`TestDriver::drag_onto`),
-/// for the reason a wheel is: HTML5 drag-and-drop has no WebDriver input source.
-/// Everything above the browser's own delivery is real.
 #[tracing::instrument(skip_all)]
 pub async fn a_lane_is_dragged_into_place_by_its_head(
     driver: &mut TestDriver,
@@ -872,17 +745,6 @@ pub async fn a_lane_is_dragged_into_place_by_its_head(
 
 /// **The reading that says how much is on screen is also where the zoom is set
 /// from.**
-///
-/// The zoom is continuous and stays that way: the wheel moves the view by a
-/// proportion per notch, which is what a zoom actually is, and a run of buttons
-/// would be a list of places you are allowed to stand — which is what it used to
-/// be. What a menu adds is the ability to *ask* for a span by name, since
-/// spinning from a take to a set is a dozen notches and a look at the reading
-/// each time.
-///
-/// Asked for by right-clicking the reading, the same gesture the toolbar's clock
-/// answers with the grid: the thing on screen the question is about is the thing
-/// you point at.
 #[tracing::instrument(skip_all)]
 pub async fn the_zoom_reading_offers_the_usual_spans(
     driver: &mut TestDriver,
@@ -933,22 +795,6 @@ pub async fn the_zoom_reading_offers_the_usual_spans(
 }
 
 /// **A window closed takes its browser registrations with it.**
-///
-/// A `Closure` handed to `addEventListener` or to a `ResizeObserver` is a
-/// function the browser goes on holding. Dropping it detaches *nothing* — what
-/// it does is make the next call a panic, *closure invoked recursively or after
-/// being dropped*, out of a resize or a keystroke, with nothing on screen to say
-/// which component had gone.
-///
-/// The tracks window is what showed it: it owns a `SizeWatch` and never
-/// disconnected it, and it is opened and closed as often as anything in the
-/// application. `SizeWatch` takes itself off on `Drop` now, so no owner has to
-/// remember.
-///
-/// Asserted by **listening**, because a panic in a callback is not a rendering
-/// difference: nothing on the page changes, and the only evidence is what the
-/// page threw. See `TestDriver::watch_for_errors` for why that has to be
-/// injected rather than added from here.
 #[tracing::instrument(skip_all)]
 pub async fn a_closed_window_leaves_no_callback_behind(
     driver: &mut TestDriver,
