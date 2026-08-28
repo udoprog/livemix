@@ -18,13 +18,6 @@ use windows_sys::Win32::Networking::WinSock::{
 use windows_sys::core::PWSTR;
 
 /// How many times the table is asked for before giving up.
-///
-/// **The size is a race, not an answer.** `GetAdaptersAddresses` reports how much
-/// it needs and then the caller allocates that much and asks again — by which
-/// time an interface may have arrived and the answer grown. Twice is the usual
-/// advice and a third is free insurance; a machine whose adapter table changes
-/// three times inside one call is one this can give up on, because the answer is
-/// a list of suggestions.
 const ATTEMPTS: usize = 3;
 
 /// A first guess at the table's size, so the common case is one call rather than
