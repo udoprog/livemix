@@ -1,10 +1,4 @@
 //! The settings pages, and the shape the controls on them take.
-//!
-//! Nothing here asserts what a setting *does* — that is the mixer's business and
-//! is tested where the mix is. What is worth holding is the shape: a setting
-//! that is on or off is one button and it says which of the two it is, and a
-//! setting with several named answers is one button saying which of *them* it
-//! is, with the rest in the menu it opens.
 
 use api::GraphConfig;
 use e2e::prelude::*;
@@ -74,15 +68,6 @@ const NO_MONITORS: &str = "[data-test='solo-no-monitors']";
 const NO_MONITORS_MARK: &str = "[data-test='solo-no-monitors'] .form-help";
 
 /// **A note says what happened; the paragraph is behind the mark.**
-///
-/// These lines are read by somebody who has just found out that a control did
-/// not do what they asked, and what they want first is which of the things went
-/// wrong. The why they want once. Stated in the page, every one of them was a
-/// paragraph standing above the controls it is about whether or not anybody was
-/// in trouble — the longest ran to three hundred and forty-seven characters.
-///
-/// What is asserted is the split rather than the wording: that the line is a
-/// line, and that the rest of it is reachable and is not in the page.
 #[tracing::instrument(skip_all)]
 pub async fn a_note_keeps_its_paragraph_behind_the_mark(
     driver: &mut TestDriver,
@@ -116,13 +101,6 @@ pub async fn a_note_keeps_its_paragraph_behind_the_mark(
 
 /// A setting that is on or off is **one** control, not a run of two agreeing to
 /// disagree, and the one control says which state it is in.
-///
-/// Worth a test because the failure is silent in the way this frontend's are: a
-/// switch that draws the same whichever way it is set still looks like a
-/// settings page, and there is nothing on screen that says the press did
-/// anything. The state read back is `aria-pressed`, which is what an assistive
-/// technology reads as well — a control whose state is only a colour is one
-/// neither this nor a screen reader can ask about.
 #[tracing::instrument(skip_all)]
 pub async fn a_binary_setting_is_one_button_that_says_its_state(
     driver: &mut TestDriver,
@@ -182,17 +160,6 @@ pub async fn every_page_draws_the_same_switch(
 
 /// A buffer size that is not one of the offered ones is **typed**, and typing it
 /// both sets it and puts the menu away.
-///
-/// The list is powers of two because that is what most devices and applications
-/// think in, and a real buffer size need not be one: a WASAPI endpoint counts in
-/// multiples of a fundamental that is very often 480, and a graph will take
-/// anything inside its limits. So the set is nearly closed, and a nearly closed
-/// set gets a field under its answers.
-///
-/// Worth a browser test rather than a unit one because the whole claim is about
-/// a gesture: the field is *in* the menu, and committing it has to do what
-/// picking a row does. A field that set the size and left the menu standing would
-/// read as the press not having landed.
 #[tracing::instrument(skip_all)]
 pub async fn a_buffer_size_that_is_not_offered_is_typed(
     driver: &mut TestDriver,
@@ -236,9 +203,6 @@ pub async fn a_buffer_size_that_is_not_offered_is_typed(
 /// setting that cannot say -66 — and unlike a scheme or a tap point there is
 /// nothing here to choose *between*: the answer is a depth, and every depth
 /// between the bounds is a real one.
-///
-/// The same shape the buffer size and the sample rate already take, which is
-/// what this asserts by pressing it the same way.
 #[tracing::instrument(skip_all)]
 pub async fn an_analyzer_range_that_is_not_offered_is_typed(
     driver: &mut TestDriver,
@@ -274,13 +238,6 @@ pub async fn an_analyzer_range_that_is_not_offered_is_typed(
 
 /// The sample rate is **a setting**, offering both rate families and a field for
 /// a rate that is neither.
-///
-/// `clock.force-rate` was read and drawn as "Forced rate" for as long as this
-/// page has existed, and nothing anywhere could write it: the page reported a
-/// setting it had no way to produce. Both families are on the list because they
-/// are not interchangeable — a machine running one while its material is the
-/// other resamples everything, which is what choosing deliberately is for — so
-/// the test asserts a member of each rather than a count.
 #[tracing::instrument(skip_all)]
 pub async fn the_sample_rate_is_a_setting(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
     driver.wait_page("page-mix").await?;
@@ -328,17 +285,6 @@ pub async fn the_sample_rate_is_a_setting(driver: &mut TestDriver, _: &mut Sessi
 
 /// The backend and the buffers it decides are **one page**, and the buffer
 /// section says which backend it is describing.
-///
-/// They were two tabs, on the argument that a choice which reframes a page
-/// cannot be a row buried at the bottom of it. It cannot — and the answer is to
-/// read the two together, because what a buffer size *is* depends entirely on
-/// which stack is running, and a reader who arrived at the buffers without the
-/// choice had a page that had changed its own words underneath them.
-///
-/// The suite runs with no audio thread, which is the third of the three states
-/// and the one worth holding here: nothing has reported, so the section is drawn
-/// in the graph's words and has to admit that rather than let them be taken for
-/// an answer.
 #[tracing::instrument(skip_all)]
 pub async fn the_backend_and_its_buffers_are_one_page(
     driver: &mut TestDriver,
@@ -395,14 +341,6 @@ pub async fn the_backend_and_its_buffers_are_one_page(
 
 /// A setting with several named answers is **one** button saying which of them
 /// it is, and the rest are behind it.
-///
-/// The run of four was the shape before, and the argument against it is the room
-/// it takes rather than what it says: three of the four are always wrong, they
-/// stand in a form whose other rows are one control each, and the column ends up
-/// as wide as the longest point's name whether or not anybody is choosing. So
-/// the form row answers with the answer, exactly as the strip's own tap does,
-/// and this is that button with its text — a strip's rail is one control wide
-/// and a form's control column is not.
 #[tracing::instrument(skip_all)]
 pub async fn a_tap_point_is_one_button_with_the_points_behind_it(
     driver: &mut TestDriver,
@@ -532,16 +470,6 @@ const METER: &str = ".meter";
 
 /// **The levels a meter is read against are settings, and every meter follows
 /// them.**
-///
-/// The warning threshold was an `-18.0` written into three files — the ladder's
-/// colours, the peak readout's bands, and the analyzer's own ramp — each true of
-/// the default and of nothing else, and the floor was the bottom of the fader's
-/// travel. What this asserts is the end of that: a press on the settings page
-/// moves the stops the meters are actually drawn with.
-///
-/// What each threshold *means* is unit-tested (`meter::tests`), because the
-/// browser suite runs livemix without audio and so never sees a bar move at all.
-/// This is the wiring: settings page, stored row, context, every meter.
 #[tracing::instrument(skip_all)]
 pub async fn the_levels_a_meter_is_read_against_are_settings(
     driver: &mut TestDriver,
@@ -591,9 +519,6 @@ pub async fn the_levels_a_meter_is_read_against_are_settings(
 }
 
 /// Open one chooser and take an answer that is not the one it is at.
-///
-/// The whole gesture the shape is about: the page carries the answer, the list
-/// is what a press asks for, and taking one from it puts the list away again.
 async fn choose(driver: &TestDriver, button: &str) -> Result<()> {
     let before = driver.find_one_by(button).await?.text().await?;
 
@@ -618,10 +543,6 @@ async fn choose(driver: &TestDriver, button: &str) -> Result<()> {
 }
 
 /// Where the ladder turns amber, as the meter itself carries it.
-///
-/// The custom property rather than a colour: it is what `components::Meter`
-/// works the threshold out to and what the stylesheet cuts the gradient at, so
-/// it is the one place the setting and the drawing meet.
 async fn warn_stop(driver: &TestDriver) -> Result<String> {
     // Whichever is first: a stereo strip has one meter per channel and they are
     // all banded alike, which is the point of the setting being one setting.
@@ -633,19 +554,6 @@ async fn warn_stop(driver: &TestDriver) -> Result<String> {
 }
 
 /// **A menu answers Escape, and the arrows walk it.**
-///
-/// A menu is put up by pressing a button and that button keeps focus, so nothing
-/// inside one has any: what listens is the *document*, which is the same
-/// argument the plugin editor's own listener makes. It matters more than it did
-/// — every closed choice in the application is a menu since
-/// `components::Select`, where the answers used to be a run of buttons standing
-/// in the form — and until now the only way out of one was to click, which is a
-/// long way to go to be rid of something opened by accident.
-///
-/// Asserted on a `Select`, whose rows are buttons. A strip's menu is a run of
-/// `Block`s, which are `<block>` elements with an `onclick`: not focusable, so
-/// the arrows have nothing to move between there. That is a gap of its own and
-/// is written down as one.
 #[tracing::instrument(skip_all)]
 pub async fn a_menu_answers_the_keyboard(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
     const MENU: &str = ".context-menu";
@@ -707,15 +615,6 @@ pub async fn a_menu_answers_the_keyboard(driver: &mut TestDriver, _: &mut Sessio
 }
 
 /// **The desk can be read in daylight, and which desk it is is the session's.**
-///
-/// The palette is custom properties emitted twice (`style/_theme.scss`), and all
-/// the application does is mark the root element — so what is asserted here is
-/// the mark *and* a colour that actually moved. The mark alone would pass with a
-/// stylesheet that had never been given a second palette.
-///
-/// It starts from the shipped desk (`desk`) for the sake of the snapshot alone:
-/// what a palette looks like is not a question a mixer with nothing on it can
-/// answer.
 #[tracing::instrument(skip_all)]
 pub async fn the_desk_can_be_read_in_daylight(
     driver: &mut TestDriver,
@@ -799,21 +698,6 @@ pub async fn the_desk_can_be_read_in_daylight(
 }
 
 /// **Neither desk is one flat sheet.**
-///
-/// The five grounds a surface is built from — the workspace, a panel, a recess
-/// cut into one, a control standing on one, and a thing put up in front of the
-/// work — were derived by walking one ladder in the theme's own direction. That
-/// is exactly the thing which cannot be derived: on a light desk *up and down are
-/// the same direction*, so the ladder walked from one end and a recess came out
-/// brighter than the panel it was cut into. A docked titlebar, a meter's well,
-/// the settings rail's bar and every menu were all a shade of white on white, and
-/// the desk read as one sheet of paper with writing on it.
-///
-/// **What is asserted is each thing against what it *stands on*, and not all five
-/// against each other.** Two grounds far apart on the desk are free to be the
-/// same colour — on the light desk a control on a panel and a menu over one are
-/// both white, and never meet. What may not happen is a thing being the colour of
-/// the very surface it is drawn on, which is what every one of these pairs is.
 #[tracing::instrument(skip_all)]
 pub async fn neither_desk_is_one_flat_sheet(
     driver: &mut TestDriver,
@@ -903,17 +787,6 @@ const SERVER_APPLY: &str = "[data-test='server-apply']";
 
 /// **A satellite is a setting, and it waits for a restart like the address
 /// does.**
-///
-/// What it changes is what somebody opening this machine is *shown* — the
-/// wiring rather than a mixer — and that cannot be true of a server already
-/// running, for the same reason the address it is reached at cannot: the page
-/// asking for it is connected through what it would change. So the press stores
-/// and the page says plainly that it is waiting, which is the half this asserts.
-///
-/// The other half is `DecodedLayout::shipped`, which is what a browser opening a
-/// satellite gets. Asserting *that* here would mean restarting the server under
-/// the suite into a mode with no mixer in it, and every test after it would be
-/// looking at a different desk.
 #[tracing::instrument(skip_all)]
 pub async fn a_satellite_is_stored_and_waits_for_a_restart(
     driver: &mut TestDriver,
@@ -946,9 +819,6 @@ pub async fn a_satellite_is_stored_and_waits_for_a_restart(
 }
 
 /// Wait until the satellite press reads as pressed, or not.
-///
-/// By the attribute rather than by the class, for the reason every other test
-/// here reaches for one: a class is a stylesheet's business and this is a state.
 async fn wait_pressed(driver: &TestDriver, expected: bool) -> Result<()> {
     driver
         .wait_until(
@@ -962,15 +832,6 @@ async fn wait_pressed(driver: &TestDriver, expected: bool) -> Result<()> {
 }
 
 /// **What the settings pages look like in the dock they actually live in.**
-///
-/// A settings window opens into the right-hand dock, which is a fraction of the
-/// workspace wide — and every page in it was laid out at a width nobody sees it
-/// at. This is the layout question asked by looking, which is the only way it
-/// can be asked: the suite was green while a device's row read `ur`.
-///
-/// Snapshots rather than assertions, for the reason `TestDriver::snapshot` is a
-/// no-op without `E2E_SHOTS`: what is wrong with a panel is a thing somebody
-/// looks at, and a test that could assert it would be asserting a pixel.
 #[tracing::instrument(skip_all)]
 pub async fn every_settings_page_is_read_in_a_dock(
     driver: &mut TestDriver,
