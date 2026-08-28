@@ -8,9 +8,6 @@ use yew::virtual_dom::VNode;
 
 /// A country identified by its 2-letter ISO 3166-1 alpha-2 code, stored as four
 /// bytes: the two ASCII letters followed by `0` padding.
-///
-/// The all-zero value is [`Country::DEFAULT`], an "unset" sentinel that is never
-/// a real country. The in-memory representation is the code's bytes directly.
 #[derive(Default, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Country([u8; 4]);
 
