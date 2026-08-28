@@ -1,11 +1,4 @@
 //! What livemix tells the graph it carries, and what it accepts back.
-//!
-//! One subject, said to several audiences: a node's `EnumFormat`, the format
-//! inside a `PortConfig`, the buffer sizes a port advertises, and the clock the
-//! whole graph is asked to run at. They are gathered here because they have to
-//! agree — a rate advertised in one and negotiated in another is a device that
-//! describes itself two ways, and a buffer sized against a quantum the graph is
-//! not running is one that cannot hold a cycle.
 
 use std::borrow::Cow;
 use std::mem;
@@ -28,49 +21,16 @@ pub(super) const WANTED_DEFAULT_RATE: u32 = 48000;
 /// negotiated buffer always holds a whole cycle.
 pub(super) const QUANTUM_LIMIT: u32 = crate::MAX_BLOCK_FRAMES as u32;
 /// How many bytes of sequence a MIDI port advertises room for per cycle.
-///
-/// **A flat number, because the quantum is not a bound on it.** An audio buffer
-/// holds one cycle of samples and is sized from the largest cycle livemix will
-/// run; a cycle of MIDI holds whatever arrived, which is nearly always nothing
-/// and is occasionally a system-exclusive dump of several kilobytes. There is no
-/// arithmetic that turns one into the other.
-///
-/// Four kilobytes is chosen against what actually passes: a controller moving
-/// every one of its faders at once is a few hundred bytes, and a patch dump is
-/// a few kilobytes.
-///
-/// **What overruns it is carried, one whole message at a time.** A cycle
-/// holding more than fits publishes as many messages as it can and the rest
-/// lead the next cycle; see [`crate::mixer::Events`]. What is *not* possible is
-/// splitting one — a sequence item is a whole message, and half of a sysex is a
-/// receiver waiting for a terminator that never comes — so a single message
-/// larger than a whole buffer is dropped and counted instead. That is the one
-/// bound this number really sets, which is why it is comfortably above the
-/// dumps anybody sends rather than merely above the average cycle.
 pub(super) const CONTROL_BUFFER_BYTES: u32 = 4096;
 
 /// The processing latency livemix adds, in quanta.
-///
-/// The node is async, so a block read in one cycle is handed to consumers in
-/// the next: exactly one quantum, independent of rate or buffer size.
 pub(super) const PROCESS_LATENCY_QUANTUM: f32 = 1.0;
 
 /// The property that says a node in the graph is one of livemix's, and which
 /// port it stands for.
-///
-/// Not a `prop::` constant, because it is livemix's own name rather than one
-/// PipeWire defines: everything in `protocol::prop` is a key somebody else also
-/// writes.
 pub(super) const LIVEMIX_PORT: &str = "livemix.port";
 
 /// One layout of audio, written into whichever object asked for it.
-///
-/// Shared by the node's `EnumFormat` and the format inside its `PortConfig`,
-/// which differ only in the one thing a caller passes: what the samples are laid
-/// out as. Written once because everything else about them — the rate, the
-/// width, and where each channel sits — is the same fact said to two readers,
-/// and two copies of it is how a device comes to describe itself as mono in one
-/// breath and stereo in the next.
 pub(super) fn write_audio_format<W, P>(
     obj: &mut pod::builder::ObjectBuilder<W, P>,
     format: id::AudioFormat,
@@ -113,10 +73,6 @@ where
 
 /// The name a negotiated sample format is reported under, or `None` for one
 /// livemix would not have accepted anyway.
-///
-/// Named rather than formatted so the value can be published without
-/// allocating. Only the two the mixer accepts are spelled out; see
-/// [`audio_format`].
 pub(super) fn format_name(format: id::AudioFormat) -> Option<&'static str> {
     match format {
         id::AudioFormat::F32P => Some("F32P"),
@@ -127,11 +83,6 @@ pub(super) fn format_name(format: id::AudioFormat) -> Option<&'static str> {
 
 /// Publish what the daemon says about the graph clock, and whether it can be
 /// told otherwise.
-///
-/// Logged as well as published: what the graph is running is the first thing
-/// wanted when latency is in question, and it should not take a browser to see
-/// it. Only called when something actually changed, so this stays a handful of
-/// lines per session.
 pub(super) fn publish_graph_clock(client: &SharedClient, stream: &Stream) {
     let settings = *stream.graph_settings();
     let writable = stream.can_force_graph_quantum();
@@ -158,19 +109,6 @@ pub(super) fn publish_graph_clock(client: &SharedClient, stream: &Stream) {
 
 /// Bring the graph to the quantum and rate livemix wants, if it is set to insist
 /// on them.
-///
-/// Wanting no particular quantum is an opinion too: what it asks for is a graph
-/// that is not forced at all, so enforcing it releases a force somebody else
-/// has put on rather than leaving it standing. The same for the rate.
-///
-/// The comparison is against what the daemon holds rather than against what was
-/// written last, because the case worth handling is precisely the one where
-/// something else has changed it since.
-///
-/// **One switch covers both**, since `enforce` is a question about the graph
-/// drifting off what livemix asked for and a rate drifts the same way a quantum
-/// does. Each is compared and written on its own, so a graph already at the
-/// wanted rate is not re-driven for the sake of a quantum that moved.
 pub(super) fn enforce_quantum(client: &SharedClient, stream: &mut Stream) -> Result<()> {
     let config = client.shared().graph_config();
 
@@ -203,9 +141,6 @@ pub(super) fn enforce_quantum(client: &SharedClient, stream: &mut Stream) -> Res
 
 /// Narrow a negotiated PipeWire format down to what the mixer needs, or `None`
 /// if it is not something we can process.
-///
-/// The mixer only ever sees formats that got past here, which is what lets its
-/// per-cycle check be a single rate comparison.
 pub(super) fn audio_format(f: &object::AudioFormat) -> Option<Format> {
     if f.channels != 1
         || !matches!(f.format, id::AudioFormat::F32P | id::AudioFormat::F32)
@@ -218,18 +153,6 @@ pub(super) fn audio_format(f: &object::AudioFormat) -> Option<Format> {
 }
 
 /// What livemix tells the graph a MIDI port carries.
-///
-/// The counterpart of [`write_audio_format`], and shorter for the reason the
-/// signal itself is: everything that makes an audio format an argument — the
-/// sample layout, the rate, how many channels there are and where each one sits
-/// — is a question about samples. A sequence has none of them. What is left is
-/// the pair that says which kind of thing this is at all.
-///
-/// `application/control` rather than `application/midi`: the control subtype is
-/// the one carried as a `SPA_TYPE_Sequence` of timestamped items, which is what
-/// a DSP-side MIDI port in PipeWire actually hands over. The `midi` subtype
-/// names a raw byte stream at the graph's edge, and nothing inside the graph
-/// speaks it.
 pub(super) fn write_control_format<W, P>(
     obj: &mut pod::builder::ObjectBuilder<W, P>,
 ) -> Result<(), pod::Error>
@@ -246,34 +169,12 @@ where
 
 /// Accept a negotiated control format, which is to say: notice that there is
 /// one.
-///
-/// The counterpart of [`audio_format`], and it has nothing to check. That
-/// function exists because a negotiated audio format can still be something the
-/// mixer cannot process — the wrong sample layout, more than one channel, no
-/// rate at all — and a channel is better left silent than played back wrongly.
-/// A control format is the media type and the subtype and nothing else, and
-/// both were matched to get here.
-///
-/// Written as a function all the same, so the two paths through
-/// [`super::AudioBackend`] read alike and the day this grows a condition there
-/// is somewhere for it to go.
 pub(super) fn control_format() -> Option<Format> {
     Some(Format::Midi)
 }
 
 /// The PipeWire `port.name` and `audio.channel` for one channel of a livemix
 /// port.
-///
-/// A mono port keeps its own name and channel mapping. A stereo port is two
-/// PipeWire ports, so each side is suffixed and pinned to front left/right,
-/// the convention peers use to recognize a stereo pair, regardless of the
-/// channel configured on the port itself.
-///
-/// A MIDI port is always one PipeWire port and carries no `audio.channel` at
-/// all, which is why that half of the answer is optional: the key names which
-/// speaker a signal is destined for, and a sequence is not destined for one.
-/// Writing `MONO` there instead would put a MIDI port in front of every tool
-/// that lists channels by looking for it.
 pub(super) fn channel_props(
     name: &str,
     channel: api::Channel,
@@ -297,10 +198,6 @@ pub(super) fn channel_props(
 
 /// The `format.dsp` a port publishes, which is what tells a patchbay what it is
 /// looking at before any format has been negotiated.
-///
-/// Both strings are PipeWire's own vocabulary rather than livemix's — they are
-/// what `pipewire-jack` and the session managers match on, so a port that spelled
-/// its own would be one nothing recognises as MIDI at all.
 pub(super) fn format_dsp(signal: Signal) -> &'static str {
     match signal {
         Signal::Audio => "32 bit float mono audio",
@@ -337,15 +234,10 @@ pub(super) fn add_port_params(port: &mut Port, rate: u32, signal: Signal) -> Res
                 },
             )?;
             obj.property(id::Format::AUDIO_CHANNELS).write(1)?;
-            // Advertise a *single* rate, the graph clock rate, not a range.
-            // livemix has no inline resampler and always processes at the
-            // driver clock, so it must only accept that one rate. Advertising a
-            // range that includes a source's native rate (e.g. 44100) lets
-            // PipeWire link the source without a resampler; livemix then
-            // consumes that slower-rate stream at the graph clock and starves
-            // by exactly the rate ratio (44100/48000, about 8%). Pinning the rate
-            // forces PipeWire to insert the resampler on the source side
-            // instead.
+            // A single rate, the graph clock's, not a range: livemix has no inline
+            // resampler. A range including a source's native rate lets PipeWire link
+            // it without one, and livemix then starves by the rate ratio. Pinning
+            // puts the resampler on the source side instead.
             obj.property(id::Format::AUDIO_RATE).write(rate as i32)?;
             Ok(())
         },
@@ -525,10 +417,6 @@ mod tests {
     /// A MIDI port is one PipeWire port with no side, and publishes no
     /// `audio.channel` — the key names which speaker a signal is bound for, and
     /// a sequence is bound for none.
-    ///
-    /// Asserted beside the stereo answer, because what makes this right is that
-    /// it is *different*: the same call on an audio strip is what splits a pair
-    /// into front left and front right.
     #[test]
     fn a_midi_port_has_a_name_and_no_channel() {
         let midi = channel_props("keys", api::Channel::Mono, Kind::Mono, Signal::Midi, 0);
