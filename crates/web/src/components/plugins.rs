@@ -1,8 +1,4 @@
 //! The plugin window: a host's signal-flow chain, and the controls of one slot.
-//!
-//! Every control on screen is generated from the plugin's parameter descriptor
-//! rather than written out per plugin, so a parameter cannot exist in the audio
-//! engine without appearing here, or appear here without existing there.
 
 use api::{
     ChainHost, Direction, Insertion, PluginId, PluginKind, PortId, SampleTarget, Sidechain, Style,
@@ -52,9 +48,6 @@ fn document() -> Option<Document> {
 }
 
 /// The document-level listeners an editor keeps for as long as it is on screen.
-///
-/// Held only so they outlive the registration; dropping them detaches the
-/// callback from the closure the browser is holding.
 struct Listeners {
     keydown: Closure<dyn FnMut(KeyboardEvent)>,
     pointerdown: Closure<dyn FnMut(PointerEvent)>,
@@ -66,152 +59,67 @@ struct Listeners {
 const NARROW_BELOW: f64 = 34.0 * 16.0;
 
 pub(crate) enum Msg {
-    /// Something this component reads moved.
     Changed,
     SetL10n(L10n),
-    /// The window became too narrow to hold the slot beside the chain, or wide
-    /// enough again.
     SetNarrow(bool),
     SetSamples(GlobalSamples),
     Select(PluginId),
-    /// Enter or leave add mode, which is the whole of what the Add button does:
-    /// it shows the chain the places an effect can go, and asks nothing until
-    /// one of them is pressed.
     ToggleAddMode,
-    /// Ask which effect to put in a named gap, or drop the question. Leaving the
-    /// question does not leave add mode: the gaps stay on show, so a menu
-    /// dismissed because it opened on the wrong gap is one press from the right
-    /// one.
     OpenAdd(Insertion, u32),
     CloseAdd,
-    /// Put the picked effect wherever [`Msg::OpenAdd`] was aimed.
     Add(PluginKind),
     Remove(PluginId),
-    /// An effect in this chain was picked up, or a drag anywhere ended. The
-    /// carry itself is shared (see [`Carry`]); which gap it is over is not,
-    /// because only the chain under the pointer redraws for it.
     BeginDrag(PluginId),
     EndDrag,
     HoverDrop(Over),
     LeaveDrop(Insertion, u32),
     Drop(Over),
-    /// The shared carry changed: something was picked up or put down, anywhere.
     SetCarry(Carry),
     SetEnabled(PluginId, bool),
     SetParam(PluginId, &'static ParamDesc, f32),
-    /// Key a plugin's detector off another strip. Not a `SetParam`: a parameter
-    /// is a number within a range its descriptor declares, and this is a link,
-    /// which is why it carries its own message and its own control.
     SetSidechain(PluginId, Sidechain),
-    /// Move where on the source a link is tapped, leaving the source alone.
     SetSidechainTap(PluginId, Insertion),
-    /// Show or hide the strips a detector can be keyed off.
     ToggleSidechain(bool),
-    /// Choose which of a plugin's outputs carries on down the chain. Not a
-    /// `SetParam` for the same reason a key is not: it names a wire rather than
-    /// taking a number in a range.
     SetOutput(PluginId, u8),
-    /// Say whether the chain carries on with what this plugin produced at all,
-    /// which is the question beside that one: off is an effect in a send.
     ToggleInChain(PluginId),
-    /// Open the routing window narrowed to this effect, which is where the
-    /// links the outputs panel reads are made.
     ShowEffectRoutes(PluginId),
-    /// Work on one section of the equalizer being edited.
     SelectSection(Section),
-    /// Engage or bypass one of its sections.
     ToggleSection(PluginId, Section),
-    /// Put one of its sections where its handle has been dragged.
     MoveSection(PluginId, Move),
-    /// Set how sharp one of its sections is, which is what the wheel over a
-    /// handle asks for.
     ResonateSection(PluginId, Resonate),
-    /// Give it another band, optionally at a backdrop double-click, and work on
-    /// that.
     AddBand(PluginId, Option<NewBand>),
-    /// Take one of its bands away.
     RemoveBand(PluginId, usize),
-    /// A press landed somewhere in the document, which is what decides whether
-    /// this editor is the one an unaimed key press is meant for.
     PressedAnywhere(Option<Element>),
-    /// A key was pressed somewhere in the document.
     KeyAnywhere(KeyboardEvent),
     SetOpenWindows(OpenWindows),
 }
 
 /// Which half of a host's chain a window is showing.
-///
-/// The two used to be one panel with the rail down its side, which is the wrong
-/// shape for how long each is looked at: the rail says *where* an effect sits
-/// and is read once, and the controls are what a mix is worked on. Every window
-/// holding an effect therefore gave a column to a question nobody was still
-/// asking; see [`crate::ui::WindowKind::Plugin`].
-///
-/// One component all the same. Both halves read the same chain out of the same
-/// model, and what a slot *is* (its colour, its icon, whether it is bypassed)
-/// is then decided in one place whether it is being pointed at or turned.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PluginsMode {
-    /// The slots, the gaps between them, and the button that adds one.
     #[default]
     Chain,
-    /// The controls of the one effect the window is named after.
     Editor,
 }
 
 /// What a parameter's row carries beyond the parameter itself.
-///
-/// One row wants this and it is worth the type: the expander's ratio, which has
-/// a switch beside it saying whether there is a slope at all. Everything else
-/// takes [`Extra::default`] and is a name, a control and a reading, which is
-/// what `.plugin-params` is a three-column grid for.
 #[derive(Default)]
 struct Extra {
-    /// A press standing beside the control, inside the control's own cell.
     beside: Option<Html>,
-    /// **The parameter, answered by something else on the row.** What the
-    /// reading says instead of the parameter's own value, and — the other half
-    /// of the same fact — why the control itself is out of play: a slider still
-    /// answering the hand while something beside it decides the number is a
-    /// control that does nothing, said twice over.
-    ///
-    /// Its own `disabled` and not the `aria-` spelling the patchbay's inert
-    /// press uses: what says *why* is the switch next to it, so there is no
-    /// sentence here that a hand needs to reach.
     taken: Option<f32>,
 }
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    /// Which half of the chain this window is: the rail, or one effect's
-    /// controls.
     #[prop_or_default]
     pub(crate) mode: PluginsMode,
-    /// What the chains being edited belong to.
     pub(crate) host: ChainHost,
-    /// In [`PluginsMode::Editor`] this is the effect the window *is*, and it is
-    /// read and never reported.
-    ///
-    /// In [`PluginsMode::Chain`] it is the slot the rail marks: what a strip
-    /// named when it opened it, or failing that what the rail was last left
-    /// pointing at.
-    ///
-    /// A starting point rather than a controlled value (which slot is being
-    /// edited is the panel's own business while it is up), but every change to
-    /// it is reported back through `onselect`, so what the panel decides is what
-    /// comes back here the next time it opens.
     #[prop_or_default]
     pub(crate) focus: Option<PluginId>,
-    /// Reports the effect now being edited, so the layout can remember it.
     #[prop_or_default]
     pub(crate) onselect: Callback<Option<PluginId>>,
-    /// Which section of that effect to open onto, when it is one that has them.
-    /// A starting point exactly as `focus` is, reported back the same way: an
-    /// equalizer is worked on a band at a time, and a panel that came back on
-    /// the high pass has forgotten which one that was.
     #[prop_or_default]
     pub(crate) section: Option<Section>,
-    /// Reports the section now being worked on, so the layout can remember it.
     #[prop_or_default]
     pub(crate) onsection: Callback<Option<Section>>,
 }
@@ -219,54 +127,27 @@ pub(crate) struct Props {
 pub(crate) struct Plugins {
     global: Global,
     _global_handle: ContextHandle<Global>,
-    /// What this component watches. Held because dropping a
-    /// listener is how you stop watching.
     _plugins: Listener<Change<ChainHost>>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     samples: GlobalSamples,
     _samples_handle: ContextHandle<GlobalSamples>,
-    /// Which slot's controls are on screen.
     selected: Option<PluginId>,
-    /// What is being carried, anywhere on the surface, and which of *this*
-    /// chain's gaps it is over. The carry is shared because a drop lands on the
-    /// destination and only the source knows what was picked up; see [`Carry`].
     carry: Carry,
     _carry_handle: ContextHandle<Carry>,
-    /// How a press on a slot reaches the effect's own window, which is a
-    /// different window from the rail the press landed in.
     windows: OpenWindows,
     _windows_handle: ContextHandle<OpenWindows>,
     drop_target: Option<Over>,
-    /// Whether the chain is showing where an effect could go. This is the whole
-    /// of what the Add button does: a mode rather than a hover, so the chain
-    /// only ever changes shape because it was asked to. It reveals exactly the
-    /// gaps a drag reveals, since they are the same places.
     add_mode: bool,
-    /// The gap whose "which effect?" menu is up, and the element it hangs off.
-    /// One anchor rather than one per gap: only one gap is ever being asked
-    /// about, and it is the one the ref is attached to for as long as that
-    /// holds.
     adding: Option<(Insertion, u32)>,
     add_anchor: NodeRef,
-    /// Which section of an equalizer they are the controls of.
     section: Section,
-    /// Whether the ports a detector can be keyed off are on show, and the press
-    /// they are anchored to. One of each, because one slot is edited at a time.
     sidechain_open: bool,
     sidechain_anchor: NodeRef,
-    /// The editor's own element, against which a document-wide press is
-    /// measured.
     root: NodeRef,
-    /// Whether the window is too narrow to hold the slot being edited beside
-    /// the chain. Measured rather than guessed from the viewport: the same
-    /// window is wide in the centre dock and narrow at the side.
     width: SizeWatch,
     narrow: bool,
-    /// Whether this is the editor being worked on, and so the one an unaimed
-    /// key press belongs to. Several may be open at once.
     active: bool,
-    /// Kept alive for as long as the editor is on screen.
     listeners: Option<Listeners>,
 }
 
@@ -783,17 +664,10 @@ impl Component for Plugins {
             nodes
         };
 
-        // The Add button asks nothing. It turns the chain into a picture of
-        // where an effect could go and waits: *where* first, because it is the
-        // question with an answer on screen, and a menu of eight kinds opened
-        // before the chain was pointed at would have to be answered twice
-        // anyway.
-        //
-        // It replaces a row holding every kind there is, drawn beside the chain
-        // whether or not anything was being added. That row was a permanent
-        // list of what is *not* on the channel, printed next to the one list
-        // that says what is, and it grew a column every time a plugin was
-        // written.
+        // The Add button asks nothing: it turns the chain into a picture of where an
+        // effect could go and waits. Where first, that being the question with an
+        // answer on screen, rather than a permanent row of every kind there is
+        // printed beside the list of what is actually on the channel.
         let add = html! {
             <button
                 class={classes!("btn", "plugin-add", self.add_mode.then_some("active"))}
@@ -859,9 +733,6 @@ impl Component for Plugins {
 
 impl Plugins {
     /// One plugin of a host's chain, as the server last described it.
-    ///
-    /// Copied out rather than borrowed: what it is read for is deciding what to
-    /// send, and the state it lives in must not be borrowed while that happens.
     fn plugin(&self, host: ChainHost, plugin_id: PluginId) -> Option<Plugin> {
         self.global
             .plugins()
@@ -873,12 +744,6 @@ impl Plugins {
     }
 
     /// The plugin whose controls are on screen.
-    ///
-    /// In an editor window the effect *is* the window, so it is looked up and
-    /// nothing else will do: falling back to the chain's first slot there would
-    /// be a window quietly retitling itself as something it was not opened for.
-    /// In a chain window the same answer marks a slot, and there the fallback is
-    /// right: a rail that has lost the slot it was marking marks its first.
     fn editing(&self, ctx: &Context<Self>, host: ChainHost) -> Option<Plugin> {
         let plugins = self.global.plugins().borrow();
 
@@ -934,9 +799,6 @@ impl Plugins {
     }
 
     /// Send one parameter edit.
-    ///
-    /// Which value a control means is this component's to know (the descriptor
-    /// encodes it), and what happens to it afterwards is the model's.
     fn set_param(
         &mut self,
         ctx: &Context<Self>,
@@ -975,17 +837,10 @@ impl Plugins {
             Msg::Drop(Over::of(&event, insertion, position))
         });
 
-        // A gap is where an effect is dropped and where one is added, which is
-        // the same fact about the chain said twice, so it is one element, at
-        // one size, whichever of the two is going on. It is revealed by a
-        // *mode* (add mode, or a drag in progress) and never by a hover: a rail
-        // that changes shape under the pointer moves the very slots being aimed
-        // at, and the reading of a chain is its order.
-        //
-        // What the gap says while it is on show is which side of the fader it
-        // is, in the colours the slots already carry for that. The drop label
-        // it used to grow to hold said the same thing in words, at four times
-        // the height.
+        // A gap is where an effect is dropped and where one is added, so it is one
+        // element at one size either way. Revealed by a mode and never by a hover:
+        // a rail that changes shape under the pointer moves the slots being aimed
+        // at. It says which side of the fader it is in the colours the slots carry.
         let picking = self.adding == Some(target);
         let aimed = self
             .drop_target
@@ -1120,12 +975,9 @@ impl Plugins {
         let body = match plugin.kind {
             PluginKind::Eq => self.equalizer(ctx, plugin, rate),
             PluginKind::Compressor | PluginKind::Expander => {
-                // **The gate is not a row; it is the ratio's other half.**
-                // Whether there is a slope at all belongs beside the control
-                // that sets one, so it is drawn in that row's own cell and taken
-                // out of the run — a line of its own would have put the answer
-                // to *this control* under the two below it. `None` for a
-                // compressor, which has neither the parameter nor the question.
+                // The gate is the ratio's other half rather than a row: whether there
+                // is a slope at all belongs beside the control that sets one. `None`
+                // for a compressor, which has neither.
                 let gated = matches!(plugin.kind, PluginKind::Expander)
                     .then(|| plugin.at(expander::GATE) >= 0.5);
 
@@ -1220,13 +1072,6 @@ impl Plugins {
 
     /// What each of this plugin's outputs is producing, and where it goes: the
     /// links standing on each, read from where the effect is worked.
-    ///
-    /// Below the parameters because none of it is one — the controls above
-    /// shape the signal, and this says what is leaving with it. The links
-    /// themselves are *made* in the routing window, so every press here opens
-    /// it, narrowed to this effect; what this panel adds is being able to see,
-    /// without leaving the effect, that something is coming out and where it is
-    /// going.
     fn outs_panel(&self, ctx: &Context<Self>, plugin: &Plugin) -> Html {
         let host = ctx.props().host;
         let id = plugin.id;
@@ -1332,22 +1177,6 @@ impl Plugins {
     /// The plugin's place in the run it is standing in: whether the chain
     /// carries on with what it produced at all, and — where it makes more than
     /// one thing — which of its outputs.
-    ///
-    /// The output choice is only drawn for a plugin that has more than one,
-    /// which is nearly none of them: a control offering a single choice is a
-    /// question with one answer. The in-chain toggle is every plugin's, because
-    /// every plugin can be an effect in a send; it says the same words here as
-    /// it says in the routing window, since it is the same switch.
-    ///
-    /// It sits above the parameters rather than among them because it is not
-    /// one: every control below it shapes the signal, and this row decides which
-    /// signal the rest of the strip gets. It is the same distinction that keeps
-    /// the key out of the parameter grid, from the other end of the plugin, and
-    /// the two are deliberately drawn alike.
-    ///
-    /// Where an output *goes* is not here at all. That is a link to somewhere
-    /// else in the mixer, and it is made in the window that shows every link
-    /// there is; this is a fact about the run the plugin is standing in.
     fn chain_output(&self, ctx: &Context<Self>, plugin: &Plugin) -> Html {
         let outputs = plugin.outputs();
 
@@ -1413,10 +1242,6 @@ impl Plugins {
     }
 
     /// Which section of an equalizer is being worked on.
-    ///
-    /// A band that has since been taken away falls back to the high-pass, so
-    /// the panel is never showing the controls of something that is no longer
-    /// there.
     fn section_of(&self, plugin: &Plugin) -> Section {
         match self.section {
             Section::Band(index) if index >= eq_ui::bands(plugin) => Section::HighPass,
@@ -1425,13 +1250,6 @@ impl Plugins {
     }
 
     /// Work on a section, and say so.
-    ///
-    /// Every write of it goes through here, for the reason every other thing a
-    /// window shows is reported: the layout is what remembers it, and it is the
-    /// session's rather than this browser's, so a section chosen here is a
-    /// section the next screen opening this panel is looking at too. A write
-    /// that skipped the report would be a panel that came back on whatever the
-    /// last *reported* choice was, which is worse than not remembering at all.
     fn set_section(&mut self, ctx: &Context<Self>, section: Section) {
         self.section = section;
         ctx.props().onsection.emit(Some(section));
@@ -1554,18 +1372,6 @@ impl Plugins {
     }
 
     /// Which port this plugin's detector reads, for the plugins that have one.
-    ///
-    /// The only control here that is not built from a [`ParamDesc`], because a
-    /// sidechain source is not a parameter: it names a port rather than taking a
-    /// number in a range. So it is a press that opens the ports, the same shape
-    /// the session picker and the buffer size take, rather than a `<select>`,
-    /// which would be the one native dropdown in the application, could not
-    /// carry a port's colour, and would put every source behind a control that
-    /// reads as text.
-    ///
-    /// The colours are the point of drawing it this way. A source is picked out
-    /// of a console's worth of inputs, and a strip is recognised on this surface
-    /// by its colour long before its name is read.
     fn sidechain(&self, ctx: &Context<Self>, plugin: &Plugin) -> Html {
         if !plugin.takes_sidechain() {
             return html! {};
@@ -1657,17 +1463,10 @@ impl Plugins {
             })
             .collect::<Vec<_>>();
 
-        // Where on the source the key is taken. Only once there is a source: an
-        // insertion point on nothing is a control that cannot be read.
-        //
-        // `TapSelect`, which is what a tap point is everywhere it is a setting —
-        // the routing window's own effect menu included, and that is the menu
-        // this one is the other half of. It was a *run* of the four points, on
-        // the argument that a menu is already the list `Select` would have
-        // opened; what that missed is that the run is here beneath a *port*
-        // list, so the two questions were a column of colours and then a row of
-        // glyphs, and the tap point read as part of picking a source rather than
-        // as its own answer.
+        // Where on the source the key is taken, only once there is a source.
+        // `TapSelect`, as a tap point is everywhere it is a setting: a run of the
+        // four points beneath a port list read as part of picking a source rather
+        // than as its own answer.
         let taps = current.is_keyed().then(|| {
             let on_change = link.callback(move |insertion| Msg::SetSidechainTap(id, insertion));
 
@@ -1697,12 +1496,9 @@ impl Plugins {
                     onclick={link.callback(|_: MouseEvent| Msg::ToggleSidechain(true))}
                 >
                     <span class="fill">{label}</span>
-                    // The point, as the picture of itself every other tap point
-                    // is drawn as. Spelled out it was the one tap point in the
-                    // application reading as words, and the words are long
-                    // enough ("After the post-fader effects") to leave no room
-                    // for the source's own name beside them — which is what this
-                    // button is for.
+                    // The point as the picture every other tap point is drawn as:
+                    // spelled out, the words leave no room for the source's own name
+                    // beside them.
                     if current.is_keyed() {
                         {tap_glyph(current.insertion)}
                     }
@@ -1730,16 +1526,6 @@ impl Plugins {
 
     /// The switch that takes an expander's slope away, which is what makes it a
     /// gate.
-    ///
-    /// **A press and not the checkbox every other toggle in here is**, because
-    /// of where it stands: a checkbox in the middle of a row reads as belonging
-    /// to that row's *name*, and this one belongs to the slider it is against.
-    /// A `.chip` is the application's small pressable label — one band of an
-    /// equalizer, one attack time on the analyzer — and it says which it is by
-    /// being chosen, which is exactly the state being shown.
-    ///
-    /// It says `∞:1` rather than "Gate": the reading beside it is a ratio, and
-    /// this is the ratio it becomes.
     fn gate(&self, ctx: &Context<Self>, plugin: &Plugin, on: bool) -> Html {
         let id = plugin.id;
 
@@ -1760,14 +1546,10 @@ impl Plugins {
                 class={classes!("chip", "plugin-param-gate", on.then_some("selected"))}
                 aria-pressed={on.to_string()}
                 data-test="plugin-gate"
-                // Its own address, because it is its own parameter: a menu opened
-                // on a control walks up to the nearest thing that says what it
-                // is, and without this the press standing in the ratio's row
-                // would have offered a surface the ratio.
-                // Parsed, because a plugin's key is text in its descriptor and a
-                // control address holds the `ConfigKey` it names: a descriptor
-                // this build has no field for carries no address rather than a
-                // half-read one. The same shape the row's own address has below.
+                // Its own address, being its own parameter: a menu walks up to the
+                // nearest thing that says what a control is. Parsed, since a plugin's
+                // key is text in its descriptor and an address holds a `ConfigKey`,
+                // so an unknown field carries no address rather than a half-read one.
                 data-control={param
                     .key
                     .parse()
@@ -1819,16 +1601,10 @@ impl Plugins {
                 let onchange = link
                     .callback(move |on: bool| Msg::SetParam(id, param, if on { 1.0 } else { 0.0 }));
 
-                // Unnamed, because the row it stands in is the name — see
-                // `Switch::check`, which is the form for a control that has
-                // already been named by what it sits beside.
-                //
-                // **A component rather than the browser's own checkbox**, which
-                // this was: the one native input left in the frontend, drawn in
-                // whatever shape the platform chose, sized by nothing this
-                // application decides, and with no `data-test` for the suite to
-                // find it by. A parameter that is on or off is the same claim a
-                // setting makes, so it wears the same control.
+                // Unnamed, the row it stands in being the name; see `Switch::check`.
+                // A component rather than the browser's own checkbox, which was drawn
+                // in whatever shape the platform chose and had no `data-test` for the
+                // suite to find it by.
                 html! {
                     <Switch check=true on={value >= 0.5} test={param.key} {onchange} />
                 }
@@ -1943,20 +1719,12 @@ impl Plugins {
             </>
         };
 
-        // A `<label>` forwards a click anywhere on it to its control, which for
-        // a button means that reading the row's name would change its value. A
-        // row that cycles is therefore a plain row, and resets from its own
-        // control rather than from a double-click that would cycle it twice on
-        // the way.
-        // Which control this row is, on the row rather than on the input inside
-        // it: a right-click lands wherever the pointer happens to be — the name,
-        // the reading, the slider — and the menu walks up to the nearest thing
-        // that says what it is. One attribute answers for the whole row.
-        // A key a `ConfigKey` cannot read is a key no menu could resolve either,
-        // so the row simply carries nothing and is not right-clickable. It
-        // cannot happen for a shipped plugin — every descriptor key is a
-        // `ConfigField`, which a test says out loud — and a plugin loaded later
-        // is exactly the case worth being quiet about rather than panicking in.
+        // A `<label>` forwards a click anywhere on it to its control, so a row that
+        // cycles is a plain row and resets from its own control. The address is on
+        // the row rather than the input, since a right-click lands wherever the
+        // pointer is and the menu walks up. A key a `ConfigKey` cannot read carries
+        // nothing and is not right-clickable, which cannot happen for a shipped
+        // plugin.
         let address = param.key.parse().ok().map(|key| {
             ControlAddress::Param {
                 host: ctx.props().host,
