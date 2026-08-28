@@ -2,11 +2,8 @@
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Country {
-    /// ISO 3166-1 alpha-2 code, uppercase (also the CSS flag class name).
     pub alpha2: &'static str,
-    /// English short name.
     pub name: &'static str,
-    /// Whether a flag asset is available for this country.
     pub has_flag: bool,
 }
 
