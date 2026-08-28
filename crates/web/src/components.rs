@@ -18,6 +18,7 @@ pub(crate) use self::midi_mappings::MidiMappings;
 /// What MIDI devices this desk knows about, shared by the three windows that
 /// each ask it in their own shape; see the module's own note.
 pub(crate) mod controllers;
+pub(crate) use self::controllers::Controllers;
 pub(crate) mod midi_devices;
 
 mod midi_monitor;

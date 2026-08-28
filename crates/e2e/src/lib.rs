@@ -1616,6 +1616,16 @@ impl Session {
                 true => Self::mappings(),
                 false => Vec::new(),
             })
+            // **Seeded always, because the fixture speaks as a surface.** A
+            // message is read by the controllers its port is joined to and by
+            // nothing else, so traffic on a port no controller names is traffic
+            // nobody reads — and `Session::send_midi` is a live path any test
+            // may reach for without saying so in its setup.
+            //
+            // It costs a stored row in every session and is honest about what
+            // the fixture is: `Session::KEYS` and `Session::PADS` are this
+            // surface's two ports.
+            .with_controllers(Self::controllers())
             .with_live_midi(midi_rx)
             .with_tracks_dir(TRACKS)
             .with_storage(livemix::storage::Memory::new())
@@ -1822,11 +1832,11 @@ impl Session {
     pub const KEYS: api::PortId = api::PortId::new(0x11);
     pub const PADS: api::PortId = api::PortId::new(0x22);
 
-    /// The surface [`Session::mappings`] binds against.
+    /// The surface the seeded traffic arrives on, and what
+    /// [`Session::mappings`] binds against.
     ///
-    /// Bare for the reason the ports are: this fixture seeds a mapping and no
-    /// controller, which is exactly the orphaned state the mapping window
-    /// offers to repair — and what a surface removed mid-run leaves behind.
+    /// Bare for the reason the ports are: a fixture names what it seeds, and
+    /// two machines' identifiers never meet here.
     pub const SURFACE: api::ControllerId = api::ControllerId::new(0x33);
 
     /// What two surfaces would have sent, in the order they sent it.
@@ -1851,6 +1861,30 @@ impl Session {
 
         out.push((Self::PADS, vec![0x91, 36, 127]));
         out
+    }
+
+    /// The surface the seeded traffic arrives on.
+    ///
+    /// Joined to both seeded ports, so what `Self::midi` sends is read — and
+    /// read *rawly*, which is what a mapping learned from it will be.
+    fn controllers() -> Vec<(api::ControllerId, api::Controller)> {
+        vec![(
+            Self::SURFACE,
+            api::Controller {
+                name: Some("Keys".to_owned()),
+                connections: vec![
+                    api::Connection {
+                        port: Self::KEYS,
+                        protocol: api::MidiProtocol::Raw,
+                    },
+                    api::Connection {
+                        port: Self::PADS,
+                        protocol: api::MidiProtocol::Raw,
+                    },
+                ],
+                ..api::Controller::default()
+            },
+        )]
     }
 
     /// A control already mapped to a knob; see `Setup::mapped`.

@@ -3449,6 +3449,16 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                             "toolbar-midi-monitor",
                         )}
 
+                        // And the surfaces themselves, which is what the two
+                        // rows above are *about*: one says what livemix listens
+                        // for on them and the other what arrived, and neither
+                        // says what the thing on the end of the cable is.
+                        {window_entry(
+                            WindowKind::Controllers,
+                            "window-controllers",
+                            "toolbar-controllers",
+                        )}
+
                         // **The one row here that is not a window.** Help is
                         // drawn over the workspace rather than docked in it, so
                         // there is nothing to toggle and nothing to mark as

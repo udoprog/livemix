@@ -206,6 +206,16 @@ impl Controller {
             .filter(move |c| of(c.port) == Some(direction))
     }
 
+    /// What this surface is drawn in, as the same [`Style`](crate::Style) a
+    /// port carries.
+    ///
+    /// One type rather than a colour and a text colour handed around
+    /// separately, so a controller and a port are drawn by the same code and
+    /// cannot come to disagree about what an unchosen half means.
+    pub fn style(&self) -> crate::Style {
+        crate::Style::new(self.color, self.text_color)
+    }
+
     /// How this surface reads what crosses one port, if it is joined to it at
     /// all.
     ///

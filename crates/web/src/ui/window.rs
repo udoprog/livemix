@@ -56,7 +56,8 @@ use yew::prelude::*;
 
 use crate::components::{
     AnalyzerConfig, Attack, Config, ConfigTarget, Confirm, Dsp, DspView, FIRST_VIEW, Feeding, Flow,
-    GraphLinks, Inspector, Logs, MeterConfig, MidiMappings, MidiMonitor, Mix, MixView, MixViewId,
+    Controllers, GraphLinks, Inspector, Logs, MeterConfig, MidiMappings, MidiMonitor, Mix,
+    MixView, MixViewId,
     Plugins, PluginsMode, Raw, Release, Routing, Rta, RtaView, Rules, Section, SessionConfig,
     Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceView, Tracks,
 };
@@ -197,6 +198,16 @@ pub(crate) enum WindowKind {
     /// That one says what livemix is listening for; this says what arrived, and
     /// a knob that does nothing is a question only the two together can answer.
     MidiMonitor,
+    /// Every control surface this desk answers to: what each is called, what
+    /// colour it is, which ports it is heard on and told on, and what protocol
+    /// each of those connections speaks.
+    ///
+    /// One of it and unaimed, in the family the mappings and the traffic window
+    /// are in — it is a list of what there is. **The third of a set**, and the
+    /// three answer different halves of one question: this says what the
+    /// surfaces *are*, `Midi` says what livemix listens for on them, and
+    /// `MidiMonitor` says what actually arrived.
+    Controllers,
     /// What one session *is*: its name, the colours the picker draws it in, who
     /// is in it, and the button that unmakes it.
     ///
@@ -1330,6 +1341,7 @@ impl WindowKind {
             // than the log, since what is above the list is a table of every
             // control every surface has touched and it grows as somebody works.
             WindowKind::MidiMonitor => (896.0, 640.0),
+            WindowKind::Controllers => (720.0, 560.0),
             // The same shape, and for the same reason: a key against a payload,
             // read down. Wider, because a payload is JSON on one line.
             WindowKind::Raw(_) => (672.0, 720.0),
@@ -1388,6 +1400,7 @@ impl WindowKind {
             WindowKind::Logs => AttrValue::Static("logs"),
             WindowKind::Midi => AttrValue::Static("midi"),
             WindowKind::MidiMonitor => AttrValue::Static("midi-monitor"),
+            WindowKind::Controllers => AttrValue::Static("controllers"),
             WindowKind::Raw(target) => AttrValue::from(format!("raw:{}", raw_token(target))),
             WindowKind::Dsp => AttrValue::Static("dsp"),
             WindowKind::Graph(graph) => AttrValue::from(format!(
@@ -1523,6 +1536,9 @@ impl WindowKind {
             // And a message is a line: a stamp, a device, a reading and the
             // bytes, which is the log's argument exactly.
             | WindowKind::MidiMonitor
+            // And a surface is a row of a table: a name, a colour, and its two
+            // sides, which is the same shape read across.
+            | WindowKind::Controllers
             => DockSide::Center,
             _ => DockSide::Right,
         }
@@ -1564,6 +1580,8 @@ impl WindowKind {
             // window beside it: that one is a list of what livemix listens for
             // and wears the note, and this is the traffic itself.
             WindowKind::MidiMonitor => "signal",
+            // The picture a control surface wears wherever one is named.
+            WindowKind::Controllers => "adjustments-horizontal",
             // What is in the database, which is what a stack of discs has meant
             // for as long as there have been databases. Not the inspector's
             // list: both show a name against a value, and the question of which
@@ -1612,6 +1630,7 @@ impl WindowKind {
             WindowKind::Logs => l10n.text("window-logs"),
             WindowKind::Midi => l10n.text("window-midi"),
             WindowKind::MidiMonitor => l10n.text("window-midi-monitor"),
+            WindowKind::Controllers => l10n.text("window-controllers"),
             // Named after the row it is showing, the way the links window is
             // named after the port: that is what tells two of them apart, and it
             // is the one window whose subject can be anything on the desk.
@@ -2224,6 +2243,11 @@ enum StoredWindowKind {
     /// no filter: both are a mode somebody turned on to answer one question. No
     /// version bump for the reason `Surface` gives.
     MidiMonitor,
+    /// Every control surface. Unaimed, and holding nothing beyond being open
+    /// and where it sits: what is *in* it is stored per controller, which is
+    /// the desk's rather than this window's. No version bump for the reason
+    /// `Surface` gives.
+    Controllers,
 }
 
 /// A routing window's filter, as stored.
@@ -2479,6 +2503,7 @@ impl StoredWindow {
             WindowKind::Logs => (StoredWindowKind::Logs, None),
             WindowKind::Midi => (StoredWindowKind::Midi, None),
             WindowKind::MidiMonitor => (StoredWindowKind::MidiMonitor, None),
+            WindowKind::Controllers => (StoredWindowKind::Controllers, None),
             WindowKind::Raw(target) => {
                 raw = Some(target);
                 (StoredWindowKind::Raw, None)
@@ -2610,6 +2635,7 @@ impl StoredWindow {
             StoredWindowKind::Logs => WindowKind::Logs,
             StoredWindowKind::Midi => WindowKind::Midi,
             StoredWindowKind::MidiMonitor => WindowKind::MidiMonitor,
+            StoredWindowKind::Controllers => WindowKind::Controllers,
             // A row with no aim in it is the machine's own settings, which is
             // where this window started and where it opens from the windows
             // menu.
@@ -5697,6 +5723,7 @@ impl WindowManager {
             WindowKind::Logs => html! { <Logs /> },
             WindowKind::Midi => html! { <MidiMappings /> },
             WindowKind::MidiMonitor => html! { <MidiMonitor /> },
+            WindowKind::Controllers => html! { <Controllers /> },
             WindowKind::Rules(rules) => html! { <Rules filter={rules} /> },
             WindowKind::Raw(target) => html! { <Raw {target} /> },
             WindowKind::Inspector => {

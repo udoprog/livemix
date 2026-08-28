@@ -812,13 +812,8 @@ pub async fn a_midi_source_and_an_audio_bus_do_not_join(
 
 /// The strip's own menu, and the toggle in the dialog behind it.
 const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-const CONFIG_CONTROL: &str = "[data-test='config-control']";
-/// The same press on a MIDI output, which is a feedback port rather than a
-/// control port: one flag, and the direction says which of the two it is.
-const CONFIG_FEEDBACK: &str = "[data-test='config-control'][data-kind='feedback']";
-/// And on an input, so that the two can be told apart by a count.
-const CONFIG_CONTROL_KIND: &str = "[data-test='config-control'][data-kind='control']";
-const CONFIG_CONTROL_ON: &str = "[data-test='config-control'][aria-pressed='true']";
+/// A field the strip dialog always has, used only to know that it is open.
+const CONFIG_NAME: &str = "[data-test='config-name']";
 
 /// The voids drawn by the control rule, told from every other void by the
 /// reason on the cell.
@@ -845,11 +840,11 @@ pub async fn a_control_port_is_on_the_matrix_and_carries_no_routes(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    // **Two MIDI inputs, and only one of them told what it is.** One page state
-    // gives both readings, which is what makes the two rules comparable: the
-    // routing window covers the mixer, so a test that measured one rule, went
-    // back for the strip menu and measured the other would be closing and
-    // reopening a window to compare two numbers.
+    // **Two MIDI inputs, and only one of them joined to a surface.** One page
+    // state gives both readings, which is what makes the two rules comparable:
+    // the routing window covers the mixer, so a test that measured one rule,
+    // went back for the other and measured it would be closing and reopening a
+    // window to compare two numbers.
     driver.find_one_by(EDIT).await?.click().await?;
 
     for n in 1..=2 {
@@ -861,13 +856,27 @@ pub async fn a_control_port_is_on_the_matrix_and_carries_no_routes(
 
     driver.find_one_by(EDIT).await?.click().await?;
 
-    // The first one becomes a control port, from the strip's own dialog where
-    // everything else about what a strip *is* is set.
-    driver.strip_menu(PORT_MENU, 0, "config").await?;
-    driver.wait_count(CONFIG_CONTROL, 1).await?;
-    driver.wait_count(CONFIG_CONTROL_ON, 0).await?;
-    driver.find_one_by(CONFIG_CONTROL).await?.click().await?;
-    driver.wait_count(CONFIG_CONTROL_ON, 1).await?;
+    // **One of them becomes a control port by being joined to a surface**,
+    // which is the only thing that makes a port one: there is no flag, so this
+    // is made where surfaces are made.
+    driver.open_window("toolbar-controllers").await?;
+
+    // Counted before, for the reason
+    // `a_surface_is_made_empty_and_given_its_ports` counts: every session
+    // seeds a surface of its own so that the fixture's traffic is read.
+    let before = driver.find_all(By::Css(CONTROLLER)).await?.len();
+    driver.find_one_by(CONTROLLER_ADD).await?.click().await?;
+    driver.wait_count(CONTROLLER, before + 1).await?;
+
+    driver.press_nth(CONTROLLER_JOIN_CONTROL, before).await?;
+    driver.press_nth(SELECT_OPTION, 0).await?;
+
+    driver
+        .wait_count(
+            By::Css(format!("{CONTROLLER_CONTROLS} {CONTROLLER_CONNECTION}")),
+            1,
+        )
+        .await?;
 
     driver.open_window("toolbar-routing").await?;
     driver.wait_count(MATRIX, 1).await?;
@@ -946,7 +955,7 @@ pub async fn a_midi_port_survives_a_reload(driver: &mut TestDriver, _: &mut Sess
     // The strip's own dialog open over it, which is the one thing the failing
     // case had that this did not.
     driver.strip_menu(PORT_MENU, 0, "config").await?;
-    driver.wait_count(CONFIG_CONTROL, 1).await?;
+    driver.wait_count(CONFIG_NAME, 1).await?;
 
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
@@ -958,146 +967,6 @@ pub async fn a_midi_port_survives_a_reload(driver: &mut TestDriver, _: &mut Sess
 /// The bus strip's menu, for the one target that is a mix rather than a place
 /// in the graph.
 const BUS_MENU: &str = "strip[data-target-type='bus'] [data-test='strip-menu']";
-
-/// **The control toggle is offered only where it is possible**, which is a MIDI
-/// port and nothing else -- and it says which half of the conversation the port
-/// is, because the two directions are different things.
-///
-/// The model refuses to store it anywhere else
-/// (`shared::only_a_midi_port_can_be_a_control_port`), and this is the other
-/// half: a switch that is drawn where it cannot do anything is a switch somebody
-/// presses and then looks for what changed. Absent rather than present and
-/// inert, unlike the device flag beside it -- there the setting is *stored* and
-/// comes back the day the backend can honour it, where here the question does
-/// not arise for these strips at all.
-///
-/// **The MIDI output has it now, and that is the correction.** It used to be
-/// refused, on the grounds that an output is somewhere signal leaves for rather
-/// than somewhere a surface is patched -- which was right about the input's
-/// half and wrong about there being only one. An output carrying the flag is a
-/// *feedback port*: where a motorised surface is told where its controls are,
-/// which was an implicit port the backend made and is now one somebody makes.
-///
-/// Four strips in one run, because what makes this a reading is the contrast:
-/// a page that had simply stopped drawing the toggle would pass a test that only
-/// looked at the audio port.
-#[tracing::instrument(skip_all)]
-pub async fn the_control_toggle_is_offered_only_on_a_midi_port(
-    driver: &mut TestDriver,
-    _: &mut Session,
-) -> Result<()> {
-    driver.wait_page("page-mix").await?;
-
-    driver.find_one_by(EDIT).await?.click().await?;
-
-    // A MIDI input, an audio input, an audio output and a MIDI output, in that
-    // order so that the strip pressed below is named by its position rather
-    // than by a guess.
-    driver.find_one_by(ADD_INPUT).await?.context_click().await?;
-    driver.wait_count(ADD_MIDI, 1).await?;
-    driver.find_one_by(ADD_MIDI).await?.click().await?;
-    driver.wait_count(PORT_STRIPS, 1).await?;
-
-    driver.find_one_by(ADD_INPUT).await?.click().await?;
-    driver.wait_count(PORT_STRIPS, 2).await?;
-
-    driver.find_one_by(ADD_OUTPUT).await?.click().await?;
-    driver.wait_count(PORT_STRIPS, 3).await?;
-
-    driver.find_one_by(ADD_OUTPUT).await?.context_click().await?;
-    driver.wait_count(ADD_MIDI, 1).await?;
-    driver.find_one_by(ADD_MIDI).await?.click().await?;
-    driver.wait_count(PORT_STRIPS, 4).await?;
-
-    driver.find_one_by(EDIT).await?.click().await?;
-
-    // The MIDI input has it.
-    driver.strip_menu(PORT_MENU, 0, "config").await?;
-    driver.wait_count(CONFIG_CONTROL, 1).await?;
-
-    // The audio input beside it does not: there are no messages on it to read
-    // as control.
-    driver.strip_menu(PORT_MENU, 1, "config").await?;
-    driver.wait_count(CONFIG_CONTROL, 0).await?;
-
-    // Nor the audio output, for the same reason the audio input does not: there
-    // are no messages on it either way.
-    driver.strip_menu(PORT_MENU, 2, "config").await?;
-    driver.wait_count(CONFIG_CONTROL, 0).await?;
-
-    // **The MIDI output has it, drawn as a feedback port**, and the kind on the
-    // press is what says so: the same toggle on the two sides of the desk means
-    // two different things, and a page that drew the input's wording on an
-    // output would be offering to patch a surface into somewhere signal leaves.
-    driver.strip_menu(PORT_MENU, 3, "config").await?;
-    driver.wait_count(CONFIG_FEEDBACK, 1).await?;
-    driver.wait_count(CONFIG_CONTROL_KIND, 0).await?;
-
-    // Nor a bus, which is a mix rather than a place in the graph at all.
-    driver.strip_menu(BUS_MENU, 0, "config").await?;
-    driver.wait_count(CONFIG_CONTROL, 0).await?;
-
-    Ok(())
-}
-
-/// The toggle that unfolds the surfaces run, found by the key its label is
-/// drawn from.
-const SHOW_CONTROL: &str = "[data-test='mix-group-control']";
-
-/// **A control port leaves the channels and is folded away**, which is the
-/// whole of what marking one does to the surface.
-///
-/// Two claims, and the second is the one that needs a test. That a control port
-/// is *not* among the inputs is easy to believe and easy to get wrong in the
-/// obvious direction — a port that vanished from the desk entirely would pass a
-/// test that only counted the input run. So this counts the run, unfolds the
-/// section, and finds it there.
-///
-/// **Hidden by default, and that is stored as off rather than as absent.** A
-/// mixer written before the group existed had no control ports to show, so it
-/// reads as folded; a mixer somebody unfolded says so.
-#[tracing::instrument(skip_all)]
-pub async fn a_control_port_leaves_the_channels_for_a_run_of_its_own(
-    driver: &mut TestDriver,
-    _: &mut Session,
-) -> Result<()> {
-    driver.wait_page("page-mix").await?;
-
-    driver.find_one_by(EDIT).await?.click().await?;
-
-    // Two MIDI inputs, so that what is asserted is one of them moving rather
-    // than the run emptying.
-    for n in 1..=2 {
-        driver.find_one_by(ADD_INPUT).await?.context_click().await?;
-        driver.wait_count(ADD_MIDI, 1).await?;
-        driver.find_one_by(ADD_MIDI).await?.click().await?;
-        driver.wait_count(PORT_STRIPS, n).await?;
-    }
-
-    driver.find_one_by(EDIT).await?.click().await?;
-
-    // The first becomes a control port, from the strip's own dialog.
-    driver.strip_menu(PORT_MENU, 0, "config").await?;
-    driver.wait_count(CONFIG_CONTROL, 1).await?;
-    driver.find_one_by(CONFIG_CONTROL).await?.click().await?;
-    driver.wait_count(CONFIG_CONTROL_ON, 1).await?;
-
-    // **And it is gone from the surface**, because the run it would be in is
-    // folded and the run it was in no longer holds it.
-    driver.wait_count(PORT_STRIPS, 1).await?;
-
-    // Unfolded from the edit bar, where every other group is turned on and off.
-    driver.find_one_by(EDIT).await?.click().await?;
-    driver.wait_count(SHOW_CONTROL, 1).await?;
-    driver.find_one_by(SHOW_CONTROL).await?.click().await?;
-    driver.find_one_by(EDIT).await?.click().await?;
-
-    // Both again: the channel in its own run, and the control port in the one
-    // that has just been unfolded.
-    driver.wait_count(PORT_STRIPS, 2).await?;
-
-    Ok(())
-}
 
 /// Every line of the matrix, on either axis.
 const LINE: &str = "[data-test='routing-line']";
@@ -1161,6 +1030,137 @@ pub async fn every_line_of_the_matrix_carries_an_ellipsis(
     driver.find_one_by(LINE_REMOVE).await?.click().await?;
 
     driver.wait_count(LINE_MENU, lines - 1).await?;
+
+    Ok(())
+}
+
+/// Every press the controllers page carries.
+const CONTROLLER: &str = "[data-test='controller']";
+const CONTROLLER_ADD: &str = "[data-test='controller-add']";
+const CONTROLLER_NAME: &str = "[data-test='controller-name']";
+const CONTROLLER_REMOVE: &str = "[data-test='controller-remove']";
+const CONTROLLER_CONTROLS: &str = "[data-test='controller-controls']";
+const CONTROLLER_FEEDBACKS: &str = "[data-test='controller-feedbacks']";
+const CONTROLLER_JOIN_CONTROL: &str = "[data-test='controller-join-control']";
+const CONTROLLER_JOIN_FEEDBACK: &str = "[data-test='controller-join-feedback']";
+const CONTROLLER_CONNECTION: &str = "[data-test='controller-connection']";
+/// One answer in an open `Select`, which is how every "choose one of these" on
+/// this desk is pressed.
+const SELECT_OPTION: &str = "[data-test='select-option']";
+
+/// **A surface is made empty and given its ports afterwards**, which is the
+/// gesture the page is built around: a controller can be named before its
+/// hardware is plugged in, because it is named rather than found.
+///
+/// The two sides are joined independently and each connection carries its own
+/// protocol, so this joins one port as plain MIDI and reads the mark back.
+///
+/// **And detaching leaves the port on the desk**, which is the half that is
+/// easy to get wrong in the obvious direction: a page that removed the port
+/// with the connection would pass a test that only counted the connections.
+#[tracing::instrument(skip_all)]
+pub async fn a_surface_is_made_empty_and_given_its_ports(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // A MIDI input and a MIDI output to join, made where ports are made. An
+    // audio port on each side first, in the order
+    // `the_control_toggle_is_offered_only_on_a_midi_port` uses: a side with
+    // nothing on it draws its run differently, and this test is not about that.
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+
+    driver.find_one_by(ADD_OUTPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 2).await?;
+
+    driver.find_one_by(ADD_INPUT).await?.context_click().await?;
+    driver.wait_count(ADD_MIDI, 1).await?;
+    driver.find_one_by(ADD_MIDI).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 3).await?;
+
+    driver.find_one_by(ADD_OUTPUT).await?.context_click().await?;
+    driver.wait_count(ADD_MIDI, 1).await?;
+    driver.find_one_by(ADD_MIDI).await?.click().await?;
+
+    let strips = driver.find_all(By::Css(PORT_STRIPS)).await?.len();
+    ensure!(strips == 4, "after four adds there were {strips} strips");
+
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.open_window("toolbar-controllers").await?;
+
+    // **Counted before, because the fixture speaks as a surface of its own.**
+    // Every session seeds one so that `Session::send_midi` has something that
+    // reads it, so this counts the one it adds rather than assuming the page
+    // starts empty.
+    let before = driver.find_all(By::Css(CONTROLLER)).await?.len();
+    driver.find_one_by(CONTROLLER_ADD).await?.click().await?;
+    driver.wait_count(CONTROLLER, before + 1).await?;
+
+    // The new one is last: rows are in the user's own order and one just made
+    // goes after everything already there.
+    let mine = before;
+
+    // It has a name field, drawn by its identifier until somebody types one.
+    driver.wait_count(CONTROLLER_NAME, before + 1).await?;
+
+    // **Joined on each side independently.** The offer lists every free MIDI
+    // port on that side once per protocol, so picking one is picking both the
+    // port and how it is read.
+    driver.press_nth(CONTROLLER_JOIN_CONTROL, mine).await?;
+    driver.press_nth(SELECT_OPTION, 0).await?;
+
+    driver
+        .wait_count(
+            By::Css(format!("{CONTROLLER_CONTROLS} {CONTROLLER_CONNECTION}")),
+            1,
+        )
+        .await?;
+
+    driver.press_nth(CONTROLLER_JOIN_FEEDBACK, mine).await?;
+    driver.press_nth(SELECT_OPTION, 0).await?;
+
+    driver
+        .wait_count(
+            By::Css(format!("{CONTROLLER_FEEDBACKS} {CONTROLLER_CONNECTION}")),
+            1,
+        )
+        .await?;
+
+    // **Detaching leaves the port.** Two strips before, two strips after: a
+    // connection is a statement that a port is this surface's, and unsaying it
+    // does not unmake the port.
+    driver
+        .press_nth(
+            By::Css(format!("{CONTROLLER_CONTROLS} {CONTROLLER_CONNECTION}")),
+            0,
+        )
+        .await?;
+
+    driver
+        .wait_count(
+            By::Css(format!("{CONTROLLER_CONTROLS} {CONTROLLER_CONNECTION}")),
+            0,
+        )
+        .await?;
+
+    // **And the port is still there to join again**, which is how "detaching
+    // leaves the port on the desk" is read from this window. Counting strips
+    // would be the obvious way and is not available: the mixer is not mounted
+    // while a window is docked over it, which is the same fact `data-page`
+    // makes about reloads — see `web::e2e`.
+    driver.press_nth(CONTROLLER_JOIN_CONTROL, 0).await?;
+    let offered = driver.find_all(By::Css(SELECT_OPTION)).await?.len();
+    ensure!(offered > 0, "the port was not offered again after detaching");
+    driver.press_nth(SELECT_OPTION, 0).await?;
+
+    // And removing the surface unsays every connection at once.
+    driver.press_nth(CONTROLLER_REMOVE, mine).await?;
+    driver.wait_count(CONTROLLER, before).await?;
 
     Ok(())
 }

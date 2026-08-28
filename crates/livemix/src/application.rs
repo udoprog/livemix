@@ -251,6 +251,9 @@ pub struct Application<F = Pending<Exit>> {
     /// What a control surface would have sent, where there is no surface to
     /// send it; see [`Application::with_midi`].
     midi: Vec<(api::PortId, Vec<u8>)>,
+    /// The control surfaces to write down before anything arrives; see
+    /// [`Application::with_controllers`].
+    controllers: Vec<(api::ControllerId, api::Controller)>,
     midi_mappings: Vec<(api::MidiBindingId, api::MidiMapping)>,
     midi_live: Option<tokio::sync::mpsc::Receiver<(api::PortId, Vec<u8>)>>,
     realtime: bool,
@@ -291,6 +294,7 @@ impl Application {
             device_health: Vec::new(),
             graph: (Vec::new(), Vec::new()),
             midi: Vec::new(),
+            controllers: Vec::new(),
             midi_mappings: Vec::new(),
             midi_live: None,
             audio_backend: None,
@@ -500,6 +504,18 @@ impl Application {
         self
     }
 
+    /// The control surfaces this desk answers to, written before anything
+    /// arrives.
+    ///
+    /// **A message is read by the surfaces its port is joined to and by nothing
+    /// else**, so a fixture that seeds traffic and no controller seeds traffic
+    /// nobody reads — which is correct, and is not what a test of learning or
+    /// of a mapping lighting up is about.
+    pub fn with_controllers(mut self, controllers: Vec<(api::ControllerId, api::Controller)>) -> Self {
+        self.controllers = controllers;
+        self
+    }
+
     /// Take MIDI messages while livemix is running, rather than only at the
     /// start of it.
     ///
@@ -580,6 +596,7 @@ where
             device_health: self.device_health,
             graph: self.graph,
             midi: self.midi,
+            controllers: self.controllers,
             midi_mappings: self.midi_mappings,
             midi_live: self.midi_live,
             realtime: self.realtime,
@@ -665,6 +682,17 @@ where
             // written as; see `Application::with_midi_mappings`. Before the
             // traffic below, so a seeded message is acted on by a seeded
             // mapping rather than arriving at a desk that has not read them yet.
+            // Before the mappings, because a mapping names a surface: a desk
+            // that read the mapping first would hold one pointing at nothing
+            // for as long as it took to read the next row.
+            for (id, held) in &self.controllers {
+                if let Some(payload) = held.encode() {
+                    shared
+                        .shared()
+                        .set_config(api::Controller::key(*id), payload);
+                }
+            }
+
             for (id, mapping) in &self.midi_mappings {
                 if let Some(payload) = mapping.encode() {
                     shared

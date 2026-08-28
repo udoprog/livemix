@@ -12,9 +12,17 @@
 //! is that surface's; one named by none is an ordinary MIDI channel. Which side
 //! it is on is the port's own direction, so nothing here stores a copy of it.
 
+use std::collections::HashMap;
+
 use api::{Controller, ControllerId, Direction, MidiProtocol, PortId};
+use web_sys::HtmlInputElement;
+use yew::prelude::*;
 
 use crate::Global;
+use crate::components::{Choice, ColorInput, Note, Select, Switch};
+use crate::l10n::{L10n, args};
+use crate::state::{Change, Listener};
+use crate::ui::Help;
 
 /// Every controller this desk holds, in the user's own order.
 ///
@@ -93,4 +101,595 @@ pub(crate) fn side(
 /// at all, since what it is joined to may be several things or nothing.
 pub(crate) fn label(id: ControllerId, held: &Controller) -> String {
     held.name.clone().unwrap_or_else(|| id.to_string())
+}
+
+
+/// Write one controller back, and tell everybody.
+///
+/// **Read, move one thing, write the whole row** — the shape every other
+/// stored-setting editor here uses. Answers whether anything moved, so a press
+/// that changes nothing is not a write and not a redraw.
+pub(crate) fn edit(
+    global: &Global,
+    id: ControllerId,
+    edit: impl FnOnce(&mut Controller) -> bool,
+) -> bool {
+    let mut held = global
+        .configs()
+        .borrow()
+        .get(&Controller::key(id))
+        .and_then(Controller::decode)
+        .unwrap_or_default();
+
+    if !edit(&mut held) {
+        return false;
+    }
+
+    let Some(payload) = held.encode() else {
+        return false;
+    };
+
+    global.set_config(Controller::key(id), payload, Controller::SCOPE);
+    true
+}
+
+/// Make one, at the end of the user's order.
+///
+/// **Empty**, which is the whole of how one is made: a surface can be named
+/// before its hardware is plugged in, and joining ports to it is a separate
+/// gesture done here or on the routing matrix.
+pub(crate) fn add(global: &Global) {
+    let order = controllers(global)
+        .last()
+        .map(|(_, held)| held.order.saturating_add(1))
+        .unwrap_or_default();
+
+    let id = ControllerId::new(crate::ui::random_u64());
+
+    let held = Controller {
+        order,
+        ..Controller::default()
+    };
+
+    if let Some(payload) = held.encode() {
+        global.set_config(Controller::key(id), payload, Controller::SCOPE);
+    }
+}
+
+/// Unmake one.
+///
+/// **Its ports stay on the desk.** A connection is a statement that a port is
+/// this surface's, and taking the surface away unsays it — it does not unmake
+/// the port, which is a thing of the desk that the routing matrix owns.
+pub(crate) fn remove(global: &Global, id: ControllerId) {
+    global.remove_config(Controller::key(id), Controller::SCOPE);
+}
+
+/// Join a port to a surface, or move an existing connection to another
+/// protocol.
+///
+/// Moved rather than doubled: a second connection on one port would be the same
+/// wire drawn twice, and taking one off would then look like nothing happened.
+pub(crate) fn join(
+    global: &Global,
+    id: ControllerId,
+    port: PortId,
+    protocol: MidiProtocol,
+) -> bool {
+    edit(global, id, |held| {
+        if let Some(held) = held.connections.iter_mut().find(|c| c.port == port) {
+            if held.protocol == protocol {
+                return false;
+            }
+
+            held.protocol = protocol;
+            return true;
+        }
+
+        held.connections.push(api::Connection { port, protocol });
+        true
+    })
+}
+
+/// And take one off, which leaves the port where it is.
+pub(crate) fn detach(global: &Global, id: ControllerId, port: PortId) -> bool {
+    edit(global, id, |held| {
+        let before = held.connections.len();
+        held.connections.retain(|c| c.port != port);
+        held.connections.len() != before
+    })
+}
+
+/// What a press on the page asks for.
+pub(crate) enum Msg {
+    /// Something a row is drawn from moved: a controller, or a port it names.
+    Changed,
+    SetGlobal(Global),
+    SetL10n(L10n),
+    /// Make a surface. Empty, so it can be named before its hardware is there.
+    Add,
+    /// Unmake one. Its ports stay on the desk; see [`remove`].
+    Remove(ControllerId),
+    Rename(ControllerId, String),
+    Recolor(ControllerId, api::Color),
+    Share(ControllerId, bool),
+    /// Join a port to a surface, or move a connection to another protocol.
+    Join(ControllerId, PortId, MidiProtocol),
+    /// And take one off, which leaves the port where it is.
+    Detach(ControllerId, PortId),
+    /// Pick a row up, and put it down where another one is.
+    Drag(Option<ControllerId>),
+    DropOn(ControllerId),
+}
+
+/// Every control surface this desk answers to, and the two sides of each.
+///
+/// **A surface is not its ports**, which is the whole reason this page exists
+/// separately from the routing matrix: the matrix owns the ports — made,
+/// removed, named, patched — and this owns what they *belong to*. A name, a
+/// colour, an order, whether it is shared, and which ports are its controls and
+/// which its feedbacks.
+///
+/// **Split into local and remote.** A surface another machine is sharing is
+/// taken up here and is a controller like any other afterwards; what it cannot
+/// have is local ports, because what feeds it arrives over a link.
+pub(crate) struct Controllers {
+    global: Global,
+    _global_handle: ContextHandle<Global>,
+    l10n: L10n,
+    _l10n_handle: ContextHandle<L10n>,
+    _configs: Listener<Change<api::ConfigKey>>,
+    /// Redrawn when a *port* moves as well: a row names the ports it is joined
+    /// to, and those names are the ports' own.
+    _ports: Listener<Change<PortId>>,
+    /// The row being dragged, if one is. Held rather than read off the event so
+    /// that a drop knows what was picked up.
+    dragging: Option<ControllerId>,
+}
+
+impl Component for Controllers {
+    type Message = Msg;
+    type Properties = ();
+
+    fn create(ctx: &Context<Self>) -> Self {
+        let link = ctx.link();
+
+        let (global, _global_handle) = link
+            .context::<Global>(link.callback(Msg::SetGlobal))
+            .expect("missing global");
+
+        let (l10n, _l10n_handle) = link
+            .context::<L10n>(link.callback(Msg::SetL10n))
+            .expect("missing l10n");
+
+        let _configs = global.on_config(link.callback(|_| Msg::Changed));
+        let _ports = global.on_ports(link.callback(|_| Msg::Changed));
+
+        Self {
+            global,
+            _global_handle,
+            l10n,
+            _l10n_handle,
+            _configs,
+            _ports,
+            dragging: None,
+        }
+    }
+
+    fn update(&mut self, _: &Context<Self>, msg: Msg) -> bool {
+        match msg {
+            Msg::Changed => true,
+            Msg::SetGlobal(global) => {
+                self.global = global;
+                true
+            }
+            Msg::SetL10n(l10n) => {
+                self.l10n = l10n;
+                true
+            }
+            Msg::Add => {
+                add(&self.global);
+                true
+            }
+            Msg::Remove(id) => {
+                remove(&self.global, id);
+                true
+            }
+            Msg::Rename(id, name) => {
+                let wanted = (!name.trim().is_empty()).then(|| name.trim().to_owned());
+
+                edit(&self.global, id, |held| {
+                    if held.name == wanted {
+                        return false;
+                    }
+
+                    held.name = wanted.clone();
+                    true
+                })
+            }
+            Msg::Recolor(id, color) => edit(&self.global, id, |held| {
+                if held.color == color {
+                    return false;
+                }
+
+                held.color = color;
+                true
+            }),
+            Msg::Share(id, advertise) => edit(&self.global, id, |held| {
+                if held.advertise == advertise {
+                    return false;
+                }
+
+                held.advertise = advertise;
+                true
+            }),
+            Msg::Join(id, port, protocol) => join(&self.global, id, port, protocol),
+            Msg::Detach(id, port) => detach(&self.global, id, port),
+            Msg::Drag(id) => {
+                self.dragging = id;
+                false
+            }
+            Msg::DropOn(onto) => {
+                let Some(carried) = self.dragging.take() else {
+                    return false;
+                };
+
+                reorder(&self.global, carried, onto)
+            }
+        }
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+        let held = controllers(&self.global);
+
+        // Which of them are somebody else's. A remote surface is one this desk
+        // has taken up over a link: it is joined to no local port, because what
+        // feeds it does not arrive on one.
+        let remote = self.subscribed();
+
+        let rows = held
+            .iter()
+            .filter(|(id, _)| !remote.contains_key(id))
+            .map(|(id, one)| self.row(ctx, *id, one))
+            .collect::<Vec<_>>();
+
+        let shared = held
+            .iter()
+            .filter_map(|(id, one)| Some((id, one, remote.get(id)?)))
+            .map(|(id, one, machine)| self.remote_row(ctx, *id, one, *machine))
+            .collect::<Vec<_>>();
+
+        html! {
+            <div class="form">
+                <Note
+                    text={self.l10n.text("controllers-hint")}
+                    detail={self.l10n.text("controllers-hint-detail")}
+                />
+
+                <div class="columns midi-devices-head">
+                    <h3 class="form-heading fill">
+                        {self.l10n.text("controllers-local")}
+                        <Help text={self.l10n.text("controllers-local-hint")} />
+                    </h3>
+
+                    <button
+                        type="button"
+                        class="btn"
+                        data-test="controller-add"
+                        title={self.l10n.text("controllers-add-hint")}
+                        onclick={link.callback(|_: MouseEvent| Msg::Add)}
+                    >
+                        <span class="icon plus" />
+                        <span>{self.l10n.text("controllers-add")}</span>
+                    </button>
+                </div>
+
+                <div class="data-table actionable form-wide" data-test="controllers-table">
+                    if rows.is_empty() {
+                        <span class="data-empty" data-test="controllers-none">
+                            {self.l10n.text("controllers-none")}
+                        </span>
+                    } else {
+                        {for rows}
+                    }
+                </div>
+
+                <h3 class="form-heading">
+                    {self.l10n.text("controllers-remote")}
+                    <Help text={self.l10n.text("controllers-remote-hint")} />
+                </h3>
+
+                <div class="data-table form-wide" data-test="controllers-remote-table">
+                    if shared.is_empty() {
+                        <span class="data-empty" data-test="controllers-none-remote">
+                            {self.l10n.text("controllers-none-remote")}
+                        </span>
+                    } else {
+                        {for shared}
+                    }
+                </div>
+            </div>
+        }
+    }
+}
+
+impl Controllers {
+    /// Which surfaces on this desk stand for one somebody else is sharing, and
+    /// which machine each came from.
+    ///
+    /// Read off the subscriptions rather than off a flag on the controller: a
+    /// surface is remote because a subscription points at it, which is one fact
+    /// in one place — the same reasoning that took the control-port flag off a
+    /// port.
+    fn subscribed(&self) -> HashMap<ControllerId, api::MachineId> {
+        self.global
+            .configs()
+            .borrow()
+            .iter()
+            .filter_map(|(key, value)| {
+                let (machine, _) = api::Subscription::id_of(key)?;
+                Some((api::Subscription::decode(value)?.local, machine))
+            })
+            .collect()
+    }
+
+    /// One surface of this desk.
+    fn row(&self, ctx: &Context<Self>, id: ControllerId, held: &Controller) -> Html {
+        let link = ctx.link();
+
+        let rename = {
+            let link = link.clone();
+
+            Callback::from(move |e: Event| {
+                let input: HtmlInputElement = e.target_unchecked_into();
+                link.send_message(Msg::Rename(id, input.value()));
+            })
+        };
+
+        html! {
+            <div
+                class="data-row"
+                data-test="controller"
+                data-controller={id.to_string()}
+                style={held.style().port_style()}
+                key={id.to_string()}
+                ondragover={Callback::from(|e: DragEvent| e.prevent_default())}
+                ondrop={link.callback(move |e: DragEvent| {
+                    e.prevent_default();
+                    Msg::DropOn(id)
+                })}
+            >
+                // **The grip is the only part that drags**, so a name can be
+                // selected and a colour picked without the row moving under the
+                // pointer. The same arrangement an effect slot has.
+                <span
+                    class="plugin-grip"
+                    data-test="controller-grip"
+                    draggable="true"
+                    aria-hidden="true"
+                    ondragstart={link.callback(move |e: DragEvent| {
+                        if let Some(transfer) = e.data_transfer() {
+                            transfer.set_effect_allowed("move");
+                            let _ = transfer.set_data("text/plain", "controller");
+                        }
+
+                        Msg::Drag(Some(id))
+                    })}
+                    ondragend={link.callback(|_: DragEvent| Msg::Drag(None))}
+                />
+
+                <ColorInput
+                    value={held.color}
+                    title={self.l10n.text("controllers-color")}
+                    onchange={link.callback(move |color| Msg::Recolor(id, color))} />
+
+                <input
+                    class="input-text fill"
+                    type="text"
+                    data-test="controller-name"
+                    value={held.name.clone().unwrap_or_default()}
+                    placeholder={id.to_string()}
+                    title={self.l10n.text("controllers-name-hint")}
+                    onchange={rename}
+                />
+
+                {self.side(ctx, id, held, Direction::Input)}
+                {self.side(ctx, id, held, Direction::Output)}
+
+                <Switch
+                    check=true
+                    on={held.advertise}
+                    label={self.l10n.text("controllers-share")}
+                    title={self.l10n.text("controllers-share-hint")}
+                    test="controller-share"
+                    onchange={link.callback(move |on| Msg::Share(id, on))}
+                />
+
+                <button
+                    type="button"
+                    class="btn danger"
+                    data-test="controller-remove"
+                    title={self.l10n.text("controllers-remove-hint")}
+                    onclick={link.callback(move |_: MouseEvent| Msg::Remove(id))}
+                >
+                    <span class="icon trash" />
+                </button>
+            </div>
+        }
+    }
+
+    /// One side of a surface: the ports it is joined to on that side, each with
+    /// the protocol that connection speaks, and the press that joins another.
+    fn side(
+        &self,
+        ctx: &Context<Self>,
+        id: ControllerId,
+        held: &Controller,
+        direction: Direction,
+    ) -> Html {
+        let link = ctx.link();
+        let joined = side(&self.global, held, direction);
+        let ports = self.ports_on(direction);
+
+        // What is not joined yet, which is what the press offers. A port
+        // already on this side is not offered again: a second connection to one
+        // port would be the same wire drawn twice.
+        let free = ports
+            .iter()
+            .filter(|(port, _)| !joined.iter().any(|(held, _)| held == port))
+            .flat_map(|(port, name)| {
+                MidiProtocol::ALL.into_iter().map(move |protocol| {
+                    Choice::new(
+                        (*port, protocol),
+                        AttrValue::from(format!("{name} · {protocol}")),
+                    )
+                    .key(format!("{port}:{protocol}"))
+                })
+            })
+            .collect::<Vec<_>>();
+
+        html! {
+            <span class="chips" data-test={match direction {
+                Direction::Input => "controller-controls",
+                Direction::Output => "controller-feedbacks",
+            }}>
+                {for joined.iter().map(|&(port, protocol)| {
+                    let name = ports
+                        .iter()
+                        .find(|(held, _)| *held == port)
+                        .map(|(_, name)| name.clone())
+                        .unwrap_or_else(|| port.to_string());
+
+                    html! {
+                        <button
+                            type="button"
+                            class="chip active"
+                            data-test="controller-connection"
+                            data-protocol={protocol.short()}
+                            title={self.l10n.text("controllers-detach-hint")}
+                            onclick={link.callback(move |_: MouseEvent| Msg::Detach(id, port))}
+                        >
+                            <span>{format!("{name} · {protocol}")}</span>
+                        </button>
+                    }
+                })}
+
+                if !free.is_empty() {
+                    <Select<(PortId, MidiProtocol)>
+                        current={(PortId::default(), MidiProtocol::Raw)}
+                        options={free}
+                        prompt={self.l10n.text(match direction {
+                            Direction::Input => "controllers-join-control",
+                            Direction::Output => "controllers-join-feedback",
+                        })}
+                        test={match direction {
+                            Direction::Input => "controller-join-control",
+                            Direction::Output => "controller-join-feedback",
+                        }}
+                        onchange={link.callback(move |(port, protocol)| {
+                            Msg::Join(id, port, protocol)
+                        })} />
+                }
+            </span>
+        }
+    }
+
+    /// One surface another machine is sharing, as this desk holds it.
+    ///
+    /// It cannot be given local ports: what feeds it arrives over the link, so
+    /// the two sides are not something to configure here. What it keeps is
+    /// everything else a surface has — a name, a colour, its mappings.
+    fn remote_row(
+        &self,
+        ctx: &Context<Self>,
+        id: ControllerId,
+        held: &Controller,
+        machine: api::MachineId,
+    ) -> Html {
+        let link = ctx.link();
+
+        html! {
+            <div
+                class="data-row"
+                data-test="controller-remote"
+                data-controller={id.to_string()}
+                style={held.style().port_style()}
+                key={id.to_string()}
+            >
+                <span class="icon globe-alt" aria-hidden="true" />
+
+                <span class="fill">{label(id, held)}</span>
+
+                // **Which machine it is from**, which is the whole of what
+                // tells it from one of this desk's own.
+                <span class="form-hint" data-test="controller-from">
+                    {self.l10n.msg(
+                        "controllers-from",
+                        &args([("machine", machine.to_string())]),
+                    )}
+                </span>
+
+                <ColorInput
+                    value={held.color}
+                    title={self.l10n.text("controllers-color")}
+                    onchange={link.callback(move |color| Msg::Recolor(id, color))} />
+            </div>
+        }
+    }
+
+    /// Every MIDI port on one side of the desk, by name.
+    fn ports_on(&self, direction: Direction) -> Vec<(PortId, String)> {
+        let mut ports = self
+            .global
+            .ports()
+            .borrow()
+            .values()
+            .filter(|port| port.direction == direction && port.signal.is_midi())
+            .map(|port| (port.id, port.name.clone()))
+            .collect::<Vec<_>>();
+
+        ports.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        ports
+    }
+}
+
+/// Put one surface where another stands, and close the gap it left.
+///
+/// The order is the user's own, so it is stored rather than derived — and every
+/// row between the two moves by one, which is what dropping onto a row means
+/// everywhere else on this desk.
+fn reorder(global: &Global, carried: ControllerId, onto: ControllerId) -> bool {
+    if carried == onto {
+        return false;
+    }
+
+    let held = controllers(global);
+
+    let Some(from) = held.iter().position(|&(id, _)| id == carried) else {
+        return false;
+    };
+
+    let Some(to) = held.iter().position(|&(id, _)| id == onto) else {
+        return false;
+    };
+
+    let mut order = held.iter().map(|&(id, _)| id).collect::<Vec<_>>();
+    let carried = order.remove(from);
+    order.insert(to, carried);
+
+    for (at, id) in order.into_iter().enumerate() {
+        let at = at as u32;
+
+        edit(global, id, |held| {
+            if held.order == at {
+                return false;
+            }
+
+            held.order = at;
+            true
+        });
+    }
+
+    true
 }
