@@ -3339,7 +3339,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
             send_pane(made),
         ),
         Pane::Root => (
-            "rectangle-stack",
+            "bars-3",
             l10n.text("windows-prompt"),
             l10n.text("windows-hint"),
             html! {
@@ -3636,7 +3636,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
             // A stack of panels, which is what the menu is a list of.
             <span
                 ref={windows_anchor.clone()}
-                class="icon clickable rectangle-stack"
+                class="icon clickable bars-3"
                 title={l10n.text("windows-open")}
                 data-test="toolbar-windows"
                 aria-haspopup="menu"

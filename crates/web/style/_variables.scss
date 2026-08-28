@@ -390,10 +390,11 @@ $input-height: 32px;
 // **The narrowest a button that is pressed rather than read may be.**
 //
 // A `block` is sized by the row it sits in, and a row given no width shrinks to
-// its icons — which leaves a line of slivers to aim at. The toolbar answers
-// this by giving its one run a width to share (`.toolbar-transport`); anywhere
-// the runs are different lengths, or appear and disappear, it has to be said per
-// button, and this is that number.
+// its icons — which leaves a line of slivers to aim at. The toolbar answers this
+// by giving its *transport* run a width to share (`.toolbar-transport`); anywhere
+// the runs are different lengths, or appear and disappear — the panic beside that
+// run, every bar in the tracks window — it has to be said per button, and this is
+// that number.
 //
 // Arrived at from the toolbar's own: eleven rem shared between five buttons.
 // Wider than tall, because these are pressed rather than read across — unlike a

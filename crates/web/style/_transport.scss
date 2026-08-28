@@ -75,4 +75,26 @@ input.transport-clock {
     > row {
         width: 11rem;
     }
+
+    // **Except the panic, which is a run of one.** The width above is five
+    // buttons' worth for five buttons to divide, and the panic arrived later as
+    // a run of its own — so it was taking all of it, one glyph in a slab as wide
+    // as the whole transport beside it.
+    //
+    // Named by what is in it rather than by where it falls in the bar, which is
+    // how `row:has(> block.fill)` tells the two sizings apart in
+    // `_controls.scss`: a run is what its blocks make it, and a rule counting
+    // children breaks the day another reading is added between them.
+    //
+    // Per button from here, which is what `.tracks-transport` already does and
+    // for the reason it gives: a bar whose runs are different lengths, and which
+    // appear and disappear — this one only on a desk with MIDI on it — has no
+    // one run to hand a width to.
+    > row:has(> block.panic) {
+        width: auto;
+
+        > block {
+            @include control-min-width;
+        }
+    }
 }
