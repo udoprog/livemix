@@ -90,8 +90,6 @@ impl TimerFd {
     }
 
     /// Read the number of expirations that have occured.
-    ///
-    /// Returns `None` if the operation would block.
     pub fn read(&self) -> io::Result<Option<u64>> {
         unsafe {
             let mut value = mem::MaybeUninit::<u64>::uninit();
