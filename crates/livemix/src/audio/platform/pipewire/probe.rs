@@ -57,12 +57,6 @@ use crate::Wake;
 use crate::audio::AudioBackend;
 
 /// The kernel's Midi Through, which every ALSA install has at the same address.
-///
-/// Chosen over a real device because it is the one MIDI source guaranteed to be
-/// present, and it reaches livemix down **exactly** the path a keyboard does:
-/// into the sequencer, out through the same PipeWire ALSA-sequencer bridge
-/// node, over a link into the desk's ear. Nothing about the route under test is
-/// simulated — only the hardware at the far end of it.
 const MIDI_THROUGH: &str = "14:0";
 
 /// A note-on: channel 1, middle C, velocity 100.
@@ -70,38 +64,12 @@ const NOTE_ON: &str = "90 3C 64";
 const NOTE_ON_BYTES: [u8; 3] = [0x90, 0x3C, 0x64];
 
 /// How long to keep trying before calling it silence.
-///
-/// Generous because the graph has to settle first — the node appears, the ear's
-/// port is added, the format is negotiated and the link is made, and none of
-/// that is instant on a loaded machine. A probe that gave up early would be a
-/// flake that reads exactly like the bug.
 const PATIENCE: Duration = Duration::from_secs(20);
 
 /// How often to re-send while waiting.
-///
-/// **Re-sent rather than sent once**, because the link may not exist yet when
-/// the first one goes: a message that arrives before the ear is wired is not
-/// buffered anywhere, it is simply not carried. Repeating is what makes this a
-/// test of whether delivery *works* rather than of whether the graph settled
-/// inside one arbitrary sleep.
 const RESEND: Duration = Duration::from_millis(250);
 
 /// **A MIDI message sent into the sequencer reaches the desk's ear.**
-///
-/// The assertion is delivery and it sits as close to the fault as it can: the
-/// monitor's ring, which `Ear::drain` feeds through `Shared::on_midi_message`.
-/// Not the rendered window — the page and the fold behind it are downstream of
-/// three levels that are already tested, and what broke was none of them.
-///
-/// What makes this the regression test for the delivery bug specifically:
-/// before `b6392ef5`, `Deliveries::carries_events` had a default no-op body and
-/// `PipeWireDeliveries` never overrode it, so the ear's port was read as *audio*
-/// — the bytes cast to `f32` and discarded as an unclaimed block. The ear was
-/// handed `Delivery::Block` 5168 times in six seconds and `Delivery::Events` not
-/// once. Every reading around it was true: the device stored, the role right,
-/// the links active, the format negotiated. This test is red in that world and
-/// green in this one, which is the whole of what the twelve `midi::` tests
-/// could not do.
 #[test]
 #[ignore = "needs PipeWire, an ALSA sequencer and Midi Through; see this module's docs"]
 fn a_message_sent_to_midi_through_reaches_the_ear() -> Result<()> {
@@ -217,12 +185,6 @@ fn wait_for_the_note(shared: &crate::shared::Shared) -> bool {
 }
 
 /// Put one note into Midi Through.
-///
-/// Failures are stepped over rather than raised: the sender not being there is
-/// answered by the assertion's own message, which tells the reader how to check
-/// the sequencer by hand, and that is more useful than a panic from inside a
-/// retry loop. `aseqsend` exits `0` even when it did nothing, so its status is
-/// deliberately not consulted.
 fn send_note() {
     let _ = Command::new("aseqsend")
         .args(["-p", MIDI_THROUGH, NOTE_ON])
