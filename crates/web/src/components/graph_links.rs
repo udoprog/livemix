@@ -17,13 +17,6 @@ use crate::state::{Change, GraphLink, Listener};
 use crate::ui::{ContextMenu, GraphFilter, OpenWindows, Opened, RulesFilter, WindowKind};
 
 /// A row in the matrix: one port out in the graph, and the node that owns it.
-///
-/// One row per *port*, not per name. Two identical devices publish the same
-/// `node.name` and the same `port.name`, and used to collapse into one row
-/// because a link named exactly that pair and reached both. A link is a rule
-/// now, and a rule can tell them apart (by `object.path`, by which card they
-/// are on), so a row that stood for both would be a row whose tick was true
-/// of one of them and a guess about the other.
 struct Endpoint<'a> {
     port: &'a GraphPort,
     node: &'a GraphNode,
@@ -32,10 +25,6 @@ struct Endpoint<'a> {
 impl Endpoint<'_> {
     /// The rule a press on an empty cell writes: this port, of this node, and
     /// nothing else.
-    ///
-    /// Written in names rather than in the ids that are to hand, because the
-    /// ids are this session's and the link outlives it. It is also the rule
-    /// somebody would have typed, which matters when they open it to widen it.
     fn exact(&self) -> Option<Rule> {
         Some(Rule::all([
             Rule::equals("node.name", self.node.name()?),
@@ -46,17 +35,6 @@ impl Endpoint<'_> {
 
 /// What one cell of the matrix currently says: the first link on this channel
 /// whose rule reaches this endpoint.
-///
-/// Exact when the rule is the one a press here would have written, which is
-/// what decides whether a press can take it away again.
-///
-/// **Asked in one place and answered twice**: once as the grid is drawn, to say
-/// what the cell looks like, and once when a press arrives, to say what it
-/// does. A press used to carry the answer with it, which meant every cell of
-/// the grid cloned a `Rule` on every render so that one of them might eventually
-/// be pressed. Reading it again on the press is also the more honest of the two:
-/// what a cell said when it was drawn is not necessarily true by the time it is
-/// pressed.
 fn cell_at(
     graph_links: &BTreeMap<GraphLinkId, GraphLink>,
     foreign: &HashMap<(PortId, u32, GlobalId), GlobalId>,
@@ -103,13 +81,6 @@ fn cell_at(
 /// What one cell says over everything it covers: every port of the row against
 /// every channel of the column, either of which may be a whole thing that has
 /// not been opened out.
-///
-/// **Most specific, not most common.** The states are not equal answers: a
-/// pairing held by a rule that names more than this port is the one thing a
-/// press here must not quietly change, so it outranks everything and the press
-/// opens the rules window. An exact link outranks a hand-made one for the same
-/// reason a tick outranks a question mark: it is what livemix itself put there,
-/// and it is what a press can take away again.
 fn cell_over(
     graph_links: &BTreeMap<GraphLinkId, GraphLink>,
     foreign: &HashMap<(PortId, u32, GlobalId), GlobalId>,
@@ -136,29 +107,11 @@ fn cell_over(
 
 /// Whether the natural fold joins the `from`th of `n` ports to the `to`th of
 /// `m` channels.
-///
-/// **[`api::ChannelMap::fold`]'s own rule, said without its two-channel cap.**
-/// A mono source reaches every destination channel, a mono destination takes
-/// every source, and otherwise they line up one to one — which is what the
-/// mixer does before a map is set on a link, and so what "wire these two
-/// together" already means everywhere else in livemix. It cannot be that map:
-/// `MAX_CHANNELS` is two, where a node out in the graph publishes as many ports
-/// as it likes.
-///
-/// A device wider than the strip it is aimed at therefore lands its first
-/// channels and leaves the rest, which is the honest answer for a pairing
-/// nobody has been precise about: opening either side is how it is said
-/// exactly.
 fn folds(from: usize, n: usize, to: usize, m: usize) -> bool {
     n == 1 || m == 1 || from == to
 }
 
 /// The graph ports one row covers, in the order the matrix draws them.
-///
-/// **The same order the rows are sorted in**, which is what makes the fold mean
-/// anything: a node's ports are paired against a strip's channels by where they
-/// stand, so the pairing a press writes is the one somebody reading the matrix
-/// would draw with a finger. See the sort in [`GraphLinks::view`].
 fn endpoints<'a>(
     graph_ports: &'a BTreeMap<GlobalId, GraphPort>,
     graph_nodes: &'a BTreeMap<GlobalId, GraphNode>,
@@ -201,13 +154,6 @@ fn endpoints<'a>(
 }
 
 /// How many links are written on one channel of one livemix port.
-///
-/// **Links, not endpoints.** One rule reaching five devices is one thing
-/// somebody wrote and should read as one; five rules each reaching one are five
-/// patching attempts that each left something behind, which is the state this is
-/// here to show. Summing several sources into a channel is a real thing to want,
-/// so the count is shown rather than warned about — what was missing was any
-/// sign at all that a channel carries more than one thing.
 fn carried(graph_links: &BTreeMap<GraphLinkId, GraphLink>, port: PortId, channel: u32) -> usize {
     graph_links
         .values()
@@ -217,19 +163,6 @@ fn carried(graph_links: &BTreeMap<GraphLinkId, GraphLink>, port: PortId, channel
 
 /// The colour one run of rows is drawn in — a node's ports, or a backend's
 /// nodes — as the property every name cell in a matrix is shaded from.
-///
-/// A node out in the graph has no colour anybody chose, so it is given one from
-/// its name: the same device is the same colour between runs, where its id is
-/// this session's. It is what tells one run of ports from the next in a window
-/// where the names alone are `playback_FL`, `playback_FR`, `capture_FL`. A
-/// backend's run is shaded the same way and from the same names, so the two
-/// levels of grouping read as one thing rather than two conventions.
-///
-/// **Opaque, and dark enough to be a background.** It shades the cells naming
-/// the ports and nothing else: the ticks are the matrix, and a wash across those
-/// is a colour laid over the one thing being read. Opaque because the seams
-/// between a run's cells are painted by overlapping shadows of this very colour,
-/// and translucency turns each overlap into a shade of its own.
 fn node_color(node_name: &str) -> String {
     // FNV-1a hash of the name folded into a hue.
     let mut h: u32 = 2166136261;
@@ -245,17 +178,6 @@ fn node_color(node_name: &str) -> String {
 
 /// Which backend's run a row belongs to: where that run stands, and the name it
 /// stands under.
-///
-/// **Sorted in [`AudioBackendKind::ALL`] order rather than alphabetically**, so
-/// the backends come out in the order they are preferred in — which is the order
-/// somebody reading a settings page has already seen them in. A name this build
-/// has never heard of follows all of them, since it was written by a newer
-/// livemix and there is nothing better to say about where it belongs, and a node
-/// carrying no name at all is last: it predates the key, so nobody said.
-///
-/// Read off [`GraphNode::backend`] rather than the parsed kind alone, because two
-/// names this build cannot resolve are still two different backends and must not
-/// be folded into one run.
 fn backend_group(node: &GraphNode) -> (usize, &str) {
     let Some(name) = node.backend() else {
         return (AudioBackendKind::ALL.len() + 1, "");
@@ -275,44 +197,18 @@ fn backend_group(node: &GraphNode) -> (usize, &str) {
 /// A column in a matrix: one channel of one livemix port, with its label and
 /// the colours that port is drawn with. A stereo port contributes a column per
 /// channel, so each side can be patched independently.
-///
-/// It carries what the *port* is called as well as which channel this is,
-/// because the two are said in two places: the name stands once over the run of
-/// channels it belongs to, and each column under it says only which of them it
-/// is. See `.matrix-group-head`, and `components/routing.rs`, which groups both
-/// of its axes the same way.
 struct Column {
-    /// The controller that owns this port, where one does. Such a column is
-    /// drawn as the controller: its name, its colour, and its own pair of
-    /// meters in place of the port's single bar.
     controller: Option<api::ControllerId>,
     port: PortId,
-    /// Which channel of the port this stands for, or `None` for the whole of a
-    /// port that has not been opened out.
-    ///
-    /// **A port is one column until it is opened**, exactly as a thing on an
-    /// axis of the routing matrix is one line until it is: a desk of stereo
-    /// ports was a patchbay with twice as many columns as it had strips, and
-    /// wiring a stereo device into one of them was two presses in two columns
-    /// that are only ever pressed together. See [`Opened`].
     channel: Option<u32>,
-    /// What this column is called: which channel of the port it is, or the
-    /// port's own name where it stands for the whole of it.
     label: String,
-    /// What the port is called, which the head over an opened run says.
     name: String,
-    /// How many channels the port has, and so how far that head reaches and how
-    /// many links a press on a collapsed column writes.
     channels: usize,
     style: Style,
 }
 
 /// The channels one column covers: the one it names, or the whole of the port
 /// where it has not been opened out.
-///
-/// The same answer the routing matrix's own `span` gives, for the same reason:
-/// a collapsed line stands for every channel under it, whether it is being read
-/// or pressed.
 fn span(channel: Option<u32>, channels: usize) -> std::ops::Range<u32> {
     match channel {
         Some(channel) => channel..channel + 1,
@@ -321,162 +217,60 @@ fn span(channel: Option<u32>, channels: usize) -> std::ops::Range<u32> {
 }
 
 /// What one row of the matrix stands for.
-///
-/// **A node is one row until it is opened**, the way one of livemix's own ports
-/// is one column until it is: a machine of stereo devices was a matrix as many
-/// rows deep as it had endpoints, on the axis that is usually the longer of the
-/// two, and patching a stereo device into a strip was two presses in two rows
-/// that are only ever pressed together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Endpoints {
-    /// One port out in the graph, by the id the daemon gave it.
     Port(GlobalId),
-    /// Every port one node publishes on this side, which is what a row that has
-    /// not been opened out stands for. Named by the node rather than by the
-    /// ports it holds, since what the row *is* is the node: which ports that
-    /// comes to is the model's answer when the press arrives.
     Node(GlobalId),
 }
 
 /// What a press on a cell turns out to mean, once the model has been asked.
-///
-/// Named so that the borrows the question needed are let go of before the answer
-/// is acted on: every one of these writes to the model.
 enum Action {
-    /// Every link the press takes away, which is one per channel the column
-    /// covers: a collapsed run is unwired as one thing, exactly as it is wired
-    /// as one thing.
     Remove(Vec<GraphLinkId>),
     Show(GraphLinkId),
-    /// Every link the press writes: the rule naming one port out in the graph,
-    /// and the channel of livemix's own port it is written on. One per pairing
-    /// the natural fold makes across the rectangle; see [`folds`].
     Add(Vec<(Rule, u32)>),
 }
 
 /// What a cell in the matrix currently says.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Cell {
-    /// Nothing links this channel to this port. A press writes the exact rule.
     Open,
-    /// Wired, but by somebody else — a patchbay, `pw-link`, a session manager
-    /// putting a device back. Livemix has no rule saying so, which is why it is
-    /// a third state and not a tick: nothing here survives the far end being
-    /// unplugged, and livemix will not put it back.
-    ///
-    /// A press **adopts** it: the exact rule is written, and the reconciler
-    /// takes the hand-made link down as it makes the rule's own. So the way out
-    /// of this state is the same press that makes an empty cell, which is the
-    /// point — what a rule is for is not having to make this link again.
     Foreign,
-    /// Linked by a rule that names this port and nothing else, so a press can
-    /// take it away again.
     Exact(GraphLinkId),
-    /// Linked by a rule that names more than this port. A press opens the rules
-    /// window rather than quietly deleting or narrowing what somebody wrote.
     ByRule(GraphLinkId),
 }
 
 pub(crate) enum Msg {
-    /// Show all signals on the external side, or only one kind.
     Signals(SignalKind),
     SetL10n(L10n),
     SetOpenWindows(OpenWindows),
-    /// Something this component reads moved.
     Changed,
-    /// A press on one cell of the matrix, which names the two ends it joins and
-    /// nothing about what it would do.
-    ///
-    /// What it does is worked out here (see [`cell_at`]): an empty cell writes
-    /// the exact rule, a cell held by that rule takes it away again, and a cell
-    /// held by a wider one opens the rules window rather than quietly deleting
-    /// or narrowing what somebody wrote.
     Cell {
-        /// The livemix port the column stands for, and which channel of it —
-        /// or the whole of it, where the column has not been opened out. A
-        /// press on a collapsed column is a press on every channel under it.
         port: PortId,
         channel: Option<u32>,
-        /// What the row stands for: one port out in the graph, or the whole of
-        /// a node that has not been opened out.
         row: Endpoints,
     },
-    /// Narrow this window to one of livemix's own ports.
     Filter(PortId),
-    /// Open the inspector on whatever a rule catches, which for a row of this
-    /// matrix is the one device it names.
     Inspect(Rc<str>),
-    /// Open one port out into its channels, or put them back.
-    ///
-    /// Reported up rather than kept here, like everything else a window is
-    /// showing: the layout is the session's, so a port opened here is opened on
-    /// every screen looking through this window and is still open the next time
-    /// the window is. The same press, the same set and the same storage the
-    /// routing matrix uses; see [`Opened`].
     ToggleOpen(Opened),
-    /// Ask what to make on the column axis, or put the question away.
-    ///
-    /// **One press and a menu, not a button per kind.** The three things this
-    /// desk can put on the column axis are an input, an output and a controller;
-    /// as a ghost in the grid there is one place they go, and the menu is what
-    /// says which of them goes there.
     AddMenu(Option<(f64, f64)>),
-    /// Make a port of this window's own direction.
     AddPort(api::Signal),
-    /// Make a controller, which the server gives its ports; see
-    /// `controllers::add`.
     AddController,
 }
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) ready: bool,
-    /// Which livemix ports this view manages: `Input` shows the capture matrix
-    /// (external outputs to livemix inputs), `Output` the playback matrix
-    /// (livemix outputs to external inputs).
     pub(crate) direction: Direction,
-    /// Show only this port's column, or [`PortId::EMPTY`] for the whole side.
-    ///
-    /// The matrix is as wide as the side has ports, and one strip's wiring is a
-    /// column of it: narrowing to that column is the same act as filtering the
-    /// routing matrix to one bus, and is what the strip's own button asks for.
     #[prop_or(PortId::EMPTY)]
     pub(crate) filter_port: PortId,
-    /// Which of livemix's ports are opened out into their channels; see
-    /// [`Opened`].
-    ///
-    /// A starting point rather than a controlled value (what is unfolded is this
-    /// matrix's own business while it is up), but every change is reported back
-    /// through [`Self::onopen`], so what the window remembers is what the matrix
-    /// decided.
     #[prop_or_default]
     pub(crate) open: Rc<BTreeSet<Opened>>,
-    /// Reports what is opened out now, so the window can remember it.
     #[prop_or_default]
     pub(crate) onopen: Callback<Rc<BTreeSet<Opened>>>,
     pub(crate) onwebsocketerror: Callback<ws::Error>,
 }
 
 /// Which signals the external side of the matrix is showing.
-///
-/// **A desk with a bridge on it grows a row per endpoint per device**, now that
-/// MIDI ports are never collapsed — and somebody wiring audio does not want to
-/// read past a keyboard's four aliases to reach an interface. The uncollapsing
-/// is what makes MIDI namable; this is what keeps the list worth reading.
-///
-/// Not stored and not on the window's identity: it is what somebody is doing
-/// *now*, like the traffic window's narrowing, and a filter that outlived the
-/// look would be a matrix that opened half empty with no way to tell why.
-/// **Two independent answers, not one closed question.** It was a segmented
-/// `All / Audio / Midi`, which made this the odd control out: the routing
-/// matrix asks the same kind of question of its own axes — *which kinds am I
-/// looking at* — with a run of toggles, each either showing or not, and two
-/// matrices asking one question in two controls is one decision drawn twice.
-///
-/// So `All` is gone: it was the state where neither had been switched off,
-/// which two toggles say by both being on. Both off is an empty side, which
-/// `graph-no-ports` already covers, and the run survives emptying the view it
-/// stands over — see [`GraphLinks::signals`], which learned that once already.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Signals {
     audio: bool,
@@ -526,9 +320,6 @@ impl Signals {
 }
 
 /// One of the two kinds of signal the external side carries.
-///
-/// Its own type rather than `api::Signal`, which is what a *port* carries: this
-/// is a switch on a window, and the two happen to have the same two values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SignalKind {
     Audio,
@@ -548,34 +339,15 @@ impl SignalKind {
 pub(crate) struct GraphLinks {
     global: Global,
     _global_handle: ContextHandle<Global>,
-    /// What this component watches. Held because dropping a
-    /// listener is how you stop watching.
     _ports: Listener<Change<PortId>>,
     _graph: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     open_windows: OpenWindows,
     _open_windows_handle: ContextHandle<OpenWindows>,
-    /// Which signals the external side is showing; see [`Signals`].
     signals: Signals,
-    /// The press each cell of the matrix carries, made once per cell.
-    ///
-    /// The patchbay is the widest grid in the application, and every tick in it
-    /// used to build a callback, and clone a `Rule` into it, on every render.
-    /// A press names its two ends and nothing else now (see [`Msg::Cell`]), so
-    /// it is the same press for as long as that cell is there. The same memo the
-    /// routing matrix keeps, for the same reason.
     presses: RefCell<HashMap<(PortId, Option<u32>, Endpoints), Callback<()>>>,
-    /// Which of livemix's ports are opened out into their channels.
-    ///
-    /// Held here as well as reported up, the way the routing matrix holds the
-    /// same set: this is what the columns are built from, and the window's row
-    /// is what it is adopted from whenever that moves — another screen opening
-    /// a port, or this window being rebuilt from a stored arrangement.
     open: BTreeSet<Opened>,
-    /// Where the pointer was when the ghost was pressed. Placed at the pointer
-    /// rather than anchored, for the reason the routing matrix's menus are: a
-    /// matrix is scrolled, so a cell's layout box can be a long way off screen.
     add_at: Option<(f64, f64)>,
 }
 
@@ -703,19 +475,11 @@ impl Component for GraphLinks {
                         // window is where that is done, so that is where this goes,
                         // opened on the rule that answers for this cell.
                         Cell::ByRule(link) => Some(Action::Show(link)),
-                        // **Adopting is the same press as making one**, and that is
-                        // the whole of it here: the rule goes in, and the server
-                        // takes the hand-made link down as it makes the rule's own.
-                        // Nothing asks for the removal from this end — a client that
-                        // did would be undoing somebody's wiring on the strength of
-                        // a rule the server has not accepted yet.
-                        //
-                        // **The natural fold over the rectangle**, which is what
-                        // one press on a collapsed pairing has always meant here
-                        // and in the routing matrix: a stereo device into a
-                        // stereo strip lands FL on L and FR on R, and either end
-                        // standing alone reaches the whole of the other. See
-                        // [`folds`].
+                        // Adopting is the same press as making one: the rule goes in
+                        // and the server takes the hand-made link down. Nothing asks
+                        // for the removal from this end, which would undo somebody's
+                        // wiring on a rule the server has not accepted. The natural
+                        // fold over the rectangle; see [`folds`].
                         Cell::Open | Cell::Foreign => {
                             // The rectangle is what the two ends *cover*, not
                             // how wide they are: an opened column is one channel
@@ -827,18 +591,11 @@ impl Component for GraphLinks {
         let graph_ports = self.global.graph_ports().borrow();
         let foreign = self.global.foreign_links().borrow();
 
-        // Livemix ports in this view's direction become the columns: **one per
-        // port until it is opened out**, and one per channel after that. Each
-        // channel of a stereo port is a PipeWire port of its own and is patched
-        // separately, which is why they can be opened at all; it is not a reason
-        // for every desk to be read two columns at a time, since wiring a stereo
-        // device into a stereo strip is the commonest thing here and both of its
-        // sides go to the same place.
-        //
-        // Narrowed to one port when the window is showing one; see
-        // `Props::filter_port`. The whole of that port either way: which of its
-        // channels are on show is this window's own answer, and a filter is
-        // about which port is being looked at.
+        // Livemix ports in this view's direction become the columns: one per port
+        // until it is opened out, and one per channel after. Each channel is a
+        // PipeWire port of its own, which is why they open at all, but wiring a
+        // stereo device into a stereo strip is the common case. Narrowed to one port
+        // when the window is showing one; see `Props::filter_port`.
         let filter_port = ctx.props().filter_port;
 
         let cols = ports
@@ -846,13 +603,10 @@ impl Component for GraphLinks {
             .filter(|p| p.direction == direction)
             .filter(|p| filter_port.is_empty() || p.id == filter_port)
             .flat_map(|p| {
-                // **A controller's port is drawn as the controller.** Nobody
-                // made that port and nobody named it: it exists because a
-                // controller owns it, so the name and the colour a person knows
-                // it by are the controller's. This is the whole of "an external
-                // node is patched straight into a controller" on screen — the
-                // row is the hardware, the column is the controller, and the
-                // port between them is livemix's own business.
+                // A controller's port is drawn as the controller: nobody made or named
+                // that port, so the name and colour are the controller's. The row is
+                // the hardware, the column the controller, and the port between them
+                // livemix's own business.
                 let owner = controllers::owner(&self.global, p.id);
 
                 let (name, style) = match &owner {
@@ -949,27 +703,12 @@ impl GraphLinks {
     }
 
     /// Whether one node's run of ports is drawn a port at a time.
-    ///
-    /// A node publishing one port is *always* opened, whatever the set says:
-    /// there is nothing to collapse, and a row standing for a single port that
-    /// called itself the whole device would be a name saying less than the one
-    /// it replaced.
     fn opened_node(&self, group: &[Endpoint<'_>]) -> bool {
-        // **A node's MIDI ports are never collapsed, and the reason is what
-        // collapsing is *for*.** A run of audio ports on one node is one device
-        // said many times — eight channels of an interface, which nobody wires
-        // one at a time — so the row stands for the node and opens when somebody
-        // wants the parts.
-        //
-        // MIDI is the other way round. Every MIDI device on a Linux machine
-        // arrives as ports *on* a node: the sequencer bridge publishes one
-        // `Midi-Bridge` and hangs every keyboard and control surface off it, so
-        // the node is not a device and the ports are. Collapsing them hides
-        // exactly the distinction that makes them nameable, and the row it
-        // leaves behind stands for something nobody owns.
-        //
-        // The same reading `midi_devices::offers` is built on, where it is what
-        // splits a bridge back into the devices on it.
+        // A node's MIDI ports are never collapsed. A run of audio ports on one node
+        // is one device said many times, so the row stands for the node; MIDI is the
+        // other way round, the sequencer bridge publishing one `Midi-Bridge` with
+        // every keyboard hung off it. The same reading `midi_devices::offers` is
+        // built on.
         if group.iter().any(|endpoint| endpoint.port.is_midi()) {
             return true;
         }
@@ -1002,19 +741,6 @@ impl GraphLinks {
     /// The press that opens one thing on an axis out, and puts it back: one of
     /// livemix's ports into its channels, one node out in the graph into the
     /// ports it publishes.
-    ///
-    /// The same control the routing matrix carries, down to the glyph and the
-    /// sentence on it: it is the same question about the same thing, asked in
-    /// the window beside it, so a hand that has found one of them has found
-    /// both. It stands in the cell carrying the name — the head where the run is
-    /// opened, the row's or column's own band where it is not — and says which
-    /// axis it is on, since a test cannot tell two identical presses apart by
-    /// anything else.
-    ///
-    /// A column carries this press and nothing else, so a column with nothing to
-    /// open draws none at all: there is no second control for a missing one to
-    /// stand in the place of, which is the whole of why a *row* keeps its (see
-    /// [`GraphLinks::open_press`]).
     fn opener(&self, ctx: &Context<Self>, what: Opened, open: bool, axis: &'static str) -> Html {
         html! {
             <div class="matrix-actions">{self.open_press(ctx, what, open, axis, false)}</div>
@@ -1023,22 +749,6 @@ impl GraphLinks {
 
     /// That press on its own, for the axis whose cell carries a second one
     /// beside it; see [`GraphLinks::acts`].
-    ///
-    /// `empty` is a thing with nothing inside it — a node publishing one port —
-    /// and the press is drawn all the same, greyed and saying why. It stands
-    /// beside the press that reaches the inspector, and a column of controls is
-    /// read by running a finger down it: a row that left the gap out moved its
-    /// *other* press into this one's place, so the one thing every row has was
-    /// the one thing that stood somewhere different on each of them. The
-    /// question is asked of the row either way and the answer is *no*, which is
-    /// a true thing to draw.
-    ///
-    /// **Not `disabled`, which is the attribute that would say this.** A
-    /// disabled control is dropped from the hit-testing, so the sentence
-    /// explaining why it is disabled is the one thing a hand cannot reach: the
-    /// `title` never comes up. `aria-disabled` says the same word to a screen
-    /// reader, and the press is inert because nothing is listening rather than
-    /// because the browser refused to deliver it.
     fn open_press(
         &self,
         ctx: &Context<Self>,
@@ -1047,13 +757,9 @@ impl GraphLinks {
         axis: &'static str,
         empty: bool,
     ) -> Html {
-        // **It offers to open, never to close.** A node publishing one port is
-        // drawn a port at a time whatever the set says (see
-        // [`GraphLinks::opened_node`]), so it arrives here *open* — and a greyed
-        // press wearing the close glyph reads as a way back that has been taken
-        // away, where what is true is that there was never anywhere to go. The
-        // question the row is being asked is the one it would be asked if it had
-        // something in it, and the answer is no.
+        // It offers to open, never to close: a node publishing one port arrives here
+        // already open (see [`GraphLinks::opened_node`]), and a greyed close glyph
+        // would read as a way back that has been taken away.
         let open = open && !empty;
 
         let (icon, title) = what.look(open);
@@ -1079,12 +785,6 @@ impl GraphLinks {
 
     /// Where the next thing this desk owns will stand, at the end of the run of
     /// columns.
-    ///
-    /// **On the column axis and nowhere else.** The columns are livemix's own
-    /// ports and the rows are whatever the machine is offering: an input, an
-    /// output and a controller are things this desk makes, and there is nothing
-    /// down the other axis to add because somebody else's hardware is not
-    /// livemix's to make.
     fn add_ghost(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
 
@@ -1104,11 +804,6 @@ impl GraphLinks {
     }
 
     /// What can be made on the column axis.
-    ///
-    /// A controller among them, because a controller *is* a column here: it owns
-    /// a control port and, with feedback on, a mouth, and those are what the
-    /// hardware is patched to. See `controllers::owner`, which is what draws
-    /// such a column under the controller's own name.
     fn add_menu(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
 
@@ -1173,23 +868,6 @@ impl GraphLinks {
     /// The presses a row of the matrix carries: the one that opens the device
     /// out into its ports, and the one that goes and asks what the device
     /// actually *says* about itself.
-    ///
-    /// **A patchbay draws conclusions and the inspector draws the reasons.** A
-    /// row here is a name and a run of ticks; what a rule has to be written
-    /// against is the properties behind that name, and reaching them meant
-    /// opening the inspector by hand and finding the same device again in a list
-    /// of everything on the machine. The press carries a rule naming it, so the
-    /// window it opens is narrowed to that device and the rule is already
-    /// written — which is the thing somebody came to write.
-    ///
-    /// **By its name, not by its id.** A rule naming `node.id` would catch this
-    /// device in this run of the daemon and nothing else ever again, and the
-    /// field it lands in has a press beside it offering to *store* it. A node
-    /// publishing no name at all gets no press: there is nothing a rule could
-    /// say about it, which is a true thing for the absence to say.
-    ///
-    /// The opener stays nearest the ticks, which is the whole rule about where
-    /// these stand, so the order in the cell turns over with the matrix.
     fn acts(
         &self,
         ctx: &Context<Self>,
@@ -1197,22 +875,11 @@ impl GraphLinks {
         opener: Html,
         row_header_right: bool,
     ) -> Html {
-        // **Drawn whether or not there is a rule to write, for the reason
-        // [`GraphLinks::open_press`] draws its own press on a row with nothing
-        // to open**: a column of controls is read by running a finger down it,
-        // and a row that leaves one out moves its other press into the missing
-        // one's place. So the row that has nothing to inspect was the row whose
-        // opener stood somewhere different from every other row's.
-        //
-        // The user's rule for the matrices, and it is the same argument: *"if
-        // you add a context menu on one, add it to all of them. If you can't
-        // come up with something that should be on the context menu ... then it
-        // should be disabled."* Disabled, not absent.
-        //
-        // `aria-disabled` and no handler rather than `disabled`, exactly as the
-        // opener does it: a `disabled` button is dropped from hit-testing, so
-        // the `title` explaining why it is inert is the one thing a hand cannot
-        // reach.
+        // Drawn whether or not there is a rule to write, as
+        // [`GraphLinks::open_press`] is: a row that leaves a control out moves its
+        // other press into the missing one's place. Disabled, not absent.
+        // `aria-disabled` and no handler rather than `disabled`, which is dropped
+        // from hit-testing and would put the explaining `title` out of reach.
         let name = node.name();
 
         let inspect = {
@@ -1251,12 +918,6 @@ impl GraphLinks {
 
     /// What to call the backend a node came out of, over the run of rows its
     /// nodes make.
-    ///
-    /// The title where this build knows the backend, and the raw name where it
-    /// does not: a name written by a newer livemix is still the only true thing
-    /// there is to say about that run, and showing it is what lets somebody
-    /// reading the matrix tell that a group is there at all. A node from before
-    /// the key says so in words rather than standing under a blank.
     fn backend_label(&self, node: &GraphNode) -> AttrValue {
         match node.backend_kind() {
             Some(kind) => AttrValue::from(kind.title()),
@@ -1271,23 +932,6 @@ impl GraphLinks {
     /// top, external ports the rows, and a tick at each intersection makes or
     /// takes away a link. Every port of one node is a run, headed by the node's
     /// name standing beside each of its rows.
-    ///
-    /// The same `.matrix` the routing and sidechain grids are drawn in, in the
-    /// same classes: this *is* that grid, with links in the cells, and a node's
-    /// ports are grouped exactly as a strip's channels are.
-    ///
-    /// **What a node's colour shades is its names, not the matrix.** It used to
-    /// wash every cell of its rows, ticks and all, which put a colour over the
-    /// one thing those cells are read for; the run of names is what the colour
-    /// is telling apart. See [`node_color`], which is the property every name
-    /// cell in every matrix is shaded from.
-    /// Which signals the external side is showing, as the control that says so.
-    ///
-    /// **Drawn in the empty state as well as over the matrix, and that is not a
-    /// detail.** Narrowing a side to a kind it has none of empties it, and the
-    /// empty state used to be a warning and nothing else — so the filter could
-    /// hide the only control that would undo it, and the way out was to close
-    /// the window. A filter that can empty a view has to survive emptying it.
     fn signals(&self, ctx: &Context<Self>) -> Html {
         let choices = Signals::ALL.into_iter().map(|which| {
             let shown = self.signals.kind(which);
@@ -1340,14 +984,10 @@ impl GraphLinks {
             };
         }
 
-        // Whether the rows come from more than one backend, and so whether there
-        // is anything for a column naming them to tell apart. **Only then**: a
-        // column repeating the same word down the whole matrix says nothing and
-        // costs the width to say it, and one backend is what every machine
-        // running livemix today has.
-        //
-        // Read off the sorted rows, so it is a comparison of neighbours rather
-        // than a set built to be counted.
+        // Whether the rows come from more than one backend, and so whether a column
+        // naming them has anything to tell apart. Only then: a column repeating one
+        // word down the matrix costs the width to say nothing. Read off the sorted
+        // rows, so it is a comparison of neighbours.
         let by_backend = rows
             .windows(2)
             .any(|w| backend_group(w[0].node) != backend_group(w[1].node));
@@ -1364,38 +1004,17 @@ impl GraphLinks {
         // nothing down that side for livemix to make.
         let width = cols.len() + 4 + by;
 
-        // **Which column each of those stands in, said outright.**
+        // Which column each of those stands in, said outright: a node opened out is
+        // one row carrying its head and a row per port after, and auto-placement
+        // would start each of those at the first column. Said here rather than by
+        // `.matrix-run`/`.matrix-name`, which pin two columns at fixed numbers,
+        // where this matrix has three or four.
         //
-        // A row of this matrix is not always the whole of it: a node opened out
-        // is one row carrying its head and a row per port after that, and those
-        // later rows have nothing but a port's name to put in the run of name
-        // columns. Auto-placement would start each of them at the first column
-        // of the grid, which is where the head it belongs to already is.
-        //
-        // Said here rather than by `.matrix-run`/`.matrix-name`, which pin two
-        // columns at fixed numbers: this matrix has three of them, or four
-        // where there is a backend to tell apart, and only the model knows
-        // which.
-        //
-        // The openers are the **innermost** of them on either side, against the
-        // ticks: a press is read as being about the thing it stands beside, and
-        // what it opens out is the run of ticks it is next to. The names widen
-        // outwards from there — the port, the node it is on, the backend that
-        // published it — so the run of names is a block that grows away from
-        // the grid and the presses stay against it, on the right of the names
-        // where the names lead the ticks and on the left where they follow.
-        // Being a column of its own is what keeps it off the names' own edge:
-        // a press *inside* the name cell moved the edge every name ends on for
-        // the rows carrying one.
-        //
-        // **The ghost is one of the columns they are counted off**, which is
-        // why the run of names begins at `c + 2` and not at `c + 1`. Where the
-        // names follow the ticks it stands between the two — the ticks end, the
-        // place the next column goes is after them, and the names are outside
-        // that — so a number counted from the end of the ticks alone puts the
-        // presses in the ghost's own column and every name one short of its
-        // cell. Where the names lead there is nothing to say: the ghost is the
-        // last column of the grid and these are counted from the first.
+        // The openers are the innermost on either side, against the ticks, so a
+        // press reads as being about the thing it stands beside; the names widen
+        // outwards from there. Being a column of its own keeps a press off the
+        // names' own edge. The ghost is one of the columns they are counted off,
+        // which is why the run of names begins at `c + 2`.
         let c = cols.len();
 
         let (acts_col, backend_col, node_col, port_col) = if row_header_right {
