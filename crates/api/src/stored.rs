@@ -1,29 +1,6 @@
 //! What a stored payload leaves out.
 
 /// Whether a value is the one a payload that never mentioned it would read as.
-///
-/// Every application-level setting is a JSON envelope read with
-/// `#[musli(default)]` on each field, so a key that is not there reads as the
-/// value livemix would have used anyway. That makes the other half free: a field
-/// that *is* the default has nothing to say, and writing it says it anyway — a
-/// stored arrangement full of `"name": ""`, `"hidden": []` and
-/// `"maximized": false`, one row per window, where the handful of things
-/// somebody actually changed is what the row is for.
-///
-/// **A skipped field must be defaulted on the way back in, and to the same
-/// value.** `#[musli(skip_encoding_if = is_default)]` and `#[musli(default)]`
-/// are the two halves of that, which is why they are written together on the one
-/// field. Where a field's default is not
-/// `Default::default()` (a flag that ships on rather than off), the predicate
-/// has to say so itself, beside the `#[musli(default = …)]` that answers it.
-///
-/// One predicate rather than `Option::is_none`, `Vec::is_empty`,
-/// `std::ops::Not::not` and a closure per enum: those are four ways of asking
-/// the same question, and a field spelled with the wrong one of them is a field
-/// that quietly goes on being written. It lives here rather than beside the
-/// envelopes in the web crate because three of them are here — the settings the
-/// server acts on as well as draws — and two copies of the one predicate is the
-/// very thing having one is for.
 pub fn is_default<T>(value: &T) -> bool
 where
     T: Default + PartialEq,
@@ -38,18 +15,6 @@ mod tests {
     use crate::{Value, ValueExt, value_from_json};
 
     /// **One stored type, through the trip its column actually makes.**
-    ///
-    /// The trip is the point. A value goes to its column as JSON
-    /// ([`ValueExt::to_json`]) and comes back through [`value_from_json`], and
-    /// **that leg is not lossless**: an externally tagged enum — `{"strip": {…}}`
-    /// — nests its payload into an inner object that does not decode back.
-    ///
-    /// Stopping at [`crate::value_of`] hides it completely, because a `Value`
-    /// round-trip succeeds for shapes the column destroys. That is not
-    /// hypothetical and it is why this exists: `MidiMapping` had a test called
-    /// `a_mapping_round_trips_through_its_row` which passed through `Value` for
-    /// the entire period during which **every mapping anybody made was silently
-    /// dropped on restart**. The test proved the half that was never in doubt.
     fn survives_a_column<T>(
         what: &str,
         original: T,
@@ -82,15 +47,6 @@ mod tests {
     }
 
     /// **Every persisted type survives the column it is stored in.**
-    ///
-    /// One case per type with a `decode(&Value)`/`encode()` pair in this crate.
-    /// **A new persisted type belongs here**, and the cost of forgetting is not
-    /// a failing test — it is a setting that silently never comes back, which
-    /// looks exactly like a setting nobody set.
-    ///
-    /// Each sample deliberately sets the fields that carry an *enum or a nested
-    /// type*, since those are the shapes that break; a sample left at its
-    /// default encodes to an empty envelope and would pass no matter what.
     #[test]
     fn every_persisted_type_survives_its_column() {
         use crate::*;
@@ -290,27 +246,6 @@ mod tests {
 
     /// **The shape a re-tagged `ControlAddress` would have, measured before
     /// anything is refactored into it.**
-    ///
-    /// `ControlAddress` and `ControlStrip` are externally tagged, which is the
-    /// one form that does not survive a column, and re-tagging them properly is
-    /// about two hundred sites across thirteen files. The obvious target is an
-    /// internal tag with named fields, because that is the combination the
-    /// table above measures as surviving both legs.
-    ///
-    /// **But the table measures *flat* named fields, and this target is not
-    /// flat.** `Strip { strip, control }` nests two internally tagged enums
-    /// inside a third's named fields, and nobody had put that through the trip.
-    /// Every wrong comment this codebase has produced was a reasonable
-    /// expectation nobody checked, so this checks it: twenty lines against a
-    /// day of mechanical work aimed at a target that might not hold.
-    ///
-    /// Written against local types because, when it was written, the real enums
-    /// still had their old shape: it described where they were going. **They
-    /// have since arrived**, so it is now an ordinary guard on the shape rather
-    /// than a measurement of a proposal — and it is kept beside
-    /// [`a_control_address_survives_a_column`], which asserts the same thing of
-    /// the real types. Both, deliberately: this one goes on holding the *shape*
-    /// if the real enums are ever changed out from under it.
     #[test]
     fn an_internal_tag_survives_nesting_two_more_inside_it() {
         use crate::{BusId, Direction, GlobalControl, PortId};
@@ -327,7 +262,6 @@ mod tests {
         #[musli(Text, tag = "type", name_all = "kebab-case")]
         enum Control {
             Gain,
-            /// The tuple payload that fails in `Value` itself, as a named field.
             Polarity {
                 channel: usize,
             },
@@ -388,17 +322,6 @@ mod tests {
 
     /// **And the real ones, now that they carry named fields under an internal
     /// tag.**
-    ///
-    /// The stand-ins above prove the shape; this proves the types. Every variant
-    /// that carries anything, including the two that were the original faults:
-    /// `Strip` nests two tagged enums in its named fields, and `Polarity` is the
-    /// tuple payload that failed in `Value` itself, before JSON was reached.
-    ///
-    /// **`ControlAddress` is not itself stored in a column** — a mapping holds
-    /// its *text*, and should go on doing so, because every row already written
-    /// holds text. This is a guard on the type being *storable*, so that the
-    /// next thing to reach for it does not inherit the bug that cost every MIDI
-    /// mapping anybody had made.
     #[test]
     fn a_control_address_survives_a_column() {
         use crate::*;
