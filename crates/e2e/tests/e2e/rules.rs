@@ -1,12 +1,5 @@
 //! What a livemix port *asks* to be wired to, as opposed to what it is wired to
 //! now.
-//!
-//! Driven the way a hand drives it — unlock the surface, make a port, open its
-//! rules from its own menu and add one — because that is the whole of what the
-//! feature is on screen. Nothing here can assert a *link*: these tests run
-//! without a PipeWire graph, so a rule matches nothing and connects nothing.
-//! What they can assert is that the presses a rule offers are there and are
-//! answered.
 
 use e2e::TestDriver;
 use e2e::prelude::*;
@@ -53,10 +46,6 @@ async fn open_rules(driver: &TestDriver) -> Result<()> {
 /// hears nothing back, and goes on believing the rule is wired. Nothing else
 /// gives up that belief — deleting the rule and writing it out again was the
 /// only way to say otherwise, which is what this replaces.
-///
-/// The rule survives the press, and that is half of what is being asserted: this
-/// takes down the *links*, not the rule, so a reapply that behaved like the
-/// workaround it replaces would leave an empty window behind it.
 #[tracing::instrument(skip_all)]
 pub async fn a_rule_can_be_asked_for_again(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
     open_rules(driver).await?;
