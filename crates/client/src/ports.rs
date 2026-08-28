@@ -34,8 +34,6 @@ use crate::ptr::atomic;
 use crate::{Buffers, Direction, Region};
 
 /// An error indicating that a port associated with the specified id is missing.
-///
-/// See [`Ports::input_port()`] and [`Ports::output_port()`].
 #[derive(Debug)]
 pub struct MissingPort {
     id: PortId,
@@ -58,18 +56,12 @@ pub struct NextBufferError {
 
 impl NextBufferError {
     /// Test if the error is due to every buffer in the pool being in flight.
-    ///
-    /// This is distinct from [`NextBufferError::no_buffers`]: the pool exists
-    /// but is exhausted, which means the port really did miss the cycle.
     #[inline]
     pub fn no_free_buffer(&self) -> bool {
         matches!(self.kind, NextBufferErrorKind::NoFreeBuffer)
     }
 
     /// Test if the error is due to the port having no buffers negotiated yet.
-    ///
-    /// A port that has not been through `use_buffers` cannot produce anything,
-    /// but that is a setup state rather than a missed cycle.
     #[inline]
     pub fn no_buffers(&self) -> bool {
         matches!(self.kind, NextBufferErrorKind::NoBuffers)
@@ -151,9 +143,6 @@ impl PortId {
     }
 
     /// Get the index of the port.
-    ///
-    /// Since it was constructed from a `usize`, it can always be safely coerced
-    /// into one.
     pub fn index(self) -> usize {
         self.0 as usize
     }
@@ -304,7 +293,6 @@ where
 
 /// A set of allocated buffers for a port.
 pub struct PortBuffers {
-    /// The buffers associated with the port.
     pub(crate) buffers: Vec<Buffers>,
 }
 
@@ -332,19 +320,13 @@ impl PortBuffers {
 /// An allocated input buffer.
 #[must_use = "In order for the input buffer to be usable again you must call `need_data`"]
 pub struct PortInputBuffer<'a> {
-    /// The mix whose IO area this buffer was read from.
     mix: &'a PortMixInner,
-    /// The slot within the mix's IO area that was read.
     slot: usize,
-    /// The buffer that is being read.
     buffer: &'a Buffer,
 }
 
 impl<'a> PortInputBuffer<'a> {
     /// Access the associated incoming buffer.
-    ///
-    /// Borrows the port rather than this handle, so the region it yields stays
-    /// valid for the cycle rather than only for as long as this handle is held.
     pub fn buffer(&self) -> &'a Buffer {
         self.buffer
     }
@@ -365,24 +347,10 @@ impl<'a> PortInputBuffer<'a> {
 }
 
 /// The outcome of handing a finished block to the peers of an output port.
-///
-/// Returned by [`PortOutputBuffer::have_data`] so a caller can meter how the
-/// handover actually went, which is not otherwise observable: publishing into a
-/// slot is unconditional, so a peer that never read the previous block leaves no
-/// trace behind unless the displaced status is inspected.
 #[derive(Debug, Default, Clone, Copy)]
 #[non_exhaustive]
 pub struct Handover {
-    /// The number of peer mixes the block was published to.
     pub peers: u32,
-    /// The number of peer mixes whose *previous* block was still marked
-    /// `HAVE_DATA` when this one was published.
-    ///
-    /// That peer never consumed the block sitting in the slot, so a whole cycle
-    /// of audio was overwritten before it was ever read. A consumer that cannot
-    /// keep up with the graph -- a bluetooth sink is the usual case -- shows up
-    /// here and nowhere else, since the pool never runs dry and no buffer is
-    /// ever missing.
     pub stalled: u32,
 }
 
@@ -392,8 +360,6 @@ pub struct PortOutputBuffer<'a> {
     mixes: &'a [PortMixInner],
     buffers: &'a Buffers,
     buf: &'a Buffer,
-    /// The graph cycle this buffer was acquired for, which selects the slot of
-    /// an async IO area.
     cycle: u32,
 }
 
@@ -410,10 +376,6 @@ impl PortOutputBuffer<'_> {
     }
 
     /// Return the buffer to the pool without handing it to any peer.
-    ///
-    /// [`Port::next_output`] reserved this buffer against every mix, so all of
-    /// those reservations have to come back or the buffer is lost for the
-    /// lifetime of the port.
     fn clear(&mut self) {
         for mix in self.mixes {
             self.buffers.free_output(mix.mix_id, self.buf.id);
@@ -478,54 +440,20 @@ impl Drop for PortOutputBuffer<'_> {
 
 /// A mix's IO area, either a single synchronous slot or an async double slot.
 pub(crate) enum MixIo {
-    /// A single `SPA_IO_Buffers` area handed over within one cycle.
     Sync(Region<ffi::IoBuffers>),
-    /// A `SPA_IO_AsyncBuffers` area whose two slots alternate by cycle, so the
-    /// reader and writer are decoupled by a cycle.
     Async(Region<ffi::IoAsyncBuffers>),
 }
 
 /// The IO area for a port.
-///
-/// This is keyed by mix, since it might refer to multiple links.
 pub(crate) struct PortMixInner {
-    /// The mix identifier.
     pub(crate) mix_id: MixId,
-    /// The direction of the port this mix belongs to.
-    ///
-    /// An async IO area is shared verbatim between the two ends of a link, and
-    /// which of its two slots a given end touches in a cycle is decided by that
-    /// end's own direction. See [`PortMixInner::slot`].
     pub(crate) direction: Direction,
-    /// The IO area (synchronous or async).
     pub(crate) io: MixIo,
-    /// Whether this mix has ever handed a block over.
-    ///
-    /// **A source that has never produced anything cannot have dropped
-    /// anything.** A mix exists from the moment `port_set_io` maps its IO area,
-    /// which is before `use_buffers` has given it any buffers and well before
-    /// the peer node has run a cycle — and an async area decouples the two ends
-    /// by a cycle besides ([`PortMixInner::slot`]), so the first cycle after any
-    /// link is unconditionally empty. Read as a missed block, every source
-    /// starting up looked like an xrun.
-    ///
-    /// Latched rather than counted: it answers *starting up* against *stalled*,
-    /// and the distinction only has one edge. It lives on the IO area rather
-    /// than beside the port because a re-link maps a new area, and a new link
-    /// starting up is exactly what should read as starting up again.
     pub(crate) delivered: AtomicBool,
 }
 
 impl PortMixInner {
     /// The slot this end of the link touches during graph `cycle`.
-    ///
-    /// `spa_io_async_buffers` decouples the two ends by a cycle: writers write
-    /// to `(cycle + 1) & 1` and readers read from `cycle & 1`, so the block
-    /// written in one cycle is picked up in the next. Since an output port is
-    /// the writer and an input port the reader, the slot follows from the
-    /// port's own direction.
-    ///
-    /// A synchronous area has a single slot, and the result is ignored.
     #[inline]
     fn slot(&self, cycle: u32) -> usize {
         match self.direction {
@@ -535,10 +463,6 @@ impl PortMixInner {
     }
 
     /// Atomically read the status flags of the given slot.
-    ///
-    /// The status is the handover flag for the whole IO area, so it is read and
-    /// written atomically to order it against the buffer id beside it and the
-    /// audio data it refers to.
     #[inline]
     fn status(&self, slot: usize) -> Status {
         unsafe {
@@ -624,8 +548,6 @@ impl PortMixInner {
 }
 
 /// The IO area for a port.
-///
-/// This is keyed by mix, since it might refer to multiple links.
 pub struct PortMix<'a> {
     mix: &'a PortMixInner,
     buffers: &'a [Buffers],
@@ -639,47 +561,22 @@ impl<'a> PortMix<'a> {
     }
 
     /// Test if the given mix has data available for the given graph `cycle`.
-    ///
-    /// For a synchronous area the cycle is ignored; for an async area it selects
-    /// the slot this end reads from.
     pub fn have_data(&self, cycle: u32) -> bool {
         let slot = self.mix.slot(cycle);
         self.mix.status(slot) & Status::HAVE_DATA
     }
 
     /// Whether `use_buffers` has given this mix anything to hand over yet.
-    ///
-    /// The IO area arrives first and the buffers after it, so a mix can be
-    /// listed and still have nothing behind it. That window is a setup state
-    /// rather than a missed block, and it is also the one in which
-    /// [`Self::next_input`] would answer `NoBufferForMix` — an error, where the
-    /// caller wants a not-yet.
-    ///
-    /// An **input** port's question. An output port's buffers are one set keyed
-    /// `MixId::INVALID` and shared by every mix, so this reads false for all of
-    /// them; [`Port::next_output`] is where that side asks.
     pub fn is_negotiated(&self) -> bool {
         self.buffers.iter().any(|b| b.mix_id == self.mix.mix_id)
     }
 
     /// Whether this mix has ever handed a block over.
-    ///
-    /// **A source that has never produced anything cannot have dropped
-    /// anything**, so until this answers `true` an empty cycle is a source
-    /// starting up rather than one that fell behind. Latched on the IO area, so
-    /// a re-link starts over: a new link starting up is starting up.
     pub fn has_delivered(&self) -> bool {
         self.mix.delivered.load(Ordering::Relaxed)
     }
 
     /// Get the next input buffer for the given graph `cycle`.
-    ///
-    /// The caller should check that the mix has data with
-    /// [`PortMix::have_data`] before calling this function to avoid errors.
-    ///
-    /// The buffer borrows the port rather than this handle, so a caller may
-    /// hold it while walking on to the next mix, which is what lets an input
-    /// block be lent out and only reclaimed once the reader is done with it.
     pub fn next_input(&self, cycle: u32) -> Result<PortInputBuffer<'a>, NextBufferError> {
         use NextBufferErrorKind::*;
 
@@ -724,25 +621,15 @@ impl<'a> PortMix<'a> {
 /// The definition of a port.
 #[non_exhaustive]
 pub struct Port {
-    /// The direction of the port.
     pub direction: Direction,
-    /// Identifier of the port, unique per direction.
     pub id: PortId,
-    /// List of available buffers for the port.
     pub(crate) buffers: PortBuffers,
-    /// The IO clock region for the port.
     pub(crate) io_clock: Option<Region<ffi::IoClock>>,
-    /// The IO position region for the port.
     pub(crate) io_position: Option<Region<ffi::IoPosition>>,
-    /// The IO buffers region for the port.
     pub(crate) mixes: Vec<PortMixInner>,
-    /// The mix information for the port.
-    ///
-    /// This tells you the peers are connected to the port.
     pub(crate) mix_info: PortMixInfo,
     pub props: Properties,
     pub params: Parameters,
-    /// Indicates that the port is destroyed.
     pub(crate) destroyed: bool,
 }
 
@@ -799,9 +686,6 @@ impl Port {
     }
 
     /// Get the next free buffer in the set for the given graph `cycle`.
-    ///
-    /// The cycle selects the slot of an async IO area, so the buffer can only be
-    /// handed over for the cycle it was acquired for.
     pub fn next_output(&self, cycle: u32) -> Result<PortOutputBuffer<'_>, NextBufferError> {
         let buffers = match &self.buffers.buffers[..] {
             [] => {
@@ -893,11 +777,8 @@ impl Port {
 }
 
 pub struct PortMixInfoPeer {
-    /// The identifier of the mix.
     pub mix_id: MixId,
-    /// The connected peer.
     pub peer_id: PortId,
-    /// The properties of the peer.
     pub props: Properties,
 }
 
@@ -1076,8 +957,6 @@ impl Ports {
     }
 
     /// Remove and return the specified port.
-    ///
-    /// Returns a boolean indicating that the port was removed.
     pub fn remove(&mut self, direction: Direction, id: PortId) -> bool {
         let ports = by_dir!(self, direction, &mut ports);
 
@@ -1153,8 +1032,6 @@ macro_rules! port_iter {
 }
 
 /// Iterator over output ports.
-///
-/// See [`Ports::output_ports()`].
 pub struct InputPorts<'a> {
     iter: slice::Iter<'a, Port>,
 }
@@ -1162,8 +1039,6 @@ pub struct InputPorts<'a> {
 port_iter!(InputPorts<'a>, Port, |port| !port.destroyed);
 
 /// Iterator over input ports.
-///
-/// See [`Ports::input_ports()`].
 pub struct OutputPorts<'a> {
     iter: std::slice::Iter<'a, Port>,
 }
@@ -1171,8 +1046,6 @@ pub struct OutputPorts<'a> {
 port_iter!(OutputPorts<'a>, Port, |port| !port.destroyed);
 
 /// Iterator over port mixes.
-///
-/// See [`Ports::mixes()`].
 pub struct Mixes<'a> {
     iter: slice::Iter<'a, PortMixInner>,
     buffers: &'a [Buffers],
