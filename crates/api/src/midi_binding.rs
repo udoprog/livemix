@@ -1,30 +1,20 @@
 //! Turning a seven-bit number into a move.
 //!
-//! **A control surface's hardware is several different things wearing one
-//! envelope.** Every one of them arrives as a controller message carrying a
-//! value from 0 to 127, and what that value *means* depends on what sent it: a
-//! fader with a stop is saying where it is, an endless encoder is saying which
-//! way it just turned, and a button is saying that it was pressed. Nothing in
-//! the message says which — so it is a choice on the binding rather than
-//! something to work out at the far end, and getting it wrong is not subtle.
+//! A control surface's hardware is several things wearing one envelope: every one
+//! arrives as a value from 0 to 127, and what it means depends on what sent it. A
+//! fader is saying where it is, an endless encoder which way it turned, a button
+//! that it was pressed. Nothing in the message says which, so it is a choice on
+//! the binding.
 //!
-//! # Why relative is three modes and not one
+//! Relative is three modes because a signed seven-bit number has three spellings
+//! in the wild — two's complement, sign-and-magnitude, offset-64 — and a surface
+//! sends one without saying which. They agree near zero and disagree completely
+//! once the encoder is turned quickly, so the dialect is asked for rather than
+//! sniffed.
 //!
-//! An endless encoder sends a *delta*, and there are three spellings of a signed
-//! seven-bit number in the wild: two's complement, sign-and-magnitude, and
-//! offset-64. A surface sends exactly one of them and never says which. They
-//! agree closely enough near zero that guessing looks right — one detent left is
-//! 127, 65 and 63 respectively, and two of those are "a small negative number"
-//! however you read them — and then disagree completely the moment the encoder is
-//! turned quickly. So the dialect is asked for, once, rather than sniffed.
-//!
-//! # Why absolute needs a take-over rule
-//!
-//! The hardware has a position and the mix has a position and they are not the
-//! same. A fader sitting at the bottom of a control surface, mapped to a channel
-//! sitting at −6 dB, will throw that channel to silence the instant anybody
-//! brushes it. Every desk that has ever had motorless faders has an answer to
-//! this, and there are two worth having; see [`Takeover`].
+//! Absolute needs a take-over rule because the hardware has a position and the mix
+//! has a position: a fader at the bottom mapped to a channel at −6 dB throws it to
+//! silence the instant anybody brushes it. See [`Takeover`].
 
 use core::fmt;
 use core::str::FromStr;
@@ -38,25 +28,12 @@ pub const MIDI_MAX: i32 = 127;
 #[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum MidiMode {
-    /// A control that has a position: a fader, or a knob with a stop.
-    ///
-    /// The value *is* where the control is, across the whole travel of whatever
-    /// it drives. Subject to [`Takeover`], because the two positions start out
-    /// disagreeing.
     #[default]
     Absolute,
-    /// An endless encoder, in two's complement: 1..63 is clockwise, 127 down to
-    /// 65 is anticlockwise.
     RelativeTwos,
-    /// An endless encoder, in sign-and-magnitude: the top bit is the direction,
-    /// so 65 is one step back and 1 is one step forward.
     RelativeSigned,
-    /// An endless encoder, offset by 64: 64 is nothing, 65 is one step forward,
-    /// 63 is one step back.
     RelativeOffset,
-    /// A press flips a switch. What a mute button wants.
     Toggle,
-    /// The switch follows the button: held down is on. What a talkback wants.
     Momentary,
 }
 
@@ -91,9 +68,6 @@ impl MidiMode {
 
     /// The step this value asks for, or `None` where the mode is not a relative
     /// one.
-    ///
-    /// Zero is a real answer: an encoder that has not moved says so, and the
-    /// three dialects each have a value that means it.
     pub fn delta(self, value: i32) -> Option<i32> {
         let value = value.clamp(0, MIDI_MAX);
 
@@ -140,44 +114,9 @@ impl FromStr for MidiMode {
 #[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum Takeover {
-    /// Take the control's value at once, wherever it is, and move the mix to
-    /// meet it.
-    ///
-    /// **The default, and chosen from the desk.** The other two each give
-    /// something up that a player notices: `Pickup` leaves the fader dead until
-    /// it catches, and `Scale` never quite agrees with the number on the
-    /// hardware. This gives up the one thing that turns out to matter least --
-    /// the mix jumps when the fader is first touched -- and buys the two that
-    /// matter most: the control is never dead, and where the hardware is *is*
-    /// where the mix is, from the first message onward.
-    ///
-    /// It is what the user asked for after the first fader touch of every run
-    /// felt like lag rather than like a fader waiting to be caught. A jump is
-    /// at least a thing that visibly happened; a dead fader is
-    /// indistinguishable from a broken one.
     #[default]
     Now,
-    /// Ignore the control until it passes where the mix already is, and take
-    /// over from there.
-    ///
-    /// **Nothing ever jumps, and that is the whole of what it is for**: the
-    /// fader is dead until it reaches the value it is standing in for, and then
-    /// it is live. The cost is that it *feels* broken until you know why --
-    /// which is why the mapping window names it, and why the name has to say
-    /// that the fader does nothing rather than only that it is waiting.
-    ///
-    /// It was the default until a player met it, reported the first touch of
-    /// every fader as MIDI lag, and was measured against a control path under
-    /// four milliseconds end to end. Kept, because somebody mixing against a
-    /// running desk may well want a control that cannot surprise them.
     Pickup,
-    /// Move by the same proportion of the remaining travel, so the two converge
-    /// without ever jumping.
-    ///
-    /// Nothing is dead and nothing leaps: pushing the control up moves the mix
-    /// up, by less than the control moved, and the further it goes the closer
-    /// the two get. What it gives up is that the number on the hardware is never
-    /// quite the number in the mix.
     Scale,
 }
 
@@ -210,36 +149,9 @@ impl FromStr for Takeover {
 }
 
 /// Whether an absolute control has caught up with the mix yet.
-///
-/// Held per binding rather than worked out per message, because it is a fact
-/// about a *gesture*: there is nothing in a single message that says whether a
-/// control has caught up, only the run of them.
-///
-/// **Once taken over it stays taken over, and that is deliberate rather than
-/// unfinished.** This doc used to say a grip loosened again "when the mix moves
-/// without it". Nothing ever implemented that, and when it was put to a desk in
-/// the terms that decide it -- a fader driving a gain, the same gain then
-/// dragged with a mouse, then the fader reached for again -- the answer was
-/// that it should take over immediately and let the gain jump. A grip that
-/// loosened would make that fader dead a second time, which is the complaint
-/// this whole area exists to have fixed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grip {
-    /// The control has not passed the mix's value yet, so it is not driving
-    /// anything.
-    ///
-    /// **It remembers where the control last was**, and that is what makes
-    /// pickup work at all. A seven-bit controller driving a thousand-step fader
-    /// moves eight steps at a time, so it will nearly always *cross* the mix's
-    /// value rather than land on it — a rule that waited for equality would
-    /// leave the fader dead for the whole of its travel and catch only by luck.
-    /// What is watched for is the crossing, which needs the previous position.
-    ///
-    /// `None` is a control that has not been touched since the mix last moved:
-    /// there is nothing to have crossed from, so the first message only records
-    /// where it is.
     Loose { last: Option<i32> },
-    /// The control is driving.
     Held,
 }
 
@@ -256,33 +168,13 @@ impl Default for Grip {
 }
 
 /// What one message asks for, given what the mix is already at.
-///
-/// **Two answers, because every message says something about the grip and only
-/// some of them ask for a move.** A fader being nudged while it has not caught
-/// up moves nothing — but where it now is has to be remembered, or the crossing
-/// that would catch it can never be seen. Folding those into one `Option` would
-/// mean either forgetting the position or writing the mix's own value back to
-/// it, and the second is a fader restating the mix at message rate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Outcome {
-    /// Where the control should end up, in the same integer steps
-    /// `ControlAddress` is moved in, or `None` for a message that asks for no
-    /// move at all.
     pub position: Option<i32>,
-    /// Whether the control is now driving, and where it was. The caller stores
-    /// this back against the binding.
     pub grip: Grip,
 }
 
 /// Turn one message into a move, or into nothing.
-///
-/// `current` is where the mix is *now*, in the control's own steps, and `span`
-/// is its full travel. Both are asked for rather than assumed, because a fader
-/// runs 0..1000 and a trim runs -200..400 and a switch runs 0..1.
-///
-/// The message is read as seven bits, which is what a controller and a note
-/// carry and so what all but one kind of message on a desk says. See
-/// [`apply_wide`] for the exception.
 pub fn apply(
     mode: MidiMode,
     takeover: Takeover,
@@ -295,16 +187,6 @@ pub fn apply(
 }
 
 /// [`apply`], for a message that carries more than seven bits of value.
-///
-/// `full` is the largest value the *message* can carry, which is
-/// [`MIDI_MAX`] for everything but an MCU fader: that is a pitch bend, so it
-/// says fourteen bits and its top is [`crate::McuControl::span`]. Reading one
-/// against 127 would put a fader at the top of its travel within the first
-/// hundredth of an inch and leave the rest of the throw doing nothing.
-///
-/// Only the *absolute* reading uses it. A relative mode is a step rather than a
-/// position and every dialect of one is seven bits wide, and a toggle asks only
-/// whether the value is zero.
 pub fn apply_wide(
     mode: MidiMode,
     takeover: Takeover,
@@ -397,16 +279,10 @@ pub fn apply_wide(
                         };
                     }
 
-                    // **Crossing counts too, and is the usual case.** Seven bits
-                    // over a thousand-step travel moves eight steps at a time,
-                    // so a fader pushed past the mix's value will step over it
-                    // rather than onto it. Waiting for equality would leave the
-                    // control dead for the whole of its travel and catch only by
-                    // luck.
-                    //
-                    // Which side it started on is not something anybody knows,
-                    // so what is watched for is the *sign changing* rather than
-                    // one particular direction.
+                    // Crossing counts too, and is the usual case: seven bits over a
+                    // thousand-step travel moves eight at a time, so a fader steps
+                    // over the mix's value rather than onto it. The sign changing is
+                    // watched for, since which side it started on is unknown.
                     if let Some(last) = last
                         && (last < current) != (wanted < current)
                     {
@@ -474,10 +350,6 @@ mod tests {
     /// is.** That is the whole of what it promises, and the reason it is the
     /// default: the mix moves to meet the hardware at once, so a fader is never
     /// dead and where the hardware stands is where the mix stands.
-    ///
-    /// Written against an untouched grip on purpose -- the state in which
-    /// `Pickup` moves nothing at all -- because that is the state every mapping
-    /// starts in and the one a player meets first.
     #[test]
     fn taking_over_now_drives_from_the_first_message() {
         let outcome = apply(
@@ -521,10 +393,6 @@ mod tests {
     }
 
     /// **The three relative dialects agree near zero and part company at speed.**
-    ///
-    /// That is exactly why the dialect is asked for rather than sniffed: one
-    /// detent back reads as a small negative in two of the three however you
-    /// squint at it, so a guess looks right until somebody spins the encoder.
     #[test]
     fn the_relative_dialects_are_not_interchangeable() {
         // One step forward: all three agree, which is the trap.
@@ -548,12 +416,6 @@ mod tests {
     }
 
     /// **A pickup fader catches by crossing, not by landing.**
-    ///
-    /// The case that matters and the one an equality test quietly gets wrong:
-    /// seven bits over a thousand-step travel moves about eight steps at a time,
-    /// so a fader pushed past the mix's value steps *over* it. Waiting to land
-    /// on it leaves the control dead for the whole of its travel and catches
-    /// only by luck.
     #[test]
     fn a_pickup_fader_catches_by_crossing() {
         // The mix is at 500, which no controller value lands on: 63 gives 496
@@ -595,11 +457,6 @@ mod tests {
     }
 
     /// **A control that has never been touched cannot have crossed anything.**
-    ///
-    /// The first message only says where the hardware is. Treating that as a
-    /// crossing would make every mapped fader catch on the first message it
-    /// received, which is the jump this exists to prevent — arriving by another
-    /// door.
     #[test]
     fn the_first_message_is_not_a_crossing() {
         let out = pickup(Grip::UNTOUCHED, 127, 0);
@@ -608,10 +465,6 @@ mod tests {
     }
 
     /// **A scaling fader is never dead and never jumps**, and it converges.
-    ///
-    /// The other answer: what it gives up is that the number on the hardware is
-    /// never quite the number in the mix, which is the trade somebody picks it
-    /// for.
     #[test]
     fn a_scaling_fader_converges_without_jumping() {
         let mut current = 1000;
@@ -696,10 +549,6 @@ mod tests {
     }
 
     /// **An encoder steps by a piece of the travel, not by a seven-bit count.**
-    ///
-    /// The same encoder should take about as many turns to run a fader as a
-    /// fader takes inches, and exactly one detent to flip a switch — so the step
-    /// is scaled to what it is driving rather than being one raw unit.
     #[test]
     fn an_encoder_steps_by_the_travel_it_drives() {
         let step = |span| {
