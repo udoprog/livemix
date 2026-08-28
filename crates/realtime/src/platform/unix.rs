@@ -1,38 +1,23 @@
-//! The Linux backend, which has two routes to the same scheduling class and
-//! tries them in that order.
+//! The Linux backend, which has two routes to the same scheduling class and tries
+//! them in that order.
 //!
-//! # Directly, then rtkit
+//! `sched_setscheduler` is the whole of it where the machine allows it, which most
+//! distributions do through the PAM limits drop-in they ship with PipeWire.
+//! Otherwise `org.freedesktop.RealtimeKit1` grants realtime on our behalf, which
+//! is what a sandboxed build or a hardened distribution has left.
 //!
-//! `sched_setscheduler` is the whole of it where the machine allows it. Most
-//! distributions ship a PAM limits drop-in with PipeWire that grants `rtprio` to
-//! ordinary users for exactly this reason, and where that is in place the syscall
-//! is one call and no round trip.
+//! Direct first, because rtkit is not always there to ask: a headless mixer or a
+//! container has no rtkit-daemon and a perfectly good `rtprio` limit, and asking
+//! rtkit first would make those wait for a bus timeout. It is also the order
+//! PipeWire's own `module-rt` uses.
 //!
-//! Where it is not, `org.freedesktop.RealtimeKit1` on the system bus will grant
-//! realtime on our behalf. It exists because unprivileged realtime used to be
-//! impossible, and it is what a sandboxed build or a hardened distribution has
-//! left.
-//!
-//! Direct first, and not the other way round, because rtkit is not always there
-//! to ask: a headless mixer, a container, a machine with no session running at
-//! all has no rtkit-daemon and a perfectly good `rtprio` limit. Asking rtkit
-//! first would mean those wait for a bus timeout before getting what was
-//! available immediately. It is also the order PipeWire's own `module-rt` uses,
-//! and livemix's audio thread sits in that same graph.
-//!
-//! # The watchdog
-//!
-//! What makes handing realtime to an unprivileged process safe is `RLIMIT_RTTIME`:
-//! a realtime thread that spins without ever blocking is killed rather than
-//! taking the machine with it, since nothing at a lower priority (a shell, a
-//! session manager) can preempt it to intervene. rtkit refuses a client that has
-//! not bounded itself this way, which means the bound has to be set for that
-//! route regardless; it is set for the *direct* route too, so that the cheaper
-//! path is not also the unwatched one.
-//!
-//! The audio thread blocks in `poll` every cycle, which is what resets the
-//! counter, so a bound of [`RTTIME_USEC`] is only ever reached by a cycle that has
-//! stopped being a cycle.
+//! The watchdog is what makes unprivileged realtime safe: `RLIMIT_RTTIME` kills a
+//! thread that spins without blocking, since nothing at a lower priority can
+//! preempt it to intervene. rtkit refuses a client that has not bounded itself, and
+//! the bound is set for the direct route too so the cheaper path is not the
+//! unwatched one. The audio thread blocks in `poll` every cycle, which resets the
+//! counter, so [`RTTIME_USEC`] is only reached by a cycle that has stopped being
+//! one.
 
 use anyhow::{Result, anyhow, bail};
 use tokio_dbus::ObjectPath;
@@ -53,11 +38,6 @@ const RTKIT_PATH: &ObjectPath = ObjectPath::new_const(b"/org/freedesktop/Realtim
 
 /// How long the thread may hold a CPU without blocking before the kernel steps
 /// in, in microseconds.
-///
-/// Generous by the standards of a cycle (the largest quantum livemix will run
-/// is under 200ms of *audio*, let alone of CPU), and deliberately so: this is a
-/// backstop against a thread that has stopped making progress, not a budget to
-/// mix within. A cycle late enough to trip it has already glitched.
 const RTTIME_USEC: u64 = 200_000;
 
 pub(crate) fn current() -> u32 {
@@ -107,11 +87,6 @@ pub(crate) fn demote(thread: u32) -> Result<()> {
 }
 
 /// Ask the kernel outright, at the highest priority it will actually agree to.
-///
-/// Clamped rather than tried and retried, because `sched_setscheduler` refuses a
-/// priority over the line instead of meeting it: asking for [`crate::PRIORITY`] on
-/// a machine whose limit is 20 fails, where asking for 20 succeeds and is the
-/// whole of what was wanted. Answers the priority granted.
 fn direct(thread: u32, priority: u32) -> Result<u32> {
     // SAFETY: A pure query of a policy constant, with no arguments to get wrong.
     let kernel = unsafe { libc::sched_get_priority_max(libc::SCHED_FIFO) };
@@ -180,15 +155,6 @@ async fn rtkit(thread: u32, priority: u32) -> Result<u32> {
 }
 
 /// Bound how long a realtime thread of this process may run without blocking.
-///
-/// Process-wide, because that is what `setrlimit` is, but it only ever applies
-/// to a thread actually running under a realtime policy, and the audio thread is
-/// the only one livemix promotes.
-///
-/// The hard limit is brought down with the soft one, since that is what rtkit
-/// inspects, and it is only ever lowered: a hard limit already below what is
-/// asked for is left where it is rather than being raised, which is both what
-/// `setrlimit` would refuse to do and the stricter of the two answers.
 fn bound_rttime(usec: u64) -> Result<()> {
     let mut limit = libc::rlimit {
         rlim_cur: 0,
@@ -224,14 +190,6 @@ fn bound_rttime(usec: u64) -> Result<()> {
 }
 
 /// The soft `RLIMIT_RTPRIO`, or `None` where it is unlimited.
-///
-/// Unlimited is `None` rather than `u64::MAX` so that a caller comparing against
-/// it cannot accidentally treat "no ceiling" as an enormous one, which is the
-/// same number and the opposite meaning.
-///
-/// The resource is named inside rather than passed in, because the type of a
-/// resource is not the same on every libc that runs on this platform and there is
-/// only ever one asked about here.
 fn rtprio_limit() -> Result<Option<u64>> {
     let mut limit = libc::rlimit {
         rlim_cur: 0,
@@ -252,10 +210,6 @@ fn rtprio_limit() -> Result<Option<u64>> {
 }
 
 /// Put one thread on one scheduling policy at one static priority.
-///
-/// The thread is named rather than assumed to be this one (`0`), which is the
-/// entire reason the control plane can own this: the audio thread reports what it
-/// is called once and never thinks about scheduling again.
 fn set_scheduler(thread: u32, policy: libc::c_int, priority: libc::c_int) -> std::io::Result<()> {
     // Zeroed rather than written as a struct literal, because `sched_param` is not
     // the same shape on every libc that runs here (musl carries the sporadic
