@@ -2,9 +2,6 @@
 //! content; this component renders a full-screen click "catcher" plus a fixed
 //! popover positioned just below the trigger and clamped to the viewport,
 //! revealed only once measured to avoid a first-frame flash.
-//!
-//! It is drawn through the [`PortalHost`] rather than where it is written; see
-//! there for why, and for what a menu painted inside a window looks like.
 
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::Closure;
@@ -18,95 +15,34 @@ use crate::ui::{Help, PortalHost, popover};
 pub(crate) struct Props {
     #[prop_or_default]
     pub(crate) icon: Option<AttrValue>,
-    /// A glyph to head the menu with in place of [`Self::icon`], for a menu
-    /// whose subject is drawn by something other than the icon set: a tap
-    /// point, which has four glyphs of its own. Takes precedence, since a host
-    /// passing a picture has already answered the question `icon` asks.
     #[prop_or_default]
     pub(crate) glyph: Option<Html>,
     #[prop_or_default]
     pub(crate) prompt: Option<AttrValue>,
     #[prop_or_default]
     pub(crate) label: Option<AttrValue>,
-    /// What the menu is for, a hover away from its heading.
-    ///
-    /// Set into the header rather than laid out as a line of prose above the
-    /// controls, because a popover is sized by what is in it: a sentence
-    /// explaining a row of buttons is several times wider than the buttons, so
-    /// it is the explanation that decides how wide the menu is and the controls
-    /// end up strung across it. See [`Help`] for the same argument made about a
-    /// form.
     #[prop_or_default]
     pub(crate) help: Option<AttrValue>,
-    /// Extra classes for the popover itself (e.g. to widen it for a host that
-    /// knows its content needs more room).
     #[prop_or_default]
     pub(crate) class: Classes,
-    /// The trigger element to position against. The host wires this `NodeRef` to
-    /// the exact element it wants the popover anchored to, measured directly, so
-    /// positioning never depends on event targets (unreliable under Yew's
-    /// delegated dispatch) or DOM selectors.
-    ///
-    /// Ignored when [`Self::at`] is given, which is the answer for a menu that
-    /// was asked for by pointing rather than by pressing a button.
     #[prop_or_default]
     pub(crate) anchor: NodeRef,
-    /// Where the pointer was, in viewport coordinates, for a menu opened by a
-    /// right-click rather than by a button.
-    ///
-    /// **A menu asked for by pointing opens where the pointer is**, which is the
-    /// only place it is certain to be both visible and near what was aimed at.
-    /// Anchored to the thing it is about instead, it opens against that thing's
-    /// *layout* box — and a take on a scrolled timeline has a box running far off
-    /// the side of the window, so the menu was placed against an edge nowhere
-    /// near the screen and clamped into a corner, or off it.
-    ///
-    /// Drawn as a zero-size marker here rather than as a second way of placing a
-    /// popover, so [`popover::place`] stays the one function that keeps every
-    /// popover in the application on screen.
     #[prop_or_default]
     pub(crate) at: Option<(f64, f64)>,
-    /// Invoked when the backdrop is clicked, so the host can close the menu.
     pub(crate) on_close: Callback<()>,
-    /// Popover content.
     pub(crate) children: Children,
 }
 
 /// What a key press over an open menu means.
-///
-/// **On the document, not on the menu.** A menu is opened by pressing a button,
-/// and that button keeps focus — nothing inside the popover has it, and nothing
-/// in the application puts it there, so a handler on the popover would answer to
-/// a key nobody can press. Which is the same argument the plugin editor's own
-/// listener makes; see `components::plugins`.
 pub(crate) enum Msg {
-    /// Escape, which closes it. The one gesture every popover in every
-    /// application answers, and the only one that works when the pointer has
-    /// wandered off the menu — the backdrop closes a menu by being *clicked*,
-    /// so a reader who opened one by accident had to click to be rid of it.
     Dismiss,
-    /// Down or up, which walks the rows.
     Walk(i32),
 }
 
 pub(crate) struct ContextMenu {
-    /// The document listener, held only so it outlives its registration:
-    /// dropping it detaches the callback the browser holds.
     keydown: Option<Closure<dyn FnMut(KeyboardEvent)>>,
-    /// The popover element, measured after render to clamp it on-screen.
     menu: NodeRef,
-    /// The zero-size marker standing where the pointer was, for a menu opened by
-    /// pointing; see [`Props::at`].
     pointer: NodeRef,
-    /// What the last placement was worked out from: the popover's own
-    /// `(width, height)`, and where the anchor was.
-    ///
-    /// Compared after each render to decide whether to re-place. The popover's
-    /// *position* is deliberately not in it — that is what `place` itself writes,
-    /// so comparing it would be a re-place feedback loop — but the anchor's is,
-    /// since nothing here moves that and a menu whose subject has moved under it
-    /// is a menu pointing at the wrong thing. It is also what lets one menu be
-    /// re-aimed at a new point without being torn down and built again.
     placed: Option<(f64, f64, f64, f64)>,
     errors: ErrorSink,
     portal: PortalHost,
@@ -358,17 +294,6 @@ impl Component for ContextMenu {
 
 impl ContextMenu {
     /// Move focus by `by` rows through what the menu holds.
-    ///
-    /// **The rows are whatever is in it that can be pressed**, asked of the DOM
-    /// rather than of a list this keeps: a menu's body is its host's, and every
-    /// one of them is different — a run of blocks, a column of choices, a form.
-    /// A list built here would be one more thing each host had to remember to
-    /// state, and a menu whose rows it did not know about is a menu the arrows
-    /// walk past.
-    ///
-    /// From the row that has focus, or from the end the press came from when
-    /// nothing in the menu does — which is what makes the first Down land on the
-    /// first row and the first Up on the last.
     fn walk(&self, by: i32) {
         let Some(menu) = self.menu.cast::<Element>() else {
             return;
@@ -408,10 +333,6 @@ fn document() -> Option<web_sys::Document> {
 }
 
 /// Whether the press landed in something a key is being typed into.
-///
-/// Asked of what the press reached rather than of what has focus, since they are
-/// the same thing for a keystroke and the target is what the event already
-/// carries.
 fn typing(e: &KeyboardEvent) -> bool {
     let Some(target) = e.target().and_then(|t| t.dyn_into::<Element>().ok()) else {
         return false;
