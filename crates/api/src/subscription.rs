@@ -36,14 +36,6 @@ use crate::{ConfigField, ConfigKey, ConfigScope, ControllerId, MachineId, Value,
 /// Bumped only if the shape changes incompatibly. An unrecognized row reads as
 /// nothing rather than as a half-understood subscription: a controller
 /// livemix has misread is one sending the mixer messages nobody asked for.
-///
-/// **Three, because both halves of the key are controllers now** — and the bump
-/// is what makes that safe rather than silent. A [`PortId`](crate::PortId) and a
-/// [`ControllerId`] are both opaque numbers written to the column the same way,
-/// so a row from before this would decode *perfectly* and name a port that was
-/// never there: a subscription pointing at nothing, indistinguishable from one
-/// pointing at a port somebody has since removed. The version is the only thing
-/// that can tell those apart.
 const VERSION: u32 = 3;
 
 /// JSON envelope for [`Subscription`].
@@ -51,7 +43,6 @@ const VERSION: u32 = 3;
 #[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
-    /// What *this* desk knows the device by; see [`Subscription::local`].
     #[musli(default, skip_encoding_if = crate::is_default)]
     local: Option<ControllerId>,
     #[musli(default, skip_encoding_if = crate::is_default)]
@@ -61,36 +52,7 @@ struct Stored {
 /// What this machine wants of one device on another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Subscription {
-    /// What *this* desk knows the controller as: **a controller of its own**.
-    ///
-    /// **A name of its own, drawn here when the subscription is made**, and it
-    /// is what makes this item almost nothing to write. Everything downstream —
-    /// a mapping, a binding, the message that arrives and moves a fader — names
-    /// a control port, so a shared device given one is a device like any other
-    /// from that point on and nothing below has to learn the word "peer".
-    ///
-    /// **The controller it names is joined to no local port**, and that is the
-    /// one thing about it worth saying twice. A local controller is heard on ports
-    /// of the desk; there is nothing local for this one to be joined to,
-    /// because what feeds it arrives over a link. So a controller with no
-    /// connections reads as *fed from elsewhere* rather than as one somebody
-    /// forgot to finish, and anything drawing one has to say which it is.
-    ///
-    /// It cannot be the sharing machine's own number: two machines number theirs
-    /// separately, so a mapping keyed by that would answer to whichever of them
-    /// collided first.
     pub local: ControllerId,
-    /// Whether this machine is asking to *drive* the device as well as hear it.
-    ///
-    /// **A separate thing to want, and only one machine may have it.** Hearing a
-    /// controller and moving its faders are different: two mixers with different
-    /// mixes both feeding one motorised controller is the monitor engineer's desk,
-    /// which is the reason to want two subscribers in the first place, and the
-    /// faders visibly fight.
-    ///
-    /// Asking is not having. Which machine actually holds it is the sharing
-    /// end's to say, and it says so in what it shares — so every subscriber
-    /// reads the same answer rather than each believing it won.
     pub driving: bool,
 }
 
@@ -101,11 +63,6 @@ impl Subscription {
     pub const SCOPE: ConfigScope = ConfigScope::Global;
 
     /// The key one subscription is stored under: `shared[0x1f][0x2c]`.
-    ///
-    /// **Both identifiers, because neither is enough.** The port's number is the
-    /// *sharing* machine's, and two machines number theirs separately — so a key
-    /// naming only the port would have one machine's controller answering to
-    /// another's row the first time two numbers collided.
     pub fn key(machine: MachineId, port: ControllerId) -> ConfigKey {
         ConfigKey::field(ConfigField::Shared)
             .with_id(machine.into())
