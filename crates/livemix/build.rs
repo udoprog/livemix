@@ -42,10 +42,6 @@ const RT_ICON: u16 = 3;
 const RT_GROUP_ICON: u16 = 14;
 
 /// The identifier the group is given.
-///
-/// **The lowest one wins**, and that is not a convention but how the shell picks
-/// an executable's icon, so a second group added later would have to be numbered
-/// above this to leave it alone.
 const GROUP_ID: u16 = 1;
 
 /// `MOVEABLE | DISCARDABLE`, which is what a resource compiler writes for both
@@ -114,15 +110,8 @@ fn main() {
 }
 
 /// One picture in an icon file, as its directory describes it.
-///
-/// The first six bytes are copied into the group entry verbatim rather than
-/// interpreted: a width of zero means 256, a PNG entry may say nothing useful
-/// about planes or depth, and the shell reads all of that the same way from
-/// either place. Reinterpreting it here could only introduce a disagreement.
 struct Entry {
-    /// Width, height, colour count, reserved, planes, bit count.
     described: [u8; 6],
-    /// The picture itself: a DIB, or a PNG for the large sizes.
     image: Vec<u8>,
 }
 
@@ -211,11 +200,6 @@ fn read_ico(ico: &[u8]) -> io::Result<Vec<Entry>> {
 }
 
 /// Write one resource: the twelve-field header, then the data.
-///
-/// **Everything is aligned to four bytes**, both the header and the data after
-/// it, and a reader walks the file by adding those padded lengths. A resource
-/// written a byte short therefore does not read as one bad resource, it reads as
-/// a file that stops making sense from that point on.
 fn write_entry(res: &mut Vec<u8>, kind: u16, name: u16, data: &[u8]) {
     // Type and name, each as an ordinal: the escape `0xFFFF` and then the number.
     // The alternative is a null-terminated UTF-16 string, which nothing here
