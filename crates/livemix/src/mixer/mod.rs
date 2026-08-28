@@ -1,20 +1,4 @@
 //! The mixer core: the realtime processing path.
-//!
-//! Everything here runs inside one graph cycle, which is strictly linear:
-//! `read_inputs` -> `acquire_outputs` -> `mix_buses` -> `deliver_direct` ->
-//! `deliver_taps` -> `write_outputs`. No allocation happens on this path; every buffer is
-//! provisioned to the advertised quantum limit on the control plane, and
-//! cycle-local metadata comes from a bump arena that is reset per cycle.
-//!
-//! Nothing here knows about PipeWire. Audio reaches the mixer through
-//! [`Transport`], which [`crate::audio`] implements over a PipeWire
-//! client node and [`testing`] implements over plain vectors, which is what
-//! lets a whole cycle be driven from a test or a benchmark.
-//!
-//! `Processor`'s control-plane half, the code that reconciles this state
-//! against client events and the PipeWire graph, lives in
-//! [`crate::audio`] as a second inherent impl block, which is why the
-//! items here are `pub(crate)` rather than private.
 
 // The mixer's surface, most of which only a backend's cycle ever names — so on a
 // target with no backend that has one, some of it is re-exported to nobody. Same
@@ -47,9 +31,6 @@ mod transport;
 pub(crate) const PROCESS_ARENA_BYTES: usize = 16 * 1024;
 
 /// Grow `data` so that `index` is addressable, and return the entry at it.
-///
-/// Both sides of a route and both port tables are indexed by port slot, so they
-/// are grown to fit rather than searched.
 pub(crate) fn entry<T>(data: &mut Vec<T>, index: usize) -> &mut T
 where
     T: Default,
