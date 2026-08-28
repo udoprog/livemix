@@ -254,6 +254,18 @@ impl RoutingAxis {
             RoutingAxis::To => "matrix-to",
         }
     }
+
+    /// Which side of the desk this axis is.
+    ///
+    /// **livemix's inputs are sources and its outputs are destinations**, which
+    /// is the whole of the mapping and the reason one `RoutingKind` covers both
+    /// sides. Anything added to a side is added to that direction.
+    pub(crate) fn direction(self) -> api::Direction {
+        match self {
+            RoutingAxis::From => api::Direction::Input,
+            RoutingAxis::To => api::Direction::Output,
+        }
+    }
 }
 
 /// One of the things a route has an end on, which is what the filter bar over a
@@ -276,21 +288,37 @@ impl RoutingAxis {
 pub(crate) enum RoutingKind {
     Ports,
     Buses,
+    /// A control port on the way in, a feedback port on the way out.
+    ///
+    /// **Its own kind rather than a MIDI port among the channels**, because it
+    /// is not one: nothing it carries is mixed, every crosspoint on its row is
+    /// voided, and a desk with a surface on it would otherwise have a row in
+    /// the matrix that can never be ticked sitting among the rows that can. So
+    /// it is narrowed to, and away from, on its own.
+    Control,
 }
 
 impl RoutingKind {
-    /// Both of them, in the order the bar names them, which is the order a route
-    /// runs in: out of an input, through a bus, into an output.
-    pub(crate) const ALL: [Self; 2] = [Self::Ports, Self::Buses];
+    /// All of them, in the order the bar names them, which is the order a route
+    /// runs in: out of an input, through a bus, into an output — and then the
+    /// one that is no part of that run at all.
+    pub(crate) const ALL: [Self; 3] = [Self::Ports, Self::Buses, Self::Control];
 
     /// What this is called on the bar, which depends on the side: a port on the
     /// way in is an input and on the way out an output, where a bus is the same
     /// word either way.
+    ///
+    /// **The control kind wears two different words for the same reason a port
+    /// does, and a stronger one**: an input is where a surface is *heard* and an
+    /// output is where one is *told*, which are two halves of a conversation
+    /// rather than one thing seen from two sides.
     pub(crate) fn key(self, axis: RoutingAxis) -> &'static str {
         match (axis, self) {
             (RoutingAxis::From, RoutingKind::Ports) => "routing-show-inputs",
             (RoutingAxis::To, RoutingKind::Ports) => "routing-show-outputs",
             (_, RoutingKind::Buses) => "routing-show-buses",
+            (RoutingAxis::From, RoutingKind::Control) => "routing-show-control",
+            (RoutingAxis::To, RoutingKind::Control) => "routing-show-feedback",
         }
     }
 
@@ -300,8 +328,10 @@ impl RoutingKind {
         match (axis, self) {
             (RoutingAxis::From, RoutingKind::Ports) => "routing-from-ports",
             (RoutingAxis::From, RoutingKind::Buses) => "routing-from-buses",
+            (RoutingAxis::From, RoutingKind::Control) => "routing-from-control",
             (RoutingAxis::To, RoutingKind::Ports) => "routing-to-ports",
             (RoutingAxis::To, RoutingKind::Buses) => "routing-to-buses",
+            (RoutingAxis::To, RoutingKind::Control) => "routing-to-control",
         }
     }
 }
@@ -318,6 +348,8 @@ pub(crate) struct RoutingSide {
     pub(crate) ports: bool,
     #[musli(default = shown)]
     pub(crate) buses: bool,
+    #[musli(default = shown)]
+    pub(crate) control: bool,
 }
 
 /// See [`RoutingSide`]: what a kind nobody has stored an answer for is.
@@ -330,6 +362,7 @@ impl RoutingSide {
         match kind {
             RoutingKind::Ports => &mut self.ports,
             RoutingKind::Buses => &mut self.buses,
+            RoutingKind::Control => &mut self.control,
         }
     }
 }
@@ -339,6 +372,7 @@ impl Default for RoutingSide {
         Self {
             ports: true,
             buses: true,
+            control: true,
         }
     }
 }

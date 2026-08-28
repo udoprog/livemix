@@ -45,7 +45,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::Note;
-use crate::components::midi_devices::{self, AddDevice};
+use crate::components::midi_devices::{self};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::Ticker;
@@ -102,9 +102,6 @@ pub(crate) enum Msg {
     Scrolled,
     /// Something the device list reads has moved: the graph, or a stored row.
     Changed,
-    /// Bring a retired device back, which is *not* adding it again: the
-    /// identifier is what its mappings name, and adding would mint a new one.
-    Restore(api::MidiDeviceId),
     /// A config row moved that this window does not read. A message rather than
     /// a filtered listener because a [`Callback`] has to answer with one.
     Ignore,
@@ -299,7 +296,6 @@ impl Component for MidiMonitor {
             }
             Msg::Changed => true,
             Msg::Ignore => false,
-            Msg::Restore(id) => midi_devices::retire(&self.global, id, false),
         }
     }
 
@@ -597,65 +593,72 @@ impl MidiMonitor {
         }
     }
 
-    /// Every MIDI device the desk can see, and what each of them is doing.
+    /// Every control port on the desk, and what each of them is doing.
     ///
-    /// **An empty traffic window has four readings and the page could not tell
-    /// them apart.** Nothing connected, the wrong role, a device that is not
-    /// plugged in, or a surface that is named and silent -- only the last is a
-    /// fault, and until this list existed all four drew the same blank. The
-    /// window said what has *arrived*; this says what is *there*, which is the
-    /// half that makes the blank legible.
+    /// **An empty traffic window has several readings and the page could not
+    /// tell them apart.** No control port at all, one whose rule names hardware
+    /// that is not plugged in, one fed from a link and waiting, or one that is
+    /// patched and simply silent -- only the last is a fault, and until this
+    /// list existed they all drew the same blank. The window says what has
+    /// *arrived*; this says what is *there*, which is the half that makes the
+    /// blank legible.
     ///
-    /// **Retired is not unplugged and they are drawn apart.** A rule matching
-    /// nothing is a device somebody has switched off or unplugged, and it is
-    /// expected back; `gone` is a choice that persists. Collapsing them would
-    /// make pressing remove indistinguishable from pulling a cable, which is
-    /// the confusion the retirement work exists to end.
-    ///
-    /// **A retired device is restored, never re-offered.** Adding mints a fresh
-    /// identifier and the mappings name the old one, which is the whole bug this
-    /// window sits downstream of; [`midi_devices::unclaimed`] matches retired
-    /// rows on purpose so the hardware cannot be offered twice.
+    /// **It lists control ports rather than devices, and that is the change.**
+    /// It used to list named devices and lean on the role to say which of them
+    /// this window would never show. There is no role: what this window shows
+    /// is what arrives on a control port, so what it has to list is the control
+    /// ports. An ordinary MIDI channel never appears here however well it is
+    /// working, and its traffic is read off its own strip's MIDI meter.
     fn device_list(&self, ctx: &Context<Self>) -> Html {
-        let link = ctx.link();
+        let _ = ctx;
 
-        let devices = midi_devices::devices(&self.global);
+        let ports = self
+            .global
+            .ports()
+            .borrow()
+            .values()
+            .filter(|port| port.control_port && port.direction == api::Direction::Input)
+            .map(|port| (port.id, port.name.clone()))
+            .collect::<Vec<_>>();
+
         let offers = midi_devices::offers_of(&self.global);
 
-        let named = devices
+        let named = ports
             .iter()
-            .map(|(id, device)| {
+            .map(|(id, name)| {
                 let id = *id;
-                let present = offers.iter().any(|offer| offer.matched(&device.rule));
 
-                // Order matters: a retired device is retired whether or not its
-                // cable is in, and a device in the Port role is one this window
-                // will never show however well it is working.
-                let (state, hint) = if device.gone {
-                    ("gone", "midi-devices-gone")
-                } else if !present {
+                // What the port's own rules look for, which is how it finds its
+                // hardware -- the same rules the routing window edits, read
+                // here so the two cannot disagree about what is patched.
+                let rules = self
+                    .global
+                    .graph_links()
+                    .borrow()
+                    .values()
+                    .filter(|link| link.port == id && link.enabled)
+                    .map(|link| link.rule.clone())
+                    .collect::<Vec<_>>();
+
+                // Whether anything has ever arrived on it this run, which is
+                // what tells a port that is patched and silent from one that is
+                // working.
+                let heard = self.sources.iter().any(|source| source.port == id);
+
+                // **Order matters, and each answer rules out the ones below.**
+                // A port with no rule is not unplugged -- there is nothing here
+                // for a rule to match, because what feeds it comes over a link
+                // (see `api::Subscription::local`), so reading it as unplugged
+                // would report a fault where there is a working arrangement.
+                let (state, hint) = if rules.is_empty() {
+                    ("linked", "midi-devices-linked")
+                } else if !rules.iter().any(|rule| offers.iter().any(|o| o.matched(rule))) {
                     ("unplugged", "midi-devices-unplugged")
-                } else if device.role != api::MidiRole::Surface {
-                    ("port", "midi-devices-port")
-                } else {
+                } else if heard {
                     ("listening", "midi-devices-listening")
+                } else {
+                    ("silent", "midi-devices-silent-port")
                 };
-
-                let action = device.gone.then(|| {
-                    let onclick = link.callback(move |_: MouseEvent| Msg::Restore(id));
-
-                    html! {
-                        <button
-                            type="button"
-                            class="btn"
-                            data-test="midi-devices-restore"
-                            title={self.l10n.text("midi-devices-restore-hint")}
-                            {onclick}
-                        >
-                            {self.l10n.text("midi-devices-restore")}
-                        </button>
-                    }
-                });
 
                 html! {
                     <div
@@ -664,37 +667,28 @@ impl MidiMonitor {
                         data-state={state}
                         key={id.to_string()}
                     >
-                        <span class="form-label">{device.label(id)}</span>
+                        <span class="form-label">{name.clone()}</span>
                         <span class="form-value">
                             <span class="form-hint">{self.l10n.text(hint)}</span>
-
-                            // **The commonest reason this window is empty is a
-                            // device in the wrong role**, and until now the only
-                            // way to say so was the settings page. It is the
-                            // same control drawn from the same place, so the two
-                            // windows cannot disagree about what the roles are.
-                            {midi_devices::roles(&self.global, &self.l10n, id, device.role)}
-
-                            {action}
                         </span>
                     </div>
                 }
             })
             .collect::<Html>();
 
-        let empty = devices.is_empty() && offers.is_empty();
+        let empty = ports.is_empty();
 
         html! {
             <div class="midi-devices" data-test="midi-devices">
                 <div class="columns midi-devices-head">
                     <h3 class="form-heading fill">{self.l10n.text("midi-devices-title")}</h3>
 
-                    // **The same control the settings page uses**, rather than a
-                    // second list of everything on offer written here. What is
-                    // on the machine is as long as the machine is; a run of rows
-                    // with a button on each grows down the window and reads as a
-                    // wall, and two copies of it were free to drift.
-                    <AddDevice test="midi-devices-add" />
+                    // **No add press here, and its absence is the point.** A
+                    // control port is a port of the desk: it is made where
+                    // ports are made and patched where ports are patched, and
+                    // an offer to conjure one from this window would be a
+                    // second door onto the same thing that could disagree with
+                    // the first. The empty state below says where the door is.
                 </div>
 
                 if empty {

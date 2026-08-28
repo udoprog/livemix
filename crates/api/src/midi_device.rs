@@ -1,4 +1,16 @@
-//! One MIDI device this desk has been told about.
+//! One MIDI instrument this desk has been told about.
+//!
+//! # What this is *not*, since it used to be both
+//!
+//! A row here was a device in one of two roles: an **instrument**, which is a
+//! source patched to a channel like any other node, or a **control surface**,
+//! which drove the mappings. The second is gone — a surface is a *control port*
+//! on the desk now, with its own rule, its own strip and its own mapping
+//! namespace, and everything that was on this row for a surface's sake is on
+//! that port instead. See `ConfigField::Control`.
+//!
+//! So what is left is naming an instrument, and nothing here decides anything
+//! about the mix.
 //!
 //! # Named by a rule, not by an identifier
 //!
@@ -42,9 +54,6 @@
 //! is only how a device is *found*, so the id survives a rule edit as well as a
 //! replug.
 
-use core::fmt;
-use core::str::FromStr;
-
 use musli::{Decode, Encode};
 
 use crate::{ConfigField, ConfigKey, ConfigScope, MidiDeviceId, Rule, Value, ValueExt, is_default};
@@ -52,7 +61,13 @@ use crate::{ConfigField, ConfigKey, ConfigScope, MidiDeviceId, Rule, Value, Valu
 /// Bumped only if the shape changes incompatibly. An unrecognized version reads
 /// as nothing rather than as a half-understood device: a control surface livemix
 /// has misread is one sending a mixer messages nobody asked for.
-const VERSION: u32 = 1;
+///
+/// **Two, because a row here used to be able to be a control surface.** Reading
+/// an old one now would quietly turn somebody's surface into an instrument —
+/// which is not what they said, and is indistinguishable afterwards from a row
+/// they wrote that way. The rows read as nothing instead, which is the reading
+/// an unrecognized one already gets.
+const VERSION: u32 = 2;
 
 /// The two properties a device is named by, where it was named from the graph.
 const PORT_ALIAS: &str = "port.alias";
@@ -74,61 +89,6 @@ pub fn client_of(alias: &str) -> Option<&str> {
     (!client.is_empty()).then_some(client)
 }
 
-/// What livemix does with what a device sends.
-#[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[musli(Text, name_all = "kebab-case")]
-pub enum MidiRole {
-    /// A control surface: its messages drive mappings, and it is never a strip.
-    ///
-    /// This is the "global" device the mixer as a whole listens to. livemix
-    /// links it to a port of its own that is not on the desk — see the note on
-    /// the settings page — so naming it is the whole gesture.
-    #[default]
-    Surface,
-    /// An instrument, or anything else that is simply a source of MIDI: it is
-    /// patched to a MIDI channel like any other node, and livemix has no opinion
-    /// about what is on it.
-    ///
-    /// Named all the same, so that the channel it is patched to comes back to
-    /// the same device after a replug. That is the routing side's business
-    /// rather than this one's; what is stored here is only that the device is
-    /// known.
-    Port,
-}
-
-impl MidiRole {
-    /// Every role, in the order the settings page offers them.
-    pub const ALL: [MidiRole; 2] = [MidiRole::Surface, MidiRole::Port];
-
-    /// A short, stable word for the role.
-    pub fn short(self) -> &'static str {
-        match self {
-            MidiRole::Surface => "surface",
-            MidiRole::Port => "port",
-        }
-    }
-}
-
-impl fmt::Display for MidiRole {
-    #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.short())
-    }
-}
-
-impl FromStr for MidiRole {
-    type Err = ();
-
-    #[inline]
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "surface" => Ok(MidiRole::Surface),
-            "port" => Ok(MidiRole::Port),
-            _ => Err(()),
-        }
-    }
-}
-
 /// JSON envelope for [`MidiDevice`].
 #[derive(Debug, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
@@ -143,12 +103,6 @@ struct Stored<'de> {
     /// renamed, which is drawn by what the graph calls it instead.
     #[musli(default, skip_encoding_if = is_default)]
     name: Option<&'de str>,
-    #[musli(default, skip_encoding_if = is_default)]
-    role: MidiRole,
-    #[musli(default, skip_encoding_if = is_default)]
-    feedback: bool,
-    #[musli(default, skip_encoding_if = is_default)]
-    advertise: bool,
     /// Whether it was retired; see [`MidiDevice::gone`].
     ///
     /// Absent reads as present, which is what every row written before this
@@ -157,7 +111,7 @@ struct Stored<'de> {
     gone: bool,
 }
 
-/// One device this desk listens to, and as what.
+/// One instrument this desk has been told about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MidiDevice {
     /// What names it. A rule that matches nothing is a device that is not
@@ -165,41 +119,6 @@ pub struct MidiDevice {
     pub rule: Rule,
     /// What to call it, or `None` to use whatever the graph calls it.
     pub name: Option<String>,
-    pub role: MidiRole,
-    /// Whether livemix tells this device where its controls are.
-    ///
-    /// **Off unless somebody says otherwise, and it has to be a choice.** A
-    /// motorised fader has to be told or it is wrong the moment the mix moves
-    /// without it; a surface that echoes what it sent will *fight* the mix if it
-    /// is also driven from it, and a surface with nothing to move ignores the
-    /// messages and spends the wire on nothing. Which of the three a desk is
-    /// only the hardware knows, so livemix asks rather than guesses.
-    ///
-    /// Only a device in the [`MidiRole::Surface`] role has anything to be told:
-    /// a port is a channel, and what a channel carries is the mix's business.
-    pub feedback: bool,
-    /// Whether any machine on the far end of any link may listen to this device.
-    ///
-    /// **Not a wire, and the difference is the whole reason both exist.** Wiring
-    /// a MIDI port to a peer is a push to one named destination, and what
-    /// arrives is a *signal* — the events, and nothing about where they came
-    /// from. This says instead that whoever wants it may subscribe, and what
-    /// arrives is a *device*: the events with the identity still on them, which
-    /// is the only form a mapping can be learned against.
-    ///
-    /// So it means something only on a [`MidiRole::Surface`]. An instrument
-    /// crossing a link is what a wire is for; one shared this way would arrive
-    /// with an identity and nowhere to be.
-    ///
-    /// It names no peer and no destination, which is what makes it
-    /// one-to-many: two mixers listening to one control surface is the monitor
-    /// engineer's desk, and a wire would have to be drawn twice to say it.
-    ///
-    /// The advertisement is **live**: it goes out when a link comes up and it is
-    /// withdrawn when the flag is cleared. What is stored is the flag here and a
-    /// subscription over there — the advertising end offers and forgets, and
-    /// carries nothing for a device nobody has subscribed to.
-    pub advertise: bool,
     /// Whether somebody retired this device.
     ///
     /// **Remove marks rather than deletes**, and the row stays. A mapping names
@@ -263,9 +182,6 @@ impl MidiDevice {
         Some(Self {
             rule,
             name: stored.name.map(str::to_owned),
-            role: stored.role,
-            feedback: stored.feedback,
-            advertise: stored.advertise,
             gone: stored.gone,
         })
     }
@@ -312,9 +228,6 @@ impl MidiDevice {
             version: VERSION,
             rule: Some(rule.as_str()),
             name: self.name.as_deref(),
-            role: self.role,
-            feedback: self.feedback,
-            advertise: self.advertise,
             gone: self.gone,
         })
     }
@@ -328,9 +241,6 @@ mod tests {
         MidiDevice {
             rule: Rule::parse("node.name ~ \"^Launchkey\"").unwrap(),
             name: Some("Keys".to_owned()),
-            role: MidiRole::Surface,
-            feedback: true,
-            advertise: true,
             gone: false,
         }
     }
@@ -356,9 +266,6 @@ mod tests {
             version: VERSION,
             rule: None,
             name: Some("Keys"),
-            role: MidiRole::Surface,
-            feedback: false,
-            advertise: false,
             gone: false,
         })
         .unwrap();
@@ -375,59 +282,11 @@ mod tests {
             version: VERSION + 1,
             rule: Some("node.name = \"x\""),
             name: None,
-            role: MidiRole::Surface,
-            feedback: false,
-            advertise: false,
             gone: false,
         })
         .unwrap();
 
         assert_eq!(MidiDevice::decode(&value), None);
-    }
-
-    /// **A device nobody said to share is not shared.** The flag is absent from
-    /// every row written before it existed, and the answer for those has to be
-    /// no: a mixer that came back from an upgrade handing its control surface to
-    /// whoever was on the network would be livemix deciding that on somebody's
-    /// behalf, silently, on a machine they had already set up.
-    #[test]
-    fn a_device_nobody_said_to_share_is_not_shared() {
-        let value = crate::value_of(&Stored {
-            version: VERSION,
-            rule: Some("node.name = \"x\""),
-            name: None,
-            role: MidiRole::Surface,
-            feedback: true,
-            advertise: false,
-            gone: false,
-        })
-        .unwrap();
-
-        // Written without it at all, which is what `skip_encoding_if` makes of a
-        // `false`: the row an older build wrote is byte-for-byte this one.
-        assert!(!MidiDevice::decode(&value).unwrap().advertise);
-    }
-
-    /// The role defaults to the one that does something. A row written before
-    /// roles existed, or one whose role this build has no word for, is a device
-    /// somebody named on purpose — and naming one is what asking livemix to
-    /// listen to it *is*.
-    #[test]
-    fn a_device_with_no_role_is_a_surface() {
-        assert_eq!(MidiRole::default(), MidiRole::Surface);
-
-        let value = crate::value_of(&Stored {
-            version: VERSION,
-            rule: Some("node.name = \"x\""),
-            name: None,
-            role: MidiRole::default(),
-            feedback: false,
-            advertise: false,
-            gone: false,
-        })
-        .unwrap();
-
-        assert_eq!(MidiDevice::decode(&value).unwrap().role, MidiRole::Surface);
     }
 
     /// **What a device is called where the graph is not in hand**, which is the
@@ -447,9 +306,6 @@ mod tests {
             MidiDevice {
                 rule: Rule::parse(rule).unwrap(),
                 name: name.map(str::to_owned),
-                role: MidiRole::default(),
-                feedback: false,
-                advertise: false,
                 gone: false,
             }
             .label(id)

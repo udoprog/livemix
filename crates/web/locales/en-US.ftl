@@ -204,13 +204,9 @@ midi-device-restore = Listen to this device again
 # Whether livemix tells a surface where its controls are. A short word on the
 # button because it sits in a segmented row with the roles; the sentence is the
 # hover.
-midi-feedback = Motors
-midi-feedback-hint = Tell this surface where the controls it drives actually are, so a motorised fader moves when the mix does. Leave it off for a surface with nothing to move, and for one that echoes what it is sent: that one will fight the mix it is driving.
 # One word for the same reason Motors is one, and the sentence is the hover.
 # "Share" rather than "advertise": what it does is let other machines use this
 # device, and advertise reads as marketing.
-midi-advertise = Share
-midi-advertise-hint = Let livemix on other machines listen to this surface. They take it up themselves and it arrives with its name still on it, so it can be mapped over there exactly as it is here. Nothing is carried for a device nobody has taken up. Sharing is for surfaces: an instrument crossing a link is wired in the patchbay instead.
 # The run of devices other machines on the network are sharing.
 midi-shared-title = Shared by other machines
 midi-none-shared = No machine you are joined to is sharing a surface. Sharing one is a press on its row, on the machine it is plugged into.
@@ -220,9 +216,9 @@ midi-shared-listen-hint = Which control port on this desk this surface arrives o
 midi-shared-drive = Drive
 midi-shared-drive-hint = Also tell this device where the controls it drives actually are, so its motorised faders follow this mix. Only one machine can, because two mixes feeding one surface make its faders fight.
 midi-shared-drive-taken = Another machine is driving this device. Only one can.
-midi-role-surface = Control surface
-midi-role-port = Instrument
 mix-add-signal = What does it carry?
+mix-add-signal-control = MIDI control
+mix-add-signal-feedback = MIDI feedback
 mix-add-signal-audio = Audio
 mix-add-signal-midi = MIDI
 transport-panic-hint = Tell every MIDI destination to stop: all notes off, all sound off, and the sustain pedal released, on every channel. For a note left sounding by something livemix cannot see, such as a device unplugged part-way through one.
@@ -1305,8 +1301,15 @@ routing-void-signal = One of these carries audio and the other carries MIDI. The
 routing-void-control = One of these is a control port. What arrives on one moves mappings rather than being mixed, so there is no route to make here.
 routing-void-key = This detector already reads this strip: that is what it hears when nothing is keyed into it.
 routing-void-tap = An effect cannot deliver into the port it runs on, which would be a feedback path.
+routing-add-input = Input
+routing-add-output = Output
+routing-add-midi = MIDI
+routing-add-control = MIDI control
+routing-add-feedback = MIDI feedback
 routing-show-inputs = Inputs
 routing-show-outputs = Outputs
+routing-show-control = Control ports
+routing-show-feedback = Feedback ports
 routing-show-buses = Buses
 # A side may be emptied outright: the bar refuses nothing, and a window can be
 # narrowed to something that has since gone. What that draws is this, where the
@@ -1435,14 +1438,12 @@ midi-add-device = Add device
 midi-add-device-hint = Name a device the graph is offering, so this desk starts listening to it.
 midi-add-device-none = Everything this machine offers is already named. A device you removed is restored from its own row rather than added again, which is what keeps the mappings learned against it.
 
-midi-devices-title = Devices on this machine
-midi-devices-none = No MIDI hardware is visible to this machine at all, so there is nothing to connect.
-midi-devices-listening = Listening
-midi-devices-unplugged = Named, but not plugged in
-midi-devices-port = Played into a channel, so nothing from it is shown here
-midi-devices-gone = Retired
-midi-devices-restore = Restore
-midi-devices-restore-hint = Start listening to this device again, keeping the mappings already learned against it.
+midi-devices-title = Control ports on this desk
+midi-devices-none = This desk has no control port, so there is nothing for a surface to be patched into and nothing to show here. Make one by adding a MIDI input and marking it a control port.
+midi-devices-listening = Listening, and something has arrived
+midi-devices-silent-port = Patched, and nothing has arrived yet
+midi-devices-unplugged = Its rule names hardware that is not plugged in
+midi-devices-linked = Fed from another machine over a link
 
 midi-monitor-silent = Nothing has sent anything yet. A device has to be named as a control surface on the MIDI settings page before this desk listens to it. A device in the Port role is played into a channel and is never shown here, so an empty window is not on its own a sign that nothing is arriving.
 midi-monitor-no-controls = Heard from, but nothing that names a control.

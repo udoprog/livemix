@@ -24,7 +24,7 @@
 use std::time::{Duration, Instant};
 
 use api::{
-    ControlAddress, Direction, MachineId, MidiBindingId, MidiDevice, MidiDeviceId, MidiMapping,
+    ControlAddress, Direction, MachineId, MidiBindingId, MidiMapping,
     MidiMode, PortId, Rule, Subscription, Takeover, Trigger,
 };
 
@@ -210,15 +210,6 @@ impl SharedState<'_> {
             .filter_map(|(key, value)| {
                 Some((MidiMapping::id_of(key)?, MidiMapping::decode(value)?))
             })
-            .collect()
-    }
-
-    /// Every device this desk has been told about, with the role it was given.
-    pub(crate) fn midi_devices(&self) -> Vec<(MidiDeviceId, MidiDevice)> {
-        self.config()
-            .lock()
-            .iter()
-            .filter_map(|(key, value)| Some((MidiDevice::id_of(key)?, MidiDevice::decode(value)?)))
             .collect()
     }
 

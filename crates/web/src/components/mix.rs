@@ -39,6 +39,18 @@ impl Add {
             Add::Dca => Msg::AddDca,
         }
     }
+
+    /// Whether a *control* one of these is a thing to offer.
+    ///
+    /// Only a port. A control port is where a surface meets the graph, and a
+    /// bus is a mix rather than a place in the graph at all — so there is
+    /// nothing for a surface to be patched into on one.
+    fn control_direction(self) -> Option<Direction> {
+        match self {
+            Add::Port(direction) => Some(direction),
+            Add::Bus | Add::Dca => None,
+        }
+    }
 }
 
 pub(crate) enum Msg {
@@ -76,6 +88,13 @@ pub(crate) enum Msg {
     /// arrangement the transport's grid menu has: the press for the usual thing,
     /// the right-click for the choice.
     AddMenu(Option<(f64, f64, Add)>),
+    /// Make a control port on the way in, or a feedback port on the way out.
+    ///
+    /// Its own message rather than a third `Signal`, because it is not one: a
+    /// control port carries MIDI like any other MIDI port and what makes it one
+    /// is a *setting*, asked for in the same request so the port is never
+    /// briefly a plain channel. See `api::AddPortRequest::control`.
+    AddControlPort(Direction),
     /// A strip was carried over one of a group's pages, off it again, or
     /// released on it, which sends it to the end of that page.
     DragOverPage(Group, usize),
@@ -222,6 +241,11 @@ impl Component for Mix {
             // afterwards, from its own strip.
             Msg::AddPort(direction, signal) => {
                 self.global.add_port(direction, Kind::Mono, signal);
+                self.add_at = None;
+                true
+            }
+            Msg::AddControlPort(direction) => {
+                self.global.add_control_port(direction);
                 self.add_at = None;
                 true
             }
@@ -577,6 +601,25 @@ impl Mix {
                     >
                         {self.l10n.text("mix-add-signal-midi")}
                     </button>
+
+                    // **The third answer, and it is one option rather than
+                    // two.** A control port on the way in and a feedback port
+                    // on the way out are the two halves of one conversation, so
+                    // which of them a press makes is decided by the side it was
+                    // pressed on — the same way the audio and MIDI answers
+                    // beside it make an input or an output without being asked.
+                    if let Some(direction) = what.control_direction() {
+                        <button
+                            class="btn"
+                            data-test="add-signal-control"
+                            onclick={link.callback(move |_: MouseEvent| Msg::AddControlPort(direction))}
+                        >
+                            {self.l10n.text(match direction {
+                                Direction::Input => "mix-add-signal-control",
+                                Direction::Output => "mix-add-signal-feedback",
+                            })}
+                        </button>
+                    }
                 </div>
             </ContextMenu>
         }

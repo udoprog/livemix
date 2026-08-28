@@ -109,34 +109,31 @@ fn a_message_sent_to_midi_through_reaches_the_ear() -> Result<()> {
     let shared = crate::shared::Shared::from_config(&config)?;
     let state = shared.shared();
 
-    // Named the way the settings page stores one, which is what makes this a
-    // fixture rather than a mock: `Midi-Bridge` is the single node PipeWire
-    // presents the whole ALSA sequencer on, so the *port alias* is what picks
-    // one device out of it. A rule matching the node alone would match every
-    // MIDI device on the machine.
-    let device = api::MidiDeviceId::new(0x9e);
+    // **A control port, made the way somebody makes one**, which is what makes
+    // this a fixture rather than a mock: a MIDI input marked as control, with a
+    // rule of its own naming the hardware.
+    //
+    // `Midi-Bridge` is the single node PipeWire presents the whole ALSA
+    // sequencer on, so the *port alias* is what picks one device out of it. A
+    // rule matching the node alone would match every MIDI device on the
+    // machine.
+    //
+    // No feedback port beside it: Midi Through has no motors, and livemix
+    // writing back into it would be this test hearing its own echo.
+    let device = state.add_control_port(api::Direction::Input);
 
-    let payload = api::MidiDevice {
-        rule: api::Rule::parse(
-            "node.name = \"Midi-Bridge\" and port.alias = \"Midi Through:Midi Through Port-0\"",
-        )?,
-        name: None,
-        // The role the ear watches. A `Port` is a channel and never grows one.
-        role: api::MidiRole::Surface,
-        // Nothing to drive: Midi Through has no motors, and livemix writing back
-        // into it would be this test hearing its own echo.
-        feedback: false,
-        advertise: false,
-        // Present: this probe is testing a device that is there.
-        gone: false,
-    }
-    .encode()
-    .expect("a device with a rule encodes");
-
-    // Before the backend starts, so the ear exists on the first reconciliation
-    // pass rather than after a config event — `Bridge::ears_dirty` starts set
-    // for exactly this case.
-    state.set_config(api::MidiDevice::key(device), payload);
+    state.graph_links().lock().insert(
+        api::GraphLinkId::random(),
+        crate::shared::GraphLink {
+            port: device,
+            channel: 0,
+            direction: api::Direction::Input,
+            rule: api::Rule::parse(
+                "node.name = \"Midi-Bridge\" and port.alias = \"Midi Through:Midi Through Port-0\"",
+            )?,
+            enabled: true,
+        },
+    );
 
     let notify = Arc::new(Wake::new()?);
     let shutdown = Arc::new(Wake::new()?);

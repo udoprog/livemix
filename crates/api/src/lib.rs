@@ -80,7 +80,7 @@ pub use self::control::{
 };
 
 pub mod midi_device;
-pub use self::midi_device::{MidiDevice, MidiRole};
+pub use self::midi_device::{MidiDevice};
 
 pub mod midi_binding;
 pub use self::midi_binding::{Grip, MidiMode, Takeover};

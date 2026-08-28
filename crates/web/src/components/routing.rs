@@ -552,6 +552,16 @@ pub(crate) enum Msg {
     /// rather than kept here: how much of the graph a window is drawing is the
     /// window's, so it survives being closed and comes back with it.
     ToggleKind(RoutingAxis, RoutingKind),
+    /// Add a port to one side of the matrix.
+    ///
+    /// **The matrix adds ports, which the strip rail also does.** Not two doors
+    /// onto one thing that could disagree: both send the same request, and this
+    /// is where the *patched* kinds belong — a control port is worked on here
+    /// and merely appears on the rail.
+    AddPort(Direction, api::Signal),
+    /// And the one that is a setting rather than a signal: a control port on
+    /// the way in, a feedback port on the way out.
+    AddControlPort(Direction),
     /// Open one thing on an axis out into its channels, or put them back.
     ///
     /// Reported up exactly like the kinds beside it, and for the same reason:
@@ -727,6 +737,14 @@ impl Component for Routing {
                 false
             }
             Msg::Changed => true,
+            Msg::AddPort(direction, signal) => {
+                self.global.add_port(direction, api::Kind::Mono, signal);
+                true
+            }
+            Msg::AddControlPort(direction) => {
+                self.global.add_control_port(direction);
+                true
+            }
             Msg::ShowRoutes(filter) => {
                 self.open_windows.show_routing(filter);
                 false
@@ -1178,11 +1196,21 @@ impl Routing {
         let port_run = |port: &Port, direction: Direction| {
             let host = ChainHost::Port { id: port.id };
 
+            // **Which switch on the bar answers for it.** A control port is not
+            // a channel of the desk — nothing it carries is mixed and every
+            // crosspoint on its row is voided — so it is narrowed to and away
+            // from on its own, rather than appearing and disappearing with the
+            // channels it has nothing to do with.
+            let kind = match port.control_port {
+                true => RoutingKind::Control,
+                false => RoutingKind::Ports,
+            };
+
             // Its own line only on its own side, and only where the bar is
-            // drawing ports at all — but its *effects* either way, since the
+            // drawing that kind at all — but its *effects* either way, since the
             // press that revealed them is on the side the port does stand on.
             let lines = (direction == own
-                && props.kinds.shows(axis, RoutingKind::Ports)
+                && props.kinds.shows(axis, kind)
                 && (filter.is_empty() || port.id == filter))
                 .then(|| {
                     self.channel_lines(
@@ -2087,6 +2115,59 @@ impl Routing {
             }
         };
 
+        // **What each side can have added to it**, beside the switches that say
+        // what is drawn.
+        //
+        // Here rather than only on the mixer's own rail, because this is where a
+        // control port is configured: it is patched, not mixed, so the matrix is
+        // where somebody works on one and the strip rail is where it merely
+        // appears. A press that made one only on the rail would send them to the
+        // wrong window to do the thing this window is for.
+        let add = move |axis: RoutingAxis| {
+            let direction = axis.direction();
+
+            let press = |what: &'static str, test: &'static str, make: fn(Direction) -> Msg| {
+                let onclick = link.callback(move |_: MouseEvent| make(direction));
+
+                html! {
+                    <button type="button" class="btn" data-test={test} {onclick}>
+                        <span class="icon plus" />
+                        <span>{self.l10n.text(what)}</span>
+                    </button>
+                }
+            };
+
+            html! {
+                <span class="matrix-adds segmented">
+                    {press(
+                        match direction {
+                            Direction::Input => "routing-add-input",
+                            Direction::Output => "routing-add-output",
+                        },
+                        "routing-add-port",
+                        |direction| Msg::AddPort(direction, api::Signal::Audio),
+                    )}
+                    {press(
+                        "routing-add-midi",
+                        "routing-add-midi",
+                        |direction| Msg::AddPort(direction, api::Signal::Midi),
+                    )}
+                    // **One option, and the side decides which half.** A control
+                    // port on the way in and a feedback port on the way out are
+                    // two halves of one conversation, so asking which is a
+                    // question the axis has already answered.
+                    {press(
+                        match direction {
+                            Direction::Input => "routing-add-control",
+                            Direction::Output => "routing-add-feedback",
+                        },
+                        "routing-add-control",
+                        Msg::AddControlPort,
+                    )}
+                </span>
+            }
+        };
+
         html! {
             <div class="matrix-filters">
                 {for RoutingAxis::ALL.into_iter().map(|axis| html! {
@@ -2096,6 +2177,7 @@ impl Routing {
                     <div class="matrix-filter-side" data-test="routing-filter-side">
                         <span class="matrix-axis">{self.l10n.text(axis.key())}</span>
                         {for RoutingKind::ALL.into_iter().map(|which| kind(axis, which))}
+                        {add(axis)}
                     </div>
                 })}
             </div>

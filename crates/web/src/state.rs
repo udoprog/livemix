@@ -3527,6 +3527,25 @@ impl Global {
                 direction,
                 kind,
                 signal,
+                control: false,
+            },
+        );
+    }
+
+    /// Add a control port on the way in, or a feedback port on the way out.
+    ///
+    /// **One request rather than an add and a setting**, because a port's
+    /// identifier is the server's to draw: marking it afterwards would mean
+    /// waiting for the identifier to come back, and in between there would be a
+    /// plain MIDI channel on the desk. See [`api::AddPortRequest::control`].
+    pub(crate) fn add_control_port(&self, direction: Direction) {
+        self.send(
+            Message::UpdatingMix,
+            api::AddPortRequest {
+                direction,
+                kind: Kind::Mono,
+                signal: Signal::Midi,
+                control: true,
             },
         );
     }

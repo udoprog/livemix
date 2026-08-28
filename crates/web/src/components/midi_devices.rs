@@ -148,12 +148,6 @@ pub(crate) fn add(global: &Global, rule: api::Rule) {
         // Unnamed: a page draws what the graph calls it, so a stored copy would
         // be a second name to keep in step with the first.
         name: None,
-        role: api::MidiRole::default(),
-        // Off until somebody says the hardware has something to move; see
-        // `api::MidiDevice::feedback`.
-        feedback: false,
-        // And off until somebody says other machines may listen to it.
-        advertise: false,
         gone: false,
     };
 
@@ -823,54 +817,4 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
     }
 }
 
-/// **What a device is for, as the one control both windows draw.**
-///
-/// Two answers and they are not a preference: a *control surface* drives
-/// mappings and is never a strip, while an *instrument* is patched to a MIDI
-/// channel like any other node and livemix has no opinion about what is on it.
-/// Which one a device is decides whether it appears in the traffic window at
-/// all, so being able to change it from that window is the point: the commonest
-/// reason for an empty window is a device in the wrong one of these two.
-///
-/// Written once here rather than in each window. It was already in the settings
-/// page, and the traffic window was about to grow a second copy that could
-/// disagree with it about what the roles are called.
-pub(crate) fn roles(
-    global: &Global,
-    l10n: &L10n,
-    id: MidiDeviceId,
-    current: api::MidiRole,
-) -> Html {
-    let choices = api::MidiRole::ALL.into_iter().map(|which| {
-        let global = global.clone();
-        let active = current == which;
 
-        let onclick = Callback::from(move |_: MouseEvent| {
-            edit(&global, id, |device| {
-                if device.role == which {
-                    return false;
-                }
-
-                device.role = which;
-                true
-            });
-        });
-
-        html! {
-            <button
-                type="button"
-                class="btn"
-                aria-pressed={active.to_string()}
-                data-test={format!("midi-role-{which}")}
-                {onclick}
-            >
-                {l10n.text(match which {
-                    api::MidiRole::Surface => "midi-role-surface",
-                    api::MidiRole::Port => "midi-role-port",
-                })}
-            </button>
-        }
-    });
-
-    html! { <span class="segmented">{ for choices }</span> }
-}

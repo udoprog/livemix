@@ -254,19 +254,6 @@ pub(crate) enum Msg {
     /// Show another page. Nothing moves here: it is the layout that decides,
     /// and it comes back as a prop.
     Pick(SettingsTab),
-    /// Listen to one of the MIDI devices the graph is offering, by writing a
-    /// rule that names it.
-    ///
-    /// The rule is [`midi_offers`]'s: what the device says about itself that
-    /// survives a replug, which is a `node.name` where a node is a device and
-    /// the `port.alias`es of one endpoint group where the node is a bridge
-    /// carrying several. Carried whole rather than rebuilt here, because what
-    /// tells those two apart is the shape of the graph the row was drawn from.
-    /// What livemix does with what one device sends.
-    /// Whether livemix tells one device where its controls are.
-    SetMidiFeedback(api::MidiDeviceId, bool),
-    /// Whether a machine on the far end of a link may listen to one device.
-    SetMidiAdvertise(api::MidiDeviceId, bool),
     /// Whether this machine takes signal over UDP, and so whether a port is
     /// open at all.
     SetDatagrams(bool),
@@ -1093,22 +1080,6 @@ impl Component for Settings {
                 }
 
                 mine.datagrams = Some(port);
-                true
-            }),
-            Msg::SetMidiAdvertise(id, advertise) => self.edit_midi_device(id, |device| {
-                if device.advertise == advertise {
-                    return false;
-                }
-
-                device.advertise = advertise;
-                true
-            }),
-            Msg::SetMidiFeedback(id, feedback) => self.edit_midi_device(id, |device| {
-                if device.feedback == feedback {
-                    return false;
-                }
-
-                device.feedback = feedback;
                 true
             }),
             Msg::SetPeerDraft(field, value) => {
@@ -2971,50 +2942,6 @@ impl Settings {
             // and what that item will hang a rule off.
             let gone = device.gone;
 
-            // Only on a surface: a port is a channel, and what a channel carries
-            // is the mix's business rather than something to be told about. Held
-            // through a role change rather than cleared, because somebody who
-            // switches a device to a port and back has not changed their mind
-            // about whether it has motors.
-            let feedback = (device.role == api::MidiRole::Surface).then(|| {
-                let onchange = link.callback(move |on| Msg::SetMidiFeedback(id, on));
-
-                html! {
-                    <Switch
-                        check=true
-                        on={device.feedback}
-                        label={self.l10n.text("midi-feedback")}
-                        title={self.l10n.text("midi-feedback-hint")}
-                        test="midi-feedback"
-                        {onchange}
-                    />
-                }
-            });
-
-            // Only on a surface, and for a different reason than feedback is: a
-            // shared device arrives with its identity on it, which is the one
-            // form a mapping can be learned against, and that is what sharing is
-            // *for*. An instrument crossing a link is what wiring is for — its
-            // notes are a signal, and a signal has somewhere to arrive already.
-            //
-            // Held through a role change rather than cleared, for the reason
-            // feedback is held: switching a device to a port and back is not
-            // changing your mind about who may listen to it.
-            let advertise = (device.role == api::MidiRole::Surface).then(|| {
-                let onchange = link.callback(move |on| Msg::SetMidiAdvertise(id, on));
-
-                html! {
-                    <Switch
-                        check=true
-                        on={device.advertise}
-                        label={self.l10n.text("midi-advertise")}
-                        title={self.l10n.text("midi-advertise-hint")}
-                        test="midi-advertise"
-                        {onchange}
-                    />
-                }
-            });
-
             html! {
                 <div class="form-field" data-test="midi-device" data-gone={gone.to_string()}>
                     <span class="form-label">
@@ -3037,15 +2964,17 @@ impl Settings {
                         }
                     </span>
 
-                    // **A run of things, not a run of one thing's answers.** The
-                    // role is a choice — one setting out of its possible values
-                    // — and is joined; the motors, the sharing and the button
-                    // that forgets the device are separate controls that happen
-                    // to sit beside it. `.chips` is that distinction and it
-                    // wraps, which is what a row of four controls has to do in a
-                    // dock: joined into one `.segmented` they could only
-                    // overflow, and before that they shrank until `Control
-                    // surface` read `ur`.
+                    // **A run of things, not a run of one thing's answers.**
+                    // `.chips` says so and it wraps, which is what a row of
+                    // controls has to do in a dock.
+                    //
+                    // **Three controls where there were six.** The role, the
+                    // motors and the sharing all belonged to a device that
+                    // might be a control surface, and a surface is a control
+                    // port now: its rule, its mappings, its feedback and its
+                    // sharing are all on that port. What a row here names is an
+                    // instrument, and an instrument has a name and nothing
+                    // else to decide.
                     <span class="form-value chips">
                         // **The name is a control here rather than the label
                         // itself.** The label says what the device is *called*,
@@ -3063,10 +2992,6 @@ impl Settings {
                             title={self.l10n.text("midi-device-name-hint")}
                             onchange={rename}
                         />
-
-                        {midi_devices::roles(&self.global, &self.l10n, id, device.role)}
-                        {feedback}
-                        {advertise}
 
                         // **Remove and restore are one control in two states**,
                         // rather than a remove button that stays pressable on a
@@ -3345,14 +3270,6 @@ impl Settings {
     /// is what this file had until the rules window needed it.
     fn retire_midi_device(&self, id: api::MidiDeviceId, gone: bool) -> bool {
         midi_devices::retire(&self.global, id, gone)
-    }
-
-    fn edit_midi_device(
-        &self,
-        id: api::MidiDeviceId,
-        edit: impl FnOnce(&mut api::MidiDevice) -> bool,
-    ) -> bool {
-        midi_devices::edit(&self.global, id, edit)
     }
 
     fn midi_devices(&self) -> Vec<(api::MidiDeviceId, api::MidiDevice)> {
