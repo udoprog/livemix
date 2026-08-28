@@ -165,7 +165,14 @@
 // It takes the cell it stands in whichever axis it is on: in the name column it
 // is as wide as a name, and in the header row it is as tall as the turned bands
 // beside it. No rule of its own for either, because the cell already has one.
-.matrix-ghost {
+//
+// **Written over `.matrix-cell` so it outranks `.matrix-col`**, which the ghost
+// on the header axis also wears and which stands its content on the *foot* of
+// the row. That is a rule about bands: a run of names of different lengths is
+// read against the columns they name, so they hang from the bottom. A press is
+// not a name and has no length to line up, and left to `flex-end` its glyph sat
+// on the bottom edge of a cell as tall as the longest band in the header.
+.matrix-cell.matrix-ghost {
     align-items: center;
     justify-content: center;
 

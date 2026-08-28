@@ -1338,10 +1338,19 @@ impl GraphLinks {
         // Being a column of its own is what keeps it off the names' own edge:
         // a press *inside* the name cell moved the edge every name ends on for
         // the rows carrying one.
+        //
+        // **The ghost is one of the columns they are counted off**, which is
+        // why the run of names begins at `c + 2` and not at `c + 1`. Where the
+        // names follow the ticks it stands between the two — the ticks end, the
+        // place the next column goes is after them, and the names are outside
+        // that — so a number counted from the end of the ticks alone puts the
+        // presses in the ghost's own column and every name one short of its
+        // cell. Where the names lead there is nothing to say: the ghost is the
+        // last column of the grid and these are counted from the first.
         let c = cols.len();
 
         let (acts_col, backend_col, node_col, port_col) = if row_header_right {
-            (c + 1, c + 4, c + 3, c + 2)
+            (c + 2, c + 5, c + 4, c + 3)
         } else {
             (3 + by, 1, 1 + by, 2 + by)
         };
