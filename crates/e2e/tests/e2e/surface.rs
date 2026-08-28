@@ -1,12 +1,4 @@
 //! The control surface: a grid of live references to controls living elsewhere.
-//!
-//! Nothing on a surface is a copy. A fader here and the fader on the strip it
-//! was taken from are one fader, so the assertions that matter are the ones that
-//! press a control in one place and read it in the other.
-//!
-//! Controls arrive by being right-clicked wherever they live, which is the one
-//! gesture in the application that is not a plain press, and the reason
-//! [`TestElement::context_click`] exists.
 
 use e2e::TestDriver;
 use e2e::prelude::*;
@@ -55,26 +47,14 @@ const REMOVE_FROM: &str = "[data-test='control-remove']";
 const WIDGET: &str = "[data-test='control-widget']";
 
 /// The pencil that unlocks a surface, in the surface window's own titlebar.
-///
-/// Named through the window it is in, for the reason a sends mixer's pencil is:
-/// a workspace can hold more than one thing with a pencil, and each guards the
-/// arrangement under its own titlebar.
 const SURFACE_EDIT: &str =
     "//*[@data-window[starts-with(., 'surface:')]]//*[@data-test='surface-edit']";
 
 /// The tabs that raise the mixer and the surface.
-///
-/// A surface opens in the centre dock, which is where the mixer already is, so
-/// the two share a box and take turns in it. Only the one in front is drawn, so
-/// a test that presses a strip and then reads a cell has to say which it means
-/// at each step — none of these is asserting that both are visible at once.
 const MIX_TAB: &str = "[data-tab^='mix:']";
 const SURFACE_TAB: &str = "[data-tab^='surface:']";
 
 /// Bring one window to the front of the box it shares, if it is sharing one.
-///
-/// Silent when there is no tab strip: one window in a box has nothing to take
-/// turns with, which is the state before a surface has been made.
 async fn raise(driver: &mut TestDriver, tab: &str) -> Result<()> {
     for tab in driver.find_all(By::Css(tab)).await? {
         tab.click().await?;
@@ -111,11 +91,6 @@ async fn strip_muted(driver: &mut TestDriver) -> Result<bool> {
 
 /// A right-click over a control offers it, and taking the offer opens a surface
 /// with that one control on it.
-///
-/// This is the only way onto a surface. There is deliberately no picker listing
-/// every control there is: such a list is a second statement of what the mixer
-/// contains, and it goes stale the first time anything is added to the model
-/// without somebody remembering it.
 #[tracing::instrument(skip_all)]
 pub async fn a_right_click_puts_a_control_on_a_surface(
     driver: &mut TestDriver,
@@ -145,12 +120,6 @@ pub async fn a_right_click_puts_a_control_on_a_surface(
 }
 
 /// The second right-click is the browser's.
-///
-/// The first press suppresses the browser's own menu and opens this one; a press
-/// arriving while it is up is not answered here at all, which is what leaves the
-/// browser free to do what it would have done. The browser's menu is not
-/// something a driver can see, so what is asserted is the half that is on the
-/// page: ours goes away and does not come back in its place.
 #[tracing::instrument(skip_all)]
 pub async fn a_second_right_click_is_the_browsers(
     driver: &mut TestDriver,
@@ -184,10 +153,6 @@ pub async fn a_right_click_over_nothing_offers_nothing(
 
 /// A cell is the control, not a picture of it: pressing it on the surface moves
 /// the strip, and pressing the strip moves the cell.
-///
-/// Both directions, because they fail for different reasons. The surface writing
-/// through is the resolver; the strip's change reaching the cell is the cell
-/// having subscribed to the part of the model it draws from.
 #[tracing::instrument(skip_all)]
 pub async fn a_cell_and_the_control_it_names_are_one_control(
     driver: &mut TestDriver,
@@ -228,9 +193,6 @@ pub async fn a_cell_and_the_control_it_names_are_one_control(
 
 /// What a cell is drawn as can be changed, and only to something the control can
 /// honestly wear.
-///
-/// A mute switches, so it is offered the switching widgets and never a fader:
-/// a control that cannot act is removed rather than drawn inert.
 #[tracing::instrument(skip_all)]
 pub async fn a_cell_is_drawn_as_the_control_allows(
     driver: &mut TestDriver,
@@ -339,10 +301,6 @@ pub async fn a_surface_comes_back_with_what_was_put_on_it(
 
 /// What a surface *is* — its name, how wide it reads, and the squares a control
 /// can be moved into — appears only while it is unlocked.
-///
-/// The lock earns itself twice over here: every cell is a working control, so a
-/// press on one is either working it or moving it, and this is the only thing
-/// that says which.
 #[tracing::instrument(skip_all)]
 pub async fn a_surface_is_arranged_only_while_it_is_unlocked(
     driver: &mut TestDriver,
@@ -387,10 +345,6 @@ pub async fn a_surface_is_arranged_only_while_it_is_unlocked(
 
 /// A surface can be made empty from the toolbar, and a control put on *that*
 /// one rather than on a new one.
-///
-/// The toolbar is where it is made for the reason a mixer is made there:
-/// there is no first surface and every one of them can be closed, so a button
-/// living on one would be unreachable from a workspace with none left.
 #[tracing::instrument(skip_all)]
 pub async fn a_control_can_be_added_to_a_surface_that_already_exists(
     driver: &mut TestDriver,
@@ -424,15 +378,6 @@ pub async fn a_control_can_be_added_to_a_surface_that_already_exists(
 }
 
 /// How many rows a surface reads in is a choice, and it is the session's.
-///
-/// The rows say how tall one square is, and a square is what one control has to
-/// live in — a fader wants two or three of them where a knob wants one — so this
-/// is the number reached for when a fader on a surface comes out a stub. It was
-/// derived from the cells and could not be asked for at all.
-///
-/// Counted through the empty squares, which are every square no cell covers:
-/// they are what the grid *is*, and the only thing on the page that says how
-/// many of them there are.
 #[tracing::instrument(skip_all)]
 pub async fn a_surface_reads_in_the_rows_it_is_given(
     driver: &mut TestDriver,
@@ -488,15 +433,6 @@ pub async fn a_surface_reads_in_the_rows_it_is_given(
 }
 
 /// A cell is still addressable while the surface it sits on is being arranged.
-///
-/// The right-click is the only way a control is put on a surface, taken back off
-/// one, or drawn as something else — so the surface it has to work on above all
-/// others is the one somebody is arranging. Answering the press as the beginning
-/// of a drag took that away: the gesture began a move, the shield that catches a
-/// drag went up over the whole grid before the context press was dispatched, and
-/// `closest` then walked up from the shield and found no control under the
-/// pointer at all. The browser's own menu appeared in place of ours, and a cell
-/// on an unlocked surface could not be turned into anything else.
 #[tracing::instrument(skip_all)]
 pub async fn a_cell_is_addressable_while_the_surface_is_unlocked(
     driver: &mut TestDriver,
@@ -532,12 +468,6 @@ pub async fn a_cell_is_addressable_while_the_surface_is_unlocked(
 }
 
 /// The bin on a cell takes that control off the surface.
-///
-/// A press on a handle is the handle's and never also the cell's underneath it.
-/// It was both: the cell took the `pointerdown` as the start of a move, the
-/// shield went up to catch the drag, the `pointerup` landed on *that*, and the
-/// click was delivered to the nearest ancestor of the two — the surface. So the
-/// bin was drawn, it was aimed at, and it did nothing whatever.
 #[tracing::instrument(skip_all)]
 pub async fn the_bin_takes_a_control_off_the_surface(
     driver: &mut TestDriver,
@@ -567,13 +497,6 @@ pub async fn the_bin_takes_a_control_off_the_surface(
 
 /// A plugin's parameter is addressable exactly as a strip's control is, which is
 /// the whole claim the addressing makes: one name for any control anywhere.
-///
-/// What is asserted is that every parameter row of an effect *carries* an
-/// address, and that it is a parameter's address rather than a strip's. The
-/// right-click itself is not repeated here — eight tests above press it on strip
-/// controls, and the handler that answers is one delegated listener that has
-/// never heard of either kind. What is particular to a plugin is only that its
-/// rows say what they are, which is exactly this.
 #[tracing::instrument(skip_all)]
 pub async fn a_plugin_parameter_carries_an_address(
     driver: &mut TestDriver,
@@ -636,18 +559,6 @@ pub async fn a_plugin_parameter_carries_an_address(
 }
 
 /// **A control in a menu is still a control.**
-///
-/// A strip is a column the width of a fader, so everything about it that is set
-/// once and left — its polarity, its trim, its balance, where it is metered —
-/// moved into a menu of its own. Every one of those is a control a surface can
-/// borrow, and a surface borrows by right-clicking the control *where it lives*.
-///
-/// That gesture is one document-level listener, and a menu's backdrop is a Yew
-/// handler above it, so the press stopping at the backdrop is exactly what
-/// declutter would have cost: a strip that reads better and four controls that
-/// can no longer be put anywhere. Worth a test because nothing about it is
-/// visible — the button draws the same either way, and the only symptom is a
-/// right-click that does nothing.
 #[tracing::instrument(skip_all)]
 pub async fn a_control_inside_the_strips_menu_can_still_be_taken(
     driver: &mut TestDriver,
@@ -707,11 +618,6 @@ pub async fn a_control_inside_the_strips_menu_can_still_be_taken(
 
 /// A right-click inside a menu that is *not* over a control leaves everything
 /// alone: the menu stands and nothing of ours opens in front of it.
-///
-/// The backdrop is what closes a menu, and it is the whole viewport minus the
-/// menu itself. Reading the press as a dismissal wherever it landed is what made
-/// a menu take itself down under the hand — which is only visible from inside
-/// the menu, since everywhere else the backdrop *is* what was pressed.
 #[tracing::instrument(skip_all)]
 pub async fn a_right_click_inside_a_menu_leaves_it_standing(
     driver: &mut TestDriver,
@@ -743,14 +649,6 @@ pub async fn a_right_click_inside_a_menu_leaves_it_standing(
 }
 
 /// **A borrowed knob says what it is, in the mixer's own words.**
-///
-/// A strip says what a knob is by where it stands — under a name band, at the
-/// head of a column — and a surface is a grid of squares somebody arranged, so
-/// a knob on one has to carry its own caption. It carried the *reading*
-/// instead: a trim and a balance taken from one channel were two dials over two
-/// numbers, with the same port name above each and nothing anywhere saying
-/// which was which. The value has a place already (the bubble, and the hover
-/// title); the caption had none.
 #[tracing::instrument(skip_all)]
 pub async fn a_knob_on_a_surface_says_what_it_is(
     driver: &mut TestDriver,
@@ -814,13 +712,6 @@ pub async fn a_knob_on_a_surface_says_what_it_is(
 }
 
 /// **The menu names the control it was opened over, and says what it does.**
-///
-/// Every control in the application opens the same menu, so what the menu is
-/// headed by is the only thing saying what was aimed at. It named the *strip*
-/// alone: a mute, a solo and a trim on one channel opened three menus reading
-/// identically, and the only way to find out which had been aimed at was to add
-/// it and look. The sentence goes behind the heading rather than across it —
-/// a popover is sized by what is in it.
 #[tracing::instrument(skip_all)]
 pub async fn the_menu_names_the_control_it_was_opened_over(
     driver: &mut TestDriver,
@@ -873,14 +764,6 @@ pub async fn the_menu_names_the_control_it_was_opened_over(
 }
 
 /// **A knob is drawn to the box it is given, and only a surface gives it one.**
-///
-/// The same component in two boxes: in a strip's menu it is the size a knob is
-/// drawn at, because the row it stands in is sized by what is in it; in a cell
-/// it fills the cell, because a cell is a size somebody chose on purpose. That
-/// split is the whole of `Rotary`'s `fill` — a square fitted to a box is
-/// `min(width, height)`, which a stylesheet cannot work out, so the knob is
-/// measured rather than told a length, and it may only measure a box its parent
-/// decided or it would be measuring its own dial coming back.
 #[tracing::instrument(skip_all)]
 pub async fn a_knob_is_drawn_to_the_box_it_is_given(
     driver: &mut TestDriver,
@@ -953,17 +836,6 @@ fn px(value: &str) -> f64 {
 }
 
 /// **A surface outlives the window it is drawn in.**
-///
-/// Closing that window used to unmake the surface with it: a grid built control
-/// by control was one press from gone, and nothing anywhere listed what had been
-/// built, so there was no way back and no way to know what had been lost.
-///
-/// The windows menu's run of surfaces is the way back, and the one place a
-/// surface is unmade on purpose. It was a page of the settings window until a
-/// mixer needed the same list; two lists of made things belong beside each other
-/// in the menu both are opened from. See
-/// `mixer::a_closed_mixer_is_kept_and_reopened_from_the_windows_menu`, which is
-/// this test asked of the other one.
 #[tracing::instrument(skip_all)]
 pub async fn a_closed_surface_is_kept_and_reopened_from_the_windows_menu(
     driver: &mut TestDriver,
@@ -1016,19 +888,6 @@ pub async fn a_closed_surface_is_kept_and_reopened_from_the_windows_menu(
 }
 
 /// **Two surfaces nobody has named are still two surfaces.**
-///
-/// Every one of them is called *Surface* until somebody types something, so the
-/// menu that puts a control on one offered *Add to Surface* twice and there was
-/// nothing on either row saying which was which: picking the right one was a
-/// matter of trying one and undoing it. A colour is what answers that, and it is
-/// worked out from the surface's own identifier (`surface_view::auto_color`), so
-/// it is there from the moment the surface is — which is the whole point, since
-/// not naming them is exactly the case that was broken.
-///
-/// What is asserted is the *difference*, not either colour. Which hue a surface
-/// lands on is the identifier's business and the identifier is random; that two
-/// of them differ is the claim, and it is the one a change to the mixing step
-/// could quietly lose.
 #[tracing::instrument(skip_all)]
 pub async fn two_untitled_surfaces_are_told_apart_by_colour(
     driver: &mut TestDriver,
