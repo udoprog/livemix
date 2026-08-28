@@ -44,9 +44,6 @@ macro_rules! id {
                 }
 
                 /// Get the index of the client node.
-                ///
-                /// Since it was constructed from a `u32`, it can always be
-                /// safely coerced into one.
                 pub fn index(self) -> usize {
                     self.0 as usize
                 }
