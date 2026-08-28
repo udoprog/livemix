@@ -1,76 +1,37 @@
 //! Holding a run back so that a later one can be waited for.
 //!
-//! # What it is for, and what it is not
+//! A run that arrives out of order arrived fine and took a different way round.
+//! Over the control socket that cannot happen, so until there were datagrams there
+//! was nothing here to solve — a depth chosen before then would have been a default
+//! picked against no evidence. On the datagram path a reordered run is
+//! indistinguishable from a lost one downstream, and
+//! [`super::stream::Arriving`] counts it as late and drops it, which is right with
+//! no buffer and wrong with a small one.
 //!
-//! A run that arrives out of order is a run that arrived *fine* and took a
-//! different way round. Over the control socket that cannot happen — TCP hands
-//! its bytes over in order or not at all — so until there were datagrams there
-//! was nothing here to solve, which is why this was deferred rather than
-//! written: a depth chosen before anything could arrive out of order would have
-//! been a default picked against no evidence and then defended.
+//! The trade is latency against dropouts, and only the person listening knows which
+//! way they want it: waiting costs the time whether or not the run turns up, and
+//! not waiting costs the run when it was merely late. So the depth is a setting and
+//! its default is none.
 //!
-//! Mode two is the evidence. On that path a reordered run is indistinguishable
-//! from a lost one to everything downstream, and [`super::stream::Arriving`]
-//! counts it as *late* and drops it — which is the right answer with no buffer
-//! and the wrong one with a small one.
-//!
-//! # The trade, stated
-//!
-//! **Latency against dropouts, and only the person listening knows which way
-//! they want it.** Waiting for a run that has not come costs the time it is
-//! waited for, whether or not it turns up; not waiting costs the run when it was
-//! merely late. There is no answer that is right for both a desk on one switch
-//! and a desk across a building, so the depth is a setting and its default is
-//! **none** — the behaviour every link had before this existed.
-//!
-//! # Depth is counted in runs
-//!
-//! A run is one wakeup's worth of one stream, so the depth is "how many runs out
-//! of order this will wait through". For MIDI that is a number of sends; when a
-//! block of audio is a run, a run is a cycle and the same number is a time — the
-//! quantum times the depth. Said here rather than converted, because converting
-//! it would mean pretending the two are the same unit before they are.
+//! Depth is counted in runs — one wakeup's worth of one stream — so it is how many
+//! runs out of order this will wait through. For a block of audio a run is a cycle
+//! and the same number is a time; said in runs rather than converted, since the two
+//! are not the same unit.
 
 use std::collections::BTreeMap;
 
 /// The most a link will hold, whatever the setting says.
-///
-/// A ceiling rather than a validation, because the number comes out of a stored
-/// row and a row can say anything: what a depth of ten thousand would buy is
-/// nothing, and what it would cost is a link that answers a quarter of an hour
-/// late while appearing to work.
 pub(crate) const MAX_DEPTH: u32 = 64;
 
 /// One stream's held runs.
 #[derive(Debug, Default)]
 pub(crate) struct Jitter {
-    /// Runs that arrived before the one they follow, by sequence.
-    ///
-    /// A map rather than a queue: what decides whether anything can be released
-    /// is the *lowest* held sequence, and what arrives is in no order at all.
     held: BTreeMap<u64, Vec<u8>>,
-    /// The sequence this is waiting to release, or `None` before any has been.
-    ///
-    /// `None` means *one*, which is where a stream begins: sequences count from
-    /// one so that a receiver's first run is never mistaken for the absence of
-    /// one, and a buffer waiting for a zero that cannot exist would hold the
-    /// first run of every stream until it overflowed.
     next: Option<u64>,
 }
 
 impl Jitter {
     /// Take one run, and put whatever is now ready into `out`, in order.
-    ///
-    /// **In order or not at all.** What comes out is a run of consecutive
-    /// sequences, each with the sequence it actually had — which is what the
-    /// counting downstream is keyed on, and not something a caller could work
-    /// out from how many came back. Everything below sees exactly what it would
-    /// have seen had the network delivered them in order — which is the whole of what this
-    /// buys, and the reason nothing below it has to know this exists.
-    ///
-    /// A depth of zero hands the run straight through, which is what every link
-    /// did before this existed and what one on the control socket still does:
-    /// there is nothing to reorder on a path that cannot reorder.
     pub(crate) fn take(
         &mut self,
         depth: u32,
@@ -130,10 +91,6 @@ impl Jitter {
     }
 
     /// Let everything held go, in order.
-    ///
-    /// What a stream being closed does with what it was waiting on: the runs are
-    /// real and arrived, and dropping them because a link ended a moment later
-    /// would be losing signal to tidiness.
     pub(crate) fn flush(&mut self, out: &mut Vec<(u64, Vec<u8>)>) {
         out.clear();
 
