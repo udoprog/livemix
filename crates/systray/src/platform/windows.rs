@@ -1,41 +1,24 @@
 //! The tray icon on Windows.
 //!
-//! **A thread of its own, and it is not a choice.** A window belongs to the
-//! thread that created it and only that thread may pump its messages. An async
-//! task cannot be that thread: a multi-threaded runtime is free to resume a task
-//! on a different worker after every `await`, and a queue read from the wrong
-//! thread does not fail — it quietly reports that there is nothing there, so the
-//! icon would simply stop answering.
+//! A thread of its own, and not a choice: a window belongs to the thread that
+//! created it and only that thread may pump its messages. An async task cannot be
+//! that thread — a queue read from the wrong thread quietly reports that there is
+//! nothing there, so the icon would stop answering. The two sides talk over
+//! channels, and the thread owns copies of the icons rather than borrowing them.
 //!
-//! So the window lives on a plain thread, and the two sides talk over channels:
-//! statuses go in, and what the user pressed comes back out for the async side to
-//! act on through the borrowed [`Tray`] it holds. That is also what settles the
-//! lifetime — the thread owns copies of the icons rather than borrowing them.
+//! The thread waits on its queue and nothing else. Of its two inputs only one is
+//! waitable, so the other is made waitable: the application side posts
+//! [`STATUS_MESSAGE`] after putting a status on the channel. Polling the two in
+//! turn would answer a press up to a poll interval late.
 //!
-//! **The thread waits on its queue, and on nothing else.** It has two things to
-//! answer to and only one of them is waitable, so the other is made waitable:
-//! the application side posts [`STATUS_MESSAGE`] after putting a status on the
-//! channel, and the wait wakes for it like any other message. Polling the two in
-//! turn would mean answering a press up to a poll interval late, which is what a
-//! hand notices as a tray that is slow.
+//! The window procedure exists for one thing: the shell *sends* the icon's
+//! callback rather than posting it, so it never enters the queue. `window_proc`
+//! catches it and posts it on to the same window. It does the same for
+//! `WM_MENUCOMMAND`. Nothing else needs a procedure, so every piece of state here
+//! stays an ordinary local.
 //!
-//! # The one thing the window procedure is for
-//!
-//! **The shell sends the icon's callback rather than posting it**, so it arrives
-//! by a call into the procedure and never enters the queue. `window_proc` catches
-//! it and posts it on to the same window, which puts it back where everything
-//! else is answered; see there for what that cost when it was missing.
-//!
-//! It does the same for `WM_MENUCOMMAND`, which is how the menu says what was
-//! chosen. Nothing else needs a procedure, so every piece of state in this file
-//! stays an ordinary local instead of something reached through a pointer parked
-//! in `GWLP_USERDATA`.
-//!
-//! # The controls channel is not read
-//!
-//! It carries the strips a desktop would offer as volume sliders, and the shell
-//! has nowhere to draw one. The contract says a backend may decline that half,
-//! and this one does.
+//! The controls channel is not read: it carries the strips a desktop would offer
+//! as volume sliders, and the shell has nowhere to draw one.
 
 use std::io;
 use std::mem::size_of;
@@ -67,17 +50,9 @@ use crate::status::Level;
 use crate::{Control, Pixmap, Status, Tray};
 
 /// The message the shell posts to say something happened to the icon.
-///
-/// Anything from `WM_APP` up is the application's to define.
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 
 /// Posted by the application side to say a new status is waiting.
-///
-/// **This is what lets the thread below simply wait.** A tray has two things to
-/// answer to — the shell, which posts messages, and livemix, which sends a
-/// status down a channel — and only one of them is something a thread can block
-/// on. Waking the queue for the other turns them into one thing, so the wait is
-/// a wait rather than a sleep with a look around afterwards.
 const STATUS_MESSAGE: u32 = WM_APP + 2;
 
 /// The window class, registered once per process.
@@ -89,30 +64,15 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 /// **The shell *sends* the icon's callback, it does not post it.**
-///
-/// That one word is the difference between a tray that answers and one that does
-/// not. A sent message is delivered by calling the window procedure directly —
-/// it never goes near the queue — so a program that reads its queue and leaves
-/// the procedure as `DefWindowProcW` throws every click away without ever seeing
-/// one. Which is exactly what this did: the icon drew, its tooltip showed, the
-/// shell knew where it was, livemix received everything anybody *posted* to it,
-/// and not one press ever arrived.
-///
-/// So the procedure catches it and posts it on to the same window. The loop then
-/// finds it in the queue with everything else and answers it in one place, which
-/// is the whole reason for the hop.
 unsafe extern "system" fn window_proc(
     hwnd: HWND,
     msg: u32,
     w_param: WPARAM,
     l_param: LPARAM,
 ) -> LRESULT {
-    // **Only what was sent, or this posts to itself for ever.** The loop hands
-    // every message on to the window, this one included — so a procedure that
-    // re-posted whatever it saw would see its own post, re-post that, and spin
-    // the thread flooding its own queue. `InSendMessage` is the difference
-    // between the shell's copy, which has to be turned into a posted one to be
-    // seen at all, and the copy that is already on its way through.
+    // Only what was sent, or this posts to itself for ever: the loop hands every
+    // message on, so a procedure re-posting what it saw would see its own post.
+    // `InSendMessage` tells the shell's copy from one already on its way through.
     //
     // SAFETY: Both ask about the message being handled right now.
     if (msg == TRAY_MESSAGE || msg == WM_MENUCOMMAND) && unsafe { InSendMessage() } != 0 {
@@ -155,28 +115,14 @@ impl Window {
             RegisterClassW(&wnd);
         }
 
-        // **Top-level and never shown, rather than message-only.** A window
-        // parented to `HWND_MESSAGE` costs nothing and is the obvious thing for
-        // something that only wants an address to post to — but it is not a
-        // window the desktop can see, and two things here need one that is:
-        //
-        // - **`TaskbarCreated` is a broadcast**, and broadcasts reach top-level
-        //   windows only. A message-only window never hears the shell come back
-        //   after it restarts, so the icon goes and never returns. That was the
-        //   whole of "the tray stops working".
-        // - **A menu belongs to a window that can be in front.** `TrackPopupMenu`
-        //   wants an owner that can take the foreground, and a message-only
-        //   window cannot, so the menu was owned by a window that could never be
-        //   given it.
-        //
-        // `WS_EX_TOOLWINDOW` is what keeps it out of the task switcher, which is
-        // the one thing being message-only was buying. It is never shown, so
-        // there are no pixels either way.
-        //
-        // **And not disabled.** A disabled window cannot be activated, so
-        // `SetForegroundWindow` refuses it and the menu below is left with an
-        // owner that can never come to the front: it opens, and then no item can
-        // be picked, because a popup with no foreground owner takes no input.
+        // Top-level and never shown, rather than message-only. A window parented to
+        // `HWND_MESSAGE` is not one the desktop can see, and two things need one
+        // that is: `TaskbarCreated` is a broadcast and reaches top-level windows
+        // only, so a message-only window never hears the shell restart; and
+        // `TrackPopupMenu` wants an owner that can take the foreground.
+        // `WS_EX_TOOLWINDOW` keeps it out of the task switcher, which is what being
+        // message-only was buying. And not disabled: `SetForegroundWindow` refuses
+        // a disabled window, leaving a popup that takes no input.
         //
         // SAFETY: Nul-terminated strings that outlive the call.
         let window = unsafe {
@@ -226,11 +172,6 @@ impl Drop for Icon {
 }
 
 /// Turn one of the caller's pixmaps into an icon the shell can draw.
-///
-/// **The byte order is the whole of the conversion.** A [`Pixmap`] is A, R, G, B
-/// per pixel; a Windows 32-bit DIB is the same four values little-endian, which
-/// puts them on the wire as B, G, R, A. Everything else — the size, the alpha —
-/// is carried across unchanged.
 fn icon(pixmap: &Pixmap) -> AnyResult<Icon> {
     let width = pixmap.width;
     let height = pixmap.height;
@@ -332,11 +273,6 @@ impl Drop for Bitmap {
 }
 
 /// The three lines a tooltip carries, cut to what the shell will hold.
-///
-/// `szTip` is 128 wide characters including the terminator, and a string that
-/// overruns it is not truncated by the shell — it is refused, and the icon shows
-/// no tooltip at all. So it is cut here, where losing the tail of "no glitches"
-/// is better than losing the load reading that matters.
 fn tooltip(status: &Status) -> Vec<u16> {
     let text = format!(
         "{}\n{}\n{}",
@@ -369,16 +305,6 @@ fn notify_data(window: HWND, icon: Option<&Icon>, status: &Status) -> NOTIFYICON
 }
 
 /// Show the menu where the pointer is.
-///
-/// **`SetForegroundWindow` first, and it is not optional.** A popup owned by a
-/// window that is not in front takes no input at all: it opens, and then nothing
-/// in it highlights, let alone answers to a press.
-///
-/// **And no `TPM_RETURNCMD`.** Asking `TrackPopupMenu` to hand the answer back
-/// makes it run the menu itself and return what was chosen; what arrives here
-/// instead is a `WM_MENUCOMMAND` naming the item by position, which is what
-/// `MNS_NOTIFYBYPOS` on the menu asks for. Same answer, reached the way the
-/// shell expects a tray menu to reach it.
 fn show(menu: HMENU, window: HWND) {
     let mut at = POINT { x: 0, y: 0 };
 
@@ -417,20 +343,8 @@ fn show(menu: HMENU, window: HWND) {
 }
 
 /// A popup menu, destroyed when it goes.
-///
-/// **Built once and kept**, rather than made and thrown away per press. It never
-/// changes, and a menu that outlives the click is one whose handle a
-/// `WM_MENUCOMMAND` can still name by the time it is answered.
 struct Menu {
     handle: HMENU,
-    /// What each line does, by where it sits — which is how a press arrives:
-    /// `MNS_NOTIFYBYPOS` reports a position rather than an identifier.
-    ///
-    /// A table built as the menu is, rather than the constants this used to be.
-    /// The log entry is only drawn where there is a directory behind it, so the
-    /// lines below it sit one place further down on some runs than on others, and
-    /// a fixed position for Quit would be Restart on the other kind of run.
-    /// Separators are `None`, which is also what the shell never reports.
     actions: Vec<Option<Action>>,
 }
 
@@ -541,14 +455,9 @@ impl Drop for Menu {
 }
 
 /// What the user pressed, on its way back to the async side.
-///
-/// The thread cannot act on any of these itself: opening a browser and stopping
-/// the application are [`Tray`]'s to decide, and `Tray` is borrowed by the task
-/// rather than owned by the thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Action {
     Open,
-    /// Show the log directory in Explorer.
     Logs,
     Restart,
     Quit,
@@ -556,21 +465,13 @@ enum Action {
 
 /// Everything the thread needs, owned rather than borrowed.
 struct Owned {
-    /// One entry per level, in `Level::index` order, holding whatever pixmaps
-    /// were configured for it.
     icons: Vec<Vec<Pixmap>>,
-    /// Whether the caller has a log directory to offer, which is the one thing
-    /// about the menu that is not fixed. The path itself stays on the async
-    /// side: this thread never opens it, it only draws the line that asks for it.
     logs: bool,
 }
 
 impl Owned {
     /// The largest icon configured for `level`, or none where the caller
     /// configured none.
-    ///
-    /// Largest because the shell scales whatever it is given, and scaling down
-    /// looks better than scaling up.
     fn pick(&self, level: Level) -> Option<Icon> {
         let pixmap = self
             .icons
@@ -591,9 +492,6 @@ impl Owned {
 }
 
 /// The window, the icon, and the loop that answers both.
-///
-/// Runs until the status channel is dropped, which is the application shutting
-/// down. Returning takes the icon with it.
 fn serve(
     owned: Owned,
     first: Status,
@@ -876,12 +774,6 @@ mod tests {
 
     /// **A press is named by where it sits, so the table has to move with the
     /// menu.**
-    ///
-    /// `MNS_NOTIFYBYPOS` reports a position and nothing else, and the log entry
-    /// is only drawn where there is a directory behind it — so the lines under
-    /// it sit one place further down on some runs than on others. Read against
-    /// fixed positions, which is what this used to do, Quit on a run with logs
-    /// would have been Restart on a run without.
     #[test]
     fn a_menu_says_what_each_of_its_positions_does() {
         let plain = Menu::new(false).expect("a menu");
@@ -954,10 +846,6 @@ mod tests {
 }
 
 /// Wake the tray thread, which is asleep on its own message queue.
-///
-/// `None` is a thread that never got as far as having a window, and there is
-/// nothing to wake. A window that has since gone simply refuses the post, which
-/// is the same case one message later.
 fn wake(window: Option<isize>) {
     let Some(window) = window else {
         return;
@@ -998,8 +886,6 @@ mod serve_tests {
     /// The window has to be a top-level one — a broadcast is how the shell says
     /// it has come back, and message-only windows do not hear those — and it must
     /// never be visible, because livemix has no window to show.
-    ///
-    /// A press has to come back out without anything having to poll for it.
     #[test]
     fn the_tray_answers_its_window_without_polling() {
         let (send_status, statuses) = mpsc::channel();
