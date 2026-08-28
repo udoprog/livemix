@@ -1,31 +1,4 @@
 //! The disk side of recording: rings in, files out, and back again.
-//!
-//! Driven from `Application::run` like [`crate::GainSampler`] and
-//! [`crate::SpectrumSampler`] — an `async fn work` in a `select!` arm — but the
-//! waiting is the only part of it that is async. **Every byte of the actual
-//! reading and writing goes through `blocking::spawn`**, which is the only
-//! reason a filesystem that has stopped answering is a take that stalls rather
-//! than a mixer that does. It is also what lets `blocking::shutdown` name this
-//! work if it is still going when the process ends.
-//!
-//! The audio thread is never on this path at all. It writes a block into a ring
-//! and walks away; see [`super::ring`].
-//!
-//! ## Why it runs on a clock rather than on a notification
-//!
-//! The audio thread does not wake this, and cannot: waking something is a
-//! syscall, and the whole discipline of the process callback is that it makes
-//! none. So the rings are polled — often enough that a couple of seconds of ring
-//! is never close to full, and rarely enough that an idle mixer is not doing
-//! filesystem work sixty times a second.
-//!
-//! ## What a crash costs
-//!
-//! `hound::WavWriter::flush` patches the header in place and leaves the file
-//! readable by any decoder up to that point, so a take is checkpointed on every
-//! tick. A `SIGKILL` therefore costs at most one interval of a take rather than
-//! the whole of it, which is the same trade the database's own flush makes and
-//! is stated the same way.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -43,99 +16,34 @@ use super::file::{self, PeakWriter};
 use super::{Consumer, Files, Producer};
 
 /// How often the rings are drained and topped up.
-///
-/// Four times a second: often enough that a two-second ring is never near full
-/// and that a lane being recorded grows visibly rather than in jumps, and rarely
-/// enough to leave an idle mixer doing nothing at all.
 const INTERVAL: Duration = Duration::from_millis(250);
 
 /// How much of a playback ring is kept full, in seconds.
-///
-/// Topped up to this on every tick from wherever the playhead is, *including
-/// while the transport is stopped* — which is the answer to starting without an
-/// underrun: it is always already filling, so pressing play finds the audio
-/// already there.
 const READAHEAD: f32 = 0.75;
 
 /// One take being written.
 struct Recording {
-    /// The row the audio belongs to.
     recording_id: api::RecordingId,
-    /// The row that plays it. One at the moment it is made; a cut or a copy adds
-    /// more, none of which this side ever hears about.
     snippet_id: SnippetId,
     stem: String,
     writer: file::Writer,
     peaks: PeakWriter,
-    /// How many frames have reached the disk. What the lane draws, and what is
-    /// stored: a mixer killed mid-take comes back holding this much.
     frames: u64,
-    /// How many buckets of the waveform have been published to shared state.
-    ///
-    /// The watermark that makes watching a take grow cost a tail rather than a
-    /// copy: what is published each tick is the buckets that closed since this,
-    /// and nothing before it is ever sent twice.
     published: usize,
-    /// What a published bucket covered when it was published.
-    ///
-    /// A take long enough to be decimated coarsens its whole summary at once
-    /// (see [`file::LIVE_MAX_BUCKETS`]), so every column already published now
-    /// stands for half of what it did. There is no append that says that, so the
-    /// watermark goes back to nothing and the lot is restated — which costs a
-    /// memcpy into shared state, not a request, since a browser only ever
-    /// receives what it asks for.
     published_bucket: u32,
-    /// Where on the transport this take begins.
-    ///
-    /// **What anchors it in time.** A take's length is what the transport has
-    /// covered since here, not how many frames happened to arrive — a strip that
-    /// is not being fed is not walked at all, so it delivers nothing rather than
-    /// silence, and a take that counted only what arrived would stay at nothing
-    /// while the tape rolled. See [`capture`], which fills the difference.
     at: u64,
-    /// Which seek this take was opened under.
-    ///
-    /// **A take is one contiguous stretch of the transport**, and a seek is the
-    /// playhead ceasing to be contiguous — so it ends the take exactly as
-    /// disarming does, and the pass after it opens another at the new playhead.
-    ///
-    /// It has to, because `at` is the only thing anchoring a take in time and
-    /// the length is measured from it: seek an hour forward while the tape is
-    /// rolling and the gap-filling below would write an hour of silence into the
-    /// file, in one blocking pass, and call the take an hour long. Backwards is
-    /// the same fault the other way round — no gap, and everything captured
-    /// after the seek laid down where the audio before it left off.
     generation: u32,
 }
 
 /// One track's disk state.
 struct Lane {
-    /// What its two rings were built for; see [`Formats`]. The two are only the
-    /// same width while the lane is heard where it is recorded.
     formats: Formats,
-    /// Where captured audio arrives. `None` until the ring has been claimed.
     capture: Option<Consumer>,
-    /// Where audio to be played is put.
     playback: Option<Producer>,
-    /// The take in progress, if this lane is capturing.
     recording: Option<Recording>,
-    /// Which seek the playback ring holds audio for.
-    ///
-    /// Compared against the transport's own generation: a mismatch means
-    /// everything read ahead is from before a seek and is no longer what is
-    /// wanted. See `shared::Transport::seek`.
     generation: u32,
-    /// Which arrangement the playback ring holds audio for.
-    ///
-    /// The other reason everything read ahead stops being what is wanted, and
-    /// asked exactly as the seek generation beside it is: a take moved, cut,
-    /// resized or restacked changes audio that has already been read. See
-    /// `shared::Track::arrangement`.
     played: u64,
-    /// The next frame on the transport this lane has read up to.
     read_to: u64,
-    /// The take being read, kept open across ticks so a minute of playback is
-    /// one open rather than two hundred and forty.
     reader: Option<(SnippetId, file::Reader)>,
 }
 
@@ -143,37 +51,16 @@ struct Lane {
 pub(crate) struct Store {
     shared: Shared,
     interval: Interval,
-    /// Every lane's files and rings.
-    ///
-    /// Moved *out* of here for the duration of each blocking pass and moved back
-    /// afterwards; see [`Store::offload`]. While one is in flight this holds no
-    /// lanes at all, which is what makes two passes overlapping impossible
-    /// rather than merely unlikely.
     lanes: HashMap<TrackId, Lane>,
-    /// Everything reused between ticks, so steady state never touches the
-    /// allocator.
     scratch: Scratchpad,
 }
 
 /// The buffers a pass reuses.
-///
-/// One value rather than three parameters, because they travel together: they
-/// are moved onto the blocking thread with the lanes and moved back with them,
-/// and a pass that took them apart would be three things to remember to hand
-/// back rather than one.
 #[derive(Default)]
 struct Scratchpad {
-    /// Interleaved samples, on their way to or from a ring.
     samples: Vec<f32>,
-    /// The same, de-interleaved on the way into a playback ring.
     planar: [Vec<f32>; MAX_CHANNELS],
-    /// A take read at its *own* width, on its way to being folded into the
-    /// lane's. Only touched by a take that does not fit, which is the uncommon
-    /// case — but kept here rather than made per take, since it is a buffer and
-    /// this side never allocates in steady state.
     folding: Vec<f32>,
-    /// What each lane needs read this tick, copied out from under the tracks
-    /// lock; see [`play`].
     plan: HashMap<TrackId, LanePlan>,
 }
 
@@ -193,25 +80,11 @@ impl Store {
     }
 
     /// Wait for the next tick.
-    ///
-    /// **The only part of this that may go in a `select!`.** It is cancel-safe
-    /// because [`Interval::tick`] is: a deadline that was not reached because
-    /// another arm won is still the same deadline next time round.
-    ///
-    /// [`Interval::tick`]: time::Interval::tick
     pub(crate) async fn tick(&mut self) {
         self.interval.tick().await;
     }
 
     /// Move audio between the rings and the disk.
-    ///
-    /// **Not cancel-safe, and must be awaited in a `select!` *arm* rather than
-    /// as one** — see [`Store::offload`], which carries the lanes out to a
-    /// blocking thread and back. A future dropped in between takes the lanes
-    /// with it: the ring ends they hold are claimed once and never handed out
-    /// again, so every take after that was created and never written to. Which
-    /// is exactly what it looked like — a recording that appeared on screen,
-    /// stayed at zero length, and left a file of nothing but a header.
     pub(crate) async fn work(&mut self) -> Result<()> {
         let files = self.shared.shared().track_files();
 
@@ -233,10 +106,6 @@ impl Store {
     }
 
     /// Start a take on every armed lane, at the playhead.
-    ///
-    /// Called on the rising edge of record. Every take one press starts is
-    /// stamped with the same instant and begins at the same frame, which is what
-    /// makes two channels armed together line up.
     pub(crate) async fn begin(&mut self) -> Result<()> {
         let files = self.shared.shared().track_files();
 
@@ -254,10 +123,6 @@ impl Store {
     }
 
     /// Finish every take in progress, writing what is left in the rings.
-    ///
-    /// The way out: called on shutdown, after the audio thread has stopped, so
-    /// that a take that was running is a complete file rather than one missing
-    /// its last interval.
     pub(crate) async fn finish_all(&mut self) -> Result<()> {
         let files = self.shared.shared().track_files();
 
@@ -288,19 +153,6 @@ impl Store {
     }
 
     /// Run `f` over the lanes on a blocking thread, and take them back.
-    ///
-    /// Moved out and moved back rather than shared, because a ring's ends are
-    /// single-owner by construction and a lane holds one of each.
-    ///
-    /// **Which is what makes every caller of this cancel-unsafe.** Between the
-    /// take and the restore the lanes exist only inside the blocking task, so a
-    /// future dropped there drops them: the open WAV writer, the take in
-    /// progress, and — worst — the ring ends, which [`Exchange::claim_disk`]
-    /// hands out exactly once and answers `None` for ever after. Nothing put
-    /// this right on the next tick; it simply never recorded again. Await these
-    /// in a `select!` arm, never as one.
-    ///
-    /// [`Exchange::claim_disk`]: crate::tracks::Exchange::claim_disk
     async fn offload<F>(&mut self, name: &'static str, f: F) -> Result<()>
     where
         F: FnOnce(&Shared, &mut HashMap<TrackId, Lane>, &mut Scratchpad) -> Result<()>
@@ -323,11 +175,6 @@ impl Store {
     }
 
     /// Pick up rings for tracks that have them, and drop lanes that are gone.
-    ///
-    /// Shared state only, with one exception: a lane being dropped closes
-    /// whatever it was writing. That is a file operation, and it is accepted
-    /// here because it happens when a track is *removed* — bounded work on a
-    /// file already open, on a path a press is already waiting for.
     fn sync_lanes(&mut self) {
         let state = self.shared.shared();
         let exchange = self.shared.exchange();
@@ -621,16 +468,6 @@ fn capture(
 
 /// Close a take: write its audio, write its summary, and say it has stopped
 /// growing.
-///
-/// One place rather than three, because the *order* matters and is easy to get
-/// subtly wrong. The summary goes down before the take is announced as
-/// finished, so a lane that asks for a waveform the moment it hears the news
-/// finds one; and the live copy is dropped after that, so there is never an
-/// instant where neither the file nor shared state has it.
-///
-/// Nothing here returns an error. This runs on the way out of several paths,
-/// shutdown among them, and a file that would not close is a take to report
-/// rather than a reason to hold the exit open.
 fn finish_take(state: &crate::shared::SharedState<'_>, files: &Files, recording: Recording) {
     let Recording {
         recording_id,
@@ -711,12 +548,6 @@ fn begin(shared: &Shared, files: &Files, lanes: &mut HashMap<TrackId, Lane>) -> 
 }
 
 /// Open a take on one lane, at `at` on the transport.
-///
-/// One place rather than two, because it is reached from both edges a take can
-/// begin on: the press of record, and a lane armed part-way through a pass that
-/// is already rolling. The second used to be no path at all — `begin` runs once,
-/// on the rising edge — so arming a channel mid-pass recorded nothing until the
-/// transport was stopped and started again.
 fn start_take(
     state: &crate::shared::SharedState<'_>,
     files: &Files,
@@ -772,15 +603,9 @@ fn start_take(
 }
 
 /// What one lane needs read this tick, copied out from under the tracks lock.
-///
-/// A copy rather than a borrow because everything done with it opens files, and
-/// the lock it would otherwise be borrowed from is one the audio thread takes on
-/// its control-plane pass; see [`play`].
 #[derive(Default)]
 struct LanePlan {
-    /// What the lane plays, as the audio thread reads it too.
     arrangement: u64,
-    /// What it does with a take that is not as wide as where it feeds.
     fold: api::Fold,
     takes: Vec<TakePlan>,
 }
@@ -794,14 +619,8 @@ struct TakePlan {
     offset: u64,
     len: u64,
     rate: u32,
-    /// How wide the recording is. **What decides whether the take fits**, and it
-    /// is the recording's rather than the take's: a take is a stretch of one and
-    /// has no width of its own.
     channels: u8,
-    /// What its samples are, which is what says how to read them; see
-    /// [`api::SampleFormat`].
     format: api::SampleFormat,
-    /// Where it sits in the lane's stack; see `shared::Snippet::ord`.
     ord: u32,
 }
 
@@ -894,17 +713,11 @@ fn play(
 
             // **Where takes overlap, the top of the stack is the one heard.**
             //
-            // The walk below writes each take into the block over whatever is
-            // already there, so the order it runs in *is* the stacking order:
-            // the take on top covers the ones under it for exactly as long as it
-            // lasts, and they are heard either side of it. That is what punching
-            // in over a passage means.
-            //
-            // `ord` rather than anything derived from where they sit, because
-            // which of two overlapping takes you want is a decision — see
-            // `SharedState::reorder_snippet`. Ties fall back to position and
-            // then identity, so a lane nobody has restacked still has one
-            // answer rather than whatever order a map handed them out in.
+            // The walk below writes each take over whatever is already there, so
+            // the order it runs in is the stacking order. `ord` rather than
+            // anything derived from where they sit, since which of two overlapping
+            // takes you want is a decision; see `SharedState::reorder_snippet`.
+            // Ties fall back to position and then identity.
             entry.takes.sort_by_key(|s| (s.ord, s.at, s.id));
         }
     }
@@ -930,16 +743,10 @@ fn play(
 
         let channels = usize::from(lane.formats.playback.channels.max(1));
 
-        // A seek makes everything already read ahead the wrong audio, and so
-        // does an edit to what the lane plays: a take that has moved, been cut,
-        // resized or restacked is audio that was read from an arrangement which
-        // no longer exists. The ring is not drained from here — the audio thread
-        // owns the reading end, and is discarding it for the same two reasons —
-        // so this simply starts reading again from the playhead.
-        //
-        // The take being read is dropped with it. It is very often the take that
-        // moved, and one held open across the edit would go on being read at the
-        // offset it had before.
+        // A seek makes everything read ahead the wrong audio, and so does an edit to
+        // what the lane plays. The ring is not drained from here — the audio thread
+        // owns the reading end — so this starts reading again from the playhead. The
+        // take being read is dropped with it, being very often the one that moved.
         if lane.generation != transport.generation || lane.played != track.arrangement {
             lane.generation = transport.generation;
             lane.played = track.arrangement;
@@ -954,15 +761,11 @@ fn play(
             lane.read_to = lane.read_to.max(transport.position);
         }
 
-        // **A muted lane is filled like any other**, and this is where it used
-        // to be skipped: a `mute` on the plan that nothing ever wrote to, so the
-        // branch had never once been taken. Which is the only reason it was
-        // harmless — the audio thread goes on *draining* the ring while a lane
-        // is muted, because a lane's mute is its fader's target and not a
-        // branch (see `mixer::playback`), so a side that stopped filling would
-        // have run the ring dry and then handed back audio from before the mute
-        // the moment it was let go. A take's own mute is a different question
-        // and is answered above, by not reading the file at all.
+        // A muted lane is filled like any other: the audio thread goes on draining
+        // the ring while a lane is muted, a lane's mute being its fader's target
+        // rather than a branch (see `mixer::playback`), so a side that stopped
+        // filling would run dry. A take's own mute is answered above, by not
+        // reading the file at all.
         let wanted =
             ((lane.formats.playback.rate as f32 * READAHEAD) as usize * channels).max(channels);
         let room = ring.free().min(wanted);
@@ -984,13 +787,10 @@ fn play(
                 continue;
             }
 
-            // **A take that is not as wide as where the lane feeds is folded, or
-            // refused.** Reading it as it stands is not a mix of it: the file is
-            // interleaved, so a stereo take read into a mono stride comes out
-            // garbled and at half speed, and a mono take into a stereo one at
-            // double. Refusing is the default, and it is the same answer a take
-            // at the wrong sample rate already gets — silence with a reason on
-            // the surface beats audio that is quietly wrong.
+            // A take not as wide as where the lane feeds is folded or refused: the
+            // file is interleaved, so a stereo take read into a mono stride comes
+            // out garbled and at half speed. Refusing is the default, as it is for a
+            // take at the wrong rate.
             let width = usize::from(snippet.channels.max(1));
 
             if width != channels && track.fold == api::Fold::Refuse {
@@ -1050,14 +850,10 @@ fn play(
             lane.reader = Some((snippet.id, reader));
         }
 
-        // De-interleaved here rather than on the audio thread, since this is the
-        // side that is allowed to spend the time.
-        //
-        // Into a buffer per channel that is kept between ticks, and a fixed
-        // array of slices rather than a `Vec` of them. Building both fresh each
-        // tick was two allocations per lane four times a second, which is the
-        // kind of steady-state churn everything else on this path is careful not
-        // to do.
+        // De-interleaved here rather than on the audio thread, this being the side
+        // allowed to spend the time. Into buffers kept between ticks and a fixed
+        // array of slices, since building both fresh was two allocations per lane
+        // four times a second.
         for (c, out) in planar.iter_mut().take(channels).enumerate() {
             out.clear();
             out.extend(samples.iter().skip(c).step_by(channels).copied());
@@ -1074,11 +870,6 @@ fn play(
 }
 
 /// Delete recordings nothing names any more.
-///
-/// Asked in one place rather than wherever a snippet is dropped, so that every
-/// path which loses one — a cut whose half was removed, a track removed, a strip
-/// unplugged — arrives at the same answer. A file is kept while *anything* names
-/// it, which after a cut is two things.
 fn reap(shared: &Shared) -> Result<()> {
     let state = shared.shared();
     let files = state.track_files();
@@ -1129,15 +920,10 @@ fn reap(shared: &Shared) -> Result<()> {
         }
     }
 
-    // The rows for the files that have just gone. **After the files, not
-    // before**: a row dropped first and a removal that then failed would leave
-    // audio nothing names and nothing will ever come back for, where a file
-    // dropped first and a row left behind is noticed the moment anything tries
-    // to play it.
-    //
-    // A recording with no file yet is skipped by `orphaned_recordings` itself —
-    // that is one being opened this very moment, whose take is a few
-    // milliseconds from existing.
+    // The rows for the files that have just gone, after the files rather than
+    // before: a row dropped first with a removal that then failed leaves audio
+    // nothing names, where a file dropped first is noticed on the next play. A
+    // recording with no file yet is skipped by `orphaned_recordings`.
     for (recording_id, _) in state.orphaned_recordings() {
         state.remove_recording(recording_id);
     }
@@ -1147,11 +933,6 @@ fn reap(shared: &Shared) -> Result<()> {
 
 /// Where takes are written, resolved from what is stored and what the platform
 /// offers.
-///
-/// The setting overrules; an absent one is the data directory livemix picks for
-/// itself. Answered here rather than in `api` because only the server can ask
-/// the platform, and reported to clients rather than derived by them for the
-/// same reason.
 pub(crate) fn resolve_directory(config: &api::TracksConfig) -> Option<PathBuf> {
     config.directory.clone().or_else(super::default_directory)
 }
@@ -1182,9 +963,6 @@ mod tests {
 
     /// Everything a recording test needs: a mixer with a bus to tap, a place to
     /// write, and the audio thread's end of one track's ring.
-    ///
-    /// A rig rather than the same twenty lines in every test, because what each
-    /// of them is actually *about* is two or three of the lines after this.
     struct Rig {
         shared: Shared,
         target: TrackTarget,
@@ -1346,18 +1124,6 @@ mod tests {
     }
 
     /// A take is created *and written to*.
-    ///
-    /// The one thing this feature is for, and it was broken in a way nothing
-    /// else could have caught: `Store::work` was awaited as a `select!` arm, and
-    /// [`Store::offload`] carries the lanes out to a blocking thread and back,
-    /// so every time another arm won the race the WAV writer and the ring ends
-    /// went with the dropped future. A ring end is handed out once, so it never
-    /// came back — every take after the first tick was a row on screen and a
-    /// file holding nothing but a header.
-    ///
-    /// This drives the disk side directly, with no audio thread and no graph:
-    /// what the callback would have written into the ring is written here, which
-    /// is all that end of it is.
     #[tokio::test]
     async fn a_take_is_written_and_not_merely_created() -> anyhow::Result<()> {
         let config = Config::new();
@@ -1448,13 +1214,6 @@ mod tests {
     }
 
     /// **A take stops being a take when the tape stops.**
-    ///
-    /// This is the property the red lanes violated. A take is drawn as
-    /// recording — tinted, and undraggable, because where it started is where
-    /// the frames still arriving belong — until the disk side says it has
-    /// stopped growing, and the only place that is said is the pass below. So a
-    /// pass that does not run is a take that stays red for as long as the
-    /// process does, which is what a dropped future left behind.
     #[tokio::test]
     async fn a_take_ends_when_the_tape_stops() -> anyhow::Result<()> {
         let config = Config::new();
@@ -1563,11 +1322,6 @@ mod tests {
     }
 
     /// **A disarmed lane lays down nothing at all**, however long the tape rolls.
-    ///
-    /// The first of the two rules a take is governed by. It is worth a test of
-    /// its own because the obvious implementation of the *second* rule — a take
-    /// covers every frame from where it began — reaches for a take that should
-    /// not exist.
     #[tokio::test]
     async fn a_disarmed_lane_records_nothing() -> anyhow::Result<()> {
         let rig = Rig::new()?;
@@ -1587,12 +1341,6 @@ mod tests {
     }
 
     /// **An armed take covers every frame of the pass, fed or not.**
-    ///
-    /// The second rule, and the one that is easy to get wrong: a strip that is
-    /// not being fed is not walked at all, so it delivers no blocks — not even
-    /// silent ones. A take that counted only what arrived stayed at nothing
-    /// while the tape rolled, and anything captured later landed at the start of
-    /// the file rather than where it was played.
     #[tokio::test]
     async fn an_armed_take_is_padded_to_the_playhead() -> anyhow::Result<()> {
         let rig = Rig::new()?;
@@ -1619,19 +1367,6 @@ mod tests {
     }
 
     /// **A seek ends the take, and the next pass opens another.**
-    ///
-    /// A take covers one contiguous stretch of the transport, and its length is
-    /// measured from where it began: seek an hour forward while the tape is
-    /// rolling and the rule that pads a take to the playhead would write an hour
-    /// of silence into the file — in one blocking pass — and call the take an
-    /// hour long. Backwards is the same fault the other way round: no padding at
-    /// all, and everything captured after the seek laid down where the audio
-    /// before it left off.
-    ///
-    /// So the playhead ceasing to be contiguous ends the take, exactly as
-    /// disarming does, and what follows is a second take where the playhead now
-    /// is. Which is also what a lane already does with what it has *read* ahead;
-    /// see `Lane::generation`.
     #[tokio::test]
     async fn a_seek_ends_the_take_it_seeked_out_of() -> anyhow::Result<()> {
         let rig = Rig::new()?;
@@ -1693,9 +1428,6 @@ mod tests {
 
     /// Audio that *does* arrive lands where it was played, on top of the silence
     /// that stands for what did not.
-    ///
-    /// The two halves added rather than one replacing the other, which is what
-    /// keeps a take aligned when a strip is fed intermittently.
     #[tokio::test]
     async fn what_arrives_is_placed_after_what_did_not() -> anyhow::Result<()> {
         let rig = Rig::new()?;
@@ -1728,10 +1460,6 @@ mod tests {
 
     /// **Arming part-way through a pass opens a take where the arm happened**,
     /// not where the pass began.
-    ///
-    /// A punch-in. `begin` runs once, on the rising edge of record, so before
-    /// this there was no path at all for a lane armed later — it recorded
-    /// nothing until the transport had been stopped and started again.
     #[tokio::test]
     async fn arming_during_a_pass_opens_a_take_there() -> anyhow::Result<()> {
         let rig = Rig::new()?;
@@ -1765,9 +1493,6 @@ mod tests {
     }
 
     /// **Disarming ends the take, and arming again opens a second.**
-    ///
-    /// Which is what makes a punch a punch: two takes with a hole between them,
-    /// rather than one take with a hole in it.
     #[tokio::test]
     async fn a_punch_out_and_back_in_is_two_takes() -> anyhow::Result<()> {
         let rig = Rig::new()?;
@@ -1813,10 +1538,6 @@ mod tests {
     }
 
     /// Two lanes armed together both record.
-    ///
-    /// The obvious property, and one worth pinning: the plumbing is a ring per
-    /// track handed out once, so anything that mixes up which end belongs to
-    /// which lane shows up here as one take filled and one empty.
     #[tokio::test]
     async fn two_armed_lanes_both_record() -> anyhow::Result<()> {
         let rig = Rig::new()?;
@@ -1841,12 +1562,6 @@ mod tests {
     }
 
     /// **A take dragged to another lane plays back on that lane.**
-    ///
-    /// The lane decides where a take is heard — its target strip and its tap
-    /// point — so a take that moved and went on being read into the lane it
-    /// left is one playing through the wrong point of the wrong channel. This
-    /// walks the whole disk side of that: record on one lane, move the take,
-    /// and see which lane's ring the audio arrives in.
     #[tokio::test]
     async fn a_take_moved_between_lanes_plays_on_the_new_one() -> anyhow::Result<()> {
         let rig = Rig::new()?;
@@ -1894,15 +1609,6 @@ mod tests {
 
     /// **A take that does not fit where the lane is heard is refused, and
     /// folded once it is told to fold.**
-    ///
-    /// The bug: a stereo take read into a mono lane is not a mix of it. The file
-    /// is interleaved, so left and right land alternately down one channel and
-    /// it plays garbled and at half speed — which is what feeding a lane into a
-    /// channel of the wrong width used to do without a word anywhere.
-    ///
-    /// Both halves matter and are asserted together, because refusing is only
-    /// the right default if there *is* a way through: silence with nothing to be
-    /// done about it would be a feature that had taken something away.
     #[tokio::test]
     async fn a_take_wider_than_its_lane_is_refused_until_it_is_folded() -> anyhow::Result<()> {
         let rig = Rig::new()?;
@@ -1971,14 +1677,6 @@ mod tests {
     }
 
     /// **The lane a take leaves stops holding it.**
-    ///
-    /// The disk fills a ring seconds ahead of the playhead, so a lane goes on
-    /// playing what it was told to read until something says otherwise — and
-    /// what says so is the lane's published arrangement. A move resolves a
-    /// take's lane by looking it up, which can only answer the lane it is now
-    /// in, so the one it came from has to be restated by name. Without that the
-    /// take was heard from *both* lanes, at two different tap points, for as
-    /// long as the read-ahead lasted.
     #[tokio::test]
     async fn moving_a_take_away_restates_the_lane_it_left() -> anyhow::Result<()> {
         use std::sync::atomic::Ordering;
@@ -2013,24 +1711,6 @@ mod tests {
 
     /// **A file is kept while anything names it, and removed once nothing
     /// does.**
-    ///
-    /// The one operation on the storage that *destroys* something, and the only
-    /// thing standing between a mixer and a recordings directory that grows
-    /// forever. Worth a test of its own because nothing else reaches it: it runs
-    /// at startup and on the falling edge of record, so every other test here
-    /// meets it with nothing to collect and passes without it having done
-    /// anything at all.
-    ///
-    /// **A summary goes with the audio it summarises**, which is the other half
-    /// of it: the two are kept for exactly as long as each other, or they drift
-    /// apart.
-    ///
-    /// The case is the one the reaper is called for at startup — a run that
-    /// ended badly enough to leave files behind — rather than a take somebody
-    /// removed. A removed take is *still named*: it is one press from coming
-    /// back, so `snippet_files` counts what the undo history can reach, and a
-    /// reaper that collected it would make undo restore a row naming a file that
-    /// had gone.
     #[tokio::test]
     async fn a_file_nothing_names_is_reaped() -> anyhow::Result<()> {
         let rig = Rig::new()?;
