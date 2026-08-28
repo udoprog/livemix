@@ -1,16 +1,5 @@
 //! A PipeWire client: the connection, the client node it stands up, and the
 //! shared memory a cycle's buffers live in.
-//!
-//! **Empty on anything that is not Linux, and that is the honest answer rather
-//! than a gap.** Unlike `protocol`, which is the wire *format* and describes the
-//! same messages on every machine, everything here is the connection itself — a
-//! unix socket, file descriptors passed over it, and `mmap` on what they name.
-//! There is no PipeWire daemon on a Windows machine to hold any of that against.
-//!
-//! It is gated at the crate root rather than left to fail, so that
-//! `cargo check --workspace` means the same thing everywhere and the one
-//! dependent (`livemix`, whose PipeWire backend is gated the same way) is not
-//! reaching for something that only sometimes compiles.
 #![cfg(unix)]
 #![no_std]
 // TODO: REMOVE THIS ONCE THE CRATE IS READY
