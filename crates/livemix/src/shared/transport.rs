@@ -1,18 +1,4 @@
 //! The playhead, as the audio thread and the control plane share it.
-//!
-//! Split in two on purpose, because the two halves are owned by opposite ends:
-//!
-//! - **What the transport is doing** — rolling, armed, and which seek it is on —
-//!   is written by the control plane and read once per cycle, exactly as every
-//!   fader's [`AtomicState`] is.
-//! - **Where the playhead has got to** is written by the audio thread, because
-//!   it is the only thing that knows how many frames went past, and read by
-//!   everyone else.
-//!
-//! Nothing here is persisted. A stored playhead would be a mixer that comes back
-//! mid-take with nothing to say why; see [`api::TransportState`].
-//!
-//! [`AtomicState`]: super::AtomicState
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -23,38 +9,14 @@ const ARMED_BIT: u64 = 1 << 34;
 /// The lock-free transport, shared between the audio thread and everyone else.
 #[derive(Debug, Default)]
 pub(crate) struct Transport {
-    /// `playing`, `recording` and the seek generation, packed so the three are
-    /// always read as one snapshot. A transport seen rolling with the previous
-    /// generation would be a cycle of audio played from the wrong place.
     flags: AtomicU64,
-    /// Where a seek asked the playhead to go.
-    ///
-    /// Read only when the generation in `flags` has moved, which is what makes
-    /// the pair race-free without a lock: the writer stores this first and the
-    /// generation second with [`Ordering::Release`], and the reader loads the
-    /// generation with [`Ordering::Acquire`] before this. A generation the
-    /// reader has already seen means this is stale and is not read at all.
     seek: AtomicU64,
-    /// Where the playhead actually is. Written by the audio thread once a cycle.
-    ///
-    /// `Relaxed` on both sides, like every meter here: only the latest value
-    /// matters, and a reader one cycle behind is a playhead drawn 1.3 ms late.
     position: AtomicU64,
-    /// Where the current pass began.
-    ///
-    /// The control plane's, written on the edge into rolling and read on the way
-    /// out of it — which is the whole of what "return to start position on stop"
-    /// needs. Not the audio thread's business: it is a place to go back to
-    /// rather than anything about the cycle in progress.
     mark: AtomicU64,
 }
 
 impl Transport {
     /// Ask the transport to roll, or to stop.
-    ///
-    /// Recording implies rolling and is not checked here: the one place that
-    /// decides what a [`api::TransportCommand`] means is `SharedState`, and a
-    /// second opinion in this type would be a rule that could disagree with it.
     pub(crate) fn set_running(&self, playing: bool, recording: bool) {
         self.update(|bits| {
             let mut bits = bits & !(PLAYING_BIT | RECORDING_BIT);
@@ -72,13 +34,6 @@ impl Transport {
     }
 
     /// Arm the transport for recording, or disarm it.
-    ///
-    /// **A mode, not a state**: it says what pressing play *will* do, and it
-    /// survives stopping, starting and seeking. That is the arrangement a desk
-    /// has — you arm, then you roll, and you stop and roll again without arming
-    /// each time — and it is why the audio thread never sees it. What reaches
-    /// the audio thread is `recording`, which is this and rolling together, and
-    /// is worked out on the control plane by `SharedState::set_transport`.
     pub(crate) fn set_armed(&self, armed: bool) {
         self.update(|bits| {
             let mut bits = bits & !ARMED_BIT;
@@ -92,23 +47,6 @@ impl Transport {
     }
 
     /// Change the flag word, **as one read-modify-write**.
-    ///
-    /// Every writer here changes some bits and carries the rest across, and the
-    /// writers are not serialized: `SharedState::set_transport` is called from
-    /// every websocket task on a multithreaded runtime, so two browsers pressing
-    /// transport buttons in the same instant are two writers. A load, a modify
-    /// and a store is then a classic lost update — one presses play while the
-    /// other arms, and the second writes back a word without the playing bit, so
-    /// the transport stops with nothing anywhere saying why.
-    ///
-    /// Worse for the seek generation, which is carried across by both of the
-    /// above: a `set_running` that reverted it would read to the audio thread as
-    /// *another* generation change, and re-adopt a stale seek — the playhead
-    /// audibly jumping back.
-    ///
-    /// `AcqRel` on success for the reason the plain store was `Release`: the
-    /// seek position is written before the flags and has to be visible to
-    /// anything that sees the new generation.
     fn update(&self, change: impl Fn(u64) -> u64) {
         let _ = self
             .flags
@@ -123,14 +61,6 @@ impl Transport {
     }
 
     /// Move the playhead, and say that it moved.
-    ///
-    /// The generation is what tells the audio thread that everything already
-    /// read ahead into a playback buffer is no longer what is wanted. Bumped by
-    /// this and by nothing else, so a transport that merely started and stopped
-    /// never throws away audio it could have kept.
-    ///
-    /// The position is stored *before* the generation, and released with it. See
-    /// [`Self::seek`].
     pub(crate) fn seek(&self, position: u64) {
         self.seek.store(position, Ordering::Relaxed);
 
@@ -170,10 +100,6 @@ impl Transport {
     }
 
     /// What the transport is doing, and where it has got to.
-    ///
-    /// The position comes from the audio thread's own counter rather than from
-    /// whatever a seek last asked for, so a reader is told where the playhead
-    /// *is* rather than where it was last sent.
     pub(crate) fn load(&self) -> api::TransportState {
         let bits = self.flags.load(Ordering::Acquire);
 
@@ -189,10 +115,6 @@ impl Transport {
 
     /// The audio thread's view: what to do, and where to jump to if a seek has
     /// happened since it last looked.
-    ///
-    /// `Some(position)` is a seek this caller has not adopted yet. Answering it
-    /// once is the whole handshake: the caller is the only reader, so a
-    /// generation it has been told about is one it has acted on.
     pub(crate) fn poll(&self, generation: &mut u32) -> (Running, Option<u64>) {
         let bits = self.flags.load(Ordering::Acquire);
 
@@ -219,9 +141,6 @@ impl Transport {
 }
 
 /// What the transport is doing, as the audio thread reads it.
-///
-/// Without the position, which the audio thread owns, and without the
-/// generation, which [`Transport::poll`] has already resolved into an answer.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Running {
     pub(crate) playing: bool,
@@ -294,19 +213,6 @@ mod tests {
 
     /// **A seek is reported the moment it is asked for**, and the generation
     /// beside it moves with it.
-    ///
-    /// This used to assert the opposite — that a seek the audio thread had not
-    /// reached read back as not yet arrived — and that is the bug it now guards.
-    /// The generation is what a browser watches to know its own seek has been
-    /// answered, and it moves *here*, synchronously: so the first frame carrying
-    /// the new generation was one the audio thread had not acted on, still
-    /// saying where the playhead had been. The playhead jumped to where it was
-    /// sent, snapped back to where it came from, and jumped again a cycle later.
-    ///
-    /// The two have to move together or neither is worth anything. What the
-    /// audio thread's own counter says is then where it has *got to* while
-    /// rolling, which is what [`Transport::publish`] is for, and it converges
-    /// within a cycle.
     #[test]
     fn a_seek_is_where_the_playhead_is_at_once() {
         let transport = Transport::default();
