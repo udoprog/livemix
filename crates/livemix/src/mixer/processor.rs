@@ -57,59 +57,28 @@ cfg_select! {
 /// A buffer the transport acquired for the current cycle, paired with the
 /// channel whose mix accumulator is published into it.
 pub(crate) struct Output {
-    /// The slot of the livemix port in [`Processor::outputs`].
     pub(crate) slot: usize,
-    /// Which channel of that port this buffer belongs to.
     pub(crate) channel: usize,
-    /// The transport's handle on the buffer, handed back to publish it.
     pub(crate) acquired: Acquired,
 }
 
 pub(crate) struct Processor {
-    /// The number of samples in the current process cycle, taken from the
-    /// driver clock. Every buffer in the cycle is exactly this long.
     pub(crate) duration: usize,
-    /// Graph cycle counter for the current process call; selects the async
-    /// input IO reader slot.
     pub(crate) cycle: u32,
     pub(crate) inputs: Vec<InputPort>,
     pub(crate) outputs: Vec<OutputPort>,
     pub(crate) buses: Vec<BusData>,
-    /// What the monitors hear while anything is soloed.
     pub(crate) solo: SoloBus,
-    /// This cycle's copy of every port a plugin is keyed off.
     pub(crate) sidechains: Sidechains,
-    /// Every plugin output anything asks for, and where each one is delivered.
     pub(crate) taps: Taps,
-    /// Which plugins' outputs a rendered view is reading, keyed by the client
-    /// and view that asked — the meter half of what `spectrum`'s views are for
-    /// the analyzer. A watched plugin has all of its outputs rendered, so the
-    /// bar beside each reads what it is producing rather than the silence an
-    /// uncomputed output honestly is; see [`Self::refresh_taps`].
     pub(crate) plugin_out_views: HashMap<(usize, u32), (ChainHost, PluginId)>,
-    /// Every recording track that could capture, and where each of them taps.
     pub(crate) captures: Captures,
-    /// Every recording track that could play, and where each of them injects.
     pub(crate) playbacks: Playbacks,
-    /// The shared playhead, adopted on the control plane exactly as a fader's
-    /// cell is. `None` on a mixer with no shared state behind it, which is what
-    /// a test rig and a benchmark are: they have no tape.
     pub(crate) tape: Option<Arc<SharedTransport>>,
-    /// The playhead, as of this cycle. Settled in [`Processor::advance_dynamics`]
-    /// before any audio is touched, for the reason solo is: a strip walked early
-    /// and one walked late must not disagree about whether the tape is rolling.
     pub(crate) transport: Running,
-    /// Where the playhead is, in frames. Advanced by this thread and by nothing
-    /// else, which is why it is the authority on it.
     pub(crate) position: u64,
-    /// Which seek `position` is on. Adopted from the shared cell, which is how a
-    /// playhead dragged on the control plane reaches here.
     pub(crate) generation: u32,
-    /// Reverse index from a transport input port to the (slot, channel) it
-    /// backs.
     pub(crate) input_channels: ChannelIndex,
-    /// Reverse index from a transport output port to the (slot, channel) it
-    /// backs.
     pub(crate) output_channels: ChannelIndex,
     pub(crate) to_bus: HashMap<ApiBusId, BusId>,
     // Collected timings.
@@ -136,46 +105,9 @@ pub(crate) struct Processor {
     // Set on cycles where the ~1s diagnostics window has elapsed, so the input
     // pass can emit a per-port line on the same cycle. Only ever acted on when
     // the `livemix::audio` debug level is enabled.
-    /// Whether the next cycle is to tell every MIDI destination to stop.
-    ///
-    /// Set from the control plane and cleared by the cycle that acts on it, so
-    /// two presses between cycles are one panic — which is what they are.
     pub(crate) midi_panic: bool,
-    /// Trackers left behind by routes that were unmade, and the destination each
-    /// of them was sent to, waiting for a cycle to finish them.
-    ///
-    /// **The one case a cycle cannot see for itself.** Muting a route, or a
-    /// route going quiet, leaves the route there to be walked — so the cycle
-    /// finds the tracker and releases it. Removing the *source* takes the
-    /// tracker with it, and by the time the next cycle runs there is nothing
-    /// left to walk; and the release cannot be written from the control plane
-    /// either, because what a cycle publishes is cleared at the top of it. So
-    /// the tracker is moved here on the way out and drained on the way in.
-    ///
-    /// A `Vec` that allocates, on the control plane, which is where allocating
-    /// is free. Nearly always empty: it holds something only between a channel
-    /// being deleted and the next cycle.
     pub(crate) midi_pending: Vec<(usize, Notes)>,
-    /// What is waiting to go out to each feedback port, filled between cycles
-    /// and drained into that port's channel by the cycle.
-    ///
-    /// **A buffer of its own, because an output channel's events do not
-    /// survive the start of a cycle.** `PortChannel::begin` calls
-    /// `Events::begin` on every acquired channel, which is right — what a
-    /// channel publishes is what this cycle put there — and it means anything
-    /// pushed straight into it from the control plane is wiped before it is
-    /// published. That is a silence with no error in it: the port is acquired,
-    /// the publish succeeds, and it carries nothing.
-    ///
-    /// So what `tell` writes is held here and merged in *after* the begin. A
-    /// `Vec` walked linearly for the reason `ears` is: a desk has a controller or
-    /// two.
     pub(crate) told: Vec<(ApiPortId, Events)>,
-    /// What each control port has heard this cycle; see [`Ear`].
-    ///
-    /// A `Vec` walked linearly rather than a map, because a desk has a control
-    /// controller or two: the walk is a handful of comparisons and it happens only
-    /// for a channel that carries events at all.
     pub(crate) ears: Vec<Ear>,
     pub(crate) report_diag: bool,
     // Set when the roughly one-second diagnostics window closes. Timing
@@ -193,13 +125,6 @@ pub(crate) struct Processor {
 }
 
 /// Take a copy of a port's channels at one point, for every track recording it.
-///
-/// Capture reads what arrived at a point, and [`play_channels`] sums in after
-/// it, so a track can never record itself; see [`Captures`].
-///
-/// Functions rather than closures because the two of these are interleaved with
-/// the writes that move the signal between points: a closure would pin one
-/// inferred lifetime across all four calls, and a `fn` is generic over them.
 fn capture_channels(
     captures: &mut Captures,
     track: TrackTarget,
@@ -211,13 +136,6 @@ fn capture_channels(
 }
 
 /// The same, with a gain still to be folded in as it is copied.
-///
-/// That gain is only ever the input fader, at the one point in the whole mixer
-/// that is never written anywhere. It is applied as a *ramp* rather than as the
-/// block's end value, because a recording is not a peak: `Analysis::tap` hands
-/// out `gain.abs()`, which is exact for an envelope and would record a polarity
-/// flip as though it were not one, and a fader move quantized to the block
-/// boundary is an audible step in something that is going to be listened to.
 fn capture_faded(
     captures: &mut Captures,
     track: TrackTarget,
@@ -279,9 +197,6 @@ fn play_channels(
 }
 
 /// Walk one output port's strip: its chains, its fader, its taps and its mute.
-///
-/// Lifted out of [`Processor::write_outputs`] because it is run twice over
-/// disjoint halves of the same list, monitors last; see that method.
 #[allow(clippy::too_many_arguments)]
 fn finish_output(
     d: &mut OutputPort,
@@ -338,26 +253,19 @@ fn finish_output(
     let count = channels.len();
 
     // What a track injected into a monitor is worth while the cue is in force.
-    //
-    // `SoloBus::deliver` has already dimmed this port's accumulator and summed
-    // the cue over it by the time this runs, so an injection at `PreFader` is
-    // already dimmed with the rest of the monitor's mix and needs nothing. The
-    // three later points are past that, and carry the dim themselves: everything
-    // on a monitor that is not the cue is dimmed under it, said once.
+    // `SoloBus::deliver` has already dimmed the accumulator and summed the cue over
+    // it, so an injection at `PreFader` needs nothing; the three later points are
+    // past that and carry the dim themselves.
     let dim = if *monitor && solo.cues() {
         solo.in_place_dim()
     } else {
         1.0
     };
 
-    // An output port's only consumer of the signal ahead of its pre-fader chain
-    // is its own tap, so unlike an input port it never has to keep a copy: the
-    // tap is offered each point in turn as the strip is walked, and reads the
-    // one it sits at in place.
-    //
-    // Two points either side of a chain that is empty are the same block, so a
-    // tap at either sees the same signal. An output with no plugins behaves
-    // exactly as it did before there were any.
+    // An output port's only consumer of the signal ahead of its pre-fader chain is
+    // its own tap, so unlike an input it never keeps a copy: the tap is offered
+    // each point in turn and reads the one it sits at in place. Two points either
+    // side of an empty chain are the same block.
     let tap = |analysis: &mut Analysis, channels: &[PortChannel], at| {
         if !analysis.taps(at) {
             return;
@@ -448,11 +356,10 @@ fn finish_output(
     );
     play_channels(playbacks, track, channels, Insertion::PostFaderEffects, dim);
 
-    // Mute has to be exactly silent, and a chain that was handed silence is not
-    // obliged to hand silence back: an equalizer rings on past its input for as
-    // long as its filters take to settle. Once the fade has actually reached
-    // zero the block is replaced outright, which costs a memset on a port that
-    // is already delivering nothing and never truncates the fade itself.
+    // Mute has to be exactly silent, and a chain handed silence need not hand
+    // silence back: an equalizer rings on until its filters settle. Once the fade
+    // reaches zero the block is replaced outright, which costs a memset and never
+    // truncates the fade.
     if dynamics.is_muted() {
         for c in channels.iter_mut() {
             c.buffer.fill(0.0);
@@ -462,24 +369,6 @@ fn finish_output(
 
 /// Whether the negotiated `format` on a channel is one we can process this
 /// cycle, given the driver clock's sample rate.
-///
-/// Everything else about the format was settled when it was accepted on the
-/// control plane (a [`Format`] only exists for something livemix can carry), so
-/// the rate is the only thing that can still disagree once a cycle is running.
-///
-/// It must equal the graph rate: the whole graph runs on a single negotiated
-/// clock, and rate conversion is the job of dedicated adapter nodes at the graph
-/// boundary, not a DSP node like this one. A disagreement means formats are
-/// mid-renegotiation (or a bug), so the port is skipped until they reconcile
-/// rather than played back at the wrong pitch. Deliberately silent: this is
-/// checked per port per cycle, and the control plane already warns once when it
-/// accepts a format that disagrees. See [`Processor::set_format`].
-///
-/// **A sequence matches by existing.** The rate question is about a signal
-/// sampled against a clock, and a MIDI event is placed against the cycle it
-/// arrived in — so there is nothing here that could be at the wrong rate, and
-/// nothing to skip a port for. A MIDI channel that has negotiated at all is one
-/// that can be carried.
 #[inline]
 pub(crate) fn format_matches(format: Option<Format>, graph_rate: u32) -> bool {
     match format {
@@ -491,9 +380,6 @@ pub(crate) fn format_matches(format: Option<Format>, graph_rate: u32) -> bool {
 
 impl Processor {
     /// An empty mixer: no ports, no buses, nothing routed.
-    ///
-    /// Everything below is filled in from the control plane before the first
-    /// cycle runs.
     pub(crate) fn new() -> Self {
         Self {
             duration: 0,
@@ -539,12 +425,6 @@ impl Processor {
     }
 
     /// Record the format negotiated for one transport port.
-    ///
-    /// Runs on the control plane. A format that disagrees with the graph clock
-    /// is still stored, since renegotiation may well settle it, but is warned
-    /// about once here rather than from the cycle, which would otherwise
-    /// reformat the same record at quantum rate for as long as the disagreement
-    /// lasted.
     pub(crate) fn set_format(
         &mut self,
         direction: Direction,
@@ -600,12 +480,6 @@ impl Processor {
 
     /// Poll every target's control state, advance its gain smoother and release
     /// its meter by the wall-clock time of a single process cycle.
-    ///
-    /// Called exactly once per cycle, before any audio is touched, so every gain
-    /// used below is the one belonging to this block, and so whether anything
-    /// is soloed is settled for the whole cycle rather than discovered part-way
-    /// through it, which is what lets a monitor know it is carrying the cue
-    /// before the mix has reached it.
     pub(crate) fn advance_dynamics(&mut self, cycle_nanos: u64) {
         // Plugin parameters are polled in the same pass as every fader, so all
         // of a block's configuration is settled before any of it is processed.
@@ -623,14 +497,10 @@ impl Processor {
         let smoothing_alpha = self.smoothing_alpha;
         let duration = self.duration;
 
-        // Pass zero: the tape.
-        //
-        // Ahead of every fader because it decides two things the rest of the
-        // cycle reads: whether anything is capturing, and which block each
-        // playing track contributes. Both have to be one answer for the whole
-        // cycle — a strip walked early and one walked late disagreeing about
-        // whether the tape was rolling would put half a block in a take — which
-        // is exactly why solo is settled here too.
+        // Pass zero: the tape. Ahead of every fader because it decides whether
+        // anything is capturing and which block each playing track contributes, and
+        // both have to be one answer for the whole cycle. Solo is settled here for
+        // the same reason.
         if let Some(tape) = &self.tape {
             let (running, seek) = tape.poll(&mut self.generation);
             self.transport = running;
@@ -664,14 +534,10 @@ impl Processor {
             ..
         } = self;
 
-        // Pass one: read every fader's control cell without setting a target.
-        //
-        // Every strip that carries a solo switch contributes to this, which is
-        // every strip the surface draws one on: both sides of the graph, every
-        // bus, and every send into a bus. It is a pass of its own because an
-        // in-place solo pulls down every strip that is not part of the solo, so
-        // no strip's target can be settled until all of them have been read.
-        // Nothing is recomputed later: `poll` leaves what it folded behind.
+        // Pass one: read every fader's control cell without setting a target. A pass
+        // of its own because an in-place solo pulls down every strip that is not
+        // part of the solo, so no target can be settled until all are read. Nothing
+        // is recomputed later — `poll` leaves what it folded behind.
         let mut soloed = false;
 
         for d in inputs.iter_mut() {
@@ -703,34 +569,18 @@ impl Processor {
         solo.active = soloed;
         solo.begin(duration);
 
-        // Settled for the whole cycle, so every strip below is dimmed by the
-        // same amount and a strip soloed part-way through cannot leave half the
-        // mixer pulled down and half of it not. Unity unless an in-place solo is
-        // actually engaged, which is what makes the whole of the pass below free
-        // on a mixer that is not soloing.
+        // Settled for the whole cycle, so a strip soloed part-way through cannot
+        // leave half the mixer pulled down. Unity unless an in-place solo is
+        // engaged, which makes the pass below free on a mixer that is not soloing.
         let dim = solo.in_place_dim();
 
-        // Pass two: which strips an in-place solo leaves standing.
-        //
-        // Not simply "the ones that are soloed". Soloing an input has to be
-        // *heard*, and the only way it reaches a speaker is through a send, a
-        // bus and an output; pulling those down because they were not the thing
-        // soloed would silence the very strip that was. So a strip is open when
-        // anything on its path is soloed or solo safe, which propagates both
-        // ways: a soloed send opens the source feeding it, and a soloed bus
-        // opens every send into it.
-        //
-        // Where the dim is then *applied* is once per path, at its source. A
-        // send whose input has already been pulled down is left alone, because
-        // dimming it again would take the dim twice and a partial dim would come
-        // out twice as deep as it was set to. For the same reason buses and
-        // output ports are never dimmed at all: everything reaching a bus that
-        // is not part of the solo has already been dimmed on the way in.
-        //
-        // One consequence worth naming: soloing an *output* port does nothing in
-        // place. An output is where the mix leaves rather than a source in it,
-        // and there is nothing upstream of it that soloing it identifies. It
-        // still feeds the cue, which is where an output solo means something.
+        // Pass two: which strips an in-place solo leaves standing. Not simply the
+        // soloed ones — a soloed input is only heard through a send, a bus and an
+        // output — so a strip is open when anything on its path is soloed or solo
+        // safe, which propagates both ways. The dim is applied once per path, at
+        // its source, or a partial dim would be taken twice; buses and outputs are
+        // never dimmed for the same reason. Soloing an output therefore does
+        // nothing in place, though it still feeds the cue.
         for d in inputs.iter_mut() {
             d.solo_open = d.dynamics.cued();
         }
@@ -788,11 +638,10 @@ impl Processor {
                     continue;
                 };
 
-                // The send is the second place a path can be cut, and the only
-                // one that matters when its source is staying up: an input open
-                // because it is soloed into *one* bus still has to be pulled out
-                // of every other bus it feeds. An input that is already dimmed
-                // needs no second cut.
+                // The send is the second place a path can be cut: an input open
+                // because it is soloed into one bus still has to be pulled out of
+                // every other bus it feeds. An already-dimmed input needs no second
+                // cut.
                 let dim = if link.solo_open || !input.solo_open {
                     1.0
                 } else {
@@ -807,11 +656,6 @@ impl Processor {
 
     /// Phase 1: give every input port exactly one `duration`-long block of
     /// audio.
-    ///
-    /// The buffer is zeroed first, so a port whose sources all missed this cycle
-    /// contributes silence rather than stale audio, and every consumer
-    /// downstream sees the same fixed-length block regardless of what the
-    /// sources did.
     pub(crate) fn read_inputs(
         &mut self,
         transport: &mut dyn Transport,
@@ -852,11 +696,9 @@ impl Processor {
 
         transport.inputs(cycle, &mut |port, deliveries| {
             let Some((slot, channel)) = input_channels.get(port) else {
-                // Not a strip's, and there is nothing else it could be: every
-                // port livemix reads is a port of the desk, control ports
-                // included. The ear that used to be found here had a port of
-                // its own on the node, made by the backend and on no strip; see
-                // [`Ear`] for why that went.
+                // Not a strip's, and there is nothing else it could be: every port
+                // livemix reads is a port of the desk, control ports included. See
+                // [`Ear`].
                 return;
             };
 
@@ -881,16 +723,10 @@ impl Processor {
                 return;
             }
 
-            // **Whether this is the first thing to reach the channel this cycle,
-            // not the first delivery of this port.** More than one transport port
-            // may carry one strip channel — a strip patched to two capture
-            // devices is exactly that — and the two have to sum. Deciding it per
-            // port made the second one start over and copy across what the first
-            // had put there, so patching a second device silently replaced the
-            // first instead of adding to it.
-            //
-            // `active` is cleared for every channel at the top of the cycle and
-            // set below, so it is already the question being asked.
+            // Whether this is the first thing to reach the channel this cycle, not
+            // the first delivery of this port: more than one transport port may
+            // carry one strip channel, and the two have to sum. `active` is cleared
+            // per channel at the top of the cycle and set below.
             let first = !d.active;
 
             // The first writer lays down the whole block, so it is not cleared
@@ -914,18 +750,11 @@ impl Processor {
             while let Some(delivery) = deliveries.next() {
                 let input = match delivery {
                     Delivery::Block(input) => input,
-                    // **Taken and nothing else: no sum, no ramp, no fader.**
-                    // Everything below this arm is arithmetic on samples, and
-                    // none of it means anything to a message. Merging several
-                    // sources into one channel is the `push` itself, which keeps
-                    // the run ordered as they arrive — so two capture devices
-                    // patched to one MIDI strip interleave for the same reason
-                    // two audio ones sum.
-                    //
-                    // No `mixes`/`delivered` bookkeeping either: those feed the
-                    // rate-deficit diagnostic, and a cycle carrying no messages
-                    // is the ordinary state of a MIDI port rather than a
-                    // shortfall.
+                    // Taken and nothing else: no sum, no ramp, no fader, none of which
+                    // means anything to a message. Merging sources is the `push`
+                    // itself, which keeps the run ordered as they arrive. No
+                    // `mixes`/`delivered` bookkeeping either — a cycle carrying no
+                    // messages is the ordinary state of a MIDI port.
                     Delivery::Events(source) => {
                         source.drain(&mut |event| {
                             // Read before the push, which takes the borrow: the
@@ -933,14 +762,10 @@ impl Processor {
                             // branch on a path that was already touching it.
                             event_peak = event_peak.max(event_velocity(event.kind, event.data));
 
-                            // **Heard as well as metered, on a control port.**
-                            // The copy is what the pass between cycles drains
-                            // and acts on; the push below is what keeps the
-                            // strip's MIDI meter reading, which is the one
-                            // thing a control port's reduced strip still draws.
-                            // Nothing routes it — the matrix voids every
-                            // crosspoint on the row — so this is where a
-                            // control message stops.
+                            // Heard as well as metered on a control port: the copy is
+                            // what the pass between cycles drains, and the push keeps
+                            // the strip's MIDI meter reading. Nothing routes it, so
+                            // this is where a control message stops.
                             if let Some(ear) = ear.as_mut() {
                                 ear.hear(event);
                             }
@@ -961,11 +786,9 @@ impl Processor {
                     }
                 };
 
-                // A chunk of no samples is a peer taking no part in this cycle --
-                // a stream paused, draining, or not yet rolling -- rather than a
-                // block that arrived truncated. Read as a short block it ticked
-                // `input_size_mismatch`, which says a rate or quantum
-                // disagreement and is the wrong thing to go looking for.
+                // A chunk of no samples is a peer taking no part in this cycle rather
+                // than a truncated block; read as short it ticks
+                // `input_size_mismatch`, which points at a rate disagreement.
                 if input.is_empty() {
                     window.input_inactive += 1;
                     continue;
@@ -1454,12 +1277,6 @@ impl Processor {
     }
 
     /// Re-establish which ports anything is keyed off.
-    ///
-    /// Recomputed from every chain rather than accumulated as chains are
-    /// attached, because a source stops being wanted the moment the last plugin
-    /// naming it is removed or repointed, and a set that only ever grew would go
-    /// on copying a port nothing reads. Control plane only: this is where the
-    /// per-cycle cost of the whole feature is decided.
     pub(crate) fn refresh_sidechains(&mut self) {
         let wanted = self
             .inputs
@@ -1475,11 +1292,6 @@ impl Processor {
 
     /// Re-establish which plugin outputs have to be rendered, and where each of
     /// them is delivered.
-    ///
-    /// Recomputed from every chain for the same reason [`Self::refresh_sidechains`]
-    /// is: an output stops being wanted the moment the last thing naming it is
-    /// removed or repointed, and a set that only ever grew would go on rendering
-    /// a signal nothing reads. Control plane only.
     pub(crate) fn refresh_taps(&mut self) {
         let hosts = || {
             let inputs = self
@@ -1558,27 +1370,6 @@ impl Processor {
     }
 
     /// Re-establish which output ports anything can reach.
-    ///
-    /// **A port nobody outside has linked is still a port.** An output takes
-    /// part in the cycle because a buffer was acquired for it — which is to say
-    /// because something out in the graph is reading it — and a livemix output
-    /// with no links is one nothing ever reads. So it was skipped whole: the
-    /// buses routed into it summed into nothing, its chains never ran, and its
-    /// meter sat at the bottom while the mix reached it perfectly well. What
-    /// that looked like from the surface is an output receiving nothing, and it
-    /// is the reason an effect could not be set up on a channel before it was
-    /// patched — which is the order anyone actually works in.
-    ///
-    /// The one output that genuinely has nothing to do is the one nothing can
-    /// reach: no bus routed in, no plugin tap aimed at it, and no lane playing
-    /// into it. That is a fact about the control plane's own lists, so it is
-    /// settled here rather than asked by a process callback that would have to
-    /// walk every bus before it knew whether to zero a buffer.
-    ///
-    /// Restated on every pass rather than behind a dirty flag, for the reason
-    /// `refresh_tracks` is: three unrelated things move it — a bus route, a
-    /// plugin tap, a lane's target — and a flag would have to be set at every
-    /// point any of them can change.
     pub(crate) fn refresh_feeds(&mut self) {
         let Processor {
             inputs,
@@ -1624,20 +1415,6 @@ impl Processor {
     }
 
     /// Phase 3¼: sum every direct out into the output port it names.
-    ///
-    /// A direct out is an input port delivered straight to an output port with
-    /// no bus in between, taken at whichever of the source strip's four points
-    /// the route names ([`api::DIRECT_OUT_INSERTION`] until one is chosen). It
-    /// sums into the
-    /// destination's accumulator exactly as a bus's own destination does, so it
-    /// runs in the same window: after [`Self::acquire_outputs`] has zeroed the
-    /// accumulators and before [`Self::write_outputs`] reads them.
-    ///
-    /// **It carries no gain of its own.** What rides it is the source strip's
-    /// fader, folded in by [`InputPort::source_ramp`] exactly as it is for a
-    /// send — so a direct out fades out with the strip's mute, and an in-place
-    /// solo dims it by dimming the fader it is taken after, with nothing here
-    /// needing to know that solo exists.
     pub(crate) fn deliver_direct(&mut self) {
         let Processor {
             inputs, outputs, ..
@@ -1709,24 +1486,6 @@ impl Processor {
     }
 
     /// Every MIDI direct out, carried and accounted for.
-    ///
-    /// **A pass of its own rather than an arm inside [`Self::deliver_direct`]**,
-    /// and not only because the two share no arithmetic. A MIDI route needs the
-    /// source's messages and the route's own note table at the same time, which
-    /// are two fields of one [`InputPort`] — so the loop has to destructure it
-    /// rather than call methods on it, and that is a different shape from the
-    /// one the audio path is written in. Trying to have both in one loop is a
-    /// borrow of the whole port held across a read of part of it.
-    ///
-    /// A muted source is where this earns its place: cutting a MIDI channel
-    /// mid-chord leaves every note of it sounding on the far synth, which is the
-    /// one way a mute can make a desk *louder*.
-    /// Arm a panic for the next cycle. See [`Processor::midi_panic`].
-    ///
-    /// Called by a backend that has MIDI ports to panic, which is the graph and
-    /// not WASAPI — an endpoint is a rendering or capture device and there is no
-    /// port on one to carry a sequence. The same division `Format::Midi` and
-    /// `Delivery::Events` are already marked under.
     #[cfg_attr(
         not(any(unix, test, feature = "bench")),
         allow(dead_code, reason = "only a graph has a MIDI port to panic")
@@ -1739,13 +1498,6 @@ impl Processor {
     /// Make the ears match the control ports, answering nothing: what is
     /// wanted is the whole set, so this compares rather than being told about
     /// one.
-    ///
-    /// **An ear is kept where its port is still a control port**, which is what
-    /// makes renaming one, rewiring it or replugging the controller behind it cost
-    /// nothing: what an ear buffers belongs to the port, and the port has not
-    /// gone anywhere. What it heard and nobody drained goes only when the port
-    /// stops being a control port — and that is right, because those messages
-    /// say where a knob was on something this desk no longer reads as control.
     #[cfg_attr(
         not(any(unix, test, feature = "bench")),
         allow(dead_code, reason = "only a graph has a port to listen on")
@@ -1762,18 +1514,6 @@ impl Processor {
 
     /// Queue one message for a feedback port, dropping it where there is
     /// nothing to say it on.
-    ///
-    /// Answers whether it was taken, which is what the control plane compares
-    /// its own bookkeeping against: a value it believes it has sent and has not
-    /// would be a fader that never gets told again.
-    ///
-    /// **Held until the cycle has begun, not pushed straight at the channel.**
-    /// A feedback port is a MIDI output strip, so the ordinary output pass
-    /// acquires it and publishes what its channel holds — but that pass calls
-    /// `PortChannel::begin` first, which empties the channel's events. A
-    /// message written into the channel from here would be wiped before it went
-    /// anywhere, and nothing would say so: the port is acquired, the publish
-    /// succeeds and it carries nothing. See [`Processor::told`].
     #[cfg_attr(
         not(any(unix, test, feature = "bench")),
         allow(dead_code, reason = "only a graph has a port to speak on")
@@ -1807,18 +1547,6 @@ impl Processor {
     }
 
     /// Hand what every ear heard to the control plane.
-    ///
-    /// **Called between cycles and not in one.** Everything worth doing with a
-    /// control message needs the model — which mappings answer to it, what the
-    /// control it moves is worth now — and the cycle may not take a lock to find
-    /// out. See [`Ear`].
-    ///
-    /// `dropped` is what an ear could not hold. It is reported here rather than
-    /// counted into [`crate::shared::Health`] because it is not an xrun: those
-    /// are signal handed to livemix that did not come out the other side, and
-    /// nothing an ear hears was ever going anywhere. What it means is a controller
-    /// talking faster than the desk is reading, which is a thing to say once and
-    /// out loud rather than a lane on a meter.
     #[cfg_attr(
         not(any(unix, test, feature = "bench")),
         allow(dead_code, reason = "only a graph has a port to listen on")
@@ -1985,11 +1713,6 @@ impl Processor {
     }
 
     /// Phase 3½: sum every rendered plugin tap into the output port it names.
-    ///
-    /// Between the bus mix and the output pass, which is the only window in
-    /// which an output port's accumulator both exists and has not yet been
-    /// read; see [`Taps`] for which hosts that puts in time this cycle and
-    /// which one block behind.
     #[inline]
     pub(crate) fn deliver_taps(&mut self) {
         if self.taps.is_empty() {
@@ -2003,14 +1726,6 @@ impl Processor {
     /// Phase 2: acquire a PipeWire buffer for every output port that is
     /// instantly ready, and zero the mix accumulator of every port that takes
     /// part in this cycle.
-    ///
-    /// The two are not the same set, and that is the point. An output with no
-    /// free buffer right now has nothing to publish into: there is nothing to
-    /// wait for inside a realtime cycle, so it is counted as an xrun and its
-    /// channel sits the cycle out. An output nobody outside has *linked* has
-    /// nothing to publish to at all, and is still mixed into, metered and run
-    /// through its chains, because the accumulator is livemix's own; see
-    /// [`Self::refresh_feeds`].
     pub(crate) fn acquire_outputs(
         &mut self,
         alloc: &bumpalo::Bump,
@@ -2179,15 +1894,6 @@ impl Processor {
 
     /// Phase 3: sum every enabled route into the accumulator of the output port
     /// it feeds.
-    ///
-    /// Because the inputs are already read and the outputs already acquired,
-    /// this is a pure in-memory mix: no route can arrive too late for the buffer
-    /// it feeds, and no output can be finalized before a route reaches it.
-    ///
-    /// A bus is mixed once: its sources summed into one signal at its own
-    /// width, run through the bus strip, and then handed to each of its
-    /// destinations. Its fader, its chains and its meter all act on the one
-    /// signal the bus actually has.
     pub(crate) fn mix_buses(&mut self, spectrum: &SpectrumConfig) {
         let duration = self.duration;
 
@@ -2220,20 +1926,6 @@ impl Processor {
 
     /// Every MIDI bus: its sources merged into it, and it merged into its
     /// destinations.
-    ///
-    /// **A merge point is what a bus already is with the summing taken out.**
-    /// The two halves are the same operation in the two directions the audio
-    /// path also runs in, and neither carries a fader: there is no gain to apply
-    /// to a note, and the balance, the chains, the analyzer and the taps are all
-    /// arithmetic over samples that a sequence has none of.
-    ///
-    /// **Both halves in one pass, and in this order.** A bus is a *point*
-    /// things meet at, so everything routed into it has to have arrived before
-    /// any of it leaves — which is exactly what the audio path's own
-    /// phase order says, and is why a bus cannot be merged one source at a time.
-    ///
-    /// Run after the direct outs so a destination fed by both a route and a bus
-    /// takes them in the order the audio one does.
     pub(crate) fn merge_buses(&mut self) {
         let Processor {
             inputs,
@@ -2344,17 +2036,6 @@ impl Processor {
 
     /// Phase 4: run the output chains, apply the fader, meter, mute, and hand
     /// each acquired buffer back to PipeWire.
-    ///
-    /// Runs in two passes. The first finishes each port as a whole, because a
-    /// stereo plugin needs both of its channels at once and the acquired buffers
-    /// arrive one channel at a time; the second is nothing but the handover.
-    ///
-    /// The first pass itself goes round twice: every port that is not a monitor,
-    /// and then every port that is. A soloed output feeds the cue as its own
-    /// strip is walked, so the cue is only complete once all of them have been;
-    /// a monitor handed it any earlier would carry whatever part of it had
-    /// arrived by then, which would depend on nothing but the order the ports
-    /// happened to be in.
     pub(crate) fn write_outputs(
         &mut self,
         transport: &mut dyn Transport,
@@ -2416,11 +2097,9 @@ impl Processor {
                 continue;
             };
 
-            // The transport reports peers that had not read the block they were
-            // given before this one replaced it. Nothing else observes that: a
-            // buffer was free, the publish succeeded, and the pool never ran
-            // dry, so every other counter stays at zero while whole cycles are
-            // dropped unread by a sink that cannot keep pace.
+            // Peers that had not read the block they were given before this one
+            // replaced it. Nothing else observes that: a buffer was free and the
+            // publish succeeded, so every other counter stays at zero.
             let stalled = if carries_events(c.format) {
                 // What did not fit leads the next cycle rather than being lost;
                 // `commit` is where that is decided, and the count is the whole
@@ -2428,11 +2107,9 @@ impl Processor {
                 let (published, stalled) = transport.publish_events(acquired, &c.events);
                 c.events.commit(published);
 
-                // A message this channel gave up on — one larger than any buffer
-                // could hold, or one that arrived at a channel already holding
-                // all it is provisioned for. Counted with the xruns because that
-                // is what it is: signal that was handed to livemix and did not
-                // come out the other side.
+                // A message this channel gave up on: too large for any buffer, or
+                // arriving at a channel already full. Counted with the xruns, being
+                // signal that went in and did not come out.
                 window.output_events_dropped += u64::from(c.events.take_dropped());
                 stalled
             } else {
@@ -2465,17 +2142,6 @@ impl Processor {
     }
 
     /// Publish any analyzed target whose filter bank has advanced by a hop.
-    ///
-    /// The comparatively expensive transform is confined to this once-per-cycle
-    /// pass (the hot path only accumulates samples), and it runs only for
-    /// targets that opted in, so a mix with no analyzers enabled pays nothing
-    /// beyond the branch. The engine's scratch buffers are reused across every
-    /// target, so no allocation happens here.
-    ///
-    /// A target that was fed nothing this cycle is advanced over the same length
-    /// of silence first, so a signal that stops decays away instead of leaving
-    /// its last frame in the shared cell for the UI to keep drawing. See
-    /// [`Analysis::idle`].
     pub(crate) fn compute_spectra(&mut self, config: &SpectrumConfig) {
         let duration = self.duration;
 
@@ -2489,11 +2155,9 @@ impl Processor {
             ..
         } = self;
 
-        // Every plugin chain is walked alongside the strip that hosts it: a
-        // plugin's bank runs down to silence for exactly the reasons a strip's
-        // does (a port that lost its format, a chain that was bypassed), and
-        // one left holding its last frame would draw a spectrum of a signal that
-        // stopped.
+        // Every plugin chain is walked alongside its host strip: a bank runs down to
+        // silence for the reasons a strip's does, and one left holding its last
+        // frame would draw a spectrum of a signal that stopped.
         for d in inputs.iter_mut() {
             d.analysis.idle(duration, config);
             d.analysis.compute(spectrum);
@@ -2572,43 +2236,26 @@ impl Processor {
     }
 
     /// Process one graph cycle.
-    ///
-    /// The cycle is strictly linear: read every input, acquire the outputs that
-    /// are ready, mix, then write. Every buffer involved is exactly
-    /// `node.duration` samples long, so the phases can be reasoned about, and
-    /// metered, independently of each other.
     #[cfg_attr(feature = "timings", tracing::instrument(skip(self, alloc, transport)))]
     pub(crate) fn process(
         &mut self,
         alloc: &bumpalo::Bump,
         transport: &mut dyn Transport,
     ) -> Result<()> {
-        // A cycle we were not triggered for is not ours to run, and not ours to
-        // end either: the previous cycle's output buffers have not been
-        // recycled, so anything acquired here would be stranded, and the
-        // activation status belongs to whoever *is* running this cycle. Wait for
-        // the next wakeup. See `ClientNode::end_process`.
+        // A cycle we were not triggered for is not ours to run or to end: the
+        // previous cycle's buffers are not recycled, so anything acquired here
+        // would be stranded. See `ClientNode::end_process`.
         if !transport.start_cycle()? {
             return Ok(());
         }
 
         let _flush_denormals = FlushDenormals::new();
 
-        // **A cycle livemix cannot run is skipped, not fatal.**
-        //
-        // Both of these used to end the audio thread, and with it audio for the
-        // life of the process: the mixer went on running, answering its sockets,
-        // with nothing on any surface saying more than a log line. Neither is a
-        // structural fault. A clock that has not been reported yet is a
-        // not-yet-state, and a quantum past the limit is a *daemon
-        // configuration* — `MAX_BLOCK_FRAMES` matches PipeWire's default
-        // `clock.quantum-limit`, and a daemon set higher is something met in the
-        // field. Both clear themselves the moment the graph comes back.
-        //
-        // Counted rather than logged, per the standing rule for the realtime
-        // path: a log line per cycle is formatting (and allocation) at up to a
-        // kilohertz, where `cycles_skipped` is one add and appears in the tray,
-        // the status bar and the DSP window like every other fault.
+        // A cycle livemix cannot run is skipped, not fatal: neither an unreported
+        // clock nor a quantum past `MAX_BLOCK_FRAMES` (PipeWire's default
+        // `clock.quantum-limit`) is a structural fault, and both clear themselves
+        // when the graph comes back. Counted rather than logged, per the rule for
+        // the realtime path: a log line per cycle is formatting at a kilohertz.
         let Some(clock) = transport.clock() else {
             self.window.cycles_skipped += 1;
             transport.end_cycle()?;
@@ -2675,15 +2322,10 @@ impl Processor {
         // analysis enabled.
         time_it!(compute_spectra, self.compute_spectra(&spectrum_config));
 
-        // What the disk cost this cycle, folded in beside the faults the graph
-        // causes. Counted where they happen — a ring that would not take a block
-        // and one that had none to give are both noticed in the callback — and
-        // read here so there is one place the window is assembled.
-        //
-        // They are xruns in the same sense the others are, and deliberately not
-        // logged instead: a fault that is only a log line is one nothing on
-        // screen ever shows, and the tray, the status badge and the DSP window
-        // are all read for exactly this question.
+        // What the disk cost this cycle, beside the faults the graph causes.
+        // Counted where they happen and read here, so there is one place the window
+        // is assembled. Xruns in the same sense the others are, and counted rather
+        // than logged for the same reason.
         self.window.track_overruns = self
             .window
             .track_overruns
@@ -2694,14 +2336,9 @@ impl Processor {
             .track_underruns
             .saturating_add(self.playbacks.starved());
 
-        // The playhead moves by exactly what this cycle processed, and it moves
-        // *after* the cycle rather than before it: what was captured and what
-        // was played this block belong at the position the block started at, so
-        // a take begun on the press of record starts at the frame the press
-        // named rather than one block past it.
-        //
-        // Published unconditionally, so a seek while stopped is reported at once
-        // rather than waiting for the tape to roll.
+        // The playhead moves by what this cycle processed, and after the cycle: what
+        // was captured and played belongs at the position the block started at.
+        // Published unconditionally, so a seek while stopped is reported at once.
         if let Some(tape) = &self.tape {
             if self.transport.playing {
                 self.position = self.position.saturating_add(duration as u64);
@@ -2710,12 +2347,9 @@ impl Processor {
             tape.publish(self.position);
         }
 
-        // Roughly once per second, fold the window's health into the monotonic
-        // cumulative counters published to shared state (via the timings
-        // channel) independently of whether debug logging is enabled. These
-        // only ever go up: "reset" moves a baseline that `get_timings`
-        // subtracts, so nothing here is ever told to zero them, and a clear
-        // cannot race a cycle.
+        // Roughly once per second, fold the window's health into the cumulative
+        // counters published to shared state. These only ever go up: a reset moves
+        // a baseline `get_timings` subtracts, so a clear cannot race a cycle.
         if self.report_diag {
             self.report_accum_nanos = 0;
             self.report_diag = false;
