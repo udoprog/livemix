@@ -1,19 +1,4 @@
 //! What a plugin parameter is worth, as a position, and as it reads on screen.
-//!
-//! A parameter is a float with a range and a unit, and every surface that offers
-//! one has to answer the same three questions about it: where along its travel
-//! this value sits, what value a position on that travel means, and what to
-//! print beside it. Those answers live here rather than beside any one of the
-//! surfaces asking, because a parameter drawn as a slider in the effects window
-//! and as a knob on a control surface is the *same* parameter: the two reading
-//! differently is the drift `plugin_curve` exists to prevent from the other
-//! direction, where a curve is evaluated with the very functions the audio
-//! backend runs.
-//!
-//! The mappings are not linear, and that is the point of having them in one
-//! place. A frequency moves logarithmically because that is how it is heard; a
-//! bipolar gain reaching down to silence is split, so its deep tail cannot crowd
-//! out the region the control is actually used in.
 
 use dsp::{ParamDesc, Unit};
 
@@ -22,29 +7,15 @@ use dsp::{ParamDesc, Unit};
 pub(crate) const STEPS: f64 = 1000.0;
 
 /// The share of a deep gain slider's travel spent below [`dsp::DEEP_CUT_DB`].
-///
-/// Everything under that line is one gesture, taking the band, the output or
-/// the makeup out of circuit entirely, so it needs enough travel to be
-/// reachable and no more. The rest of the slider keeps the resolution it had
-/// when the range stopped at -24 dB.
 pub(crate) const DEEP_SHARE: f64 = 0.25;
 
 /// Whether this parameter reaches so far below zero that a slider linear in
 /// decibels would spend most of its travel on cuts nobody dials in by ear.
-///
-/// Only a *bipolar* gain qualifies. A threshold runs from silence up to zero
-/// and is used across its whole span, so it stays linear, which is also how
-/// every other compressor's threshold behaves.
 pub(crate) fn is_deep_db(param: &ParamDesc) -> bool {
     matches!(param.unit, Unit::Db) && param.max > 0.0 && param.min < dsp::DEEP_CUT_DB
 }
 
 /// A parameter's value as a slider position.
-///
-/// Frequencies move logarithmically, because that is how they are heard and how
-/// the analyzer they are drawn over lays them out. A gain that reaches down to
-/// silence is split in two, so its deep tail cannot crowd out the region the
-/// control is actually used in. Everything else is linear.
 pub(crate) fn to_slider(param: &ParamDesc, value: f32) -> f64 {
     let (min, max, value) = (param.min as f64, param.max as f64, value as f64);
 
@@ -124,14 +95,6 @@ pub(crate) fn format_value(param: &ParamDesc, value: f32) -> String {
 }
 
 /// How many whole steps this parameter's travel has.
-///
-/// [`to_slider`] and [`from_slider`] answer for the continuous ones; a
-/// parameter that counts things, picks from a list or is simply on or off has a
-/// travel of its own and no business being interpolated to a thousandth. The
-/// three below generalize the pair above to every unit, and they are what both
-/// the resolver and a knob's own readout go through — a control and the label
-/// under it disagreeing about the same position is the one bug this shape makes
-/// impossible.
 pub(crate) fn steps(param: &ParamDesc) -> i32 {
     match param.unit {
         Unit::Bool => 1,
@@ -160,10 +123,6 @@ pub(crate) fn value_at(param: &ParamDesc, position: i32) -> f32 {
 }
 
 /// A readable name for a parameter key.
-///
-/// The keys are structured for storage, `band[0].gain`, and that structure is
-/// exactly what makes a good label once the punctuation is turned back into
-/// words.
 pub(crate) fn label_of(key: &str) -> String {
     let mut out = String::with_capacity(key.len() + 4);
 
