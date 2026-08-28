@@ -1,13 +1,6 @@
 //! The routing window: **one matrix**, every source down the side against every
 //! destination across the top, and the pairings the model has no route for drawn
 //! and greyed rather than left out.
-//!
-//! Driven the way a hand drives it — unlock the controller, make the ports, open
-//! the routing window and tick the crosspoint — because that is the whole of
-//! what the feature is on screen. What it asserts beyond the tick is the reload:
-//! everything a browser shows after an edit is its own local copy, so a test that
-//! never reloads cannot tell a stored route from one that only ever existed on
-//! that page.
 
 use e2e::TestDriver;
 use e2e::prelude::*;
@@ -80,12 +73,6 @@ async fn add_ports(driver: &TestDriver, inputs: usize, outputs: usize) -> Result
 
 /// One mono input against one mono output is one crosspoint of the matrix, and
 /// pressing it is the whole of making a direct out.
-///
-/// The count is asserted as well as the state, because a direct out is now a
-/// *kind* of cell rather than a matrix of its own: exactly one pairing in the
-/// window joins an input port to an output port, so a rectangle that had quietly
-/// started offering the same route twice would still pass an "it turned on"
-/// check.
 #[tracing::instrument(skip_all)]
 pub async fn a_direct_out_is_one_tick_between_two_ports(
     driver: &mut TestDriver,
@@ -108,14 +95,9 @@ pub async fn a_direct_out_is_one_tick_between_two_ports(
     driver.press_nth(DIRECT_CELL, 0).await?;
     driver.wait_count(DIRECT_ON, 1).await?;
 
-    // **And it is the server's, not the page's.** A reload is the only way
-    // to ask what was actually stored; the browser that made the edit is
-    // showing its own local copy until then.
-    //
-    // Waited for by the matrix rather than by `data-page`: that is written
-    // by the *mixer*, and the routing window docks centre, so it comes back
-    // in front of the mixer in the box they share and the mixer never
-    // renders. The thing waited for is the thing asserted either way.
+    // And it is the server's, not the page's: a reload is the only way to ask what
+    // was stored. Waited for by the matrix rather than `data-page`, which is
+    // written by the mixer — the routing window comes back in front of it.
     driver.reload().await?;
     driver.wait_count(DIRECT_ON, 1).await?;
 
@@ -146,13 +128,6 @@ async fn make_stereo(driver: &TestDriver, count: usize) -> Result<()> {
 
 /// **A stereo thing is one line until it is opened, and a tick on it routes the
 /// obvious way.**
-///
-/// Both axes were expanded a channel at a time, so a desk of stereo channels was
-/// a matrix with twice as many rows and columns as it had things in it, and the
-/// commonest routing there is — join these two — was four presses in a quadrant.
-/// It is one press now, and what it writes is `ChannelMap::AUTO`: the natural
-/// fold, which for two stereo ports is the diagonal. Opening the run afterwards
-/// is how that is read back.
 #[tracing::instrument(skip_all)]
 pub async fn a_stereo_thing_is_one_row_until_it_is_opened(
     driver: &mut TestDriver,
@@ -194,12 +169,6 @@ pub async fn a_stereo_thing_is_one_row_until_it_is_opened(
 }
 
 /// **How far a matrix has been unfolded is the session's, not the page's.**
-///
-/// It was the component's alone, which is two things wrong at once: a stereo bus
-/// opened on one screen stayed collapsed on the screen beside it, and closing
-/// the window forgot the lot. It is on the window's own row now, beside the
-/// kinds the bar decides, so a reload — the only way to ask what the *server*
-/// holds — brings the window back opened exactly as far as it was left.
 #[tracing::instrument(skip_all)]
 pub async fn what_the_matrix_has_opened_out_is_the_sessions(
     driver: &mut TestDriver,
@@ -235,9 +204,6 @@ pub async fn what_the_matrix_has_opened_out_is_the_sessions(
 
 /// A stereo port opened out is routed a channel at a time on both axes, so two
 /// stereo ports meet in four crosspoints and each is its own decision.
-///
-/// This is what makes a direct out a *routing* rather than a connection: a left
-/// input can be sent to a right output without touching the other three.
 #[tracing::instrument(skip_all)]
 pub async fn a_direct_out_is_routed_a_channel_at_a_time(
     driver: &mut TestDriver,
@@ -267,12 +233,6 @@ pub async fn a_direct_out_is_routed_a_channel_at_a_time(
 }
 
 /// **What cannot be joined is drawn and greyed, not left out.**
-///
-/// A window holding one input, one output and the bus a fresh livemix comes up
-/// with is two rows against two columns: the bus is a source *and* a
-/// destination, and the cell where it meets itself is a pairing the model has no
-/// route for. A hole there would be read as a place the eye has lost its column;
-/// a greyed cell is an answer, and it carries the reason on its own `title`.
 #[tracing::instrument(skip_all)]
 pub async fn a_pairing_with_no_route_is_drawn_and_greyed(
     driver: &mut TestDriver,
@@ -317,19 +277,6 @@ const TO_PORTS: &str = "[data-test='routing-to-ports']";
 const TO_BUSES: &str = "[data-test='routing-to-buses']";
 
 /// **Each side of the matrix answers on its own, and every press answers.**
-///
-/// Every route in the mixer in one matrix is the whole of what the window is
-/// for, and it is also the reason it can be more than a screenful: a hand
-/// looking at where the inputs go has to read past every bus to find them. The
-/// bar was one set of kinds answering for *both* ends of every matrix in a
-/// stack, so with exactly two showing neither of them could be turned off and
-/// every button was either on and disabled or off. It is two runs now, one per
-/// axis — and a bus can be a source without being a destination, which the
-/// single answer could not say at all.
-///
-/// A side may be emptied outright: a route is a pairing, so an axis with nothing
-/// on it has no crosspoints to offer, and what the window draws there is a note
-/// saying so. The press that emptied it is the way back.
 #[tracing::instrument(skip_all)]
 pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
     driver: &mut TestDriver,
@@ -443,11 +390,6 @@ pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
 }
 
 /// An effect on the axes of the matrix, and the two kinds of tick it brings.
-///
-/// It is a line *inside its host channel's group*, drawn as the strip's own
-/// effects rail draws a slot — the same `chain-slot`, the same power button, the
-/// same pre-fader tint. Its outputs run down the source axis and its detector
-/// stands across the destination one, so `EFFECT` counts the rows.
 const EFFECT: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from']";
 const EFFECT_COLUMN: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='to']";
 const SLOT: &str = "[data-test='routing-line'][data-kind='effect'] chain-slot";
@@ -457,12 +399,6 @@ const TAP_CELL: &str = "[data-test='routing-tap-cell'] .link-toggle";
 const TAP_ON: &str = "[data-test='routing-tap-cell'] .link-toggle.on";
 
 /// The press on a channel that reveals the effects running on it.
-///
-/// One press, both axes: a channel showing its effects grows a *group* on the
-/// far side too — an input port has no destination line of its own, but its
-/// detectors are destinations — and that group offers the same press. So a test
-/// pressing more than one of these has to say which side it is reading, or the
-/// second press lands on the far half of the first channel.
 const SHOW_FX: &str = "[data-test='routing-fx']";
 const SHOW_FX_FROM: &str = "[data-axis='from'] [data-test='routing-fx']";
 
@@ -492,15 +428,6 @@ async fn add_plugin(driver: &TestDriver, index: usize, kind: &str) -> Result<()>
 
 /// **An effect belongs to the channel it runs on, and is hidden until asked
 /// for.**
-///
-/// It was a top-level run named "Compressor on input1", standing wherever the
-/// effects happened to fall in the order — the one thing on an axis that was not
-/// a channel, named after a channel already three rows above it. It is a line
-/// inside that channel's group now, revealed by a press on the channel, and the
-/// press shows it on **both** axes at once: its outputs down the source side,
-/// its detector across the destination one. Which is what makes keying a
-/// compressor that lives on an input strip possible at all, since an input port
-/// has no column of its own to hang a detector from.
 #[tracing::instrument(skip_all)]
 pub async fn an_effect_is_shown_on_the_channel_it_runs_on(
     driver: &mut TestDriver,
@@ -570,11 +497,6 @@ pub async fn an_effect_is_shown_on_the_channel_it_runs_on(
 }
 
 /// **The slot carries what the rail's does, and what only the matrix can say.**
-///
-/// The power button is the rail's own, and it is the same fact: a bypassed
-/// effect keeps its place in the order. Beside it is the one thing about an
-/// effect here that is not a routing — whether the strip carries on with what it
-/// produced — and the `⋯` holding what is set once and left.
 #[tracing::instrument(skip_all)]
 pub async fn an_effects_slot_carries_the_rails_own_controls(
     driver: &mut TestDriver,
@@ -639,16 +561,6 @@ pub async fn an_effects_slot_carries_the_rails_own_controls(
 
 /// **A routing window narrowed to one effect shows that effect and nothing
 /// else.**
-///
-/// The filter is what every press that opens the routing *through* an effect
-/// asks for — the effect window's own button, a destination chip in its
-/// outputs panel, the row in its matrix menu — so it is also the default view
-/// arrived at from one. The way back is the titlebar's own clear, exactly as
-/// for a window narrowed to a port or a bus.
-///
-/// What it narrows is the **axes**: the input ports stay, because they are what
-/// can key it, and so do the output ports, because that is where its taps go.
-/// The buses have no end in it at all and leave.
 #[tracing::instrument(skip_all)]
 pub async fn a_routing_window_narrows_to_one_effect(
     driver: &mut TestDriver,
@@ -715,12 +627,6 @@ pub async fn a_routing_window_narrows_to_one_effect(
 
 /// **What an effect is wired to is the matrix; what it *does* is its own
 /// window.**
-///
-/// The way to that window is a **press on the slot**, which is what a press on a
-/// slot does on the strip's own rail too — the same object, the same gesture.
-/// What is left behind the `⋯` is what only the matrix can say: where on the
-/// source strip a key is taken from, which is the third thing a key carries and
-/// the one a cell in the grid has nowhere to say.
 #[tracing::instrument(skip_all)]
 pub async fn an_effects_own_window_and_settings_are_one_press_away(
     driver: &mut TestDriver,
@@ -778,20 +684,6 @@ const VOID_SIGNAL: &str = "[data-test='routing-void'][data-why='routing-void-sig
 
 /// **Samples and messages do not join**, and the matrix says so on every square
 /// where they would have to.
-///
-/// Worth a test of its own because of what it rules *out*, not what it allows.
-/// A rule that lit a MIDI meter on a bus a MIDI port had been routed into reads
-/// as the obvious thing to write and is dead the moment it is written: a send
-/// from a MIDI port to an audio bus is not a route that gets refused when it is
-/// pressed, it is not a route, so `bus.inputs` can never hold a port carrying
-/// the other signal. `components::strip` reads a *setting* instead
-/// (`api::MidiMeter`) because of this, and a reader who does not know it will
-/// grow the routing rule back.
-///
-/// One audio input and one MIDI input against the shipped desk, which is audio.
-/// The count is taken against the buses rather than written down: one send per
-/// destination is the audio row's whole share of the matrix, and the MIDI row
-/// adds none.
 #[tracing::instrument(skip_all)]
 pub async fn a_midi_source_and_an_audio_bus_do_not_join(
     driver: &mut TestDriver,
@@ -850,18 +742,6 @@ const VOID_CONTROL: &str = "[data-test='routing-void'][data-why='routing-void-co
 
 /// **A control port is on the matrix and carries no routes**, which is both
 /// halves of what was asked for and they pull opposite ways.
-///
-/// *"The special control midi port should be visible in input routing"* -- so it
-/// is a port of the desk, drawn where ports are drawn, rather than an endpoint
-/// the backend holds where nothing can see it. And what arrives on one moves
-/// mappings rather than being mixed, so it has no route to offer: every
-/// crosspoint against it is voided, for the reason the signal rule voids its
-/// own. Not a route that is refused when pressed. Not a route.
-///
-/// **The row has to still be there**, which is why this counts the voids rather
-/// than only the sends: a control port that vanished from the matrix would pass
-/// a test that checked only that it had no crosspoints, and would be exactly the
-/// invisibility this is undoing.
 #[tracing::instrument(skip_all)]
 pub async fn a_control_port_is_on_the_matrix_and_carries_no_routes(
     driver: &mut TestDriver,
@@ -869,15 +749,9 @@ pub async fn a_control_port_is_on_the_matrix_and_carries_no_routes(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    // **A plain MIDI channel beside the controllers this session was given.**
-    // One page state gives both readings, which is what makes the two rules
-    // comparable: the routing window covers the mixer, so a test that measured
-    // one rule, went back for the other and measured it would be closing and
-    // reopening a window to compare two numbers.
-    //
-    // The control ports are the *controllers'* own, and there is nothing to
-    // join: making a controller is what makes its port, so what this session
-    // was seeded with is already the arrangement being measured.
+    // A plain MIDI channel beside the controllers this session was given, so one
+    // page state gives both readings and the two rules are comparable. The control
+    // ports are the controllers' own: making a controller makes its port.
     driver.find_one_by(EDIT).await?.click().await?;
     driver.find_one_by(ADD_INPUT).await?.context_click().await?;
     driver.wait_count(ADD_MIDI, 1).await?;
@@ -911,15 +785,9 @@ pub async fn a_control_port_is_on_the_matrix_and_carries_no_routes(
          has fewer cells than the row it should out-void"
     );
 
-    // And it is the port's, not the page's: a keyed setting has to come back.
-    //
-    // **Waited for on the matrix rather than on `page-mix`**, and that is not a
-    // shortcut. `data-page` is written by the mixer and by nothing else (see
-    // `web::e2e`), so a reload that restores the routing window over it never
-    // publishes a page at all -- the window is what renders. Every test that
-    // reloads with this window open has the same shape for the same reason; see
-    // `each_side_of_the_matrix_is_filtered_on_its_own`, which reloads and goes
-    // straight to counting cells.
+    // And it is the port's, not the page's: a keyed setting has to come back. Waited
+    // for on the matrix rather than `page-mix`, which only the mixer writes (see
+    // `web::e2e`), so a reload restoring this window publishes no page at all.
     driver.reload().await?;
     driver.wait_count(MATRIX, 1).await?;
     driver.wait_count(VOID_CONTROL, control_voids).await?;
@@ -929,18 +797,6 @@ pub async fn a_control_port_is_on_the_matrix_and_carries_no_routes(
 
 /// **A MIDI port, and a control port, have to survive a reload**, which is the
 /// one thing nothing ever asked them to do.
-///
-/// A MIDI channel is only reachable through the right-click on Add, and every
-/// test that had ever made one went on to press something rather than to come
-/// back to the page later. So a desk with a MIDI channel on it was never loaded
-/// from storage by a browser in this suite.
-///
-/// **It waits on `page-mix`, so it must not leave the routing window open**, and
-/// that is a fact about `data-page` rather than about MIDI: the mixer is the
-/// only thing that writes it (`web::e2e`), so a reload that restores a window
-/// over the mixer publishes no page and this would wait for one for ever. Every
-/// test that reloads with a window up waits on that window's own contents
-/// instead.
 #[tracing::instrument(skip_all)]
 pub async fn a_midi_port_survives_a_reload(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
     driver.wait_page("page-mix").await?;
@@ -986,15 +842,6 @@ const LINE_MENU_LIVE: &str = "[data-test='routing-line-menu'][data-live='true']"
 
 /// **The ellipsis is on every line of the matrix**, which is the user's rule
 /// for it: *"if you add a context menu on one, add it to all of them"*.
-///
-/// A row where some cells carry a control and others do not is a row whose
-/// columns stop lining up, and a matrix is read by running the eye along a
-/// line. So the count of presses is the count of lines, and the test is a
-/// count rather than a look at one row.
-///
-/// **And it removes**, which is the other half of the press that adds: a matrix
-/// that can make a port and not unmake one sends somebody to another window to
-/// finish what they started.
 #[tracing::instrument(skip_all)]
 pub async fn every_line_of_the_matrix_carries_an_ellipsis(
     driver: &mut TestDriver,
@@ -1057,22 +904,6 @@ const FROM_LINE: &str = "[data-test='routing-line'][data-axis='from']";
 const CONTROLLER_NAMED: &str = "Minilab";
 
 /// **A controller is not a strip, and its ports are named after it.**
-///
-/// A controller owns a MIDI input and, with feedback on, an output — but it is
-/// not a channel of the desk: nothing it carries is mixed, so a fader, a mute
-/// and a place in the run are answers to questions it does not raise. It stood
-/// in the mixer all the same, twice over for a motorised one, under the name the
-/// side gave it ("Input 3") and in a colour nobody chose.
-///
-/// So the count of strips must not move as a controller is made, given motors
-/// and taken away. **Which is the assertion that is easy to pass by accident**,
-/// a desk that made no ports at all passing it just as well — so the other half
-/// is where the ports actually are: a patchbay column apiece, drawn under the
-/// controller's own name, appearing and going with the switch that owns them.
-///
-/// The window is closed to look and opened again to press, because the
-/// controllers window docks over the mixer and only the front window of a box is
-/// drawn. That is what a hand does too.
 #[tracing::instrument(skip_all)]
 pub async fn a_controller_is_made_empty_and_given_its_ports(
     driver: &mut TestDriver,
