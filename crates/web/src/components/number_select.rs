@@ -1,15 +1,4 @@
 //! A number picked from a handful, or typed when none of them is the one.
-//!
-//! [`crate::components::Select`] with the answers filled in as numbers and its
-//! menu given a field, because a count is the one kind of setting whose set of
-//! answers is *nearly* closed: a handful covers what anybody reaches for, and
-//! the one time it does not, the answer is a number and there is nothing to
-//! choose between — it is typed.
-//!
-//! A run of buttons said this before, one per offered number, which is a form
-//! row several controls wide of which all but one are always wrong (see
-//! `Select`'s own argument) and which has no room at all for a number that is
-//! not on it.
 
 use yew::prelude::*;
 
@@ -18,22 +7,14 @@ use crate::l10n::L10n;
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
-    /// What is set now, offered or typed.
     pub(crate) current: usize,
-    /// The numbers on the list, in the order they are read.
     pub(crate) options: Vec<usize>,
-    /// What a typed answer is held to. A field with no bounds is a surface a
-    /// keystroke can give ten thousand rows.
     pub(crate) min: usize,
     pub(crate) max: usize,
-    /// The heading of the menu, which is also what the button is called.
     pub(crate) prompt: AttrValue,
     #[prop_or_default]
     pub(crate) help: Option<AttrValue>,
     pub(crate) onchange: Callback<usize>,
-    /// What a browser test presses the button by. The field beside the list
-    /// answers to the same name with `-custom` on the end, so a test that knows
-    /// one knows the other.
     #[prop_or_default]
     pub(crate) test: Option<AttrValue>,
 }
