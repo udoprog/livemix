@@ -1,63 +1,30 @@
 //! The listening socket, moved without disturbing anybody already connected.
 //!
-//! # Why this is a listener rather than a restart
-//!
 //! `axum::serve` owns its listener for as long as it runs, so the obvious way to
-//! move the address is to stop the server and start another. That is what
-//! [`RestartRequest`](api::RestartRequest) does, and it costs the whole process.
+//! move the address is to restart the server, which costs the whole process (see
+//! [`RestartRequest`](api::RestartRequest)). `with_graceful_shutdown` cannot
+//! stand in for it: its signal serves two purposes, and the same
+//! `signal_tx.closed()` that breaks the accept loop is awaited inside every
+//! connection task, so there is no way to stop accepting without ending every
+//! open websocket. Checked in axum's source rather than inferred from its docs.
 //!
-//! **The obvious way to do it without restarting is `with_graceful_shutdown`,
-//! and it cannot work here. Read this before reaching for it.** Its signal is
-//! one signal, serving two purposes: in `axum-0.8.9/src/serve/mod.rs` the same
-//! `signal_tx.closed()` that breaks the accept loop at line 287 is awaited
-//! inside *every connection task* at line 407, where it calls
-//! `conn.graceful_shutdown()`. So there is no way to stop accepting without also
-//! ending every open websocket — which is precisely the interruption this exists
-//! to avoid, and the one outcome that was ruled out when this was decided.
+//! So the socket moves underneath the server instead: `axum::serve` never stops,
+//! and what it accepts from changes. Nobody connected notices — a listening
+//! socket is only how a connection was made, and closing it does not touch
+//! anything already accepted.
 //!
-//! Checked in axum's source rather than inferred from its documentation, which
-//! describes the intent and not this consequence.
+//! Break before make, which is the opposite of the way datagrams are moved (see
+//! [`crate::network::taking`]): two listeners cannot hold one port, and a
+//! wildcard conflicts with a specific one exactly as two specifics would, so
+//! binding first is impossible for a same-port move. And there is nothing to
+//! overlap for, since nothing is in flight to a listening socket. The cost is
+//! that a connection arriving in the gap is refused.
 //!
-//! So the socket moves underneath the server instead. `axum::serve` never stops;
-//! it goes on calling [`Listener::accept`], and what it accepts *from* changes.
-//!
-//! # Nobody connected notices
-//!
-//! **A listening socket is only how a connection was made, not what it is made
-//! of.** Closing it does not touch anything already accepted: a browser that is
-//! connected stays connected, its websocket keeps carrying, and it never learns
-//! that the address it arrived through has moved. Measured rather than assumed —
-//! a connection carries both ways after its listener is closed, and the port can
-//! then be taken by a *different* address while that connection is still open.
-//!
-//! # Break before make, and why that is safe here
-//!
-//! The old socket is let go before the new one is bound, which is the opposite
-//! of the way datagrams are moved (see [`crate::network::taking`]). Two reasons,
-//! and the first is decisive:
-//!
-//! Two listeners cannot hold one port, and a wildcard address conflicts with a
-//! specific one on it exactly as two specifics would — `0.0.0.0:8140` will not
-//! bind while `127.0.0.1:8140` is up, `SO_REUSEADDR` or not. Binding first is
-//! therefore impossible for a same-port move, which is what somebody does when
-//! they pin an interface and then go back to all of them.
-//!
-//! And there is nothing to overlap *for*. The datagram overlap exists so that
-//! signal already in flight is not lost; nothing is in flight to a listening
-//! socket. What it costs is that a connection arriving in the gap is refused,
-//! and the gap is one bind long.
-//!
-//! # A move that fails leaves the mixer reachable
-//!
-//! **The failure answer here is the opposite of the one datagrams take**, and
-//! the rule is not about which layer it is: *failing closed is right when a
-//! setting's purpose is to deny something, and wrong when it is only to relocate
-//! something.* Pinning where datagrams arrive is a restriction, so an address
-//! that cannot be honoured must stop them rather than quietly widen. An address
-//! to listen on denies nobody anything, and there is nothing underneath it — a
-//! browser *is* the socket, where a peer link has the control socket to fall
-//! back to. So a bind that fails goes back to the address that was working,
-//! which was free a moment ago because this is what released it.
+//! A move that fails leaves the mixer reachable, which is the opposite of what
+//! datagrams do: failing closed is right when a setting's purpose is to deny
+//! something and wrong when it is only to relocate something. So a bind that
+//! fails goes back to the address that was working, which is free because this is
+//! what released it.
 
 use std::io;
 use std::net::SocketAddr;
@@ -68,44 +35,19 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 
 /// Where the server is asked to listen, and where it actually is.
-///
-/// Two channels rather than one, because they are two different facts and the
-/// page needs both: what is stored is what somebody typed, and what is bound is
-/// the answer including the port the operating system chose for `:0`.
 pub(crate) type Wanted = watch::Receiver<Option<api::Bind>>;
 
 /// Where the server is listening, as the two facts a page needs.
-///
-/// Both, because neither answers for the other. The *setting* is what a stored
-/// row is compared against to say whether it has been honoured; the *address* is
-/// what a browser could actually be pointed at, and it is the only place a `:0`
-/// port or a resolved `localhost` can be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Serving {
-    /// The resolved address, host and port.
     pub(crate) address: String,
-    /// The setting that produced it, or `None` where nothing is stored and the
-    /// launch argument still stands.
     pub(crate) bind: Option<api::Bind>,
 }
 
 /// The listener `axum::serve` is given, which is not the socket it started with.
 pub(crate) struct Moving {
-    /// The socket being accepted from now.
-    ///
-    /// An `Option` only so that it can be *let go of* before the next one is
-    /// bound: taking it is what closes it, and a same-port move cannot bind
-    /// until it has been. It is `Some` at every point anything else can observe,
-    /// because the only window where it is not is inside [`Moving::rebind`],
-    /// which is called from the accept loop and returns before it yields again.
     inner: Option<TcpListener>,
-    /// What the stored setting says to listen on, and where a change is heard.
     wanted: Wanted,
-    /// What is actually bound, as resolved, for whoever reports it.
-    ///
-    /// Published from here because here is the only place that knows: `:0` has
-    /// no port until it is bound, and `localhost` has no address until it is
-    /// resolved, so what was asked for cannot answer this.
     serving: watch::Sender<Serving>,
 }
 
@@ -121,10 +63,6 @@ impl Moving {
 
     /// Move to whatever is wanted now, or stay where it is if that cannot be
     /// done.
-    ///
-    /// Answers whether anything moved, which is only used to decide what to say
-    /// in the log: a pass that finds the socket already where it should be is
-    /// the ordinary case and is not worth a line.
     async fn rebind(&mut self) -> bool {
         let Some(bind) = self.wanted.borrow_and_update().clone() else {
             // Nothing stored is not an instruction to move anywhere. It means
@@ -307,10 +245,6 @@ impl Listener for Moving {
 }
 
 /// A task that is stopped when the thing holding it goes.
-///
-/// The same guard the application keeps its own tasks under, and for the same
-/// reason: a task still reading a setting after livemix has decided to stop is a
-/// process that will not exit.
 pub(crate) struct Stops(tokio::task::JoinHandle<()>);
 
 impl Drop for Stops {
@@ -320,15 +254,6 @@ impl Drop for Stops {
 }
 
 /// Say what the stored address is, and say it again whenever it changes.
-///
-/// A task of its own rather than a read inside [`Moving::accept`], so that the
-/// only thing which ever wakes the accept loop is the address *having* changed.
-/// Every setting in the application arrives on one notification, and a listener
-/// that decoded the server row on each of them would be doing it whenever a
-/// meter ballistic was edited.
-///
-/// Reconciled rather than reacted to, for the reason
-/// [`crate::network::taking`] is: a pass compares and a missed wake is survived.
 pub(crate) fn watch_wanted(
     shared: crate::Shared,
     wanted: watch::Sender<Option<api::Bind>>,
@@ -406,17 +331,6 @@ mod tests {
     }
 
     /// **The address moves and what was already accepted keeps carrying.**
-    ///
-    /// This is the whole reason the socket is swapped underneath the server
-    /// rather than the server being restarted, and it is the half that would be
-    /// silently lost by anyone simplifying this back to
-    /// `with_graceful_shutdown`: that ends every open connection, which is what
-    /// this asserts does *not* happen.
-    ///
-    /// The second half is that a bind which cannot be honoured leaves livemix
-    /// where it was rather than nowhere. An address to listen on denies nobody
-    /// anything and has nothing underneath it, so failing closed here would cost
-    /// the mixer and protect no one.
     #[tokio::test]
     async fn a_listener_moves_without_dropping_what_it_accepted() {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("a socket");
