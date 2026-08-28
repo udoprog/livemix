@@ -164,7 +164,7 @@ e2e::harness! {
         a_midi_source_and_an_audio_bus_do_not_join,
         a_control_port_is_on_the_matrix_and_carries_no_routes,
         a_midi_port_survives_a_reload,
-        the_control_toggle_is_offered_only_on_a_midi_input,
+        the_control_toggle_is_offered_only_on_a_midi_port,
     },
     rules::{
         a_rule_can_be_asked_for_again,

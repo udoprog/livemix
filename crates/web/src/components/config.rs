@@ -676,35 +676,58 @@ impl Component for Config {
             )
         });
 
-        // **Whether this MIDI input is a control port.**
+        // **Whether this MIDI port is a control port or a feedback port.**
         //
         // Beside the device flag because it is the same kind of question -- what
         // this port *is*, rather than how it is mixed -- and it is the one the
         // user asked for in those words: a MIDI port marked as a control device
         // is what mappings are fed from, and it is a port so that it can be seen
         // and patched where ports are.
-        let control_field = self.control_port(ctx).map(|control| {
+        //
+        // **One flag and two names**, which the direction decides. An input is
+        // heard and an output is spoken on, and to a reader those are not one
+        // thing said twice -- so the label, the hint and the icon all say which
+        // half of the conversation this port is.
+        let control_field = self.control_port(ctx).map(|(control, direction)| {
             let onclick = ctx
                 .link()
                 .callback(move |_: MouseEvent| Msg::SetControl(!control));
 
+            let feedback = direction == api::Direction::Output;
+
+            let (label, hint, on, off) = match feedback {
+                true => (
+                    "config-feedback",
+                    "config-feedback-hint",
+                    "config-feedback-on",
+                    "config-feedback-off",
+                ),
+                false => (
+                    "config-control",
+                    "config-control-hint",
+                    "config-control-on",
+                    "config-control-off",
+                ),
+            };
+
             self.setting(
-                "config-control",
-                self.l10n.text("config-control-hint"),
+                label,
+                self.l10n.text(hint),
                 html! {
                     <button
                         type="button"
                         class={classes!("form-toggle", control.then_some("active"))}
                         data-test="config-control"
+                        data-kind={if feedback { "feedback" } else { "control" }}
                         aria-pressed={control.to_string()}
                         {onclick}
                     >
-                        <span class={classes!("icon", if control { "adjustments-horizontal" } else { "musical-note" })} />
-                        <span>{self.l10n.text(if control {
-                            "config-control-on"
-                        } else {
-                            "config-control-off"
-                        })}</span>
+                        <span class={classes!("icon", match (control, feedback) {
+                            (true, true) => "arrow-up-tray",
+                            (true, false) => "adjustments-horizontal",
+                            (false, _) => "musical-note",
+                        })} />
+                        <span>{self.l10n.text(if control { on } else { off })}</span>
                     </button>
                 },
                 ctx.link().callback(|()| Msg::SetControl(false)),
@@ -916,16 +939,18 @@ impl Config {
         }
     }
 
-    /// Whether this strip is a control port, and `None` for everything that
-    /// cannot be one.
+    /// Whether this strip carries the control flag, which way round it is, and
+    /// `None` for everything that cannot carry it.
     ///
-    /// **Only a MIDI input**, which is what the model will accept: a control
-    /// port is where a surface is patched and where its messages are read as
-    /// control, and neither half means anything on an audio port, on an output
-    /// or on a bus. Absent rather than present and inert, because unlike the
-    /// device flag there is no configuration to keep: the question does not
-    /// arise for these strips rather than being answered no.
-    fn control_port(&self, ctx: &Context<Self>) -> Option<bool> {
+    /// **Only a MIDI port, and either direction**, which is what the model will
+    /// accept. On an input the flag makes a *control port*: where a surface is
+    /// patched and where its messages are read as control. On an output it
+    /// makes a *feedback port*: where a motorised surface is told where its
+    /// controls are. Neither means anything on an audio port or on a bus, so
+    /// the toggle is absent rather than present and inert — unlike the device
+    /// flag there is no configuration to keep, and the question does not arise
+    /// for these strips rather than being answered no.
+    fn control_port(&self, ctx: &Context<Self>) -> Option<(bool, api::Direction)> {
         let ConfigTarget::Port(id) = ctx.props().target else {
             return None;
         };
@@ -933,8 +958,9 @@ impl Config {
         let ports = self.global.ports().borrow();
         let port = ports.get(&id)?;
 
-        (port.signal.is_midi() && port.direction == api::Direction::Input)
-            .then_some(port.control_port)
+        port.signal
+            .is_midi()
+            .then_some((port.control_port, port.direction))
     }
 
     fn solo_safe(&self, ctx: &Context<Self>) -> Option<bool> {
