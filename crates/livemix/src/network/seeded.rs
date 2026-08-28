@@ -1,27 +1,16 @@
 //! A source of nonsense that is the same nonsense every time.
 //!
-//! # Why not a fuzzer
-//!
 //! The two places livemix reads bytes it did not write — the datagram parser and
-//! the handover — are worth throwing rubbish at, and a fuzzer is the usual way to
-//! do it. It is also a dependency, a separate build, and a machine somebody has
-//! to be watching: a crash found at three in the morning by a job nobody reads is
-//! a crash nobody knows about.
+//! the handover — are worth throwing rubbish at, and a fuzzer is the usual way. It
+//! is also a dependency, a separate build, and a machine somebody has to be
+//! watching. This runs with every other test in milliseconds: what it gives up is
+//! the coverage-guided search, and what it buys is that a failure comes with a
+//! seed and reproduces exactly.
 //!
-//! This runs with every other test, on every machine, in milliseconds. What it
-//! gives up is the coverage-guided search that finds the input nobody thought of;
-//! what it buys is that a failure comes with a seed, reproduces exactly, and
-//! arrives while somebody is looking at the code that caused it.
-//!
-//! If a real fuzzer is ever wanted, the shapes here are what it should generate:
-//! this is the specification, and it is cheap to keep both.
+//! If a real fuzzer is ever wanted, the shapes here are what it should generate.
 
 /// A counter-based generator, so a value depends on where it is in the sequence
 /// rather than on how the last one turned out.
-///
-/// Not for anything that has to be unguessable. What it has to be is *the same
-/// tomorrow*, which is why it is written out here rather than taken from a crate
-/// whose algorithm is free to change under a version bump.
 pub(crate) struct Seeded(u64);
 
 impl Seeded {
