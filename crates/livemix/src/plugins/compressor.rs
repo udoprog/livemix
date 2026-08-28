@@ -1,7 +1,4 @@
 //! A compressor with a soft knee.
-//!
-//! All the behaviour is in [`super::dynamics`]; what is here is the translation
-//! from this plugin's parameters into that behaviour.
 
 use std::collections::BTreeMap;
 
