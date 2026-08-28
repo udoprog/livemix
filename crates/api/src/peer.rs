@@ -1,23 +1,15 @@
 //! One livemix instance this one is joined to.
 //!
-//! # A link is one link, not two
+//! A link is one link, not two. A peer is configured on one side, and both sides
+//! have the same rights once it is up; only reconnection tells them apart, the
+//! dialling side retrying and the answering side waiting. Which end was configured
+//! is deliberately not a fact anything downstream reads. So a row here is this
+//! machine's instruction to go and knock on that door, and the far end has no row
+//! for this one.
 //!
-//! A peer is configured on *one* side. The side that typed the address and the
-//! side that answered have the same rights over the link once it is up, and only
-//! reconnection tells them apart: the dialling side retries, the answering side
-//! waits. Which end was configured is deliberately not a fact anything
-//! downstream reads, or everything below it grows a direction it does not have.
-//!
-//! So a row here is not "a peer" in the sense of a relationship — it is *this
-//! machine's instruction to go and knock on that door*. The far end has no row
-//! for this one and does not need one.
-//!
-//! # What is stored, and what is not
-//!
-//! The address and the key, because those are what dialling takes. **Not**
-//! whether it is up: that is a fact about right now, held in shared state and
-//! broadcast, and a stored copy would be a desk that came back up claiming a
-//! link it has not made yet.
+//! Stored: the address and the key, which are what dialling takes. Not whether it
+//! is up — that is a fact about right now, held in shared state and broadcast, and
+//! a stored copy would be a desk claiming a link it has not made yet.
 
 use musli::{Decode, Encode};
 
@@ -42,22 +34,8 @@ struct Stored<'de> {
 /// One instance this one is joined to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Peer {
-    /// Where to knock. The same shape [`Bind`] takes, because it is the same
-    /// question read from the other side: what somebody typed into the far end's
-    /// server settings is what has to be typed here.
     pub address: Bind,
-    /// The far end's key, pasted from its own settings page.
-    ///
-    /// Held here rather than beside this machine's own for the reason a rule is
-    /// held on the device it names: a key belongs to the door it opens, and one
-    /// key per peer is what lets a machine be joined to two desks that do not
-    /// know about each other.
     pub key: String,
-    /// What to call it here, or `None` to use whatever the far end calls itself.
-    ///
-    /// Two names for one link is the ordinary case rather than a mistake: "the
-    /// stage box" is what it is to *this* desk, and what it calls itself is
-    /// whatever its own operator typed.
     pub name: Option<String>,
 }
 
@@ -84,11 +62,6 @@ impl Peer {
     }
 
     /// Read one back.
-    ///
-    /// **A row missing either half is not a peer.** One with no address is a
-    /// machine to knock on with no door named, and one with no key is a knock
-    /// that will be refused — both are rows that can only ever fail, and a list
-    /// that showed them would be a list of things that look configured.
     pub fn decode(value: &Value) -> Option<Self> {
         let stored: Stored<'_> = value.decode()?;
 
