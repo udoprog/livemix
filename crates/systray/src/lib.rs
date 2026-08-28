@@ -1,26 +1,17 @@
 //! livemix's system tray icon: what the mixer looks like when no browser is
 //! pointed at it.
 //!
-//! The icon stands for the *DSP* rather than for the server. Only one thing
-//! about a running mixer is worth a glance from a corner of the screen: whether
-//! it is keeping up with the graph, since a cycle which overruns its deadline is
-//! a gap in the audio rather than merely a slow frame. Everything the tray draws
-//! is therefore a rendering of [`Status`], and clicking the icon opens the web
-//! UI, where the numbers behind it live.
+//! The icon stands for the DSP rather than the server: the one thing worth a
+//! glance from a corner of the screen is whether the mixer is keeping up with the
+//! graph, since a cycle that overruns its deadline is a gap in the audio.
+//! Everything the tray draws is a rendering of [`Status`], and clicking it opens
+//! the web UI.
 //!
-//! # Structure
-//!
-//! `platform` holds one backend per target and documents what a backend owes
-//! the rest of the crate. The status model, opening a browser and asking the
-//! application to stop are all decided here, so a new platform is a new module
-//! there and no change anywhere else.
-//!
-//! What the icon *looks like* is deliberately not decided here. A caller hands
-//! in a finished picture: [`Pixmap::from_png`] decodes one, and
-//! [`Systray::with_icons`] takes a set per [`Level`]. livemix draws its own with
-//! `cargo run -p tools -- icons`, which renders the same faders to the
-//! frontend's favicon in the same pass; an arrangement that only works because
-//! this crate has no opinion about either.
+//! `platform` holds one backend per target and documents what a backend owes the
+//! rest of the crate, so a new platform is a new module there and no change
+//! anywhere else. What the icon looks like is not decided here: a caller hands in
+//! a finished picture through [`Systray::with_icons`], and livemix draws its own
+//! with `cargo run -p tools -- icons`.
 //!
 //! # Example
 //!
@@ -73,36 +64,15 @@ mod control;
 mod platform;
 
 /// How many commands are held for a caller that is not draining them.
-///
-/// A drag of a panel slider is a press per frame, and what the mixer does with
-/// one is set a fader it is about to set again — so the oldest are the ones
-/// worth losing, and losing them costs a hand nothing. Bounded rather than
-/// unbounded for exactly that reason: an application which stopped draining must
-/// not grow a queue for as long as it is ignored.
 const COMMAND_QUEUE: usize = 64;
 
 /// How long [`Handle::stop`] waits for the tray to actually be gone.
-///
-/// Long enough for a message loop to be woken, notice, and tell the shell to
-/// remove the icon — which is a handful of milliseconds on a machine that is
-/// answering at all — and short enough that a tray which is not answering does
-/// not become a mixer that will not quit.
 const STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Why the tray asked the application to stop.
-///
-/// One signal rather than two, because the two are the same decision: the mixer
-/// is ending this run, and all that differs is whether anything takes its place.
-/// A caller which only wants to stop can ignore the value; one which can restart
-/// reads it and acts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shutdown {
-    /// Stop the mixer.
     Quit,
-    /// Stop the mixer and start it again, reloading the executable.
-    ///
-    /// What "again" means is the caller's to decide; this crate knows only that
-    /// it was asked.
     Restart,
 }
 
@@ -127,10 +97,6 @@ impl Systray {
     }
 
     /// The pixmaps to draw with.
-    ///
-    /// Not part of [`Systray::new`], because a tray with no icons is still a
-    /// working menu and a working shutdown signal, and refusing to start one
-    /// over a missing picture would be the crate's least useful opinion.
     pub fn with_icons(mut self, icons: Icons) -> Self {
         self.config.icons = icons;
         self
@@ -138,11 +104,6 @@ impl Systray {
 
     /// Offer the directory the caller writes its logs to, so the menu can open
     /// it in the desktop's file browser.
-    ///
-    /// **The one thing a tray can offer that a window cannot**, on the run where
-    /// it matters most: a mixer started by the session has no terminal behind
-    /// it, so when something has gone wrong the log is the only account of it and
-    /// the tray is what is on screen. Left unset, the entry is not drawn at all.
     pub fn with_logs(mut self, logs: impl Into<PathBuf>) -> Self {
         self.config.logs = Some(logs.into());
         self
@@ -163,11 +124,6 @@ impl Systray {
     }
 
     /// Start the tray on the current runtime.
-    ///
-    /// A tray is a nicety. A desktop with nowhere to put an icon, or no session
-    /// bus to reach it over, must not stop the mixer from running, so a backend
-    /// which cannot start is logged and the returned handle simply goes
-    /// unwatched.
     pub fn spawn(self) -> Handle {
         let (sender, mut receiver) = watch::channel(Status::default());
         let (controls, mut controls_rx) = watch::channel(Vec::new());
@@ -208,39 +164,18 @@ impl Systray {
 
 /// A started tray, through which it is told what to show and asked what the user
 /// has done with it.
-///
-/// Cloning is cheap and every clone talks to the same icon.
 #[derive(Clone)]
 pub struct Handle {
     status: Arc<watch::Sender<Status>>,
     controls: Arc<watch::Sender<Vec<Control>>>,
-    /// The commands the desktop has made, behind a lock because a `Handle`
-    /// clones and a receiver does not. Whoever drains it holds it for the length
-    /// of one `recv`, which is a lock nothing else ever contends for: the tray's
-    /// arm of the application's `select!` is the only reader there is.
     commands: Arc<tokio::sync::Mutex<mpsc::Receiver<Command>>>,
     shutdown: Arc<watch::Sender<Option<Shutdown>>>,
-    /// livemix telling the tray to go away, as opposed to the tray telling
-    /// livemix to. See [`Handle::stop`].
     closing: Arc<watch::Sender<bool>>,
-    /// The task the tray runs in, so that stopping can *wait* for it.
-    ///
-    /// **A detached task is not a thing you can be sure has finished**, and on
-    /// Windows the icon is only taken off the shell by the tail of that task —
-    /// so a process that exited without waiting left the shell drawing an icon
-    /// whose window was already gone, which does nothing when it is clicked.
-    ///
-    /// Taken by whichever caller stops it first; a second `stop` finds nothing
-    /// left to wait for, which is the right answer rather than an error.
     task: Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
 }
 
 impl Handle {
     /// Publish what the DSP is doing.
-    ///
-    /// Coalescing, and silent when nothing moved: a tray only ever shows the
-    /// most recent status, so a caller sampling faster than the desktop can
-    /// redraw loses nothing, and a settled mixer costs no redraws at all.
     pub fn set_status(&self, status: Status) {
         self.status.send_if_modified(|current| {
             if *current == status {
@@ -253,11 +188,6 @@ impl Handle {
     }
 
     /// Publish which strips the desktop is offered, and where their faders are.
-    ///
-    /// Coalescing and silent when nothing moved, exactly as [`Self::set_status`]
-    /// is, and for the same reason: a panel only ever shows the most recent
-    /// answer, so a caller sampling faster than the desktop can redraw loses
-    /// nothing and a settled mixer costs no redraws at all.
     pub fn set_controls(&self, controls: Vec<Control>) {
         self.controls.send_if_modified(|current| {
             if *current == controls {
@@ -270,24 +200,11 @@ impl Handle {
     }
 
     /// The next thing the desktop has asked of a control.
-    ///
-    /// **Cancel-safe**, so it belongs in a `select!`: what it holds across an
-    /// await is the receiver's own lock, which the drop releases, and `recv`
-    /// itself takes nothing out of the channel until it resolves.
-    ///
-    /// `None` once the tray has gone, which is a tray that failed to start as
-    /// much as one that stopped — neither is a reason to stop mixing, so a
-    /// caller treats it as "nothing more from here".
     pub async fn command(&self) -> Option<Command> {
         self.commands.lock().await.recv().await
     }
 
     /// Resolves once the tray has been asked to stop, saying which way.
-    ///
-    /// Intended as an application's shutdown signal, and so a stored value rather
-    /// than a broadcast: a choice made before anyone is waiting still has to be
-    /// acted on, which is why this waits on what the channel *holds* rather than
-    /// on a change to it.
     pub async fn shutdown(&self) -> Shutdown {
         let mut receiver = self.shutdown.subscribe();
 
@@ -300,16 +217,6 @@ impl Handle {
     }
 
     /// Take the icon down, and **wait until it is actually gone**.
-    ///
-    /// The waiting is the whole point. The tray runs in a task nobody held on to,
-    /// so a process that finished and exited left that task cancelled wherever it
-    /// happened to be — which on Windows is inside the message loop, before the
-    /// line that tells the shell to remove the icon. What the shell was left with
-    /// is an icon whose window has gone, which it goes on drawing until somebody
-    /// hovers the notification area and it notices.
-    ///
-    /// Called on the way out rather than left to the runtime, and safe to call
-    /// twice: the second finds the task already taken and returns.
     pub async fn stop(&self) {
         // `send_replace` rather than `send`, which refuses — and leaves the value
         // as it was — once the last receiver has gone. A tray that has already
@@ -360,20 +267,11 @@ impl Tray {
     }
 
     /// Open the web UI, which is what clicking the icon is for.
-    ///
-    /// The same call the activation service makes, and deliberately: a click on
-    /// the icon and a press of the shortcut are one request, so they cannot be
-    /// allowed to become two answers. See the `browser` crate for why it does
-    /// not wait.
     pub(crate) fn open(&self) {
         browser::open(&self.config.url);
     }
 
     /// Show the log directory in the desktop's file browser.
-    ///
-    /// Does nothing where the caller configured none, which is also where no
-    /// backend draws the entry — so this is only reachable at all through a menu
-    /// line that exists because there is a directory behind it.
     pub(crate) fn open_logs(&self) {
         let Some(logs) = &self.config.logs else {
             return;
@@ -383,14 +281,6 @@ impl Tray {
     }
 
     /// Pass on what the desktop has asked of a control.
-    ///
-    /// **A full queue drops the oldest rather than waiting**, which is what
-    /// `try_send` on a bounded channel almost does and what the loop below makes
-    /// it do. Waiting is the one thing a backend must not do here: it is inside
-    /// the same task that answers the bus, so a mixer that stopped draining
-    /// would stop the tray from redrawing as well. And what is dropped is a
-    /// slider position that has already been superseded, which costs a hand
-    /// nothing.
     #[cfg_attr(windows, allow(unused))]
     pub(crate) fn command(&self, command: Command) {
         use tokio::sync::mpsc::error::TrySendError;
@@ -416,10 +306,6 @@ impl Tray {
     }
 
     /// The first choice wins.
-    ///
-    /// A menu whose quit has already been acted on is a menu belonging to a
-    /// process on its way out, and a restart arriving behind it must not put
-    /// something back in its place.
     fn signal(&self, shutdown: Shutdown) {
         self.shutdown.send_if_modified(|current| {
             if current.is_some() {
@@ -437,11 +323,6 @@ pub(crate) struct Config {
     pub(crate) title: String,
     pub(crate) url: String,
     pub(crate) icons: Icons,
-    /// Where the caller writes its logs, if it wants the menu to offer them.
-    ///
-    /// `None` leaves the entry out altogether rather than drawing a dead one: a
-    /// caller that keeps no log has nothing to show, and a menu line that does
-    /// nothing only invites the question it cannot answer.
     pub(crate) logs: Option<PathBuf>,
 }
 
@@ -490,12 +371,6 @@ mod tests {
 
     /// **Stopping asks once and then waits**, and it is called on a shutdown path
     /// where anything that blocks forever is a mixer that will not exit.
-    ///
-    /// Two things have to be true of it: a tray with no backend running is
-    /// nothing to wait for rather than something to wait for indefinitely, and
-    /// stopping twice is the second caller finding it already done. Both are
-    /// reachable here, where no platform tray is started; whether the icon
-    /// actually leaves the shell is a question only a desktop can answer.
     #[tokio::test]
     async fn stopping_is_safe_with_nothing_to_stop_and_safe_to_repeat() {
         let (_tray, handle) = pair();
