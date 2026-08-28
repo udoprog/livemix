@@ -3,12 +3,8 @@
 /// The scope of an ISO 639 [`Language`] entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
-    /// An individual language.
     Individual,
-    /// A macrolanguage that subsumes several closely related individual
-    /// languages.
     Macrolanguage,
-    /// A special code (e.g. for undetermined or multiple languages).
     Special,
 }
 
@@ -16,40 +12,24 @@ pub enum Scope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Type {
-    /// A language still in everyday use by a living community.
     Living,
-    /// A language with no remaining living speakers.
     Extinct,
-    /// A language that is no longer in common use but is distinct from its
-    /// modern descendants.
     Historical,
-    /// An artificially created language (e.g. Esperanto).
     Constructed,
-    /// A special-purpose code rather than a natural language.
     Special,
 }
 
 /// A single ISO 639 language entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Language {
-    /// The 3-letter ISO 639-3 code, the primary identifier for this language.
     pub id: &'static str,
-    /// The 3-letter ISO 639-2/B (bibliographic) code, when one exists.
     pub part2b: Option<&'static str>,
-    /// The 3-letter ISO 639-2/T (terminological) code, when one exists.
     pub part2t: Option<&'static str>,
-    /// The 2-letter ISO 639-1 code, when one exists.
     pub part1: Option<&'static str>,
-    /// ISO 3166-1 flag code to render for this language, when a flag asset is
-    /// available.
     pub flag: Option<&'static str>,
-    /// The scope of this entry.
     pub scope: Scope,
-    /// The type of this entry.
     pub ty: Type,
-    /// The English reference name of the language.
     pub name: &'static str,
-    /// A free-form comment about the entry, when present.
     pub comment: Option<&'static str>,
 }
 
