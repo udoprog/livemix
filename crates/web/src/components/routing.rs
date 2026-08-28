@@ -22,47 +22,26 @@ use crate::ui::{
 
 /// One tick of the matrix: the two ends it joins, and which channel of each, or
 /// `None` for the whole of an end that has not been opened out.
-///
-/// **This is the whole of what a press on a cell carries**, and it is why the
-/// presses can be made once. A press used to carry the assignment it would
-/// write, which meant working that assignment out for every cell of the grid on
-/// every render, a `ChannelMap` copied and edited per tick, so that one of them
-/// could eventually be used. What is written is now worked out when the
-/// press arrives, against the model as it is at that moment, which is also the
-/// more honest answer: a map computed at render time is a map from before
-/// whatever else has happened since.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Cell {
-    /// A source channel feeding a bus channel.
     Input {
         bus: BusId,
         port: PortId,
         from: Option<usize>,
         to: Option<usize>,
     },
-    /// A bus channel delivered to a destination channel.
     Output {
         bus: BusId,
         port: PortId,
         from: Option<usize>,
         to: Option<usize>,
     },
-    /// A source channel delivered straight to a destination channel, with no
-    /// bus in between. Two ports rather than a bus and a port, which is the
-    /// whole of what makes a direct out a different kind of tick.
     Direct {
         source: PortId,
         port: PortId,
         from: Option<usize>,
         to: Option<usize>,
     },
-    /// A source channel feeding one channel of an effect's detector.
-    ///
-    /// **One detector, so one source port.** Ticking a cell on a port the
-    /// effect is not keyed off moves the key there rather than adding a second
-    /// one; ticking one on the port it is already keyed off edits the fold.
-    /// That is what the model allows, and a grid offering otherwise would be
-    /// lying about it.
     Key {
         host: ChainHost,
         plugin: PluginId,
@@ -70,9 +49,6 @@ pub(crate) enum Cell {
         from: Option<usize>,
         to: Option<usize>,
     },
-    /// One channel of one of an effect's outputs delivered to a destination
-    /// channel. Free toggles: an output is a source like any other, so it may
-    /// feed as many destinations as it is pointed at.
     Tap {
         host: ChainHost,
         plugin: PluginId,
@@ -85,10 +61,6 @@ pub(crate) enum Cell {
 
 impl Cell {
     /// What a browser test finds this kind of tick by.
-    ///
-    /// The matrix is one rectangle now, so a test cannot name a *section* to
-    /// find a kind of route in: what tells a send from a direct out is the two
-    /// ends the cell joins, which is exactly what this says.
     fn test(self) -> &'static str {
         match self {
             Cell::Input { .. } => "routing-send-cell",
@@ -116,18 +88,6 @@ fn any(map: ChannelMap, from: Option<usize>, to: Option<usize>, widths: (usize, 
 }
 
 /// One tick's rectangle of assignments, written on or off.
-///
-/// **Filling means the natural fold restricted to the rectangle.** A tick
-/// covering more than one assignment is asking for the obvious route between the
-/// two things, not for every pairing inside it: a whole stereo port against a
-/// whole stereo bus is a diagonal, and filling the square would put both sides
-/// of the source on both sides of the destination.
-///
-/// Where the fold has nothing in the rectangle at all — the third channel of a
-/// wide source against a narrower destination, say — the whole of it is filled
-/// instead, because a press has to do something. That fallback is also what
-/// makes an opened cell off the diagonal work: one assignment the fold does not
-/// make is exactly a hard pan, which is half of what this matrix is for.
 fn write(
     map: ChannelMap,
     from: Option<usize>,
@@ -176,83 +136,36 @@ fn toggled(
 }
 
 /// One end of a route: something the matrix gives an axis entry to.
-///
-/// A port is only ever on one of the two axes — livemix's inputs are sources and
-/// its outputs are destinations — so which one it is on is the axis's business
-/// rather than the end's. A bus is on both: the mix on the way in, what it
-/// delivers on the way out. So is an effect, and its two sides are two different
-/// things, which is why they are two variants rather than one carrying a
-/// direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum End {
     Port(PortId),
     Bus(BusId),
-    /// One of an effect's outputs, which is a source.
     Out(ChainHost, PluginId, u8),
-    /// An effect's detector, which is a destination.
     Key(ChainHost, PluginId),
 }
 
 /// One line of an axis: a row of the matrix, or a column of it.
 struct Line {
-    /// What this line is an end of, and which of that end's channels it stands
-    /// for — or the whole of it, where the run has not been opened out.
     end: End,
     channel: Option<usize>,
-    /// How many channels that end carries, which is what a [`ChannelMap`] on a
-    /// route to or from it is resolved against. Kept on the line so a cell can
-    /// be read without looking either end up again.
     width: usize,
-    /// What this end carries. Kept on the line for the reason the width is: a
-    /// crossing is decided from the two lines alone, and looking either end up
-    /// again to ask would be a lookup per cell of a matrix that is already the
-    /// largest thing on screen. See [`Crossing::of`].
     signal: Signal,
-    /// Whether this end is a **control port**, which is not mixed at all. Kept
-    /// on the line for the reason the signal is: [`Crossing::of`] decides from
-    /// the two lines alone, and a lookup per cell of the largest grid on screen
-    /// is what putting it here avoids. A line that is not a port is never one.
     control: bool,
-    /// What this line is called under the head that groups it, or on its own
-    /// where its run is one line.
     label: String,
-    /// What the band on it reads.
     source: SampleSource,
-    /// The controller it is an end of, where it is one. A controller's band reads a
-    /// *pair* rather than a level; see [`ChannelProps::controller`].
     controller: Option<ControllerId>,
-    /// The effect this line belongs to, where it is one of an effect's rather
-    /// than one of the channel's own. Such a line is drawn as the strip's own
-    /// rail draws a slot; see [`Slot`].
     slot: Option<Slot>,
 }
 
 /// One of a channel's effects, on a line of the matrix.
-///
-/// **Drawn as the rail on that channel's strip draws it** — the same
-/// `chain-slot`, the same power button, the same pre-fader/post-fader tint —
-/// because it is the same chain. The rail and the plugin editor are already two
-/// views of one thing; this is the third, and a near-copy of the shape would be
-/// three places for them to drift apart.
 #[derive(Debug, Clone, Copy)]
 struct Slot {
     host: ChainHost,
     plugin: PluginId,
     kind: PluginKind,
-    /// Whether the effect is engaged at all, which the power button says. A
-    /// bypassed effect keeps its place in the order: what a chain does is as
-    /// much about what is switched out of it as what is in it.
     enabled: bool,
-    /// Whether the chain carries on with what it produced; see
-    /// [`api::SetPluginInChainRequest`].
     in_chain: bool,
-    /// Which side of the fader it sits on, marked the way the rail marks it.
     post_fader: bool,
-    /// Whether this is the line the effect's own controls stand on.
-    ///
-    /// **Its outputs carry them**, since every plugin has outputs and only some
-    /// have a detector — and because a detector is a *column*, which is turned
-    /// and has no room for a run of controls.
     controls: bool,
 }
 
@@ -278,60 +191,16 @@ impl RunKind {
 struct Opener {
     what: Opened,
     open: bool,
-    /// Whether there is anything behind it: a mono channel is already the whole
-    /// of itself, and a channel hosting no effects has none to show.
-    ///
-    /// **Drawn all the same, and greyed.** These stand in a column of their own
-    /// now (`.matrix-acts`), and a column of controls is read by running a
-    /// finger down it: a run that left one out moved its *other* press into the
-    /// missing one's place, so the one thing every run has was the one thing
-    /// standing somewhere different on each of them. That is the patchbay's own
-    /// argument, in `graph_links::open_press`, and this is the same press.
     empty: bool,
 }
 
 /// One channel's group on one axis, and the lines it is made of.
-///
-/// **A group is a channel and everything about it**: its own line or lines, and
-/// then the effects running on it. So the two axes are built by walking the
-/// strips in model order, and what stands over the whole group is the channel's
-/// own name.
-///
-/// **A thing is one line until it is opened.** Both axes used to be expanded a
-/// channel at a time, so a desk of stereo channels was a matrix with twice as
-/// many rows and columns as it had things in it, and the commonest routing there
-/// is — join these two, the obvious way — was four presses in a quadrant. A
-/// collapsed line stands for the whole of its end, and a tick on one writes
-/// `ChannelMap::AUTO`; see [`toggled`].
-///
-/// **Opened, the thing is named once over the channels it is made of.** "Main L"
-/// beside "Main R" is the name read twice and the side read last, where what is
-/// being picked between those two columns is which side of one bus. So the name
-/// stands over the run as one band, and each channel is left saying only which
-/// of them it is.
-///
-/// See `.matrix-shade`, which is what makes a run one rectangle in that thing's
-/// colour rather than a row of bands the same colour.
 struct Run {
     kind: RunKind,
-    /// What the run is called, on the head where it has one.
     name: String,
     style: Style,
-    /// Whether the run is named once over its lines rather than by them.
-    ///
-    /// A channel standing alone is its own line and needs no head. It grows one
-    /// the moment there is more than one thing under it — its channels opened
-    /// out, or its effects on show — and a group with no line of its own always
-    /// has one, or an effect would be standing on an axis with nothing anywhere
-    /// saying whose it is.
     head: bool,
-    /// What a press on the run narrows the window to.
     filter: Option<RoutingFilter>,
-    /// The press that opens the channel's channels out, and the press that
-    /// shows the effects running on it.
-    ///
-    /// **Both, always.** A run with nothing to open carries the press with
-    /// `Opener::empty` set rather than carrying no press; see there.
     channels: Opener,
     effects: Opener,
     lines: Vec<Line>,
@@ -339,51 +208,23 @@ struct Run {
 
 /// Where one source line meets one destination line.
 enum Crossing {
-    /// A route that can be made or broken here.
     Route(Cell),
-    /// Nothing joins these two ends, and the sentence saying why.
-    ///
-    /// **Drawn rather than left out.** A hole in a rectangle this size is read
-    /// as a place the eye has lost its column; a greyed cell is an answer. And
-    /// it is a different answer in each of the three cases, which is why the
-    /// reason travels with it: the model has no such route at all, an effect
-    /// already reads the strip it runs on, or a tap back into the port its
-    /// effect runs on would be a feedback path.
     Void(&'static str),
 }
 
 impl Crossing {
     /// What the model allows between two ends.
-    ///
-    /// The whole of the rule, in one place: an input port reaches a bus (a
-    /// send), an output port (a direct out) or a detector (a key); a bus reaches
-    /// an output port; an effect's output reaches an output port. A tap has no
-    /// fader, so it never reaches a bus, and a detector reads a *port*, so
-    /// nothing but one ever reaches it.
     fn of(from: &Line, to: &Line) -> Self {
         let (a, b) = (from.channel, to.channel);
 
-        // **Before anything else, and above every rule below it**: samples and
-        // messages do not join. There is no arithmetic that turns a note into a
-        // block or the other way round, so a crossing pair is not a route that
-        // is refused when pressed — it is not a route.
+        // Samples and messages do not join, so a crossing pair is not a route that
+        // is refused when pressed — it is not a route. Voided rather than left out,
+        // since a hole that size reads as the eye having lost its column.
         //
-        // Voided rather than left out, which is what a `Void` is for: a matrix
-        // with MIDI on it has whole rectangles that cannot be crossed, and a
-        // hole that size reads as the eye having lost its column.
-        // **Before the signal rule, and that order is the whole of why it is
-        // worth stating.** A control port carries MIDI, so nearly every pairing
-        // with one is *also* a crossed signal -- and the signal rule answering
-        // first would explain a control port's empty row as "these carry
-        // different things", which is true of that one square and wrong about
-        // the row. What is true of the row is that nothing is mixed here at all,
-        // and it stays true against a MIDI bus, where the signal rule has
-        // nothing to say.
-        //
-        // Found by a test that could not see the rule it was written for:
-        // `a_control_port_is_on_the_matrix_and_carries_no_routes` counted zero
-        // control voids because every one of them had already been claimed by
-        // the signal rule one line above.
+        // The control rule comes before the signal one: a control port carries MIDI,
+        // so the signal rule answering first would explain its empty row as "these
+        // carry different things", which is wrong about the row and says nothing
+        // against a MIDI bus.
         if from.control || to.control {
             return Self::Void("routing-void-control");
         }
@@ -445,11 +286,6 @@ impl Crossing {
 }
 
 /// An empty cell in the column of run heads, and one in the column of names.
-///
-/// Every row states which of the two columns each of its name cells stands in
-/// (`.matrix-run`, `.matrix-name`) rather than leaving it to the flow: a grid is
-/// as wide as the wider of the two matrices in it, so a shorter one's rows leave
-/// room that auto-placement will happily fill with the row below.
 fn run_cell() -> Html {
     html! { <section class="matrix-cell matrix-run" /> }
 }
@@ -472,46 +308,22 @@ fn spacer() -> Html {
 }
 
 /// One effect, and everything a matrix needs to draw both sides of it.
-///
-/// A plugin has no channel layout of its own and no colours of its own: it
-/// processes whatever the strip hands it, so its detector and its outputs are
-/// that strip's width, and it is drawn in that strip's colours — which is what
-/// puts it in the same rectangle as the channel it is working on.
 struct Effect {
     host: ChainHost,
     id: PluginId,
     kind: PluginKind,
-    /// What the strip it runs on is called. A plugin's own name is its kind, and
-    /// several strips have one of those.
     host_name: String,
     width: usize,
     sidechain: Sidechain,
-    /// Where each of its outputs is delivered. Carried rather than looked up per
-    /// cell: the matrix asks once per crossing, and every one of those asks used
-    /// to borrow the whole chain map again.
     taps: Vec<PluginTap>,
-    /// Whether the chain carries on with what it produced; see
-    /// [`api::SetPluginInChainRequest`].
     in_chain: bool,
-    /// Whether it is engaged at all, which is the power button on its slot.
     enabled: bool,
-    /// Which side of the fader it sits on. What orders a channel's effects here
-    /// is the chain's own order, pre-fader run then post-fader, exactly as the
-    /// strip's rail lists them: what is being looked at is a signal path, and a
-    /// matrix listing one strip's effects in a different order from its strip
-    /// would be two answers to *what runs first*.
     post_fader: bool,
 }
 
 impl Effect {
     /// Which side of the effect a channel is, or the effect itself where it
     /// carries only one.
-    ///
-    /// **Its own short name and not the strip's**, unlike a bus, whose mono
-    /// channel is simply the bus: an effect's detector stands in a column whose
-    /// rows are the strips it can be fed by, and one of those strips is the one
-    /// it runs on — so a mono detector named after its host is a column with the
-    /// same name as a row.
     fn side(&self, channel: usize) -> String {
         if self.width < 2 {
             return self.kind.tag().to_owned();
@@ -522,10 +334,6 @@ impl Effect {
 }
 
 /// What one of an effect's outputs actually delivers into one port.
-///
-/// The resolved map, so the grid draws the fold a tap is taking rather than the
-/// sentinel that stands for it — and nothing at all where there is no tap, which
-/// is how a broken one reads.
 fn tap_delivery(effect: &Effect, output: u8, port: PortId, width: usize) -> ChannelMap {
     match effect
         .taps
@@ -550,67 +358,19 @@ fn key_delivery(effect: &Effect, port: PortId, width: usize) -> ChannelMap {
 pub(crate) enum Msg {
     SetL10n(L10n),
     SetOpenWindows(OpenWindows),
-    /// Something this component reads moved.
     Changed,
-    /// Narrow the view to one part of the graph, in a window of its own. Never
-    /// this window: a press naming what to look at has asked to see it beside
-    /// what is already here, not instead of it.
     ShowRoutes(RoutingFilter),
-    /// Make or break the assignment one cell stands for. Ticking the first cell
-    /// of an unused route brings it into the mix; unticking its last one takes
-    /// it back out.
     Toggle(Cell),
-    /// Say whether the chain carries on with what one effect produced.
     ToggleInChain(ChainHost, PluginId),
-    /// Engage one effect, or switch it out of its chain. The power button on its
-    /// slot, which is the same button the strip's own rail carries.
     TogglePluginEnabled(ChainHost, PluginId),
-    /// Open one effect's own window, which is where what it *does* is set.
     ShowEffect(ChainHost, PluginId),
-    /// Put one effect's menu up where the pointer is, or take it down.
     ToggleMenu(Option<(ChainHost, PluginId, f64, f64)>),
-    /// Move where one effect's key is tapped, leaving its source alone.
     SetKeyInsertion(ChainHost, PluginId, Insertion),
-    /// Show or hide one kind of thing on one side of the matrix. Reported up
-    /// rather than kept here: how much of the graph a window is drawing is the
-    /// window's, so it survives being closed and comes back with it.
     ToggleKind(RoutingAxis, RoutingKind),
-    /// Open the ellipsis on one line of an axis, or put it away.
-    ///
-    /// **On every line, and on the same line whichever axis it is on.** The
-    /// user's rule for this matrix: *"UI on matrices prefers to be aligned, so
-    /// if you add a context menu on one, add it to all of them. If you can't
-    /// come up with something that should be on the context menu ... then it
-    /// should be disabled."* A row where some cells carry a control and others
-    /// do not is a row whose columns no longer line up, and a matrix is read by
-    /// running the eye along a line.
     LineMenu(Option<(f64, f64, End)>),
-    /// Take one end off the desk, from that menu.
-    ///
-    /// **Here as well as on the strip rail**, which is the other half of the
-    /// press that adds one: a matrix that can make a port and not unmake one
-    /// sends somebody to another window to finish what they started.
     RemoveEnd(End),
-    /// Add a port to one side of the matrix.
-    ///
-    /// **The matrix adds ports, which the strip rail also does.** Not two doors
-    /// onto one thing that could disagree: both send the same request, and this
-    /// is where the *patched* kinds belong — a control port is worked on here
-    /// and merely appears on the rail.
     AddPort(Direction, api::Signal),
-    /// Ask what to make on one axis, or put the question away.
-    ///
-    /// **One press and a menu, not a button per kind.** The two kinds a matrix
-    /// can make are a row of buttons only if the bar is where the press lives;
-    /// as a ghost in the grid there is one place the line goes and the menu is
-    /// what says which kind goes there.
     AddMenu(Option<(f64, f64, RoutingAxis)>),
-    /// Open one thing on an axis out into its channels, or put them back.
-    ///
-    /// Reported up exactly like the kinds beside it, and for the same reason:
-    /// the layout is the session's, so a stereo bus opened here is opened on
-    /// every screen looking through this window, and it is still open the next
-    /// time the window is.
     ToggleOpen(Opened),
 }
 
@@ -623,24 +383,14 @@ pub(crate) struct Props {
     pub(crate) filter_to: PortId,
     #[prop_or_default]
     pub(crate) filter_bus: Option<BusId>,
-    /// Only this effect's own routes; see [`RoutingFilter::effect`].
     #[prop_or_default]
     pub(crate) filter_effect: Option<(ChainHost, PluginId)>,
-    /// How much of the graph to draw; see [`RoutingKinds`].
     #[prop_or_default]
     pub(crate) kinds: RoutingKinds,
-    /// Reports what the bar was set to, so the window can remember it.
     #[prop_or_default]
     pub(crate) onkinds: Callback<RoutingKinds>,
-    /// What is opened out; see [`Opened`].
-    ///
-    /// A starting point rather than a controlled value (what is unfolded is this
-    /// matrix's own business while it is up), but every change is reported back
-    /// through [`Self::onopen`], so what the window remembers is what the matrix
-    /// decided — which is what puts it on the screen beside this one.
     #[prop_or_default]
     pub(crate) open: Rc<BTreeSet<Opened>>,
-    /// Reports what is opened out now, so the window can remember it.
     #[prop_or_default]
     pub(crate) onopen: Callback<Rc<BTreeSet<Opened>>>,
     pub(crate) onwebsocketerror: Callback<ws::Error>,
@@ -649,55 +399,18 @@ pub(crate) struct Props {
 pub(crate) struct Routing {
     global: Global,
     _global_handle: ContextHandle<Global>,
-    /// What this component watches. Held because dropping a
-    /// listener is how you stop watching.
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
-    /// The effects are as much of what this draws as the strips are: their
-    /// lines, their keys and taps, and the in-chain switch in each menu.
-    /// Without this, a change made anywhere else — the plugin's own editor,
-    /// another browser — left the matrix showing the old answer until
-    /// something else happened to redraw it.
     _plugins: Listener<Change<ChainHost>>,
-    /// The controllers, which are config rows: what stands on the two axes and
-    /// what every crosspoint against one says is read from them, so a
-    /// controller made or joined anywhere has to redraw this.
     _configs: Listener<Change<api::ConfigKey>>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     open_windows: OpenWindows,
     _open_windows_handle: ContextHandle<OpenWindows>,
-    /// The press each cell carries, made once per cell.
-    ///
-    /// A matrix is hundreds of ticks, and every one of them used to build a
-    /// callback on every render, whether or not anything about that cell had
-    /// moved. A press names its cell and nothing else now (see [`Cell`]), so it
-    /// is the same press for as long as that cell is there and can simply be
-    /// kept. Memoised the way the window manager memoises the callbacks it
-    /// hands down, and for the same reason.
-    ///
-    /// Cells that go away leave their press behind, which costs a pointer each
-    /// and is the same trade the node refs make: the alternative is walking the
-    /// map against the model on every render, which is the work this is here to
-    /// avoid.
     presses: RefCell<HashMap<Cell, Callback<()>>>,
-    /// What has been opened out into its channels; see [`Msg::ToggleOpen`].
-    ///
-    /// Held here as well as reported up, the way the inspector holds its
-    /// triangles: this is what the matrix draws itself from, and the window's
-    /// row is what it is adopted from whenever that moves — another screen
-    /// opening a strip, or this window being rebuilt from a stored arrangement.
     open: BTreeSet<Opened>,
-    /// The effect whose menu is up, and where the pointer was when it was asked
-    /// for. Placed at the pointer rather than anchored, for the reason a lane's
-    /// menu is: a matrix is scrolled, so a row's *layout* box can be a long way
-    /// off screen.
     menu: Option<(ChainHost, PluginId, f64, f64)>,
-    /// The line whose ellipsis is up, and where the pointer was. Placed at the
-    /// pointer for the reason the effect menu beside it is.
     line_at: Option<(f64, f64, End)>,
-    /// The axis whose ghost was pressed, and where the pointer was. Placed at
-    /// the pointer for the reason the two menus above it are.
     add_at: Option<(f64, f64, RoutingAxis)>,
 }
 
@@ -1060,23 +773,6 @@ impl Component for Routing {
     }
 
     /// **One matrix, and what cannot be joined is drawn inert.**
-    ///
-    /// It was a stack of them — one for direct outs, two per bus, two per effect
-    /// — each with axes of its own, and the bar above them was one set of kinds
-    /// answering for *both* ends of every one. Turning a kind off took a row off
-    /// one matrix and a column off the next, which is what made the bar's own
-    /// last-one-standing rule read as a bar that had stopped working.
-    ///
-    /// So: every source down the side, every destination across the top, in
-    /// signal order, and the model decides which pairings are routes. The rest
-    /// of the rectangle is greyed, with the reason on it; see [`Crossing`].
-    ///
-    /// **A filter narrows the axes, and what is left is whatever the two of them
-    /// make.** A window aimed at one effect draws every input port (they can key
-    /// it) and every output port (its taps go there), so the crosspoints where
-    /// those two meet — direct outs, nothing to do with the effect — are on
-    /// screen too. That is the honest consequence of one rectangle: hiding them
-    /// would mean a third state between *a route* and *no such route*.
     #[inline]
     fn view(&self, ctx: &Context<Self>) -> Html {
         let ports = self.global.ports().borrow();
@@ -1107,14 +803,10 @@ impl Component for Routing {
         let sources = self.axis(ctx, &ports, &buses, &effects, RoutingAxis::From);
         let destinations = self.axis(ctx, &ports, &buses, &effects, RoutingAxis::To);
 
-        // **The whole window is one grid**, so its column count is settled
-        // before the first row of it is drawn: two columns of names and the
-        // column of presses beside them, then one per destination line.
-        // Auto-placement in row flow never *creates* a column, so the count has
-        // to be written out.
-        // **Plus one for the ghost**: the column where the next destination
-        // will stand is a column of the grid like any other, which is the whole
-        // of what "the add is a ghost where the line goes" means here.
+        // The whole window is one grid, so its column count is settled before the
+        // first row is drawn: two columns of names, the presses beside them, one per
+        // destination line, and one for the ghost. Auto-placement in row flow never
+        // creates a column.
         let width = 4 + destinations
             .iter()
             .map(|run| run.lines.len())
@@ -1150,14 +842,10 @@ impl Component for Routing {
                 {run_cell()}
                 {name_cell()}
 
-                // **`To` reads the way its axis does.** It was a horizontal chip
-                // wedged into a row of turned names, which is the one word on
-                // that axis not written the way the axis is — and it stood in
-                // the column of *row* names, naming the columns from inside the
-                // block that names the rows. Turned, and in the band against the
-                // ticks, it stands at the head of the run of column names it
-                // belongs to. `From` is not here at all: it heads the rows, a
-                // row head is read across, and it says so over its own filters.
+                // `To` reads the way its axis does: turned, and in the band against
+                // the ticks, so it heads the run of column names it belongs to.
+                // `From` is not here at all — it heads the rows and says so over its
+                // own filters.
                 <section class="matrix-cell matrix-acts matrix-corner">
                     <span class="matrix-axis turned">{self.l10n.text("matrix-to")}</span>
                 </section>
@@ -1243,24 +931,17 @@ impl Component for Routing {
             </section>
         };
 
-        // **A side may be empty, and what that draws is a sentence.** A route is
-        // a pairing, so an axis with nothing on it has no crosspoints to offer:
-        // the grid would be the two corner chips and a great deal of nothing,
-        // which reads as a matrix that has failed rather than as one nobody has
-        // asked anything of. The bar that emptied it is directly above, and it
-        // is also how it is filled again.
+        // A side may be empty, and what that draws is a sentence: an axis with
+        // nothing on it has no crosspoints, and a rectangle of nothing reads as a
+        // matrix that has failed. The bar that emptied it is directly above.
         let empty = sources.is_empty() || destinations.is_empty();
 
         html! {
             <div class="rows">
 
-                // **The sentence and the grid, not one or the other.** An axis
-                // with nothing on it has no crosspoints to offer, and a
-                // rectangle of nothing reads as a matrix that has failed rather
-                // than one nobody has put anything on yet -- so the note says
-                // so. The grid stays under it all the same: the ghosts are how
-                // a line is made, and hiding them with the matrix would leave
-                // an empty desk with nowhere to press.
+                // The sentence and the grid, not one or the other: the note says why
+                // the matrix is empty, and the grid stays because the ghosts are how
+                // a line is made.
                 if empty {
                     <Note
                         text={self.l10n.text("routing-empty")}
@@ -1282,12 +963,10 @@ impl Component for Routing {
                     {ghost_row}
                 </section>
 
-                // The ask behind the meters on an effect's output lines: while
-                // they are on screen the backend renders every output, so a bar
-                // reads what its output is producing whether or not anything is
-                // routed from it yet — which is exactly when somebody is here to
-                // wire it. Withdrawn with the rows, so an effect nobody has
-                // opened out costs nothing at all.
+                // The ask behind the meters on an effect's output lines: while they
+                // are on screen the backend renders every output, so a bar reads its
+                // output whether or not anything is routed yet. Withdrawn with the
+                // rows.
                 {for effects.iter()
                     .filter(|effect| {
                         self.showing_effects(effect.host, props.filter_effect)
@@ -1308,19 +987,6 @@ impl Routing {
     /// One axis of the matrix: a group per channel, in the order the strips are
     /// read across the mixer, which is the order a route runs in — out of an
     /// input, through a bus, into an output.
-    ///
-    /// **One function for both sides.** The axes differ in three things and no
-    /// more: which ports stand on them, which filter narrows them, and what an
-    /// effect contributes (its outputs on the way out, its detector on the way
-    /// in). Everything else about a group is the same answer either way round,
-    /// and two builders were two places for that answer to drift.
-    ///
-    /// **A channel's effects stand on *both* axes** whatever its host is, so a
-    /// group can be made of nothing but them: an input port has no destination
-    /// line of its own, and a compressor living on an input strip is exactly the
-    /// sidechain case. Such a group keeps the channel's name as its head, or the
-    /// effect would be standing on an axis with nothing anywhere saying whose it
-    /// is.
     fn axis(
         &self,
         ctx: &Context<Self>,
@@ -1347,14 +1013,10 @@ impl Routing {
         let port_run = |port: &Port, direction: Direction| {
             let host = ChainHost::Port { id: port.id };
 
-            // **Which switch on the bar answers for it.** A port some controller is
-            // joined to is not a channel of the desk — nothing it carries is
-            // mixed and every crosspoint on its row is voided — so it is
-            // narrowed to and away from on its own, rather than appearing and
-            // disappearing with the channels it has nothing to do with.
-            //
-            // Derived rather than stored: a port is a controller's because a
-            // connection names it, and a flag beside that could only disagree.
+            // Which switch on the bar answers for it: a port a controller is joined
+            // to is not a channel of the desk, so it is narrowed to on its own.
+            // Derived rather than stored — a port is a controller's because a
+            // connection names it.
             let kind = match controllers::is_connected(&self.global, port.id) {
                 true => RoutingKind::Control,
                 false => RoutingKind::Ports,
@@ -1532,17 +1194,11 @@ impl Routing {
             kind,
             name,
             style,
-            // **A head names what its lines cannot name for themselves**, which
-            // is why the count is of the channel's *own* lines and not of all of
-            // them. A collapsed channel showing its effects reads
-            // `input1 / Comp` down the column of names, and a head over that
-            // would be `input1` written twice on two lines — the very thing a
-            // head is for saying once. What the group is is then said by the
-            // rectangle it is painted in and by the channel standing at the top
-            // of it, which is what a rail looks like anyway.
-            //
-            // A group with no line of its own always has one, or an effect would
-            // be standing on an axis with nothing saying whose it is.
+            // A head names what its lines cannot name for themselves, so the count is
+            // of the channel's own lines: a collapsed channel showing its effects
+            // already reads `input1 / Comp`, and a head over that says `input1`
+            // twice. A group with no line of its own always has one, or an effect
+            // stands on an axis with nothing saying whose it is.
             head: own_lines > 1 || !has_own,
             filter: Some(filter),
             channels: Opener {
@@ -1561,11 +1217,6 @@ impl Routing {
 
     /// What one effect contributes to one axis: its outputs on the way out, its
     /// detector on the way in.
-    ///
-    /// **An output is a line whether or not the channel is opened**: a reverb's
-    /// dry and its wet go to different places, which is the whole reason for
-    /// having both, so they are two things rather than two channels of one.
-    /// Opening a channel opens the *channels* of everything in it.
     fn effect_lines(&self, effect: &Effect, axis: RoutingAxis) -> Vec<Line> {
         let opened = self.opened(Opened::Channels { host: effect.host }) && effect.width > 1;
         let channels = if opened { effect.width } else { 1 };
@@ -1654,9 +1305,6 @@ impl Routing {
     }
 
     /// Whether one channel's effects are on show.
-    ///
-    /// A window narrowed to one effect shows it whatever the press says: the
-    /// window is *about* that effect, and everything else has already left.
     fn showing_effects(&self, host: ChainHost, only: Option<(ChainHost, PluginId)>) -> bool {
         only.is_some_and(|(narrowed, _)| narrowed == host)
             || self.open.contains(&Opened::Effects { host })
@@ -1703,11 +1351,6 @@ impl Routing {
     /// Whether the route a tick stands for is carrying any of the assignments
     /// that tick covers, which is one where both ends are opened out and the
     /// whole rectangle behind it where either is not.
-    ///
-    /// The two widths are the *lines'* own, and they are the right pair for
-    /// every kind of cell by construction: a line is one end of a route, so the
-    /// source line's width is the map's `from` and the destination line's is its
-    /// `to`, whichever of the five kinds the crossing turned out to be.
     fn ticked(
         &self,
         cell: Cell,
@@ -1787,15 +1430,6 @@ impl Routing {
 
     /// A group head standing over a run of columns: what those columns are
     /// channels *of*, in that thing's own colours.
-    ///
-    /// **No meter.** Every channel under it has one, and a bar summarising two
-    /// bars that are already on screen is a third reading of the same signal
-    /// standing over them. It is a `SampleSource::None` for that reason and not
-    /// because there is nothing to read; see `components::Channel`, where that
-    /// is the one way to have a band without a meter.
-    ///
-    /// Turned, like every other column head, so the header stays as narrow as
-    /// the ticks under it however the thing is named.
     fn column_head(&self, ctx: &Context<Self>, run: &Run) -> Html {
         html! {
             <section
@@ -1935,23 +1569,6 @@ impl Routing {
 
     /// The presses that open one run out: its channels, and the effects running
     /// on it.
-    ///
-    /// **A band of the grid, not something inside the name cell.** They stood
-    /// after the name, which meant the *ellipsis* beside them stood in one place
-    /// on a run that had openers and in another on a run that had none — so the
-    /// one press every line carries was the one press that moved. The patchbay
-    /// settled this twice (`9b3140a6`, `bd9df36b`) and this is that answer
-    /// brought over: a cell of its own, against the ticks, spanning the run it
-    /// belongs to, in the same `.matrix-acts` it uses.
-    ///
-    /// **Against the ticks on either axis**, which is the whole rule about where
-    /// these stand: a press is read as being about the thing it stands beside,
-    /// and what it opens out is the run of ticks next to it. Down the side that
-    /// is the column between the names and the grid; across the top it is the
-    /// row between the column names and the grid.
-    ///
-    /// Painted in the run's own colour and seaming to the names, so the block a
-    /// run makes is one rectangle with its presses at the end of it.
     fn acts(&self, ctx: &Context<Self>, run: &Run, axis: RoutingAxis) -> Html {
         let span = run.lines.len();
 
@@ -1989,39 +1606,6 @@ impl Routing {
     }
 
     /// The ellipsis one line of an axis carries.
-    ///
-    /// **On every line**, which is the user's rule for this matrix stated about
-    /// context menus: *"if you add a context menu on one, add it to all of
-    /// them ... if you can't come up with something that should be on the
-    /// context menu ... then it should be disabled."*
-    ///
-    /// **Absent would break the alignment, which is what a matrix is read by.**
-    /// A row where some cells carry a control and others do not is a row whose
-    /// columns no longer line up, and the eye running along a line lands on the
-    /// wrong thing. That is the same argument the patchbay's own opener makes
-    /// (`graph_links::open_press`) — and it is no longer an argument this press
-    /// makes alone: the channel and effect openers were the exception to it,
-    /// drawn only where they did something, and they are now drawn always and
-    /// greyed for exactly this reason. See [`Routing::acts`], which stands them
-    /// in a band of their own where the same rule about lining up applies down
-    /// a column rather than along a row.
-    ///
-    /// The *disabled* half of the rule is what this press no longer needs. It
-    /// had one case — an effect's line — and what that case wanted was not a
-    /// greyed press but a thing to hold; see below.
-    ///
-    /// **An effect's line holds the effect.** It used to hold nothing: an output
-    /// and a detector are parts of a plugin, a plugin is unmade where it was
-    /// made, and so this press was drawn `disabled` with a sentence saying so.
-    /// Which left an expanded plugin carrying two ellipses side by side — the
-    /// one inside the slot, which works, and this one, whose whole behaviour was
-    /// to explain why it had none.
-    ///
-    /// A press that only justifies itself is worse than an absent one, and
-    /// absent is what the alignment rule above forbids. So it holds the thing
-    /// the line *is* an end of, which is the same sentence the port and bus
-    /// cases already read by: the settings of what stands here. For a port that
-    /// is the strip's dialog, and for an effect it is the effect's own window.
     fn ellipsis(&self, ctx: &Context<Self>, line: &Line) -> Html {
         let end = line.end;
 
@@ -2153,23 +1737,6 @@ impl Routing {
     }
 
     /// One of the channel and effect presses.
-    ///
-    /// **Drawn where there is nothing to open, and greyed**, which is the
-    /// patchbay's answer to the same question (`graph_links::open_press`) and
-    /// now this one's: the presses stand in a band of their own, and a band of
-    /// controls is read by running a finger down it. A run that left one out
-    /// moved the other into its place.
-    ///
-    /// **It offers to open, never to close.** A run with nothing in it may
-    /// arrive here *open* — a headless run is drawn a line at a time whatever
-    /// the set says — and a greyed press wearing the close glyph reads as a way
-    /// back that has been taken away, where what is true is that there was never
-    /// anywhere to go.
-    ///
-    /// `aria-disabled` and no handler rather than `disabled`, exactly as the
-    /// patchbay does it: a `disabled` control is dropped from hit-testing, so
-    /// the sentence explaining why it is inert is the one thing a hand cannot
-    /// reach.
     fn opener(&self, ctx: &Context<Self>, opener: Opener) -> Html {
         let Opener { what, open, empty } = opener;
         let open = open && !empty;
@@ -2194,17 +1761,6 @@ impl Routing {
 
     /// One effect on a line of the matrix, drawn as the strip's own rail draws
     /// it.
-    ///
-    /// **The same markup, not a near-copy.** A slot here and a slot on the strip
-    /// are two views of one chain, exactly as the rail and the plugin editor
-    /// already are, so it is `chain-slot` down to the power button and the
-    /// pre-fader/post-fader tint — a near-copy of the shape would be a third
-    /// place for them to drift apart. The press is the same press too: it opens
-    /// the effect's own window, which is what a slot does everywhere.
-    ///
-    /// `turned` is a *column*, and a column cannot be a rail: it keeps the tint,
-    /// the power button and the name, and gives up the row of controls, which
-    /// live on the effect's outputs down the other axis.
     fn slot(&self, ctx: &Context<Self>, slot: Slot, label: &str, turned: bool) -> Html {
         let Slot {
             host,
@@ -2273,15 +1829,10 @@ impl Routing {
                 <span class="chain-name">{label.to_owned()}</span>
 
                 if controls {
-                    // **Whether the strip carries on with what this effect
-                    // produced.** In the slot rather than behind the `⋯`
-                    // because it is a switch somebody throws while working, and
-                    // because it is one fact drawn in two rooms: the effect's
-                    // own editor shows the same one, and a switch put away in a
-                    // menu could not be watched following it. Not a routing
-                    // either way — it is the one thing about an effect that
-                    // decides what the *chain* reads, where every tick in the
-                    // matrix is about what feeds it and what leaves it.
+                    // Whether the strip carries on with what this effect produced. In
+                    // the slot rather than behind the `⋯`, being a switch thrown while
+                    // working and one fact drawn in two rooms. Not a routing: it
+                    // decides what the chain reads.
                     <button
                         type="button"
                         class={classes!("chain-power", "icon", if in_chain {
@@ -2309,10 +1860,6 @@ impl Routing {
 
     /// What one effect is called where it is named on its own, away from the
     /// group it belongs to: its kind, and the strip it runs on.
-    ///
-    /// **Only the menu.** On an axis the head above it already says which strip,
-    /// so a slot is named by its kind alone; a menu is put up at the pointer
-    /// with nothing around it and has to say both.
     fn effect_name(&self, effect: &Effect) -> String {
         self.l10n.msg(
             "routing-effect",
@@ -2325,10 +1872,6 @@ impl Routing {
 
     /// Every effect there is, in the order the strips holding them are read
     /// across the controller.
-    ///
-    /// A chain whose host this client has not been told about yet is skipped
-    /// rather than drawn against a blank: a row nobody can name is a row nobody
-    /// can aim at.
     fn effects(&self) -> Vec<Effect> {
         let plugins = self.global.plugins().borrow();
         let ports = self.global.ports().borrow();
@@ -2381,15 +1924,6 @@ impl Routing {
 
     /// Everything about one effect that is set once and left, put up where the
     /// pointer asked for it.
-    ///
-    /// **The matrix is where it is wired; this is the rest.** The way through to
-    /// its own window, whether the strip carries on with what it produced, where
-    /// on the source strip its key is tapped, and the way to a window about this
-    /// effect alone. The same shape a strip's own menu takes — headed by what it
-    /// is about, with each setting under a heading that says the question.
-    ///
-    /// A press that **opens a window** takes the menu down with it; a press that
-    /// *sets* something leaves it standing.
     fn effect_menu(&self, ctx: &Context<Self>) -> Html {
         let Some((host, plugin, x, y)) = self.menu else {
             return Html::default();
@@ -2453,29 +1987,6 @@ impl Routing {
     }
 
     /// Which kinds of thing this window is drawing the routes of.
-    ///
-    /// **A filter bar and not a run of choices**: these are independent answers
-    /// rather than one closed question, and each of them is either showing or
-    /// not — which is the shape the mixer's own edit bar already gives to "which
-    /// groups is this view holding", down to the eye.
-    ///
-    /// **And each half stands on the axis it narrows**, which is the whole of
-    /// what changed. Both were one bar over the whole grid, so which of the two
-    /// runs decided the rows and which the columns was said only by the word
-    /// heading it — a legend to be read, over a matrix whose two axes are the
-    /// one thing it is read by. Now the `From` run stands at the head of the
-    /// block of row names and the `To` run above the columns, and neither of
-    /// them needs saying twice.
-    ///
-    /// **A row of the grid, and each half spans its own axis's columns.** The
-    /// `From` run spans the three columns of names, so its toggles are stacked
-    /// rather than run across: three of them side by side would set the width of
-    /// the block of names, and a matrix as wide as its filter bar is a matrix
-    /// whose names have been pushed apart by a control. The `To` run has the
-    /// whole run of ticks to stand across and needs no such care.
-    ///
-    /// In the grid rather than above it, because what a filter decides is what
-    /// is under it and there is no way to stand over one axis from outside.
     fn filter_bar(&self, ctx: &Context<Self>) -> Html {
         let kinds = ctx.props().kinds;
         let link = ctx.link();
@@ -2539,18 +2050,6 @@ impl Routing {
     }
 
     /// Where the next line on one axis will stand.
-    ///
-    /// **The add is a place, not a button in the bar.** It used to be a run of
-    /// presses over the matrix -- one per kind, per side -- which is a row of
-    /// buttons to read before you find out what any of them does to the grid
-    /// underneath. Dashed and in the grid, it says the one thing a person needs:
-    /// a line goes *here*, and pressing asks which kind.
-    ///
-    /// Both axes carry one, because both of them are this desk's own: the
-    /// routing matrix is what livemix mixes into what, so there is something to
-    /// make on either side. The patchbay is the other case and answers
-    /// differently -- see `graph_links`, where the rows are somebody else's
-    /// hardware and only the column axis can be added to.
     fn add_ghost(&self, ctx: &Context<Self>, axis: RoutingAxis) -> Html {
         let link = ctx.link();
 
@@ -2583,10 +2082,6 @@ impl Routing {
     }
 
     /// What can be made on the axis whose ghost was pressed.
-    ///
-    /// Placed at the pointer rather than anchored to the ghost, for the reason
-    /// the line and effect menus are: a matrix is scrolled, and a cell's layout
-    /// box can be a long way off screen.
     fn add_menu(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
 
