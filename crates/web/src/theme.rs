@@ -1,18 +1,4 @@
 //! Whether the desk is read in the dark or in daylight.
-//!
-//! The palette itself is `style/_theme.scss`: two sets of custom properties, the
-//! second under `:root[data-theme='light']`. All that is left here is which of
-//! them is in force, and writing the attribute that says so.
-//!
-//! **Stored against the session**, like the layout and like which strips a mixer
-//! is showing. Two people on one livemix are looking at one mixer from two
-//! screens and only one of them may be in a dark room, which is exactly the
-//! question a session answers; a machine-wide setting would be one person
-//! turning the lights on for everybody.
-//!
-//! **Written onto the root element**, not the body: the browser has the ground
-//! before the first paint, so switching does not flash the other desk on the way
-//! past.
 
 use api::ValueExt;
 use musli::{Decode, Encode};
@@ -29,15 +15,9 @@ const ATTRIBUTE: &str = "data-theme";
 const LIGHT: &str = "light";
 
 /// Which desk this browser is looking at.
-///
-/// Two answers rather than a switch, and a named enum rather than a bool: a
-/// third is a palette away (`style/_theme.scss` takes one call), and `theme =
-/// true` would say nothing about which of them it meant.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub(crate) enum Theme {
-    /// What livemix has always been, and still is unless somebody says
-    /// otherwise: the palette every colour on the desk was picked against.
     #[default]
     #[musli(Text, name = "dark")]
     Dark,
@@ -75,10 +55,6 @@ struct Stored {
 }
 
 /// What the desk looks like, as one stored row.
-///
-/// A struct around one field, like every other settings envelope here: the
-/// version is what lets a second decision be added later without the first one
-/// being read wrongly on the way.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ThemeConfig {
     pub(crate) theme: Theme,
@@ -114,12 +90,6 @@ impl ThemeConfig {
 }
 
 /// Put the desk in force.
-///
-/// The default one is the *absence* of the attribute rather than
-/// `data-theme="dark"`, so a page whose stylesheet has loaded and whose settings
-/// have not is already the desk it ships as. Written every time it is read back
-/// rather than diffed here: setting an attribute to what it already says costs
-/// nothing and is one fewer thing that can come to disagree with the model.
 pub(crate) fn apply(theme: Theme) {
     let Some(root) = web_sys::window()
         .and_then(|window| window.document())
