@@ -7,44 +7,25 @@
 //! 20260815T142305-<RecordingId>.peaks  min/max per bucket, at every resolution
 //! ```
 //!
-//! The stem is when the take started, then the take's own identifier. The
-//! timestamp is first so a directory listing sorts into the order things were
-//! recorded — which is what makes the directory readable without livemix — and
+//! The timestamp is first so a directory listing sorts into recording order, and
 //! the identifier is there because two strips armed together start in the same
-//! millisecond and would otherwise collide. Nothing needs escaping: every
-//! identifier here prints as URL-safe base64.
-//!
-//! The audio is raw f32 at the graph's own rate: no encoding, no dithering, and
-//! nothing to decide. What livemix captured is what is on the disk, which is the
-//! only form worth keeping for something that will be dragged into an editor.
+//! millisecond. Every identifier prints as URL-safe base64, so nothing needs
+//! escaping. The audio is raw f32 at the graph's own rate: what livemix captured
+//! is what is on the disk.
 //!
 //! ## Why there is a second file
 //!
 //! A minute of stereo audio is about twenty megabytes and roughly two thousand
-//! pixels of lane. Sending the samples to a browser to have it throw away
-//! 99.99% of them is the wrong shape of answer, so the peaks are accumulated as
-//! the take is written — which costs one `peak_abs` per bucket over samples
-//! already in cache — and it is the summary that crosses the wire.
+//! pixels of lane, so the peaks are accumulated as the take is written and it is
+//! the summary that crosses the wire. A pyramid rather than one run of buckets,
+//! since no single resolution serves both ends of the zoom: each level is half as
+//! fine as the one below, so the whole costs twice the finest. See [`Peaks`].
 //!
-//! **And it is a pyramid, not one run of buckets**, because one resolution
-//! cannot serve both ends of the zoom: fine enough to draw a syllable at five
-//! seconds across, an hour of audio is millions of buckets; coarse enough to
-//! send whole, and a take looked at closely is drawn as steps. Each level is
-//! half as fine as the one below it, so the whole thing costs twice the finest
-//! and a lane asks for the one its zoom can use. See [`Peaks`].
-//!
-//! **The WAV is the truth and the summary is a convenience.** A peaks file that
-//! is missing or will not decode is rebuilt by reading the WAV, which is the
-//! same answer the cache gives a payload it cannot read: what can be worked out
-//! again is never a reason to fail.
-//!
-//! That is also why the summary file is written **once, when a take finishes**,
-//! rather than as the take grows. Rewriting it every tick is quadratic in the
-//! length of the take — a ten-minute recording would end up writing a megabyte
-//! four times a second — and it buys nothing, because a crash mid-take leaves a
-//! WAV the summary can be rebuilt from. While a take is being written its
-//! waveform lives in shared state instead, published as a run of appends; see
-//! [`PeakWriter::since`] and `SharedState::extend_peaks`.
+//! The WAV is the truth and the summary a convenience: one that is missing or
+//! will not decode is rebuilt by reading the WAV. That is also why it is written
+//! once, when a take finishes — rewriting it every tick is quadratic in the
+//! length of the take. While a take is being written its waveform lives in shared
+//! state; see [`PeakWriter::since`] and `SharedState::extend_peaks`.
 
 use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
@@ -56,51 +37,16 @@ use api::RecordingId;
 use crate::storage::{Handle, Storage};
 
 /// A take being written, and one being read.
-///
-/// Named because the pair appears in half a dozen signatures and what is
-/// underneath them moved once already: it was a `File`, and is now whatever
-/// [`Storage`] handed back. The buffering stays on this side of the handle — it
-/// is the caller's decision, exactly as it was when a `File` was the only
-/// answer.
 pub(crate) type Writer = hound::WavWriter<BufWriter<Box<dyn Handle>>>;
 pub(crate) type Reader = hound::WavReader<BufReader<Box<dyn Handle>>>;
 use musli::{Decode, Encode};
 
 /// How many frames one bucket of the finest level stands for, and how many
 /// levels a summary is kept at.
-///
-/// [`api::PEAK_BUCKET`] and [`api::PEAK_LEVELS`], because **both ends have to
-/// agree what resolution a request is answered at**: a lane asks for a window in
-/// buckets of the level it is about to be given, and works out which that is
-/// with the same arithmetic the server uses. Named here as well so that the
-/// reasons for these numbers sit beside the code that writes them.
-///
-/// The cost is why the levels exist at all. At 48 kHz the finest is about 6 KB
-/// a second a channel, and the whole pyramid is twice that; a minute of stereo
-/// comes to a megabyte and a half, against twenty-three for the audio it
-/// summarises. It was 256 frames and one level — coarser than a pixel at the
-/// closest zoom — and a take examined closely was drawn as steps rather than as
-/// a waveform.
 pub(crate) const PEAK_BUCKET: u32 = api::PEAK_BUCKET;
 pub(crate) const PEAK_LEVELS: usize = api::PEAK_LEVELS as usize;
 
 /// The most buckets a take being *written* keeps at its finest level.
-///
-/// **The one structure here that grows without bound**, since a take is as long
-/// as somebody records for and its summary lives in shared state until the file
-/// beside the recording is written. At the finest bucket that is about twelve
-/// kilobytes a second for a stereo take, so an hour of one is forty megabytes of
-/// server memory — per armed lane.
-///
-/// So past this the finest level is halved in place and its bucket doubled
-/// ([`PeakWriter::decimate`]), which bounds a take being written at about
-/// sixteen megabytes of stereo however long it runs. Half a million buckets is
-/// eleven minutes at 48 kHz, so a take of ordinary length keeps the whole of the
-/// resolution and only a very long one gives any of it up — and gives it up
-/// gradually, halving again each time it doubles in length.
-///
-/// A power of two, so the level being halved always has an even number of
-/// buckets to pair off and the coarser grid lines up with the finer one.
 pub(crate) const LIVE_MAX_BUCKETS: usize = 1 << 19;
 
 /// The extension a take's audio is written under.
@@ -110,16 +56,6 @@ pub(crate) const PEAKS: &str = "peaks";
 
 /// Which level of a pyramid whose finest bucket is `bucket` answers a client
 /// that wants a bucket of `want` frames.
-///
-/// [`api::peak_level`] wherever the pyramid is livemix's own, which is every
-/// summary it writes; the `bucket` argument is what makes this answer for one
-/// read back from a file written under a different finest bucket, which is a
-/// summary that is about to be rebuilt anyway.
-///
-/// The rule is asked in two places and only one of them has a pyramid to ask: a
-/// take being written holds its finest level alone and folds the rest out of it
-/// on demand, so a level chosen against what is *held* would answer level zero
-/// for everything and hand a browser a million buckets it asked not to have.
 pub(crate) fn level_for(bucket: u32, want: u32) -> usize {
     if bucket == api::PEAK_BUCKET {
         return api::peak_level(want) as usize;
@@ -138,11 +74,6 @@ pub(crate) fn level_for(bucket: u32, want: u32) -> usize {
 
 /// One resolution of a summary: the lowest and highest sample in each of its
 /// buckets, one pair per channel per bucket, interleaved the way the audio is.
-///
-/// Both rather than an absolute peak: a waveform drawn from `|peak|` mirrored
-/// about the centre is symmetrical, which is a shape almost no real signal has,
-/// and asymmetry is exactly what a look at a waveform is for — it is how a
-/// clipped take and a DC offset are recognised at a glance.
 #[derive(Debug, Default, Clone, PartialEq, Encode, Decode)]
 pub(crate) struct Level {
     pub(crate) min: Vec<f32>,
@@ -150,40 +81,10 @@ pub(crate) struct Level {
 }
 
 /// A take's waveform, as the lane draws it: **a pyramid, finest level first**.
-///
-/// One flat run of buckets cannot serve both ends of the zoom. Fine enough to
-/// draw a syllable at five seconds across, an hour-long recording is millions of
-/// buckets and a browser that only wants two thousand of them has to be sent —
-/// and then throw away — all of them. Coarse enough to send whole, and a take
-/// looked at closely is drawn as steps.
-///
-/// So the summary is kept at every resolution that matters, each level half as
-/// fine as the one below it, and a client asks for the one its zoom can actually
-/// use. The whole pyramid costs twice the finest level, since each level is half
-/// the size of the last and the series sums to two — which is the entire reason
-/// this shape is worth having rather than the obvious one.
-///
-/// Merging is **exact**: a coarse bucket is the min of the mins and the max of
-/// the maxes of the two under it, which is what a peak over a longer stretch
-/// means. So a coarser level is never a different answer, only a shorter one,
-/// and a drawing that changes level does not change shape.
-///
-/// `musli::storage` — compact and positional — for the reason the `timings`
-/// cache row uses it: only this build ever reads it back, and a summary that
-/// will not decode is rebuilt from the audio rather than mourned. That does mean
-/// a field added here invalidates every existing summary, which is exactly the
-/// cost the rebuild makes affordable — and is what makes growing this shape from
-/// one run into a pyramid a change nobody has to migrate.
 #[derive(Debug, Default, Clone, PartialEq, Encode, Decode)]
 pub(crate) struct Peaks {
-    /// How many frames one bucket of the finest level covers. Level `n` covers
-    /// `bucket << n`.
     pub(crate) bucket: u32,
-    /// How many channels are interleaved in every level.
     pub(crate) channels: u8,
-    /// Finest first. A summary being accumulated holds only the first of these;
-    /// the rest are built when the take finishes, and folded on demand until
-    /// then (see [`Peaks::fold_from`]).
     pub(crate) levels: Vec<Level>,
 }
 
@@ -198,10 +99,6 @@ impl Peaks {
     }
 
     /// How many frames one bucket of `level` covers.
-    ///
-    /// Saturating rather than wrapping: a level past what a `u32` can express is
-    /// one nothing will ever ask for, and a bucket that wrapped to zero would be
-    /// a division by nothing everywhere downstream.
     #[inline]
     pub(crate) fn bucket_at(&self, level: usize) -> u32 {
         self.bucket
@@ -228,25 +125,11 @@ impl Peaks {
     }
 
     /// Which level to answer a client that wants a bucket of `want` frames.
-    ///
-    /// **The coarsest that is still at least as fine as asked for**, which is
-    /// what makes a zoomed-out lane cheap and a zoomed-in one sharp with the
-    /// same request. A `want` finer than anything held answers the finest there
-    /// is: the drawing is then as good as the summary gets, which is the honest
-    /// answer rather than a refusal.
     pub(crate) fn level_for(&self, want: u32) -> usize {
         level_for(self.bucket, want).min(self.levels().saturating_sub(1))
     }
 
     /// The buckets of `level` in `from..to`, as two runs.
-    ///
-    /// What a take is actually handed. A summary belongs to a *file*, and after
-    /// a cut two takes name one file at different offsets — so what each of them
-    /// is drawn from is its own stretch of it, taken here rather than by each
-    /// caller working the arithmetic out again.
-    ///
-    /// A range past the end is not an error: a take being recorded is asked
-    /// about a moment after it grew, so the answer is simply whatever is there.
     pub(crate) fn slice(&self, level: usize, from: usize, to: usize) -> (&[f32], &[f32]) {
         let Some(held) = self.levels.get(level) else {
             return (&[], &[]);
@@ -266,23 +149,6 @@ impl Peaks {
     }
 
     /// Fold the finest level down to `level`, from coarse bucket `from` onwards.
-    ///
-    /// **What a take that is still being recorded is drawn from.** Only the
-    /// finest level is accumulated while a take is being written, because the
-    /// live summary is published as a run of *appends* and a coarse bucket is
-    /// not final until every fine bucket under it has closed — a partial one
-    /// handed over and then handed over again, fuller, would be a column that
-    /// had to be replaced, which is the one thing an append cannot do.
-    ///
-    /// So the coarse levels are worked out here instead, and only over the
-    /// **complete** groups: a group that is still filling is simply not answered
-    /// yet, and arrives when it closes. That is also what lets a take that has
-    /// just finished be picked up from where the live copy left off — the file's
-    /// pyramid rounds *up* at the very end, so the last partial group is exactly
-    /// the tail the next ask brings back.
-    ///
-    /// The cost is linear in what is being handed over rather than in the length
-    /// of the take, because `from` is where the client left off.
     pub(crate) fn fold_from(&self, level: usize, from: usize, to: usize) -> (Vec<f32>, Vec<f32>) {
         let channels = usize::from(self.channels).max(1);
         let per = 1usize << level.min(31);
@@ -320,19 +186,6 @@ impl Peaks {
     }
 
     /// Build every level above the finest one.
-    ///
-    /// Rounding **up**: an odd bucket at the end becomes a coarse bucket of its
-    /// own rather than being dropped, so the coarsest drawing of a take reaches
-    /// the end of it. That is the one place this differs from [`Self::fold_from`],
-    /// and deliberately — see there for why the live path can only answer
-    /// complete groups.
-    /// **Every level, always**, even where the one below it already holds a
-    /// single bucket. A short take then answers the same level a long one does
-    /// for the same zoom, which is what lets a client work out for itself what
-    /// resolution its request will come back at — and it has to, because the
-    /// window it asks for is counted in buckets of that resolution. A pyramid
-    /// that stopped early would answer a finer level than was asked for, and the
-    /// window would be read in the wrong unit. The padding is a pair per level.
     fn build_levels(&mut self) {
         let channels = usize::from(self.channels).max(1);
         self.levels.truncate(1);
@@ -371,17 +224,10 @@ impl Peaks {
 }
 
 /// Accumulates a take's summary as it is written.
-///
-/// Fed the same interleaved samples the WAV gets, and carries whatever part of a
-/// bucket is left over between calls — the disk writer sees whatever happened to
-/// have accumulated in the ring, which has nothing to do with where the bucket
-/// boundaries fall.
 pub(crate) struct PeakWriter {
     peaks: Peaks,
-    /// The bucket being accumulated, one pair per channel.
     min: [f32; api::MAX_CHANNELS],
     max: [f32; api::MAX_CHANNELS],
-    /// How many frames of it are in.
     frames: u32,
 }
 
@@ -414,11 +260,6 @@ impl PeakWriter {
     }
 
     /// Close the bucket in progress and start a new one.
-    ///
-    /// **Only the finest level is accumulated here.** The coarser ones are built
-    /// when the take finishes and folded on demand until then; see
-    /// [`Peaks::fold_from`] for why a live summary cannot hold a partial coarse
-    /// bucket.
     fn close(&mut self) {
         let channels = usize::from(self.peaks.channels).max(1);
         let level = self.peaks.levels.first_mut().expect("the finest level");
@@ -447,16 +288,6 @@ impl PeakWriter {
     }
 
     /// Halve the finest level in place and double what a bucket of it covers.
-    ///
-    /// What bounds a take being written; see [`LIVE_MAX_BUCKETS`]. Every column
-    /// becomes the merge of the two under it, which is the same merge the levels
-    /// above are built with — so the summary does not change shape, only
-    /// coarseness, and it changes it once at a threshold rather than drifting.
-    ///
-    /// Done at a bucket boundary, which is the only place it is called from, so
-    /// the coarser grid starts where the finer one did: the level holds a power
-    /// of two buckets, so pairing them off leaves nothing over and the next
-    /// bucket begins on a multiple of the new size.
     fn decimate(&mut self) {
         let channels = usize::from(self.peaks.channels).max(1);
         let Some(level) = self.peaks.levels.first_mut() else {
@@ -488,24 +319,12 @@ impl PeakWriter {
     }
 
     /// How many buckets of the finest level are *closed*, and so final.
-    ///
-    /// The bucket in progress is deliberately not counted. It is at most one
-    /// bucket — under a millisecond and a half — behind, and leaving it out is
-    /// what lets the summary be published as a run of *appends*: a partial
-    /// bucket handed over and then handed over again, fuller, would be a column
-    /// that had to be replaced rather than added, which is the one thing an
-    /// append cannot do.
     #[inline]
     pub(crate) fn closed(&self) -> usize {
         self.peaks.len_at(0)
     }
 
     /// The closed buckets from `from` onwards, as two runs.
-    ///
-    /// What the live summary is published in: the caller remembers how much it
-    /// has taken, so a take being recorded costs a tail per tick rather than a
-    /// copy of everything so far. That difference is quadratic over a long take,
-    /// which is exactly the length of take this matters for.
     #[inline]
     pub(crate) fn since(&self, from: usize) -> (&[f32], &[f32]) {
         self.peaks.slice(0, from, self.peaks.len_at(0))
@@ -530,14 +349,6 @@ impl PeakWriter {
 }
 
 /// The stem a recording started at `started` is written under.
-///
-/// `started` is milliseconds since the epoch, which is what the caller has: the
-/// audio thread does not read a clock, so when a recording began is stamped by
-/// the control plane that started it.
-///
-/// Named after the *recording* and not after a take. A take is a stretch of one
-/// and there may be several — a cut leaves two, a copy makes a third — so a file
-/// named after a take would be named after one of the things that plays it.
 pub(crate) fn stem(started: u64, id: RecordingId) -> String {
     // Written out rather than reached for a date library, because what is wanted
     // here is a *sortable* stamp and not a rendered date: this string is only
@@ -557,10 +368,6 @@ pub(crate) fn stem(started: u64, id: RecordingId) -> String {
 }
 
 /// Days since the epoch to a civil date.
-///
-/// Howard Hinnant's `civil_from_days`, which is the standard answer and is
-/// exact for every date this will ever see. Here rather than pulled in with a
-/// date library, because a stem is the only date livemix formats.
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
@@ -584,11 +391,6 @@ pub(crate) fn now_millis() -> u64 {
 }
 
 /// What a stem's audio file is *called*, which is what a recording row stores.
-///
-/// A name within the tracks directory and never a path: the directory is a
-/// setting, and a path stored whole would survive a change to it as a row
-/// pointing at nothing. Written here so the two places that name a file — a take
-/// being recorded and one being imported — cannot come to spell it differently.
 #[inline]
 pub(crate) fn wav_name(stem: &str) -> String {
     format!("{stem}.{WAV}")
@@ -633,10 +435,6 @@ pub(crate) fn create(
 }
 
 /// Open a take for reading.
-///
-/// Replaces `hound::WavReader::open`, which is the same two lines with
-/// `File::open` in the middle of them — and a file is not the only place a take
-/// can be.
 pub(crate) fn open(storage: &dyn Storage, path: &Path) -> Result<Reader> {
     let file = storage
         .open(path)
@@ -647,23 +445,6 @@ pub(crate) fn open(storage: &dyn Storage, path: &Path) -> Result<Reader> {
 }
 
 /// Read `frames` frames of a take, starting `offset` frames in, interleaved.
-///
-/// Answers how many frames were actually read, which is fewer than asked for at
-/// the end of the file. The tail of `out` is left alone, so a caller that zeroed
-/// it gets silence past the end and one that did not gets whatever it had — the
-/// reader task zeroes, because a take that has run out is silence rather than a
-/// repeat of its last block.
-///
-/// **`format` is what says how to read it**, and everything livemix wrote itself
-/// is [`api::SampleFormat::Float32`]; the rest is for files it did not write.
-/// An integer file is read at whatever width its header says and scaled into the
-/// -1..1 a mixer works in, which is the one conversion there is to do — there is
-/// no resampling here and there never will be.
-///
-/// The stored format and the file's own header can disagree, and then this fails
-/// rather than guessing: a decoder handed the wrong shape does not produce
-/// slightly wrong audio, it produces noise, and a take that says it cannot be
-/// read is worth more than one that can be.
 pub(crate) fn read_frames(
     reader: &mut Reader,
     offset: u64,
@@ -699,23 +480,6 @@ pub(crate) fn read_frames(
 }
 
 /// The same, for a take that is not as wide as where it is going.
-///
-/// **The stride is the file's, and the destination's is something else.**
-/// [`read_frames`] fills `out` sample for sample, which is exactly right while
-/// the two agree and is nonsense when they do not: a stereo file read into a
-/// mono stride is left and right alternating down one channel, which comes out
-/// garbled and at half speed. So the samples are read at the width they are
-/// actually in, through `scratch`, and folded from there.
-///
-/// The fold is the natural one, which is what [`api::ChannelMap::AUTO`] means
-/// everywhere else here: narrowing sums the extra channels in, widening repeats
-/// what there is. Summing rather than averaging, because that is what every
-/// other place two signals meet in this mixer does, and a pair of channels
-/// carrying the same material is the case a downmix is usually reaching for.
-///
-/// `scratch` is the caller's so that a lane playing a mismatched take does not
-/// allocate once per take per tick; it is resized here and its contents are not
-/// read on the way in.
 pub(crate) fn fold_frames(
     reader: &mut Reader,
     offset: u64,
@@ -745,12 +509,6 @@ pub(crate) fn fold_frames(
 }
 
 /// Fold interleaved frames from one width to another.
-///
-/// Its own function because it is arithmetic with two directions and an
-/// off-by-one in either is a channel silently dropped — and because a fold that
-/// is wrong is audible as *something*, which is the hardest kind of bug to
-/// notice. Every source channel lands somewhere and every destination is
-/// written, whatever the two widths are.
 fn fold_block(from: &[f32], out: &mut [f32], width: usize, channels: usize) {
     let width = width.max(1);
     let channels = channels.max(1);
@@ -780,10 +538,6 @@ fn fold_block(from: &[f32], out: &mut [f32], width: usize, channels: usize) {
 }
 
 /// Rebuild a take's summary by reading its audio.
-///
-/// The fallback for a summary that is missing or will not decode. Slow — it
-/// reads the whole file — which is why it is a fallback and not the way the
-/// summary is normally made.
 pub(crate) fn rebuild_peaks(
     storage: &dyn Storage,
     path: &Path,
@@ -902,11 +656,6 @@ mod tests {
     };
 
     /// **A take that does not fit is folded, not restrided.**
-    ///
-    /// The bug this exists for: a stereo file read into a mono buffer sample for
-    /// sample is left and right alternating down one channel, which plays
-    /// garbled and at half speed. Asserted on the arithmetic rather than through
-    /// a file, since what can go wrong here is the fold and not the reading.
     #[test]
     fn a_take_is_folded_into_the_width_it_is_played_at() {
         // Two frames of stereo, summed into one channel each.
@@ -1047,12 +796,6 @@ mod tests {
     }
 
     /// **A coarser level is the same answer, only shorter.**
-    ///
-    /// The whole claim the pyramid makes: merging two buckets is the min of the
-    /// mins and the max of the maxes, so a take drawn at one level and at the
-    /// next has the same shape and the same extremes. A level that averaged, or
-    /// that sampled every other bucket, would lose exactly the single loud
-    /// moment a waveform is looked at to find.
     #[test]
     fn a_coarse_level_is_the_fine_one_merged() {
         let mut writer = PeakWriter::new(1);
@@ -1095,9 +838,6 @@ mod tests {
     /// **A take being written folds its coarse levels out of the fine one**, and
     /// only over complete groups: a coarse bucket that is still filling is not
     /// final, and the live summary is published as a run of appends.
-    ///
-    /// The tail that is left out is exactly what the file picks up when the take
-    /// stops, since the file's pyramid rounds up where this rounds down.
     #[test]
     fn a_live_summary_folds_only_the_groups_that_have_closed() {
         let mut writer = PeakWriter::new(1);
