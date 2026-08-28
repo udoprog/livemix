@@ -1,15 +1,4 @@
 //! Display ballistics, shared by everything that draws a moving level.
-//!
-//! A channel meter and an analyzer bar are the same problem: a value that
-//! arrives in jumps has to be shown as something that moves. Both rise at one
-//! rate and fall at another, both are read at frame rate rather than sample
-//! rate, and both want their rates named rather than given as raw numbers.
-//!
-//! The rates are expressed as *how long the value takes to cross the whole
-//! display*, not as units per second. That is what lets one named setting mean
-//! the same thing on a 60 dB analyzer and on a fader-scaled meter: each caller
-//! passes the span its own display covers, and "Slow" looks equally slow on
-//! both.
 
 use musli::{Decode, Encode};
 use web_sys::Performance;
@@ -65,9 +54,6 @@ impl Release {
 }
 
 /// How long a rising value takes to cross the display's full span.
-///
-/// `Fast` is instantaneous: the raw peak reading, which is what both a
-/// peak-reading meter and the untouched analyzer show.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub(crate) enum Attack {
@@ -127,9 +113,6 @@ impl Ballistics {
 
     /// Move `displayed` towards `incoming` over `elapsed` seconds, on a display
     /// whose whole range is `span` units end to end.
-    ///
-    /// Never overshoots in either direction, so a value that has caught up stays
-    /// caught up rather than oscillating around its target.
     pub(crate) fn advance(self, displayed: f32, incoming: f32, elapsed: f32, span: f32) -> f32 {
         if incoming > displayed {
             match self.attack.duration_seconds() {
@@ -143,10 +126,6 @@ impl Ballistics {
 }
 
 /// How long a peak marker sits at the loudest value it has seen.
-///
-/// A meter that only shows the moving bar hides exactly what it is there to
-/// catch: a transient loud enough to matter is gone before the eye lands on it.
-/// The marker is what stays behind.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub(crate) enum PeakHold {
@@ -185,19 +164,12 @@ impl PeakHold {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PeakMarker {
     value: f32,
-    /// Seconds since the marker was last pushed up. Accumulated rather than
-    /// timestamped so the marker shares the frame clock driving the bar it sits
-    /// above, and cannot drift away from it.
     held: f32,
 }
 
 impl Default for PeakMarker {
     /// A marker that has seen nothing yet sits below anything it can be shown,
     /// so the first level it is given is taken outright.
-    ///
-    /// Not the derived zero: these are dBFS, where zero is the *top* of the
-    /// scale, so a fresh meter would pin its marker to full scale and hold it
-    /// there: exactly the hanging marker the hold is written to avoid.
     #[inline]
     fn default() -> Self {
         Self {
@@ -209,10 +181,6 @@ impl Default for PeakMarker {
 
 impl PeakMarker {
     /// Advance the marker over one frame, returning where to draw it.
-    ///
-    /// A new high takes the marker immediately and restarts the hold. Once the
-    /// hold expires it falls at the display's own release rate, so it meets the
-    /// bar rather than hanging above it indefinitely.
     pub(crate) fn advance(
         &mut self,
         level: f32,
@@ -238,13 +206,6 @@ impl PeakMarker {
     }
 
     /// Drop the marker, so the next frame takes whatever the bar is at.
-    ///
-    /// **Back to the default rather than down to the bar**, which is what makes
-    /// this one line: a marker that has seen nothing sits below anything it can
-    /// be shown, so the very next `advance` takes the level outright. Dropping
-    /// it *to* a level would need the level, and the whole point of clearing a
-    /// held peak is that it is a press with nothing to say about where the
-    /// signal is now.
     #[inline]
     pub(crate) fn reset(&mut self) {
         *self = Self::default();
@@ -252,16 +213,9 @@ impl PeakMarker {
 }
 
 /// The browser's monotonic clock, sampled once per drawn frame.
-///
-/// One clock per display rather than one per value it draws, so every series it
-/// drives moves in lockstep instead of each measuring its own elapsed time.
 #[derive(Default)]
 pub(crate) struct FrameClock {
     performance: Option<Performance>,
-    /// Whether the clock has been looked up yet. A component is constructed
-    /// before it is ever drawn, and some are constructed and dropped without
-    /// being drawn at all, so the lookup waits for the first frame that
-    /// actually needs it, and then never happens again.
     acquired: bool,
     at_ms: Option<f64>,
 }
@@ -349,11 +303,6 @@ mod tests {
     /// **A marker cleared by hand takes the level it is given next**, rather
     /// than going on holding the loudest moment of whatever has already
     /// happened.
-    ///
-    /// The point of clearing a held peak is to ask the question again from here
-    /// — you have changed something and want to know what it does now — so a
-    /// reset that merely restarted the hold, leaving the old value in place,
-    /// would answer the previous question more slowly.
     #[test]
     fn a_cleared_peak_marker_starts_again_from_the_level() {
         let mut peak = PeakMarker::default();
