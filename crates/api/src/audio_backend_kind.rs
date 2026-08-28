@@ -25,50 +25,21 @@ use core::str::FromStr;
 use musli::{Decode, Encode};
 
 /// One audio stack livemix can run on.
-///
-/// Ordered best-first *within a platform*, which is what makes
-/// [`AudioBackendKind::ALL`] usable as the search order when nothing has been
-/// configured: the first entry a build can actually run is the one it runs.
-/// [`AudioBackendKind::Null`] is therefore last, since it is what is left when
-/// nothing else answers rather than something to prefer.
-/// **The encoded name is spelled out per variant rather than derived.** A
-/// `name_all` rule would make `PipeWire` into `pipe-wire`, which is not what
-/// [`AudioBackendKind::name`] answers and not what anybody types — and a config
-/// row that disagrees with the command line about how a backend is spelled is the
-/// one failure this whole type exists to prevent. The two are held together by
-/// `the_stored_spelling_is_the_one_that_is_typed` below.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AudioBackendKind {
-    /// PipeWire, through a client node in the graph.
     #[musli(Text, name = "pipewire")]
     PipeWire,
-    /// WASAPI, through shared-mode endpoints.
     #[musli(Text, name = "wasapi")]
     Wasapi,
-    /// A mixer with nowhere to send the result.
-    ///
-    /// **Not the same as running without audio at all.** `--without-audio` starts
-    /// no audio thread, so there is no clock, no cycle, no plugin ever runs and
-    /// every meter is dead. This runs the whole desk on a clock of its own and
-    /// throws the output away, which is what makes it useful headless — and what
-    /// makes "this platform has no audio stack livemix supports" an ordinary
-    /// choice rather than a special case.
     #[musli(Text, name = "null")]
     Null,
 }
 
 impl AudioBackendKind {
     /// Every backend livemix knows about, best first.
-    ///
-    /// Not every one of these is in every build; ask the server which are. See
-    /// the module documentation for why the unavailable ones are still listed.
     pub const ALL: &'static [Self] = &[Self::PipeWire, Self::Wasapi, Self::Null];
 
     /// The stable lowercase name.
-    ///
-    /// **A compatibility surface**: it is what is stored in the config row and
-    /// what is typed after `--audio-backend`, so renaming one silently retires
-    /// whatever anybody had configured.
     pub const fn name(self) -> &'static str {
         match self {
             Self::PipeWire => "pipewire",
@@ -96,17 +67,6 @@ impl AudioBackendKind {
     }
 
     /// What this backend can do, so a client can say what it cannot.
-    ///
-    /// **A fact about the stack, not about the machine**, which is why it is here
-    /// rather than published from the audio thread. Whether PipeWire shares its
-    /// quantum with every other client is true before livemix starts and stays
-    /// true whichever daemon answers; what the *machine* can do — whether the
-    /// settings object is bound, whether realtime was granted — is reported
-    /// separately, because that changes underneath a running mixer and this does
-    /// not.
-    ///
-    /// A client that has one of these already knows which backend is running, so
-    /// nothing has to be plumbed to it. See [`BackendCapabilities`].
     pub const fn capabilities(self) -> BackendCapabilities {
         match self {
             Self::PipeWire => BackendCapabilities {
@@ -130,61 +90,23 @@ impl AudioBackendKind {
 }
 
 /// How a backend arrives at the number of frames it runs per cycle.
-///
-/// **Three answers, not two, and the third is why this is not a `bool`.** What
-/// the old `shared_graph` flag said was whether the size belongs to the whole
-/// machine, which is the question the Enforce switch and the Apply button are
-/// about. But it is asked again — differently — by the *words* the page uses: a
-/// quantum is PipeWire's name for a graph-wide negotiation, and a machine with no
-/// graph has no quantum to report the limits of. A second flag saying that would
-/// be one difference spelled twice and two ways for the pair to come apart.
-///
-/// A fact about the stack rather than the machine, so it says nothing about
-/// whether the size can be written *today* — that is `GraphClockEvent::writable`,
-/// which moves under a running mixer where this does not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum QuantumControl {
-    /// One size the whole machine shares, settled by negotiation between every
-    /// client in the graph.
-    ///
-    /// So it can be moved out from under livemix, and there has to be a way to
-    /// hold it (`enforce`) or shove it back (Apply). PipeWire, and the only
-    /// answer for which the graph's own `min`/`max`/limit readings mean anything.
     Negotiated,
-    /// A size livemix asks for when it opens each of its own devices.
-    ///
-    /// Nothing else on the machine takes part and nothing can move it afterwards,
-    /// so there is neither the problem `enforce` solves nor anything for Apply to
-    /// do — but the size is livemix's to pick, and changing it reopens the
-    /// devices. What is reported about the range is one device's answer, not a
-    /// graph's.
     PerStream,
-    /// Not livemix's to choose at all.
-    ///
-    /// The null backend, which runs the desk on a clock of its own. There is no
-    /// device whose period could be asked for, so the whole control is dead
-    /// rather than merely unenforceable.
     Fixed,
 }
 
 impl QuantumControl {
     /// Whether the size belongs to the whole machine rather than to livemix
     /// alone.
-    ///
-    /// The question `enforce` and Apply are about, kept as one reading so that
-    /// call sites asking it do not each have to know which variants answer yes.
     #[inline]
     pub const fn is_shared(self) -> bool {
         matches!(self, Self::Negotiated)
     }
 
     /// Whether a size can be asked for at all, however it is then arrived at.
-    ///
-    /// False only for [`QuantumControl::Fixed`], and the difference from
-    /// [`QuantumControl::is_shared`] is the whole reason this is not a `bool`: a
-    /// per-stream size is livemix's to pick and nobody else's to move, which is
-    /// two different answers to two different questions.
     #[inline]
     pub const fn is_settable(self) -> bool {
         !matches!(self, Self::Fixed)
@@ -192,27 +114,10 @@ impl QuantumControl {
 }
 
 /// What one audio backend is able to do, as far as a client has to care.
-///
-/// **Every field is about something the interface offers**, so each is here
-/// because some control or some reading would otherwise lie. They are answered
-/// per backend rather than per machine; see [`AudioBackendKind::capabilities`].
-///
-/// A control a backend cannot honour is **disabled and explained, not hidden**.
-/// Hiding is right where the answer is about the machine and will never change
-/// under the reader — `realtime_supported` is that, and hides its switch. These
-/// are about the backend somebody *chose*, and a control that vanished when they
-/// changed that choice would read as a bug rather than as an answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub struct BackendCapabilities {
-    /// How the block size is arrived at, which decides both which controls mean
-    /// anything and what the page calls them. See [`QuantumControl`].
     pub quantum: QuantumControl,
-    /// Whether a strip can be offered to the rest of the machine as a device of
-    /// its own, so applications can pick it by name.
-    ///
-    /// What the per-port **Own device** switch asks for. Without it a port is
-    /// still there to be patched, just not to be chosen.
     pub publishes_devices: bool,
 }
 
@@ -268,24 +173,11 @@ impl FromStr for AudioBackendKind {
 }
 
 /// Whether a backend can be run here, and if not, whether waiting would help.
-///
-/// **The two failures are not the same failure, and a settings page that drew
-/// them alike would be lying about one of them.** A backend missing from the
-/// build is missing until somebody ships a different build. A backend that is
-/// present and will not start is one whose daemon is down, and starting the
-/// daemon fixes it with no configuration change at all — which is exactly the
-/// case a stored setting must survive rather than be corrected for.
 #[derive(Debug, Encode, Decode, Clone, PartialEq, Eq)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum Availability {
-    /// Present in this build and running, or able to.
     Available,
-    /// Present in this build, but it would not start.
-    ///
-    /// Carries what it said, because "PipeWire is unavailable" is not something
-    /// anybody can act on and "could not connect to the daemon socket" is.
     Unavailable { reason: String },
-    /// Not in this build at all. Waiting will not help.
     Absent,
 }
 
@@ -297,9 +189,6 @@ impl Availability {
     }
 
     /// Whether this is worth trying again later.
-    ///
-    /// True only for a backend that is in the build, which is what separates a
-    /// daemon that is down from a platform that never had one.
     #[inline]
     pub fn may_return(&self) -> bool {
         matches!(self, Self::Unavailable { .. })
