@@ -38,18 +38,12 @@ mod platform;
 /// What autostart looks like right now.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Status {
-    /// Whether this platform has a mechanism livemix can use at all. False
-    /// means the toggle should not be offered rather than that it is off.
     pub supported: bool,
-    /// Whether livemix is currently set to start with the session.
     pub enabled: bool,
 }
 
 /// A description of how livemix should be relaunched at login, and the handle
 /// through which that installation is read and written.
-///
-/// Cheap to build and holds no platform resources: it is a description, and
-/// every question asked of it goes to the platform at the time it is asked.
 pub struct Autostart {
     id: String,
     name: String,
@@ -60,10 +54,6 @@ pub struct Autostart {
 
 impl Autostart {
     /// An entry called `id`, relaunching this executable with no arguments.
-    ///
-    /// `id` names the installed entry, so it has to be stable across releases:
-    /// it is what [`status`][Self::status] looks for later, and on a desktop
-    /// which lists startup applications it is what livemix is filed under.
     pub fn new(id: impl Into<String>) -> Self {
         let id = id.into();
 
@@ -89,28 +79,12 @@ impl Autostart {
     }
 
     /// Where to get the icon the entry names, by theme name rather than by path.
-    ///
-    /// A function rather than a name, and it may answer `None`. Whether an icon
-    /// is installed is a fact about the file system, and this crate holds no
-    /// such facts: every question it is asked goes to the platform at the time
-    /// it is asked, and this is one of them. Resolved once at construction
-    /// instead, an entry written later would name an icon that had since been
-    /// removed, or miss one installed since.
-    ///
-    /// Naming one that is not there is worse than naming none: a desktop listing
-    /// startup applications draws the broken-image placeholder rather than its
-    /// own generic icon.
     pub fn with_icon(mut self, icon: fn() -> Option<String>) -> Self {
         self.icon = Some(icon);
         self
     }
 
     /// The arguments to relaunch livemix with.
-    ///
-    /// Worth passing whatever was given on the command line that changes where
-    /// livemix lives (the address it binds and the database it opens), since an
-    /// entry installed without them starts a *different* mixer at login than the
-    /// one the user was looking at when they asked for it.
     pub fn with_args<I>(mut self, args: I) -> Self
     where
         I: IntoIterator,
@@ -126,9 +100,6 @@ impl Autostart {
     }
 
     /// Install or remove the autostart entry.
-    ///
-    /// Setting what is already set is not an error: a backend is expected to
-    /// make the platform match, not to report on what it had to do.
     pub async fn set(&self, enabled: bool) -> Result<()> {
         platform::set(self, enabled).await
     }
@@ -138,15 +109,6 @@ impl Autostart {
     }
 
     /// The rest of what a backend may want to say about the entry.
-    ///
-    /// **Which of these a backend reads is its own business**, and a platform
-    /// where none of them is read is not a mistake: a desktop entry is a name, a
-    /// comment and an icon, where the Windows registry value is a command filed
-    /// under an id and has nowhere to put any of the three. So they are
-    /// `allow(dead_code)` rather than `cfg`ed to the platforms that happen to
-    /// want them today — the vocabulary a backend is written against is the same
-    /// on every target, which is what lets `platform.rs` say a backend is two
-    /// functions and nothing else.
     #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn name(&self) -> &str {
         &self.name
@@ -167,9 +129,6 @@ impl Autostart {
 
     /// The full argv to install, which is this executable followed by the
     /// arguments asked for.
-    ///
-    /// Resolved here rather than at construction so that a caller which only
-    /// ever *reads* the status never has to be able to name its own executable.
     pub(crate) fn command(&self) -> Result<Vec<String>> {
         let exe: PathBuf =
             std::env::current_exe().context("Resolving the executable to relaunch")?;
