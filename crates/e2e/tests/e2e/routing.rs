@@ -28,6 +28,13 @@ const ADD_TO: &str = "[data-test='routing-add-to']";
 /// standing in a bar over the grid.
 const ADD_MENU_PORT: &str = "[data-test='routing-add-port']";
 const ADD_MENU_MIDI: &str = "[data-test='routing-add-midi']";
+/// And the middle of a route, which the same menu makes: a bus is one of the
+/// things a line on either axis stands for.
+const ADD_MENU_BUS: &str = "[data-test='routing-add-bus']";
+
+/// One bus, on each of the axes it stands on.
+const FROM_BUS: &str = "[data-test='routing-line'][data-kind='bus'][data-axis='from']";
+const TO_BUS: &str = "[data-test='routing-line'][data-kind='bus'][data-axis='to']";
 /// One destination line, which is what a column of the matrix is: what a port
 /// made from the ghost is counted by.
 const TO_LINE: &str = "[data-test='routing-line'][data-axis='to']";
@@ -269,8 +276,9 @@ pub async fn a_pairing_with_no_route_is_drawn_and_greyed(
     Ok(())
 }
 
-/// The bar over the matrix: one run of toggles per side. Two kinds each, since
-/// an effect is not a kind of thing on an axis but a detail of a channel.
+/// The filters on the matrix: one run of icon presses per side, each standing
+/// against the first row or column it narrows. Two kinds each, since an effect
+/// is not a kind of thing on an axis but a detail of a channel.
 const FROM_PORTS: &str = "[data-test='routing-from-ports']";
 const FROM_BUSES: &str = "[data-test='routing-from-buses']";
 const TO_PORTS: &str = "[data-test='routing-to-ports']";
@@ -385,6 +393,49 @@ pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
     // The menu goes with the press, and the axis is one line longer.
     driver.wait_count(ADD_MENU_PORT, 0).await?;
     driver.wait_count(TO_LINE, lines + 1).await?;
+
+    Ok(())
+}
+
+/// **The middle of a route is made where its two ends are.** Both axes of this
+/// matrix are mixed — a route runs out of an input, through a bus and into an
+/// output — and the ghost could make the two ends and not the middle, so anybody
+/// wanting a bus went to the mixer to make it and came back here to patch it.
+#[tracing::instrument(skip_all)]
+pub async fn a_bus_is_made_from_the_matrix(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 1, 1).await?;
+
+    driver.open_window("toolbar-routing").await?;
+
+    // What a fresh desk already has, which is one bus standing on both axes.
+    let from = driver.find_all(By::Css(FROM_BUS)).await?.len();
+    let to = driver.find_all(By::Css(TO_BUS)).await?.len();
+    ensure!(from > 0 && to > 0, "a fresh desk drew no bus at all");
+
+    // Made from the source ghost, though the axis it was pressed on decides
+    // nothing: one bus is one thing, and it arrives on both sides at once.
+    driver.find_one_by(ADD_FROM).await?.click().await?;
+    driver.wait_count(ADD_MENU_BUS, 1).await?;
+    driver.find_one_by(ADD_MENU_BUS).await?.click().await?;
+
+    driver.wait_count(ADD_MENU_BUS, 0).await?;
+    driver.wait_count(FROM_BUS, from + 1).await?;
+    driver.wait_count(TO_BUS, to + 1).await?;
+
+    // **And a filtered side shows it rather than swallowing it.** Buses off on
+    // both axes is a matrix with nowhere for a new one to appear, which reads
+    // exactly like an add that did nothing.
+    driver.press_nth(FROM_BUSES, 0).await?;
+    driver.press_nth(TO_BUSES, 0).await?;
+    driver.wait_count(FROM_BUS, 0).await?;
+    driver.wait_count(TO_BUS, 0).await?;
+
+    driver.find_one_by(ADD_FROM).await?.click().await?;
+    driver.find_one_by(ADD_MENU_BUS).await?.click().await?;
+
+    driver.wait_count(FROM_BUS, from + 2).await?;
+    driver.wait_count(TO_BUS, to + 2).await?;
 
     Ok(())
 }

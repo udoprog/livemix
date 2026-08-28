@@ -56,46 +56,151 @@
 
 // How much of the graph a matrix is drawing.
 //
-// A run of the same toggles the mixer's edit bar uses for which groups a view
-// holds: the question is the same shape — a handful of independent things, each
-// either showing or not — so it is the same control, down to the eye.
-//
-// **It stands on the axis it narrows, and that is a cell of the grid.** It was
+// **It stands on the axis it narrows, snug with the first thing on it.** It was
 // one bar over the whole matrix, so which run decided the rows and which the
 // columns was said only by the word heading it: a legend to be read, over the
-// one drawing whose two axes are the whole of what it is read by. A filter that
-// stands at the head of the rows *is* the answer to which axis it is about, and
-// there is no way to stand over one axis from outside the grid.
+// one drawing whose two axes are the whole of what it is read by. And it was as
+// far from what it decides as the header is deep — the row filter above the
+// column names, the band of presses and only then the first row. So each run is
+// a cell of the grid in the last band before its axis begins: the row filter
+// directly over the first row, the column filter beside the first column.
 //
 // Both matrices draw it, and the run for a side is the same control in both:
 // the routing matrix's three kinds down each axis, and the patchbay's two
 // signals down its external side. What differs is what is in the run, which is
 // as it should be — the same question asked of different things.
+//
+// Laid across rather than stacked, and no padding of its own: what it stands in
+// is a cell of a grid that already spaces its cells, and a run of glyphs on one
+// line is what fits in the corner of a matrix.
 .matrix-filters {
     display: flex;
-    align-items: center;
-    gap: $padding;
-    padding: $padding-sm $padding;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: $padding-sm;
 }
 
-// **The run at the head of the rows is stacked, and that is not a style
-// choice.** It stands over the columns of *names*, and those are as wide as the
-// names in them; a run of toggles laid across would set that width instead, and
-// a matrix whose names have been pushed apart by its own filter bar is one the
-// filter has damaged. Down the block they cost the width of the widest single
-// toggle, which is about what a strip is named in.
-.matrix-filters-side {
-    flex-direction: column;
-    align-items: stretch;
+// **Said with both classes, and that is not decoration.** The run is a cell of
+// the grid, and `.matrix-cell` lays a cell's contents down a column and centres
+// them — one class, further down this file, and so the winner of every tie. A
+// run of filters written at one class is a run that quietly stacks.
+.matrix-cell.matrix-filters {
+    flex-direction: row;
+    align-items: flex-end;
+}
+
+// **The run about the rows ends where the rows do.** It spans the block of
+// names, which is as wide as the longest name in the matrix, and a run adrift in
+// the middle of that is a control belonging to nothing. Against the ticks, which
+// is the edge every row of the matrix begins at.
+.matrix-filters,
+.matrix-cell.matrix-filters-side {
     justify-content: flex-end;
 }
 
-// The run at the head of the columns has the whole width of the ticks to stand
-// across and needs no such care. Left, where the first column is: it is read as
-// belonging to the run under it and not to the window.
-.matrix-filters-col {
-    flex-wrap: wrap;
+// And the other way round where the names follow the ticks (the Outputs
+// patchbay), since the rows there begin at the other end of the block.
+.matrix-end .matrix-cell.matrix-filters-side {
     justify-content: flex-start;
+}
+
+// The run about the columns, in the row that names them: hard against the corner
+// so it reads as leading the names beside it rather than sitting in the middle
+// of the block of row names it happens to stand in.
+//
+// **And it runs down, because a turned run laid across is four lines of
+// writing.** Every press on this axis is turned, so the direction the run flows
+// in turns with them: side by side on screen they stood as four parallel columns
+// of text — the three kinds and the word for the axis, each its own line, in a
+// block as wide as all of them together. Stacked, they are one line read the way
+// the column names beside them are read, and the whole run is one press wide.
+.matrix-cell.matrix-filters-col {
+    flex-direction: column;
+    align-items: flex-end;
+    justify-content: flex-end;
+}
+
+// One filter: a glyph, the word for it cut short, and its state. Every one of
+// these wore an eye and its whole name, which made three of them wider than the
+// names of the channels underneath — a filter that sets the width of the block
+// it stands in has damaged the matrix it belongs to. The eye said what the fill
+// says anyway, so what is left is the picture of the kind and about three
+// letters; the whole word is on the `title`.
+//
+// Shaped as `.matrix-open` is, that being the other press drawn among the names,
+// and sized in `em` for the same reason: a share of the band it sits in rather
+// than a number of its own.
+.matrix-filter {
+    @include bare-button;
+    @include pressable;
+
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    gap: $padding-xs;
+
+    height: 1.75em;
+    padding: 0 $padding-xs;
+    border-radius: $border-radius-sm;
+    background: $input-background-color;
+    color: $hint-color;
+    cursor: pointer;
+    user-select: none;
+    opacity: 0.6;
+
+    // A share of the target, like every other glyph on this grid: the button is
+    // what is pressed and the picture is what is read.
+    > .icon {
+        height: 70%;
+        --icon-color: currentColor;
+    }
+
+    // The abbreviation beside it, at the annotation size: it is read *with* the
+    // glyph and not instead of it, and a label as tall as the names would make
+    // the run a second row of writing in the corner. One line, whatever it says
+    // — a word that wrapped would set the height of the band it stands in.
+    > .matrix-filter-name {
+        font-size: $font-size-sm;
+        font-weight: bold;
+        line-height: 1;
+        white-space: nowrap;
+    }
+
+    &:hover {
+        background: $raised-color;
+        opacity: 1;
+    }
+
+    // **A filter on the column axis stands on its side, as everything on that
+    // axis does.** The names over the ticks are turned and so is the word for
+    // the axis at the end of this run; three horizontal chips among them read as
+    // belonging to the row block they happen to overlap rather than to the
+    // columns they decide. The writing mode turns the run inside the press as
+    // well, so the glyph stands over the word rather than beside it.
+    &.turned {
+        @include vertical-text;
+
+        width: 1.75em;
+        height: auto;
+        padding: $padding-xs 0;
+
+        // Sized across the run rather than along it, which is what a turn swaps
+        // over: what the press is measured by is now its width.
+        > .icon {
+            height: auto;
+            width: 70%;
+        }
+    }
+
+    // What says the kind is on show, which is the same fill `.form-toggle.active`
+    // uses: one vocabulary for a control that is switched on.
+    &.active {
+        background: $primary-color;
+        color: $dark-text-color;
+        opacity: 1;
+    }
 }
 
 // A row is a grouping and not a box: its cells are the grid's own items, which
@@ -311,12 +416,20 @@
 // it is drawn in, so the controls take what is left of the cell and the name
 // keeps the rest.
 //
+// **A lone press counts as controls too, and that is what this `:has` is for.**
+// A row's ellipsis is one `.matrix-open` rather than a run of them, so it fell
+// past a selector that asked for the run — and the cell it landed in stacks, so
+// every row of the routing matrix was as tall as its name *plus* a press it
+// could have carried beside it. On the column axis the same press does stack,
+// and rightly: down there the length of a band is what a name costs, and the
+// width is what is dear.
+//
 // **The patchbay's do not come through here.** A node's name is capped rather
 // than filling its column, so a press beside one stands wherever that name
 // happens to end — see `.matrix-acts`, which is the column they were moved into.
 .matrix-side,
 .matrix-group-side {
-    &:has(> .matrix-actions) {
+    &:has(> .matrix-actions, > .matrix-open) {
         flex-direction: row;
         align-items: center;
         justify-content: flex-end;
@@ -330,6 +443,12 @@
         > channel {
             flex: 1 1 auto;
             min-width: 0;
+        }
+
+        // The press keeps its own size at the end of the band, whatever the
+        // name beside it is doing.
+        > .matrix-open {
+            flex: 0 0 auto;
         }
     }
 }
@@ -383,14 +502,22 @@
 // destinations is opened out by the same two presses a run of sources is, and
 // they stand in the same place relative to the ticks: the column between the
 // names and the grid down the side, the row between the names and the grid
-// across the top. So the padding is off the *bottom* edge rather than the end,
-// and the presses run across rather than down.
+// across the top. So the padding is off the *bottom* edge rather than the end.
+//
+// **And the presses run down, because a column is what they cost.** Side by
+// side they are two glyphs wide, which is wider than a mono destination's whole
+// band — so a run of one line was pushed to the width of its own controls, and
+// a matrix of them was a header of narrow names over a grid stretched to fit
+// what opens them. Stacked they cost a press of header height once, shared by
+// every column in the matrix. The row axis is the same argument the other way
+// up: there the two run across, where the cost is one column of width shared by
+// every row rather than height on each of them.
 .matrix-acts-col {
     padding-inline-end: 0;
     padding-block-end: $padding-sm;
 
     > .matrix-actions {
-        flex-direction: row;
+        flex-direction: column;
     }
 }
 
@@ -548,27 +675,13 @@
     }
 }
 
-// The cell that names an axis rather than a column of it. At the foot of the
-// header row like the turned bands beside it, so it reads along the top of the
-// matrix instead of floating above it.
-//
-// **The routing matrix's alone now.** The patchbay's corner held the control
-// that decides which signals its rows are, which is a filter and stands at the
-// head of the rows it narrows like every other filter here; see
-// `.matrix-filters`. What is left of this is the one thing a corner is good for
-// — saying which way a cell is read — and only the routing matrix needs it
-// said, both of its axes being mixed.
-.matrix-corner {
-    justify-content: flex-end;
-    // Against the first column of ticks rather than adrift in the middle of a
-    // corner as wide as the longest name in the matrix, which is where the row
-    // heads under it are. The cross alignment is what does it and not `text-align`,
-    // since what is in here is a chip and a chip stretched to the column is a
-    // label pretending to be a bar.
-    align-items: flex-end;
-}
+// **There is no corner cell any more.** It was the one cell belonging to
+// neither axis, and what it held — the word an axis is read under — now stands
+// at the end of that axis's own run of filters, where it is against the first
+// column it heads rather than adrift in a corner as wide as the longest name in
+// the matrix. See `.matrix-filters`.
 
-// What that cell holds: which axis it stands at the head of. One element for
+// The word for an axis: which one a cell stands at the head of. One element for
 // it, because the
 // corners were three different things saying the same kind of word: a span
 // wearing `.btn.btn-input.disabled` in two matrices and `.btn.btn-output` in a
@@ -814,10 +927,6 @@
 .matrix-end {
     .matrix-side {
         text-align: left;
-    }
-
-    .matrix-corner {
-        align-items: flex-start;
     }
 
     // The presses stand against the ticks, so on this side they are the near

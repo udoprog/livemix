@@ -118,6 +118,36 @@ impl RoutingKind {
         }
     }
 
+    /// The same word cut to what fits beside the glyph. A filter stands in the
+    /// block of channel names and no wider, which is a column narrow enough that
+    /// *Feedbacks* alone would set its width; the whole word is on the `title`.
+    pub(crate) fn short_key(self, axis: RoutingAxis) -> &'static str {
+        match (axis, self) {
+            (RoutingAxis::From, RoutingKind::Ports) => "routing-show-inputs-short",
+            (RoutingAxis::To, RoutingKind::Ports) => "routing-show-outputs-short",
+            (_, RoutingKind::Buses) => "routing-show-buses-short",
+            (RoutingAxis::From, RoutingKind::Control) => "routing-show-control-short",
+            (RoutingAxis::To, RoutingKind::Control) => "routing-show-feedback-short",
+        }
+    }
+
+    /// The glyph it is drawn as, which is what a filter is read by: a run of
+    /// them stands against the axis it narrows, each with its abbreviation
+    /// beside it and the whole word on the `title`.
+    ///
+    /// A port is drawn as the direction it runs in, which is the one kind whose
+    /// meaning turns over with the side — arriving on the way in, leaving on the
+    /// way out. A bus is a stack because that is what a mix is, and a control is
+    /// the same knobs a controller is drawn by everywhere else.
+    pub(crate) fn icon(self, axis: RoutingAxis) -> &'static str {
+        match (axis, self) {
+            (RoutingAxis::From, RoutingKind::Ports) => "arrow-right-end-on-rectangle",
+            (RoutingAxis::To, RoutingKind::Ports) => "arrow-right-start-on-rectangle",
+            (_, RoutingKind::Buses) => "rectangle-stack",
+            (_, RoutingKind::Control) => "adjustments-horizontal",
+        }
+    }
+
     /// What a browser test finds it by. Named after the side and the kind rather
     /// than after the word on it, since a bus wears the same word on both sides.
     pub(crate) fn test(self, axis: RoutingAxis) -> &'static str {

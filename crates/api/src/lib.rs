@@ -3160,15 +3160,32 @@ impl Style {
 
     /// **One colour strategy for everything on the desk that has one.**
     pub fn seeded(seed: u64) -> Style {
-        // The golden angle as a turn: the fraction whose multiples are furthest
-        // from repeating.
-        const GOLDEN: f64 = 0.618_033_988_749_895;
+        /// The golden angle as a turn, in sixty-four bit fixed point: the step
+        /// whose multiples are furthest from repeating.
+        const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
+        /// Where the run starts, which is 199°.
         const FIRST: f64 = 199.0 / 360.0;
 
-        // Multiplied and wrapped in the fraction, since a seed is as often as not an
-        // identifier with every bit set.
-        let turn = (FIRST + (seed as f64) * GOLDEN).fract();
-        Style::of_hue(turn as f32 * 360.0)
+        // **Stepped in integers, and that is the whole of this.** The step was
+        // `(seed as f64) * GOLDEN`, worked out in floating point — which is
+        // exact for the first handful of small seeds and for nothing else. A
+        // seed is as often as not an identifier with every bit set: the product
+        // is then around 1e19, where a double's steps are a thousand apart and
+        // there is no fractional part left to keep. So `fract()` was *zero*, and
+        // zero is hue zero: every port added to a running desk came out the same
+        // red, however random the identifier it was seeded off.
+        //
+        // Wrapping multiplication is what a golden step means anyway — the
+        // fraction of a turn is what falls off the top, and the whole turns
+        // dropped are the ones the `fract()` was there to drop.
+        let turn = seed.wrapping_mul(GOLDEN);
+
+        // The top fifty-three bits of it as a fraction of a whole turn, that
+        // being every bit a double can hold exactly; what is left below them is
+        // worth a ten-thousandth of a degree.
+        let turn = (turn >> 11) as f64 / (1u64 << 53) as f64;
+
+        Style::of_hue((FIRST + turn).fract() as f32 * 360.0)
     }
 
     /// The band of one hue, at the saturation and lightness the desk draws
@@ -3608,6 +3625,42 @@ mod tests {
 
         // And no two of a run land on the same colour, which is what the golden
         // step is for.
+        for (i, a) in styles.iter().enumerate() {
+            for b in &styles[i + 1..] {
+                assert_ne!(a.color, b.color);
+            }
+        }
+    }
+
+    /// **A seed is usually an identifier, and an identifier fills the word.**
+    ///
+    /// Every port and every bus is coloured off its own random `*Id`, which is
+    /// a full-width `u64` — and the step used to be worked out in floating
+    /// point, where a product of that size has no fraction left to take. So the
+    /// turn came out zero for all of them and every channel anybody added was
+    /// the same red, on a desk whose whole point is that a channel is known by
+    /// its colour. The values here are what such an identifier looks like: bits
+    /// near the top set, and nothing small about them.
+    #[test]
+    fn identifiers_are_coloured_apart_and_not_all_red() {
+        let seeds = [
+            0x0123_4567_89ab_cdef,
+            0xfedc_ba98_7654_3210,
+            0x8000_0000_0000_0007,
+            0xffff_ffff_ffff_ffff,
+            0x1234_5678_9abc_def0,
+            0x5555_5555_5555_5555,
+        ];
+
+        let styles = seeds.map(Style::seeded);
+
+        // Not one of them is hue zero, which is the colour the fault produced.
+        let red = Style::of_hue(0.0);
+
+        for (seed, style) in seeds.iter().zip(&styles) {
+            assert_ne!(style.color, red.color, "{seed:#x} came out the fault's red");
+        }
+
         for (i, a) in styles.iter().enumerate() {
             for b in &styles[i + 1..] {
                 assert_ne!(a.color, b.color);

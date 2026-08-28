@@ -331,6 +331,26 @@ pub(crate) enum SignalKind {
 }
 
 impl SignalKind {
+    /// The glyph the toggle is drawn as, which is what it is read by: the run
+    /// stands in the corner of the matrix, in the block of names and no wider.
+    /// MIDI wears the note a MIDI channel wears on the mixer, so one kind of
+    /// signal is one glyph everywhere.
+    fn icon(self) -> &'static str {
+        match self {
+            SignalKind::Audio => "speaker-wave",
+            SignalKind::Midi => "musical-note",
+        }
+    }
+
+    /// The word beside the glyph, cut to what fits a column of names; the whole
+    /// of it is on the `title`. MIDI is already as short as it goes.
+    fn short_key(self) -> &'static str {
+        match self {
+            SignalKind::Audio => "graph-signals-audio-short",
+            SignalKind::Midi => "graph-signals-midi-short",
+        }
+    }
+
     /// What a browser test finds this toggle by, and what the run calls it.
     fn test(self) -> &'static str {
         match self {
@@ -708,19 +728,32 @@ impl GraphLinks {
 
     /// Whether one node's run of ports is drawn a port at a time.
     fn opened_node(&self, group: &[Endpoint<'_>]) -> bool {
-        // A node's MIDI ports are never collapsed. A run of audio ports on one node
-        // is one device said many times, so the row stands for the node; MIDI is the
-        // other way round, the sequencer bridge publishing one `Midi-Bridge` with
-        // every keyboard hung off it. The same reading `midi_devices::offers` is
-        // built on.
-        if group.iter().any(|endpoint| endpoint.port.is_midi()) {
+        // A node publishing one port has nothing to open, and is drawn as the
+        // one row it is.
+        if group.len() < 2 {
             return true;
         }
 
-        group.len() < 2
-            || self.open.contains(&Opened::Node {
-                id: group[0].node.id,
-            })
+        // **Which way a node comes, before anybody has said otherwise.** A run
+        // of audio ports on one node is one device said many times, so the row
+        // stands for the node and it arrives closed; MIDI is the other way
+        // round, the sequencer bridge publishing one `Midi-Bridge` with every
+        // keyboard hung off it, so it arrives open. The same reading
+        // `midi_devices::offers` is built on.
+        let default = group.iter().any(|endpoint| endpoint.port.is_midi());
+
+        // **And the set says which nodes are not as they come.** MIDI used to
+        // return `true` from here outright, which made its press inert: it was
+        // drawn, it was live, it wrote the node into the set, and the row was
+        // opened out either way — a control that answers nothing. Read against
+        // the default rather than as the whole answer, one press closes a bridge
+        // whose keyboards are in the way and opens it again, and nothing about
+        // how a node arrives has changed.
+        let held = self.open.contains(&Opened::Node {
+            id: group[0].node.id,
+        });
+
+        default != held
     }
 
     /// The press one cell carries, made the first time that cell is drawn and
@@ -943,19 +976,22 @@ impl GraphLinks {
             html! {
                 <button
                     type="button"
-                    class={classes!("form-toggle", shown.then_some("active"))}
+                    class={classes!("matrix-filter", shown.then_some("active"))}
                     data-test={which.test()}
                     aria-pressed={shown.to_string()}
-                    onclick={ctx.link().callback(move |_: MouseEvent| Msg::Signals(which))}
-                >
-                    <span class={classes!("icon", if shown { "eye" } else { "eye-slash" })} />
-                    <span>{self.l10n.text(match which {
+                    title={self.l10n.text(match which {
                         // A literal in each arm because the l10n suite reads the
                         // keys the code asks for out of the source and cannot
                         // see one that is worked out.
                         SignalKind::Audio => "graph-signals-audio",
                         SignalKind::Midi => "graph-signals-midi",
-                    })}</span>
+                    })}
+                    onclick={ctx.link().callback(move |_: MouseEvent| Msg::Signals(which))}
+                >
+                    <span class={classes!("icon", which.icon())} aria-hidden="true" />
+                    <span class="matrix-filter-name">
+                        {self.l10n.text(which.short_key())}
+                    </span>
                 </button>
             }
         });
@@ -981,8 +1017,9 @@ impl GraphLinks {
                     // none of is one of the ways to arrive here, and without
                     // this the filter would have hidden the control that undoes
                     // it -- leaving the window as the only way out of a press.
-                    // There is no grid to stand on here, so it is a bar; on the
-                    // matrix it is a cell at the head of the rows it narrows.
+                    // There is no grid to stand on here, so it is a bar of its
+                    // own; on the matrix it is a cell against the first row it
+                    // narrows.
                     <div class="matrix-filters">{self.signals(ctx)}</div>
                 </div>
             };
@@ -1219,12 +1256,13 @@ impl GraphLinks {
 
         let heads = fillers.clone();
 
-        // **Which signals the external side is showing, at the head of the rows
-        // it narrows.** It was in the corner — the one cell belonging to neither
-        // axis, which read as a control about the whole matrix when what it
-        // decides is which *rows* there are. It spans the block of names, which
-        // is the head of the rows, and is the same `.matrix-filters` run the
-        // routing matrix's own axes carry; see `_matrix.scss`.
+        // **Which signals the external side is showing, snug with the first row
+        // it narrows.** It was a bar of its own above the whole header — the
+        // band of column names, the band of presses and only then the first row
+        // it decides — which put a control about the rows further from them than
+        // anything else on the grid. It stands in the last band before the rows
+        // begin, spanning the block of names, and is the same `.matrix-filters`
+        // run the routing matrix's own axes carry; see `_matrix.scss`.
         //
         // **On whichever side the names are.** The Outputs window reads names
         // after ticks (`row_header_right`), and a run pinned to the first column
@@ -1237,14 +1275,12 @@ impl GraphLinks {
         };
 
         let signals = html! {
-            <section class="matrix-row">
-                <section
-                    class="matrix-cell matrix-filters matrix-filters-side"
-                    style={signals_col}
-                    data-test="graph-filter-side"
-                >
-                    {self.signals(ctx)}
-                </section>
+            <section
+                class="matrix-cell matrix-filters matrix-filters-side"
+                style={signals_col}
+                data-test="graph-filter-side"
+            >
+                {self.signals(ctx)}
             </section>
         };
 
@@ -1266,15 +1302,15 @@ impl GraphLinks {
 
         // The band of presses, directly above the ticks: it is read as being
         // about the run of ticks it stands against, which is the same rule the
-        // column of presses down the side is placed by.
-        let acts_fillers = fillers.clone();
-
+        // column of presses down the side is placed by. Where that band crosses
+        // the block of names is the last cell before the rows, and that is where
+        // the signals run stands.
         let header = if row_header_right {
             html! {
                 <>
                     {named}
                     <section class="matrix-row">{for head}{for heads}</section>
-                    <section class="matrix-row">{for col_acts}{for acts_fillers}</section>
+                    <section class="matrix-row">{for col_acts}{signals}</section>
                 </>
             }
         } else {
@@ -1282,7 +1318,7 @@ impl GraphLinks {
                 <>
                     {named}
                     <section class="matrix-row">{for heads}{for head}</section>
-                    <section class="matrix-row">{for acts_fillers}{for col_acts}</section>
+                    <section class="matrix-row">{signals}{for col_acts}</section>
                 </>
             }
         };
@@ -1627,7 +1663,6 @@ impl GraphLinks {
                 // No heading: the window this is in is titled after it, and
                 // saying it twice costs a row of the matrix's height to do so.
                 <section {class} {style}>
-                    {signals}
                     {header}
                     {for body}
                 </section>

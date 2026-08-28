@@ -998,10 +998,16 @@ pub async fn midi_ports_are_their_own_rows_and_can_be_filtered_to(
     Ok(())
 }
 
-/// The run at the head of the rows this control narrows, which is where every
+/// The run against the first row this control narrows, which is where every
 /// matrix's filters stand now.
 const SIGNALS_AUDIO: &str = "[data-window^='graph:in'] [data-test='graph-signals-audio']";
 const SIGNALS_MIDI: &str = "[data-window^='graph:in'] [data-test='graph-signals-midi']";
+
+/// The press that folds a node in the patchbay into the one row it is, and opens
+/// it back out. Only the live ones: a node publishing a single port has nothing
+/// to fold and carries the press greyed, so an index taken over all of them
+/// would as often as not be pressing an inert one.
+const NODE_OPEN: &str = "[data-window^='graph:in']      [data-test='routing-open'][data-axis='node']:not([aria-disabled])";
 
 /// The two windows a graph port is wired from, one per side of the desk.
 const GRAPH_INPUTS: &str = "toolbar-graph-inputs";
@@ -1017,6 +1023,42 @@ const DESTINATION_ROW: &str = "[data-window^='graph:out'] [data-test='graph-row'
 /// is a right-click away, on the same button.
 const ADD_OUTPUT: &str = "[data-test='add-output']";
 const ADD_MIDI: &str = "[data-test='add-signal-midi']";
+
+/// **A bridge's keyboards fold away, and they come back.**
+///
+/// A node's MIDI ports were never collapsed — the press was drawn, it was live,
+/// it wrote the node into the set of opened things, and the rows stayed out
+/// either way: a control that answered nothing. Which way a node *arrives* is
+/// the part that was right, and is what this asserts on both sides of the
+/// press: opened as it comes, because one bridge publishes every keyboard hung
+/// off it, and folded only when somebody says so.
+#[tracing::instrument(skip_all)]
+pub async fn a_midi_node_folds_away_and_comes_back(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(GRAPH_INPUTS).await?;
+
+    // Opened as it comes: a node with ports to fold is drawn as a row per port.
+    let all = driver.find_all(By::Css(SOURCE_ROW)).await?.len();
+    ensure!(all > 1, "the graph side drew {all} rows");
+
+    driver.press_nth(NODE_OPEN, 0).await?;
+
+    driver
+        .wait_until("the node to fold into the one row it is", async || {
+            Ok(driver.find_all(By::Css(SOURCE_ROW)).await?.len() < all)
+        })
+        .await?;
+
+    // And the same press is the way back, so it is a fold rather than a
+    // one-way door.
+    driver.press_nth(NODE_OPEN, 0).await?;
+    driver.wait_count(SOURCE_ROW, all).await?;
+
+    Ok(())
+}
 
 /// **What one mixer offers, the other draws — and both directions cross.**
 #[tracing::instrument(skip_all)]

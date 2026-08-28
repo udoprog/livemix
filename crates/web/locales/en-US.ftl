@@ -1340,12 +1340,14 @@ routing-add = What goes here
 routing-add-input = Input
 routing-add-output = Output
 routing-add-midi = MIDI
+routing-add-bus = Bus
+routing-add-midi-bus = MIDI bus
 # A crosspoint between a port and a controller, which is a connection rather than a
 # route: what it holds is which protocol the controller reads that port as.
 routing-void-control = One of these is a control port. What arrives on one moves mappings rather than being mixed, so there is no route to make here.
 routing-void-key = This detector already reads this strip: that is what it hears when nothing is keyed into it.
 routing-void-tap = An effect cannot deliver into the port it runs on, which would be a feedback path.
-routing-line-menu = What this is, and taking it off the desk
+routing-line-menu = Everything else about this line
 routing-line-config = Settings
 routing-line-remove = Remove
 routing-show-inputs = Inputs
@@ -1353,11 +1355,22 @@ routing-show-outputs = Outputs
 routing-show-control = Controls
 routing-show-feedback = Feedbacks
 routing-show-buses = Buses
-# A side may be emptied outright: the bar refuses nothing, and a window can be
+# What the same switch is *written* as. It stands in the corner of the matrix,
+# in the block of channel names and no wider: a filter that pushes the names
+# apart has damaged the drawing it belongs to. So the word above is the hover
+# and the glyph is what says which kind; this is the label read beside it, cut
+# to what fits a column of names.
+routing-show-inputs-short = In
+routing-show-outputs-short = Out
+routing-show-control-short = Ctrl
+routing-show-feedback-short = Fbk
+routing-show-buses-short = Bus
+# A side may be emptied outright: the filters refuse nothing, and a window can be
 # narrowed to something that has since gone. What that draws is this, where the
-# grid would have been — the press that emptied it is directly above.
+# grid would have been — the press that emptied it is still on the grid, at the
+# head of the axis it narrowed.
 routing-empty = Nothing to cross here: one side of this matrix has nothing on it.
-routing-empty-hint = A route is a pairing, so an axis with nothing standing on it has nothing to join. Show a kind on each side above, and the crosspoints come back with it.
+routing-empty-hint = A route is a pairing, so an axis with nothing standing on it has nothing to join. Show a kind on each side, and the crosspoints come back with it.
 # What one effect is called where it is named away from the channel it runs on,
 # which is the menu alone: on an axis the head above it already says the strip.
 routing-effect = { $kind } on { $host }
@@ -1381,6 +1394,10 @@ graph-carried = This channel carries { $count } links
 # have to read past a keyboard's aliases to reach an interface.
 graph-signals-audio = Audio
 graph-signals-midi = MIDI
+# Beside the glyph on the switch itself; see `routing-show-inputs-short`. MIDI is
+# already as short as it goes, so it is written out.
+graph-signals-audio-short = Aud
+graph-signals-midi-short = MIDI
 
 graph-inspect = What this device publishes, and a rule that names it
 graph-inspect-none = Nothing to inspect: this device publishes no name, so there is nothing a rule could be written against

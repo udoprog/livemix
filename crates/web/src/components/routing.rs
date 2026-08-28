@@ -370,6 +370,7 @@ pub(crate) enum Msg {
     LineMenu(Option<(f64, f64, End)>),
     RemoveEnd(End),
     AddPort(Direction, api::Signal),
+    AddBus(api::Signal),
     AddMenu(Option<(f64, f64, RoutingAxis)>),
     ToggleOpen(Opened),
 }
@@ -538,6 +539,33 @@ impl Component for Routing {
             Msg::AddPort(direction, signal) => {
                 self.add_at = None;
                 self.global.add_port(direction, api::Kind::Mono, signal);
+                true
+            }
+            // **A bus is made from here as well, and it is made once.** It
+            // stands on both axes — the mix on the way in, what it delivers on
+            // the way out — so there is one of it however many ghosts there are
+            // to press, and the axis the press came from decides nothing. Stereo
+            // like the mixer's own: a bus is a mix, and a mix is stereo unless
+            // there is a reason for it not to be.
+            Msg::AddBus(signal) => {
+                self.add_at = None;
+                self.global.add_bus(api::Kind::Stereo, signal);
+
+                // **And it is shown.** A side with buses filtered off would
+                // answer the press with nothing at all — a new bus on a matrix
+                // that draws none, which reads exactly like an add that failed.
+                let mut kinds = ctx.props().kinds;
+
+                for axis in [RoutingAxis::From, RoutingAxis::To] {
+                    if !kinds.shows(axis, RoutingKind::Buses) {
+                        kinds = kinds.toggled(axis, RoutingKind::Buses);
+                    }
+                }
+
+                if kinds != ctx.props().kinds {
+                    ctx.props().onkinds.emit(kinds);
+                }
+
                 true
             }
             Msg::AddMenu(at) => {
@@ -842,13 +870,14 @@ impl Component for Routing {
                 {run_cell()}
                 {name_cell()}
 
-                // `To` reads the way its axis does: turned, and in the band against
-                // the ticks, so it heads the run of column names it belongs to.
-                // `From` is not here at all — it heads the rows and says so over its
-                // own filters.
-                <section class="matrix-cell matrix-acts matrix-corner">
-                    <span class="matrix-axis turned">{self.l10n.text("matrix-to")}</span>
-                </section>
+                // Which kinds the columns are, and the turned word they are read
+                // under, filling the corner rather than standing in a column of
+                // its own: the cell takes the column the row presses stand in and
+                // spans this row and the band under it, so the run is as deep as
+                // the columns it decides and ends where the ticks begin. A column
+                // to itself would have been the same run over a gap running the
+                // whole depth of the matrix. See [`Routing::filters`].
+                {self.filters(ctx, RoutingAxis::To)}
 
                 {for destinations.iter().map(|run| html! {
                     <>
@@ -866,9 +895,12 @@ impl Component for Routing {
         // between the column names and the ticks; see [`Routing::acts`].
         let column_acts = html! {
             <section class="matrix-row">
-                {run_cell()}
-                {name_cell()}
-                {acts_cell()}
+
+                // The last band before the rows begin, so which kinds the rows
+                // are is said directly over the first of them; see
+                // [`Routing::filters`].
+                {self.filters(ctx, RoutingAxis::From)}
+
                 {for destinations.iter().map(|run| self.acts(ctx, run, RoutingAxis::To))}
                 {spacer()}
             </section>
@@ -933,7 +965,8 @@ impl Component for Routing {
 
         // A side may be empty, and what that draws is a sentence: an axis with
         // nothing on it has no crosspoints, and a rectangle of nothing reads as a
-        // matrix that has failed. The bar that emptied it is directly above.
+        // matrix that has failed. The run that emptied it is still on the grid,
+        // at the head of the axis it narrowed, which is the way back out.
         let empty = sources.is_empty() || destinations.is_empty();
 
         html! {
@@ -955,7 +988,6 @@ impl Component for Routing {
                     data-test="routing-matrix"
                     style={format!("grid-template-columns: repeat({width}, max-content);")}
                 >
-                    {self.filter_bar(ctx)}
                     {heads}
                     {corner}
                     {column_acts}
@@ -1986,62 +2018,91 @@ impl Routing {
         }
     }
 
-    /// Which kinds of thing this window is drawing the routes of.
-    fn filter_bar(&self, ctx: &Context<Self>) -> Html {
+    /// Which kinds of thing one axis of this window is drawing the routes of.
+    ///
+    /// **A cell of the grid against the run it narrows, not a bar over the
+    /// matrix.** It was one row across the whole width, above every head and
+    /// every name: a filter placed where it filters nothing, as far from the
+    /// first row it decides as the header is deep. So the row filter stands in
+    /// the last band before the rows begin and the column filter beside the
+    /// first column name, each one snug with what it narrows.
+    ///
+    /// **And it is a run of glyphs.** Every toggle wore an eye and a word, so
+    /// three of them were as wide as the names underneath and set the width of
+    /// the block that names the rows; the eye said what the fill already says.
+    /// One icon apiece leaves the run about as wide as a single name, which is
+    /// what fits in the corner of a matrix.
+    ///
+    /// **The word for the axis is in the cell, at the end of the run.** Either
+    /// axis is read from its own word outwards, and a run that stops short of it
+    /// — the column filter ended at the block of names while the turned `To`
+    /// stood a column further over, against the ticks — reads as a control
+    /// belonging to the empty corner it floats in rather than to the axis it
+    /// decides.
+    fn filters(&self, ctx: &Context<Self>, axis: RoutingAxis) -> Html {
         let kinds = ctx.props().kinds;
         let link = ctx.link();
 
-        let kind = move |axis: RoutingAxis, which: RoutingKind| {
+        // Everything on the column axis is written the way that axis is read, the
+        // turned `To` at the end of this very run included; a filter left
+        // horizontal among them is the one thing on that side standing the wrong
+        // way up.
+        let turned = matches!(axis, RoutingAxis::To).then_some("turned");
+
+        let kind = |which: RoutingKind| {
             let shown = kinds.shows(axis, which);
             let onclick = link.callback(move |_: MouseEvent| Msg::ToggleKind(axis, which));
 
             html! {
                 <button
                     type="button"
-                    class={classes!("form-toggle", shown.then_some("active"))}
+                    class={classes!("matrix-filter", turned, shown.then_some("active"))}
                     data-test={which.test(axis)}
                     aria-pressed={shown.to_string()}
+                    title={self.l10n.text(which.key(axis))}
                     {onclick}
                 >
-                    <span class={classes!("icon", if shown { "eye" } else { "eye-slash" })} />
-                    <span>{self.l10n.text(which.key(axis))}</span>
+                    <span class={classes!("icon", which.icon(axis))} aria-hidden="true" />
+                    <span class="matrix-filter-name">
+                        {self.l10n.text(which.short_key(axis))}
+                    </span>
                 </button>
             }
         };
 
-        let side = |axis: RoutingAxis| {
-            let (class, style) = match axis {
-                // The three columns of names, which is the head of the rows.
-                // Headed by the word for the axis, since `From` is not written
-                // anywhere else on the grid: a row head is read across, and this
-                // is what it is read across from.
-                RoutingAxis::From => ("matrix-filters matrix-filters-side", "grid-column: 1 / 4;"),
-                // Everything from the ticks outward, which is the head of the
-                // columns. Unheaded: the turned `To` stands directly under it,
-                // at the head of the run of column names.
-                RoutingAxis::To => ("matrix-filters matrix-filters-col", "grid-column: 4 / -1;"),
-            };
-
-            html! {
-                <section
-                    class={classes!("matrix-cell", class)}
-                    {style}
-                    data-test="routing-filter-side"
-                    data-axis={axis.test()}
-                >
-                    if matches!(axis, RoutingAxis::From) {
-                        <span class="matrix-axis">{self.l10n.text("matrix-from")}</span>
-                    }
-
-                    {for RoutingKind::ALL.into_iter().map(|which| kind(axis, which))}
-                </section>
-            }
+        // **The two of them fill the corner between them**, which is the block
+        // the header rows and the columns of names cross in and the one part of
+        // the grid belonging to neither axis. The row filter takes the names, in
+        // the band directly above the first source row; the column filter takes
+        // the column beside them and the depth of both header rows, so it stands
+        // against the columns it decides for the whole of their depth and ends
+        // where the ticks begin.
+        let (class, style) = match axis {
+            RoutingAxis::From => ("matrix-filters-side", "grid-column: 1 / 3;"),
+            RoutingAxis::To => ("matrix-filters-col", "grid-row: span 2;"),
         };
 
         html! {
-            <section class="matrix-row">
-                {side(RoutingAxis::From)}
-                {side(RoutingAxis::To)}
+            <section
+                class={classes!("matrix-cell", "matrix-filters", class)}
+                {style}
+                data-test="routing-filter-side"
+                data-axis={axis.test()}
+            >
+                // `From` leads its run and `To` closes it, each on the side its
+                // own axis is read from: the rows run left to right out of the
+                // word, and the columns run down out of it.
+                if matches!(axis, RoutingAxis::From) {
+                    <span class="matrix-axis">{self.l10n.text("matrix-from")}</span>
+                }
+
+                {for RoutingKind::ALL.into_iter().map(kind)}
+
+                // `To` reads the way its axis does: turned, and standing at the
+                // end of the run against the first column it heads.
+                if matches!(axis, RoutingAxis::To) {
+                    <span class="matrix-axis turned">{self.l10n.text("matrix-to")}</span>
+                }
             </section>
         }
     }
@@ -2128,6 +2189,36 @@ impl Routing {
                     >
                         <span class="icon plus" aria-hidden="true" />
                         <span>{self.l10n.text("routing-add-midi")}</span>
+                    </button>
+
+                    // **A bus is one of the things that goes here.** Both axes
+                    // of this matrix are mixed — a route runs out of an input,
+                    // through a bus and into an output — so a window that can
+                    // make the two ends of a route and not the middle of it sent
+                    // anybody wanting a bus back to the mixer to make it and
+                    // back here to patch it.
+                    <button
+                        type="button"
+                        class="menu-option"
+                        data-test="routing-add-bus"
+                        onclick={link.callback(move |_: MouseEvent| {
+                            Msg::AddBus(api::Signal::Audio)
+                        })}
+                    >
+                        <span class="icon plus" aria-hidden="true" />
+                        <span>{self.l10n.text("routing-add-bus")}</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        class="menu-option"
+                        data-test="routing-add-midi-bus"
+                        onclick={link.callback(move |_: MouseEvent| {
+                            Msg::AddBus(api::Signal::Midi)
+                        })}
+                    >
+                        <span class="icon plus" aria-hidden="true" />
+                        <span>{self.l10n.text("routing-add-midi-bus")}</span>
                     </button>
                 </div>
             </ContextMenu>
