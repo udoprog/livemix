@@ -1,8 +1,4 @@
 //! The backend for a platform livemix has no scheduling story for yet.
-//!
-//! It refuses rather than pretending, and [`SUPPORTED`] says so up front so that
-//! nothing offers a switch for it. The mixer runs exactly as it always has: this
-//! is a nicety, and a platform without it is not a platform without a mixer.
 
 use anyhow::Result;
 
