@@ -1,14 +1,8 @@
-// **On a target with no backend that can mix, the mixer is unreachable.** The
-// engine — `mixer`, `plugins`, and most of what `shared` hands them — is driven
-// from exactly one place, the audio backend's cycle, and a target whose backend
-// does not have one yet reports every last function in it as dead. That is two
-// hundred and forty warnings saying one thing, and the one thing is already
-// written down in `audio::platform`.
-//
-// Named against Linux rather than against a feature because that is precisely
-// what it is: the PipeWire backend is the one that drives a cycle today. **This
-// line goes when the WASAPI backend drives one** — at which point anything still
-// dead is genuinely dead, and worth being told about.
+// On a target with no backend that can mix, the engine is driven from exactly one
+// place — the audio backend's cycle — so a target whose backend has none reports
+// every function in it as dead. Named against Linux rather than a feature because
+// the PipeWire backend is the one that drives a cycle today; this goes when the
+// WASAPI backend drives one.
 
 #[cfg(feature = "bundle")]
 mod bundle;
@@ -29,8 +23,6 @@ mod audio_math;
 mod mixer;
 
 /// The synthetic transport, for benchmarks that link this crate externally.
-///
-/// Not part of the public API; gated behind the `bench` feature.
 #[cfg(feature = "bench")]
 #[doc(hidden)]
 pub mod bench {
@@ -106,7 +98,4 @@ pub mod install;
 pub mod tray_icons;
 
 /// Where livemix's log goes, and where to look for the last few runs of it.
-///
-/// Public because `main` starts the logging, and because the tray and the
-/// settings page both offer to open the directory it names.
 pub mod logging;
