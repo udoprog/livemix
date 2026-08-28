@@ -1,13 +1,5 @@
 //! The window behind a session: what it is called, the colours the picker draws
 //! it in, who is in it, and the button that unmakes it.
-//!
-//! A session is configured exactly as a mixer strip is, by the same keyed
-//! values, so this reads like a narrower [`Config`](super::Config) rather than
-//! like a settings page of its own; and like that window, there is one of it
-//! and it is *aimed*: which session it is naming arrives as a property from the
-//! press that opened it. It is opened on any session, not only the one this
-//! client is in: the picker is where sessions are managed, and you cannot join
-//! one to name it if it is somebody else's.
 
 use api::{Color, ConfigField, SessionId};
 use wasm_bindgen::UnwrapThrowExt;
@@ -20,20 +12,14 @@ use crate::state::Listener;
 use crate::ui::{Help, OpenWindows, WindowKind};
 
 pub(crate) enum Msg {
-    /// Something this component reads moved.
     Changed,
     SetL10n(L10n),
     SetOpenWindows(OpenWindows),
-    /// A keystroke in the name field. Held as a draft until it is committed.
     EditName(String),
-    /// Commit whatever the name field holds, on blur or on enter.
     CommitName,
-    /// Give the name up, so the session is called whatever an unnamed one is
-    /// called.
     ResetName,
     SetColor(Color),
     SetTextColor(Color),
-    /// Arm or disarm the removal confirmation.
     ArmRemove(bool),
     RemoveSession,
 }
@@ -46,21 +32,13 @@ pub(crate) struct Props {
 pub(crate) struct SessionConfig {
     global: Global,
     _global_handle: ContextHandle<Global>,
-    /// Held so that removing a session can put this window away, which is the
-    /// one thing here that is about the window rather than about the session.
     open_windows: OpenWindows,
     _open_windows_handle: ContextHandle<OpenWindows>,
-    /// What this component watches. Held because dropping a
-    /// listener is how you stop watching.
     _sessions: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    /// The name being typed, held until the server is showing it back. See
-    /// [`Config`](super::Config): the surface is restated in bulk, so a field
-    /// driven straight from the model would be rewritten mid-word.
     name: Option<String>,
     arm_remove: bool,
-    /// The button the confirmation hangs off, measured to place the menu.
     remove_anchor: NodeRef,
 }
 
@@ -285,16 +263,6 @@ impl SessionConfig {
     }
 
     /// The button that unmakes a session, and the confirmation it arms.
-    ///
-    /// The default session has none: it is where clients go when the session
-    /// they were in disappears, so something has to be left standing.
-    ///
-    /// **The question is a [`Confirm`] against the button**, as it is for every
-    /// other removal. It used to be a row of three buttons that grew in place —
-    /// the word *Remove?*, a tick and a cross — so confirming a removal looked
-    /// like a different gesture depending on what was being removed, and what it
-    /// cost arrived as a line of hint text under the form rather than beside the
-    /// press.
     fn remove_field(&self, ctx: &Context<Self>, session_id: SessionId) -> Html {
         if session_id.is_default() {
             return Html::default();
