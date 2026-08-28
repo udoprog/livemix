@@ -1,41 +1,4 @@
 //! The buffer between the audio thread and the disk.
-//!
-//! Recording and playback are the only things livemix does that carry *sample
-//! data* across the thread boundary. Everything else it shares is a value the
-//! latest of which is the whole answer — a fader, a meter, a spectrum — and is
-//! published through a packed atomic that a reader one cycle behind loses
-//! nothing by. Audio is not like that: every block matters, in order, and a
-//! block dropped is a hole in the recording.
-//!
-//! So this is a single-producer / single-consumer ring, and the one place in the
-//! mixer where the memory ordering is load-bearing rather than a formality.
-//!
-//! ## What the audio thread is allowed to do
-//!
-//! Not allocate, not block, and not fail to make progress. That decides
-//! everything about the shape here:
-//!
-//! - A ring that is **full** when the audio thread writes, or **empty** when it
-//!   reads, is *counted* and moved past. Both are a fault worth reporting and
-//!   neither is a reason to stall a cycle, so there is no waiting and no
-//!   growing.
-//! - A block goes in or comes out **whole or not at all**. A partial write puts
-//!   an interleaved stream out of channel phase, and every frame after it would
-//!   be a channel swap that no later read could recover from.
-//! - Storage is provisioned once, on the control plane, at
-//!   [`Ring::with_seconds`].
-//!
-//! ## Why it is written here
-//!
-//! There is no SPSC ring anywhere in this workspace and no dependency that
-//! carries one. The nearest thing, `shared::spectra::SpectraExchange`, takes a
-//! `parking_lot::Mutex` for the length of a pointer swap — which is fine there,
-//! because it is written by a *task* and never by the audio thread. It is not
-//! fine here.
-//!
-//! This module is also the only `unsafe` the recording feature needs, which is
-//! the argument for keeping it small and testing it on its own rather than
-//! spreading the aliasing reasoning through the mixer.
 
 use std::cell::UnsafeCell;
 use std::sync::Arc;
@@ -44,34 +7,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use api::MAX_CHANNELS;
 
 /// How much audio a ring holds, in seconds.
-///
-/// This is the whole budget the disk side has to be scheduled within: a writer
-/// that does not run for longer than this loses audio, and a reader that does
-/// not run for longer than this plays silence. Two seconds is generous against
-/// any scheduling delay a desktop produces while still costing about a megabyte
-/// a stereo track, which is the trade — a ring big enough that an overrun means
-/// something is actually wrong, rather than that the machine was briefly busy.
 pub(crate) const RING_SECONDS: usize = 2;
 
 /// One end of a ring, and everything both ends share.
-///
-/// Split into a [`Producer`] and a [`Consumer`] so that ownership says which end
-/// is which: the type system is what keeps two writers from ever existing, which
-/// is the assumption the whole thing rests on.
 struct Inner {
-    /// Interleaved samples. A power of two, so the wrap is an `and`.
-    ///
-    /// `UnsafeCell` because both ends hold this and each writes a disjoint part
-    /// of it; see the `Send`/`Sync` impls below for the argument.
     data: Box<[UnsafeCell<f32>]>,
     mask: usize,
-    /// How many samples have been written, ever. Producer writes, consumer
-    /// reads.
     head: AtomicUsize,
-    /// How many have been read, ever. Consumer writes, producer reads.
-    ///
-    /// Counters rather than indices, so `head - tail` is the fill without an
-    /// empty-or-full ambiguity to resolve and without a wasted slot.
     tail: AtomicUsize,
 }
 
@@ -87,10 +29,6 @@ pub(crate) struct Ring;
 
 impl Ring {
     /// A ring holding roughly `seconds` of `channels`-wide audio at `rate`.
-    ///
-    /// Rounded up to a power of two, which is what makes the wrap an `and`
-    /// rather than a division on the audio path. Control plane only: this is the
-    /// one allocation the whole mechanism makes.
     pub(crate) fn with_seconds(rate: u32, channels: usize, seconds: usize) -> (Producer, Consumer) {
         let channels = channels.clamp(1, MAX_CHANNELS);
         let wanted = (rate as usize).max(1) * channels * seconds.max(1);
@@ -123,17 +61,6 @@ pub struct Producer {
 
 impl Producer {
     /// Write one block, interleaved, or nothing at all.
-    ///
-    /// `blocks` is one slice per channel, each `frames` long or longer; only the
-    /// first `frames` of each are taken, and a channel short of that contributes
-    /// silence rather than shortening the block, so a partially active stereo
-    /// port still records as stereo.
-    ///
-    /// How much more would fit.
-    ///
-    /// On the writing end as well as the reading one, because both sides ask it:
-    /// the audio thread to know whether its block will go in, and the disk side
-    /// to know how much to read ahead.
     #[inline]
     pub(crate) fn free(&self) -> usize {
         let head = self.inner.head.load(Ordering::Relaxed);
@@ -165,15 +92,10 @@ impl Producer {
         let capacity = data.len();
         let mut at = head & self.inner.mask;
 
-        // Interleaved as it goes in, which is the layout the WAV wants: the
-        // writer then copies straight through rather than transposing a block it
-        // would have to hold twice.
-        //
-        // The cursor is wrapped with a compare rather than masked per sample,
-        // and the store is unchecked. Both are worth it here and nowhere else in
-        // this feature: this is the innermost loop of the whole thing, run once
-        // per sample per armed track per cycle, and `at < capacity` is
-        // maintained two lines below where it is used.
+        // Interleaved as it goes in, which is the layout the WAV wants, so the writer
+        // copies straight through. The cursor is wrapped with a compare rather than
+        // masked per sample and the store is unchecked: this is the innermost loop
+        // of the feature, and `at < capacity` is maintained two lines below.
         for frame in 0..frames {
             for block in blocks.iter().take(channels) {
                 let sample = block.get(frame).copied().unwrap_or(0.0);
@@ -213,10 +135,6 @@ pub struct Consumer {
 impl Consumer {
     /// Read one block of `frames` × `channels` interleaved samples into `out`,
     /// or nothing at all.
-    ///
-    /// Answers whether a whole block was there. **`false` is an underrun**, and
-    /// leaves `out` untouched: the caller decides what silence means, and counts
-    /// it as an xrun; see `mixer::Playbacks::poll`.
     pub(crate) fn read(&mut self, out: &mut [f32]) -> bool {
         let wanted = out.len();
 
@@ -258,10 +176,6 @@ impl Consumer {
     }
 
     /// Take everything available, up to `out.len()`, and say how much that was.
-    ///
-    /// The writer's read: it wants whatever has accumulated rather than a
-    /// specific block, because what it does with it — a `write_sample` loop into
-    /// a WAV — does not care where the cycle boundaries were.
     pub(crate) fn drain(&mut self, out: &mut [f32]) -> usize {
         let tail = self.inner.tail.load(Ordering::Relaxed);
         let head = self.inner.head.load(Ordering::Acquire);
@@ -293,18 +207,6 @@ impl Consumer {
     }
 
     /// Throw away everything waiting.
-    ///
-    /// **The consumer's to do and nobody else's**, which is why it is here
-    /// rather than on the side that fills the ring: `tail` is this end's, and a
-    /// producer that moved it would be two writers on one index.
-    ///
-    /// What it is for is a seek. Everything already read ahead is audio for
-    /// where the playhead *was*, and the disk side answers a seek by refilling
-    /// from the new position — so without this the new audio queues up behind
-    /// the old and every take plays back late by however much had been read
-    /// ahead. Refusing to read for one cycle, which is what the generation
-    /// handshake does on its own, is not the same as emptying it: the stale
-    /// audio is still the next thing in the ring.
     #[inline]
     pub(crate) fn clear(&mut self) {
         let head = self.inner.head.load(Ordering::Acquire);
@@ -419,10 +321,6 @@ mod tests {
     /// costs is that block, not the recording: the moment the disk side reads
     /// again there is room, and what is written next is contiguous with what was
     /// already there.
-    ///
-    /// This is the whole contract between the two ends — the audio thread never
-    /// waits, so the only thing a slow disk can do is lose audio — and it is
-    /// what the `track_overruns` counter in the health window reports.
     #[test]
     fn a_full_ring_recovers_without_losing_what_is_in_it() {
         let (mut tx, mut rx) = ring(crate::MAX_BLOCK_FRAMES);
