@@ -1,30 +1,4 @@
 //! An algorithmic reverb, and the two halves of the mix it hands back.
-//!
-//! The reverberator is a feedback delay network: eight delay lines recirculated
-//! through a unitary mixing matrix, so every echo becomes eight and the density
-//! climbs until repeats stop being countable. The input is diffused through a
-//! run of allpasses first, which is what keeps the first few milliseconds from
-//! sounding like discrete taps.
-//!
-//! Three things are worth knowing before changing anything here:
-//!
-//! - Delay memory is provisioned once, when the plugin is instantiated, for the
-//!   longest anything may be asked to hold at [`super::delay_line::MAX_RATE`],
-//!   a little under a
-//!   megabyte. [`Plugin::reconfigure`] runs on the audio thread, so it may only
-//!   ever compute *indices* into that memory, never resize it.
-//! - Feeding the network is scaled by how much it is already recirculating, so
-//!   `decay` changes how long the tail lasts rather than how loud it is.
-//!   Without that, the reverb time doubles as a volume control and `mix` stops
-//!   meaning anything.
-//! - **Nothing here is set outright.** `size` scales every delay in the network,
-//!   which is a *structural* change and the one thing no interpolation can
-//!   express, so it is handed to the lines and crossfaded by them
-//!   ([`Delay::retarget`]); everything else is a [`Config`] that is glided to
-//!   ([`Glide`]). Installing either between one block and the next splices the
-//!   signal the network is holding, and a splice inside a recirculating network
-//!   is not a click that passes: it goes round with everything else and is
-//!   heard as the tail tearing.
 
 use std::collections::BTreeMap;
 
@@ -53,9 +27,6 @@ const LINES: usize = param::LINES;
 const DIFFUSERS: usize = param::DIFFUSERS;
 
 /// The length of each delay line, in milliseconds, at full size.
-///
-/// Mutually indivisible so their echoes never line up: two lines whose lengths
-/// share a factor repeat together, and what should be a wash becomes a pitch.
 const LINE_MS: [f32; LINES] = [42.1, 47.3, 53.9, 59.3, 67.1, 73.7, 79.3, 87.1];
 
 /// The length of each input diffuser, per channel, at full size. The two
@@ -68,9 +39,6 @@ const DIFFUSER_MS: [[f32; DIFFUSERS]; MAX_CHANNELS] =
 const MIN_SIZE: f32 = 0.25;
 
 /// The strongest an allpass may be driven.
-///
-/// A Schroeder allpass is only unconditionally stable below one, and the last
-/// stretch before it buys ringing rather than diffusion.
 const MAX_DIFFUSION: f32 = 0.7;
 
 /// How far the recirculation gain may be pushed. Strictly below one, because at
@@ -78,34 +46,20 @@ const MAX_DIFFUSION: f32 = 0.7;
 const MAX_FEEDBACK: f32 = 0.9995;
 
 /// The mixing matrix, as the one coefficient a Householder reflection needs.
-///
-/// `y = x - HOUSEHOLDER * sum(x)` reflects the whole vector about a plane,
-/// which is unitary at any size: the network redistributes energy between its
-/// lines without creating or destroying any, so the only thing setting the
-/// decay is the per-line gain.
 const HOUSEHOLDER: f32 = 2.0 / LINES as f32;
 
 /// What each side's output tap is scaled by.
-///
-/// Half the lines land on each side and they are mutually uncorrelated, so
-/// their sum grows as the square root of how many there are.
 const TAP_SCALE: f32 = 0.5;
 
 /// Everything the per-sample loop needs, derived once per parameter change.
-///
-/// Every field is continuous, and deliberately so: the read offsets of the
-/// network are not here at all, they belong to the lines that crossfade them.
 #[derive(Clone, Copy)]
 struct Config {
     diffusion: f32,
     feedback: [f32; LINES],
-    /// How hard the input is fed into each line, given how much of it the
-    /// network is already holding on to.
     inject: f32,
     damping: f32,
     low_cut: f32,
     width: f32,
-    /// The share of the main output that is reverberation, from none to all.
     mix: f32,
 }
 
@@ -169,15 +123,9 @@ pub(super) struct Reverb {
     predelay: [Delay; MAX_CHANNELS],
     diffusers: [[Delay; DIFFUSERS]; MAX_CHANNELS],
     lines: [Delay; LINES],
-    /// The damping filter's memory, one per line.
     damped: [f32; LINES],
-    /// The low-cut filter's memory, one per line.
     cut: [f32; LINES],
-    /// The signal as it arrived. The main output is a mix *of* it and
-    /// processing is in place, so by the time the mix happens the block no
-    /// longer holds what went into it.
     dry: [Vec<f32>; MAX_CHANNELS],
-    /// The reverberation alone, with none of the signal that caused it.
     wet: [Vec<f32>; MAX_CHANNELS],
 }
 
@@ -204,9 +152,6 @@ impl Default for Reverb {
 
 impl Reverb {
     /// Run the network over one sample pair, returning the reverberation of it.
-    ///
-    /// `config` is handed in rather than read off `self` because it is one
-    /// block's worth of glided parameters, held still for the whole of it.
     #[inline]
     fn step(&mut self, config: &Config, left: f32, right: f32) -> (f32, f32) {
         let Self {
@@ -572,17 +517,11 @@ mod tests {
 
     #[test]
     fn a_size_being_dragged_leaves_the_tail_decaying() {
-        // The bug all of this was for. `size` scales every delay in the network,
-        // so installing a new one outright reads the recirculation from
-        // somewhere it was never written, and a feedback network does not
-        // merely click at that, it feeds the splice back round. A drag arrives
-        // as one setting per cycle, so it is a run of them.
-        //
-        // Asserted as energy rather than as a discontinuity, because a dense
-        // tail is noise: a splice in it is the same size as the signal around
-        // it, and no threshold tells the two apart. What a splice cannot hide is
-        // that it *adds*; the crossfade itself is asserted exactly, on the line
-        // that does it, in `delay_line`.
+        // `size` scales every delay in the network, so installing a new one outright
+        // reads the recirculation from where it was never written and feeds the
+        // splice back round. Asserted as energy rather than a discontinuity: a dense
+        // tail is noise, and what a splice cannot hide is that it adds. The
+        // crossfade itself is asserted in `delay_line`.
         let at_size = |size: f32| {
             settings(&[
                 (param::MIX, 100.0),
@@ -756,14 +695,6 @@ mod tests {
 
     /// One channel in, one channel out, and nothing read from a second one that
     /// is not there.
-    ///
-    /// Driven for as long as the stereo tail test is, and for the same reason:
-    /// fully wet there is no dry signal left to come straight back, and the
-    /// shortest line in the network is `LINE_MS[0]`, 42.1 ms, a little over
-    /// 2000 samples at this rate, four times a 512-frame block. Asserting that
-    /// one such block already carried the tail was asserting that the room has
-    /// no depth, and the reverb was answering correctly with the silence that
-    /// precedes an echo.
     #[test]
     fn a_mono_block_reverberates_without_reading_a_channel_it_does_not_have() {
         let mut reverb = configured(&[(param::MIX, 100.0)]);
