@@ -1,15 +1,4 @@
 //! The builtin plugins and the chains they run in.
-//!
-//! A chain is the only thing the audio path knows about: a host, an input port,
-//! an output port, a bus's contribution to one destination, hands its blocks to
-//! [`Chain::process`] and gets them back processed. What is in the chain, and
-//! what each slot does with the block, is entirely behind the [`Plugin`] trait.
-//!
-//! Canonical settings are adopted between processing cycles and decoded while a
-//! plugin is reconfigured (see [`Chain::advance`]). Nothing hashes a key,
-//! allocates, or takes a lock while audio is being processed; the one exception
-//! is a block-size change, which grows a scratch buffer exactly as
-//! [`crate::audio`]'s own accumulators do.
 
 mod align;
 mod chain;
@@ -52,17 +41,9 @@ pub(crate) fn setting(
 const GLIDE_MS: f32 = 30.0;
 
 /// The most of the distance still to go that any one block may cover.
-///
-/// A block is however long the graph's quantum is, so a plain time constant at
-/// a large one would be a single step: the very thing being smoothed away.
-/// Capping it spends settling time, which nobody can hear, on keeping every
-/// block's movement small, which everybody can.
 const MAX_GLIDE_ALPHA: f32 = 0.25;
 
 /// How close to a target counts as arrived.
-///
-/// A glide that only ever approaches never lands, which leaves a denormal
-/// trickling through the audio thread for as long as the plugin exists.
 const GLIDE_EPSILON: f32 = 1e-6;
 
 /// Move `value` an `alpha` share of the way toward `target`.
@@ -79,35 +60,17 @@ pub(crate) fn approach(value: &mut f32, target: f32, alpha: f32) {
 }
 
 /// How a plugin's continuous parameters move toward where they have been put.
-///
-/// **Every parameter is either this or structural, and there is no third
-/// thing.** A parameter that scales, mixes or filters the signal is continuous
-/// and is interpolated; a parameter that changes *where* a delay line reads
-/// cannot be interpolated at all and is crossfaded by the line itself (see
-/// [`delay_line::Delay::retarget`]). Setting either one outright, between one
-/// block and the next, is a step discontinuity in the signal, which is a click
-/// at best, and inside a feedback network is a click that is then recirculated.
 pub(crate) trait Glide {
     /// Move every field an `alpha` share of the way toward `target`.
-    ///
-    /// Write this as an exhaustive destructure with no `..`, so that a field
-    /// added later fails to compile until it has been given a way to move.
-    /// A list of the parameters worth smoothing cannot be kept correct, and the
-    /// one left off it is indistinguishable from this never having been done.
     fn glide(&mut self, target: &Self, alpha: f32);
 }
 
 /// A plugin's continuous parameters: where they have been put, and where they
 /// have so far got to.
-///
-/// [`Plugin::reconfigure`] decides the first and only the first, which is what
-/// lets it stay the place expensive derivations live; [`Self::advance`], once
-/// per block, is the only thing that moves the second.
 #[derive(Default)]
 pub(crate) struct Smoothed<T> {
     target: T,
     applied: T,
-    /// Whether anything has been asked for yet.
     configured: bool,
 }
 
@@ -131,12 +94,6 @@ where
 
     /// Move one block's worth toward the target, answering where the parameters
     /// were *before* it moved.
-    ///
-    /// That earlier value is what anything scaling the signal has to ramp
-    /// **from**: read at its new value alone, a gain steps at the block's edge
-    /// by however far this just moved it. Handing it back from here rather than
-    /// leaving each caller to remember to save it first is what makes forgetting
-    /// difficult.
     pub(crate) fn advance(&mut self, ctx: &Ctx) -> T {
         let was = self.applied;
         self.applied.glide(&self.target, glide_alpha(ctx));
@@ -169,17 +126,11 @@ fn glide_alpha(ctx: &Ctx) -> f32 {
 /// Everything a plugin needs to know about the block it has been handed.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Ctx {
-    /// The graph's sample rate in Hz.
     pub(crate) rate: f32,
-    /// How many samples each block holds.
     pub(crate) frames: usize,
 }
 
 /// The main audio of a plugin, processed in place.
-///
-/// At most [`MAX_CHANNELS`] blocks, each exactly [`Ctx::frames`] long. Built
-/// from whatever the host has, a port's channel accumulators, a bus's scratch,
-/// without moving any samples.
 pub(crate) struct Blocks<'a> {
     channels: [Option<&'a mut [f32]>; MAX_CHANNELS],
     len: usize,
@@ -214,9 +165,6 @@ impl<'a> Blocks<'a> {
     }
 
     /// One channel, for writing. Both channels at once, when there are two.
-    ///
-    /// Lets a stereo plugin present its two channels to a kernel that can
-    /// overlap them, rather than walking one and then the other.
     #[inline]
     pub(crate) fn pair_mut(&mut self) -> Option<(&mut [f32], &mut [f32])> {
         let [left, right] = &mut self.channels;
@@ -230,9 +178,6 @@ impl<'a> Blocks<'a> {
 }
 
 /// A signal a plugin only listens to.
-///
-/// Read-only by construction, which is what keeps a control input from ever
-/// being mistaken for audio to process and pass on.
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Signal<'a> {
     channels: [Option<&'a [f32]>; MAX_CHANNELS],
@@ -273,24 +218,12 @@ impl Signal<'_> {
 /// Where a plugin's control input comes from this cycle.
 #[derive(Default, Clone, Copy)]
 pub(crate) enum Control<'a> {
-    /// Detect off the plugin's own audio input.
     #[default]
     Internal,
-    /// Detect off another port, copied for this cycle by
-    /// [`crate::mixer::Sidechains`].
-    ///
-    /// A plugin keyed off a port that is gone, or that is being fed nothing,
-    /// gets `Internal` instead: falling back to its own input is what an unkeyed
-    /// plugin does anyway, and is quieter to live with than a gate latched shut
-    /// by a source that was unplugged.
     External(Signal<'a>),
 }
 
 /// The auxiliary inputs of a plugin, indexed by its descriptor's input list.
-///
-/// Input `0` is always the main audio and is never in here, it arrives as
-/// [`Blocks`], because it is the thing being processed rather than something
-/// being listened to.
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Aux<'a> {
     inputs: [Control<'a>; dsp::MAX_INPUTS],
@@ -313,19 +246,6 @@ impl<'a> Aux<'a> {
 }
 
 /// Where a plugin's outputs go this cycle, beyond the block it is processing.
-///
-/// Output `0` is the main audio, and a plugin renders that into [`Blocks`] in
-/// place whatever else it is asked for: it is the thing being processed rather
-/// than something additionally produced. An entry here for output `0` is a
-/// *direct out* (a second copy of the same signal for something else to carry
-/// away), and it is filled by [`chain::Chain::process`] rather than by the plugin, which
-/// has already produced that signal by the time anything can ask for a copy of
-/// it. No plugin writes it twice.
-///
-/// Every entry is empty unless something is listening, which is the usual case,
-/// and a plugin asks before it renders a tap. That is what keeps producing one
-/// free while nothing wants it, which for the main output's sake has to stay the
-/// cheap path rather than the exceptional one.
 pub(crate) struct Outs<'a> {
     outputs: [Option<Blocks<'a>>; dsp::MAX_OUTPUTS],
 }
@@ -341,11 +261,6 @@ impl Default for Outs<'_> {
 
 impl<'a> Outs<'a> {
     /// Offer somewhere for one of the plugin's outputs to be rendered.
-    ///
-    /// An index the plugin does not declare is simply never asked for, so
-    /// offering one costs nothing beyond the slot it sits in; one beyond
-    /// [`dsp::MAX_OUTPUTS`] is dropped, exactly as [`Blocks::new`] drops a
-    /// channel the mixer cannot produce.
     #[inline]
     pub(crate) fn set(&mut self, output: usize, blocks: Blocks<'a>) {
         if let Some(slot) = self.outputs.get_mut(output) {
@@ -368,16 +283,6 @@ impl<'a> Outs<'a> {
 }
 
 /// What a plugin is doing to the signal, for its visualization.
-///
-/// A plugin that has nothing to show, an equalizer, whose curve the browser
-/// draws from its parameters alone, simply never sets it.
-///
-/// The audio and the detector are reported **separately**, and that separation
-/// is the whole point of this type having two setters. They are the same signal
-/// for a plugin detecting off its own input, which is why one pair did for as
-/// long as nothing could be keyed from elsewhere. The moment a sidechain is
-/// routed they part company, and a meter labelled `in` that is quietly showing
-/// the key is a meter that lies exactly when the routing gets interesting.
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Levels {
     audio: Option<(f32, f32)>,
@@ -387,9 +292,6 @@ pub(crate) struct Levels {
 impl Levels {
     /// Report the audio passing through: the peak entering the plugin and the
     /// peak leaving it, both in dBFS.
-    ///
-    /// This is what the `in` and `out` meters read, so it is the signal on the
-    /// way past, never the detector, however the detector is fed.
     #[inline]
     pub(crate) fn set(&mut self, input_db: f32, output_db: f32) {
         self.audio = Some((input_db, output_db));
@@ -397,10 +299,6 @@ impl Levels {
 
     /// Report where the plugin is sitting on its own transfer curve: the level
     /// the detector arrived at, and what the curve maps it to, both in dBFS.
-    ///
-    /// The detector's level and not the audio's, because the curve is a function
-    /// of exactly that: plotting the operating point anywhere else would draw a
-    /// dot that is not on the curve it is drawn against.
     #[inline]
     pub(crate) fn set_operating(&mut self, detector_db: f32, curve_out_db: f32) {
         self.operating = Some((detector_db, curve_out_db));
@@ -420,16 +318,6 @@ impl Levels {
 }
 
 /// One builtin plugin. Scratch for crossfading a plugin into or out of circuit.
-///
-/// Engaging a plugin is not a switch. A compressor pulling six decibels off a
-/// signal is six decibels away from the signal beside it, and dropping it out
-/// between one sample and the next is exactly the discontinuity that a fader
-/// stepping at a block boundary would be, it clicks for the same reason.
-///
-/// So bypass ramps, the way mute does: the chain keeps the signal as it
-/// arrived, runs the plugin over it, and crosses from one to the other. Only a
-/// slot actually mid-transition pays for this; once engagement has settled at
-/// either end, the fast paths take over and nothing is copied.
 pub(crate) struct Bypass {
     channels: [Vec<f32>; MAX_CHANNELS],
     len: usize,
@@ -470,10 +358,6 @@ impl Bypass {
     }
 
     /// Put the captured signal back, whole.
-    ///
-    /// What a slot the chain does not carry on with leaves behind: the plugin
-    /// ran and everything it produced has already been rendered and delivered,
-    /// and this is the strip going on with what it was carrying.
     fn restore(&self, audio: &mut Blocks<'_>) {
         for channel in 0..self.len {
             let Some(dry) = self.channels.get(channel) else {
@@ -509,17 +393,9 @@ impl Bypass {
 pub(crate) trait Plugin: Send {
     /// Recompute derived state, filter coefficients, time constants, from the
     /// plugin's canonical settings.
-    ///
-    /// Called only when a parameter or the sample rate actually changed, never
-    /// per block and never per sample, which is what keeps the expensive parts
-    /// of a filter design off the hot path.
     fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value>, ctx: &Ctx);
 
     /// Process one block in place, rendering any tap that is being listened to.
-    ///
-    /// `audio` is the plugin's main output as well as its input: what is left
-    /// in it is what carries on down the chain. `outs` is where the plugin's
-    /// other outputs go, and is usually empty.
     fn process(
         &mut self,
         audio: &mut Blocks<'_>,
@@ -531,16 +407,10 @@ pub(crate) trait Plugin: Send {
 
     /// Forget history, filter memory, envelopes, so the plugin starts from
     /// silence.
-    ///
-    /// Called when a bypassed plugin is engaged again: resuming with the memory
-    /// of a signal from minutes ago would be an audible thump.
     fn reset(&mut self);
 }
 
 /// Instantiate a builtin plugin.
-///
-/// The returned plugin has no configuration yet; the chain calls
-/// [`Plugin::reconfigure`] before it processes anything.
 pub(crate) fn instantiate(kind: PluginKind) -> Box<dyn Plugin> {
     match kind {
         PluginKind::Eq => Box::new(eq::Eq::default()),
