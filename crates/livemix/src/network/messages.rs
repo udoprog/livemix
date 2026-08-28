@@ -1,76 +1,34 @@
 //! The buffer between the network and the audio thread.
 //!
-//! [`crate::tracks::ring`] is the same idea for *samples*, and its module docs
-//! are the argument for both: everything else livemix shares across a thread
-//! boundary is a value whose latest is the whole answer, and this is not that.
-//! A note-on dropped on the way in is a note that never stops.
+//! [`crate::tracks::ring`] is the same idea for samples and its module docs are
+//! the argument for both: everything else livemix shares across a thread boundary
+//! is a value whose latest is the whole answer, and a note-on dropped on the way
+//! in is a note that never stops.
 //!
-//! # Why it is not that ring
+//! Not that ring, because this carries messages rather than frames: one to a few
+//! hundred bytes, whole and in order, so the framing is here and a reader asks for
+//! the next message rather than for a count of frames.
 //!
-//! That one carries frames, which are all the same size and are read a block at
-//! a time. This carries *messages*, which are one to a few hundred bytes and
-//! have to come out whole and in order — so the framing is here rather than
-//! implied by a channel count, and what a reader asks for is "the next message"
-//! rather than "this many frames".
-//!
-//! # What the audio thread is allowed to do
-//!
-//! Not allocate, not block, and not fail to make progress, which decides the
-//! same three things it decided there:
-//!
-//! - A ring that is **full** when the writer writes is *counted* and moved past.
-//!   Losing the newest message is the honest failure: what is already in the
-//!   ring is older, and dropping that instead would be reordering.
-//! - A message goes in **whole or not at all**. Half of one is not a shorter
-//!   message, it is a status byte followed by somebody else's data.
-//! - Storage is provisioned once, on the control plane.
+//! The audio thread may not allocate, block, or fail to make progress, which
+//! decides three things: a full ring counts the newest message and moves past it,
+//! dropping older ones being reordering; a message goes in whole or not at all,
+//! half of one being a status byte followed by somebody else's data; and storage
+//! is provisioned once, on the control plane.
 
 use std::cell::UnsafeCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 /// The largest message a ring carrying *MIDI* holds, in bytes.
-///
-/// A sysex dump is kilobytes and does not belong here: what crosses a link is
-/// what a *route* carries, and the spill mechanism a port already has is where a
-/// message too big for one cycle is dealt with. This is sized for the messages a
-/// link actually carries — three bytes, nearly all of them — with room for a
-/// short sysex rather than for a patch bank.
-///
-/// **A default rather than a limit.** A ring carrying blocks of audio holds one
-/// block per message and is built with that size instead; see
-/// [`Messages::with_message`]. What is fixed for every ring is the *framing*,
-/// which is two bytes of length and therefore tops out at sixty-five kilobytes.
 pub(crate) const MAX_MESSAGE: usize = 256;
 
 /// One end of a ring, and everything both ends share.
-///
-/// Split into a [`Sender`] and a [`Receiver`] for the reason the sample ring is:
-/// ownership is what keeps two writers from ever existing, which is the
-/// assumption the whole thing rests on.
 struct Inner {
-    /// Length-prefixed messages, back to back and wrapping. A power of two, so
-    /// the wrap is an `and`.
-    ///
-    /// `UnsafeCell` because both ends hold this and each touches only the range
-    /// its own counter gives it; see the `Send`/`Sync` impls below.
     data: Box<[UnsafeCell<u8>]>,
     mask: usize,
-    /// The largest message this ring holds; see [`MAX_MESSAGE`].
     max: usize,
-    /// How many bytes have been written, ever. The sender writes this and the
-    /// receiver reads it.
     head: AtomicUsize,
-    /// How many have been read, ever. The receiver writes this and the sender
-    /// reads it.
-    ///
-    /// Counters rather than indices, so `head - tail` is the fill with no
-    /// empty-or-full ambiguity and no wasted slot.
     tail: AtomicUsize,
-    /// Messages the ring could not hold, and has not reported yet.
-    ///
-    /// Counted rather than logged: the writer may be the audio thread, and a log
-    /// line per message is exactly what a burst must not cost.
     dropped: AtomicU32,
 }
 
@@ -82,9 +40,6 @@ unsafe impl Send for Inner {}
 unsafe impl Sync for Inner {}
 
 /// How a message is framed in the ring: two bytes of length, then the bytes.
-///
-/// Two rather than one, because [`MAX_MESSAGE`] does not fit in a byte, and not
-/// four because nothing here is near sixty-five kilobytes.
 const HEADER: usize = 2;
 
 /// A single-producer / single-consumer ring of whole messages.
@@ -92,22 +47,11 @@ pub(crate) struct Messages;
 
 impl Messages {
     /// A ring holding at least `bytes` of messages.
-    ///
-    /// Rounded up to a power of two, which is what makes the wrap an `and`
-    /// rather than a division on the audio path. Control plane only: this is the
-    /// one allocation the whole mechanism makes.
     pub(crate) fn with_bytes(bytes: usize) -> (Sender, Receiver) {
         Self::with_message(bytes, MAX_MESSAGE)
     }
 
     /// A ring whose messages are up to `max` bytes each.
-    ///
-    /// **What a block of audio needs**, and the reason the size is a property of
-    /// the ring rather than a constant: a MIDI message is three bytes and a
-    /// block is thousands, and one number cannot be right for both without being
-    /// wasteful for one of them — the reader's scratch is that size.
-    ///
-    /// Capped at what the framing can express, which is two bytes of length.
     pub(crate) fn with_message(bytes: usize, max: usize) -> (Sender, Receiver) {
         let max = max.clamp(1, u16::MAX as usize);
 
@@ -140,10 +84,6 @@ impl Messages {
 }
 
 /// Copy out of a ring at an absolute position, wrapping.
-///
-/// A function rather than a method for one reason: the reader copies *into* its
-/// own scratch, and both live on the same value — so as a method the two would
-/// be one borrow and could not be taken at once.
 fn take(inner: &Inner, at: usize, out: &mut [u8]) {
     for (offset, byte) in out.iter_mut().enumerate() {
         let index = (at + offset) & inner.mask;
@@ -158,15 +98,6 @@ fn take(inner: &Inner, at: usize, out: &mut [u8]) {
 }
 
 /// Walk a run of length-prefixed messages, as one crosses a link.
-///
-/// **The one place the framing is read**, so that everything which carries a run
-/// reads it the same way: the ring, which puts one back message by message, and
-/// the two ends of a shared device, which hand each message to the mixer as
-/// though a cable had delivered it.
-///
-/// A run that ends inside a message stops there. The framing is what says where
-/// the next one starts, so guessing would be reading the following messages out
-/// of somebody else's bytes.
 pub(crate) fn messages(run: &[u8]) -> impl Iterator<Item = &[u8]> {
     let mut at = 0;
 
@@ -187,10 +118,6 @@ pub(crate) struct Sender {
 
 impl Sender {
     /// Write one message, or nothing at all.
-    ///
-    /// Answers whether it was taken. A message longer than [`MAX_MESSAGE`] is
-    /// refused rather than truncated, because half a message is not a shorter
-    /// one — it is a status byte followed by somebody else's data.
     pub(crate) fn send(&mut self, message: &[u8]) -> bool {
         if message.is_empty() || message.len() > self.inner.max {
             self.inner.dropped.fetch_add(1, Ordering::Relaxed);
@@ -234,14 +161,6 @@ impl Sender {
     }
 
     /// Take a whole run of messages, as one arrived off a link; see [`messages`].
-    ///
-    /// The run is framed exactly as this ring frames one, which is the point:
-    /// what crosses the wire is what is already in the buffer, so neither end
-    /// re-encodes a message it is only carrying. See [`peer::Frame`].
-    ///
-    /// Answers how many were dropped, which is what a ring too small for a burst
-    /// costs. Nothing is refused for the run being long: each message is offered
-    /// on its own, so a run that overruns loses its tail rather than all of it.
     pub(crate) fn send_run(&mut self, run: &[u8]) -> u32 {
         let mut dropped = 0;
         let mut read = 0;
@@ -274,21 +193,11 @@ impl Sender {
 /// The reading end.
 pub(crate) struct Receiver {
     inner: Arc<Inner>,
-    /// Where a message is copied to before it is handed over.
-    ///
-    /// **Allocated once, on the control plane**, because the reader is the audio
-    /// thread: a message may wrap the ring, so it has to be made contiguous
-    /// somewhere, and asking for that somewhere in a cycle is the one thing that
-    /// path may not do.
     scratch: Box<[u8]>,
 }
 
 impl Receiver {
     /// Hand every message waiting to `sink`, oldest first.
-    ///
-    /// Push rather than pull, for the reason [`crate::mixer::EventSource`] is:
-    /// a message is a borrow of the ring's own storage, and an iterator handing
-    /// those out would be an iterator borrowing what it walks.
     pub(crate) fn drain(&mut self, sink: &mut dyn FnMut(&[u8])) {
         loop {
             let tail = self.inner.tail.load(Ordering::Relaxed);
@@ -328,11 +237,6 @@ impl Receiver {
     }
 
     /// How many whole messages are waiting, where every message is `each` bytes.
-    ///
-    /// **Only answerable where they are all one size**, which is what an audio
-    /// stream is and what a stream of MIDI messages is not — so this takes the
-    /// size rather than walking the framing, and the one caller that has an
-    /// answer for it is the one carrying blocks.
     pub(crate) fn waiting(&self, each: usize) -> usize {
         let tail = self.inner.tail.load(Ordering::Relaxed);
         let head = self.inner.head.load(Ordering::Acquire);
@@ -341,12 +245,6 @@ impl Receiver {
     }
 
     /// Hand over at most one message, and answer whether there was one.
-    ///
-    /// **What a block of audio is read with.** A cycle plays one block, so
-    /// taking every block that is waiting would be playing all but the last of
-    /// them nowhere: what is wanted is the next one, and what is left waiting is
-    /// left waiting. A sequence of events is the opposite and uses
-    /// [`Receiver::drain`], because a cycle plays all of them.
     pub(crate) fn drain_one(&mut self, sink: &mut dyn FnMut(&[u8])) -> bool {
         let tail = self.inner.tail.load(Ordering::Relaxed);
         let head = self.inner.head.load(Ordering::Acquire);
@@ -382,13 +280,6 @@ impl Receiver {
     }
 
     /// Append everything waiting to `out`, framed as it is framed here.
-    ///
-    /// What goes on a link, and what a link hands to [`Sender::send_run`] at the
-    /// other end. Answers how many messages were taken, so a caller can tell a
-    /// run worth sending from an empty wakeup without looking at the bytes.
-    ///
-    /// `out` is grown as needed, which is allowed: this end of the handover is
-    /// the *network's*, and the audio thread is the other one.
     pub(crate) fn take_run(&mut self, out: &mut Vec<u8>) -> usize {
         let mut taken = 0;
 
@@ -602,11 +493,6 @@ mod tests {
     }
 
     /// **A run of rubbish is framed or refused, never acted on.**
-    ///
-    /// `send_run` takes a length-prefixed run straight off a link and puts it
-    /// back message by message. The framing is what says where a message ends,
-    /// so a header that lies is the one thing that could walk this off the end
-    /// of the buffer — and what it must do instead is stop.
     #[test]
     fn a_run_of_rubbish_is_framed_or_refused() {
         let mut seeded = crate::network::seeded::Seeded::new(3);
@@ -653,11 +539,6 @@ mod tests {
     }
 
     /// **Messages of every size, round and round the ring.**
-    ///
-    /// A ring is where an off-by-one hides, and the existing wrap test uses one
-    /// hand-built case. This wraps a small ring hundreds of times with messages
-    /// of every length, and asserts what comes out is exactly what went in and in
-    /// the order it went in — the two things everything above this depends on.
     #[test]
     fn what_goes_in_comes_out_around_the_wrap() {
         let mut seeded = crate::network::seeded::Seeded::new(4);
