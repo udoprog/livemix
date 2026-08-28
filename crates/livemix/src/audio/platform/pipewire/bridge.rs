@@ -1,8 +1,4 @@
 //! The control-plane half of the processor.
-//!
-//! Everything here runs between cycles, on the notify doorbell rather than the
-//! process callback, where allocating and locking are already the norm. The
-//! realtime half, the four phases of a cycle, lives in [`crate::mixer`].
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -26,112 +22,38 @@ use super::format::{
 use super::graph::{DesiredLink, GraphLinkReconciler};
 
 /// The PipeWire-side state of the backend.
-///
-/// Everything here is about the graph rather than the mix: how livemix ports
-/// map onto local node ports, which persistent links are being reconciled, and
-/// the per-cycle handover bookkeeping. Kept apart from [`Processor`] so the
-/// mixer core stays free of PipeWire entirely, see [`crate::mixer`].
 pub(super) struct Bridge {
     pub(super) to_port: HashMap<ApiPortId, PortMapping>,
-    /// Reconciles persistent graph links against the live PipeWire graph.
     pub(super) graph: GraphLinkReconciler,
     pub(super) stats: Stats,
-    /// Where a published MIDI sequence is assembled, reused across every cycle
-    /// and every port; see `transport::PipeWire::publish_events`.
     pub(super) sequence_scratch: super::transport::SequenceScratch,
-    /// Where an input port's sequence is read into, reused for the same reason.
     pub(super) sequence_events: super::transport::SequenceEvents,
-    /// Scratch for the DCA handles riding one strip, reused across every strip
-    /// this pass reconciles so a reconcile is one allocation rather than one per
-    /// strip. Control plane only.
     pub(super) dcas: Vec<Arc<AtomicState>>,
-    /// Scratch for restating the recording tracks, reused for the same reason.
-    ///
-    /// This pass runs on every reconcile rather than only when a track moved —
-    /// a track's rings are sized against the graph rate, which is not known
-    /// until the first cycle has run, and against the width of the strip it
-    /// taps, which moves without any track event to say so. Running it always
-    /// and comparing is the cheaper half of that trade only if it is not
-    /// allocating four vectors each time.
     pub(super) tracks: control::TrackScratch,
-    /// Every port standing in the graph as a node of its own.
-    ///
-    /// A slab rather than a map: a device's place in it *is* its transport
-    /// index (see [`device_slot`]), so an entry is left standing empty when a
-    /// device goes rather than shuffling every index after it. Bounded by the
-    /// desk like everything else here.
     pub(super) devices: Vec<Option<Device>>,
-    /// Which of those a livemix port is, so an event naming a port can find it
-    /// without walking the slab.
     pub(super) to_device: HashMap<ApiPortId, usize>,
-    /// Where each side's ports sit in the mixer's own tables.
     pub(super) input_slots: Slots,
     pub(super) output_slots: Slots,
-    /// The icon a device names itself by, when livemix has actually installed
-    /// one. Resolved once, off this thread; see `device_props`.
     pub(super) icon: Option<String>,
-    /// The streams a link is feeding into this desk's ports.
-    ///
-    /// Filled by the control-plane pass that knows what is wired to what, and
-    /// read by the cycle, which is handed a port and a lock-free ring and asks
-    /// nothing else. See `network::Feed`, which is the seam.
     pub(super) feeds: Vec<(PortIndex, crate::network::Feed)>,
-    /// The streams this desk's ports are feeding out to a link; the mirror of
-    /// `feeds`, filled by the same pass.
     pub(super) taps: Vec<(PortIndex, crate::network::Tap)>,
-    /// The network's side of every link, which is where a feed is claimed from.
-    ///
-    /// Held by the control plane and never touched in a cycle: what crosses into
-    /// one is the handover a claim answers with, and that is lock-free. See
-    /// [`crate::network`].
     pub(super) engine: Arc<crate::network::Engine>,
-    /// Whether what is wired to a peer may have moved since the feeds were last
-    /// built.
-    ///
-    /// Two things move it and they arrive from opposite directions: a rule
-    /// edited in the browser, and a peer saying what it offers. Coalesced for
-    /// the reason every other flag here is — naming three rules in one edit is
-    /// three events and should be one pass.
     pub(super) feeds_dirty: bool,
-    /// What each mapping's control was last reported to its controller as; see
-    /// `control::deliver_feedback`.
     pub(super) feedback: control::Feedback,
 }
 
 /// The local PipeWire ports backing one livemix port.
 #[derive(Clone)]
 pub(super) struct PortMapping {
-    /// The direction of the livemix port.
     pub(super) direction: Direction,
-    /// The local port of each channel, in channel order.
     pub(super) channels: Vec<PortId>,
-    /// Which device this port's channels are on, if it stands as a node of its
-    /// own. `None` is the ordinary case — its channels are ports on the one
-    /// livemix node. See [`Device`].
     pub(super) device: Option<usize>,
-    /// Where this port's data model and routing live, which is what everything
-    /// downstream of [`ChannelIndex`] is keyed on.
-    ///
-    /// **Allocated here rather than being the first channel's local port id**,
-    /// which is what it used to be. A local id belongs to the node that handed
-    /// it out, so two nodes hand out the same one — and this has to be dense and
-    /// small whatever node a port is on, because `Processor::inputs` is a `Vec`
-    /// indexed by it *and walked every cycle*. The transport index below is what
-    /// carries the disjointness instead; it is only ever looked up.
-    ///
-    /// Its being the port's own also means it survives a port moving between the
-    /// two, so the routes into and out of a channel are still there when it is
-    /// made a device and when it is folded back.
     pub(super) slot: usize,
 }
 
 impl PortMapping {
     /// The transport index of one of this port's channels: what
     /// [`Transport`] hands the mixer and what [`ChannelIndex`] resolves.
-    ///
-    /// The livemix node's own local port id, whether or not the strip also
-    /// stands as a device: the port never moves, which is the whole of what
-    /// makes the switch an ordinary edit.
     #[inline]
     pub(super) fn index(&self, channel: usize) -> Option<PortIndex> {
         Some(PortIndex::new(self.channels.get(channel)?.index() as u32))
@@ -139,10 +61,6 @@ impl PortMapping {
 }
 
 /// A dense run of slots, per direction.
-///
-/// Reused as soon as they are given back, so `Processor::inputs` stays as short
-/// as the desk is wide — it is walked once per cycle, and a hole in it is a port
-/// that is looked at and skipped for as long as livemix runs.
 #[derive(Default)]
 pub(super) struct Slots {
     pub(super) next: usize,
@@ -203,18 +121,8 @@ impl Bridge {
     }
 
     /// Restate every recording track: where it taps, and which rings it uses.
-    ///
-    /// Control plane only, and the one place a ring is ever made. The width and
-    /// the rate a track's rings are built for come from the strip it taps and
-    /// from the graph, so this is also what notices that a port went stereo
-    /// under a track and rebuilds accordingly — which throws away whatever was
-    /// in flight, because audio captured at another width is not audio this
-    /// track can carry.
 
     /// Apply one plugin setting without rebuilding the host's chains.
-    ///
-    /// A port and a bus each own exactly one runtime chain, which keeps its DSP
-    /// history and is reconfigured before the next block is processed.
     pub(super) fn update_from_client(
         &mut self,
         mixer: &mut Processor,
@@ -748,16 +656,6 @@ impl Bridge {
     }
 
     /// What the mixer knows one of our own PipeWire ports as.
-    ///
-    /// **A local port id only means anything against the node that handed it
-    /// out**, which is why this is asked with both. A format arriving for a
-    /// device's port and resolved as though it were the livemix node's would
-    /// set the format of whichever unrelated channel happened to share the
-    /// number — a strip that stops being processed because another one
-    /// negotiated.
-    /// `None` for a port of a device's own node: those carry a block between
-    /// that node's two sides and are no part of the mix, where the port the
-    /// strip is actually mixed through has stayed on the livemix node all along.
     pub(super) fn transport_index(&self, node: ClientNodeId, local: PortId) -> Option<PortIndex> {
         if self.device_for_node(node).is_some() {
             return None;
@@ -767,20 +665,6 @@ impl Bridge {
     }
 
     /// Make the mixer's ears match the desk's control ports.
-    ///
-    /// **All that is left of a pass that used to build ports.** There was a
-    /// port on the livemix node per controller, made from a device's rule,
-    /// linked by hand here and invisible to everything that walks the desk. A
-    /// control port is a port of the desk: the pass above stands it up, its own
-    /// rule finds its hardware through the graph reconciler, and the cycle
-    /// reads it as it reads every other MIDI channel. What is left is saying
-    /// which of those channels the cycle should also *copy*, which is what an
-    /// ear is now.
-    ///
-    /// Restated every pass rather than dirtied by an event, for the reason
-    /// `refresh_tracks` is: it is a comparison of two short lists, the things
-    /// that move it are not all one kind of event, and a flag that missed one
-    /// would be a controller that goes quiet until somebody touches a setting.
     fn reconcile_ears(&mut self, client: &SharedClient, mixer: &mut Processor) {
         let wanted = client.shared().control_ports();
         mixer.set_ears(&wanted);
@@ -797,26 +681,11 @@ impl Bridge {
 }
 
 /// How many channels the strip a track taps carries.
-///
-/// `None` for a strip this cycle's graph does not have, which is a track whose
-/// port has been unplugged: it captures nothing and plays nothing until the port
-/// comes back, rather than recording silence at a width guessed from the last
-/// time it was there.
-///
-/// A free function rather than a method, so that the port table and the reusable
-/// buffers beside it can be borrowed apart while the tracks are restated.
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// **A device is beside a strip's port, never instead of it.**
-    ///
-    /// The transport index the whole mixer is keyed on is the livemix node's own
-    /// local port id, and it stays that whether or not the strip also stands in
-    /// the graph as a device of its own. It used to move: a device's channels
-    /// were addressed in a range of their own, which is why making one rebuilt
-    /// the port from nothing and why there were two answers to "which node is
-    /// this port on". Now there is one.
     #[test]
     fn a_ports_index_is_the_same_whether_or_not_it_is_a_device() {
         let mut mapping = PortMapping {
