@@ -5,19 +5,10 @@
 //! `peer`'s own docs, and the shortest form of it is that anything reachable on
 //! `/ws` is reachable by a page in a browser, and this is not that.
 //!
-//! # What answering means
-//!
-//! Nothing, yet. A greeting is checked and answered, and then the socket sits
-//! there: the session, the ports each end offers, and the data mode are all
-//! things to be said *after* the two agree they can talk, and none of them
-//! exists yet. What is here is the agreement.
-//!
-//! # A refusal is not a failure
-//!
-//! The two are told apart on the wire ([`peer::Refusal`]) and must stay told
-//! apart everywhere they are shown. A link that cannot reach the far end because
-//! the network is out comes back on its own and wants no attention; one refused
-//! for a version mismatch or a bad key will never come back and wants a person.
+//! A refusal is not a failure. The two are told apart on the wire
+//! ([`peer::Refusal`]) and must stay told apart wherever they are shown: a link
+//! the network took out comes back on its own, where one refused for a version
+//! mismatch or a bad key never will and wants a person.
 
 use anyhow::Result;
 use axum::extract::ws::WebSocket;
@@ -150,15 +141,9 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
     // async and a message handler is not the place for it.
     let mut sending: Option<crate::network::FastSending> = None;
 
-    // What that socket was opened from, so that an offer which has *moved* can
-    // be told from the one already being sent to.
-    //
-    // Without it this end opened once and never again, because the only question
-    // asked was whether it had a socket at all. That was right while a port
-    // could not move under a live link and is wrong now: a caller that has
-    // rebound and said so would have been answered by an end still sending to
-    // the port it had before, which is the failure the whole item is about,
-    // wearing the other end's hat.
+    // What that socket was opened from, so an offer that has moved can be told from
+    // the one already being sent to. Asking only whether there is a socket at all
+    // would leave a rebound caller answered on the port it had before.
     let mut offered: Option<peer::Fast> = None;
 
     let mut heard = shared.shared().on_heard();
@@ -194,13 +179,10 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
         if due {
             due = false;
 
-            // Opened when the caller has said where to send, and opened again
-            // whenever it says somewhere different. A link that was never
-            // offered one stays on the control socket, which is what every link
-            // does until somebody turns this on.
-            //
-            // Taken out from under the lock first: a guard held across an await
-            // is a lock held for as long as a socket takes to open.
+            // Opened when the caller says where to send, and again whenever it says
+            // somewhere different; a link never offered one stays on the control
+            // socket. Taken out from under the lock first, or the guard is held for
+            // as long as a socket takes to open.
             let asked = *asked_fast.lock();
 
             if asked != offered {
@@ -293,16 +275,10 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
                 restate = true;
                 due = true;
             }
-            // **This end's port moved, and this end cannot ask a question.**
-            //
-            // The dialling end pushes a move by re-asking `Datagrams`; there is
-            // no asking from here, so what goes out is word that it happened and
-            // the far end asks again. That keeps a token being issued in exactly
-            // one place — the arm below, on the socket that has already checked
-            // a key — rather than in two that could drift.
-            //
-            // Marked as seen before it is sent, so a move landing while this is
-            // in flight is still a move that gets said.
+            // This end's port moved and this end cannot ask a question, so what goes
+            // out is word that it happened and the far end asks again. That keeps a
+            // token issued in one place. Marked as seen before it is sent, so a move
+            // landing meanwhile is still said.
             Ok(()) = taking.changed() => {
                 let moved = *taking.borrow_and_update();
 
@@ -420,42 +396,13 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
 
 #[derive(Clone)]
 struct Handler {
-    /// Which port this end takes datagrams on, which is what a `Datagrams`
-    /// question is answered with. What is bound rather than what is stored; see
-    /// [`crate::network::taking`].
     taking: crate::network::Offer,
     shared: Shared,
     engine: Arc<crate::network::Engine>,
-    /// This socket's own name for itself; see [`crate::network::LinkId`].
     link: crate::network::LinkId,
-    /// What the far end called itself in its greeting.
-    ///
-    /// Learned rather than configured: the end that answered has no row for the
-    /// end that dialled, so the only name it has is the one it was told. Behind
-    /// a lock because the greeting and the offers are two messages on one
-    /// socket, and the handler is shared between them.
     name: Arc<parking_lot::Mutex<Option<String>>>,
-    /// Trips when a greeting has been accepted.
-    ///
-    /// **Said rather than polled for.** What follows a welcome is this end
-    /// restating everything it has, and that statement is what the link is built
-    /// out of — so it goes at the moment there is somebody to hear it rather
-    /// than on the next turn of a clock. A far end that registered its listeners
-    /// a moment late would miss it, and the next one comes only when something
-    /// here moves.
     welcomed: tokio::sync::watch::Sender<bool>,
-    /// What this socket shares and is asked for, made when the greeting lands
-    /// and shared with the loop that restates it.
-    ///
-    /// **One of them per socket, not one per message.** What the far end asked
-    /// for has to be remembered to be honoured — nothing is carried for a device
-    /// nobody asked for — and so does the run counter, which says whether
-    /// anything was lost.
     sharing: Arc<parking_lot::Mutex<Option<super::sharing::Sharing>>>,
-    /// Where the far end says it takes datagrams, once it has said.
-    ///
-    /// Held for the loop below to act on, because the exchange arrives as a
-    /// message and the socket is opened where the sending is done.
     fast: Arc<parking_lot::Mutex<Option<peer::Fast>>>,
 }
 
@@ -519,13 +466,9 @@ impl ws::Handler for Handler {
                 let _ = self.welcomed.send(true);
                 Ok(())
             }
-            // Signal, from the end that dialled. Answered with nothing, because
-            // there is no question in a frame; see `peer::Carry`.
-            //
-            // A frame that cannot be read is answered anyway rather than left
-            // hanging: the far end is waiting before it sends the next run, and
-            // a run this build could not decode must not become a link that
-            // stops carrying.
+            // Signal, from the end that dialled, answered with nothing since there is
+            // no question in a frame; see `peer::Carry`. An unreadable frame is
+            // answered anyway: the far end waits before sending the next run.
             peer::Request::Carry => {
                 if let Some(frame) = incoming.read::<peer::Frame>() {
                     self.engine.carried(self.link, &frame);
@@ -668,17 +611,6 @@ impl ws::Handler for Handler {
 }
 
 /// Whether there is a link, and what it speaks.
-///
-/// A function rather than three branches inside the socket, because the socket
-/// is a seam a test cannot reach and this is the whole of what the socket
-/// decides — the same argument `audio::control::deliver_controllers` is a function
-/// for.
-///
-/// **The credential is checked before the version**, and the order is the point.
-/// Telling somebody who has not shown a key what this build speaks is answering
-/// a question they have not earned, and it costs nothing to withhold: the two
-/// arrive in one message either way, so nobody who *does* have the key waits a
-/// round trip longer for it.
 fn greet(
     config: &api::PeerConfig,
     version: peer::Version,
@@ -711,10 +643,6 @@ mod tests {
     /// **The key decides whether there is anything to discuss**, and it is asked
     /// first: a caller that has not shown one is not told what this build
     /// speaks, because that is a question they have not earned.
-    ///
-    /// A build that speaks nothing this one does *and* has the wrong key is
-    /// refused for the key, which is the whole of what that ordering means from
-    /// the outside.
     #[test]
     fn the_key_is_asked_before_the_version() {
         let config = config(Some("hunter2"));
