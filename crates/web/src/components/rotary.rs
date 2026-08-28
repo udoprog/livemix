@@ -1,15 +1,4 @@
 //! A knob that is turned rather than slid.
-//!
-//! Trim and balance are both a single value either side of a detent, read at a
-//! glance far more often than they are set. A rotary says that in the space of
-//! its own diameter. The angle *is* the value, and there is nothing to lay out
-//! horizontally, which is what lets the two of them sit side by side on a strip
-//! narrow enough to fit forty of on a screen.
-//!
-//! What it does *not* do is show its value all the time. A number under every
-//! knob is a row of digits nobody reads until they are already turning it, so
-//! the value appears where the attention is: over the knob while it is being
-//! turned, and in the hover title otherwise.
 
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::Element;
@@ -29,19 +18,11 @@ const TRAVEL_PX: f64 = 180.0;
 
 /// How much of the box a filling knob's dial takes, and the bounds it is held
 /// between.
-///
-/// Short of the whole because the label stands under it and the bubble over it,
-/// and because a dial that reached the edges of its cell would read as a cell
-/// with a circle painted on it rather than as a knob standing in one.
 const DIAL_OF_BOX: f64 = 0.68;
 const DIAL_MIN: f64 = 16.0;
 const DIAL_MAX: f64 = 220.0;
 
 /// How finely the dial follows the box, in pixels.
-///
-/// The same discipline the fader is drawn under and for the same reason: an
-/// observer reports every frame a window edge is being dragged, and a dial two
-/// pixels different is the same dial. See [`crate::components::Slider`].
 const DIAL_STEP: f64 = 2.0;
 
 /// The arc the indicator sweeps, centred on straight up. The gap at the bottom
@@ -56,25 +37,11 @@ const WARN: f32 = 0.6;
 const HOT: f32 = 0.85;
 
 /// How a knob's position reads out.
-///
-/// The knob owns the formatting because it owns the position: what the caller
-/// holds is a gain or a balance, and the knob is the only thing that knows
-/// which integer step the pointer has landed on.
-/// The two beyond trim and balance are what a control surface asks for: a fader
-/// and a plugin parameter are both turnable once a knob is what is drawn for
-/// them, and each already has one right answer about how it reads. Deferring to
-/// [`gain::to_db`] and [`crate::param::format_value`] rather than restating
-/// either is what keeps a knob and the slider it stands in for saying the same
-/// thing about the same value.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Readout {
-    /// Tenths of a decibel, signed, because a trim is a correction: `+3.0 dB`.
     TrimDb,
-    /// A balance: `C` at the detent, `L20` or `R35` either side of it.
     Balance,
-    /// A fader, in the thousand steps [`gain::FADER_STEPS`] lays out.
     Gain,
-    /// One plugin parameter, in whatever unit its descriptor carries.
     Param(&'static dsp::ParamDesc),
 }
 
@@ -100,8 +67,6 @@ impl Readout {
 /// A gesture in progress, and where it started from.
 #[derive(Clone, Copy)]
 struct Drag {
-    /// Which pointer, so a second one landing on the knob is ignored rather
-    /// than fighting the first for it.
     pointer: i32,
     origin: f64,
     from: i32,
@@ -112,56 +77,29 @@ pub(crate) enum Msg {
     Move(PointerEvent),
     Up(PointerEvent),
     Set(i32),
-    /// Back to the detent, which is what a double-click means on every knob
-    /// that has one.
     Reset,
     SetL10n(L10n),
-    /// The box this is filling, as the observer measured it. Only a knob asked
-    /// to fill one is watching; see [`Props::fill`].
     Resize(f64, f64),
 }
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    /// The position the server holds, in the knob's own integer steps.
     pub(crate) value: i32,
     pub(crate) min: i32,
     pub(crate) max: i32,
-    /// The position a double-click returns to, and the one the knob reads as
-    /// neutral when it colours itself.
     #[prop_or_default]
     pub(crate) detent: i32,
-    /// The few characters printed under the dial.
     pub(crate) label: AttrValue,
-    /// What the knob is, named in front of its value in the hover title.
     pub(crate) name: AttrValue,
     pub(crate) readout: Readout,
-    /// How far one notch of the wheel turns it. Shift is the fine pass over the
-    /// same travel, here as on the drag; see [`Notch`].
     #[prop_or(1)]
     pub(crate) step: i32,
     #[prop_or_default]
     pub(crate) disabled: bool,
-    /// Whether this knob takes the box it is in rather than the size a knob is
-    /// drawn at on a strip.
-    ///
-    /// **The caller decides, because only the caller knows.** A knob is artwork:
-    /// on a strip two of them share the width of a 64px channel and a dial at a
-    /// control's height would push the fader down, and in a lane's head one
-    /// stands beside a run of buttons — both of those are boxes sized by the
-    /// knob, so a knob that measured one and grew into it would be measuring its
-    /// own answer coming back. A surface cell is the other kind: a size somebody
-    /// chose on purpose, with a knob sitting in the middle of it. It is the same
-    /// split `.control-fader` makes for the fader, said here because a square has
-    /// no way to say it in CSS — fitting one to a box is `min(width, height)`,
-    /// and that is the one thing a stylesheet cannot work out.
     #[prop_or_default]
     pub(crate) fill: bool,
-    /// Which control this knob is, so a right-click on it can be resolved by the
-    /// one delegated handler. See [`crate::components::Block`] for the argument.
     #[prop_or_default]
     pub(crate) address: Option<ControlAddress>,
-    /// Fired with the position the knob has been turned to.
     #[prop_or_default]
     pub(crate) onchange: Callback<i32>,
     #[prop_or_default]
@@ -169,18 +107,12 @@ pub(crate) struct Props {
 }
 
 pub(crate) struct Rotary {
-    /// The position under the hand. The knob answers to the pointer first and
-    /// to the server second; see [`Knob`].
     knob: Knob<i32>,
     drag: Option<Drag>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     node: NodeRef,
-    /// Only a knob asked to fill its box holds one of these; see [`Props::fill`].
     size: SizeWatch,
-    /// How big the dial is drawn, in pixels, once a box has been measured. The
-    /// stylesheet's own `--rotary-size` stands until then and for good on a knob
-    /// that is not filling anything.
     dial: Option<f64>,
 }
 
@@ -417,12 +349,6 @@ impl Rotary {
 }
 
 /// How big a dial is drawn in a box of this size.
-///
-/// **A square fitted to a box is `min(width, height)`**, which is the one thing
-/// a stylesheet cannot work out: a percentage length resolves against one axis
-/// and `aspect-ratio` carries a constraint through only while both axes are
-/// automatic. So the box is measured and the dial is a share of its smaller
-/// side, rounded to the step below which two dials are the same dial.
 fn dial_of(width: f64, height: f64) -> f64 {
     let dial = (width.min(height) * DIAL_OF_BOX).clamp(DIAL_MIN, DIAL_MAX);
     (dial / DIAL_STEP).round() * DIAL_STEP
