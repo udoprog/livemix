@@ -26,10 +26,6 @@
 use super::{Event, Events};
 
 /// `SPA_CONTROL_Midi`: raw MIDI 1.0 bytes, the one encoding this reads.
-///
-/// livemix's own copy of the number rather than `protocol`'s, which this file
-/// cannot name — the mixer compiles for targets that have no PipeWire. The pair
-/// is checked where the two meet, in the backend that produces it.
 pub(crate) const MIDI_1_0: u32 = 2;
 
 /// How many MIDI channels a message can name.
@@ -45,30 +41,15 @@ const RESET_CONTROLLERS: u8 = 121;
 const ALL_NOTES_OFF: u8 = 123;
 
 /// What one route has left sounding.
-///
-/// Two kilobits and a `u16`, which is small enough to sit on every route and
-/// never be thought about again — sixteen channels of a hundred and twenty-eight
-/// notes, one bit each, plus which channels are holding the pedal down.
 #[derive(Default, Clone)]
 pub(crate) struct Notes {
-    /// One bit per note, per channel. A `u128` *is* the channel's note range,
-    /// which is what makes "is anything sounding" a single comparison.
     sounding: [u128; CHANNELS],
-    /// Which channels have the sustain pedal down, one bit each.
-    ///
-    /// Tracked beside the notes rather than as one of them, because releasing it
-    /// is a different message and forgetting it is its own stuck note: a synth
-    /// left with the pedal down holds whatever it is next sent.
     sustained: u16,
 }
 
 impl Notes {
     /// Note what one message does to this route, if it is a message this can
     /// read.
-    ///
-    /// Everything not understood is ignored rather than guessed at: a message
-    /// of another encoding, a system message, or one too short to be what its
-    /// status byte claims.
     pub(crate) fn observe(&mut self, kind: u32, data: &[u8]) {
         if kind != MIDI_1_0 {
             return;
@@ -125,10 +106,6 @@ impl Notes {
     }
 
     /// Forget everything, sending nothing.
-    ///
-    /// For the case where the messages could not be delivered anyway — the
-    /// destination is gone — and for after a panic, which has already said more
-    /// than this could.
     #[inline]
     pub(crate) fn forget(&mut self) {
         self.sounding = [0; CHANNELS];
@@ -136,17 +113,6 @@ impl Notes {
     }
 
     /// Finish everything this route started, into `into`, and forget it.
-    ///
-    /// At offset zero, which is the earliest a cycle can say anything: a path
-    /// that has closed closed at some point in the past, and the honest answer
-    /// is *as soon as possible* rather than a place in this cycle that would be
-    /// a fiction.
-    ///
-    /// The pedal is released **after** the notes, which is the order that
-    /// actually silences a synth: a note-off arriving while the pedal is down is
-    /// held, so releasing first and then sending the offs works, and sending the
-    /// offs first and then releasing works, and only sending the offs while
-    /// leaving the pedal down does not.
     pub(crate) fn release(&mut self, into: &mut Events) {
         for (channel, sounding) in self.sounding.iter().enumerate() {
             let mut sounding = *sounding;
@@ -179,17 +145,6 @@ impl Notes {
 
 /// Say everything a receiver understands as *stop*, on every channel, whatever
 /// anybody believes is playing.
-///
-/// **Unconditional, which is the whole point.** The tracker above is a record of
-/// what livemix saw pass, and a panic is reached for precisely when that record
-/// is wrong: a device unplugged mid-note, a message dropped on a link, a synth
-/// left holding something livemix never sent. Releasing "what is sounding" would
-/// send nothing at all in exactly those cases.
-///
-/// Three messages per channel, in the order that silences the most stubborn
-/// receiver: release the pedal, ask politely, then insist. `All notes off` is a
-/// request a synth may ignore for a note it is still holding under the pedal;
-/// `all sound off` is not.
 pub(crate) fn panic_into(into: &mut Events) {
     for channel in 0..CHANNELS as u8 {
         for (controller, value) in [
@@ -281,11 +236,6 @@ mod tests {
     }
 
     /// **An encoding this does not read tracks nothing**, rather than guessing.
-    ///
-    /// A UMP packet's first byte is a message type nibble and a group, not a
-    /// MIDI status — read as one it would latch notes that were never played and
-    /// then send offs for them. The panic is what covers a route like this, and
-    /// covering it wrongly here would be worse than not covering it.
     #[test]
     fn an_encoding_this_cannot_read_tracks_nothing() {
         const UMP: u32 = 4;
