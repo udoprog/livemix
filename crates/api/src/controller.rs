@@ -53,20 +53,11 @@ use crate::{
 const VERSION: u32 = 2;
 
 /// What a connection speaks.
-///
-/// **An open set in shape.** Raw and MCU are what exist; a third has to be a
-/// variant and a match arm rather than a redesign, which is why the protocol is
-/// named rather than spelled as a flag.
 #[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum MidiProtocol {
-    /// Notes and controllers as they arrive, matched by whatever mappings name
-    /// them. What every connection is until somebody says otherwise.
     #[default]
     Raw,
-    /// Mackie Control Universal: a fixed, positional vocabulary rather than a
-    /// set of mappings somebody wrote, and a *conversation* rather than a
-    /// stream — a controller in this mode expects to be told things.
     Mcu,
 }
 
@@ -116,8 +107,6 @@ struct Stored<'de> {
     color: Color,
     #[musli(default, skip_encoding_if = is_default)]
     text_color: Color,
-    /// Where it sits in the user's own order. Their arrangement rather than the
-    /// desk's, which is why it is stored rather than derived from anything.
     #[musli(default, skip_encoding_if = is_default)]
     order: u32,
     #[musli(default, skip_encoding_if = is_default)]
@@ -126,10 +115,6 @@ struct Stored<'de> {
     protocol: MidiProtocol,
     #[musli(default, skip_encoding_if = is_default)]
     feedback: bool,
-    /// The ports the server drew for it, as the text a [`PortId`] prints as —
-    /// for the reason [`crate::MidiMapping`] stores its address as text: this
-    /// column is JSON, and what survives that leg is what `crate::stored`
-    /// measures.
     #[musli(default, skip_encoding_if = is_default)]
     control: Option<&'de str>,
     #[musli(default, skip_encoding_if = is_default)]
@@ -140,47 +125,13 @@ struct Stored<'de> {
 /// owns.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Controller {
-    /// What somebody called it, or `None` for one nobody has named — drawn by
-    /// what it is joined to instead, the way a port unnamed is drawn by what
-    /// the graph calls it.
     pub name: Option<String>,
-    /// What it is drawn in, wherever it is named: the controllers page, its row
-    /// and column on the routing matrix, the traffic window, its mappings.
-    ///
-    /// **The controller's own.** A port joined to one keeps its own colour, so
-    /// there is no rule about which wins.
     pub color: Color,
     pub text_color: Color,
-    /// Where it sits in the user's order of their controllers.
     pub order: u32,
-    /// Whether a machine on the far end of a link may listen to this controller.
-    ///
-    /// **On the controller rather than on a port**, because that is what is
-    /// shared: a controller is shared, not an ear.
     pub advertise: bool,
-    /// How what arrives is read, and how what goes out is written.
-    ///
-    /// **One per controller**, because a controller speaks one language: it was on the
-    /// connection while a port could be joined to several controllers that each
-    /// read it their own way, and a controller that owns its ports is the only
-    /// thing reading them.
     pub protocol: MidiProtocol,
-    /// Whether it is to be *told* as well as heard, which is what makes it an
-    /// output port as well as an input one.
-    ///
-    /// A switch rather than a port somebody makes: a controller with motors is a
-    /// fact about the hardware, and what follows from it — the port, the place
-    /// on the Outputs page, the claim another machine can take — is the desk's
-    /// to arrange.
     pub feedback: bool,
-    /// The port it hears on, and the port it is told on.
-    ///
-    /// **Drawn by the server and written back here, not chosen.** A port's
-    /// identifier is the server's to hand out, so a browser cannot make one and
-    /// name it in the same breath; the reconcile pass makes what a controller is
-    /// missing and unmakes what it no longer asks for. `None` is a controller whose
-    /// ports have not been made yet, which is every controller for as long as it
-    /// takes one pass to notice.
     pub control: Option<PortId>,
     pub mouth: Option<PortId>,
 }
@@ -208,14 +159,6 @@ impl Controller {
     }
 
     /// The port on one side of this controller.
-    ///
-    /// `Input` is what it hears on — its control port; `Output` is what it is
-    /// told on — its feedback port, which it has only where it asked for one.
-    ///
-    /// **No longer answered against the ports the caller holds.** It used to be,
-    /// because a controller *named* ports somebody else made and the side was the
-    /// port's own direction. A controller owns its ports now, so which is which is
-    /// a fact about the controller and there is nothing to look up.
     pub fn side(&self, direction: crate::Direction) -> Option<PortId> {
         match direction {
             crate::Direction::Input => self.control,
@@ -224,40 +167,24 @@ impl Controller {
     }
 
     /// Every port this controller owns, in no particular order.
-    ///
-    /// What goes when it goes, and what the desk has to have made for it; see
-    /// the reconcile pass, which is the only thing that makes or unmakes one.
     pub fn ports(&self) -> impl Iterator<Item = PortId> + '_ {
         self.control.into_iter().chain(self.mouth)
     }
 
     /// What this controller is drawn in, as the same [`Style`](crate::Style) a
     /// port carries.
-    ///
-    /// One type rather than a colour and a text colour handed around
-    /// separately, so a controller and a port are drawn by the same code and
-    /// cannot come to disagree about what an unchosen half means.
     pub fn style(&self) -> crate::Style {
         crate::Style::new(self.color, self.text_color)
     }
 
     /// What to call this controller: its own name, or its identifier where nobody
     /// has given it one.
-    ///
-    /// **One answer, on the type**, because both ends need it: the browser
-    /// draws it and the server resolves it into the traffic window's rows, and
-    /// two spellings of "what is this called" is how the same controller comes to
-    /// read as two.
     pub fn label(&self, id: ControllerId) -> String {
         self.name.clone().unwrap_or_else(|| id.to_string())
     }
 
     /// How this controller reads one of its ports, or `None` for a port that is
     /// not one of them.
-    ///
-    /// **`None` is not a controller that reads it rawly**, and the difference
-    /// matters: a port this controller does not own is one whose messages are none
-    /// of its business, where a raw one is a port it reads and finds nothing in.
     pub fn protocol_of(&self, port: PortId) -> Option<MidiProtocol> {
         self.ports().any(|held| held == port).then_some(self.protocol)
     }
