@@ -39,18 +39,9 @@ const CACHE: &str = "target/e2e";
 /// Chrome for Testing's index of what it publishes, keyed by
 /// `MAJOR.MINOR.BUILD` and answering with the latest patch of each and every
 /// download that goes with it.
-///
-/// The one with the downloads in it rather than the small one beside it: the
-/// URLs follow a scheme that has been stable for years, and constructing them
-/// from a version would still be guessing at somebody else's scheme. Four
-/// megabytes, read once on a machine that has no driver yet.
 const INDEX: &str = "https://googlechromelabs.github.io/chrome-for-testing/latest-patch-versions-per-build-with-downloads.json";
 
 /// What Chrome for Testing calls the platform this is being built for.
-///
-/// A `const` per target rather than a runtime question: what this build can run
-/// is decided at compile time, and a binary that could name a platform it cannot
-/// execute would be one that downloads the wrong thing and says nothing.
 const PLATFORM: &str = if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
     "win64"
 } else if cfg!(all(target_os = "windows", target_arch = "x86")) {
@@ -67,15 +58,6 @@ const PLATFORM: &str = if cfg!(all(target_os = "windows", target_arch = "x86_64"
 };
 
 /// Where a fetched driver for `engine` is, whether or not it is there yet.
-///
-/// The root comes from [`crate::dist::workspace_root`], which reads it from the
-/// environment at runtime. It was once worked out here with `env!`, on the
-/// argument that what is wanted is the tree this binary was built from rather
-/// than whatever directory it is run in — which sounds right and is not. Cargo
-/// does not rebuild a binary whose sources have not changed, so "the tree it
-/// was built from" can be a tree since renamed or deleted, and the driver is
-/// then looked for somewhere that no longer exists. What is wanted is the tree
-/// it is being run *against*.
 pub(crate) fn cached(engine: Engine) -> Result<PathBuf> {
     let name = match cfg!(windows) {
         true => format!("{}.exe", engine.driver()),
@@ -86,12 +68,6 @@ pub(crate) fn cached(engine: Engine) -> Result<PathBuf> {
 }
 
 /// Fetch a driver for `engine` into [`cached`], and answer where it went.
-///
-/// **Refuses rather than guesses wherever the answer is not knowable.** A
-/// machine with no Chrome, a platform Chrome for Testing does not publish for,
-/// an index with no entry for the installed build: each of those is a sentence
-/// somebody can act on, and none of them is a reason to download a driver that
-/// will refuse to start.
 pub(crate) fn fetch(engine: Engine) -> Result<PathBuf> {
     if engine != Engine::Chrome {
         bail!(
@@ -139,11 +115,6 @@ pub(crate) fn fetch(engine: Engine) -> Result<PathBuf> {
 }
 
 /// Pull the one file out of the archive and put it where it belongs.
-///
-/// The zip holds a directory named for the platform with the driver inside it,
-/// so the entry is matched by its *file name* rather than by a path — a layout
-/// that changes is then a driver that is still found rather than a fetch that
-/// fails for a reason nobody would guess.
 fn extract(archive: &[u8], name: &str, at: &Path) -> Result<()> {
     let mut zip = zip::ZipArchive::new(Cursor::new(archive)).context("Reading the archive")?;
 
@@ -182,10 +153,6 @@ fn extract(archive: &[u8], name: &str, at: &Path) -> Result<()> {
 }
 
 /// Whether this machine has a Chrome at all.
-///
-/// Asked before a run chooses an engine, so "Chrome is here and its driver is
-/// not" and "there is no browser here" are told apart before either turns into a
-/// download attempt.
 pub(crate) fn chrome_present() -> bool {
     chrome_version().is_ok()
 }
@@ -300,10 +267,6 @@ fn unix_chrome_version() -> Result<String> {
 }
 
 /// Whether a word is a Chrome version: four numbers separated by dots.
-///
-/// Deliberately strict about the shape. It is used to pick a directory name out
-/// of a listing that also holds `SetupMetrics` and a handful of files, and a
-/// looser test would take one of those and turn it into a download URL.
 fn is_version(word: &str) -> bool {
     let mut parts = 0;
 
@@ -319,13 +282,6 @@ fn is_version(word: &str) -> bool {
 }
 
 /// Whether `a` is an earlier version than `b`, compared number by number.
-///
-/// Not a string comparison, which would put `151.0.7922.99` after
-/// `151.0.7922.138`.
-///
-/// Called by `windows_chrome_version` and by nothing else, since it is only
-/// where Chrome cannot be asked its own version that the directories have to be
-/// compared; so it is dead everywhere else by construction.
 #[cfg_attr(
     all(not(windows), not(test)),
     expect(dead_code, reason = "used where Chrome will not say its own version")
