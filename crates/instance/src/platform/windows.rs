@@ -1,25 +1,16 @@
 //! Finding out whether livemix is already running, on Windows.
 //!
-//! **A named pipe answers both halves of the question at once.** Whether another
-//! livemix is running and how to talk to it are the same fact here: if connecting
-//! to `\\.\pipe\livemix-<id>` succeeds then somebody is listening, and the
-//! connection just made is how they are asked to show themselves. A mutex would
-//! answer the first half and leave the second unsolved.
+//! A named pipe answers both halves of the question at once: if connecting to
+//! `\\.\pipe\livemix-<id>` succeeds then somebody is listening, and that
+//! connection is how they are asked to show themselves. A mutex would answer the
+//! first half and leave the second unsolved.
 //!
-//! # The race is Windows' to lose, not ours
+//! The race is Windows' to lose: two launches can both fail to connect and both go
+//! on to create the pipe, and `FIRST_PIPE_INSTANCE` settles it — the loser then
+//! connects to the winner and hands its launch over.
 //!
-//! Two launches at the same instant can both fail to connect and both go on to
-//! create the pipe. `FIRST_PIPE_INSTANCE` is what settles it: exactly one
-//! `create` succeeds and the other is refused, and the loser then does what it
-//! would have done anyway — connects to the winner and hands its launch over.
-//! Nothing here needs a lock of its own.
-//!
-//! # What is sent is nothing
-//!
-//! An activation carries no argument. A second launch means "show me the mixer",
-//! which is the only thing it can mean, so connecting *is* the message and the
-//! pipe carries no bytes at all. What that activation does is
-//! [`crate::activated`]'s to decide, not a backend's.
+//! An activation carries no argument, so connecting is the message and the pipe
+//! carries no bytes. What it does is [`crate::activated`]'s to decide.
 
 use anyhow::{Context, Result};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions};
@@ -33,10 +24,6 @@ pub(crate) struct Primary {
 }
 
 /// Where a livemix with this identity listens.
-///
-/// Under `\\.\pipe\` and named after the instance id, so two livemixes told to be
-/// different instances do not find each other — which is what `--db` beside a
-/// different id is for.
 fn path(id: &str) -> String {
     format!(r"\\.\pipe\livemix-{id}")
 }
@@ -93,10 +80,6 @@ pub(crate) async fn acquire(id: &str) -> Option<Primary> {
 }
 
 /// Answer launches until the pipe goes, calling `activated` for each.
-///
-/// Split from [`serve`] so the part that is easy to get wrong — keeping
-/// something listening across an activation — can be tested without a browser
-/// window opening for every case it covers.
 async fn accept(
     mut server: NamedPipeServer,
     name: &str,
@@ -154,10 +137,6 @@ mod tests {
     }
 
     /// **The first launch claims it and the second hands over.**
-    ///
-    /// The whole contract in one test, against real pipes: `acquire` answers
-    /// `Some` for the process that got there first and `None` for the one that
-    /// found it — and `None` is what tells a launch it has nothing left to do.
     #[tokio::test]
     async fn the_second_launch_hands_itself_over() {
         // Named for this test so a livemix running on the same machine, or
@@ -185,11 +164,6 @@ mod tests {
     }
 
     /// **Answering one launch must not stop livemix hearing the next.**
-    ///
-    /// A named pipe instance is spent once a client takes it, so a loop that
-    /// answered first and re-listened afterwards would leave a gap where a launch
-    /// finds nobody and starts a second mixer. Two activations in a row is what
-    /// says the gap is not there.
     #[tokio::test]
     async fn a_second_launch_is_still_heard_after_the_first() {
         use std::sync::Arc;
