@@ -1,13 +1,5 @@
 //! A vector-backed [`Transport`], and a rig that assembles the mixer state to
 //! drive through it.
-//!
-//! This is the other half of the point of [`Transport`]: a whole cycle, from
-//! reading inputs through mixing buses and running strips to publishing
-//! outputs, can be run with no PipeWire graph, no realtime thread, and no
-//! control plane. Tests assert on exact output samples; benchmarks measure
-//! `process` itself.
-//!
-//! Nothing here needs to be allocation-free: it is not the realtime path.
 
 use std::sync::Arc;
 
@@ -38,30 +30,18 @@ const MIDI_CONTROL: u32 = 2;
 /// What one source hands an input port for a cycle.
 #[derive(Default)]
 enum Feed {
-    /// A block of samples.
     Block(Vec<f32>),
-    /// A run of MIDI messages, each an offset into the cycle and its bytes.
-    ///
-    /// Owned here where the real transport lends its own buffer, because a rig
-    /// has no buffer to lend: what a test writes has to outlive the call that
-    /// hands it over.
     Events(Vec<(u32, u32, Vec<u8>)>),
-    /// A source that did not hand over in time.
     #[default]
     Missed,
-    /// A source that has nothing to hand over yet: still negotiating, never
-    /// started, or handing over an empty block.
     Inactive,
 }
 
 /// Whether an output port can give up a buffer this cycle.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Availability {
-    /// A buffer is free.
     Ready,
-    /// Peers are not keeping up.
     Busy,
-    /// Buffers have not been negotiated.
     Unnegotiated,
 }
 
@@ -69,17 +49,10 @@ struct FakeOutput {
     capacity: usize,
     has_peers: bool,
     availability: Availability,
-    /// How many peers to report as having missed the previous block.
     stalled: u32,
-    /// The block most recently published here.
     published: Vec<f32>,
-    /// The messages most recently published here, in the order they went out.
     published_events: Vec<(u32, Vec<u8>)>,
-    /// How many messages this port will take in one cycle, which is what makes
-    /// the carry testable: a real buffer is bounded in bytes by what was
-    /// negotiated, and a rig has to be able to say "only this many fit".
     event_capacity: usize,
-    /// How many times this port has been published to across all cycles.
     publishes: usize,
 }
 
@@ -88,36 +61,16 @@ pub struct Fake {
     rate: u32,
     duration: usize,
     cycle: u32,
-    /// Whether the node owns the coming cycle at all.
     triggered: bool,
-    /// Per input transport-port, the sources feeding it this cycle.
     inputs: Vec<Vec<Feed>>,
-    /// Ports the graph never visits at all.
-    ///
-    /// **Not the same as a port that is fed silence**, which is the distinction
-    /// this exists to draw: a livemix input with no links is a port PipeWire
-    /// never schedules, so the mixer is not called about it and the strip is
-    /// never walked. Every rig port is delivered silence by default, so without
-    /// this there is no way to write a test about the case that is not the
-    /// default in a real graph.
     unplugged: Vec<bool>,
     outputs: Vec<FakeOutput>,
-    /// Maps an [`Acquired`] handle back to the output port it came from.
     acquired: Vec<usize>,
-    /// Whether a cycle reports how long it took.
-    ///
-    /// A [`Transport`] is allowed to say it cannot tell, and one that did left
-    /// the mixer's window of cycle times empty — which used to suppress the
-    /// whole published reading, health counters and all. See
-    /// [`Transport::end_cycle`].
     timed: bool,
 }
 
 impl Fake {
     /// Replace what one source hands an input port next cycle.
-    ///
-    /// `source` lets a port be fed by more than one, which is what exercises
-    /// the summing path.
     pub fn feed(&mut self, port: usize, source: usize, samples: &[f32]) {
         let feeds = entry(&mut self.inputs, port);
         let feed = entry(feeds, source);
@@ -125,12 +78,6 @@ impl Fake {
     }
 
     /// Replace the messages one source hands a MIDI input port next cycle.
-    ///
-    /// `source` lets a port be fed by more than one, which is what exercises the
-    /// merge — the same argument [`Fake::feed`] makes about summing.
-    /// Every message is raw MIDI, which covers everything a test here is about;
-    /// what a *kind* does is exercised in `mixer::events`, where it is the only
-    /// subject.
     pub fn feed_events(&mut self, port: usize, source: usize, events: &[(u32, &[u8])]) {
         let feeds = entry(&mut self.inputs, port);
 
@@ -329,22 +276,7 @@ impl Transport for Fake {
 
 struct FakeDeliveries<'a> {
     feeds: std::slice::Iter<'a, Feed>,
-    /// The source currently being handed over, where it is a run of messages.
     events: FakeEvents<'a>,
-    /// Whether the mixer said this port carries messages.
-    ///
-    /// **The rig does as it is told rather than knowing better**, and that is
-    /// the whole point of the field. It used to hand over whichever kind the
-    /// test had put in it, on the reasoning that it knew before the mixer said
-    /// — which is true, and which meant every mixer test passed whether or not
-    /// the code under test said anything at all. The one transport that has to
-    /// be told (`PipeWireDeliveries`) was never told, for months, and no test
-    /// could fail: `Delivery::Events` was never constructed outside this file
-    /// and MIDI was silent on the whole graph backend.
-    ///
-    /// So the rig now models the transport it stands for. Take the call out of
-    /// `Processor::process` and the tests that read messages go red, which is
-    /// the property that was missing.
     told: bool,
 }
 
@@ -356,20 +288,11 @@ impl Deliveries for FakeDeliveries<'_> {
     fn next(&mut self) -> Option<Delivery<'_>> {
         Some(match self.feeds.next()? {
             Feed::Block(samples) => Delivery::Block(samples),
-            // **It says what happened rather than reproducing the silence.**
-            //
-            // The faithful model would be `Delivery::Block`: an untold port in
-            // the real transport reads its buffer as audio, and MIDI bytes read
-            // as `f32` are whatever they happen to be. But a rig's job is to
-            // make a fault legible, not to reproduce the confusion — handed
-            // back silently, a forgotten call fails a test as *no events
-            // arrived*, which is the exact sentence the real bug produced and
-            // which took a day to get to the bottom of.
-            //
-            // So it names the fault instead. This is unreachable from any
-            // correct caller: the mixer knows what every port carries from the
-            // negotiated format, and saying so is one line at each of the two
-            // places that read messages.
+            // It says what happened rather than reproducing the silence. The
+            // faithful model would be `Delivery::Block`, but a rig's job is to
+            // make a fault legible: handed back silently, a forgotten call fails
+            // as *no events arrived*. Unreachable from any correct caller, the
+            // mixer knowing what every port carries from the negotiated format.
             Feed::Events(_) if !self.told => panic!(
                 "the rig was fed messages for a port the mixer never called \
                  `Deliveries::carries_events(true)` for. The real transport \
@@ -425,8 +348,6 @@ struct Controls {
     channels: usize,
     state: Arc<AtomicState>,
     trim: Arc<AtomicValue>,
-    /// Only an input port ever attaches this; it is held for every target so
-    /// that one struct describes them all.
     polarity: Arc<AtomicPolarity>,
     balance: Arc<AtomicValue>,
     meter: Arc<AtomicMeter>,
@@ -442,22 +363,13 @@ pub struct Rig {
     buses: Vec<Controls>,
     outputs: Vec<Controls>,
     builtins: Vec<(Target, Insertion, PluginKind, PluginId, f32)>,
-    /// The last plugin attached after the rig was built, whole, so that engaging
-    /// or bypassing it restates it rather than reducing it to one field.
     attached: Attached,
-    /// How many tracks the rig has handed out, so each gets its own identifier.
     tracks: usize,
-    /// The tracks the rig is recording, held whole so that adding one restates
-    /// the set rather than replacing it — which is what the control plane does,
-    /// and what keeps the rings already claimed.
     captures: Vec<TestCapture>,
     playbacks: Vec<TestPlayback>,
 }
 
 /// One recording track the rig has armed, as `want` needs it restated.
-///
-/// The ring is an `Option` for the reason the real one is: it is claimed once,
-/// and a restatement after that carries `None` because the mixer already has it.
 type TestCapture = (
     api::TrackId,
     api::TrackTarget,
@@ -532,10 +444,6 @@ impl Rig {
     }
 
     /// Arm a recording track on `target`, tapping at `at`.
-    ///
-    /// Answers the disk side's end of its ring, which is what the writer would
-    /// hold: a test reads it to see what the cycle captured. Both arms are set,
-    /// because both have to be for anything to be captured at all.
     pub fn record(&mut self, target: Target, at: Insertion) -> crate::tracks::Consumer {
         let track = self.track_target(target);
         let channels = self.controls(target).channels;
@@ -558,9 +466,6 @@ impl Rig {
     }
 
     /// Play a recording track back into `target` at `at`.
-    ///
-    /// Answers the disk side's end, which a test writes into to stand in for
-    /// audio read off a file.
     pub fn play(&mut self, target: Target, at: Insertion) -> crate::tracks::Producer {
         let track = self.track_target(target);
         let channels = self.controls(target).channels;
@@ -594,11 +499,6 @@ impl Rig {
     }
 
     /// Silence one of the lanes being played back, or solo it.
-    ///
-    /// Written straight into the lock-free cell, which is exactly what the
-    /// control plane does: a lane's switches are knob-rate, so nothing is
-    /// restated and the audio thread simply reads the new value on its next
-    /// poll. `lane` counts the calls to [`Rig::play`], in order.
     pub fn lane_state(&self, lane: usize, muted: bool, soloed: bool) {
         let Some(playback) = self.playbacks.get(lane) else {
             return;
@@ -644,18 +544,11 @@ impl Rig {
     }
 
     /// Roll the tape, and say whether it is recording.
-    ///
-    /// A rig has no shared transport behind it, so this writes what one would
-    /// have been polled into — which is all the cycle reads.
     pub fn set_transport(&mut self, playing: bool, recording: bool) {
         self.mixer.transport = crate::shared::Running { playing, recording };
     }
 
     /// Say that the playhead has been moved.
-    ///
-    /// Only the *generation* — what a seek is, as far as the audio thread is
-    /// concerned. Where it went is the disk side's business, and a rig has no
-    /// disk side.
     pub fn seek(&mut self) {
         self.mixer.generation = self.mixer.generation.wrapping_add(1);
     }
@@ -708,9 +601,6 @@ impl Rig {
 
     /// Attach one builtin to a target with its detector keyed off an input port,
     /// tapped at `insertion`.
-    ///
-    /// Does what the control plane does: the chain carries the link, and the set
-    /// of links worth resolving is re-established from every chain there is.
     pub fn key_builtin(
         &mut self,
         target: Target,
@@ -749,10 +639,6 @@ impl Rig {
     /// Attach one builtin with its chain pointed at `output`, and each of
     /// `taps` (an output and the rig output port it is delivered to)
     /// delivering.
-    ///
-    /// Does what the control plane does: the chain carries the routing, and the
-    /// set of outputs worth rendering is re-established from every chain there
-    /// is.
     pub fn tap_builtin(
         &mut self,
         target: Target,
@@ -938,10 +824,6 @@ impl Rig {
     }
 
     /// Store a target's whole control state at once.
-    ///
-    /// The helpers below each clear the switch they are not about, which is
-    /// convenient until a test needs two of them at the same time, muted *and*
-    /// soloed being exactly the case the cue exists for.
     pub fn set_state(&mut self, target: Target, state: State) {
         self.controls(target).state.store(state);
     }
@@ -966,11 +848,6 @@ impl Rig {
 
     /// Reassign which of an input's channels feed a direct out, which is what
     /// the routing matrix does to one.
-    ///
-    /// **Unticking a route is an empty map and not a removed row**, which is the
-    /// thing about it worth having a helper for: the row stays, `routed` stays
-    /// true, and what changes is that nothing is assigned. A cycle asking only
-    /// whether the row is there would go on delivering down it.
     pub fn set_direct_channels(&mut self, input: usize, output: usize, channels: ChannelMap) {
         // The same three the builder resolves them from, so a test that says
         // `direct(0, 0)` and then reassigns `(0, 0)` is talking about one route.
@@ -1043,11 +920,6 @@ impl Rig {
     }
 
     /// What a solo does: hand the cue to the monitors, or move the mix.
-    ///
-    /// Already resolved, exactly as the audio thread finds it: the backend
-    /// settles [`api::SoloMode::Auto`] against whether anything is a monitor
-    /// before the process path ever sees it, so there is nothing here for a
-    /// test to resolve either.
     pub fn set_solo_routing(&mut self, routing: api::SoloRouting) {
         self.mixer.solo.routing = routing;
     }
@@ -1064,12 +936,6 @@ impl Rig {
     }
 
     /// Put a strip under a DCA, returning the cell that moves it.
-    ///
-    /// The backend rebuilds a strip's whole list on any membership change, so
-    /// this does the same: it hands over the list rather than appending to it.
-    /// Takes the whole [`State`] rather than a parameter per switch: a DCA now
-    /// carries four of them, and four positional booleans is three ways to pass
-    /// the wrong one.
     pub fn attach_dca(&mut self, targets: &[Target], state: State) -> Arc<AtomicState> {
         let dca = AtomicState::shared(state);
 
@@ -1109,9 +975,6 @@ impl Rig {
 
     /// What one of the attached plugin's outputs last published, which is what
     /// the routing matrix draws beside that output's name.
-    ///
-    /// Only what is *rendered*: an output nothing carries on with and nothing
-    /// taps is not computed at all, and reads the silence it is producing.
     pub fn plugin_meter(&self, output: u8) -> MeterLevels {
         let Some((target, ..)) = self.attached.as_ref() else {
             panic!("nothing has been attached to meter");
@@ -1150,9 +1013,6 @@ impl Rig {
 
     /// Feed every channel of an input port the same block.
     /// Take a port out of the graph, as a livemix port with no links is.
-    ///
-    /// It stops being *visited* rather than being fed silence; see
-    /// `FakeTransport::unplugged` for why those are different questions.
     pub fn unplug(&mut self, index: usize) {
         let channels = self.inputs[index].channels;
         let slot = self.inputs[index].slot;
@@ -1170,10 +1030,6 @@ impl Rig {
 
     /// Take an output port out of the graph, as a livemix output with no links
     /// is: nobody reads it, so no buffers were ever negotiated for it.
-    ///
-    /// The output-side counterpart of [`Rig::unplug`], and it says the same
-    /// thing from the other end. What it must *not* do is stop the port being
-    /// mixed into; see [`super::Processor::refresh_feeds`].
     pub fn unlink(&mut self, index: usize) {
         for channel in 0..self.outputs[index].channels {
             let port = self.output_port(index, channel);
@@ -1191,11 +1047,6 @@ impl Rig {
     }
 
     /// Feed one input port's first channel a run of MIDI messages.
-    ///
-    /// The first channel because that is the whole of a MIDI port: a sequence
-    /// has no channel layout. Named by the port's index like every other feed
-    /// here, so a control port is fed exactly as any other strip is — which is
-    /// the point, since a control port *is* one.
     pub fn feed_midi(&mut self, index: usize, events: &[(u32, &[u8])]) {
         let port = self.input_port(index, 0);
         self.transport.feed_events(port, 0, events);
@@ -1219,9 +1070,6 @@ impl Rig {
 
     /// Which ports the cycle copies control messages off, as marking and
     /// unmarking control ports does.
-    ///
-    /// The whole set rather than one, because that is the shape the model has:
-    /// what has to be true afterwards is that the ears *are* the control ports.
     pub fn set_ears(&mut self, ports: &[ApiPortId]) {
         self.mixer.set_ears(ports);
     }
@@ -1237,9 +1085,6 @@ impl Rig {
 
     /// Whether an output port took part in the last cycle: mixed into, metered,
     /// and its chains run.
-    ///
-    /// Deliberately not the same question as whether anything was published to
-    /// it; see [`super::OutputPort::ready`].
     pub fn walked(&self, index: usize) -> bool {
         self.mixer.outputs[self.outputs[index].slot].ready
     }
@@ -1251,22 +1096,13 @@ pub struct Builder {
     duration: usize,
     inputs: Vec<Kind>,
     outputs: Vec<Kind>,
-    /// Which of the ports above carry a sequence rather than samples, by index.
-    ///
-    /// Beside the layouts rather than folded into them, because a signal and a
-    /// layout are two different facts about a port and only one of them is a
-    /// `Kind`; see `api::Signal`.
     midi_inputs: std::collections::HashSet<usize>,
     midi_outputs: std::collections::HashSet<usize>,
-    /// Which of the declared MIDI inputs are control ports: the ones the cycle
-    /// copies messages off as well as metering. By index into `inputs`, which
-    /// is how every other thing here names a port.
     control_ports: std::collections::HashSet<usize>,
     buses: Vec<Kind>,
     midi_buses: std::collections::HashSet<usize>,
     routes: Vec<(usize, usize, ChannelMap, Insertion)>,
     sends: Vec<(usize, usize, ChannelMap)>,
-    /// Direct outs: an input straight to an output, no bus in between.
     directs: Vec<(usize, usize, ChannelMap)>,
     analyzed: Vec<Target>,
     plugins: Vec<(Target, Insertion)>,
@@ -1296,10 +1132,6 @@ impl Builder {
     }
 
     /// An input port carrying MIDI rather than samples.
-    ///
-    /// Always mono, which is what a MIDI port is: a sequence has no channel
-    /// layout, and holding that here rather than taking a `Kind` keeps a test
-    /// from asking for something the model refuses. See `api::Signal`.
     pub fn midi_input(mut self) -> Self {
         self.midi_inputs.insert(self.inputs.len());
         self.inputs.push(Kind::Mono);
@@ -1314,10 +1146,6 @@ impl Builder {
     }
 
     /// A MIDI input that is a **control port**: what a surface is patched into.
-    ///
-    /// A strip like any other, which is the whole of what changed when the ear
-    /// stopped having a port of its own — so a test feeds it exactly as it
-    /// feeds every other input, and reads what it heard with [`Rig::heard`].
     pub fn control_input(mut self) -> Self {
         self.control_ports.insert(self.inputs.len());
         self.midi_inputs.insert(self.inputs.len());
@@ -1327,9 +1155,6 @@ impl Builder {
 
     /// A MIDI output that is a **feedback port**: where a motorised surface is
     /// told where its controls are.
-    ///
-    /// Also a strip like any other, so what livemix says on it is read with the
-    /// same `published` every other output is.
     pub fn feedback_output(self) -> Self {
         self.midi_output()
     }
@@ -1398,11 +1223,6 @@ impl Builder {
     }
 
     /// Put an equalizer with `bands` engaged bands in a target's chain.
-    ///
-    /// The default equalizer is transparent, every band off, which is what
-    /// makes it useful as a control, but it also means no biquad ever runs. This
-    /// engages bands so the cascade is actually walked, which is what a loaded
-    /// channel strip really costs.
     pub fn active_eq(mut self, target: Target, insertion: Insertion, bands: usize) -> Self {
         self.active.push((target, insertion, bands));
         self
@@ -1415,11 +1235,6 @@ impl Builder {
     }
 
     /// Put a builtin plugin in a target's chain, at its defaults.
-    ///
-    /// Unlike the equalizer, whose defaults are deliberately transparent, the
-    /// dynamics and reverb defaults all engage on an ordinary signal (a
-    /// compressor threshold of -18 dB at 3:1, for instance), so these are doing
-    /// real work from the first cycle.
     pub fn builtin(self, target: Target, insertion: Insertion, kind: PluginKind) -> Self {
         self.builtin_with(target, insertion, kind, 0.0)
     }
@@ -1436,12 +1251,6 @@ impl Builder {
     }
 
     /// Put one plugin in the given chain of a target.
-    ///
-    /// A default equalizer, which is exactly transparent because every band and
-    /// both shelves are off and its output gain is unity, so a chain can be
-    /// present, active, and materializing the signals around it without
-    /// changing a sample. That is what lets the tests around it assert exact
-    /// values.
     pub fn plugin(mut self, target: Target, insertion: Insertion) -> Self {
         self.plugins.push((target, insertion));
         self
@@ -1798,13 +1607,6 @@ fn attach_input(
     }
 }
 /// Where the rig's output port identifiers start.
-///
-/// A real database holds both directions in one `ports` table, so no input and
-/// no output ever share a [`PortId`]. The rig numbers each side from its own
-/// ordinal, so without this an input and an output would collide — and anything
-/// keyed on a port alone, [`api::TrackTarget::Port`] and [`ChainHost::Port`]
-/// among them, would treat the two as one strip. That is not a bug in the mixer
-/// and it must not be one a test can conjure.
 const OUTPUT_ID_BASE: u64 = 0x1000;
 
 fn attach_output(
@@ -1954,12 +1756,6 @@ fn attach_direct(
 
 /// **What the rig itself promises**, named rather than left to be inferred from
 /// eleven tests about note-offs and interleaving.
-///
-/// Delete `Processor::process`'s two `carries_events` calls and those eleven go
-/// red — which is the property that matters, and is exactly what was missing
-/// while `Delivery::Events` went unconstructed for months. But a run of failures
-/// about MIDI buses says nothing about *why*, so the contract is stated here in
-/// one place, in both directions, against the rig directly.
 #[cfg(test)]
 mod tests {
     use super::{FakeDeliveries, FakeEvents, Feed};
@@ -1992,10 +1788,6 @@ mod tests {
     }
 
     /// **Not told, and the rig says so rather than going quiet.**
-    ///
-    /// The real transport reads such a port as samples and discards the
-    /// messages without a word, which is the fault this exists to catch; a rig
-    /// that reproduced the silence would reproduce the day it took to find.
     #[test]
     #[should_panic(expected = "carries_events")]
     fn a_port_never_told_is_a_fault_the_rig_names() {
