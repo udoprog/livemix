@@ -1,5 +1,8 @@
 //! Level detection and the static curves the dynamics plugins follow.
 
+use crate::biquad::{Biquad, Coeffs};
+use crate::descriptor::{MAX_HZ, MIN_HZ};
+
 /// How a detector measures the signal it is watching.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Detector {
@@ -67,6 +70,85 @@ pub fn time_coeff(ms: f32, rate: f32) -> f32 {
     }
 
     (-1.0 / samples).exp().clamp(0.0, 1.0)
+}
+
+/// The alignment both key filters are designed at: as flat a passband as one
+/// section has, so moving a cut changes *what* the detector hears rather than
+/// how much of it.
+const KEY_Q: f32 = core::f32::consts::FRAC_1_SQRT_2;
+
+/// The band a detector listens through.
+///
+/// Each end is designed only where its control has been moved off the end of
+/// its travel, so a key nobody has filtered is [`KeyBand::is_flat`] and costs
+/// the detector nothing — not even the identity section a always-on filter
+/// would run.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct KeyBand {
+    low_cut: Option<Coeffs>,
+    high_cut: Option<Coeffs>,
+}
+
+impl KeyBand {
+    /// The band two cut frequencies name at `rate`.
+    pub fn new(rate: f32, low_cut: f32, high_cut: f32) -> Self {
+        if rate <= 0.0 {
+            return Self::default();
+        }
+
+        // A cut past the other is a band with nothing in it, which would leave a
+        // detector that never opens for a reason no control on screen states.
+        // Crossed controls are read as neither.
+        if low_cut >= high_cut {
+            return Self::default();
+        }
+
+        Self {
+            low_cut: (low_cut > MIN_HZ).then(|| Coeffs::high_pass(rate, low_cut, KEY_Q)),
+            high_cut: (high_cut < MAX_HZ).then(|| Coeffs::low_pass(rate, high_cut, KEY_Q)),
+        }
+    }
+
+    /// Whether this band passes everything, and so can be skipped entirely.
+    #[inline]
+    pub fn is_flat(&self) -> bool {
+        self.low_cut.is_none() && self.high_cut.is_none()
+    }
+
+    /// Filter one sample of one channel's key signal.
+    ///
+    /// The state is passed in rather than held here so that one band, decided
+    /// once per block, drives every channel's own delay memory.
+    #[inline]
+    pub fn process(&self, state: &mut KeyState, sample: f32) -> f32 {
+        let mut sample = sample;
+
+        if let Some(coeffs) = &self.low_cut {
+            sample = state.low.process(coeffs, sample);
+        }
+
+        if let Some(coeffs) = &self.high_cut {
+            sample = state.high.process(coeffs, sample);
+        }
+
+        sample
+    }
+}
+
+/// One channel's delay memory for a [`KeyBand`].
+#[derive(Debug, Default, Clone, Copy)]
+pub struct KeyState {
+    low: Biquad,
+    high: Biquad,
+}
+
+impl KeyState {
+    /// Forget the history, so the filters start from silence.
+    #[inline]
+    pub fn reset(&mut self) {
+        self.low.reset();
+        self.high.reset();
+    }
 }
 
 /// The level a compressor turns `input_db` into, in decibels.
@@ -236,6 +318,63 @@ mod tests {
 
         let fallen = follower.process(0.0, Detector::Peak, attack, release);
         assert!(fallen > risen * 0.85, "{fallen} fell too fast from {risen}");
+    }
+
+    /// **A key nobody has filtered is not a filter set flat.** Parked at the ends
+    /// of their travel the controls design no section at all, which is what lets
+    /// the detector cost exactly what it cost before this control existed.
+    #[test]
+    fn a_key_band_at_the_ends_of_its_travel_is_flat() {
+        use super::KeyBand;
+        use crate::descriptor::{MAX_HZ, MIN_HZ};
+
+        assert!(KeyBand::new(48_000.0, MIN_HZ, MAX_HZ).is_flat());
+        assert!(!KeyBand::new(48_000.0, 200.0, MAX_HZ).is_flat());
+        assert!(!KeyBand::new(48_000.0, MIN_HZ, 4_000.0).is_flat());
+        // A rate nothing has reported yet cannot have a section designed for it.
+        assert!(KeyBand::new(0.0, 200.0, 4_000.0).is_flat());
+        // Crossed controls name a band with nothing in it, which would be a
+        // detector that never opens for a reason no control states. Read as
+        // neither rather than as silence.
+        assert!(KeyBand::new(48_000.0, 8_000.0, 200.0).is_flat());
+    }
+
+    /// The point of the control: a detector behind a low cut stops hearing the
+    /// thing under the cut, so what opens a gate is the signal it is on and not
+    /// the kick in the room with it.
+    #[test]
+    fn a_key_low_cut_takes_the_low_tone_out_of_what_the_detector_hears() {
+        use super::{KeyBand, KeyState};
+        use crate::descriptor::MAX_HZ;
+        use core::f32::consts::TAU;
+
+        let rate = 48_000.0;
+        let band = KeyBand::new(rate, 1_000.0, MAX_HZ);
+
+        // Half the run settles the filter; the peak is taken over the other
+        // half, which is the steady state the control describes.
+        let settle = 9_600;
+        let level = |freq: f32| {
+            let mut state = KeyState::default();
+            let mut peak = 0.0f32;
+
+            for index in 0..settle * 2 {
+                let sample = (TAU * freq * index as f32 / rate).sin();
+                let out = band.process(&mut state, sample);
+
+                if index >= settle {
+                    peak = peak.max(out.abs());
+                }
+            }
+
+            peak
+        };
+
+        let low = level(60.0);
+        let high = level(6_000.0);
+
+        assert!(low < 0.05, "60 Hz survived a 1 kHz low cut at {low}");
+        assert!(high > 0.9, "6 kHz was taken by a 1 kHz low cut at {high}");
     }
 
     #[test]

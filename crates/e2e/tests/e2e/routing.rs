@@ -835,8 +835,7 @@ const LINE_REMOVE: &str = "[data-test='routing-line-remove']";
 /// The ellipsis on a source *port*'s line, which is the one whose removal takes
 /// exactly one line with it. A bus stands on both axes, so removing one takes
 /// two -- correct, and not what this is counting.
-const PORT_LINE_MENU: &str =
-    "[data-axis='from'][data-kind='port'] [data-test='routing-line-menu']";
+const PORT_LINE_MENU: &str = "[data-axis='from'][data-kind='port'] [data-test='routing-line-menu']";
 /// The ones that have something to hold, told apart from the ones drawn inert.
 const LINE_MENU_LIVE: &str = "[data-test='routing-line-menu'][data-live='true']";
 
@@ -891,8 +890,7 @@ const CONTROLLER_REMOVE: &str = "[data-test='controller-remove']";
 const CONTROLLER_FEEDBACK: &str = "[data-test='controller-feedback']";
 /// The press that puts the controllers window away, so the mixer behind it is
 /// drawn again.
-const CONTROLLERS_CLOSE: &str =
-    "//*[@data-window='controllers']//*[@data-test='window-close']";
+const CONTROLLERS_CLOSE: &str = "//*[@data-window='controllers']//*[@data-test='window-close']";
 const CONTROLLER_REMOVE_CONFIRM: &str = "[data-test='controller-remove-confirm']";
 
 /// A source line of the matrix, which is where an input port stands. The
@@ -949,9 +947,10 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
     // **Two ports made, and not one strip.** Waited on rather than read once, so
     // this is not measuring a redraw that has not happened yet.
     driver
-        .wait_until("the mixer to settle with no strip for the controller", async || {
-            Ok(driver.find_all(By::Css(PORT_STRIPS)).await?.len() == before_strips)
-        })
+        .wait_until(
+            "the mixer to settle with no strip for the controller",
+            async || Ok(driver.find_all(By::Css(PORT_STRIPS)).await?.len() == before_strips),
+        )
         .await?;
 
     // And they are on the matrix, one line on each axis, **under the
@@ -1025,4 +1024,3 @@ async fn named(driver: &TestDriver, line: &str, want: usize, after: &str) -> Res
         )
         .await
 }
-

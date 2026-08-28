@@ -157,7 +157,10 @@ enum Gesture {
         grab: u64,
         lane: usize,
     },
-    Sweep { at: u64, y: f64 },
+    Sweep {
+        at: u64,
+        y: f64,
+    },
     Edge {
         snippet: SnippetId,
         right: bool,
@@ -166,7 +169,10 @@ enum Gesture {
         offset: u64,
         len: u64,
     },
-    Pan { from: f64, start: f64 },
+    Pan {
+        from: f64,
+        start: f64,
+    },
 }
 
 /// What fits in a lane head at a given height.

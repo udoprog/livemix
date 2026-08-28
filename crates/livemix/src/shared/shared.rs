@@ -5151,9 +5151,15 @@ pub(crate) enum Undo {
         len: u64,
         ord: u32,
     },
-    DropSnippet { snippet_id: SnippetId },
-    RestoreTrack { track: Box<StoredTrack> },
-    DropTrack { track_id: TrackId },
+    DropSnippet {
+        snippet_id: SnippetId,
+    },
+    RestoreTrack {
+        track: Box<StoredTrack>,
+    },
+    DropTrack {
+        track_id: TrackId,
+    },
     Batch(Vec<Undo>),
 }
 

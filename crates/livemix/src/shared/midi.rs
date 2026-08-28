@@ -663,7 +663,7 @@ mod tests {
 
     use anyhow::Result;
 
-    use super::testing::{deaf_controller, share, controller};
+    use super::testing::{controller, deaf_controller, share};
     use super::*;
 
     /// **Learning answers to a gesture and to nothing else.**
@@ -902,7 +902,11 @@ mod tests {
         state.reconcile_controller_ports();
 
         let mouths = state.feedback_ports();
-        assert_eq!(mouths.len(), 1, "the motors were switched on and nothing was made");
+        assert_eq!(
+            mouths.len(),
+            1,
+            "the motors were switched on and nothing was made"
+        );
         assert_eq!(state.control_ports(), ears, "its ear moved under it");
 
         // And switched off again: the port goes with them. There is no flag
@@ -959,12 +963,19 @@ mod tests {
             "the ear it already had was thrown away and drawn again"
         );
 
-        assert_eq!(state.feedback_ports().len(), 1, "the motors were not given a port");
+        assert_eq!(
+            state.feedback_ports().len(),
+            1,
+            "the motors were not given a port"
+        );
 
         // Three would be the bug: the pair it was given, plus the pair the
         // stale row asked for.
         let ports = state.ports().lock().len();
-        assert_eq!(ports, 2, "one controller with feedback left {ports} ports on the desk");
+        assert_eq!(
+            ports, 2,
+            "one controller with feedback left {ports} ports on the desk"
+        );
     }
 
     /// **A controller's ports are named and coloured after it, and follow a
@@ -995,7 +1006,10 @@ mod tests {
             let ports = state.ports().lock();
             let port = ports.get(&port).unwrap();
 
-            assert_eq!(port.name, "Minilab", "a controller's port kept a name of its own");
+            assert_eq!(
+                port.name, "Minilab",
+                "a controller's port kept a name of its own"
+            );
             assert_eq!(port.style, held.style(), "and a colour of its own");
         }
 
@@ -1020,7 +1034,10 @@ mod tests {
         // And a controller nobody named is drawn by its identifier, which is
         // what `Controller::label` answers everywhere else.
         let bare = ControllerId::new(0x67);
-        state.set_config(Controller::key(bare), Controller::default().encode().unwrap());
+        state.set_config(
+            Controller::key(bare),
+            Controller::default().encode().unwrap(),
+        );
         state.reconcile_controller_ports();
 
         let named = state
@@ -1030,7 +1047,10 @@ mod tests {
             .and_then(|(_, held)| held.control)
             .unwrap();
 
-        assert_eq!(state.ports().lock().get(&named).unwrap().name, bare.to_string());
+        assert_eq!(
+            state.ports().lock().get(&named).unwrap().name,
+            bare.to_string()
+        );
     }
 
     /// **A controller's port is not a client's to remove.**
@@ -1061,7 +1081,11 @@ mod tests {
         state.remove_port(ear);
         state.remove_port(mouth);
 
-        assert_eq!(state.control_ports(), [ear], "a press took a controller's ear");
+        assert_eq!(
+            state.control_ports(),
+            [ear],
+            "a press took a controller's ear"
+        );
         assert_eq!(state.feedback_ports(), [mouth], "a press took its mouth");
 
         // An ordinary MIDI channel beside them is still a client's to remove:

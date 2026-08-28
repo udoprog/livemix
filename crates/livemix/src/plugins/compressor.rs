@@ -28,11 +28,15 @@ impl Plugin for Compressor {
             attack: time_coeff(get(param::ATTACK), ctx),
             release: time_coeff(get(param::RELEASE), ctx),
             // A compressor holds nothing: it is always free to let go as soon as
-            // the level allows.
+            // the level allows, and one threshold decides both ways.
             hold: 0,
+            hysteresis: 0.0,
             makeup: dsp::from_db(get(param::MAKEUP)),
             detector: Detector::from_index(get(param::DETECTOR).round().max(0.0) as u32),
             linked: get(param::STEREO_LINK) >= 0.5,
+            // No key filter here yet: a sidechain high pass is as standard on a
+            // compressor as on a gate, but it is not what this change is.
+            key: dsp::KeyBand::default(),
         };
     }
 

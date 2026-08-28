@@ -44,8 +44,8 @@ use web_sys::{Element, MouseEvent};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Note, controllers};
 use crate::components::midi_devices::{self};
+use crate::components::{Note, controllers};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::Ticker;
@@ -653,7 +653,10 @@ impl MidiMonitor {
                 // would report a fault where there is a working arrangement.
                 let (state, hint) = if rules.is_empty() {
                     ("linked", "midi-devices-linked")
-                } else if !rules.iter().any(|rule| offers.iter().any(|o| o.matched(rule))) {
+                } else if !rules
+                    .iter()
+                    .any(|rule| offers.iter().any(|o| o.matched(rule)))
+                {
                     ("unplugged", "midi-devices-unplugged")
                 } else if heard {
                     ("listening", "midi-devices-listening")

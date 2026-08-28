@@ -214,11 +214,10 @@ impl Component for Rules {
                         }
 
                         self.global.remove_graph_link(id);
-                    }
-                    // Retired, not deleted: a mapping names its device by the
-                    // identifier its row is keyed by, so dropping the row orphans
-                    // every mapping learned against it. Marking lives behind one call
-                    // rather than at each caller.
+                    } // Retired, not deleted: a mapping names its device by the
+                      // identifier its row is keyed by, so dropping the row orphans
+                      // every mapping learned against it. Marking lives behind one call
+                      // rather than at each caller.
                 }
 
                 true
@@ -392,9 +391,7 @@ impl Rules {
             .iter()
             .filter(|(_, gl)| gl.port == port && gl.channel == channel)
             .filter(|&(&id, _)| only.is_none_or(|only| only == RuleId::Link(id)))
-            .map(|(&id, gl)| {
-                self.rule_row(ctx, RuleId::Link(id), &gl.rule, gl.enabled, direction)
-            })
+            .map(|(&id, gl)| self.rule_row(ctx, RuleId::Link(id), &gl.rule, gl.enabled, direction))
             .collect::<Vec<_>>();
 
         let onadd = ctx.link().callback(move |_: MouseEvent| Msg::Add(target));

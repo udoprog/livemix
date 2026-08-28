@@ -134,6 +134,15 @@ fields! {
     Hold = "hold",
     Range = "range",
     LowCut = "low_cut",
+    // How far under the threshold a detector has to fall before it lets go. A
+    // hold is a time and this is a level, so neither stands in for the other:
+    // a signal parked at the threshold outlasts every hold there is.
+    Hysteresis = "hysteresis",
+    // The band the detector listens through, which is not the band that comes
+    // out. Named apart from `low_cut` for that reason -- one is a key filter,
+    // the other is on the signal itself.
+    KeyLowCut = "key_low_cut",
+    KeyHighCut = "key_high_cut",
     // Whether an expander has a slope at all, which is what a ratio of its own
     // cannot say: the top of that control's travel is 20:1, and the answer this
     // holds is the one past every ratio there is.

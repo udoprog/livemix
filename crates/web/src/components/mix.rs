@@ -36,7 +36,6 @@ impl Add {
             Add::Dca => Msg::AddDca,
         }
     }
-
 }
 
 pub(crate) enum Msg {

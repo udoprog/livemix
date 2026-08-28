@@ -112,7 +112,10 @@ const METER_OUT: &str = "[data-test='controller-meters'] .meter.midi.outgoing";
 /// **A controller carries two meters wherever it is named**, and they are two
 /// colours: what it says and what it is told.
 #[tracing::instrument(skip_all)]
-pub async fn a_controller_carries_two_meters(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
+pub async fn a_controller_carries_two_meters(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
     // On the traffic window, where a row is a controller.

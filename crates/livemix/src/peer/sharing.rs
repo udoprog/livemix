@@ -412,7 +412,7 @@ pub(crate) fn frame(out: &mut Vec<u8>, message: &[u8]) {
 mod tests {
     use api::{ControllerId, MachineId, Subscription};
 
-    use crate::shared::midi_testing::{deaf_controller, name, share, controller};
+    use crate::shared::midi_testing::{controller, deaf_controller, name, share};
 
     use super::{Made, Sharing, Wanted, frame, said, told};
 

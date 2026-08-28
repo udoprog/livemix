@@ -823,11 +823,7 @@ fn message(trigger: &api::Trigger, value: i32) -> Option<[u8; 3]> {
     let status = if trigger.note { 0x90 } else { 0xb0 };
     let value = value.clamp(0, api::midi_binding::MIDI_MAX) as u8;
 
-    Some([
-        status | (trigger.channel & 0x0f),
-        trigger.controller,
-        value,
-    ])
+    Some([status | (trigger.channel & 0x0f), trigger.controller, value])
 }
 
 /// Everything that has to be true again once a pass has finished changing things.
@@ -1374,12 +1370,8 @@ mod tests {
         state.add_port_with_id(ear, api::Direction::Input, api::Signal::Midi);
         state.add_port_with_id(mouth, api::Direction::Output, api::Signal::Midi);
 
-        let id = crate::shared::midi_testing::own(
-            state,
-            api::MidiProtocol::Raw,
-            Some(ear),
-            Some(mouth),
-        );
+        let id =
+            crate::shared::midi_testing::own(state, api::MidiProtocol::Raw, Some(ear), Some(mouth));
 
         (id, ear, mouth)
     }
@@ -1484,8 +1476,12 @@ mod tests {
 
         // **MCU**, which is what says how the controller is read and how it is
         // told. Nothing else on the desk says so.
-        let _device =
-            crate::shared::midi_testing::own(&state, api::MidiProtocol::Mcu, Some(ear), Some(mouth));
+        let _device = crate::shared::midi_testing::own(
+            &state,
+            api::MidiProtocol::Mcu,
+            Some(ear),
+            Some(mouth),
+        );
 
         let port = state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
 

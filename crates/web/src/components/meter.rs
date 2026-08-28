@@ -461,21 +461,21 @@ impl Component for Meter {
         // The *reading* is taken from all of them and the motion is advanced
         // once, so a surface's bar decays exactly as a strip's does rather than
         // at the sum of however many ears it has.
-        let level = ctx
-            .props()
-            .with
-            .iter()
-            .map(|source| source.target())
-            .fold(level, |loudest, target| {
-                let levels = self.core.levels(target);
+        let level =
+            ctx.props()
+                .with
+                .iter()
+                .map(|source| source.target())
+                .fold(level, |loudest, target| {
+                    let levels = self.core.levels(target);
 
-                let level = match ctx.props().midi {
-                    true => self.core.midi_level(target, levels.peak()),
-                    false => levels.peak(),
-                };
+                    let level = match ctx.props().midi {
+                        true => self.core.midi_level(target, levels.peak()),
+                        false => levels.peak(),
+                    };
 
-                loudest.max(level)
-            });
+                    loudest.max(level)
+                });
 
         let (bar, peak) = self.core.advance(source, level, ctx.props().midi);
 
@@ -567,21 +567,21 @@ impl Component for LineMeter {
 
         // The loudest of the rest; see [`MeterProps::with`], where the reading
         // and the single advance below it are argued.
-        let level = ctx
-            .props()
-            .with
-            .iter()
-            .map(|source| source.target())
-            .fold(level, |loudest, target| {
-                let levels = self.core.levels(target);
+        let level =
+            ctx.props()
+                .with
+                .iter()
+                .map(|source| source.target())
+                .fold(level, |loudest, target| {
+                    let levels = self.core.levels(target);
 
-                let level = match midi {
-                    true => self.core.midi_level(target, levels.peak()),
-                    false => levels.peak(),
-                };
+                    let level = match midi {
+                        true => self.core.midi_level(target, levels.peak()),
+                        false => levels.peak(),
+                    };
 
-                loudest.max(level)
-            });
+                    loudest.max(level)
+                });
 
         let (bar, peak) = self.core.advance(Some(ctx.props().target), level, midi);
 

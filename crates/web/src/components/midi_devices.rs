@@ -471,7 +471,6 @@ mod tests {
     }
 }
 
-
 #[derive(Properties, PartialEq)]
 pub(crate) struct AddDeviceProps {
     pub(crate) port: api::PortId,

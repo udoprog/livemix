@@ -11,13 +11,8 @@ use yew::virtual_dom::{VList, VNode, VTag, VText};
 /// What is being built, innermost last.
 enum Frame {
     Tag(VTag),
-    Image {
-        src: Option<AttrValue>,
-        alt: String,
-    },
-    Demo {
-        name: String,
-    },
+    Image { src: Option<AttrValue>, alt: String },
+    Demo { name: String },
 }
 
 /// Everything being built, with the finished nodes so far beneath it.

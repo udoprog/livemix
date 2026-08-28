@@ -16,16 +16,15 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{HtmlElement, MouseEvent};
 use yew::prelude::*;
 
+use crate::components::controllers;
 use crate::components::{
-    AnalyzerConfig, Attack, Config, ConfigTarget, Confirm, Dsp, DspView, FIRST_VIEW, Feeding, Flow,
-    Controllers, GraphLinks, Inspector, Logs, MeterConfig, MidiMappings, MidiMonitor, Mix,
-    MixView, MixViewId,
-    Plugins, PluginsMode, Raw, Release, Routing, Rta, RtaView, Rules, Section, SessionConfig,
-    Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceView, Tracks,
+    AnalyzerConfig, Attack, Config, ConfigTarget, Confirm, Controllers, Dsp, DspView, FIRST_VIEW,
+    Feeding, Flow, GraphLinks, Inspector, Logs, MeterConfig, MidiMappings, MidiMonitor, Mix,
+    MixView, MixViewId, Plugins, PluginsMode, Raw, Release, Routing, Rta, RtaView, Rules, Section,
+    SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceView, Tracks,
 };
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
-use crate::components::controllers;
 use crate::state::{Change, Global, Listener};
 use crate::stored::is_default;
 use crate::theme::ThemeConfig;
@@ -882,8 +881,7 @@ impl WindowKind {
             | WindowKind::Logs
             | WindowKind::Midi
             | WindowKind::MidiMonitor
-            | WindowKind::Controllers
-            => DockSide::Center,
+            | WindowKind::Controllers => DockSide::Center,
             _ => DockSide::Right,
         }
     }
@@ -1487,10 +1485,9 @@ impl StoredWindow {
                     RulesFilter::Link(id) => {
                         link = Some(id.to_string());
                         StoredWindowKind::Rules
-                    }
-                    // Its own kind rather than a sentinel in `port`: an
-                    // unparseable `port` falls back to showing everything, so an
-                    // unknown spelling would silently widen the window.
+                    } // Its own kind rather than a sentinel in `port`: an
+                      // unparseable `port` falls back to showing everything, so an
+                      // unknown spelling would silently widen the window.
                 };
 
                 (kind, None)
@@ -4061,9 +4058,7 @@ impl WindowManager {
             ConfigTarget::Bus(id) => self.global.buses().borrow().get(&id).is_some(),
             ConfigTarget::Dca(id) => self.global.dcas().borrow().get(&id).is_some(),
             // A controller is a stored row; see `controllers::remove`.
-            ConfigTarget::Controller(id) => {
-                controllers::held(&self.global, id).is_some()
-            }
+            ConfigTarget::Controller(id) => controllers::held(&self.global, id).is_some(),
             // A route outlives neither end of it.
             ConfigTarget::BusInput(bus, port) => self
                 .global

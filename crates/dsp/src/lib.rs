@@ -10,7 +10,9 @@ pub use self::descriptor::{
     ParamDesc, PluginDescriptor, SignalRole, Unit, align, compressor, delay, descriptor, eq,
     expander, generator, limiter, reverb,
 };
-pub use self::dynamics::{Detector, EnvelopeFollower, compressor_out_db, expander_out_db};
+pub use self::dynamics::{
+    Detector, EnvelopeFollower, KeyBand, KeyState, compressor_out_db, expander_out_db,
+};
 
 /// The number of channels a signal can carry, matching the mixer's own limit.
 pub use api::MAX_CHANNELS;

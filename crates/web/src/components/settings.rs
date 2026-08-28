@@ -22,9 +22,8 @@ use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
-    AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings,
-    Choice, Confirm, Note, NumberField, Select, Switch, TapSelect, TextInput, form,
-    include_current,
+    AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Choice, Confirm,
+    Note, NumberField, Select, Switch, TapSelect, TextInput, form, include_current,
 };
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
@@ -2325,7 +2324,6 @@ impl Settings {
             </div>
         }
     }
-
 
     fn tracks_page(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();

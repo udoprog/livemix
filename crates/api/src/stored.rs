@@ -262,9 +262,7 @@ mod tests {
         #[musli(Text, tag = "type", name_all = "kebab-case")]
         enum Control {
             Gain,
-            Polarity {
-                channel: usize,
-            },
+            Polarity { channel: usize },
         }
 
         #[derive(Debug, PartialEq, Encode, Decode)]

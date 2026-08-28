@@ -7,8 +7,8 @@ use anyhow::Result;
 use std::collections::BTreeMap;
 
 use api::{
-    BusId as ApiBusId, ChainHost, ChannelMap, Insertion, Kind, MeterLevels, PluginId,
-    PluginKind, PluginTap, Polarity, PortId as ApiPortId, Sidechain, Signal, Value,
+    BusId as ApiBusId, ChainHost, ChannelMap, Insertion, Kind, MeterLevels, PluginId, PluginKind,
+    PluginTap, Polarity, PortId as ApiPortId, Sidechain, Signal, Value,
 };
 
 use crate::plugins::ConfigKey;

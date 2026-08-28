@@ -524,7 +524,7 @@ impl Component for Routing {
                         }
                     }
                     End::Bus(id) => self.global.remove_bus(id),
-                            // Neither is a thing on the desk to remove: an effect's
+                    // Neither is a thing on the desk to remove: an effect's
                     // output and its detector are parts of a plugin, and the
                     // plugin is unmade where it was made. The menu on those
                     // lines is drawn disabled, so this is unreachable rather
@@ -2015,10 +2015,7 @@ impl Routing {
                 // Headed by the word for the axis, since `From` is not written
                 // anywhere else on the grid: a row head is read across, and this
                 // is what it is read across from.
-                RoutingAxis::From => (
-                    "matrix-filters matrix-filters-side",
-                    "grid-column: 1 / 4;",
-                ),
+                RoutingAxis::From => ("matrix-filters matrix-filters-side", "grid-column: 1 / 4;"),
                 // Everything from the ticks outward, which is the head of the
                 // columns. Unheaded: the turned `To` stands directly under it,
                 // at the head of the run of column names.

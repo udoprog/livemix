@@ -409,7 +409,11 @@ mod tests {
 
         let answer = state.midi_monitor(0);
 
-        assert_eq!(answer.events.len(), 2, "one message, two readers, two lines");
+        assert_eq!(
+            answer.events.len(),
+            2,
+            "one message, two readers, two lines"
+        );
 
         let mut read = answer
             .events
@@ -470,8 +474,15 @@ mod tests {
             "the controller's controls were not forgotten"
         );
 
-        assert_eq!(answer.events.len(), 1, "its messages went with its controls");
-        assert_eq!(answer.missed, 0, "forgetting a fold is not losing a message");
+        assert_eq!(
+            answer.events.len(),
+            1,
+            "its messages went with its controls"
+        );
+        assert_eq!(
+            answer.missed, 0,
+            "forgetting a fold is not losing a message"
+        );
     }
 
     /// A key that is down says so, and stops saying so when it is let go — the
@@ -596,7 +607,11 @@ mod tests {
             .map(|source| source.controller)
             .collect::<Vec<_>>();
 
-        assert_eq!(devices, [staying_controller], "the deleted device's row is gone");
+        assert_eq!(
+            devices,
+            [staying_controller],
+            "the deleted device's row is gone"
+        );
 
         let said = answer
             .events

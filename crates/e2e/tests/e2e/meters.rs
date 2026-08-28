@@ -34,8 +34,7 @@ const MATRIX: &str = "[data-test='routing-matrix']";
 /// by a mark of their own, since the pair is already inside its own element.
 const SIDE_BARS: &str =
     "[data-test='routing-matrix'] line-meter:not([data-test='controller-meters'] *)";
-const SIDE_MIDI_BARS: &str =
-    "[data-test='routing-matrix'] line-meter[data-midi='true']:not([data-test='controller-meters'] *)";
+const SIDE_MIDI_BARS: &str = "[data-test='routing-matrix'] line-meter[data-midi='true']:not([data-test='controller-meters'] *)";
 
 /// Unlock the controller, make one audio input and one MIDI input, and lock it
 /// again.

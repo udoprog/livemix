@@ -17,7 +17,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Choice, ColorInput, Confirm, ConfigTarget, LineMeter, Meter, Note, SampleSource, Select,
+    Choice, ColorInput, ConfigTarget, Confirm, LineMeter, Meter, Note, SampleSource, Select,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -37,7 +37,10 @@ pub(crate) fn controllers(global: &Global) -> Vec<(ControllerId, Controller)> {
 }
 
 /// Which controllers read what arrives on one port, and how each reads it.
-#[allow(dead_code, reason = "the controllers page and the traffic window are the callers, and are their own items")]
+#[allow(
+    dead_code,
+    reason = "the controllers page and the traffic window are the callers, and are their own items"
+)]
 pub(crate) fn controllers_of(
     global: &Global,
     port: PortId,
@@ -90,7 +93,6 @@ pub(crate) fn side(held: &Controller, direction: Direction) -> Option<PortId> {
 pub(crate) fn label(id: ControllerId, held: &Controller) -> String {
     held.label(id)
 }
-
 
 /// Write one controller back, and tell everybody.
 pub(crate) fn edit(
@@ -880,7 +882,6 @@ impl Controllers {
             .get(&api::Subscription::key(machine, remote))
             .and_then(api::Subscription::decode)
     }
-
 }
 
 /// Put one controller where another stands, and close the gap it left.

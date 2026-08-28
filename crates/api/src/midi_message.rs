@@ -89,7 +89,9 @@ pub enum MidiMessage {
         value: i32,
         held: bool,
     },
-    System { status: u8 },
+    System {
+        status: u8,
+    },
     Unknown,
 }
 

@@ -17,6 +17,12 @@ const MIN_LEVEL_DB: f32 = -60.0;
 /// The most gain a makeup control offers.
 const MAX_MAKEUP_DB: f32 = 24.0;
 
+/// The ends of an `hz` control's travel. A key filter parked on either is *off*
+/// rather than merely gentle, so these are what [`crate::dynamics::KeyBand`]
+/// compares against to decide whether to design a section at all.
+pub const MIN_HZ: f32 = 20.0;
+pub const MAX_HZ: f32 = 20_000.0;
+
 /// What a plugin input carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignalRole {
@@ -115,7 +121,7 @@ impl ParamDesc {
     }
 
     const fn hz(key: &'static str, default: f32) -> Self {
-        Self::new(key, 20.0, 20_000.0, default, Unit::Hz)
+        Self::new(key, MIN_HZ, MAX_HZ, default, Unit::Hz)
     }
 
     const fn q(key: &'static str, default: f32) -> Self {
@@ -456,16 +462,19 @@ pub mod expander {
     pub const THRESHOLD: usize = 0;
     pub const RATIO: usize = 1;
     pub const KNEE: usize = 2;
-    pub const ATTACK: usize = 3;
-    pub const RELEASE: usize = 4;
-    pub const HOLD: usize = 5;
-    pub const RANGE: usize = 6;
-    pub const MAKEUP: usize = 7;
-    pub const DETECTOR: usize = 8;
-    pub const STEREO_LINK: usize = 9;
-    pub const GATE: usize = 10;
+    pub const HYSTERESIS: usize = 3;
+    pub const ATTACK: usize = 4;
+    pub const RELEASE: usize = 5;
+    pub const HOLD: usize = 6;
+    pub const RANGE: usize = 7;
+    pub const MAKEUP: usize = 8;
+    pub const KEY_LOW_CUT: usize = 9;
+    pub const KEY_HIGH_CUT: usize = 10;
+    pub const DETECTOR: usize = 11;
+    pub const STEREO_LINK: usize = 12;
+    pub const GATE: usize = 13;
 
-    pub const PARAMS: usize = 11;
+    pub const PARAMS: usize = 14;
 
     /// The ratio the curve is actually evaluated at, which is [`GATE`]'s answer
     /// where it is on and [`RATIO`]'s where it is not.
@@ -473,12 +482,32 @@ pub mod expander {
     pub fn ratio_of(ratio: f32, gate: bool) -> f32 {
         if gate { crate::INFINITE_RATIO } else { ratio }
     }
+
+    /// The threshold the curve is evaluated at, which is [`THRESHOLD`] while the
+    /// detector is closed and [`HYSTERESIS`] below it while it is open.
+    ///
+    /// One function rather than a subtraction at each end: the shaper switches
+    /// on it, and a plot that drew the open curve would have to agree with the
+    /// shaper about which threshold that is.
+    #[inline]
+    pub fn threshold_of(threshold: f32, hysteresis: f32, open: bool) -> f32 {
+        if open {
+            threshold - hysteresis.max(0.0)
+        } else {
+            threshold
+        }
+    }
 }
 
 static EXPANDER_PARAMS: &[ParamDesc] = &[
     ParamDesc::db("threshold", MIN_THRESHOLD_DB, 0.0, -40.0),
     ParamDesc::ratio("ratio", 1.0, 20.0, 2.0),
     ParamDesc::db("knee", 0.0, 24.0, 6.0),
+    // How much quieter than the threshold a signal must fall before the detector
+    // lets go, which `hold` cannot say: a hold is a time, and a signal sitting
+    // *at* the threshold outlasts every time there is. Zero is one threshold both
+    // ways, which is what an expander without this control already was.
+    ParamDesc::db("hysteresis", 0.0, 24.0, 0.0),
     ParamDesc::ms("attack", 0.1, 100.0, 2.0),
     ParamDesc::ms("release", 5.0, 2000.0, 150.0),
     ParamDesc::ms("hold", 0.0, 1000.0, 20.0),
@@ -486,6 +515,12 @@ static EXPANDER_PARAMS: &[ParamDesc] = &[
     // as far down as a level can go.
     ParamDesc::db("range", 0.0, MAX_DEPTH_DB, 40.0),
     ParamDesc::db("makeup", 0.0, MAX_MAKEUP_DB, 0.0),
+    // The band the *detector* listens through, which is not the band that comes
+    // out: what opens a gate on a vocal should be the vocal, not the kick
+    // sharing the room with it. Both default to the ends of their travel, where
+    // no section is designed and the detector hears exactly what it always did.
+    ParamDesc::hz("key_low_cut", MIN_HZ),
+    ParamDesc::hz("key_high_cut", MAX_HZ),
     ParamDesc::choice("detector", DETECTORS, 0),
     ParamDesc::toggle("stereo_link", true),
     // A switch beside the ratio rather than the top of its travel: an infinite
@@ -939,6 +974,24 @@ mod tests {
             let param = &descriptor(kind).params[index];
             assert_eq!(param.min, 0.0, "{kind} makeup attenuates");
             assert_eq!(param.max, MAX_MAKEUP_DB, "{kind} makeup top");
+        }
+    }
+
+    /// **The second edit that is not a compile error.** Every descriptor key is
+    /// parsed against `api::ConfigField`, and a parameter whose key is missing
+    /// from that closed set does not fail to build -- it panics in `shared.rs`
+    /// the first time a plugin of that kind is loaded, on a real database. This
+    /// is that panic, moved to where adding a parameter is.
+    #[test]
+    fn every_parameter_key_is_a_field_a_stored_key_can_carry() {
+        for kind in PluginKind::ALL {
+            for param in descriptor(*kind).params {
+                assert!(
+                    param.key.parse::<api::ConfigKey>().is_ok(),
+                    "{kind} parameter `{}` is not in api::ConfigField",
+                    param.key
+                );
+            }
         }
     }
 

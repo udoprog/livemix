@@ -186,7 +186,9 @@ impl Controller {
     /// How this controller reads one of its ports, or `None` for a port that is
     /// not one of them.
     pub fn protocol_of(&self, port: PortId) -> Option<MidiProtocol> {
-        self.ports().any(|held| held == port).then_some(self.protocol)
+        self.ports()
+            .any(|held| held == port)
+            .then_some(self.protocol)
     }
 
     /// Read one back, or `None` for a row this build cannot understand.

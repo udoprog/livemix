@@ -293,7 +293,11 @@ impl Signals {
 
     /// Whether a port of the graph is one this is showing.
     fn shows(self, port: &GraphPort) -> bool {
-        if port.is_midi() { self.midi } else { self.audio }
+        if port.is_midi() {
+            self.midi
+        } else {
+            self.audio
+        }
     }
 
     /// Whether one kind is on show.

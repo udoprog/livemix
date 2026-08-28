@@ -108,14 +108,20 @@ pub enum ClientEvent {
         key: crate::plugins::ConfigKey,
         value: api::Value,
     },
-    AnalyzerViewRemoved { client_id: usize, view_id: u32 },
+    AnalyzerViewRemoved {
+        client_id: usize,
+        view_id: u32,
+    },
     PluginOutViewChanged {
         client_id: usize,
         view_id: u32,
         host: ChainHost,
         plugin_id: PluginId,
     },
-    PluginOutViewRemoved { client_id: usize, view_id: u32 },
+    PluginOutViewRemoved {
+        client_id: usize,
+        view_id: u32,
+    },
     PluginRemoved(ChainHost, PluginId),
     PluginAdded(ChainHost, PluginId),
     TrackUpdated(TrackId),

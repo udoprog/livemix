@@ -295,7 +295,10 @@ impl Application {
 
     /// The controllers this desk answers to, written before anything
     /// arrives.
-    pub fn with_controllers(mut self, controllers: Vec<(api::ControllerId, api::Controller)>) -> Self {
+    pub fn with_controllers(
+        mut self,
+        controllers: Vec<(api::ControllerId, api::Controller)>,
+    ) -> Self {
         self.controllers = controllers;
         self
     }

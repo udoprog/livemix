@@ -528,7 +528,6 @@ impl Component for Config {
             }
         });
 
-
         // What a controller is, spelled out: the controllers page is a list, and
         // what a row there means has nowhere to go in a cell. Under the name and
         // colours every target shares, and above nothing — a controller has none of

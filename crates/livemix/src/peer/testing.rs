@@ -336,8 +336,12 @@ impl Machine {
     /// Take up a controller another machine is sharing, and answer the control
     /// port this desk will hear it on.
     pub(crate) fn take_up(&self, device: &api::SharedDevice) -> api::ControllerId {
-        let local =
-            crate::shared::midi_testing::own(&self.shared.shared(), api::MidiProtocol::Raw, None, None);
+        let local = crate::shared::midi_testing::own(
+            &self.shared.shared(),
+            api::MidiProtocol::Raw,
+            None,
+            None,
+        );
 
         let payload = api::Subscription {
             local,
@@ -346,9 +350,10 @@ impl Machine {
         .encode()
         .expect("a subscription encodes");
 
-        self.shared
-            .shared()
-            .set_config(api::Subscription::key(device.machine, device.controller), payload);
+        self.shared.shared().set_config(
+            api::Subscription::key(device.machine, device.controller),
+            payload,
+        );
 
         local
     }
@@ -362,9 +367,10 @@ impl Machine {
         .encode()
         .expect("a subscription encodes");
 
-        self.shared
-            .shared()
-            .set_config(api::Subscription::key(device.machine, device.controller), payload);
+        self.shared.shared().set_config(
+            api::Subscription::key(device.machine, device.controller),
+            payload,
+        );
     }
 
     /// What this machine is, as the machines it is joined to know it.
@@ -1027,11 +1033,11 @@ mod tests {
         // `on_midi_message` again on this one under the name this desk knows it
         // by.
         let turn = |value: u8| {
-            joined
-                .answering
-                .shared
-                .shared()
-                .on_controller_message(device, api::MidiProtocol::Raw, &[0xb0, 7, value]);
+            joined.answering.shared.shared().on_controller_message(
+                device,
+                api::MidiProtocol::Raw,
+                &[0xb0, 7, value],
+            );
         };
 
         // **Turned until it lands, because nothing here is acknowledged.**

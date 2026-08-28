@@ -61,20 +61,10 @@ fn id(input: &str) -> Option<u64> {
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, tag = "type", name_all = "kebab-case")]
 pub enum ControlStrip {
-    Port {
-        direction: Direction,
-        port: PortId,
-    },
-    Send {
-        bus: BusId,
-        port: PortId,
-    },
-    Bus {
-        bus: BusId,
-    },
-    Dca {
-        dca: DcaId,
-    },
+    Port { direction: Direction, port: PortId },
+    Send { bus: BusId, port: PortId },
+    Bus { bus: BusId },
+    Dca { dca: DcaId },
 }
 
 impl ControlStrip {
@@ -263,7 +253,9 @@ pub enum ControlAddress {
         plugin: PluginId,
         key: ConfigKey,
     },
-    Global { control: GlobalControl },
+    Global {
+        control: GlobalControl,
+    },
 }
 
 impl ControlAddress {

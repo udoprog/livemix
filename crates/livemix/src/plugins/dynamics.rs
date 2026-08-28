@@ -1,7 +1,8 @@
 //! The machinery a compressor and an expander share.
 
 use api::MAX_CHANNELS;
-use dsp::{Detector, EnvelopeFollower};
+use dsp::descriptor::expander;
+use dsp::{Detector, EnvelopeFollower, KeyBand, KeyState};
 
 use super::{Aux, Blocks, Control, Ctx, Levels, Signal};
 
@@ -48,6 +49,28 @@ impl Curve {
             Curve::Compressor { threshold, .. } | Curve::Expander { threshold, .. } => threshold,
         }
     }
+
+    /// The same curve with its threshold moved, which is all hysteresis does:
+    /// the shape is untouched and slides, so the knee stays the width the
+    /// control says it is at both of the thresholds the detector switches on.
+    #[inline]
+    fn with_threshold(self, threshold: f32) -> Self {
+        match self {
+            Curve::Compressor { ratio, knee, .. } => Curve::Compressor {
+                threshold,
+                ratio,
+                knee,
+            },
+            Curve::Expander {
+                ratio, knee, range, ..
+            } => Curve::Expander {
+                threshold,
+                ratio,
+                knee,
+                range,
+            },
+        }
+    }
 }
 
 /// Everything decoded from a dynamics plugin's parameters.
@@ -57,9 +80,16 @@ pub(super) struct Config {
     pub(super) attack: f32,
     pub(super) release: f32,
     pub(super) hold: u32,
+    /// How far under the threshold the level must fall before the detector lets
+    /// go. Zero is one threshold both ways, and the plugins that have no such
+    /// control leave it there.
+    pub(super) hysteresis: f32,
     pub(super) makeup: f32,
     pub(super) detector: Detector,
     pub(super) linked: bool,
+    /// The band the detector listens through, which is not the band that comes
+    /// out.
+    pub(super) key: KeyBand,
 }
 
 impl Default for Config {
@@ -73,9 +103,11 @@ impl Default for Config {
             attack: 0.0,
             release: 0.0,
             hold: 0,
+            hysteresis: 0.0,
             makeup: 1.0,
             detector: Detector::Peak,
             linked: true,
+            key: KeyBand::default(),
         }
     }
 }
@@ -84,6 +116,10 @@ impl Default for Config {
 pub(super) struct Shaper {
     followers: [EnvelopeFollower; MAX_CHANNELS],
     hold: [u32; MAX_CHANNELS],
+    /// Which side of its two thresholds each detector last came down on. This
+    /// is what hysteresis is: the answer depends on the previous answer.
+    open: [bool; MAX_CHANNELS],
+    key: [KeyState; MAX_CHANNELS],
     gain: [Vec<f32>; MAX_CHANNELS],
 }
 
@@ -92,6 +128,8 @@ impl Default for Shaper {
         Self {
             followers: [EnvelopeFollower::default(); MAX_CHANNELS],
             hold: [0; MAX_CHANNELS],
+            open: [false; MAX_CHANNELS],
+            key: [KeyState::default(); MAX_CHANNELS],
             // A graph quantum cannot exceed this size. Reserving here keeps a
             // first block, and every later block-size change within the graph's
             // contract, from asking the allocator for memory on the audio
@@ -102,13 +140,20 @@ impl Default for Shaper {
 }
 
 impl Shaper {
-    /// Forget the levels and any hold in progress.
+    /// Forget the levels, the key filters, and any hold in progress.
     pub(super) fn reset(&mut self) {
         for follower in &mut self.followers {
             follower.reset();
         }
 
+        for key in &mut self.key {
+            key.reset();
+        }
+
         self.hold = [0; MAX_CHANNELS];
+        // Shut rather than open: a detector that resumed open would pass the
+        // first block of whatever it was reset for.
+        self.open = [false; MAX_CHANNELS];
     }
 
     /// Compute and apply the gain for one block, reporting the operating point.
@@ -126,11 +171,26 @@ impl Shaper {
             return;
         }
 
+        // Split up front so the detector closures can hold the key filters
+        // while `compute` holds everything else. They are disjoint fields, but
+        // only a destructure says so.
+        let Shaper {
+            followers,
+            hold,
+            open,
+            key,
+            gain: gains,
+        } = self;
+
+        // Decided once per block and copied into the closures, which is what
+        // lets one band drive every channel's own delay memory.
+        let band = config.key;
+
         // Linked detection produces one gain for everything, so only the first
         // slot is filled and every channel reads it.
         let detector_channels = if config.linked { 1 } else { channels };
 
-        for gain in self.gain.iter_mut().take(detector_channels) {
+        for gain in gains.iter_mut().take(detector_channels) {
             // Every element is overwritten below. In particular, do not clear
             // first: that made `resize` fill the entire block with values that
             // were immediately discarded on every cycle.
@@ -144,25 +204,53 @@ impl Shaper {
         // Stereo linking is selected here rather than inside `compute`'s
         // sample loop. The closures are monomorphized, so the common linked and
         // unlinked paths contain no invariant branch per sample.
+        //
+        // The key filter runs inside each closure, per channel and *before* the
+        // linked fold. That order is the whole point: the fold rectifies, so a
+        // filter after it would be a filter on the envelope rather than on the
+        // signal that made it. `KeyBand::process` is two branches on values
+        // that are constant for the block — negligible beside the curve's own
+        // logarithm, and far cheaper than eight copies of these four arms.
         let (peak_input_db, peak_output_db) = match (aux.get(dsp::INPUT_SIDECHAIN), config.linked) {
-            (Control::External(signal), true) => {
-                self.compute(config, detector_channels, |_channel, index| {
+            (Control::External(signal), true) => Self::compute(
+                followers,
+                hold,
+                open,
+                gains,
+                config,
+                detector_channels,
+                |_channel, index| {
                     let mut peak = 0.0f32;
 
                     for channel in 0..MAX_CHANNELS {
-                        peak = peak.max(sample_of(&signal, channel, index).abs());
+                        let sample =
+                            band.process(&mut key[channel], sample_of(&signal, channel, index));
+
+                        peak = peak.max(sample.abs());
                     }
 
                     peak
-                })
-            }
-            (Control::External(signal), false) => {
-                self.compute(config, detector_channels, |channel, index| {
-                    sample_of(&signal, channel, index)
-                })
-            }
-            (Control::Internal, true) => {
-                self.compute(config, detector_channels, |_channel, index| {
+                },
+            ),
+            (Control::External(signal), false) => Self::compute(
+                followers,
+                hold,
+                open,
+                gains,
+                config,
+                detector_channels,
+                |channel, index| {
+                    band.process(&mut key[channel], sample_of(&signal, channel, index))
+                },
+            ),
+            (Control::Internal, true) => Self::compute(
+                followers,
+                hold,
+                open,
+                gains,
+                config,
+                detector_channels,
+                |_channel, index| {
                     let mut peak = 0.0f32;
 
                     for channel in 0..MAX_CHANNELS {
@@ -172,21 +260,29 @@ impl Shaper {
                             .copied()
                             .unwrap_or(0.0);
 
-                        peak = peak.max(sample.abs());
+                        peak = peak.max(band.process(&mut key[channel], sample).abs());
                     }
 
                     peak
-                })
-            }
-            (Control::Internal, false) => {
-                self.compute(config, detector_channels, |channel, index| {
-                    audio
+                },
+            ),
+            (Control::Internal, false) => Self::compute(
+                followers,
+                hold,
+                open,
+                gains,
+                config,
+                detector_channels,
+                |channel, index| {
+                    let sample = audio
                         .get(channel)
                         .and_then(|block| block.get(index))
                         .copied()
-                        .unwrap_or(0.0)
-                })
-            }
+                        .unwrap_or(0.0);
+
+                    band.process(&mut key[channel], sample)
+                },
+            ),
         };
 
         // Where the plugin is sitting on its curve, which is a function of the
@@ -208,7 +304,7 @@ impl Shaper {
             for channel in 0..channels {
                 let source = if config.linked { 0 } else { channel };
 
-                let Some(gain) = self.gain.get(source) else {
+                let Some(gain) = gains.get(source) else {
                     continue;
                 };
 
@@ -226,7 +322,7 @@ impl Shaper {
             for channel in 0..channels {
                 let source = if config.linked { 0 } else { channel };
 
-                let Some(gain) = self.gain.get(source) else {
+                let Some(gain) = gains.get(source) else {
                     continue;
                 };
 
@@ -247,22 +343,32 @@ impl Shaper {
 
     /// Fill the gain arrays from the detector, returning the operating point at
     /// the block's loudest moment.
+    ///
+    /// Takes the state it touches field by field rather than `&mut self`, so
+    /// that the caller's detector closure can keep the key filters.
     fn compute(
-        &mut self,
+        followers: &mut [EnvelopeFollower; MAX_CHANNELS],
+        holds: &mut [u32; MAX_CHANNELS],
+        opens: &mut [bool; MAX_CHANNELS],
+        gains: &mut [Vec<f32>; MAX_CHANNELS],
         config: &Config,
         detector_channels: usize,
         mut detect: impl FnMut(usize, usize) -> f32,
     ) -> (f32, f32) {
-        let curve = PreparedCurve::new(config.curve);
         let mut peak = Peak::new();
 
-        if config.hold == 0 {
+        // Nothing to remember between samples: no hold to run down, and one
+        // threshold rather than two. What a level means does not depend on what
+        // the last one meant, so the curve is the whole story.
+        if config.hold == 0 && config.hysteresis <= 0.0 {
+            let curve = PreparedCurve::new(config.curve);
+
             for channel in 0..detector_channels {
-                let Some(gain) = self.gain.get_mut(channel) else {
+                let Some(gain) = gains.get_mut(channel) else {
                     continue;
                 };
 
-                let follower = &mut self.followers[channel];
+                let follower = &mut followers[channel];
 
                 for (index, gain) in gain.iter_mut().enumerate() {
                     let sample = detect(channel, index);
@@ -272,43 +378,73 @@ impl Shaper {
                     *gain = curve.gain(level, None, &mut peak);
                 }
             }
-        } else {
-            let threshold = Threshold::new(config.curve.threshold());
 
-            for channel in 0..detector_channels {
-                let Some(gain) = self.gain.get_mut(channel) else {
-                    continue;
+            return peak.finish();
+        }
+
+        // One curve and one threshold for each state the detector can be in.
+        // At zero hysteresis the two are the same pair, which is the plain held
+        // curve with a hold counter on it.
+        let closed_db = config.curve.threshold();
+        let open_db = expander::threshold_of(closed_db, config.hysteresis, true);
+
+        let closed_curve = PreparedCurve::new(config.curve);
+        let open_curve = PreparedCurve::new(config.curve.with_threshold(open_db));
+
+        let closed_gate = Threshold::new(closed_db);
+        let open_gate = Threshold::new(open_db);
+
+        for channel in 0..detector_channels {
+            let Some(gain) = gains.get_mut(channel) else {
+                continue;
+            };
+
+            let follower = &mut followers[channel];
+            let hold = &mut holds[channel];
+            let open = &mut opens[channel];
+
+            for (index, gain) in gain.iter_mut().enumerate() {
+                let sample = detect(channel, index);
+                let level =
+                    follower.process(sample, config.detector, config.attack, config.release);
+                let mut input_db = None;
+
+                // **What it takes to stay open is not what it took to open.**
+                // Already through the door, the level is measured against the
+                // lower of the two thresholds, so it has the hysteresis to
+                // spend before the door shuts behind it. That is the thing a
+                // hold cannot do: a hold is a time, and a signal parked on the
+                // threshold outlasts every time there is.
+                *open = if *open {
+                    open_gate.is_at_or_above(level, &mut input_db)
+                } else {
+                    closed_gate.is_at_or_above(level, &mut input_db)
                 };
 
-                let follower = &mut self.followers[channel];
-                let hold = &mut self.hold[channel];
+                let held_open = if *open {
+                    *hold = config.hold;
+                    false
+                } else if *hold > 0 {
+                    *hold -= 1;
+                    // Held open: the curve is ignored for as long as the hold
+                    // lasts, so a gate does not chatter on a signal hovering at
+                    // its threshold.
+                    true
+                } else {
+                    false
+                };
 
-                for (index, gain) in gain.iter_mut().enumerate() {
-                    let sample = detect(channel, index);
-                    let level =
-                        follower.process(sample, config.detector, config.attack, config.release);
-                    let mut input_db = None;
-
-                    let held_open = if threshold.is_at_or_above(level, &mut input_db) {
-                        *hold = config.hold;
-                        false
-                    } else if *hold > 0 {
-                        *hold -= 1;
-                        // Held open: the curve is ignored for as long as the
-                        // hold lasts, so a gate does not chatter on a signal
-                        // hovering at its threshold.
-                        true
-                    } else {
-                        false
-                    };
-
-                    *gain = if held_open {
-                        peak.observe_unity(level);
-                        1.0
-                    } else {
-                        curve.gain(level, input_db, &mut peak)
-                    };
-                }
+                // The curve follows the threshold the detector just judged
+                // itself against. Reading them off the same state is what keeps
+                // the gain continuous across the moment it switches.
+                *gain = if held_open {
+                    peak.observe_unity(level);
+                    1.0
+                } else if *open {
+                    open_curve.gain(level, input_db, &mut peak)
+                } else {
+                    closed_curve.gain(level, input_db, &mut peak)
+                };
             }
         }
 
@@ -566,7 +702,8 @@ pub(super) fn time_samples(ms: f32, ctx: &Ctx) -> u32 {
 #[cfg(test)]
 mod tests {
     use api::MAX_CHANNELS;
-    use dsp::{Detector, EnvelopeFollower};
+    use dsp::descriptor::expander;
+    use dsp::{Detector, EnvelopeFollower, KeyBand};
 
     use super::{Config, Curve, Shaper, Signal};
     use crate::MAX_BLOCK_FRAMES;
@@ -639,6 +776,7 @@ mod tests {
             makeup: 1.0,
             detector: Detector::Peak,
             linked: true,
+            ..Config::default()
         };
 
         // Quiet programme, loud key: the two cannot be confused for each other,
@@ -730,6 +868,7 @@ mod tests {
             makeup,
             detector: Detector::Peak,
             linked: true,
+            ..Config::default()
         };
         let unlinked = Config {
             linked: false,
@@ -774,6 +913,7 @@ mod tests {
             makeup: 1.0,
             detector: Detector::Peak,
             linked: false,
+            ..Config::default()
         };
         let rms = Config {
             detector: Detector::Rms,
@@ -804,6 +944,7 @@ mod tests {
             makeup: 1.0,
             detector: Detector::Peak,
             linked: false,
+            ..Config::default()
         };
         let mut audio = vec![vec![1.0, 0.1, 0.1, 0.1]];
 
@@ -834,6 +975,7 @@ mod tests {
             makeup: 1.0,
             detector: Detector::Peak,
             linked: false,
+            ..Config::default()
         };
         let mut reset = Shaper::default();
         let mut continuous = Shaper::default();
@@ -854,6 +996,142 @@ mod tests {
         assert_close(without_reset[0][0], 0.1);
     }
 
+    /// **The thing a hold cannot do.** A level parked just under the threshold
+    /// outlasts every hold there is, so without hysteresis the gate is shut on
+    /// it; with hysteresis the detector that already opened keeps it open,
+    /// because what it takes to stay open is lower than what it took to open.
+    #[test]
+    fn hysteresis_keeps_a_detector_open_on_a_level_that_falls_just_under() {
+        let curve = Curve::Expander {
+            threshold: -20.0,
+            ratio: dsp::INFINITE_RATIO,
+            knee: 0.0,
+            range: 40.0,
+        };
+
+        // No hold at all, so nothing but hysteresis can hold this open.
+        let config = |hysteresis| Config {
+            curve,
+            attack: 0.0,
+            release: 0.0,
+            hold: 0,
+            hysteresis,
+            ..Config::default()
+        };
+
+        // Loud enough to open, then a hair under the threshold: the level a
+        // gate chatters on.
+        let over = dsp::from_db(-18.0);
+        let under = dsp::from_db(-22.0);
+        let block = || vec![vec![over, over, under, under]];
+
+        let mut plain = Shaper::default();
+        let mut hysteretic = Shaper::default();
+
+        let mut without = block();
+        let mut with = block();
+
+        process(&mut plain, &config(0.0), &mut without);
+        process(&mut hysteretic, &config(6.0), &mut with);
+
+        // Both pass the loud samples untouched.
+        assert_close(without[0][0], over);
+        assert_close(with[0][0], over);
+
+        // Under the threshold the plain gate shuts and the hysteretic one, still
+        // inside its 6 dB of room, does not.
+        assert!(without[0][2].abs() < under * 0.02, "{}", without[0][2]);
+        assert_close(with[0][2], under);
+    }
+
+    /// And it is a *latch*, not a wider threshold: a signal that never opened
+    /// the detector does not get in on the lower one.
+    #[test]
+    fn hysteresis_does_not_open_a_detector_that_was_never_open() {
+        let config = Config {
+            curve: Curve::Expander {
+                threshold: -20.0,
+                ratio: dsp::INFINITE_RATIO,
+                knee: 0.0,
+                range: 40.0,
+            },
+            attack: 0.0,
+            release: 0.0,
+            hold: 0,
+            hysteresis: 6.0,
+            ..Config::default()
+        };
+
+        // Between the two thresholds the whole way, and never above the upper
+        // one: -22 dB is inside the 6 dB of room but never earned it.
+        let under = dsp::from_db(-22.0);
+        let mut audio = vec![vec![under; 8]];
+
+        process(&mut Shaper::default(), &config, &mut audio);
+
+        for (index, sample) in audio[0].iter().enumerate() {
+            assert!(
+                sample.abs() < under * 0.02,
+                "sample {index} got in: {sample}"
+            );
+        }
+    }
+
+    /// A key filter changes what the detector hears and nothing about what comes
+    /// out: the audio is still the audio, and only the decision moves.
+    #[test]
+    fn a_key_low_cut_stops_a_low_tone_from_opening_a_gate() {
+        use core::f32::consts::TAU;
+
+        let curve = Curve::Expander {
+            threshold: -20.0,
+            ratio: dsp::INFINITE_RATIO,
+            knee: 0.0,
+            range: 40.0,
+        };
+
+        // A loud low tone, which is exactly the thing a key low cut is for.
+        let frames = 2_048;
+        let tone: Vec<f32> = (0..frames)
+            .map(|index| (TAU * 60.0 * index as f32 / RATE).sin())
+            .collect();
+
+        let config = |key| Config {
+            curve,
+            attack: dsp::dynamics::time_coeff(1.0, RATE),
+            release: dsp::dynamics::time_coeff(50.0, RATE),
+            hold: 0,
+            key,
+            ..Config::default()
+        };
+
+        let mut open = vec![tone.clone()];
+        let mut filtered = vec![tone.clone()];
+
+        process(
+            &mut Shaper::default(),
+            &config(KeyBand::default()),
+            &mut open,
+        );
+        process(
+            &mut Shaper::default(),
+            &config(KeyBand::new(RATE, 1_000.0, 20_000.0)),
+            &mut filtered,
+        );
+
+        let peak = |block: &[f32]| {
+            block[frames / 2..]
+                .iter()
+                .fold(0.0f32, |a, b| a.max(b.abs()))
+        };
+
+        // Unfiltered, the tone is over the threshold and opens the gate.
+        assert!(peak(&open[0]) > 0.5, "{}", peak(&open[0]));
+        // Behind a 1 kHz low cut the detector never hears it, so the gate stays
+        // shut on the very signal that is passing through it.
+        assert!(peak(&filtered[0]) < 0.05, "{}", peak(&filtered[0]));
+    }
+
     /// A literal copy of the pre-optimization scalar algorithm. Keeping this in
     /// the tests makes link, detector, hold, reporting, and state transitions a
     /// bit-exact oracle for all future hot-path changes.
@@ -861,6 +1139,7 @@ mod tests {
     struct ReferenceShaper {
         followers: [EnvelopeFollower; MAX_CHANNELS],
         hold: [u32; MAX_CHANNELS],
+        open: [bool; MAX_CHANNELS],
     }
 
     impl ReferenceShaper {
@@ -870,6 +1149,7 @@ mod tests {
             }
 
             self.hold = [0; MAX_CHANNELS];
+            self.open = [false; MAX_CHANNELS];
         }
 
         fn process(&mut self, config: &Config, audio: &mut [Vec<f32>]) -> (f32, f32) {
@@ -881,9 +1161,12 @@ mod tests {
             let mut peak_input_db = dsp::SILENCE_DB;
             let mut peak_output_db = dsp::SILENCE_DB;
 
+            let open_db = expander::threshold_of(threshold, config.hysteresis, true);
+
             for channel in 0..detector_channels {
                 let follower = &mut self.followers[channel];
                 let hold = &mut self.hold[channel];
+                let open = &mut self.open[channel];
 
                 for (index, gain) in gain[channel].iter_mut().enumerate() {
                     let sample = if config.linked {
@@ -906,10 +1189,26 @@ mod tests {
                     let level =
                         follower.process(sample, config.detector, config.attack, config.release);
                     let input_db = dsp::to_db(level);
-                    let mut output_db = config.curve.out_db(input_db);
+
+                    // The same Schmitt trigger said the long way: whichever
+                    // threshold this detector's state names decides both
+                    // whether it stays open and which curve it is on.
+                    *open = if *open {
+                        input_db >= open_db
+                    } else {
+                        input_db >= threshold
+                    };
+
+                    let curve = if *open {
+                        config.curve.with_threshold(open_db)
+                    } else {
+                        config.curve
+                    };
+
+                    let mut output_db = curve.out_db(input_db);
 
                     if config.hold > 0 {
-                        if input_db >= threshold {
+                        if *open {
                             *hold = config.hold;
                         } else if *hold > 0 {
                             *hold -= 1;
@@ -1044,40 +1343,45 @@ mod tests {
         for curve in curves {
             for detector in [Detector::Peak, Detector::Rms] {
                 for linked in [false, true] {
-                    let is_expander = matches!(curve, Curve::Expander { .. });
-                    let config = Config {
-                        curve,
-                        attack: 0.37,
-                        release: 0.91,
-                        hold: if is_expander { 5 } else { 0 },
-                        makeup: if is_expander { 0.8 } else { 1.2 },
-                        detector,
-                        linked,
-                    };
-                    let mut optimized = Shaper::default();
-                    let mut reference = ReferenceShaper::default();
+                    for hysteresis in [0.0, 7.0] {
+                        let is_expander = matches!(curve, Curve::Expander { .. });
+                        let config = Config {
+                            curve,
+                            attack: 0.37,
+                            release: 0.91,
+                            hold: if is_expander { 5 } else { 0 },
+                            makeup: if is_expander { 0.8 } else { 1.2 },
+                            detector,
+                            linked,
+                            hysteresis,
+                            key: KeyBand::default(),
+                        };
+                        let mut optimized = Shaper::default();
+                        let mut reference = ReferenceShaper::default();
 
-                    for (block, frames) in [1, 17, 64, 3, 257, 8].into_iter().enumerate() {
-                        if block == 3 {
-                            optimized.reset();
-                            reference.reset();
+                        for (block, frames) in [1, 17, 64, 3, 257, 8].into_iter().enumerate() {
+                            if block == 3 {
+                                optimized.reset();
+                                reference.reset();
+                            }
+
+                            let source = source_block(&config, frames, block);
+                            let mut actual = source.clone();
+                            let mut expected = source;
+                            let actual_levels = process(&mut optimized, &config, &mut actual);
+                            let expected_levels = reference.process(&config, &mut expected);
+                            let context = format!(
+                                "{curve:?}, {detector:?}, linked={linked}, hyst={hysteresis}, block={block}"
+                            );
+
+                            assert_bit_exact(
+                                &actual,
+                                &expected,
+                                actual_levels,
+                                expected_levels,
+                                &context,
+                            );
                         }
-
-                        let source = source_block(&config, frames, block);
-                        let mut actual = source.clone();
-                        let mut expected = source;
-                        let actual_levels = process(&mut optimized, &config, &mut actual);
-                        let expected_levels = reference.process(&config, &mut expected);
-                        let context =
-                            format!("{curve:?}, {detector:?}, linked={linked}, block={block}");
-
-                        assert_bit_exact(
-                            &actual,
-                            &expected,
-                            actual_levels,
-                            expected_levels,
-                            &context,
-                        );
                     }
                 }
             }

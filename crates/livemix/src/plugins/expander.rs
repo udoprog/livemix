@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use api::{PluginKind, Value};
-use dsp::Detector;
 use dsp::descriptor::expander as param;
+use dsp::{Detector, KeyBand};
 
 use super::dynamics::{Config, Curve, Shaper, time_coeff, time_samples};
 use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting};
@@ -35,9 +35,16 @@ impl Plugin for Expander {
             // its threshold, and is why an expander needs it where a compressor
             // does not.
             hold: time_samples(get(param::HOLD), ctx),
+            // Hysteresis is the other half of the same answer, and the half a
+            // hold cannot give: a level parked on the threshold outlasts any
+            // time, and only a second, lower threshold gets it back off.
+            hysteresis: get(param::HYSTERESIS),
             makeup: dsp::from_db(get(param::MAKEUP)),
             detector: Detector::from_index(get(param::DETECTOR).round().max(0.0) as u32),
             linked: get(param::STEREO_LINK) >= 0.5,
+            // Two controls resolving to one thing the audio thread is handed,
+            // decided here where the rate is known rather than per sample.
+            key: KeyBand::new(ctx.rate, get(param::KEY_LOW_CUT), get(param::KEY_HIGH_CUT)),
         };
     }
 
