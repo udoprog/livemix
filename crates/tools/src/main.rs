@@ -67,23 +67,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Regenerate the flag/icon Sass name lists (the Trunk pre_build entry point).
     Scss,
-    /// Regenerate the `iso639` source modules from the committed datasets.
     Iso639,
-    /// Regenerate the `iso3166` source module from the committed dataset.
     Iso3166,
-    /// Regenerate the `locales` source module from the committed dataset.
     Locales,
-    /// Redraw livemix's icon: the tray pixmaps and the frontend's favicon.
     Icons,
-    /// Download the ISO 639-3 dataset into the bundled data file.
     DownloadLanguages,
-    /// Download the ISO 3166-1 dataset into the bundled data file.
     DownloadCountries,
-    /// Download the SimpleLocalize locales dataset into the bundled data file.
     DownloadLocales,
-    /// Download every dataset into its bundled data file.
     DownloadAll,
 }
 
@@ -119,13 +110,6 @@ fn main() -> Result<()> {
 }
 
 /// The workspace root, derived from this crate's manifest dir (`<root>/crates/tools`).
-///
-/// **Read at runtime rather than baked in with `env!`.** A compiled-in path is the path
-/// this crate had when the binary was last *built*, and cargo does not rebuild a binary
-/// whose sources have not changed — so after a worktree is renamed, a cached `tools`
-/// resolves everything against a directory that no longer exists. That surfaced as
-/// [`ensure_submodule`] reporting a submodule missing from a path nobody recognised, and
-/// prescribing a `git submodule update` that fixed nothing.
 fn workspace_root() -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os("CARGO_MANIFEST_DIR") {
         if let Some(root) = Path::new(&dir).ancestors().nth(2) {
@@ -148,16 +132,6 @@ fn workspace_root() -> Result<PathBuf> {
 
 /// The fallback itself: the nearest enclosing directory that looks like the root, starting
 /// at `from` and walking upwards.
-///
-/// **Split out from [`workspace_root`] so that it can be tested at all.** What is left up
-/// there is two lines of environment; everything with an answer worth checking is here,
-/// and here it takes its starting point as an argument rather than reading the process's.
-/// The alternative — a test that removes `CARGO_MANIFEST_DIR` and calls the whole thing —
-/// mutates process-wide state in a threaded runner, which makes it a test that has to be
-/// the only one of its kind and goes quietly wrong when somebody adds a second.
-///
-/// `from` itself counts, since [`Path::ancestors`] begins there: a tool run from the root
-/// is at the root.
 fn search(from: &Path) -> Option<PathBuf> {
     from.ancestors()
         .find(|dir| is_root(dir))
@@ -166,10 +140,6 @@ fn search(from: &Path) -> Option<PathBuf> {
 
 /// Whether this directory is the workspace root: the workspace manifest *beside the crates
 /// it names*.
-///
-/// Neither half alone, because each is something the walk meets on the way up by accident
-/// — every crate in the tree has a `Cargo.toml`, and `crates` is a common enough name to
-/// belong to somebody else.
 fn is_root(dir: &Path) -> bool {
     dir.join("Cargo.toml").is_file() && dir.join("crates").is_dir()
 }
@@ -194,11 +164,6 @@ fn ensure_submodule(root: &Path, probe: &str) -> Result<PathBuf> {
 /// before every frontend build the browser suite makes and every one a
 /// `trunk serve` makes while a stylesheet is being worked on — where the rest of
 /// these are run by hand, once, when an input changes.
-///
-/// So it asks first. `write_file` already declines to *write* an unchanged file
-/// (which is what keeps Trunk's own watcher from looping), but the three
-/// directories are read and the three lists built either way, and none of that
-/// is work anybody asked for.
 fn generate_scss(root: &Path) -> Result<()> {
     let flags_dir = ensure_submodule(root, FLAG_ICONS_DIR)?;
     let icons_dir = ensure_submodule(root, HEROICONS_DIR)?;
@@ -288,20 +253,6 @@ fn generate_locales(root: &Path) -> Result<()> {
 }
 
 /// Redraw livemix's icon everywhere it is used.
-///
-/// One drawing, several renderings. The tray gets a PNG per level per size, since
-/// a host wants a choice of sizes and the icon carries the level; Windows gets an
-/// `.ico` of the same picture at the sizes its shell picks between; everything
-/// else gets markup, which scales itself.
-///
-/// The favicon is drawn at `Level::Clear` rather than at whatever the DSP is
-/// doing. A tray icon is tinted because it is the only thing on screen saying
-/// so; a tab is not, and a tab going red while the page behind it already said
-/// as much would only be shouting. `Level::Clear` is the mixer's own colour, and
-/// matches `$success-color` in the stylesheet.
-///
-/// The GNOME extension is the tray, so it gets the whole set: its panel icon
-/// *is* the thing on screen saying how the DSP is doing.
 fn generate_icons(root: &Path) -> Result<()> {
     let svg = icon::svg(systray::Level::Clear);
     write_file(&root.join(FAVICON_SVG), &svg)?;
@@ -336,10 +287,6 @@ fn gnome_icon_file(level: systray::Level) -> String {
 }
 
 /// The module which embeds those PNGs and hands them to `systray`.
-///
-/// It carries no width or height: a PNG states its own size, and `from_png`
-/// reads it, so there is nothing here that could come to disagree with the file
-/// beside it.
 fn tray_icons_module() -> String {
     use std::fmt::Write;
 
@@ -462,16 +409,6 @@ fn read_input(root: &Path, relative: &str) -> Result<String> {
 }
 
 /// Whether anything under `inputs` has moved since `outputs` were written.
-///
-/// mtimes rather than content, which is the one thing that would be *certain*:
-/// hashing a few hundred SVGs to decide whether to read a few hundred SVGs is
-/// the work this is here to skip. A missing output, or a clock that cannot be
-/// read, answers yes — the safe way round to be wrong is the one that
-/// regenerates.
-///
-/// **Directories are stamped as well as the files in them**, which is what makes
-/// a *removed* icon count: deleting one leaves every surviving file older than
-/// the generated list, and only the directory says otherwise.
 fn stale(inputs: &[&Path], outputs: &[PathBuf]) -> Result<bool> {
     let mut written = None::<SystemTime>;
 
@@ -502,10 +439,6 @@ fn stale(inputs: &[&Path], outputs: &[PathBuf]) -> Result<bool> {
 }
 
 /// Whether `path`, or anything under it, was touched after `written`.
-///
-/// Answers as soon as it finds one, so the ordinary case — something changed —
-/// is not a walk of every icon in the tree, and the skipping case is the only
-/// one that pays for the whole walk.
 fn newer_than(path: &Path, written: SystemTime) -> Result<bool> {
     let Ok(meta) = fs::metadata(path) else {
         // An input that is not there is not a reason to regenerate: the
@@ -570,17 +503,6 @@ mod tests {
     }
 
     /// The same, for a *directory*, which is what says an icon has been removed.
-    ///
-    /// **A directory is not opened the way a file is on Windows.** `CreateFile`
-    /// refuses one outright unless it is told to expect it — that is what
-    /// `FILE_FLAG_BACKUP_SEMANTICS` says, despite its name having nothing to do
-    /// with backups — and asking for write access to a directory is refused as
-    /// well, so what is asked for is the one right the call actually needs.
-    ///
-    /// Opening it as an ordinary file is what this did, which meant the whole of
-    /// `cargo test -p tools` failed on Windows with "Access is denied" while the
-    /// code under test was fine: `stale` reads these times through `metadata`,
-    /// which has never needed a handle.
     #[cfg(windows)]
     fn stamp_dir(path: &std::path::Path, at: SystemTime) {
         use std::os::windows::fs::OpenOptionsExt;
@@ -648,11 +570,6 @@ mod tests {
     /// of what it is for: `tools` run as a binary rather than through cargo has
     /// no manifest dir to work back from, and where it was started is the only
     /// clue left.
-    ///
-    /// The deep case is the one worth pinning: the `CARGO_MANIFEST_DIR` branch
-    /// above goes up exactly twice, and is right about every member today only
-    /// because every member sits at `crates/<name>`. The walk does not have to
-    /// know that, and this says so.
     #[test]
     fn the_root_is_found_by_walking_up_to_it() {
         let dir = tempfile::tempdir().expect("a temporary directory");
