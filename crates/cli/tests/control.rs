@@ -1,11 +1,4 @@
 //! The tool against a real livemix.
-//!
-//! **Started in-process, on a database in memory**, which is the browser suite's
-//! own trick (`crates/e2e`): the audio backend is off, the configuration is a
-//! `file:…?mode=memory&cache=shared` SQLite database, and nothing here reads or
-//! writes the developer's own mixer. What is under test is the whole round trip
-//! — a socket, the negotiated format, the burst of state, a request going back —
-//! because everything this crate does that could be wrong is on that path.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
