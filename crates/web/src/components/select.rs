@@ -26,36 +26,12 @@ use crate::components::ControlAddress;
 use crate::ui::ContextMenu;
 
 /// One answer a [`Select`] offers.
-///
-/// Carried as data rather than asked of a trait, because what an answer is
-/// *called* is the caller's business in every case and only sometimes the
-/// value's: a tap point names itself, a ballistics rate is a message key
-/// resolved against the reader's language, and a headroom is a number with a
-/// unit on it that is the same in every language there is.
 #[derive(Clone, PartialEq)]
 pub(crate) struct Choice<T> {
     pub(crate) value: T,
     pub(crate) label: AttrValue,
-    /// A picture of it, for the answers that have one. Drawn beside the label in
-    /// the menu, and on the button when this is the answer.
     pub(crate) glyph: Option<Html>,
-    /// What this answer is called by something naming *one* of them, as
-    /// `data-choice`. A browser test reaching for a particular answer, which it
-    /// cannot do by the label without knowing the reader's language.
     pub(crate) key: Option<AttrValue>,
-    /// What this answer *does*, for the answers whose label cannot say it.
-    ///
-    /// **Some sets of choices are unreadable without one.** The MIDI mapping
-    /// window offers three encoder dialects — two's complement, sign and
-    /// magnitude, offset by 64 — and those are the names of *encodings*. A
-    /// person mapping a knob knows which knob it is, not which of three ways its
-    /// manufacturer chose to spell a step, so the labels ask a question nobody
-    /// can answer from the desk.
-    ///
-    /// Drawn as the option's `title`, so it is there on hover for the reader who
-    /// needs it and out of the way of the one who does not. Say what can be
-    /// *observed* — which way the value moves, what happens at the ends — rather
-    /// than what the encoding is called.
     pub(crate) hint: Option<AttrValue>,
 }
 
@@ -97,45 +73,18 @@ impl<T> Choice<T> {
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props<T: PartialEq + Clone + 'static> {
-    /// What is set now. An answer that is none of [`Props::options`] leaves the
-    /// button naming nothing, which is a caller that has resolved its sentinel
-    /// somewhere other than here; see `TapSelect`, which resolves before it
-    /// asks.
     pub(crate) current: T,
     pub(crate) options: Vec<Choice<T>>,
-    /// The heading of the menu, which is also what the button is called: it is
-    /// the same question asked twice, once as a reading and once as a list.
     pub(crate) prompt: AttrValue,
-    /// The sentence explaining the choice, behind the mark in the menu's
-    /// heading. Not on the button, for the reason it is not a line of prose in
-    /// the menu either; see [`ContextMenu`]'s own `help`.
     #[prop_or_default]
     pub(crate) help: Option<AttrValue>,
     pub(crate) onchange: Callback<T>,
-    /// Which control this button *is*, for a surface to borrow and the
-    /// right-click menu to find by walking up from what was pressed. `None` on a
-    /// form row that is a setting and nothing a hand reaches for mid-mix.
     #[prop_or_default]
     pub(crate) address: Option<ControlAddress>,
-    /// What a browser test presses it by. The setting's own key, on the pages
-    /// that have one.
     #[prop_or_default]
     pub(crate) test: Option<AttrValue>,
-    /// A shape the button takes instead of the form's: see
-    /// [`crate::components::TapSelect`], which draws its glyph alone on a
-    /// strip's rail where a row is one control wide.
     #[prop_or_default]
     pub(crate) button: Option<Callback<Face, Html>>,
-    /// More of the menu, under the answers, for a set that is *nearly* closed: a
-    /// field for a value none of them names. See
-    /// [`crate::components::NumberSelect`], which is this filled in for a
-    /// number.
-    ///
-    /// Handed the same close choosing a row is wrapped in, so committing what
-    /// was typed puts the menu away exactly as picking does — one gesture, one
-    /// answer, one menu going down. Drawn by the caller for the reason
-    /// [`Props::button`] is: what a typed answer *is* differs every time, where
-    /// the list around it does not.
     #[prop_or_default]
     pub(crate) extra: Option<Callback<Callback<()>, Html>>,
 }
@@ -144,7 +93,6 @@ pub(crate) struct Props<T: PartialEq + Clone + 'static> {
 /// is drawn from.
 #[derive(Clone, PartialEq)]
 pub(crate) struct Face {
-    /// Whether the menu is up, so a button standing for it can say so.
     pub(crate) open: bool,
     pub(crate) onclick: Callback<MouseEvent>,
     pub(crate) anchor: NodeRef,
@@ -242,25 +190,6 @@ where
 }
 
 /// The list of answers itself, as the run of rows a menu holds.
-///
-/// **The one place a chooseable row is drawn.** [`Select`] puts it in the menu
-/// its own button opens; a caller that places its own menu — a lane's tap point,
-/// which opens where the pointer is rather than under a button — calls this
-/// instead and gets the same rows. Two drawings of one list is how a tap point
-/// in a form and a tap point in a lane's menu come to be two controls.
-/// Put the answer in force on the list, where it is not already one of the
-/// choices.
-///
-/// **A nearly closed set is one whose answer need not be among its choices** —
-/// that is precisely what the field under them is for — and [`Select`] names its
-/// answer by *looking it up*, so a typed one leaves the button blank. Which is
-/// what it did: the surface's column count and the clock's buffer size both went
-/// nameless the moment somebody typed one, and the control then read as having
-/// lost the setting rather than as holding an answer it could not spell.
-///
-/// Inserted in order rather than appended, because a list of numbers is read as a
-/// scale and a typed 300 belongs between 256 and 512. Callers therefore hand this
-/// a sorted list, which every one of them is building anyway.
 pub(crate) fn include_current<T>(
     options: &mut Vec<Choice<T>>,
     current: T,
