@@ -6,23 +6,12 @@ use crate::l10n::L10n;
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    /// The setting currently selected.
     pub(crate) value: MidiMeter,
     pub(crate) onchange: Callback<MidiMeter>,
 }
 
 /// Whether a strip draws a MIDI meter beside its audio one, as the one button
 /// every closed choice in the application is.
-///
-/// **A `Select` rather than a `Switch`, because there are three answers and one
-/// of them is a deferral.** `Auto` is not "off": it is the strip declining to be
-/// told, and reading the channel's own signal instead. A two-state switch would
-/// have to pick one of the other two to stand for it, and whichever it picked
-/// would be a lie on half the desk.
-///
-/// Each answer carries its own hint, since what separates them is not what they
-/// *are* but what each does to a channel that already carries the other thing;
-/// see [`MidiMeter`], which is where that rule lives.
 #[function_component]
 pub(crate) fn MidiSelect(props: &Props) -> Html {
     let l10n = use_context::<L10n>().expect("missing l10n");
