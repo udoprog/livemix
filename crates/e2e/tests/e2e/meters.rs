@@ -1,16 +1,4 @@
 //! What a meter says, as opposed to where it stands.
-//!
-//! **The suite could already find a meter and never ask what it said.** Ports
-//! elsewhere in here count the bars on a strip, check a mono run is as wide as a
-//! stereo pair, and check the run sits left of the fader — so a meter has always
-//! been selectable. What nothing could see was the two things a meter *is*:
-//! which mapping it reads its level through, and where its bar got to.
-//!
-//! That is not a hypothetical gap. A MIDI meter is drawn by three different
-//! views, and the flag that makes it one was missing from two of them for as
-//! long as those views existed. Every unit test passed the whole time, because
-//! a unit test cannot see the page: the property was simply never passed, so
-//! there was nothing on either side of the seam to disagree.
 
 use e2e::prelude::*;
 
@@ -51,10 +39,6 @@ const SIDE_MIDI_BARS: &str =
 
 /// Unlock the controller, make one audio input and one MIDI input, and lock it
 /// again.
-///
-/// The MIDI one second, so that "the last strip added" and "the MIDI strip"
-/// cannot be the same accident: an assertion that counts one of each would pass
-/// on a page that had labelled every meter alike if there were only ever one.
 async fn add_both(driver: &mut TestDriver) -> Result<()> {
     driver.find_one_by(EDIT).await?.click().await?;
 
@@ -72,14 +56,6 @@ async fn add_both(driver: &mut TestDriver) -> Result<()> {
 }
 
 /// **A MIDI channel is metered as MIDI, and an audio channel beside it is not.**
-///
-/// The two together rather than the MIDI one alone: what makes this a reading is
-/// that the page tells them apart, and a page that had marked *every* meter as
-/// MIDI would pass a test that only ever looked at the MIDI strip.
-///
-/// Both are mono, so each strip draws exactly one bar — which is what makes the
-/// count assertable rather than a matter of how many channels a port happened to
-/// be given.
 #[tracing::instrument(skip_all)]
 pub async fn a_midi_channel_is_metered_as_midi_and_an_audio_one_is_not(
     driver: &mut TestDriver,
@@ -97,12 +73,6 @@ pub async fn a_midi_channel_is_metered_as_midi_and_an_audio_one_is_not(
 
 /// **The same channel is metered as MIDI in the routing matrix**, which is where
 /// it was not.
-///
-/// A strip and a matrix row are two drawings of one channel, and this is the
-/// pair that disagreed: the mixer strip passed the flag and the matrix had
-/// nowhere to pass it to. Asserted through the matrix's own bars rather than by
-/// counting every meter on the page, since the strips behind the window are
-/// still on it and would answer the same selector.
 #[tracing::instrument(skip_all)]
 pub async fn a_midi_channel_is_metered_as_midi_in_the_matrix(
     driver: &mut TestDriver,
@@ -141,23 +111,6 @@ pub async fn a_midi_channel_is_metered_as_midi_in_the_matrix(
 
 /// **What a bar reads reaches the browser at all**, which is the half of a meter
 /// nothing could see.
-///
-/// A modest assertion on purpose. The suite runs livemix `without_audio`, so
-/// every level published is silence and every bar is where silence puts it —
-/// which for an audio meter is the bottom, and for a MIDI meter is *also* the
-/// bottom, since a velocity of zero is the one reading exempt from that meter's
-/// floor. So what is provable here is that the reading is published, is a
-/// number, and is the number silence should draw.
-///
-/// **Moving one is the other half of this item and needs a fixture that does not
-/// exist.** A level is written by the audio thread into a lock-free cell, and a
-/// session here has no audio thread — the same shape as the DSP panel's timings
-/// and the graph, both of which had to be seeded before a browser could reach
-/// them. Seeding this one is harder than either, because a meter is keyed by
-/// `SampleTarget` and a desk port's id is `PortId::random()`: a fixture running
-/// before the browser has pressed Add cannot name a port that does not exist
-/// yet. That is a design question rather than a missing line, so it is left
-/// stated rather than guessed at.
 #[tracing::instrument(skip_all)]
 pub async fn a_meter_publishes_its_reading_to_the_page(
     driver: &mut TestDriver,
@@ -193,22 +146,6 @@ const MIDI_OPTIONS: &str = "[data-test='select-option']";
 
 /// **A channel can be told it carries MIDI**, and then it draws the band whether
 /// or not anything livemix can see says so.
-///
-/// This is the whole reason the setting exists rather than a rule. Nothing that
-/// is *routed* can put MIDI on an audio channel — the matrix will not join the
-/// two signals, which
-/// `routing::a_midi_source_and_an_audio_bus_do_not_join` is about — so a
-/// channel played into by something livemix has no port for has no way to say
-/// so except by being told.
-///
-/// **Beside and not instead**: the audio bar is still there afterwards, because
-/// the strip has a level *and* is being played into. A setting that swapped one
-/// reading for the other would be trading away the one that was already right.
-///
-/// Reloaded at the end for the reason `buses::a_strip_is_offered_to_the_desktop`
-/// is: this is a keyed row rather than a column, and `Auto` is a written zero
-/// rather than a missing one, so a strip told either thing has to still be
-/// saying it after a restart.
 #[tracing::instrument(skip_all)]
 pub async fn a_channel_can_be_told_it_carries_midi(
     driver: &mut TestDriver,
