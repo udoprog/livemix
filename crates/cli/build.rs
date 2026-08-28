@@ -1,10 +1,5 @@
 //! Generate the client half of the tray's own interface, which is how a mixer
 //! that was given a port by the operating system is found at all.
-//!
-//! **The description is `crates/systray`'s and is read from there**, rather than
-//! copied: it is one interface, and the two ends of it are generated from the
-//! one file. A copy is a second answer to what livemix publishes, and the first
-//! thing to drift.
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo::rerun-if-changed=../systray/interfaces");
