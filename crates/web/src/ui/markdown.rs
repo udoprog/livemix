@@ -1,21 +1,4 @@
 //! Markdown, rendered into the virtual DOM rather than into a string of HTML.
-//!
-//! **Nothing here produces markup for the browser to parse.** Yew can be handed
-//! raw HTML, and that would have been three lines against `pulldown_cmark::html`
-//! — but then every document livemix draws would be a document livemix executes,
-//! and the difference between prose it ships and prose it merely read from
-//! somewhere would come down to nobody having made a mistake yet. Events go
-//! straight to [`VTag`]s, so a tag with no arm here simply does not appear.
-//!
-//! That is also why `Event::Html` and `Event::InlineHtml` are dropped rather
-//! than passed through: a `<script>` in a markdown file has to be a no-op, not
-//! a decision made at the far end.
-//!
-//! Images are **not** fetched. A document names one and the caller says what
-//! that name resolves to (see [`Links`]); a name it does not answer for draws
-//! nothing at all, so a document cannot reach off the page for a picture. A
-//! *link* is the same arrangement: a destination the caller claims is drawn as a
-//! press that goes there, and everything else as a link that leaves.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -26,19 +9,12 @@ use yew::prelude::*;
 use yew::virtual_dom::{VList, VNode, VTag, VText};
 
 /// What is being built, innermost last.
-///
-/// An image is not a tag under construction: pulldown states one as a *span*
-/// whose text is the alt text, so what arrives between its ends is a caption
-/// rather than children, and it is collected as a string.
 enum Frame {
     Tag(VTag),
     Image {
         src: Option<AttrValue>,
         alt: String,
     },
-    /// A fenced block the caller draws rather than the renderer: what arrives
-    /// between its ends is the *name* of what to draw, collected as a string for
-    /// the reason an image's alt text is.
     Demo {
         name: String,
     },
@@ -48,54 +24,25 @@ enum Frame {
 struct Builder<'a> {
     root: VList,
     stack: Vec<Frame>,
-    /// Whether the row being built is the table's heading row, which is the one
-    /// thing a cell cannot tell from its own event.
     heading_row: bool,
     links: &'a Links<'a>,
     highlight: Option<&'a Highlight<'a>>,
-    /// How many runs have been drawn, which is what tells one occurrence from
-    /// the next; see [`Highlight`].
     run: usize,
 }
 
 /// What a search has found on the page being drawn, and which of those the
 /// reader has been sent to.
-///
-/// The `needle` is matched inside one run at a time — the unit [`runs`]
-/// answers in, so what is counted and what is marked cannot disagree.
 pub(crate) struct Highlight<'a> {
     pub(crate) needle: &'a str,
-    /// Which occurrence *on this page* is the one being jumped to, counted in
-    /// the order they are drawn.
     pub(crate) at: usize,
-    /// Where that one is, so the page can be scrolled to it.
     pub(crate) anchor: &'a NodeRef,
-    /// How many occurrences have been drawn so far. Held by the caller because
-    /// a run is drawn from `&self`, and the count has to survive the whole
-    /// document rather than one run of it.
     pub(crate) seen: &'a Cell<usize>,
 }
 
 /// What a document is allowed to reach for, and what each of those resolves to.
-///
-/// A parameter rather than a lookup in here because *what exists* is the
-/// caller's business; this only knows that a document may ask.
 pub(crate) struct Links<'a> {
-    /// What a name in an image reference stands for — a `src` attribute,
-    /// whatever form it takes — and `None` for a name it does not know.
     pub(crate) image: &'a dyn Fn(&str) -> Option<AttrValue>,
-    /// What a link destination means *inside the application*, if anything.
-    ///
-    /// A destination this answers is drawn as a press rather than as an address:
-    /// see [`Tag::Link`]'s arm for why nothing here ever navigates.
     pub(crate) go: &'a dyn Fn(&str) -> Option<Callback<MouseEvent>>,
-    /// What a ```` ```livemix ```` block names, if the caller draws it.
-    ///
-    /// **A demo is a fenced code block on purpose.** Everything that reads
-    /// markdown understands one, so a page that names a demo still reads
-    /// everywhere else as a short block saying what would have been there — and
-    /// a name this does not answer for is drawn as exactly that, rather than
-    /// vanishing.
     pub(crate) demo: &'a dyn Fn(&str) -> Option<Html>,
 }
 
@@ -257,14 +204,6 @@ fn heading(level: HeadingLevel) -> &'static str {
 }
 
 /// Render `source` as markdown.
-///
-/// What the document may reach for is [`Links`], which is the caller's business
-/// rather than this module's.
-/// How a document is read, said once.
-///
-/// Shared by [`render`] and [`runs`] rather than written twice, because the two
-/// have to agree about what a document contains: a search that found a phrase
-/// the renderer never draws is a search that jumps to nothing.
 fn parser(source: &str) -> Parser<'_> {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
@@ -274,14 +213,6 @@ fn parser(source: &str) -> Parser<'_> {
 }
 
 /// Every run of text a document renders, in the order it is drawn.
-///
-/// **The unit a search works in.** A run is one text node, which is what the
-/// renderer draws and therefore what it can mark: a phrase straddling two of
-/// them — half inside `**bold**` — is not found, and that is the honest cost of
-/// the count and the highlighting being the same answer rather than two.
-///
-/// The markup itself is not searchable, which is the point: a reader looking for
-/// "mixer" means the word, not the `](mixer)` that links to the page.
 pub(crate) fn runs(source: &str) -> Vec<String> {
     parser(source)
         .filter_map(|event| match event {
@@ -649,11 +580,6 @@ mod tests {
     /// The text survives whatever the markup around it did.
     /// **A demo is a fenced block the caller draws**, and a fence nobody answers
     /// for is drawn as the block it was written as.
-    ///
-    /// The fallback is the point: a page naming a demo this build has none of
-    /// says so, where a hole would leave a paragraph pointing at nothing. It is
-    /// also what makes the same page readable in anything else that renders
-    /// markdown.
     #[test]
     fn a_demo_is_a_fence_the_caller_draws() {
         let source = "```livemix\nrouting\n```\n";
