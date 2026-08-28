@@ -1,70 +1,43 @@
 //! The mixer over WASAPI.
 //!
-//! **The cycle runs and the desk is wired to it.** The COM plumbing, endpoint
-//! enumeration, event-driven shared-mode streams, a
+//! COM plumbing, endpoint enumeration, event-driven shared-mode streams, a
 //! [`Transport`](crate::mixer::Transport) over their buffers, a wait that drives
 //! [`Processor::process`] from the device's own clock, and a control plane that
-//! binds a livemix strip to an endpoint through the same patchbay rules the
-//! PipeWire backend uses — see `super::control`.
+//! binds a strip to an endpoint through the same patchbay rules the PipeWire
+//! backend uses; see `super::control`.
 //!
-//! The other direction is **half** answered. livemix opens endpoints; it does
-//! not yet *offer* one, so nothing on the machine can send audio to livemix by
-//! name the way it can under PipeWire — but every render endpoint is also
-//! published as a source carrying what is being played to it, which gets the
-//! desktop's audio in without a driver. See the open question below for what
-//! that does not do.
+//! # How this differs from the PipeWire backend
 //!
-//! # How this differs from the PipeWire backend, which is the whole difficulty
-//!
-//! Under PipeWire livemix is a *node in a graph*. It publishes a port per strip,
-//! anything on the machine may link to it, and the daemon owns the clock and says
-//! when to run. Almost everything in `super::pipewire` follows from that: the
-//! device nodes it publishes so a desktop's device list has somewhere to send
-//! audio, the link reconciler that keeps stored wiring standing against a graph
-//! that changes underneath it, the patchbay that shows it all.
-//!
-//! WASAPI has none of that. There are endpoints, and a process either opens one
-//! or does not. The patchbay is answered anyway: `super::publish` puts every
-//! endpoint into the graph model in the vocabulary the rules are written in, so
-//! a rule drawn on Windows matches an endpoint the same way it matches a
+//! Under PipeWire livemix is a node in a graph: it publishes a port per strip,
+//! anything may link to it, and the daemon owns the clock. WASAPI has none of
+//! that — there are endpoints, and a process either opens one or does not.
+//! `super::publish` puts every endpoint into the graph model in the vocabulary
+//! the rules are written in, so a rule matches an endpoint the way it matches a
 //! PipeWire node, and `super::control` opens what it matched.
 //!
-//! The other direction was the open design question, and **the first of its
-//! three answers is in**:
+//! The other direction — something on the machine sending audio *to* livemix by
+//! name — has three possible answers, of which the first is in:
 //!
-//! - Loopback capture (`AUDCLNT_STREAMFLAGS_LOOPBACK`) takes what is being played
-//!   to an endpoint. **Done**: every render endpoint is published a second time
-//!   as a source (see `api::graph::LOOPBACK_SUFFIX`), so a strip can be fed by
-//!   whatever the desktop is playing, with no driver. What it does not do is
-//!   separate one application from another — it is all of it, as one stream per
-//!   device.
-//! - Per-application capture (`ActivateAudioInterfaceAsync` with a process loop-
-//!   back activation) does separate them, at the cost of a newer API and an
-//!   asynchronous activation path. Additive to the above rather than a
-//!   replacement for it.
-//! - A virtual device would let applications send to livemix by name, the way the
-//!   PipeWire backend's device nodes do — and needs a driver, which is a
-//!   different kind of project.
+//! - Loopback capture (`AUDCLNT_STREAMFLAGS_LOOPBACK`) takes what is played to an
+//!   endpoint. Done: every render endpoint is published a second time as a source
+//!   (`api::graph::LOOPBACK_SUFFIX`). It does not separate one application from
+//!   another.
+//! - Per-application capture does separate them, at the cost of a newer API and
+//!   an asynchronous activation path. Additive rather than a replacement.
+//! - A virtual device would let applications send by name, and needs a driver.
 //!
-//! Whichever it is, the *binding* it produces — this strip reads that endpoint —
-//! is what `super::control` already reconciles, which is why the first of them
-//! cost almost nothing above the endpoint itself.
+//! The binding each produces is what `super::control` already reconciles.
 //!
 //! # The wait
 //!
 //! One `WaitForMultipleObjects` over three kinds of handle: the shutdown
 //! doorbell, the notify doorbell, and one event per open stream. The doorbells
 //! are manual-reset and cleared by [`Wake::take`]; the stream events are
-//! auto-reset and consumed by the wait itself. That is the whole reason
-//! [`crate::wake`] exists as a platform type rather than a channel: on Linux both
-//! doorbells go into the same poller as the graph, and here they go into the same
-//! wait as the device.
-//!
-//! **Which handle fired is deliberately not asked.** The wait reports one index,
-//! but a wake means *something* moved, and both doorbells answer for themselves
-//! through `take`. Pumping the endpoints unconditionally costs two cheap calls
-//! and removes a whole class of bug where a second stream signalled while the
-//! first was being reported and its block sat until the next wake.
+//! auto-reset and consumed by the wait. That is why [`crate::wake`] is a platform
+//! type rather than a channel. Which handle fired is deliberately not asked: a
+//! wake means something moved, and pumping the endpoints unconditionally costs
+//! two cheap calls and removes a class of bug where a second stream signalled
+//! while the first was being reported.
 
 mod com;
 mod control;
@@ -94,55 +67,26 @@ use self::stream::{Rate, Stream};
 use self::transport::{Carried, Endpoints};
 
 /// How many handles one wait may cover, which the kernel fixes at 64.
-///
-/// Two of them are the doorbells, so this is 62 streams — far past anything a
-/// desk will open, and checked rather than assumed because going over it is a
-/// failed wait rather than a truncated one.
 const MAXIMUM_WAIT: usize = 64;
 
 /// What to run at when there is no render endpoint to take a clock from.
-///
-/// A desk with nothing patched to a playback device, or a machine with none,
-/// where the desk still has to run: strips still meter, tracks still record,
-/// and a rate has to be some number for any of that to be true. Where nothing
-/// signals on such a desk these two are also what the wait times out at and
-/// what paces the cycles it wakes for — see [`transport::Endpoints::timeout`].
 const FALLBACK_RATE: u32 = 48_000;
 const FALLBACK_DURATION: usize = 480;
 
 /// The mixer as a WASAPI client.
 pub(crate) struct AudioBackend<'a> {
-    /// Dropped last of the COM state, and only because it is declared last: the
-    /// apartment has to outlive every interface pointer taken inside it.
     #[expect(dead_code, reason = "held for its lifetime, not read")]
     apartment: Apartment,
     devices: Devices,
-    /// What has been put into the patchbay, so a later pass can take back what
-    /// is no longer there. See `publish`.
     publisher: publish::Publisher,
     inner: Processor,
     shutdown: &'a Wake,
     notify: &'a Wake,
     client: &'a SharedClient,
-    /// What the open streams were opened against, so a different answer being
-    /// wanted is noticed as a *change*. See [`Against`].
     against: Against,
-    /// The thread that opens endpoints and asks the machine what it has, so
-    /// that neither is done between two cycles. See [`opener`].
     opener: Opener,
-    /// Whether the machine has been asked what it has and has not yet
-    /// answered, so a run of device events is one question rather than one
-    /// each.
     describing: bool,
-    /// Whether the answer, when it comes, is a reason to patch the desk again
-    /// whatever it says: an endpoint arrived, went, or became the default. A
-    /// property change is not, unless the answer shows something moved. See
-    /// [`notify::Change`].
     describe_repatch: bool,
-    /// Unused here, and it is not clear it ever will be: an icon is something a
-    /// device published to a desktop's device list, and livemix does not publish
-    /// devices on Windows. Kept so the platform contract is one signature rather
-    /// than one per target.
     #[expect(dead_code, reason = "part of the contract, not of this platform")]
     icon: Option<String>,
 }
@@ -154,14 +98,9 @@ impl<'a> AudioBackend<'a> {
         client: &'a SharedClient,
         icon: Option<String>,
     ) -> Result<Self> {
-        // Before anything else, and on this thread: an apartment is a property
-        // of the thread that entered it, and every interface below is reached
-        // from inside this one.
-        //
-        // Multithreaded, which is what WASAPI wants and what a thread with no
-        // message pump can honestly claim: a single-threaded apartment promises
-        // to dispatch window messages, and the audio thread is precisely the
-        // thread that will never do that.
+        // Before anything else and on this thread: an apartment belongs to the
+        // thread that entered it. Multithreaded, which is what a thread with no
+        // message pump can honestly claim.
         let apartment = Apartment::enter(Threading::Multi)?;
         let devices = Devices::new()?;
 
@@ -196,12 +135,6 @@ impl<'a> AudioBackend<'a> {
     }
 
     /// Run the audio backend, returning when it is asked to shut down.
-    ///
-    /// **Two loops, because patching changes what is open.** A binding names an
-    /// endpoint, and an endpoint is a stream with an event the wait is built
-    /// over — so a strip patched somewhere new means different streams and a
-    /// different wait. The outer loop opens what the desk currently asks for; the
-    /// inner one runs cycles until that answer changes.
     pub(crate) fn run(&mut self) -> Result<()> {
         // **On this thread, and only this thread can ask.** See [`Scheduling`],
         // which is what follows the setting; held across the patching loop so a
@@ -220,15 +153,11 @@ impl<'a> AudioBackend<'a> {
         let mut control = control::Control::default();
         let mut alloc = bumpalo::Bump::with_capacity(PROCESS_ARENA_BYTES);
 
-        // **Asked for the desk before it is drained, or there is no desk.** A
-        // client is told about changes from the moment it exists, and everything
-        // stored was already true before that — the strips, and the rules saying
-        // which endpoint each of them is patched to. Without this the only events
-        // to drain are the ones this backend just published for its own
-        // endpoints, so every rule is a rule about a strip nothing has heard of
-        // and nothing binds. The PipeWire backend asks at the moment its node
-        // binds, which is the same moment for it: the first point it has a desk
-        // to hang the state on.
+        // Asked for the desk before it is drained, or there is no desk: a client
+        // hears about changes from the moment it exists, and everything stored was
+        // already true. Without this every rule is about a strip nothing has heard
+        // of. The PipeWire backend asks when its node binds, which is the same
+        // moment for it.
         self.client.initialize();
 
         // Drained once before the first open, so what gets opened for is the desk
@@ -278,11 +207,9 @@ impl<'a> AudioBackend<'a> {
             }
 
             loop {
-                // **A block, where nothing here is going to signal.** Every
-                // handle past the two doorbells belongs to an endpoint that says
-                // when the next block is due; a desk with none of them has only
-                // the wall clock, and a wait with no timeout would sit on it for
-                // ever. See [`Endpoints::timeout`].
+                // A block, where nothing here is going to signal: a desk with no
+                // endpoint handles has only the wall clock. See
+                // [`Endpoints::timeout`].
                 //
                 // SAFETY: Every handle is owned by something that outlives this
                 // loop — the two doorbells by the caller, the stream events by
@@ -571,10 +498,6 @@ impl<'a> AudioBackend<'a> {
 
     /// Open every endpoint the desk is currently patched to, and say where each
     /// channel of each one landed.
-    ///
-    /// **Only what is bound.** An endpoint nothing is patched to is one livemix
-    /// has no business holding open: it would take the device from whatever else
-    /// wants it, and carry nothing.
     fn bind(
         &mut self,
         control: &Control,
@@ -693,36 +616,14 @@ impl<'a> AudioBackend<'a> {
                 },
             };
 
-            // **What the mixer runs at, which is a setting and not a device's
-            // answer.**
-            //
-            // It was this endpoint's period, which made the desk's cycle
-            // whichever device happened to be picked as the clock — so patching
-            // the main output somewhere else changed the block size, the
-            // latency and the DSP load, and nothing said why. It also meant a
-            // device that rounds a request put the whole mixer on a size nobody
-            // chose.
-            //
-            // Almost nothing else had to change for this: the transport already
-            // runs a cycle only when every input holds a whole block, already
-            // runs several cycles for one wakeup that brought several blocks'
-            // worth, and `pump_out` already gives a device however much it
-            // asked for rather than a block. The two sizes were *allowed* to
-            // disagree for every endpoint but this one.
-            //
-            // **The exception was how far ahead of the clock endpoint the mixer
-            // may work**, which `ready_for` measured in cycles because the cycle
-            // used to be that endpoint's period. Left that way, a deck set
-            // below its playback device gated the desk at a fraction of that
-            // device's period — 64 frames of the 512 a wake asked for — so the
-            // endpoint was starved every period and the capture FIFOs behind
-            // the throttled cycle overflowed and reported it as clock drift.
-            // `pacing::lead` is where that is now answered.
-            //
-            // `Auto` still takes this endpoint's own period, and that is not
-            // the old coupling coming back: `Auto` is livemix picking the size,
-            // and the device the desk is played through is the best thing to
-            // pick it from.
+            // What the mixer runs at, which is a setting and not a device's answer:
+            // taking this endpoint's period made the block size, the latency and
+            // the DSP load follow whichever device happened to be the clock. The
+            // two sizes are allowed to disagree — the transport already runs a
+            // cycle only when every input holds a whole block. How far ahead of
+            // the clock endpoint the mixer may work is answered in `pacing::lead`
+            // rather than in cycles. `Auto` still takes this endpoint's own
+            // period, that being livemix picking the size.
             let duration = match quantum {
                 Some(quantum) => clamp_cycle(quantum),
                 None => match carried.stream.period() {
@@ -761,22 +662,12 @@ impl<'a> AudioBackend<'a> {
             }
         };
 
-        // **What every other endpoint is asked for, which is the clock's answer
-        // rather than the question the clock was asked.**
-        //
-        // `Ask::Low` — what `None` means here — is resolved *per endpoint*
-        // against that endpoint's own fundamental and minimum, so under a
-        // quantum of `Auto` two devices on one machine settle at two different
-        // periods: an interface answering 144 frames beside a microphone that
-        // will not go below 480 is the ordinary shape of a laptop with something
-        // plugged into it. Every FIFO between them is then filled and drained in
-        // lumps that disagree, which `audio::pacing` now sizes for — but sizing
-        // for it is not the same as asking for it, and there is no reason to.
-        //
-        // So `Auto` picks one number, once, and every other endpoint is asked for
-        // *that*. Each still fits it to what it can do, so a device that cannot
-        // reach it lands where it lands; what changes is that they are all aiming
-        // at the same place rather than each at its own floor.
+        // What every other endpoint is asked for, which is the clock's answer rather
+        // than the question the clock was asked. `Ask::Low` resolves per endpoint
+        // against that endpoint's own fundamental and minimum, so `Auto` would leave
+        // two devices at two periods and every FIFO between them filling in lumps
+        // that disagree. So `Auto` picks one number once, and each device still fits
+        // it to what it can do.
         let wanted = quantum.or_else(|| u32::try_from(duration).ok());
 
         // **Everything else was opened against the old clock.** A stream is
@@ -836,12 +727,10 @@ impl<'a> AudioBackend<'a> {
             let (id, flow, loopback) = resolve(&binding.endpoint, binding.direction);
             let key = (binding.endpoint.clone(), binding.direction);
 
-            // **A loopback of a device the desk plays into is the desk's own
-            // output, a cycle later, for ever.** The stream carries everything
-            // played to the endpoint, livemix's contribution included, and a
-            // strip fed by it would feed it straight back. Refused rather than
-            // opened, until the desk can read what it wrote back out of what it
-            // reads — see the note at the top of `publish`.
+            // A loopback of a device the desk plays into is the desk's own output a
+            // cycle later, for ever: the stream carries livemix's own contribution,
+            // and a strip fed by it would feed it straight back. Refused rather than
+            // opened; see the note at the top of `publish`.
             if loopback && played_into.contains(id) {
                 tracing::warn!(
                     endpoint = %binding.endpoint,
@@ -851,13 +740,10 @@ impl<'a> AudioBackend<'a> {
                 continue;
             }
 
-            // **What this endpoint is asked for: its own answer where somebody
-            // has given it one, and the desk's otherwise.** Its own is the
-            // point of the setting — a microphone that will not go below 480
-            // and an interface that will take 144 are the ordinary shape of a
-            // laptop, and asking them both for one number leaves one of them
-            // rounding — and the desk's is what every device without an answer
-            // of its own goes on getting, which is what livemix did throughout.
+            // What this endpoint is asked for: its own answer where somebody has
+            // given it one, and the desk's otherwise. Its own is the point of the
+            // setting, a microphone that will not go below 480 beside an interface
+            // that takes 144 being the ordinary shape of a laptop.
             let ask = self.against.ask(&now, &binding.endpoint, wanted);
 
             let spared = spare.remove(&key);
@@ -989,12 +875,10 @@ impl<'a> AudioBackend<'a> {
             );
         }
 
-        // **What each device is actually running, onto the device's own row.**
-        // Here rather than in `publish`, because this is the only moment the
-        // answer exists: `publish` walks the machine asking every endpoint what
-        // it *would* do, and this is what happened when some of them were opened.
-        // Every endpoint not named is one nothing is open on, and has the reading
-        // taken off it — see `Publisher::set_running`.
+        // What each device is actually running, onto its own row. Here rather than in
+        // `publish`, which asks every endpoint what it would do; this is what
+        // happened when some were opened. An endpoint not named has the reading
+        // taken off it; see `Publisher::set_running`.
         self.publisher.set_running(self.client, endpoints.running());
 
         // Whatever was opened ahead and not taken is for a desk that has moved
@@ -1010,19 +894,6 @@ impl<'a> AudioBackend<'a> {
 
     /// What a repatch would have to open, worked out ahead of it — where that
     /// can be known without opening anything.
-    ///
-    /// **The same decisions [`AudioBackend::bind`] makes, made early**, so the
-    /// opener can be handed the opens while the running set goes on running,
-    /// and `bind` then finds every stream it would have opened already in hand.
-    /// The two agree because they read the same things: the bindings, the
-    /// desk's settings, each device's own period, and which streams are open.
-    ///
-    /// `None` where it cannot be known. Every other endpoint is opened at the
-    /// rate the clock endpoint settled at, so where the clock is not one of the
-    /// streams being carried — a desk-level move that reopens everything, a
-    /// different output patched, the clock's own period changed, or the clock
-    /// lost — nothing can be opened until it has, and `bind` does the whole
-    /// pass itself as it always did.
     fn plan(&self, control: &Control, running: &Endpoints) -> Option<Vec<(Key, Request)>> {
         let (nodes, ports) = self.publisher.graph();
         let bindings = control.bindings(self.client, nodes, ports);
@@ -1099,14 +970,6 @@ impl<'a> AudioBackend<'a> {
 
     /// Ask the machine what it has, off this thread, and answer whether the
     /// patchbay was brought up to date *now* instead.
-    ///
-    /// One question at a time: a run of device events — plugging in a headset
-    /// is several — is answered by one walk, since the walk reads the machine
-    /// as it stands when it runs. `repatch` is whether the answer is a reason
-    /// to patch the desk again whatever it shows, which any event in the run
-    /// can make true. Where the helper has gone the walk is done here, as it
-    /// was before there was one, and the caller is told so it can repatch at
-    /// once rather than on an answer that is not coming.
     fn describe(&mut self, repatch: bool) -> bool {
         self.describe_repatch |= repatch;
 
@@ -1137,28 +1000,6 @@ impl<'a> AudioBackend<'a> {
     }
 
     /// Every render endpoint the cycle could take its clock from, best first.
-    ///
-    /// **Only the endpoints the desk is patched to.** The system default used
-    /// to be appended, so a desk with nothing patched to an output opened the
-    /// speakers anyway, clocked itself from them, wrote silence to them every
-    /// cycle and stamped a running period onto their node — a device held in
-    /// use, awake and listed as running, for nothing to be played to it. That
-    /// is exactly what `bind`'s own rule says livemix has no business doing,
-    /// and the wall clock already runs a desk with no device at all; an
-    /// unpatched desk runs on it, and takes a clock the moment an output is
-    /// patched.
-    ///
-    /// One that the machine does not have is left out rather than stopping the
-    /// walk: a rule naming an interface that is not plugged in today is not a
-    /// reason to give the clock to nothing.
-    ///
-    /// **The system default first, where it is one of them.** The clock
-    /// endpoint is the one written 1:1 and bit-exact; every other render device
-    /// is drift-resampled into. Bindings come sorted by endpoint identifier,
-    /// which on Windows is a GUID, so with speakers and an interface both
-    /// patched the clean path went to whichever had the smaller GUID — and
-    /// swapped if the interface was replaced. What the machine is set to play
-    /// through is the best answer a desk with several outputs has.
     fn clock_candidates(&self, bindings: &[Binding]) -> Vec<Endpoint> {
         let mut candidates: Vec<Endpoint> = Vec::new();
         let mut seen = HashSet::new();
@@ -1189,31 +1030,8 @@ impl<'a> AudioBackend<'a> {
 }
 
 /// The audio thread's own scheduling, kept in step with the stored setting.
-///
-/// **Only this thread can ask.** MMCSS registers whoever calls it and reverts on
-/// whoever holds the handle, so neither half can be done to a thread from
-/// somewhere else — which is why `realtime::promote`, a thing the control plane
-/// does *to* a thread by id, is the wrong shape here. Worse than wrong:
-/// `SetThreadPriority` on a thread MMCSS is managing overrides the band MMCSS
-/// assigned, which is a way to hold the whole registration and get less out of it
-/// than it was worth.
-///
-/// So the two sides split along what each actually knows. The control plane
-/// resolves the *setting* — only it knows how the process was launched, which is
-/// what an unset value defers to — and publishes it as `realtime_wanted`
-/// (`realtime::SELF_MANAGED` is what tells it to stop there). This follows that
-/// answer and reports what came of it.
-///
-/// It used to do neither: the join was unconditional and held for the whole run,
-/// so a mixer started `--no-realtime`, or with the switch turned off in front of
-/// somebody, went on running as `Pro Audio` regardless. The switch said one thing
-/// and the scheduler did another.
 struct Scheduling {
-    /// The registration, where one is held. **Dropping it reverts**, on this
-    /// thread, which is the whole reason it is a guard.
     joined: Option<realtime::ProAudio>,
-    /// What was last acted on, so an ordinary tick is one comparison and the log
-    /// says something only when the answer moves.
     applied: Option<bool>,
 }
 
@@ -1277,27 +1095,6 @@ impl Scheduling {
 
 /// Say what the desk as a whole is running, in the terms the settings page
 /// reads.
-///
-/// **One reading, because one reading is all this backend has to say about the
-/// machine rather than about a device.** Shared mode *is* 32-bit float — the
-/// engine mixes in it and converts at the edges, and a stream that negotiated
-/// anything else was refused back in `read_layout` — so the format is genuinely
-/// the desk's, as are the running cycle and rate beside it on the page, which
-/// come off the atomics every cycle writes.
-///
-/// **Everything else it used to publish was one device's.** Whichever render
-/// endpoint the cycle happened to be paced by had its default, its range, its
-/// unit and the period it was granted written into the graph clock, and the
-/// settings page then printed them as the machine's — a period range that was
-/// one endpoint's answer standing in for every endpoint's. Those readings are a
-/// device's and are published on that device's own node, for every endpoint on
-/// the machine rather than for the one that is patched; see
-/// [`api::graph::period`] and `publish::describe`. livemix is an N:N router and
-/// has no preferred device, so it now says so by having nothing to say here.
-///
-/// `open` is whether there is a render endpoint at all. With none, the desk goes
-/// on running on a clock of its own and there is no stream to have negotiated a
-/// format — which is a blank rather than a guess.
 fn publish_desk(client: &SharedClient, open: bool) {
     tracing::debug!(open, "Desk format");
 
@@ -1315,11 +1112,6 @@ fn publish_desk(client: &SharedClient, open: bool) {
 }
 
 /// A stream the opener opened ahead of a repatch, and what it was asked for.
-///
-/// Both are kept beside it because the desk may have moved while it was being
-/// opened: `bind` takes it only where the rate and the period are still what it
-/// would ask for, and opens afresh otherwise. A refusal is kept the same way, so
-/// the endpoint is neither tried again nor warned about twice.
 struct Prepared {
     rate: Rate,
     period: Option<u32>,
@@ -1328,17 +1120,6 @@ struct Prepared {
 
 /// The endpoint a published name stands for: what the machine is asked for,
 /// which way it faces, and whether it is read rather than played into.
-///
-/// **A loopback names a render device and is read**, which is the one case
-/// where the name has to be undecorated before the machine is asked for it and
-/// the flow does not follow the direction. See `api::graph::LOOPBACK_SUFFIX`.
-/// An output of the desk is played into a render endpoint, and an input of it
-/// is fed by a capture one — or by a render one that is being listened to
-/// rather than played into.
-///
-/// **The one place the decoration is read**, so the tuple every map in this
-/// backend is keyed on — the published name and the desk's side — stays what
-/// a binding names, and what it stands for is asked here.
 fn resolve(name: &str, direction: api::Direction) -> (&str, Flow, bool) {
     let loopback = api::graph::loopback_of(name);
     let id = loopback.unwrap_or(name);
@@ -1352,58 +1133,16 @@ fn resolve(name: &str, direction: api::Direction) -> (&str, Flow, bool) {
 }
 
 /// Hold a cycle length inside what the mixer is actually provisioned for.
-///
-/// **The one bound that is not about a device.** `MAX_BLOCK_FRAMES` is how much
-/// realtime buffer every strip on the control plane has, and a cycle past it is
-/// one the mixer would write off the end of its own arrays — so it is a hard
-/// ceiling rather than a preference. A stored size is already held to it by
-/// `GraphConfig`; a *device's* period is not held to anything livemix decided,
-/// which is what this is for.
-///
-/// The floor is [`GraphConfig::MIN_QUANTUM`] for the reason it is the floor
-/// there: below it the cycle is shorter than the wakeup jitter of a
-/// general-purpose kernel, and the only thing that grows is the xrun count.
 fn clamp_cycle(frames: u32) -> usize {
     frames.clamp(api::GraphConfig::MIN_QUANTUM, api::GraphConfig::MAX_QUANTUM) as usize
 }
 
 /// What the open streams were opened against: the desk's own two settings, and
 /// each device's own answer.
-///
-/// **One snapshot, compared in one place, written back once.** These were
-/// three fields compared one at a time at the top of a pass, with the map of
-/// device answers swapped in before anything had opened — so a pass that did
-/// not get that far left the record describing streams that were never opened.
-/// A pass now reads what the desk wants as one of these, asks this one what
-/// that invalidates, and becomes it at the end.
-///
-/// The desk's size and rate are one question — both moving invalidates every
-/// open stream at once — and a device's own period is another: one device's
-/// answer moving invalidates that device's stream and nothing else, and
-/// reopening the rest would take every other device from whatever is sharing
-/// it for no reason at all. See [`Ask`], which is the second question.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct Against {
-    /// The block size the desk asks to run at, or `None` for nobody having
-    /// said — which is answered by the endpoint and livemix between them
-    /// rather than left at the engine's ten milliseconds. See
-    /// `stream::LOW_LATENCY_MS`.
-    ///
-    /// **`enforce` is not asked about, and that is not an oversight.** On
-    /// PipeWire it means "hold the graph here against whatever else moves it",
-    /// because the quantum there is one setting shared by every client. There
-    /// is no shared graph here: livemix opens its own endpoints, and the size
-    /// it opens them at is nobody else's. So a quantum that has been set is a
-    /// quantum that is used.
     quantum: Option<u32>,
-    /// The rate the desk asks for, or `None` for whatever the clock endpoint's
-    /// engine is at. A stream negotiates its format when it is opened and
-    /// carries it for as long as it is open, so a rate asked for since is one
-    /// only a reopen can reach.
     rate: Option<u32>,
-    /// What each device has been asked for in its own right, which the desk's
-    /// size is the fallback for rather than the whole of. See
-    /// `api::DevicePeriods`.
     periods: api::DevicePeriods,
 }
 
@@ -1420,9 +1159,6 @@ impl Against {
     }
 
     /// Whether every open stream has to be opened again to reach `now`.
-    ///
-    /// A stream is opened at a period and at a rate and carries both, so a
-    /// desk-level move in either is one no open stream can follow.
     fn moved_for_everything(&self, now: &Self) -> bool {
         self.quantum != now.quantum || self.rate != now.rate
     }
@@ -1436,18 +1172,8 @@ impl Against {
 
 /// What one endpoint is opened at, and whether the stream already open on it is
 /// still the right size.
-///
-/// **Two answers to one question, which is why they are worked out together.**
-/// A stream carries the period it was opened at for as long as it is open, so
-/// "what should this be" and "is what I am holding still that" are the same
-/// comparison read twice — and getting them out of step is a device that is
-/// asked for one size and left running at another, with nothing anywhere saying
-/// so.
 struct Ask {
-    /// What to open at, or `None` for livemix picking; see
-    /// [`stream::LOW_LATENCY_MS`].
     period: Option<u32>,
-    /// Whether a stream already open on this endpoint may be carried over.
     keep: bool,
 }
 
@@ -1464,21 +1190,14 @@ impl Ask {
         let own = periods.get(device);
 
         Self {
-            // **Its own answer where somebody has given it one, and the desk's
-            // otherwise.** Its own is the point of the setting — a microphone
-            // that will not go below 480 beside an interface that will take 144
-            // is the ordinary shape of a laptop, and asking them both for one
-            // number leaves one of them rounding. The desk's is what every
-            // device without an answer of its own goes on getting, which is what
-            // livemix did throughout.
+            // Its own answer where somebody has given it one, and the desk's
+            // otherwise: asking a microphone that will not go below 480 and an
+            // interface that takes 144 for one number leaves one rounding.
             period: own.or(desk),
 
-            // **Only this device's own answer, and not the desk's.** A desk-level
-            // move invalidates every open stream at once and is dealt with where
-            // it is read, by clearing the lot; if it were also read here, a
-            // device carrying an override would be reopened for a change that
-            // cannot reach it — its own answer is what it is opened at either
-            // way.
+            // Only this device's own answer: a desk-level move invalidates every open
+            // stream at once and is dealt with by clearing the lot, so reading it
+            // here would reopen a device whose override that change cannot reach.
             keep: own == was.get(device),
         }
     }
