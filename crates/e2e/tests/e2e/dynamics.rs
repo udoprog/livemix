@@ -1,12 +1,5 @@
 //! A dynamics plugin's own picture: the transfer curve, and the meters read
 //! against it.
-//!
-//! **What this is about is where they stand.** A meter is read against the curve
-//! beside it, and the run of them used to be spread across the panel by the
-//! figures underneath — a bar is a tenth of an inch wide and `-77.6 dB` is six
-//! times that, so the reservation under each ruled the spacing rather than the
-//! bars did. They are one tight run against the plot now; see
-//! `components::plugin_curve`.
 
 use e2e::prelude::*;
 
@@ -83,13 +76,6 @@ async fn open_dynamics(driver: &TestDriver, pick: &str, slot: &str) -> Result<()
 }
 
 /// **One run of meters, and one unit for the run.**
-///
-/// Three bars — the reduction and the two levels — in a single group beside the
-/// plot rather than two groups a gutter apart, and the readings under them carry
-/// no unit of their own: every one of them is decibels, and the unit said four
-/// times is three characters of reserved column said four times over. What told
-/// the reduction from the levels was that gutter; what tells them apart now is
-/// the reduction's own wider bar, which says it where it is actually read.
 #[tracing::instrument(skip_all)]
 pub async fn a_plugins_meters_stand_together_beside_its_curve(
     driver: &mut TestDriver,
@@ -149,16 +135,6 @@ pub async fn a_plugins_meters_stand_together_beside_its_curve(
 
 /// **An expander's infinite ratio is a press beside the slider, not the top of
 /// its travel.**
-///
-/// An infinite ratio is where an expander stops being one and is a gate, and it
-/// is the answer somebody wants outright rather than by aiming at the far end of
-/// a control. A slider whose travel had to reach it would spend its whole useful
-/// half — 1:1 to 6:1, which is everything anybody dials — inside its first inch.
-///
-/// So the slope is what the slider sets, and *whether there is a slope at all*
-/// is the press: the reading turns to `∞:1`, the slider goes out of play holding
-/// the ratio that comes back, and the gate is nowhere in the run of rows, since
-/// what it answers is that row and not one of its own.
 #[tracing::instrument(skip_all)]
 pub async fn an_expanders_gate_is_a_press_beside_its_ratio(
     driver: &mut TestDriver,
