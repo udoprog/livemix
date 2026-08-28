@@ -1,12 +1,5 @@
 //! The equalizer's editor: what it is made of, and the handles that put every
 //! part of it on the analyzer where it can be dragged.
-//!
-//! An equalizer has more parameters than fit on a panel at once, and all but a
-//! handful of them belong to one band or another. The editor therefore works on
-//! one section at a time, a pass filter or a band, and the plot is how a
-//! section is chosen: every one of them is a handle sitting at the frequency and
-//! gain it is set to, so what there is to edit and where it is doing something
-//! are the same picture.
 
 use api::{Insertion, PluginKind, SampleTarget};
 use dsp::{ParamDesc, descriptor, eq};
@@ -21,10 +14,6 @@ use crate::state::Plugin;
 use crate::wheel::Notch;
 
 /// One thing an equalizer's editor works on at a time.
-///
-/// The two pass filters are sections like any band: they have a corner
-/// frequency, they are engaged and bypassed, and they sit somewhere on the
-/// spectrum, which is why the editor does not hold them apart from the bands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Section {
     HighPass,
@@ -60,9 +49,6 @@ impl Section {
     }
 
     /// Its gain, for a section that has one.
-    ///
-    /// A pass filter has none: it removes what is past its corner rather than
-    /// turning it up or down, so its handle rides the unity line.
     pub(crate) fn gain(self) -> Option<usize> {
         match self {
             Section::HighPass | Section::LowPass => None,
@@ -81,10 +67,6 @@ impl Section {
     }
 
     /// The controls this section puts on screen, in the order they read in.
-    ///
-    /// Its enable toggle is not among them: whether a section is in circuit is a
-    /// property of the section rather than a value of it, and it belongs beside
-    /// the section's name.
     pub(crate) fn params(self) -> Vec<usize> {
         match self {
             Section::HighPass => vec![eq::HIGHPASS_FREQ, eq::HIGHPASS_SLOPE, eq::HIGHPASS_Q],
@@ -99,10 +81,6 @@ impl Section {
     }
 
     /// What this section is, and where: `Bell at 800 Hz`.
-    ///
-    /// A band names the shape it is set to rather than the slot it occupies.
-    /// Which slot holds which band is how they are stored; what it is doing to
-    /// the sound is what is being edited.
     pub(crate) fn title(self, plugin: &Plugin, l10n: &L10n) -> String {
         // A band's shape is named by the descriptor, which is the same table the
         // audio engine works from: a term of art rather than a phrase, and the
@@ -144,9 +122,6 @@ pub(crate) fn bands(plugin: &Plugin) -> usize {
 }
 
 /// One of the equalizer's parameters, by descriptor index.
-///
-/// Every index passed here comes from the descriptor's own constants, so a
-/// missing one would mean the table and the constants naming it had come apart.
 pub(crate) fn param(index: usize) -> &'static ParamDesc {
     descriptor(PluginKind::Eq)
         .param(index)
@@ -158,7 +133,6 @@ pub(crate) fn param(index: usize) -> &'static ParamDesc {
 pub(crate) struct Move {
     pub(crate) section: Section,
     pub(crate) freq: f32,
-    /// The gain it was dragged to, for a section that has one.
     pub(crate) gain: Option<f32>,
 }
 
@@ -170,12 +144,6 @@ pub(crate) struct NewBand {
 }
 
 /// How sharp a section has been scrolled to.
-///
-/// Its own gesture rather than part of [`Move`], because it is its own question:
-/// a handle is *dragged* to where the band sits and *scrolled* to how wide it
-/// is, which is the third dimension of a bell and the one a plot two axes wide
-/// has nowhere to put. It had to be dialled in the panel underneath, which is
-/// the one value being worked on that the picture could not take.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Resonate {
     pub(crate) section: Section,
@@ -184,38 +152,19 @@ pub(crate) struct Resonate {
 
 /// How far one notch of the wheel moves a Q, in the steps a parameter is
 /// positioned in.
-///
-/// The same notch a plugin's parameter takes everywhere else, so the gesture
-/// goes the same distance whether the band is worked from the plot or from the
-/// panel under it; see [`Notch`].
 const Q_NOTCH: Notch = Notch::new(5);
 
 pub(crate) enum Msg {
-    /// Keyboard focus moved to a handle.
     Focus(Section),
-    /// A handle was pressed, either beginning a drag or completing a
-    /// component-recognized double-click.
     Press(Section, f64, i32, i32),
-    /// The pointer moved while a handle was held, onto a frequency and a level.
     Drag(f64, f64),
-    /// The wheel turned over a handle, by so many steps of its Q.
-    ///
-    /// A movement rather than a value, because where the Q *is* is read from the
-    /// model here — the same reason every other wheel in the application carries
-    /// steps.
     Resonance(Section, i32),
-    /// The plot backdrop was double-clicked at a frequency and level.
     Add(f64, f64),
     SetL10n(L10n),
-    /// The handle was let go, or the pointer left the plot with it.
     Drop,
 }
 
 /// A handle being dragged, and where it has got to.
-///
-/// Kept here as well as sent to the server so a dragged handle follows the
-/// pointer without waiting to be told where it is; the values are clamped the
-/// same way the server clamps them, so the two never disagree about the result.
 #[derive(Clone, Copy)]
 struct Drag {
     section: Section,
@@ -247,12 +196,8 @@ fn is_double_click(previous: Press, current: Press) -> bool {
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
     pub(crate) plugin: Plugin,
-    /// The graph's sample rate, which the response is designed for.
     pub(crate) rate: f32,
-    /// Whose spectrum the response is laid over: this equalizer's own output,
-    /// which is the only signal its curve has actually been applied to.
     pub(crate) target: SampleTarget,
-    /// The section whose controls the editor is showing.
     pub(crate) selected: Section,
     pub(crate) onselect: Callback<Section>,
     pub(crate) onmove: Callback<Move>,
@@ -263,9 +208,6 @@ pub(crate) struct Props {
 
 /// An equalizer's response over the analyzer of whatever it is inserted on, with
 /// a handle for every section.
-///
-/// The response remains visible while spectrum data is unavailable, so a band
-/// can still be dialled in before the first analyzer frame arrives.
 pub(crate) struct EqPlot {
     drag: Option<Drag>,
     last_press: Option<Press>,
@@ -461,11 +403,6 @@ fn new_band_at(plugin: &Plugin, freq: f64, gain: f64) -> Option<NewBand> {
 }
 
 /// Every section of an equalizer as a handle over the plot.
-///
-/// The handles are HTML rather than SVG deliberately: the plot is stretched to
-/// whatever shape its panel has (`preserveAspectRatio="none"`), which would
-/// squash a circle drawn inside it into an ellipse. The axis labels are overlaid
-/// for the same reason.
 fn handles(
     plugin: &Plugin,
     l10n: &L10n,
