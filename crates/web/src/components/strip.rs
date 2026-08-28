@@ -1,27 +1,4 @@
 //! One strip of the mixing surface, and the whole of what one is.
-//!
-//! A strip is told *which fader it is* and nothing else. Everything it draws it
-//! reads from the model against that target, and everything it changes it writes
-//! there itself, which is what makes the same component a port, a bus, a send
-//! and a DCA alike. It was handed all of that down instead, as thirty-odd
-//! properties and twenty callbacks, and the trouble with that arrangement was
-//! never its size: it was that the surface above had to know, for every strip on
-//! it, which controls that strip had and what each of them meant. Two places
-//! knew what a bus was.
-//!
-//! What is left on `Props` is the two things a strip genuinely cannot work out
-//! (which mixer it is drawn in, and whether the connection is up), because
-//! neither is a fact about the fader.
-//!
-//! The strip *watches* the model rather than being redrawn by whoever owns it.
-//! Yew skips `changed` entirely when properties compare equal, so a component
-//! reading state it was not handed has to subscribe to it; and subscribing is
-//! also what makes a fader drag cost one strip's render instead of every
-//! strip's. What arrives is only ever "something moved here", so the strip
-//! rebuilds its [`Look`] and redraws only if what it would draw has actually
-//! changed. That check is the whole of the redraw discipline, and it earns its
-//! keep by being an exhaustive read of the model rather than a hand-written list
-//! of the fields worth watching.
 
 use api::{
     BusId, ChainHost, ChannelMap, ControlStrip, ControlTarget, DcaId, DcaTarget, Direction,
@@ -53,65 +30,22 @@ const MAX: u32 = gain::FADER_MAX;
 const NOTCH: Notch = Notch::new(5);
 
 /// Which fader a strip is, which is the whole of what a strip is told.
-///
-/// A send is its own variant because it is its own fader: the send's, ahead of
-/// the bus, not the port's. It is *not* its own [`StripKey`]: what the view
-/// hides and what a drag carries is the input port feeding it, because the
-/// sends section stands in for the inputs section and a strip there is the same
-/// strip that was there a moment ago. That is why a send offers the eye and the
-/// bin at all, and why both act on the port.
-///
-/// A DCA's assignments take the same section over, and a strip drawn there is
-/// simply [`StripTarget::Port`]: the fader under it is that port's own, so it is
-/// that port's strip, with the one button that says whether the DCA rides it.
 // Ordered and hashed because a `ControlAddress` names one of these and is a key
-// in its own right: it is compared, sorted and looked up wherever a cell holds
-// one. Free to derive, since every field is an identifier.
+// in its own right.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum StripTarget {
-    /// An input or output port.
     Port(Direction, PortId),
-    /// One source feeding a bus, as its own fader sees it.
     Send(BusId, PortId),
-    /// A bus: the master strip its sources are summed into.
     Bus(BusId),
-    /// A fader carrying no signal, only the strips assigned to it.
     Dca(DcaId),
-    /// One destination a bus's mix is delivered to.
-    ///
-    /// **The first of the two strips here with no level of its *own***, which is
-    /// a fact about the model rather than something left out: the mix has
-    /// already passed the bus fader and both of its chains by the time it
-    /// reaches a destination, so a destination is nothing but a channel
-    /// assignment. What the strip rides is therefore the far end's fader; see
-    /// [`StripTarget::control`].
     BusOut(BusId, PortId, Flow),
-    /// One direct out: an input port delivered straight to an output port, with
-    /// no bus in between.
-    ///
-    /// The same from the other end: what rides a direct out is the source
-    /// strip's own fader, which is the one on the surface. Named by both ports
-    /// because that is what the link is; the source comes first, which is the
-    /// way the signal travels.
     Direct(PortId, PortId, Flow),
 }
 
 /// Which way along a route a strip is looking.
-///
-/// **A route joins two strips, so it is drawn twice** — once among what one
-/// strip sends and once among what the other receives — and the two readings
-/// differ in exactly one thing: which end is the *far* one. The far end is what
-/// names the strip and what its meter reads, because the near end is the strip
-/// the whole section is about and is already on screen.
-///
-/// Carried in the target rather than worked out from it, because it cannot be
-/// worked out from it: `Direct(a, b)` is one link, and whether it is `a`'s send
-/// or `b`'s receive is a fact about the run it is drawn in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Flow {
-    /// Drawn among what a strip sends, so the far end is where it goes.
     Sends,
-    /// Drawn among what feeds a strip, so the far end is where it comes from.
     Receives,
 }
 
@@ -142,11 +76,6 @@ impl StripTarget {
 
     /// Whether this strip is a *route* between two others rather than a strip in
     /// its own right.
-    ///
-    /// What that decides is the handful of things a route has no answer to: it
-    /// carries no level of its own, it is not hidden from a view, and it is not
-    /// dragged into a different place — it is *where it is*, which is beside the
-    /// strip whose sends or receives are on show.
     #[inline]
     pub(crate) fn is_route(self) -> bool {
         matches!(self, StripTarget::BusOut(..) | StripTarget::Direct(..))
@@ -154,22 +83,6 @@ impl StripTarget {
 
     /// The fader this strip rides, as [`api::UpdateStateRequest`] names it, or
     /// `None` where it rides none.
-    ///
-    /// **A route rides the far end's**, which is the only level there is: a bus
-    /// destination and a direct out are *links*, and the model carries no gain on
-    /// one — what moves the bus mix arriving at an output is that bus's master,
-    /// and what moves a direct out is the source strip's own fader. So the fader
-    /// on a route strip is that strip's, exactly as a strip in a DCA's
-    /// assignments is the port's own strip whole: riding it does not move it
-    /// anywhere else, which is what makes it safe to show the real one. Drawn
-    /// fader-less instead, a receives run was a column of levels that could be
-    /// read and not touched, while the *sends* run beside it had a fader on every
-    /// strip — one question answered two ways.
-    ///
-    /// It is [`StripTarget::key`]'s answer said as a control, and it has to stay
-    /// that: a fader has one address (`ControlAddress::Strip`, which spells the
-    /// key), so a route drawing a different one would be a second name for a
-    /// control a surface already holds.
     #[inline]
     pub(crate) fn control(self) -> Option<ControlTarget> {
         Some(self.strip().target())
@@ -177,15 +90,6 @@ impl StripTarget {
 
     /// The same answer as an *address*: which strip a control drawn on this one
     /// belongs to.
-    ///
-    /// **A route resolves to the strip at the far end of it**, which is what
-    /// [`Self::control`] above already says about the fader: a direct out rides
-    /// the source strip's own fader, so a control drawn on it is that strip's
-    /// control and not a second one. Doing that here rather than only when the
-    /// address is written down is the point — an address that normalized itself
-    /// on the way to storage but not in memory is two addresses that compare
-    /// unequal and store identically, so a surface would hold both and think it
-    /// held one.
     #[inline]
     pub(crate) fn strip(self) -> ControlStrip {
         match self {
@@ -209,10 +113,6 @@ impl StripTarget {
 
     /// What the cog opens: what this strip *is*, as opposed to where its fader
     /// happens to be.
-    ///
-    /// A route has nothing of its own to edit — no name, no colours, no layout —
-    /// so what its cog opens is the strip at the far end of it, which is the one
-    /// it is named after and the one somebody looking at it is asking about.
     #[inline]
     fn config(self) -> ConfigTarget {
         match self {
@@ -255,10 +155,6 @@ impl StripTarget {
     }
 
     /// The chain this fader sits in the middle of, when it has one.
-    ///
-    /// A send does not: it is a signal on its way through, not a place
-    /// processing can be inserted. Nor does a DCA, which carries no signal at
-    /// all.
     #[inline]
     pub(crate) fn host(self) -> Option<ChainHost> {
         match self {
@@ -273,10 +169,6 @@ impl StripTarget {
 
     /// What a recording track would tap, or `None` for a strip with nothing to
     /// record.
-    ///
-    /// The same two members [`Self::host`] answers for, and not by coincidence:
-    /// both are asking which strips have a signal of their own. A send does not
-    /// — its four points are the source port's — and a DCA carries none at all.
     pub(crate) fn track(self) -> Option<api::TrackTarget> {
         match self {
             StripTarget::Port(_, id) => Some(api::TrackTarget::Port { id }),
@@ -290,12 +182,6 @@ impl StripTarget {
 
     /// The window saying where this strip is *wired*, or `None` for one with no
     /// wiring of its own to show.
-    ///
-    /// A port's is its own side of the patchbay narrowed to it; a bus is not
-    /// wired to the graph at all, so what answers for it is the routing matrix
-    /// filtered to it. A send is a port's route into a bus, so its wiring is
-    /// that port's: the same window its strip in the inputs column opens, since
-    /// it is the same port.
     #[inline]
     fn routes(self) -> Option<WindowKind> {
         match self {
@@ -321,17 +207,6 @@ impl StripTarget {
     }
 
     /// The rules behind this strip's links, for the strips that have any.
-    ///
-    /// **Beside [`Self::routes`] rather than inside it.** The patchbay is what a
-    /// port is wired to *now* and the rules are what it asks to be wired to,
-    /// which is the difference between a reading and a setting: a device that is
-    /// unplugged has no links and still has its rules, and that is exactly when
-    /// somebody wants them. Reaching them meant opening the patchbay and finding
-    /// the button in it.
-    ///
-    /// Only a port has any. A bus is not wired to the graph at all, and a route
-    /// is a link *inside* livemix — what either of them shows is the far end's,
-    /// which is where every other button on those strips already points.
     #[inline]
     fn rules(self) -> Option<WindowKind> {
         let port = match self {
@@ -347,14 +222,6 @@ impl StripTarget {
     }
 
     /// What this strip has actually got stored, key by key.
-    ///
-    /// **The strip's own row, not the far end's**, which is where this parts
-    /// company with every other window button here. A route *is* a row — a send
-    /// carries a strip's worth of settings, a destination carries the map it
-    /// folds through — so there is something of its own to show, and the far
-    /// end's row is one press away on the far end's own strip. Everything else
-    /// on a route points outward because a route has no name, no colours and no
-    /// level; it does have a row.
     #[inline]
     fn raw(self) -> api::RawTarget {
         match self {
@@ -368,15 +235,6 @@ impl StripTarget {
     }
 
     /// Whether a signal actually passes through this strip.
-    ///
-    /// A DCA is the one that none does: it moves other faders and carries
-    /// nothing itself, so it has no level to meter and nothing to analyze. A
-    /// control that cannot act is *removed* rather than drawn inert: a button
-    /// that does nothing still asks to be read, and a row of strips is quicker
-    /// to read across when what is on one is what it can do. Alignment is kept
-    /// by the chain rail instead, which expands to take up whatever the missing
-    /// controls would have, so every fader on the surface still starts and ends
-    /// at the same height.
     #[inline]
     pub(crate) fn signal(self) -> bool {
         !matches!(self, StripTarget::Dca(_))
@@ -398,344 +256,116 @@ impl StripTarget {
 }
 
 pub(crate) enum Msg {
-    /// A part of the model this strip can draw from moved.
-    ///
-    /// Named rather than collapsed into one message, so that the change can be
-    /// checked against this strip before anything is read: a bus's notice fires
-    /// for every send feeding it, and a port's for every port on the surface.
     PortsChanged(Change<PortId>),
     BusesChanged(Change<BusId>),
     DcasChanged(Change<DcaId>),
     PluginsChanged(Change<ChainHost>),
-    /// What livemix is waiting to learn moved, which may be a control on this
-    /// strip.
     MidiLearnChanged,
     SetL10n(L10n),
     SetMixView(MixView),
     SetOpenWindows(OpenWindows),
-    /// The shared carry changed: an effect was picked up or put down, anywhere.
     SetCarry(Carry),
-    /// A position the fader beside this strip has been moved to. Where it *is*
-    /// between one of these and the next is [`Slider`]'s answer, not this
-    /// component's: a wheel notch, an arrow key and a drag are all movements
-    /// from where the hand left the control, and only the control knows that.
     SetInput(u32),
     SetTrim(i32),
     SetBalance(i32),
-    /// Invert or restore one channel of an input port.
     SetPolarity(usize, bool),
-    /// Mute, solo, analyze: the switch is flipped from whatever the model says
-    /// it is now, so the press that flips it carries nothing.
     ToggleMute,
     ToggleSolo,
     ToggleAnalyze,
-    /// Arm this strip for recording, or disarm it.
-    ///
-    /// Carries no value, like every other toggle here: a press holding `!record`
-    /// would have to be rebuilt every time the arm moved, which is the render
-    /// this component is careful to keep cheap.
     ToggleRecord,
-    /// Move where this strip's meter and analyzer read.
     SetMeter(Insertion),
-    /// Open the edit window on this strip, and the window saying where it is
-    /// wired.
     OpenConfig,
     OpenRoutes,
-    /// And the rules behind those links, which is the same question asked of
-    /// what the port *asks* for rather than of what it currently has.
     OpenRules,
-    /// And what is actually stored against this strip, key by key.
     OpenRaw,
-    /// Show what feeds this strip, or what it feeds, in a mixer of its own.
-    ///
-    /// One message with a direction rather than two, because the two presses
-    /// do exactly the same thing and differ only in which way they look; see
-    /// [`Flow`].
     ShowRoutes(Flow),
-    /// Show or hide this strip in the mixer it is drawn in.
     ToggleShown,
-    /// Route this send, or take the route out; assign this strip to the DCA
-    /// whose targets are on show, or take it out from under it.
     ToggleLinked,
-    /// Open this strip's effects, or close them if they are already up, working
-    /// on one of them if the press named one.
     TogglePlugins(Option<PluginId>),
-    /// Engage or bypass one effect from the rail it sits in.
     TogglePluginEnabled(PluginId),
-    /// An effect in the rail was picked up, hovered over a gap, or let go of.
-    /// The carry itself is shared (see [`Carry`]); what a gap is *over* is not,
-    /// because only the rail under the pointer redraws for it.
     ChainDragStart(PluginId),
     ChainDragEnd,
     ChainHoverDrop(Over),
     ChainLeaveDrop(Insertion, u32),
     ChainDrop(Over),
-    /// Ask which effect goes in one of the rail's gaps, or drop the question.
-    /// The gap is the answer to *where*, asked and answered by the same press,
-    /// which is what a `+` sitting in the gap means.
     OpenAdd(Option<(Insertion, u32)>),
-    /// Put the picked effect wherever [`Msg::OpenAdd`] was aimed.
     Add(PluginKind),
-    /// This strip was picked up by its name, dragged over, released, or let go
-    /// of. The drag itself is shared, for the reason the carry is: a drop lands
-    /// on a strip that knows nothing about the one being dragged onto it.
     DragStart,
     DragEnd,
     DragOver,
     Drop,
-    /// Open or dismiss this strip's removal prompt.
     ArmRemove(bool),
-    /// Remove this strip, having been asked twice.
     ConfirmRemove,
-    /// Open or dismiss this strip's own menu — everything about the strip that
-    /// is not something a hand reaches for while a mix is running.
     OpenMenu(bool),
     ToggleMenu,
-    /// Move where *this route* reads the strip it is taken from, which is a
-    /// different signal from the one the meter beside it is watching.
     SetSource(Insertion),
 }
 
 /// One effect of a strip's chain, as the strip itself shows it.
-///
-/// Flattened out of the model rather than read from it as the rail is drawn, so
-/// that it is part of the [`Look`] and a chain that has not moved is a chain
-/// worth no redraw.
 #[derive(Debug, Clone, PartialEq)]
 struct ChainSlot {
     id: PluginId,
     kind: PluginKind,
     enabled: bool,
-    /// Whether it comes after the fader, which is where the fader marker goes.
     post_fader: bool,
 }
 
 /// How a strip is taking part in drag-to-reorder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reorder {
-    /// At rest, and available to be picked up by its name.
     Idle,
-    /// The strip being dragged.
     Source,
-    /// The strip the dragged one is over, and whose place it would take.
     Target,
 }
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    /// Which fader this is. See [`StripTarget`]: everything else on the strip is
-    /// read from the model against this.
     pub(crate) target: StripTarget,
-    /// The mixer this strip is drawn in.
-    ///
-    /// Hiding a strip, unlocking the surface and giving the inputs section over
-    /// to a bus's sends are all one *window's*, not the model's, and there is
-    /// more than one mixer, so a strip that reads them has to say which mixer
-    /// it is asking about. It cannot work this out: two mixers can be drawing
-    /// the same fader at once.
     pub(crate) view: MixViewId,
-    /// Whether the surface is live yet.
-    ///
-    /// The application's own answer rather than the model's (nothing is drawn
-    /// against a half-stated model), so it comes down from whoever knows, which
-    /// is the one thing here that is not a fact about the fader.
     #[prop_or_default]
     pub(crate) disabled: bool,
 }
 
 /// Everything a strip draws that it reads out of the model.
-///
-/// This is what decides a redraw. It exists because a strip is *told* almost
-/// nothing: its properties barely move, so comparing them says nothing about
-/// whether the fader under it has. What replaced them was a subscription, and a
-/// subscription only ever says "something over here moved": a bus's own change
-/// notice fires for every one of the sends feeding it, so a strip that redrew on
-/// being told would redraw twenty-four times per tick of one send's fader.
-///
-/// So the strip reads what it would draw, compares it with what it drew last,
-/// and redraws only on a difference. Everything the [`view`](Strip::view) draws
-/// is in here for exactly that reason: a value read straight out of the model at
-/// render time instead would be one this comparison cannot see, and the bug that
-/// makes is a control that goes on showing a value that has changed, which
-/// reads as the change never having been made.
-///
-/// What is *not* here is anything derived from [`Props`], which Yew compares
-/// itself before `changed` is ever called.
 #[derive(PartialEq)]
 struct Look {
-    /// What the strip is called: the port for an input or an output, the bus for
-    /// a bus, and the *far* end for a route, which is the end the run it is
-    /// drawn in is not already about.
     name: String,
-    /// The colours the name is drawn with, matching the ones this port or bus
-    /// carries everywhere else.
     style: Style,
-    /// Both ends of the send, when this strip is one. A send is named after
-    /// whichever of them is the far one, so it has to say what the pair is: the
-    /// controls beneath the name are the *send's*, not either end's.
     feeds: Option<Feeds>,
-    /// How many channels the target has, one meter each.
     channels: usize,
-    /// Whether this strip carries MIDI, which is drawn as a flat band with no
-    /// peak marker beside whatever else it carries; see `.meter.midi`.
     midi: bool,
-    /// Whether it carries samples, which is drawn as the ordinary bar.
-    ///
-    /// **Two flags rather than one, because a channel may come to carry both.**
-    /// An instrument is MIDI in and audio out, and asking "is this MIDI *or*
-    /// audio" has no answer for one. Nothing produces that yet -- a port is one
-    /// or the other -- so today these are always opposites, and the run above
-    /// draws exactly what it drew before.
     audio: bool,
-    /// Gain, mute and solo, which move together and are sent together, or `None`
-    /// for a strip that rides no fader at all.
-    ///
-    /// **`None` is a route rather than a strip** — a bus's destination, a direct
-    /// out — where everything either does to its signal has already happened by
-    /// the time it gets there. The fader, the mute and the solo are removed
-    /// together and not drawn inert, which is the rule every other control here
-    /// follows; the rail holds the geometry, exactly as it does for the controls
-    /// a DCA has not got. See [`StripTarget::control`].
     fader: Option<Fader>,
-    /// Whether spectrum analysis is on for this strip's target.
     analyze: bool,
-    /// Where this strip's meter and analyzer tap its signal, or `None` for a
-    /// strip with nothing passing through it to be read at any point.
-    ///
-    /// It is set here as well as in the strip's own edit window, because it is
-    /// read here: the point a meter taps is the difference between a fader that
-    /// looks right and one that looks wrong, so being able to move it without
-    /// leaving the surface is being able to answer that question where it is
-    /// asked.
     meter: Option<Insertion>,
-    /// Whether this strip has chains for a tap to sit either side of, and so
-    /// whether it offers four points or the two fader-relative ones. A send has
-    /// no chain of its own; see [`crate::components::insertion_toggle`].
     meter_effects: bool,
-    /// Where this **route** reads the strip it is taken from, for the routes
-    /// that have a choice about it.
-    ///
-    /// A different question from `meter` beside it, and about a different
-    /// signal: that one is where this strip's own level is read, this one is
-    /// which of the source strip's four points travels. A send and a direct out
-    /// each have one; a bus's destination has none, because what it delivers is
-    /// the finished mix and there is nothing before it to read. Everything that
-    /// is not a route has none either — a strip is not taken off anything.
     source: Option<Insertion>,
-    /// The target's input trim, as a linear gain, when it has one. Only an input
-    /// port does: trim is the head of a capture channel strip.
     trim: Option<f32>,
-    /// The target's balance, when it has one. Only a stereo target does.
     balance: Option<f32>,
-    /// Which of the target's channels are inverted, when it is something that
-    /// can invert them. Only an input port is: polarity sits at the head of a
-    /// capture strip beside the trim, and nothing else here has a head.
     polarity: Option<Polarity>,
-    /// Whether this strip is armed for recording, or `None` for one with
-    /// nothing passing through it to capture.
-    ///
-    /// A DCA is the `None`: it carries a fader and no signal, so there is
-    /// nothing to record. The button is *removed* there rather than drawn
-    /// inert, which is the rule every other control on a strip follows.
     record: Option<bool>,
-    /// Which ways this strip can be looked along: whether it carries the pair of
-    /// buttons at all, and whether each of them has an answer.
-    ///
-    /// **Every channel strip carries both**, and the side with nothing on it is
-    /// drawn *unavailable* rather than left out. One of the two is empty by
-    /// construction for half of them — nothing inside livemix feeds an input
-    /// port (what does is the graph, which has the patchbay), and an output port
-    /// feeds nothing inside it — and leaving that one out moved every button
-    /// beside it, so the same glyph stood in a different place on an input than
-    /// on an output. A run of strips is read across by what is *where*, which is
-    /// the same argument the empty chain rail is kept for, and it beats the
-    /// general rule that a control a strip cannot use is removed.
-    ///
-    /// `None` is a strip that is not looked along at all: a **route**, which is
-    /// not a channel with two sides but a link that is *where it is*, beside the
-    /// strip whose routes are on show.
-    ///
-    /// A DCA carries the pair like any other channel, and its receiving side is
-    /// its assignments: nothing flows through it, so what it has is membership
-    /// rather than a wiring. Its two hints say so.
-    ///
-    /// Deliberately not whether that mixer is up. The routes are a window like
-    /// any other and the press only ever opens one, so a light here would be a
-    /// light the button it is on cannot put out.
     receives: Option<bool>,
     sends: Option<bool>,
-    /// Whether this strip is linked to whatever the mixer is currently showing
-    /// the sends or assignments of, when that is a question about this strip.
-    ///
-    /// A bus's sends ask whether the input feeds it; a DCA's ask whether it
-    /// rides the strip. Both are the same gesture from the surface's point of
-    /// view, so both arrive here.
     linked: Option<bool>,
-    /// Whether this strip is shown in the mixer it is drawn in. `None` on a
-    /// strip that is not the mixer's to hide, which is every route.
-    ///
-    /// **Not gated on the edit lock**, unlike everything else about the
-    /// arrangement: it lives in the strip's own menu now, and a menu is already
-    /// two presses from a running mix. Behind the lock as well it was four, for
-    /// a decision — *stop drawing this here* — that is the ordinary reason to
-    /// open the menu at all.
     shown: Option<bool>,
-    /// Whether this strip can be taken off the desk entirely. See [`Look::shown`]
-    /// for why this is not behind the lock either; the prompt is what guards it.
     removable: bool,
-    /// How the strip takes part in drag-to-reorder, or `None` on a strip there
-    /// is nowhere to move: a route stands in a run that is the model's own.
-    ///
-    /// **Not gated on the edit lock either.** What a drag is taken hold of is
-    /// the *name band* — never the fader, never a switch — so there is no
-    /// gesture here for a hand reaching for a control to start by accident, and
-    /// putting two channels the right way round is not a decision that wants a
-    /// mode. It is also the one arrangement edit that cannot be got wrong in a
-    /// way that needs undoing: what it costs is a second drag.
     reorder: Option<Reorder>,
-    /// Whether the surface this strip is on is unlocked.
-    ///
-    /// The rail shows where an effect could go only while it is, for the reason
-    /// everything else behind that lock is behind it: it is a change nobody
-    /// makes mid-mix, and the gaps opening to hold a `+` move every slot below
-    /// them; on a surface that is otherwise only *read*, a rail that changes
-    /// shape is a rail that cannot be read across. Dragging an effect already in
-    /// the chain is not gated: that is a gesture, and it says what it is doing
-    /// while it is happening.
     editing: bool,
-    /// Whether the effects window for this strip's chain is open.
     plugins_open: bool,
-    /// The strip's effects in signal order, already saying which side of the
-    /// fader each sits on.
     chain: Vec<ChainSlot>,
-    /// How many of them are engaged rather than bypassed, which is the count on
-    /// the FX button.
     enabled_plugins: usize,
 }
 
 /// The two ends of a send, in signal order.
-///
-/// A send is drawn beside *either* of them — among what a bus receives, and
-/// among what an input port sends to — so it is named after whichever is the far
-/// one and has to be able to say what the pair is. Both, always: the reading
-/// wanted is "web feeding main" whichever of the two words is on the band, and a
-/// strip that kept only the other end would say "main feeding main" read from
-/// the source's side.
 #[derive(Debug, Clone, PartialEq)]
 struct Feeds {
-    /// Where the signal comes from, which is always an input port.
     from: String,
-    /// The bus it is summed into.
     into: String,
 }
 
 impl Look {
     /// Read the whole of what this strip draws, or `None` when the thing it
     /// draws is not there.
-    ///
-    /// A strip outliving its target is momentary (the mixer is watching the
-    /// same model and is about to stop drawing this one), so it renders nothing
-    /// rather than a strip full of defaults.
     fn of(
         global: &Global,
         windows: &OpenWindows,
@@ -747,19 +377,12 @@ impl Look {
         let feeding = view.feeding(id);
         let key = target.key();
 
-        // **Which end of a send is the far one, read off the run it is drawn
-        // in.** A send is the one route whose direction is *not* carried in its
-        // target, and that is deliberate: [`StripTarget`] says which fader a
-        // strip is, and the two readings are the same fader. Carrying the flow
-        // there would make `ControlAddress::Strip` two different addresses for
-        // one send, so a surface holding its gain would stop recognising it the
-        // moment it was looked at from the other end.
-        //
-        // It can be read off the section precisely because a send *does* name
-        // both of its ends — unlike `Direct(a, b)`, whose two ends are both
-        // ports — and because every strip in a route section is built from that
-        // section's own flow (`Mix::route_strips`). Anywhere else a send is
-        // drawn beside the bus it feeds, which is `Flow::Receives`.
+        // Which end of a send is the far one, read off the run it is drawn in. A
+        // send is the one route whose direction is not carried in its target:
+        // carrying the flow there would make `ControlAddress::Strip` two addresses
+        // for one send. Readable off the section because a send names both of its
+        // ends and every strip in a route section is built from that section's own
+        // flow (`Mix::route_strips`).
         let flow = match target {
             StripTarget::Send(..) => feeding
                 .and_then(Feeding::routes)
@@ -786,23 +409,10 @@ impl Look {
                 let ports = global.ports().borrow();
                 let port = ports.get(&port_id)?;
 
-                // **A MIDI strip is the audio one with everything taken away
-                // that has no meaning for a sequence**, and the taking away is
-                // the whole of the visual difference: a strip with no fader on
-                // it cannot be mistaken for one whose fader is at the bottom of
-                // its travel, which is what a badge beside a full set of
-                // controls would have been.
-                //
-                // Said as `None` in the fields that already have one rather than
-                // as a branch of its own. Every one of these is optional because
-                // some other strip kind already lacks it — a DCA has no trim, a
-                // route has no fader, a mono port has no balance — so this is
-                // the fifth strip leaning on the same mechanism rather than a
-                // sixth kind beside them.
-                // What the port *carries*, which is what decides the
-                // controls: a MIDI strip has no trim, no polarity and no
-                // analyzer, and that is a fact about samples rather than about
-                // what anybody asked to be shown.
+                // A MIDI strip is the audio one with everything taken away that has
+                // no meaning for a sequence. Said as `None` in fields that already
+                // have one rather than as a branch of its own, since some other
+                // strip kind already lacks each of them.
                 let midi = port.signal.is_midi();
 
                 Look {
@@ -810,24 +420,15 @@ impl Look {
                     style: port.style,
                     feeds: None,
                     channels: port.kind.channels(),
-                    // **The setting, not the signal.** `MidiMeter::Auto` is the
-                    // signal and is what every strip that has never been told
-                    // otherwise reads; `On` is a hand saying a channel carries
-                    // messages that livemix has no way to see.
+                    // The setting, not the signal: `Auto` is the signal, and `On` is a
+                    // hand saying a channel carries messages livemix cannot see.
                     midi: port.midi.draws(port.signal),
-                    // And the audio bar stays the signal's, which is why these
-                    // are two flags rather than a choice: `On` adds a band to an
-                    // audio port, it does not take its level away, and `Off` on
-                    // a MIDI port must not grow it one it has no samples for.
+                    // And the audio bar stays the signal's, which is why these are two
+                    // flags rather than a choice.
                     audio: !midi,
-                    // **Kept even for MIDI**, because `fader` is the strip's
-                    // fader *state* — gain, mute and solo — and the mute
-                    // survives: muting a MIDI path closes it, and closing it is
-                    // what finishes the notes it left sounding. What a MIDI
-                    // strip does not draw is the fader *widget* and the gain
-                    // beside it, which is `look.midi`'s business at the point
-                    // they are drawn rather than a `None` here that would take
-                    // the mute with it.
+                    // Kept even for MIDI: `fader` is the state, and the mute survives
+                    // — muting a MIDI path closes it. What a MIDI strip does not draw
+                    // is the widget, which is `look.midi`'s business.
                     fader: Some(port.fader),
                     // Nothing to transform, so nothing to analyse.
                     analyze: !midi && port.analyze,
@@ -836,10 +437,9 @@ impl Look {
                     // over.
                     meter: (!midi).then_some(port.meter),
                     meter_effects: true,
-                    // Only an input port is trimmed, and only an input has
-                    // anything arriving to correct the polarity of: an output
-                    // has nothing ahead of its strip. Neither is anything a
-                    // sequence has.
+                    // Only an input port is trimmed and only an input has anything
+                    // ahead of its strip to correct. Neither is anything a sequence
+                    // has.
                     trim: (!midi && matches!(direction, Direction::Input)).then_some(port.trim),
                     polarity: (!midi && matches!(direction, Direction::Input))
                         .then_some(port.polarity),
@@ -851,10 +451,9 @@ impl Look {
                     // which is what a track on the main mix is for. A take is a
                     // file of samples, so a MIDI strip has nothing to arm.
                     record: (!midi).then_some(port.record),
-                    // An input port feeds buses and output ports; an output port
-                    // is fed by them. Neither has an answer on the other side —
-                    // what is there is the graph, which is the patchbay's — so
-                    // that button is drawn unavailable rather than left out.
+                    // An input port feeds buses and outputs; an output is fed by them.
+                    // Neither has an answer on the other side, so that button is drawn
+                    // unavailable rather than left out.
                     receives: Some(matches!(direction, Direction::Output)),
                     sends: Some(matches!(direction, Direction::Input)),
                     // An input drawn here is one in a DCA's assignments, since
@@ -887,12 +486,9 @@ impl Look {
                 let routed = send.is_some_and(|send| send.enabled);
                 let state = send.unwrap_or(&unrouted);
 
-                // **Named after the end the run is not already about.** Among
-                // what a bus receives, that is the source port; among what an
-                // input port sends to, it is the bus — and getting that wrong is
-                // a column of identically named strips, one per bus, with
-                // nothing anywhere saying which bus any of them feeds. See
-                // `flow` above for why the direction is read off the section.
+                // Named after the end the run is not already about: the source port
+                // among what a bus receives, the bus among what a port sends to.
+                // See `flow` above.
                 let (name, style) = match flow {
                     Flow::Receives => (from.name.clone(), from.style),
                     Flow::Sends => (bus.name.clone(), bus.style),
@@ -905,10 +501,9 @@ impl Look {
                         from: from.name.clone(),
                         into: bus.name.clone(),
                     }),
-                    // The send's own signal, which is the source's, whichever
-                    // end the strip is named after: what a send carries is what
-                    // was tapped off the port, and the bus's width is where it
-                    // is *delivered*, which the balance beside it answers for.
+                    // The send's own signal, which is the source's whichever end the
+                    // strip is named after: the bus's width is where it is delivered,
+                    // which the balance answers for.
                     channels: from.kind.channels(),
                     // The source's, for the reason the width is: a send carries
                     // what was tapped off the port.
@@ -957,12 +552,10 @@ impl Look {
                     style: bus.style,
                     feeds: None,
                     channels: bus.kind.channels(),
-                    // **What is routed cannot add to this**, which was worth
-                    // a test to find out: `Crossing::of` voids a pairing whose
-                    // two ends carry different signals, so every port fed into
-                    // a bus already carries what the bus does. A rule reading
-                    // `bus.inputs` for a MIDI port is dead code that looks
-                    // alive. See `routing::a_midi_source_and_an_audio_bus_do_not_join`.
+                    // What is routed cannot add to this: `Crossing::of` voids a pairing
+                    // whose ends carry different signals, so a rule reading
+                    // `bus.inputs` for a MIDI port is dead code that looks alive. See
+                    // `routing::a_midi_source_and_an_audio_bus_do_not_join`.
                     midi: bus.midi.draws(bus.signal),
                     audio: !bus.signal.is_midi(),
                     fader: Some(bus.fader),
@@ -975,10 +568,8 @@ impl Look {
                     balance: bus.kind.is_stereo().then_some(bus.balance),
                     polarity: None,
                     record: Some(bus.record),
-                    // **A bus is the one strip where both have an answer.** It is
-                    // a mix, so it sits between two sets of strips by
-                    // definition: the sends summed into it, and the outputs the
-                    // finished mix is delivered to.
+                    // A bus is the one strip where both have an answer: the sends
+                    // summed into it, and the outputs it is delivered to.
                     receives: Some(true),
                     sends: Some(true),
                     // A bus is the one strip that can never appear in the
@@ -1020,14 +611,9 @@ impl Look {
                     // Nothing passes through a DCA, so there is nothing to
                     // capture.
                     record: None,
-                    // Nothing flows through a DCA, so the strips under it are
-                    // neither what feeds it nor what it feeds: it has one
-                    // reading where every other channel has two, and it is the
-                    // receiving side, which is where "what is on the other end
-                    // of this" has always been asked. The other is drawn
-                    // unavailable rather than left out, like every other side
-                    // with no answer, so a DCA is the same shape as the strips
-                    // beside it.
+                    // Nothing flows through a DCA, so it has one reading where every
+                    // other channel has two, and it is the receiving side. The other
+                    // is drawn unavailable rather than left out.
                     receives: Some(true),
                     sends: Some(false),
                     linked: None,
@@ -1040,15 +626,10 @@ impl Look {
                     enabled_plugins: 0,
                 }
             }
-            // **The two routes, which are one shape.** A link named after the
-            // strip at the far end of it, metered there because that is where the
-            // signal it carries actually is, riding *that* strip's fader because
-            // the link has none of its own, and made or broken by the one button
-            // it carries.
-            //
-            // The far end is [`Flow`]'s to say. What differs between the two
-            // arms is only which map the assignment is read out of — a bus's
-            // destinations, and an input port's own direct outs.
+            // The two routes, which are one shape: a link named after the strip at
+            // the far end, metered there, riding that strip's fader, and made or
+            // broken by the one button it carries. The arms differ only in which
+            // map the assignment is read out of.
             StripTarget::BusOut(bus_id, port_id, flow) => {
                 let buses = global.buses().borrow();
                 let bus = buses.get(&bus_id)?;
@@ -1060,10 +641,8 @@ impl Look {
                     Flow::Receives => (bus.name.clone(), bus.style, bus.kind.channels(), bus.fader),
                 };
 
-                // **The bus's, and the two ends still carry the same signal**
-                // — the matrix will not join two that do not — but the
-                // *setting* is one strip's and not the route's, so this says
-                // which of the two it reads rather than leaving it to either.
+                // The bus's. Both ends carry the same signal, but the setting is one
+                // strip's and not the route's, so this says which it reads.
                 Look {
                     name,
                     style,
@@ -1077,11 +656,8 @@ impl Look {
                     analyze: false,
                     meter: None,
                     meter_effects: false,
-                    // **The one route with no tap.** What a destination is
-                    // handed is the finished mix — past the bus fader and both
-                    // of its chains — and the mixer overwrites the earlier
-                    // points in place as it goes, so there is nothing before it
-                    // left to read.
+                    // The one route with no tap: a destination is handed the finished
+                    // mix, and the mixer overwrites the earlier points in place.
                     source: None,
                     trim: None,
                     balance: None,
@@ -1092,10 +668,8 @@ impl Look {
                     // and one at the head of the run it is in.
                     receives: None,
                     sends: None,
-                    // A destination with no assignment at all is not routed. It
-                    // is drawn all the same while the wiring is being changed,
-                    // which is what the link button beside it is for — the same
-                    // reading an unrouted send gets.
+                    // A destination with no assignment is not routed, but is drawn all
+                    // the same while the wiring is being changed.
                     linked: editing.then(|| {
                         !bus.output_delivery(to)
                             .is_empty(bus.kind.channels(), to.kind.channels())
@@ -1128,18 +702,14 @@ impl Look {
                     // which is the same choice made for the same reason.
                     midi: far.midi.draws(far.signal),
                     audio: !far.signal.is_midi(),
-                    // The far end's own; see [`StripTarget::control`]. Read from
-                    // the source's side that is the destination port's master,
-                    // and from the destination's it is the source strip's fader,
-                    // which is what `deliver_direct` actually folds in.
+                    // The far end's own; see [`StripTarget::control`]. Which fader that
+                    // is depends on the side, and is what `deliver_direct` folds in.
                     fader: Some(far.fader),
                     analyze: false,
                     meter: None,
                     meter_effects: false,
-                    // Where it reads the source strip, which is `from` whichever
-                    // end this is being read from: a link is taken off one place
-                    // and delivered to another, and only the taking has a point
-                    // to choose.
+                    // Where it reads the source strip, which is `from` whichever end
+                    // this is read from: only the taking has a point to choose.
                     source: Some(from.direct_insertion(to_id)),
                     trim: None,
                     balance: None,
@@ -1163,19 +733,11 @@ impl Look {
             }
         };
 
-        // What every strip answers the same way, said once rather than four
-        // times: whether this view draws it, how it is taking part in a drag,
-        // and what is in its rail.
-        // **Neither is asked of a route.** A route is not hidden from a view and
-        // it is not dragged into a different place: it is *where it is*, beside
-        // the strip whose sends or receives are on show, and there is nothing on
-        // the surface for it to be moved among.
-        // A send read from its *source's* side is as much a route as the other
-        // two: it stands in a bus's place, and it is keyed on the
-        // port — which there is the very strip the whole section is about, so
-        // the eye would hide it from the mixer it is not in and the bin would
-        // take it off the desk. `flow` is `Receives` for everything that is not
-        // a send, so this reads as the one extra case it is.
+        // What every strip answers the same way, said once rather than four times.
+        // Neither is asked of a route: it is where it is, beside the strip whose
+        // sends or receives are on show. A send read from its source's side counts
+        // as one too — it is keyed on the very strip the section is about, so the
+        // eye would hide it and the bin would take it off the desk.
         let route = target.is_route() || flow == Flow::Sends;
 
         look.shown = (!route).then(|| view.config(id).shows(key));
@@ -1215,97 +777,37 @@ impl Look {
 pub(crate) struct Strip {
     global: Global,
     _global_handle: ContextHandle<Global>,
-    /// What the mixers are showing and which of them are unlocked, plus the two
-    /// pieces of transient state the surface shares with its strips: which
-    /// sends are on show, and what a drag is carrying.
     view: MixView,
     _view_handle: ContextHandle<MixView>,
     windows: OpenWindows,
     _windows_handle: ContextHandle<OpenWindows>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    /// What is being carried, anywhere on the surface, and which of *this*
-    /// rail's gaps it is over.
-    ///
-    /// The carry is shared because a drop lands on the destination and only the
-    /// source knows what was picked up; see [`Carry`]. What it is over stays
-    /// here, because the pointer is over one rail and that is the only one with
-    /// anything to redraw.
     carry: Carry,
     _carry_handle: ContextHandle<Carry>,
-    /// What this strip watches in the model. Held because dropping a listener is
-    /// how you stop watching, and filtered before anything is rebuilt: a change
-    /// naming a port this strip has nothing to do with is not this strip's.
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     _dcas: Listener<Change<DcaId>>,
     _plugins: Listener<Change<ChainHost>>,
-    /// What livemix is waiting to learn a MIDI mapping onto, which is a fact
-    /// about a *control* rather than about this strip — so it is unfiltered,
-    /// unlike the four above. One control at a time is armed, so it fires twice
-    /// a gesture at most, and a strip that did not watch it would draw the
-    /// control somebody just armed exactly as it drew it before. See
-    /// `Block::address`.
     _midi_learn: Listener<()>,
-    /// Everything this strip draws, as it last drew it. `None` for a strip whose
-    /// target has gone.
     look: Option<Look>,
-    /// The fader position under the hand. It answers to the pointer first and
-    /// to the server second; see [`Knob`]. The knobs beside it own theirs the
-    /// same way, so there is nothing of theirs here.
     gain: Knob<u32>,
     chain_over: Option<Over>,
-    /// The gap an effect is being picked for, and the element the menu hangs
-    /// off: one anchor, because one gap is ever being added to and the ref is
-    /// on that gap for as long as that holds. Local for the same reason the
-    /// removal prompt is: the menu belongs to *this* strip's own rail.
     chain_add: Option<(Insertion, u32)>,
     add_anchor: NodeRef,
-    /// Whether this strip is asking whether to remove it. Local, and the prompt
-    /// is drawn here too, because it hangs off *this* strip's own button: a
-    /// menu owned by the surface would need a handle on every button on it to
-    /// know where to put itself.
     confirm_remove: bool,
     remove_anchor: NodeRef,
-    /// Whether this strip's menu is up, and the button it hangs off.
-    ///
-    /// Local for the same reason the removal prompt is: it belongs to *this*
-    /// strip's own button, and nothing outside the strip can say where that is.
     menu_open: bool,
     menu_anchor: NodeRef,
-    /// Every press on this strip that is the same press whatever the strip is
-    /// showing, made once.
     presses: Presses,
 }
 
 /// The presses a strip carries that do not depend on anything it draws.
-///
-/// **A callback closing over nothing is the same callback on every render**, so
-/// building one in `view` is an allocation per button per render, and a strip
-/// carries a dozen of them. A fader under the hand re-renders on every pointer
-/// event, and rebuilt the lot each time to say what it had already said.
-///
-/// It is also why the messages behind these say *toggle* rather than carrying
-/// the value they would set: a callback holding `!mute` has to be rebuilt the
-/// moment the mute moves, which is exactly the render this exists to keep
-/// cheap. What the value is at the moment of the press is the model's answer,
-/// and `update` is where the model is to hand.
-///
-/// The presses that are *not* here are the ones naming something in a run: an
-/// effect in the rail, a gap between two of them, one channel's polarity. Those
-/// close over an identifier and are as many as the run is long, so they are
-/// built where the run is walked.
 struct Presses {
-    /// The fader, which reports the position it has been moved to; the gestures
-    /// that reach it — the drag, the wheel, the modifier snaps, the keyboard —
-    /// are [`Slider`]'s own, and are the same on every surface that draws one.
     set_gain: Callback<i32>,
-    /// The position readout beside it, which is a press back to unity.
     unary: Callback<MouseEvent>,
-    /// The two knobs, which report a position rather than a change.
     trim: Callback<i32>,
     balance: Callback<i32>,
-    /// The buttons, in the order they are drawn.
     link: Callback<MouseEvent>,
     shown: Callback<MouseEvent>,
     arm_remove: Callback<MouseEvent>,
@@ -1315,9 +817,6 @@ struct Presses {
     routes: Callback<MouseEvent>,
     rules: Callback<MouseEvent>,
     raw: Callback<MouseEvent>,
-    /// The two directions a strip is looked along: what feeds it, and what it
-    /// feeds. Made here rather than per render for the reason every other press
-    /// is; see [`Presses`].
     receives: Callback<MouseEvent>,
     sends: Callback<MouseEvent>,
     plugins: Callback<MouseEvent>,
@@ -1325,21 +824,15 @@ struct Presses {
     solo: Callback<MouseEvent>,
     analyze: Callback<MouseEvent>,
     record: Callback<MouseEvent>,
-    /// The strip's own menu: the button that opens it, and its dismissal.
     menu: Callback<MouseEvent>,
     close_menu: Callback<()>,
-    /// The two tap points the menu holds, each reporting the point it was moved
-    /// to. Separate because they are separate questions: where this strip's own
-    /// level is *read*, and where a route takes the strip it hangs off.
     set_meter: Callback<Insertion>,
     set_source: Callback<Insertion>,
-    /// The strip's own drag, by its name band, and the rail's end-of-drag.
     drag_start: Callback<DragEvent>,
     drag_end: Callback<DragEvent>,
     drag_over: Callback<DragEvent>,
     drop: Callback<DragEvent>,
     chain_drag_end: Callback<DragEvent>,
-    /// The effect picker: what it answers with, and giving it up.
     add: Callback<PluginKind>,
     close_add: Callback<()>,
 }
@@ -1405,10 +898,6 @@ impl Presses {
 impl Strip {
     /// Read what this strip draws again, reporting whether anything came out
     /// different.
-    ///
-    /// The fader is *offered* the model's gain rather than given it: it answers
-    /// to the pointer first, and an echo of somewhere it has already been is
-    /// worth nothing to a knob that is still being turned.
     fn reread(&mut self, ctx: &Context<Self>) -> bool {
         let look = Look::of(
             &self.global,
@@ -1487,13 +976,6 @@ impl Strip {
     }
 
     /// Send this strip's fader, which carries gain, mute and solo together.
-    ///
-    /// Read back out of the model rather than remembered from the last render,
-    /// because that is the only record of where the other two were left: a
-    /// coalesced re-broadcast is attributed and dropped by whoever asked, so the
-    /// local copy is what a press of solo has to restate the gain from.
-    /// A strip with no fader sends nothing: there is no control to move, which
-    /// is why the fader, the mute and the solo are not drawn on one either.
     fn update_state(&self, ctx: &Context<Self>, fader: Fader) {
         let Some(control) = ctx.props().target.control() else {
             return;
@@ -1532,9 +1014,8 @@ impl Component for Strip {
             .expect_throw("missing carry");
 
         // One subscription per part of the model a strip can draw from, checked
-        // against this strip when the notification arrives rather than here:
-        // which of them matter depends on the section the strip is drawn in, and
-        // that moves.
+        // against this strip when the notification arrives: which matter depends on
+        // the section it is drawn in.
         let _ports = global.on_ports(link.callback(Msg::PortsChanged));
         let _buses = global.on_buses(link.callback(Msg::BusesChanged));
         let _dcas = global.on_dcas(link.callback(Msg::DcasChanged));
@@ -1596,10 +1077,8 @@ impl Component for Strip {
             Msg::BusesChanged(change) => self.watches_bus(ctx, change) && self.reread(ctx),
             Msg::DcasChanged(change) => self.watches_dca(ctx, change) && self.reread(ctx),
             Msg::PluginsChanged(change) => self.watches_plugins(ctx, change) && self.reread(ctx),
-            // Unconditionally, and without rereading: what moved is not in the
-            // model this strip compares against. `Look` holds what a strip is
-            // *worth*, and being armed is not one of those things — it is a fact
-            // about the desk that this strip happens to draw.
+            // Unconditionally and without rereading: what moved is not in the model
+            // this strip compares against.
             Msg::MidiLearnChanged => true,
             Msg::SetL10n(l10n) => {
                 self.l10n = l10n;
@@ -1766,12 +1245,8 @@ impl Component for Strip {
                 // it stays where it was docked.
                 self.windows.edit(target.config());
 
-                // **A press that opens a window takes the menu with it.** The
-                // menu is a popover over the workspace, and the window it just
-                // asked for is behind it; leaving it up is one press standing
-                // between a hand and the thing it asked to see. The settings the
-                // menu holds are the other way round — a polarity flipped per
-                // channel, a knob turned — so those leave it standing.
+                // A press that opens a window takes the menu with it, the window
+                // being behind it. The settings it holds leave it standing.
                 self.menu_open = false;
                 true
             }
@@ -1804,18 +1279,11 @@ impl Component for Strip {
                 self.menu_open = false;
                 true
             }
-            // A mixer of its own, opened beside the surface, rather than this
-            // mixer's inputs section given over to it.
-            //
-            // The section was the console gesture (the same hands that were on
-            // the inputs are now on what each of them sends), and it cost the
-            // thing it was imitating: a desk shows you the sends *and* the
-            // inputs, and a section that has to be handed back is one you cannot
-            // work either side of. As a panel in the left dock both are on
-            // screen at once, and closing it takes nothing away.
-            //
-            // The view is made before the window is opened, because the window
-            // is named after the view; see `MixView::sends_view`.
+            // A mixer of its own beside the surface, rather than this mixer's inputs
+            // section given over to it: a desk shows the sends and the inputs, and a
+            // section handed back cannot be worked from either side. The view is
+            // made first, since the window is named after it; see
+            // `MixView::sends_view`.
             Msg::ShowRoutes(flow) => {
                 // The side with no answer is drawn unavailable rather than left
                 // out, and `pointer-events: none` is a fact about a pointer:
@@ -2171,26 +1639,17 @@ impl Component for Strip {
             .pressed(shown)
             .onclick(presses.shown.clone());
 
-            // The eye of a hidden strip carries the warning colour itself rather
-            // than the block being tinted: the strip beside it is already faded,
-            // and tinting the button too would read as the button being the
-            // thing that is wrong.
+            // The eye carries the warning colour rather than the block being tinted,
+            // or the button reads as the thing that is wrong.
             let block = if shown { block } else { block.extra("hidden") };
 
             named(block, self.l10n.text("strip-shown-name"))
         });
 
-        // Taking the strip off the desk.
-        //
-        // **Last in the menu and on its own.** It was a bin at the top of the
-        // column, one row above the name and two above the mutes, which is the
-        // one press here that cannot be pressed again to undo it sitting where
-        // the hand is already working. The menu is a press away, the row is
-        // separated from everything above it, and the prompt still says what it
-        // costs; see [`Confirm`].
-        //
-        // Not behind the edit lock: what guards it is the prompt, which is a
-        // better guard than a mode — see [`Look::removable`].
+        // Taking the strip off the desk. Last in the menu and on its own, being the
+        // one press here that cannot be undone by pressing it again; the prompt
+        // says what it costs (see [`Confirm`]). Not behind the edit lock — the
+        // prompt is the guard; see [`Look::removable`].
         let remove = look.removable.then(|| {
             named(
                 Block::new(
@@ -2207,21 +1666,10 @@ impl Component for Strip {
             )
         });
 
-        // **What the strip *is* and where it is *wired*.** Both open a window
-        // about this strip, so they are read together and drawn together.
-        //
-        // Both carry their name here, where on the strip they were a pair of
-        // bare glyphs: they live in the menu now, and a menu has the room to say
-        // which button is which. Same argument `components::TapSelect` makes for
-        // carrying its label in a form — the strip's rail is one control wide
-        // and nothing else is.
-        //
-        // The cog is the same icon the settings window is opened with, so "this
-        // opens settings" looks the same wherever it appears. The routes button
-        // wears the icon of the window it opens (an input's own patchbay, an
-        // output's, or the routing matrix for a bus), because a button and the
-        // thing it produces wearing different pictures is the button lying about
-        // itself.
+        // What the strip is and where it is wired: both open a window about this
+        // strip, so they are drawn together. Both carry their name, the menu having
+        // room the strip's one-control-wide rail has not. Each wears the icon of
+        // the window it opens.
         let config = named(
             Block::new("config", "config", self.l10n.text("strip-config"))
                 .icon("adjustments-vertical")
@@ -2238,17 +1686,10 @@ impl Component for Strip {
             )
         });
 
-        // **And the rules behind those links**, directly under the button that
-        // shows the links themselves — which is the only thing they are two of
-        // rather than one: what a port is wired to *now*, and what it asks to be
-        // wired to. A rule outlives the device it names, so the case that most
-        // wants it is exactly the one where the patchbay has nothing to show,
-        // and reaching it meant opening the patchbay anyway and finding the
-        // button in it.
-        //
-        // The icon is the rules window's own, like every other button here that
-        // opens something: a button and the thing it produces wearing different
-        // pictures is the button lying about itself.
+        // And the rules behind those links, under the button that shows the links:
+        // what a port is wired to now, and what it asks to be wired to. A rule
+        // outlives the device it names, so the case that most wants this is the one
+        // where the patchbay has nothing to show.
         let rules = target.rules().map(|window| {
             named(
                 Block::new("rules", "rules", self.l10n.text("strip-rules"))
@@ -2258,12 +1699,8 @@ impl Component for Strip {
             )
         });
 
-        // **And what livemix has written down about it.** Last of the run, and
-        // the one that is not about the mix at all: the three above open what the
-        // strip *is* and where it is wired, and this opens the rows those are
-        // stored as. It is the press to reach for when the surface and the
-        // database appear to disagree, which is why it is beside them rather
-        // than somewhere only a developer would look.
+        // And what livemix has written down about it: the rows the three above are
+        // stored as, for when the surface and the database appear to disagree.
         let raw = {
             let window = WindowKind::Raw(target.raw());
 
@@ -2275,25 +1712,11 @@ impl Component for Strip {
             )
         };
 
-        // **What is on the other end of this strip, either way.** What feeds it
-        // and what it feeds are the same question asked in two directions, so
-        // they are the same press twice, opened into a mixer of its own. The
-        // arrows say which is which and say it the way the signal travels: *in*
-        // on the left, *out* on the right, which is the same reading the
-        // patchbay's two docks give.
-        //
-        // Every channel strip carries both, and the side with no answer is
-        // *unavailable* rather than left out, which is where this parts company
-        // with every other control here; see [`Look::receives`] for why. Each
-        // then says what it would open, or why it cannot, in its own hint — a
-        // button that is drawn and does nothing has to be able to say so.
-        //
-        // **One sentence for all six readings.** Every hint here is "a mixer of
-        // what feeds this / what this feeds", and every refusal is "there is
-        // nothing inside livemix on that side; the patchbay is where it is". A
-        // DCA is the one that is neither fed nor feeding — what it has is the
-        // strips it rides — so it says *that* in the same shape rather than
-        // being described as a bus.
+        // What is on the other end of this strip, either way: the same press twice,
+        // opened into a mixer of its own, with the arrows reading the way the
+        // signal travels. Every channel strip carries both and the side with no
+        // answer is unavailable rather than left out (see [`Look::receives`]), each
+        // saying in its hint what it would open or why it cannot.
         let receives = look.receives.map(|enabled| {
             let title = self.l10n.text(match (target, enabled) {
                 (StripTarget::Dca(_), _) => "strip-rides-show",
@@ -2331,10 +1754,8 @@ impl Component for Strip {
             )
         });
 
-        // A fader with no chain host has no inserts to open: a bus route is a
-        // signal passing through, not somewhere processing can sit. Nor is a
-        // MIDI strip: every effect livemix has runs over samples, and a chain on
-        // a sequence would be a rail nothing could ever be put in.
+        // A fader with no chain host has no inserts to open, and nor has a MIDI
+        // strip: every effect livemix has runs over samples.
         let plugins = target.host().filter(|_| !look.midi).map(|_| {
             let count = look.enabled_plugins;
 
@@ -2353,18 +1774,11 @@ impl Component for Strip {
             .onclick(presses.plugins.clone())
         });
 
-        // Mute and solo are one decision each and are read as a pair, so they
-        // sit as a pair, initialled.
-        // Each says which control it is, which is the whole of what a button
-        // needs to do to be addressable: the right-click menu walks up from
-        // whatever was pressed and reads it off. See `components::ControlMenu`.
-        //
-        // **Both go with the fader**, which is what makes them an `Option`: a
-        // route has none of the three, and a control that cannot act is removed
-        // rather than drawn inert. See [`Look::fader`].
-        // A MIDI strip keeps the mute and loses the solo: muting closes the path,
-        // which means something, while soloing is *listening to one thing* and
-        // there is nothing to listen to. So the pair is not always a pair.
+        // Mute and solo are read as a pair, so they sit as one, initialled. Each
+        // says which control it is, which is what makes it addressable; see
+        // `components::ControlMenu`. Both go with the fader, hence the `Option`;
+        // see [`Look::fader`]. A MIDI strip keeps the mute and loses the solo:
+        // muting closes the path, where there is nothing to listen to.
         let midi_switches = look.midi.then(|| {
             [Block::new("mute", "mute", self.l10n.text("strip-mute"))
                 .body(html! { { self.l10n.text("strip-mute-label") } })
@@ -2407,30 +1821,16 @@ impl Component for Strip {
             [mute, solo]
         });
 
-        // Arming, on a **row of its own** under mute and solo.
-        //
-        // Those two are a pair — one question about this strip's signal asked
-        // two ways, initialled alike and read together — and a third button
-        // sharing their line made it a run of three across a strip sixty-four
-        // pixels wide, where two barely fit. A row divides its line equally
-        // (`components::row`), so what the third one cost was a third of each of
-        // them.
-        //
-        // And it is not one of the pair: this is the one switch here whose
-        // consequence is a file rather than a sound, which is also why it is
-        // drawn as a circle among two letters and tinted in neither of their
-        // colours. Absent on a strip with nothing to capture, which is the rule
-        // every other control here follows.
+        // Arming, on a row of its own under mute and solo: a row divides its line
+        // equally, so a third button on theirs would cost each of them a third of a
+        // strip sixty-four pixels wide. It is also not one of the pair — the one
+        // switch here whose consequence is a file rather than a sound.
         let record = look.record.map(|record| {
             Block::new("record", "record", self.l10n.text("strip-record"))
-                // The record circle, not a letter, even though mute and solo
-                // above it are initialled: a picture among two letters reads as
-                // a different kind of control, which is the point.
-                //
-                // It also has to be this. A control surface already draws it as
-                // a record circle (`control.rs`), and the whole claim a surface
-                // makes is that the cell and the strip's button are one control
-                // rather than two pictures of one value.
+                // The record circle, not a letter: a picture among two letters reads
+                // as a different kind of control. A control surface already draws it
+                // this way (`control.rs`), and the cell and the button are one
+                // control.
                 .icon("record-circle")
                 .pressed(record)
                 .address(
@@ -2443,10 +1843,9 @@ impl Component for Strip {
                 .onclick(presses.record.clone())
         });
 
-        // The analyzer reads what the meter beside the fader reads, so its
-        // toggle sits under them rather than up among the controls that shape
-        // the signal on the way in. A strip nothing passes through keeps it,
-        // unpressable, because the meter beside it is kept for the same reason.
+        // The analyzer reads what the meter beside the fader reads, so its toggle
+        // sits under them. A strip nothing passes through keeps it unpressable, as
+        // the meter is kept.
         let analyze = {
             let block = Block::new("analyze", "analyze", self.l10n.text("strip-analyze"))
                 .icon("chart-bar")
@@ -2467,18 +1866,11 @@ impl Component for Strip {
             }
         };
 
-        // Where the meter and the analyzer beside it read. A strip with nothing
-        // passing through it has no point to place, so the row is absent rather
-        // than there and inert, the same rule every other control on a strip
-        // follows.
-        //
-        // **`TapSelect`, because this is a setting now.** It was the glyph
-        // alone, which is what a tap point is *on a strip* — the rail is one
-        // control wide. In the menu there is room for the point's name beside
-        // its picture, which is the shape a tap point already takes in the edit
-        // window and on the solo page, down to the menu the caret opens. It
-        // carries the strip's address all the same, so a surface can still take
-        // the tap for its own.
+        // Where the meter and the analyzer read. A strip with nothing passing
+        // through has no point to place, so the row is absent rather than inert.
+        // `TapSelect` because the menu has room for the point's name beside its
+        // picture; it carries the strip's address, so a surface can still take the
+        // tap for its own.
         let meter = look.meter.map(|meter| {
             html! {
                 <TapSelect
@@ -2496,18 +1888,11 @@ impl Component for Strip {
             }
         });
 
-        // **Where the route itself reads**, which is the other tap on a strip
-        // like this and a different question from the one above: that one is
-        // where this strip's own level is *read*, this one is which of the
-        // source strip's four points actually travels. Same widget, same glyph
-        // and same menu, because it is the same four points — and a second
-        // vocabulary for one set of points is two pictures of one thing.
-        //
-        // Always the four, never the fader-relative two: a route reads a
-        // *strip*, and a strip has chains whatever the route hanging off it has.
-        //
-        // Only a route has one, and only a route with a choice: a bus's
-        // destination is handed the finished mix.
+        // Where the route itself reads, which is a different question from the one
+        // above: that is where this strip's level is read, this is which of the
+        // source strip's four points travels. Same widget and menu, being the same
+        // four points. Always the four, since a route reads a strip. Only a route
+        // with a choice has one — a bus's destination is handed the finished mix.
         let source = look.source.map(|source| {
             html! {
                 <TapSelect
@@ -2519,21 +1904,10 @@ impl Component for Strip {
             }
         });
 
-        // **A route's two taps stand on its own rail**, and not only behind its
-        // menu.
-        //
-        // Only a route's: everything else on a desk is a strip whose tap is set
-        // once and left, which is what the menu is for. A route is not that —
-        // where it reads decides what actually travels, so a send taken from
-        // before a take is played in carries the strip without it, and the
-        // symptom is a bus that is silent while the strip's own meter moves.
-        // Behind a menu, on a strip drawn only in a run of routes, that is a
-        // control nobody finds.
-        //
-        // Both of them, because side by side is what says they are different
-        // questions: one is where this route's own level is read, the other is
-        // which point of the source travels. The glyph alone, which is what a
-        // tap on a rail has always been — the menu is where it carries its name.
+        // A route's two taps stand on its own rail, not only behind its menu: where
+        // a route reads decides what actually travels, and the symptom of getting
+        // it wrong is a bus that is silent while the strip's own meter moves. Both
+        // of them, since side by side is what says they are different questions.
         let rail_taps = look.source.map(|source| {
             let meter = look.meter.map(|meter| {
                 html! {
@@ -2565,10 +1939,8 @@ impl Component for Strip {
             }
         });
 
-        // What a strip's signal runs through, in the order it runs through it.
-        // Always on show: an effect nobody can see is one nobody remembers is
-        // on, and the count on the FX button says how many without saying
-        // which.
+        // What a strip's signal runs through, in order. Always on show: an effect
+        // nobody can see is one nobody remembers is on.
         let chain = if let Some(host) = target.host().filter(|_| !look.midi) {
             // The one being carried, if it came out of *this* rail. A copy is
             // not taken out of anything, so nothing is dimmed for one.
@@ -2579,13 +1951,9 @@ impl Component for Strip {
                 let id = plugin.id;
                 let enabled = plugin.enabled;
 
-                // The power button is the whole of what a click on it means, so
-                // it does not also select the effect it belongs to.
-                //
-                // It carries the effect and not the state to set it to, like
-                // every other toggle here: what the state *is* belongs to the
-                // model, and a press that carried it would be rebuilt every
-                // time the chain moved.
+                // The power button is the whole of what a click on it means, so it
+                // does not also select the effect. It carries the effect and not the
+                // state, like every other toggle here.
                 let onpower = link.callback(move |e: MouseEvent| {
                     e.stop_propagation();
                     Msg::TogglePluginEnabled(id)
@@ -2612,10 +1980,9 @@ impl Component for Strip {
                 };
 
                 let ondragstart = link.callback(move |event: DragEvent| {
-                    // A drag that carries nothing never starts in Firefox.
-                    // `copyMove` rather than `move`, because holding shift over
-                    // a gap is what turns this into a copy and the browser will
-                    // not offer an effect the drag did not allow.
+                    // A drag that carries nothing never starts in Firefox. `copyMove`
+                    // rather than `move`, since holding shift over a gap turns this
+                    // into a copy.
                     if let Some(transfer) = event.data_transfer() {
                         transfer.set_effect_allowed("copyMove");
                         _ = transfer.set_data("text/plain", "effect");
@@ -2646,20 +2013,10 @@ impl Component for Strip {
                 }
             };
 
-            // One addressable gap in the rail. Closed to a hairline until
-            // something is being carried, then opening under the pointer, the
-            // same gesture the editor's chain uses, in the width a strip has.
-            //
-            // It is also where an effect is *added*, which is the same fact
-            // about the chain said twice and so the same element, at one size,
-            // whichever of the two is going on. There is no separate add
-            // control on a strip and no room for one: this is a column a few
-            // characters wide with a fader under it.
-            //
-            // What reveals it is a *mode*, never a hover: the gaps opening move
-            // every slot below them, and a rail that changes shape under the
-            // pointer is one the eye cannot follow. The mode here is the
-            // surface's own lock; see `Look::editing`.
+            // One addressable gap in the rail, closed to a hairline until something
+            // is carried. It is also where an effect is added, there being no room
+            // on a strip for a separate control. Revealed by a mode, never a hover:
+            // the gaps opening move every slot below them. See `Look::editing`.
             let adding = look.editing;
 
             let zone = |insertion: Insertion, position: u32| {
@@ -2730,11 +2087,9 @@ impl Component for Strip {
                 }
             };
 
-            // The fader is drawn where it sits in the signal, so a chain reads
-            // top to bottom as the audio runs through it. A route has no chain
-            // to sit in the middle of, and the rail is then just the marker,
-            // which is still true, and still leaves every strip on the surface
-            // with its fader at the same height.
+            // The fader is drawn where it sits in the signal, so a chain reads top to
+            // bottom. A route has no chain, and the rail is then just the marker,
+            // which still leaves every fader at the same height.
             let fader = html! {
                 <chain-slot class="chain-fader" title={self.l10n.text("strip-chain-fader-hint")}>
                     <span class="icon adjustments-vertical" />
@@ -2742,10 +2097,9 @@ impl Component for Strip {
                 </chain-slot>
             };
 
-            // Each side of the fader is its own run, and a gap either end of
-            // every slot in it: dropping into the gap below the last pre-fader
-            // slot and into the one above the first post-fader slot are two
-            // different moves, so the fader has one on each side of it.
+            // Each side of the fader is its own run with a gap either end of every
+            // slot: the gaps below the last pre-fader slot and above the first
+            // post-fader one are two different moves.
             let mut rail = Vec::new();
 
             for (insertion, post_fader) in
@@ -2796,12 +2150,9 @@ impl Component for Strip {
                 </>
             }
         } else {
-            // A strip with nowhere to put an effect still has the rail, empty.
-            // It is what takes up the room the controls this strip does not
-            // have would otherwise have filled, so a DCA beside a port ends up
-            // with its fader at the same height rather than riding six pixels
-            // above it. It offers no gaps, because there is nothing to drop
-            // into and nothing to add to.
+            // A strip with nowhere to put an effect still has the rail, empty, so a
+            // DCA beside a port has its fader at the same height. No gaps, there
+            // being nothing to drop into.
             html! { <chain class="empty" /> }
         };
 
@@ -2811,16 +2162,10 @@ impl Component for Strip {
             Some(Reorder::Idle) | None => None,
         });
 
-        // One name per strip, and it is the name of the thing being worked: the
-        // port for an input or an output, the bus for a bus strip, and the far
-        // end for a route. A send is the one case where the name alone is
-        // ambiguous — it is a fader belonging to neither of the strips it names
-        // — so that one is marked and its hint spells the whole route out, the
-        // same way round whichever end it is standing at.
-        //
-        // The name doubles as the strip's drag handle. It is the one part of a
-        // strip that is not itself a control, so a drag started here cannot be
-        // confused with a drag of the fader or a knob.
+        // One name per strip, of the thing being worked. A send is the one
+        // ambiguous case, being a fader belonging to neither strip it names, so it
+        // is marked and its hint spells the route out. The name doubles as the drag
+        // handle, being the one part of a strip that is not a control.
         let name_band = {
             let name = look.name.clone();
 
@@ -2832,31 +2177,25 @@ impl Component for Strip {
                 None => name.clone(),
             };
 
-            // Only where there is somewhere to move to, so the name offers it
-            // exactly when it is a handle. Not the lock's: a drag is taken hold
-            // of by the name band and never by a control, so there is nothing
-            // here for a hand reaching for a fader to start by accident.
+            // Only where there is somewhere to move to. Not the lock's: a drag is
+            // taken by the name band and never by a control.
             let movable = look.reorder.is_some();
 
             if movable {
                 title.push_str(&self.l10n.text("strip-name-drag"));
             }
 
-            // The transfer carries a word rather than this strip's name: a drag
-            // that carries nothing never starts in Firefox, and that is the
-            // whole of what it is for. What is being dragged is resolved from
-            // what the surface knows (`MixView::drag`), so nothing reads it
-            // back, and a payload that named the strip would be one more thing
-            // rebuilt every time a strip is renamed. See [`Presses`].
+            // The transfer carries a word rather than the strip's name: a drag that
+            // carries nothing never starts in Firefox, and what is dragged is
+            // resolved from what the surface knows (`MixView::drag`). See
+            // [`Presses`].
             let ondragstart = presses.drag_start.clone();
             let ondragend = presses.drag_end.clone();
 
             html! {
-                // The whole strip rather than a channel of it: this names what
-                // the fader below moves, and a stereo strip's two meters are
-                // beside that fader. A DCA answers `SampleSource::None` here,
-                // which is the one band in the application with no meter; see
-                // `components::Channel`.
+                // The whole strip rather than a channel of it: this names what the
+                // fader below moves. A DCA answers `SampleSource::None`, the one
+                // band with no meter; see `components::Channel`.
                 <Channel
                     {title}
                     draggable={movable}
@@ -2869,54 +2208,35 @@ impl Component for Strip {
                         <span class="icon arrow-down-circle" style={look.style.icon_style()} />
                     }
 
-                    // **One glyph, because the absence has already said it.**
-                    // What tells a MIDI strip apart is that it has no fader, no
-                    // trim and no rail; this is only so that a channel sitting
-                    // idle — nothing passing, nothing lit — still says what it
-                    // is. Drawn in the channel's own colour like every other
-                    // glyph standing on a coloured strip (`1963d98`).
+                    // One glyph, the absence of fader, trim and rail having already
+                    // said it: this is so an idle channel still says what it is.
+                    // Drawn in the channel's own colour.
                     if look.midi {
                         <span class="icon musical-note" style={look.style.icon_style()} />
                     }
 
-                    // **A strip is sixty-four pixels wide and a name is as long
-                    // as it is.** Six characters fit at the size everything else
-                    // on the strip is set in, which is "main" and "input1" and
-                    // very little else somebody would actually call a channel,
-                    // so a longer name was simply cut off — and a run of strips
-                    // whose names all end at the same clip is a run with no
-                    // names on it. It is set smaller instead, down to a floor,
-                    // and only what is past *that* is clipped.
-                    //
-                    // The length crosses as a custom property and the rule stays
-                    // in the stylesheet, where the width it is being fitted into
-                    // already lives; see `components::name_length`.
+                    // A strip is sixty-four pixels wide and only six characters fit at
+                    // the strip's own size, so a longer name is set smaller down to a
+                    // floor and only what is past that is clipped. The length crosses
+                    // as a custom property; see `components::name_length`.
                     <span style={name_length(&name)}>{name.clone()}</span>
                 </Channel>
             }
         };
 
-        // A strip is a drop target over its whole area, not just its handle:
-        // the name is a small thing to aim a drag at, and the strip beneath it
-        // is unambiguously the place being pointed to. A strip that cannot be
-        // reordered takes no listeners at all, so the browser refuses a drop on
-        // it rather than swallowing one; and neither does *any* strip while an
-        // effect is in the air, since carrying one across the surface would
-        // otherwise read as an offer to move whatever strip it passed over.
-        // That is every strip rather than only the rail it came from, which is
-        // the whole point of the effect being able to leave its own strip.
+        // A strip is a drop target over its whole area, the name being a small thing
+        // to aim at. A strip that cannot be reordered takes no listeners, so the
+        // browser refuses the drop rather than swallowing it; nor does any strip
+        // while an effect is in the air, which would otherwise read as an offer to
+        // move whatever it passed over.
         let (ondragover, ondrop) = match look.reorder.filter(|_| !self.carry.is_carrying()) {
             Some(_) => (Some(presses.drag_over.clone()), Some(presses.drop.clone())),
             None => (None, None),
         };
 
-        // Pressing the readout and double-clicking the fader are the same
-        // gesture: put it back to unity. The fader carries it because that is
-        // where the hand already is, and because every other console offers it
-        // there — it is [`Slider`]'s `detent` now, which is where a shift-press
-        // lands too. The first click of the pair has moved the fader by then, so
-        // what the second one undoes is its own overshoot as much as the
-        // original position.
+        // Pressing the readout and double-clicking the fader are the same gesture:
+        // back to unity. It is [`Slider`]'s `detent`, where a shift-press lands
+        // too.
         let unary_gain = presses.unary.clone();
         // The number alone: the unit is on the fader's own scale an inch below,
         // and there are two readings on this line now. See `>readouts` in
@@ -2924,10 +2244,9 @@ impl Component for Strip {
         let gain_display =
             gain::to_db(gain::to_gain(self.gain.get(), gain::FADER_STEPS)).to_string();
 
-        // Trim exists only at the head of an input port's strip, and balance
-        // only where there are two channels to sit between. A knob that does not
-        // apply is not drawn: see `StripTarget::signal` for why alignment is the
-        // rail's job rather than every control's.
+        // Trim exists only at the head of an input port's strip, and balance only
+        // where there are two channels to sit between. A knob that does not apply is
+        // not drawn; alignment is the rail's job, see `StripTarget::signal`.
         let trim = look.trim.map(|value| {
             html! {
                 <Rotary
@@ -2972,20 +2291,11 @@ impl Component for Strip {
             }
         });
 
-        // One button per channel, above the trim, because polarity is the other
-        // half of the head of the strip: both are corrections applied to the
-        // signal as it arrives, ahead of the meter and of every route.
-        //
-        // One per channel rather than one for the port, because that is the
-        // case the switch exists for (two mics on one source, one of them
-        // arriving from a preamp that disagrees), and a pair flipped together
-        // is the same pair.
-        //
-        // The glyph is the state rather than a lamp beside it: a circle with a
-        // line through it for a channel that is being inverted, and one with a
-        // level row of dots for one passing straight through. Read across a
-        // surface, that is a shape per channel rather than a lit/unlit pair to
-        // tell apart.
+        // One button per channel, above the trim: polarity and trim are both
+        // corrections applied as the signal arrives. Per channel rather than per
+        // port, which is the case the switch exists for — two mics on one source,
+        // one from a preamp that disagrees. The glyph is the state rather than a
+        // lamp beside it, so a surface reads as a shape per channel.
         let polarity = look.polarity.into_iter().flat_map(|polarity| {
             let channels = look.channels;
             let l10n = self.l10n.clone();
@@ -3244,14 +2554,10 @@ impl Component for Strip {
                             {gain_display}
                         </readout>
 
-                        // The marker's own value. Its own component because the
-                        // marker is ballistics and only exists between frames;
-                        // see [`PeakReadout`], which is also why the strip does
-                        // not re-render to carry it.
-                        // Dimmed on a strip with nothing passing through it,
-                        // exactly as the meter below is: this is that meter's
-                        // marker said as a number, and a reading is kept where a
-                        // control would be removed.
+                        // The marker's own value. Its own component because the marker
+                        // is ballistics and only exists between frames, which is also
+                        // why the strip does not re-render to carry it; see
+                        // [`PeakReadout`]. Dimmed where the meter below is.
                         <PeakReadout
                             sample_source={target.sample()}
                             class={classes!((!signal).then_some("unavailable"))}
@@ -3260,33 +2566,14 @@ impl Component for Strip {
                 }
 
                 <controls>
-                    // **Every meter together on one side of the fader, in
-                    // channel order.** A stereo strip used to put one either side, which
-                    // made the pair a frame around the fader rather than a
-                    // reading: two channels are read *against each other* — is
-                    // the left louder, is one of them dead — and two bars with a
-                    // fader between them cannot be compared at a glance. Side by
-                    // side they can.
-                    //
-                    // They stay whatever is passing through the strip, dimmed. A
-                    // meter is a reading rather than a control: removing it would
-                    // take the fader's own scale with it, and a fader is read
-                    // against its meter.
-                    // **The run decides which bars there are; a bar does not
-                    // decide what it is instead.** `midi` used to recolour the
-                    // one bar, which reads the same as drawing a MIDI meter only
-                    // while a channel can be one thing or the other. A channel
-                    // that carried both -- an instrument, MIDI in and audio out
-                    // -- had nowhere to put the second bar, and finding that out
-                    // after the instrument role landed would be a rewrite of
-                    // this run in three views at once.
-                    //
-                    // **A yellow bar only where there is no audio**, which is
-                    // what the user settled: an audio bar with a silent grey
-                    // twin beside it would be reporting a level that does not
-                    // exist. So today's output is unchanged -- a port is audio or
-                    // MIDI and never both -- and the shape is ready for the one
-                    // that is.
+                    // Every meter together on one side of the fader, in channel
+                    // order: two channels are read against each other, and a fader
+                    // between them cannot be compared at a glance. They stay
+                    // whatever is passing through, dimmed, since a fader is read
+                    // against its meter. The run decides which bars there are rather
+                    // than a bar recolouring itself, so a channel carrying both has
+                    // somewhere to put the second. A yellow bar only where there is
+                    // no audio, or it would report a level that does not exist.
                     <meters class={classes!((look.channels < 2).then_some("mono"))}>
                         if look.audio {
                             { for (0..look.channels.max(1)).map(|channel| html! {
@@ -3307,12 +2594,9 @@ impl Component for Strip {
                         }
                     </meters>
 
-                    // The one fader, drawn to whatever room the group has;
-                    // see [`Slider`]. What a strip says about it is only which
-                    // travel it is on — the drag, the wheel, the modifier snaps
-                    // and the scale are the control's own, so a fader here and
-                    // the same fader on a control surface are one control and
-                    // not two drawings of one number.
+                    // The one fader, drawn to whatever room the group has; see
+                    // [`Slider`]. A strip says only which travel it is on, so this
+                    // and the same fader on a control surface are one control.
                     if look.fader.is_some() && !look.midi {
                         <Slider
                             value={self.gain.get() as i32}
@@ -3327,21 +2611,17 @@ impl Component for Strip {
                     }
                 </controls>
 
-                // The bottom row: what is analyzed. Where a strip that is not a
-                // route reads from is one press further in, on the menu, because
-                // it is a point set once and left where a strip's own controls
-                // are the ones a hand goes to while a mix is running.
-                // Nothing to transform, so nothing to analyse: a spectrum of a
-                // note-on is not a picture of anything.
+                // The bottom row: what is analyzed. Where a non-route strip reads
+                // from is on the menu, being a point set once and left. Nothing to
+                // transform on a sequence, so nothing to analyse.
                 if !look.midi {
                     {row([analyze])}
                 }
             </strip>
 
-            // The prompt is armed from a row *inside* the menu now, so both are
-            // up at once. Both are drawn through the portal at the root of the
-            // document rather than where they are written, which is what keeps
-            // the question reachable over the menu that asked it; see
+            // The prompt is armed from a row inside the menu, so both are up at once.
+            // Both are drawn through the portal at the root of the document, which
+            // keeps the question reachable over the menu that asked it; see
             // `mixer::removing_a_strip_is_asked_about_from_its_menu`.
             {confirm}
             {strip_menu}
@@ -3351,16 +2631,6 @@ impl Component for Strip {
 }
 
 /// The same block, carrying its name beside its glyph.
-///
-/// **A strip's rail is one control wide and a menu is not.** On the strip a
-/// button is its picture and nothing else, because eight of them have to fit
-/// across a fader; in the menu the same button has a line to itself and can say
-/// what it is. It is the argument [`TapSelect`] already makes about a tap point
-/// in a form, said once here for the buttons that moved off the strip with it.
-///
-/// [`Block::fill`] is what makes the name take the line: the glyph keeps the
-/// square every icon-only button in the application is, and the word takes the
-/// rest. See `row-fitted` in `style/_controls.scss`.
 fn named(block: Block, name: AttrValue) -> Block {
     block
         .body(html! { <span class="fill">{name}</span> })
