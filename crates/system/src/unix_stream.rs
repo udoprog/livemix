@@ -56,9 +56,6 @@ impl UnixStream {
     }
 
     /// Send data to the server.
-    ///
-    /// If this method returns `true`, the interest for the connection has been
-    /// changed and should be updated with the main loop.
     pub fn write(&mut self, outgoing: &mut SendBuf) -> io::Result<(usize, WouldBlock)> {
         // Keep track of how much we've sent to limit the amount of time we
         // spend sending.
