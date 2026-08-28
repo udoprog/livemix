@@ -86,16 +86,6 @@ impl Parameters {
     }
 
     /// Set a parameter.
-    ///
-    /// This overrides all values for the parameter and marks the collection as
-    /// modified.
-    ///
-    /// **Overriding means the previous values are dropped**, which is what tells
-    /// this apart from [`Parameters::push`] beside it and is the whole of why
-    /// both exist. It used to append either way, so a parameter restated — a
-    /// format renegotiated, a volume followed as a fader moves — grew the list
-    /// by one every time and shipped every value it had ever held on each
-    /// update.
     #[inline]
     pub fn set<V, S>(&mut self, id: id::Param, values: V) -> Result<()>
     where
@@ -130,13 +120,6 @@ impl Parameters {
     }
 
     /// Take a value the *server* has set on this parameter.
-    ///
-    /// The values are replaced exactly as [`Parameters::set`] replaces them, and
-    /// nothing else moves: no serial to flip, and nothing marked modified. This
-    /// is not a value to announce — the server is where it came from, and
-    /// telling it back is at best a wasted round trip and at worst an update
-    /// whose serial cancels out the one the *answer* is carrying, which is a
-    /// change that lands and is never noticed.
     #[inline]
     pub fn accept<V, S>(&mut self, id: id::Param, values: V) -> Result<()>
     where
@@ -160,9 +143,6 @@ impl Parameters {
     }
 
     /// Push a parameter.
-    ///
-    /// This will append to the given parameter and mark the collection as
-    /// modified.
     #[inline]
     pub fn push<S, V>(&mut self, value: V) -> Result<()>
     where
@@ -244,12 +224,6 @@ mod tests {
     use super::Parameters;
 
     /// **Setting a parameter replaces it, and says it moved.**
-    ///
-    /// Both halves were missing and both are invisible until something restates
-    /// a parameter rather than stating it once: the values were appended, so a
-    /// volume followed as a fader moves shipped every value it had ever held;
-    /// and the flags never changed, so PipeWire — which decides a parameter
-    /// moved by comparing exactly those — went on serving the first one.
     #[test]
     fn a_parameter_restated_replaces_itself_and_says_so() -> Result<()> {
         let mut params = Parameters::new();
