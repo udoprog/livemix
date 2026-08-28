@@ -1,15 +1,8 @@
 //! Second-order IIR sections and the magnitude response they describe.
-//!
-//! Coefficients follow the Audio EQ Cookbook, normalized by `a0` when they are
-//! built so the inner loop never divides. A [`Coeffs`] is a plain value: the
-//! audio thread recomputes one only when a parameter moves, and the browser
-//! builds throwaway ones to draw a curve.
 
 use core::f32::consts::PI;
 
 /// The coefficients of one normalized second-order section.
-///
-/// `y[n] = b0*x[n] + b1*x[n-1] + b2*x[n-2] - a1*y[n-1] - a2*y[n-2]`
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Coeffs {
     pub b0: f32,
@@ -72,9 +65,6 @@ impl Coeffs {
     }
 
     /// The intermediate terms every cookbook design starts from.
-    ///
-    /// The frequency is clamped below Nyquist: a filter tuned at or above it
-    /// has no meaning, and the tangent of the resulting angle runs away.
     #[inline]
     fn design(rate: f32, freq: f32, q: f32) -> (f32, f32, f32) {
         let nyquist = rate * 0.5;
@@ -166,9 +156,6 @@ impl Coeffs {
     }
 
     /// One parametric band, whatever shape it has been set to.
-    ///
-    /// Here rather than at either call site so the curve the browser draws and
-    /// the filter the audio thread runs cannot disagree about what a shape is.
     pub fn band(shape: BandShape, rate: f32, freq: f32, q: f32, gain_db: f32) -> Self {
         match shape {
             BandShape::Bell => Self::peaking(rate, freq, q, gain_db),
@@ -186,11 +173,6 @@ impl Coeffs {
     }
 
     /// What this section does to a sine at `freq`, in decibels.
-    ///
-    /// Evaluates the transfer function on the unit circle. This is what draws
-    /// the equalizer curve, and it is deliberately the same coefficients the
-    /// audio runs through rather than an idealized restatement of them, a
-    /// filter that is doing something else near Nyquist says so.
     pub fn magnitude_db(&self, freq: f32, rate: f32) -> f32 {
         let w = 2.0 * PI * freq / rate;
         let (sin_w, cos_w) = w.sin_cos();
@@ -218,9 +200,7 @@ impl Coeffs {
 /// Which side of its corner a pass filter keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pass {
-    /// Keep what is below the corner.
     Low,
-    /// Keep what is above it.
     High,
 }
 
@@ -235,9 +215,6 @@ pub enum BandShape {
 
 impl BandShape {
     /// The shape a stored `type` parameter selects.
-    ///
-    /// Anything the table does not name is a bell: it is what a band is created
-    /// as, and the shape that does the least to a signal it was not aimed at.
     #[inline]
     pub fn from_index(index: f32) -> Self {
         match index.round() as i32 {
@@ -250,12 +227,6 @@ impl BandShape {
 
 /// The Q of one section of a cascade that together forms a Butterworth response
 /// of order `2 * stages`.
-///
-/// The poles of a Butterworth are evenly spaced around a semicircle, and each
-/// second-order section carries one conjugate pair; this is that pair's angle
-/// expressed as a Q. A single section comes out at `1/sqrt(2)`, which is the
-/// textbook value and the one a 12 dB/octave filter has always been designed
-/// at.
 fn cascade_q(stage: usize, stages: usize) -> f32 {
     let order = 2 * stages;
     let theta = PI * (2 * stage + 1) as f32 / (2 * order) as f32;
@@ -264,17 +235,6 @@ fn cascade_q(stage: usize, stages: usize) -> f32 {
 
 /// Design a pass filter of `stages` second-order sections, that is, of order `2
 /// * stages`, or `12 * stages` dB per octave, into `out`.
-///
-/// Cascading identical sections would not give a steeper version of the same
-/// filter: their corners would compound and the response would sag well before
-/// it. Each section therefore takes its own Butterworth Q, and `q` scales all
-/// of them together, which is what keeps it a resonance control that the chosen
-/// slope does not overrule. At the default `1/sqrt(2)` the cascade is exactly
-/// Butterworth, whatever its order.
-///
-/// Sections beyond `stages`, and all of them, when `stages` is zero, are left
-/// passing their input through, so a caller may hand over a filter's whole
-/// fixed window and have the unused part of it neutralized.
 pub fn cascade(
     pass: Pass,
     rate: f32,
@@ -298,10 +258,6 @@ pub fn cascade(
 }
 
 /// One section's delay memory.
-///
-/// Transposed direct form II: two state words per section per channel, which is
-/// why an equalizer's whole state is a fixed-size array and nothing about a
-/// plugin ever allocates once it exists.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Biquad {
     z1: f32,
@@ -320,13 +276,6 @@ impl Biquad {
 
     /// Filter a block in place. Run two channels of the same section over their
     /// blocks together.
-    ///
-    /// A biquad is serial in time: `z1` feeds the output which feeds `z1`
-    /// again, so a block of one channel runs at the latency of that chain
-    /// rather than at the machine's throughput. Two channels share coefficients
-    /// but not state, so they are independent, and interleaving them in a
-    /// single loop lets the two chains overlap. No intrinsics are involved, the
-    /// scheduler does the overlapping once the independence is visible.
     #[inline]
     pub fn process_block_pair(
         filters: &mut [Biquad; 2],
@@ -350,9 +299,6 @@ impl Biquad {
     }
 
     /// Forget the history, so the section starts from silence.
-    ///
-    /// Used when a plugin is engaged after being bypassed: resuming with the
-    /// memory of a signal from minutes ago would be an audible thump.
     #[inline]
     pub fn reset(&mut self) {
         self.z1 = 0.0;
@@ -377,10 +323,6 @@ mod tests {
 
     /// The gain this section applies to a steady sine at `freq`, measured by
     /// running one through it, the response as heard, not as calculated.
-    ///
-    /// The steady state is correlated against the drive rather than
-    /// peak-picked: near Nyquist a cycle is only a handful of samples, and its
-    /// peak may fall between two of them.
     fn measured_db(coeffs: &Coeffs, freq: f32) -> f32 {
         use core::f64::consts::PI;
 
