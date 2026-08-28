@@ -24,78 +24,22 @@
 use super::Format;
 
 /// The largest run of bytes one channel will hold for a cycle.
-///
-/// Provisioned once on the control plane so that nothing here allocates while a
-/// cycle is running, which is the same promise [`super::PortChannel::buffer`]
-/// makes about samples, kept the same way.
-///
-/// Sized to match what a MIDI port advertises room for
-/// (`pipewire::format::CONTROL_BUFFER_BYTES`) with slack for the merge: a
-/// destination fed by several sources can hold more in a cycle than any one of
-/// them will hand over, and what does not fit is carried rather than lost, so
-/// this bounds how much waiting there can be rather than what can arrive.
 pub(crate) const EVENT_BYTES: usize = 16 * 1024;
 
 /// How many messages one channel will hold for a cycle.
-///
-/// A separate bound from the byte one because the two run out at different
-/// times: a thousand controller messages is three kilobytes, and one patch dump
-/// is four. Both are provisioned, and neither grows at cycle time.
 pub(crate) const EVENT_COUNT: usize = 1024;
 
 /// One MIDI message, and where in the cycle it falls.
-///
-/// Borrowed rather than owned: on the way in it points at the transport's own
-/// buffer, and on the way out at the accumulator below. Nothing here copies a
-/// message more than once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Event<'a> {
-    /// Samples from the start of this cycle's block.
-    ///
-    /// The same units the block is in, which is what makes an event's place in
-    /// a cycle mean anything: a note landing at offset 64 of a 128-frame cycle
-    /// is halfway through it, whatever the rate happens to be.
     pub(crate) offset: u32,
-    /// What kind of message this is, in the transport's own numbering — for
-    /// PipeWire, a `spa_control_type`.
-    ///
-    /// **Carried through, never interpreted.** livemix routes MIDI; it does not
-    /// read it. Two encodings are in the wild — raw MIDI 1.0 bytes and UMP, the
-    /// 32-bit packet form that replaces it — and converting between them is
-    /// real work that a router has no reason to do: what arrives as UMP leaves
-    /// as UMP, what arrives as raw leaves as raw, and a kind this build has
-    /// never heard of still gets where it was going.
-    ///
-    /// An opaque `u32` for that reason, rather than an enum of the kinds livemix
-    /// knows. A closed set here would make "a control type we have no name for"
-    /// into a message that cannot be represented, which for a router is the one
-    /// answer that is never right.
     pub(crate) kind: u32,
-    /// The message, whole. Never a fragment; see the module docs.
     pub(crate) data: &'a [u8],
 }
 
 /// The messages one source handed an input channel this cycle.
-///
-/// Pulled one at a time for the reason [`super::Deliveries`] is: the transport
-/// hands out borrows of its own buffer and takes each one back as soon as the
-/// mixer has copied it, so no cycle ever holds two of a peer's buffers at once.
 pub(crate) trait EventSource {
     /// Hand every message over, one at a time.
-    ///
-    /// **Pushed rather than pulled**, which is the one place this differs from
-    /// [`super::Deliveries`] beside it, and it is the transport that asks for
-    /// it. A block of samples is a slice the transport already has; a sequence
-    /// is a structure that has to be *walked*, and a walker holds a position
-    /// inside the buffer it is walking. Pulling would mean storing that walker
-    /// beside the buffer it borrows — a self-reference, in a struct built fresh
-    /// per port per cycle, which is exactly the shape Rust has no cheap answer
-    /// for.
-    ///
-    /// Pushing puts the walker on the stack of this call instead, where the
-    /// buffer it borrows plainly outlives it. Nothing is copied that would not
-    /// have been: each message is handed over borrowed and the receiver takes
-    /// its own copy, which is what it did when it pulled.
     fn drain(&mut self, sink: &mut dyn FnMut(Event<'_>));
 }
 
@@ -110,48 +54,13 @@ struct Span {
 
 /// One channel's messages for a cycle: the merge accumulator on the way in, and
 /// what is published on the way out.
-///
-/// A reused buffer on the channel rather than the cycle's bump arena, which is
-/// where the plan for this said it would go. The arena holds cycle-local
-/// *metadata* — the handles of acquired output buffers — and is reset whole at
-/// the top of each cycle. This has to survive the cycle: what does not fit in a
-/// destination's buffer is carried into the next one, and an accumulator that
-/// vanished at the reset could not carry anything. So it is provisioned and
-/// reused exactly as [`super::PortChannel::buffer`] is, which is also the
-/// lifecycle it actually has.
 pub(crate) struct Events {
-    /// One entry per message, in the order they will be published.
     spans: Vec<Span>,
-    /// Every message's bytes, back to back, indexed by [`Span`].
     bytes: Vec<u8>,
-    /// Messages that did not fit the destination's buffer last cycle and are
-    /// waiting for this one.
-    ///
-    /// Held apart from `spans` because they are already *placed*: they are
-    /// published before anything that arrives this cycle, at offset zero,
-    /// which is the only honest answer for a message whose moment has passed.
     carried: Vec<Span>,
-    /// The bytes `carried` points into. A second buffer rather than a region of
-    /// the first, so clearing what arrived this cycle cannot disturb what is
-    /// still waiting from the last one.
     carried_bytes: Vec<u8>,
-    /// Where the next carried run is built, before being swapped into place.
-    ///
-    /// **A third pair of buffers, because the alternative allocates.** What is
-    /// carried out of a cycle is a suffix of the old carried run followed by a
-    /// suffix of this cycle's, which is read from two buffers and lands in one.
-    /// Draining in place instead would leave dead bytes at the front of
-    /// `carried_bytes` that nothing reclaims until the channel happens to empty
-    /// — which, on a port that is always slightly behind, is never. Swapping
-    /// costs three pointer pairs and keeps every capacity that was provisioned.
     scratch: Vec<Span>,
     scratch_bytes: Vec<u8>,
-    /// Messages dropped because a single one was larger than a whole buffer, or
-    /// because this channel is holding as many as it is provisioned for.
-    ///
-    /// Counted rather than logged: this is the realtime path, and a device
-    /// dumping its patches is exactly when a log line per message would be
-    /// worst. See [`Events::dropped`].
     dropped: u32,
 }
 
@@ -171,11 +80,6 @@ impl Default for Events {
 
 impl Events {
     /// Start a fresh cycle, keeping whatever is still waiting to be published.
-    ///
-    /// The counterpart of [`super::PortChannel::begin`], and it differs in the
-    /// one way that matters: silence is the right thing for a block of samples
-    /// nobody wrote, and dropping a note-off would leave a note sounding. So
-    /// what was carried stays carried.
     #[inline]
     pub(crate) fn begin(&mut self) {
         self.spans.clear();
@@ -183,18 +87,6 @@ impl Events {
     }
 
     /// Take one message, keeping the buffer ordered by offset.
-    ///
-    /// **An insertion sort, on purpose.** Merging sources into a destination is
-    /// what this is for, and the input is a run of already-sorted sequences —
-    /// so every message is either at the end (the common case, and the whole
-    /// case for a single source) or a short walk from it. A sort at the end of
-    /// the phase would be the same work with a worse constant and a branch in
-    /// the hot path either way.
-    ///
-    /// Two messages at the same offset keep the order they arrived in, which is
-    /// the source order the caller walked in. That is the only stable answer,
-    /// and it matters: a note-off and a note-on at one offset are a different
-    /// sound in each order.
     pub(crate) fn push(&mut self, event: Event<'_>) {
         // A message nothing could ever carry is dropped here rather than at the
         // buffer that could not hold it, so that it is counted once and not
@@ -248,10 +140,6 @@ impl Events {
 
     /// Every message this channel is holding, carried first and then this
     /// cycle's, in publication order.
-    ///
-    /// Carried first because those are older: a message that missed its cycle
-    /// is late, and making it later still by putting this cycle's ahead of it
-    /// would reorder a stream that was in order when it arrived.
     #[inline]
     pub(crate) fn iter(&self) -> impl Iterator<Item = Event<'_>> {
         let carried = self.carried.iter().map(|s| Event {
@@ -273,9 +161,6 @@ impl Events {
     }
 
     /// Record that the first `published` messages went out, and carry the rest.
-    ///
-    /// `published` counts into the order [`Events::iter`] yields, so it consumes
-    /// what was carried before it consumes what arrived.
     pub(crate) fn commit(&mut self, published: usize) {
         // What was published comes off the front of `carried` first, since that
         // is the order `iter` yields in.
@@ -316,9 +201,6 @@ impl Events {
 }
 
 /// Append one already-placed message to a carried run, or count it lost.
-///
-/// Everything carried is at offset zero — its moment has gone — so there is
-/// nothing to sort and this is a push rather than an insert.
 #[inline]
 fn push_span(
     spans: &mut Vec<Span>,
@@ -344,11 +226,6 @@ fn push_span(
 }
 
 /// Whether a channel's negotiated format makes it one of these.
-///
-/// One question asked in several phases, so it is asked once here: a channel
-/// carries events when it negotiated a sequence, and samples otherwise. A
-/// channel that has negotiated nothing carries neither and is skipped before
-/// this is reached.
 #[inline]
 pub(crate) fn carries_events(format: Option<Format>) -> bool {
     matches!(format, Some(Format::Midi))
@@ -428,11 +305,6 @@ mod tests {
     }
 
     /// **What does not fit waits, whole, and goes out first next time.**
-    ///
-    /// The alternative to carrying is dropping, and a dropped note-off is a note
-    /// that sounds until somebody finds it. Carried messages come out ahead of
-    /// the new cycle's because they are older: putting this cycle's first would
-    /// reorder a stream that was in order when it arrived.
     #[test]
     fn what_does_not_fit_is_carried_and_leads_the_next_cycle() {
         let mut events = Events::default();
@@ -476,12 +348,6 @@ mod tests {
 
     /// A message larger than any buffer could hold is dropped and counted, not
     /// sent in pieces.
-    ///
-    /// **This is the one place a message is lost on purpose**, and it has to be:
-    /// a `SPA_TYPE_Sequence` item is a whole message, so there is no
-    /// representation for half of one — a receiver handed the first half of a
-    /// sysex waits for a terminator that never comes, which is worse than never
-    /// having been sent it.
     #[test]
     fn a_message_too_large_to_ever_send_is_dropped_and_counted() {
         let mut events = Events::default();
