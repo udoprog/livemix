@@ -1,29 +1,10 @@
 //! What the tray displays.
-//!
-//! This is the whole of the domain the backends are exposed to: they are handed
-//! a [`Level`] to tint an icon by and three lines of text to render, and know
-//! nothing about quanta, cycles or glitch counters.
 
 /// What the DSP is doing, as the tray reports it.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Status {
-    /// What the graph is running, once it has said. Reported on its own line
-    /// rather than only through the load, because a buffer size is the one
-    /// thing a user changes in response to everything else here, and it is
-    /// known whether or not a cycle has been timed yet.
     pub graph: Option<Graph>,
-    /// The cycle load, once there is one to report.
     pub load: Option<Load>,
-    /// How many glitches have been counted over the last minute. The tray only
-    /// says whether there have been any and how many; which of them, and what
-    /// each means, is what opening the web UI is for.
-    ///
-    /// A rolling minute rather than a total, and the same one the web UI shows,
-    /// worked out once by the server. Nothing dismisses it because nothing has
-    /// to: it falls back to "No glitches" on its own once the machine settles.
-    /// A tray still warning about a fault from an hour ago is a tray that has to
-    /// be ignored to be used, and a count that had to be cleared by hand was
-    /// exactly that until somebody went and cleared it.
     pub glitches: u64,
 }
 
@@ -65,15 +46,9 @@ impl Status {
 
 /// What the graph is running: the buffer size every cycle is handed, and the
 /// rate that makes it an amount of time rather than a count of frames.
-///
-/// The two are kept together because neither says much alone, and because this
-/// is the one place "the graph has reported itself" is decided: a [`Load`] is
-/// worked out from one of these, so it cannot be built from half a timebase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Graph {
-    /// Frames the graph hands the DSP per cycle.
     quantum: u32,
-    /// The rate those frames are played at, in Hz.
     rate: u32,
 }
 
@@ -107,16 +82,9 @@ impl Graph {
 
 /// What the DSP is spending of the time it is given: the deadline one cycle
 /// sets, and the slowest cycle of the last window measured against it.
-///
-/// The worst cycle is the reading that matters rather than the average one. The
-/// graph hands the DSP a cycle's worth of time to produce a cycle's worth of
-/// audio and passes the result on whether or not it is finished, so a single
-/// cycle which runs long is not slowness, it is a gap.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Load {
-    /// The graph the deadline comes from.
     graph: Graph,
-    /// Nanoseconds the slowest cycle of the last window took.
     worst: u64,
 }
 
@@ -134,9 +102,6 @@ impl Load {
     }
 
     /// The share of a cycle the worst one took.
-    ///
-    /// Deliberately not clamped: past 1.0 is the case worth knowing about, and
-    /// by how much is exactly the thing being reported.
     fn share(self) -> f64 {
         self.worst as f64 / self.graph.budget()
     }
@@ -169,13 +134,9 @@ impl Load {
 /// Where a cycle time falls against the time a cycle has.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
-    /// Nothing measured yet, which is not the same as nothing to do: a mixer
-    /// which has never run a cycle must not read as one with headroom to spare.
     #[default]
     Unknown,
     Clear,
-    /// Not over the deadline, but close enough that the next scheduling hiccup
-    /// will be. Worth showing while there is still time to act on it.
     Tight,
     Over,
 }
@@ -183,17 +144,9 @@ pub enum Level {
 impl Level {
     /// Every level, which is what anything rendering a set of icons iterates so
     /// that it draws one per band.
-    ///
-    /// A new variant belongs here as well as in `Level::index`, and the match
-    /// there is what makes forgetting land you back in this file.
     pub const ALL: [Level; 4] = [Level::Unknown, Level::Clear, Level::Tight, Level::Over];
 
     /// One word for a level.
-    ///
-    /// This is the level's name on the wire, the stem of the tray's PNGs and the
-    /// stem of the GNOME extension's SVGs: one match so that the picture a
-    /// panel draws cannot come to be named differently from the level it stands
-    /// for.
     pub const fn name(self) -> &'static str {
         match self {
             Level::Unknown => "unknown",
@@ -216,10 +169,6 @@ impl Level {
 
     /// Where "close enough to the deadline to worry" begins. A fifth of a cycle
     /// in hand is about the least that survives an unlucky preemption.
-    ///
-    /// The same threshold the web UI's DSP dialog bands by, restated here so
-    /// that the tray does not depend on the frontend; the two must agree, since
-    /// a user reads them side by side.
     const TIGHT: f64 = 0.8;
 
     fn of(share: f64) -> Level {
