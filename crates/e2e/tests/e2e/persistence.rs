@@ -1,19 +1,4 @@
 //! What reaches the database, as opposed to what reaches the page.
-//!
-//! Every other test here reads the page, which says what the *server* is
-//! holding. Whether any of it was ever written down is a different question, and
-//! this is the only test that asks it.
-//!
-//! It matters more since persistence stopped writing as it goes. A change is
-//! coalesced into a batch and written on a one-second rate limit, so "the page
-//! says so" and "the rows say so" are separated by a deadline, and the deadline
-//! is the part no unit test reaches: it lives in the select loop.
-//!
-//! **Which is what this is about, and it is not about a file.** The database is
-//! in memory like every other session's; what is being asserted is the drain,
-//! the coalescing and the rate limit, all of which are the same code whichever
-//! engine is underneath. That SQLite can write to a disk is not livemix's claim
-//! to make.
 
 use std::time::Duration;
 
