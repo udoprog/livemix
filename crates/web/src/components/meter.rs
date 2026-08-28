@@ -1,39 +1,26 @@
 //! Level meters.
 //!
 //! Three shapes of the same thing: [`Meter`], the vertical bar beside a fader,
-//! [`LineMeter`], the horizontal bar that sits beside a name in the dense
-//! matrices, and [`PeakReadout`], which is the marker's own value said as a
-//! number. All read the same per-target levels and move under the same globally
-//! configured ballistics (see [`MeterConfig`]).
+//! [`LineMeter`], the horizontal bar beside a name in the dense matrices, and
+//! [`PeakReadout`], the marker's own value said as a number. All read the same
+//! per-target levels under the same ballistics (see [`MeterConfig`]).
 //!
 //! They are struct components rather than function ones because a meter has
-//! memory: what it draws is not the level that just arrived but where its bar
-//! and its marker have got to, which only exists between frames.
+//! memory: what it draws is where its bar and marker have got to, which only
+//! exists between frames.
 //!
 //! # What a browser test can read
 //!
-//! **The suite could already find a meter and never ask what it said.** It
-//! counts them and checks where they stand — `strip meters .meter`, twelve of
-//! them on the shipped desk, mono against stereo, the run sitting left of the
-//! fader — so selecting one was never the gap. What no test could see was the
-//! two things a meter actually *is*: which mapping it reads its level through,
-//! and where its bar got to.
-//!
-//! So `data-midi` and `data-level` are published here, and no `data-test` is:
+//! `data-midi` and `data-level` are published here, and no `data-test` is —
 //! `.meter` and `line-meter` already select these, and a second way to name one
-//! thing is how two selectors come to disagree about what they match.
+//! thing is how two selectors come to disagree. `data-midi` has already cost
+//! something: the flag was missing from two of the three views that draw a meter
+//! for as long as they existed, with every unit test passing.
 //!
-//! `data-midi` is the one that has already cost something. The `midi` flag was
-//! missing from two of the three views that draw a meter for as long as those
-//! views existed, and every unit test passed throughout, because none of them
-//! could see the page.
-//!
-//! **`data-level` is the bar, not the cover.** The cover is what the markup
-//! actually holds, and it is the bar's *inverse*: a test reading `height: 92%`
-//! off it and meaning "the bar is at eight" is an inversion nobody will
-//! remember, and one that reads plausibly when it is wrong. What is published
-//! is therefore the number the reading *is*, rounded to a whole percent because
-//! that is the precision an assertion can survive a font metric changing under.
+//! `data-level` is the bar, not the cover. The markup holds the cover, which is
+//! the bar's inverse, and a test reading `height: 92%` off it and meaning "the
+//! bar is at eight" reads plausibly when it is wrong. Rounded to a whole percent,
+//! which is what an assertion survives a font metric changing under.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -61,10 +48,6 @@ const SPAN: f32 = 1000.0;
 const METERS_VERSION: u32 = 1;
 
 /// JSON envelope for [`MeterConfig`].
-///
-/// Kebab-case like every other key livemix stores. Nothing here is spelled with
-/// two words yet, and the point of saying it on the type is that the first field
-/// that is does not have to be noticed.
 #[derive(Debug, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 struct StoredMeters {
@@ -82,20 +65,12 @@ struct StoredMeters {
 }
 
 /// How every meter in the mixer behaves.
-///
-/// Deliberately global rather than per-target: ballistics are how you *read* a
-/// meter, and a wall of meters that each moved differently could not be compared
-/// at a glance, which is the only thing a wall of meters is for.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MeterConfig {
     pub(crate) attack: Attack,
     pub(crate) release: Release,
     pub(crate) peak: PeakHold,
-    /// Where a level stops reading as comfortable; see [`Headroom`]. Here beside
-    /// the ballistics because it is the same kind of thing — how a meter is
-    /// *read* rather than what it is reading.
     pub(crate) headroom: Headroom,
-    /// Where its scale bottoms out; see [`Silence`].
     pub(crate) silence: Silence,
 }
 
@@ -148,22 +123,13 @@ pub(crate) enum SampleSource {
     #[default]
     None,
     Port(PortId),
-    /// One source feeding a bus, as its own fader sees it.
     BusInput(BusId, PortId),
-    /// A bus: everything the bus delivers, after its own fader.
     Bus(BusId),
-    /// One of an effect's outputs, which is a channel somebody routes and so
-    /// carries a level beside its name like any other.
     PluginOut(ChainHost, PluginId, u8),
 }
 
 impl SampleSource {
     /// The metering target this source reads, if any.
-    ///
-    /// `None` is a channel with nothing passing through it, which is what
-    /// decides whether a band gets a meter at all; see [`Channel`].
-    ///
-    /// [`Channel`]: crate::components::Channel
     #[inline]
     pub(crate) fn target(self) -> Option<SampleTarget> {
         match self {
@@ -183,33 +149,18 @@ static NEXT_OUT_VIEW_ID: AtomicU32 = AtomicU32::new(1);
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct PluginOutsWatchProps {
-    /// The chain host the plugin belongs to.
     pub(crate) host: ChainHost,
-    /// The plugin whose output meters are on screen.
     pub(crate) plugin: PluginId,
 }
 
 pub(crate) enum PluginOutsWatchMsg {
-    /// The connection the watch was registered on has been replaced.
     Reconnected,
 }
 
 /// The ask behind a plugin-output meter.
-///
-/// An output nothing carries on with and nothing taps is not computed at all,
-/// so its meter reads the silence it is producing — until something asks. This
-/// is the ask ([`api::SetPluginOutViewRequest`]): while it is mounted the
-/// backend renders the named plugin's outputs, and unmounting withdraws it, so
-/// the rendering costs exactly as long as a bar is drawing it.
-///
-/// A component rather than a call so that the ask's lifetime *is* the
-/// picture's: whatever draws meters for a plugin's outputs stands one of these
-/// beside them, and mounting, unmounting and the reconnect that loses the old
-/// registration are all handled here once. It draws nothing.
 pub(crate) struct PluginOutsWatch {
     global: crate::Global,
     _global_handle: ContextHandle<crate::Global>,
-    /// Held because dropping it is how you stop hearing about reconnects.
     _connection: crate::state::Listener<()>,
     view_id: u32,
 }
@@ -280,12 +231,8 @@ impl Component for PluginOutsWatch {
 #[derive(Default)]
 struct Motion {
     clock: FrameClock,
-    /// The bar, in knob units.
     level: f32,
     peak: PeakMarker,
-    /// Which reset of this target's marker the one above is holding; see
-    /// [`crate::GlobalSamples::reset_peak`]. Noticed on the next frame, which
-    /// every meter is already drawing.
     epoch: u32,
 }
 
@@ -347,16 +294,6 @@ impl MeterCore {
     }
 
     /// What a MIDI bar reads: the velocity of whatever last drove this target.
-    ///
-    /// **A reading beside the channels, not one of them.** A channel may carry
-    /// samples and be played into at once, so the velocity cannot go in the
-    /// first channel's level: `mixer::Analysis` keeps an envelope of its own for
-    /// it and publishes it as [`MeterLevels::midi`].
-    ///
-    /// Released by the mixer at the rate everything else on the desk is, so
-    /// what falls the bar away is the same ballistics an audio bar has rather
-    /// than a frame count kept here. A target nothing has ever played reads
-    /// zero, which is where the bar's own floor puts it.
     fn midi_level(&self, target: Option<SampleTarget>, fallback: f32) -> f32 {
         let Some(target) = target else {
             return fallback;
@@ -367,20 +304,6 @@ impl MeterCore {
 
     /// Advance one frame against `incoming` (a linear gain) and return the bar
     /// and the marker in the knob units [`gain::from_gain`] produces.
-    ///
-    /// **One frame is one call**: the motion is advanced by it, so a caller that
-    /// asked twice would move the bar twice as fast. Every shape of meter holds
-    /// a core of its own, which is what lets them ask independently and still
-    /// agree — same samples, same settings, same elapsed frame.
-    ///
-    /// `source` is what the marker's resets are counted against, and is the
-    /// only reason the level's own source is named here: a press on one readout
-    /// drops the marker every shape reading that target is holding, and each of
-    /// them notices by the count having moved rather than by being told.
-    /// `midi` picks which of the two mappings turns the reading into a
-    /// position: the fader's taper, or [`midi_position`]. It is the caller's to
-    /// say for the reason [`MeterProps::midi`] is passed rather than looked up —
-    /// what a target carries is fixed for its life, and this runs every frame.
     fn advance_position(
         &self,
         source: Option<SampleTarget>,
@@ -421,11 +344,6 @@ impl MeterCore {
     }
 
     /// The same, as percentages of the meter's travel.
-    ///
-    /// **The travel is the taper's, cut off at the floor.** Positions above stay
-    /// in the taper's own order, so a meter is still spaced like the fader
-    /// beside it and two meters compare; anything under the floor reads as
-    /// nothing at all, which is what a floor is for. See [`Silence`].
     fn advance(
         &self,
         source: Option<SampleTarget>,
@@ -441,63 +359,17 @@ impl MeterCore {
 
 /// Where a position on the fader's taper stands on a meter whose bottom is
 /// `floor`, in `0.0..=1.0`.
-///
-/// The one place the floor is applied, so the bar, the marker and the scale's
-/// own colours are cut off at the same level rather than at three.
 fn above(position: f32, floor: f32) -> f32 {
     ((position - floor) / (SPAN - floor)).clamp(0.0, 1.0)
 }
 
 /// How much of its travel a MIDI meter still fills for the softest possible
 /// note, as a fraction.
-///
-/// **The user's "a minimum so it is always visible", written as the one number
-/// that produces it.** A velocity of 1 out of 127 drawn honestly is a bar a
-/// pixel high on a meter this size, which is not a reading anybody can take —
-/// and a desk whose softest notes are invisible is one you cannot tell from a
-/// desk that is not receiving.
-///
-/// **A floor with no exception is a meter that can never say "nothing", so a
-/// velocity of exactly zero is exempt from this and is the only thing that
-/// is.** That is not a special case bolted on: it is the same reserved zero
-/// the wire is built around. `mixer::strip::event_velocity` never answers zero
-/// for a message that happened — the softest possible note-off comes back as
-/// `1/128` — precisely so that zero can go on meaning "nothing arrived, or what
-/// did has finished falling". Take the exemption away and a desk sitting idle
-/// draws the same eight percent as a desk being played very softly, and the
-/// decay the user asked for has no bottom to reach. See [`midi_position`],
-/// which is where the exemption lives.
 const MIDI_FLOOR: f32 = 0.08;
 
 /// Where a MIDI event stands on a meter whose bottom is `floor`, in the units a
 /// bar is held in. The MIDI half of [`above`]'s question, and the reason a MIDI
 /// meter does not go through [`gain::from_gain`].
-///
-/// **No gain, in the user's own words, and this is where that is kept.** Every
-/// other meter maps its level through the fader's taper, so that a bar is
-/// spaced like the fader beside it and two meters compare. A velocity is not a
-/// level: it is how hard a key was hit, on a scale that is linear by
-/// definition and has no decibels in it. Sent through the taper, a velocity of
-/// 64 would not sit halfway up — it would sit near the top, because half of a
-/// linear scale is only six decibels down — and the softest third of a
-/// keyboard's range would fall under the silence floor and vanish outright.
-/// That is the exact opposite of the floor this applies.
-///
-/// **One mapping produces both the floor and the linearity**, rather than a
-/// minimum applied here and a cut-off applied in [`above`] that could disagree
-/// about where the bottom is. What comes back is `floor` plus a share of the
-/// travel above it, so [`above`] reads it straight back out as
-/// `MIDI_FLOOR..=1.0`, linear in the velocity throughout.
-/// Turn one meter's reading into a position on its travel, by what the target
-/// carries.
-///
-/// **The audio arm must stay exactly what it was.** This is the one branch in a
-/// function every meter on the desk goes through, and getting it wrong would
-/// not break anything visibly — every audio bar would simply sit at a slightly
-/// wrong height for ever, which is the kind of fault that gets blamed on the
-/// converter. It is a free function rather than two lines inside
-/// [`MeterCore::advance_position`] so that a test can hold it to that; see
-/// `the_audio_mapping_is_the_fader_taper_untouched`.
 fn reading_position(incoming: f32, midi: bool, floor: f32) -> f32 {
     if midi {
         midi_position(incoming, floor)
@@ -507,12 +379,9 @@ fn reading_position(incoming: f32, midi: bool, floor: f32) -> f32 {
 }
 
 fn midi_position(velocity: f32, floor: f32) -> f32 {
-    // **The reserved zero**: nothing arrived, or what did has finished falling.
-    // The one reading allowed below the floor, and the whole reason the server
-    // never sends an exact zero for a message that happened; see
-    // `mixer::strip::event_velocity`. Without it the bar would rest at the
-    // minimum for ever and there would be no difference between a desk at rest
-    // and a desk that has just been played very softly.
+    // The reserved zero: nothing arrived, or what did has finished falling. The one
+    // reading allowed below the floor, and why the server never sends an exact zero
+    // for a message that happened; see `mixer::strip::event_velocity`.
     if velocity <= 0.0 {
         return 0.0;
     }
@@ -524,34 +393,10 @@ fn midi_position(velocity: f32, floor: f32) -> f32 {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct MeterProps {
     pub(crate) sample_source: SampleSource,
-    /// Which channel of the target to show. A stereo target draws one of these
-    /// per side, beside the fader they share.
-    ///
-    /// The whole target when unsaid, summarized by its loudest channel exactly
-    /// as [`LineMeter`] summarizes one: a band naming a port rather than one
-    /// channel of it has one bar for however many channels there are.
     #[prop_or_default]
     pub(crate) channel: Option<usize>,
-    /// Whether this reads a MIDI signal, which is drawn as one flat yellow band
-    /// with no peak marker; see `.meter.midi`.
-    ///
-    /// Passed in rather than looked up from the source. A meter renders every
-    /// frame, and what a target *carries* is fixed for its life — so asking the
-    /// model per frame would be a lookup sixty times a second, per meter, to
-    /// answer a question that cannot have changed.
     #[prop_or_default]
     pub(crate) midi: bool,
-    /// And these too, the loudest of them all.
-    ///
-    /// **What a surface's meter is.** A surface is joined to as many ports as
-    /// somebody gave it, and what a reader wants to know is whether *the
-    /// surface* is speaking — so its bar is the loudest of its ears rather than
-    /// one of them picked out. One meter, because two ports of one surface are
-    /// two ears of one thing and a bar apiece would be a row that grows as
-    /// somebody wires it up.
-    ///
-    /// Empty for everything else, which is every other meter on the desk: a
-    /// strip has one source and reads it.
     #[prop_or_default]
     pub(crate) with: Rc<[SampleSource]>,
     #[prop_or_default]
@@ -566,16 +411,7 @@ fn meter_class(props: &MeterProps) -> Classes {
 /// The vertical bar beside a fader.
 pub(crate) struct Meter {
     core: MeterCore,
-    /// What this meter is drawn with, merged once.
-    ///
-    /// **A meter renders every frame**, and its own class is the one thing on it
-    /// that does not move: merging the caller's list with `meter` in `view`
-    /// builds the same list sixty times a second, per meter, on a surface that
-    /// has one for every channel of every strip. It is rebuilt when the
-    /// properties say so, which is when it can have changed at all.
     class: Classes,
-    /// Where its bands meet, for the same reason; see [`meter_stops`]. Rebuilt
-    /// when the settings move it, which is the one thing that can.
     stops: AttrValue,
 }
 
@@ -676,20 +512,10 @@ impl Component for Meter {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct LineMeterProps {
     pub(crate) target: SampleTarget,
-    /// And these too, the loudest of them all; see [`MeterProps::with`], which
-    /// this is the sideways copy of.
     #[prop_or_default]
     pub(crate) with: Rc<[SampleSource]>,
-    /// Whether this reads a MIDI signal; see [`MeterProps::midi`], which this
-    /// is the sideways copy of.
-    ///
-    /// **The dense matrices meter MIDI targets too**, and until this existed
-    /// they drew them on the audio taper with the audio gradient — the
-    /// `line-meter.midi` rule in the stylesheet had nothing that could set it.
     #[prop_or_default]
     pub(crate) midi: bool,
-    /// Show one specific channel rather than the target as a whole. Used where
-    /// the bar sits against a single channel, as in the patchbay.
     #[prop_or_default]
     pub(crate) channel: Option<usize>,
     #[prop_or_default]
@@ -700,8 +526,6 @@ pub(crate) struct LineMeterProps {
 /// matrices.
 pub(crate) struct LineMeter {
     core: MeterCore,
-    /// See [`Meter::stops`]. Held again rather than shared with it: one string
-    /// is not worth a cache that outlives every meter holding it.
     stops: AttrValue,
 }
 
@@ -780,26 +604,10 @@ impl Component for LineMeter {
 
 /// Where a reading stops being over, in decibels: zero, because that is where
 /// the samples stop fitting and is not a matter of taste.
-///
-/// The *other* boundary is: see [`Headroom`].
 const PEAK_OVER_DB: f32 = 0.0;
 
 /// How much room a desk is mixed with under full scale, and so where a level
 /// stops reading as comfortable.
-///
-/// **Two numbers and no gradient.** A meter's own scale is a picture of a
-/// continuum, and the reading beside it is the one thing that has to be legible
-/// without being looked at: it is either fine, close, or over.
-///
-/// Eighteen decibels is the usual answer and the one livemix comes up with, but
-/// it is a *convention* rather than a fact about the signal — a broadcast desk
-/// is run to -20, a loud stage mix to -12 — which is what makes it a setting.
-/// It is one setting for the whole application, like the ballistics beside it
-/// and for the same reason: what a meter is read by is comparison, and two of
-/// them banded differently could not be compared at a glance.
-///
-/// A run of named answers rather than a number to type, because these are the
-/// conventions and a headroom of -17 is nobody's.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub(crate) enum Headroom {
@@ -812,21 +620,6 @@ pub(crate) enum Headroom {
 }
 
 /// Where a meter's scale bottoms out — the quietest level it is worth drawing.
-///
-/// **A meter's floor, not a fader's.** The fader's own travel runs to
-/// `api::fader::FADER_SILENCE_DB` and stays there: what it is for is *setting* a
-/// level, and a fade has to reach silence. A meter is for *reading* one, and
-/// what a floor decides is where it reads as **nothing** — so a noise floor and
-/// the room tone under it stop lighting a sliver of every meter on the desk.
-///
-/// It gives a little length back as well, and only a little: the taper spends
-/// its bottom seven per cent on everything under -60 dB, so what is above is
-/// stretched by a hair. The bar reading empty is the point; the room is a side
-/// effect of it.
-///
-/// The default is the whole travel, which is where every meter has always
-/// bottomed out: a setting that changed what livemix looks like before anybody
-/// touched it would be a redesign wearing a setting's clothes.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub(crate) enum Silence {
@@ -834,18 +627,6 @@ pub(crate) enum Silence {
     Db72,
     Db84,
     Db96,
-    /// The whole of the fader's travel, which bottoms out at
-    /// `api::fader::FADER_SILENCE_DB` — so this reads `-144 dB`, and the ladder
-    /// is five values rather than four and a word.
-    ///
-    /// **The label is the number, not the idea.** It read `Full`, which is what
-    /// this *is* — the whole travel — and which is exactly why nobody could tell
-    /// what it came to without pressing it. A word among four values is a word
-    /// that has to be tried. The variant keeps the name because the name is
-    /// still true, and because it is the spelling this setting is stored under.
-    ///
-    /// Where the number itself comes from, and why it is the format's floor
-    /// rather than a converter's, is `api::fader::FADER_SILENCE_DB`.
     #[default]
     Full,
 }
@@ -876,14 +657,6 @@ impl Silence {
     }
 
     /// What the button reads; see [`Headroom::label`].
-    ///
-    /// **Every answer is a value, this one included**, which it was not: the
-    /// deepest read `Full`, and a word among four numbers is one that has to be
-    /// pressed to find out what it means. See [`Silence::Full`].
-    ///
-    /// These are written out rather than formatted from [`Silence::db`] because
-    /// they are `&'static str` and a label is a fixed string everywhere else
-    /// here. `a_floor_reads_as_the_level_it_is` is what holds the two together.
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Db60 => "-60 dB",
@@ -925,19 +698,6 @@ impl Headroom {
 
 /// Where the three bands of a meter's scale meet, as the two percentages of the
 /// travel the stylesheet cuts its gradient at.
-///
-/// **The scale is drawn from the numbers the reading is banded by.** It used to
-/// be `levels.svg`, whose colours changed at exactly −18 dB and unity — which
-/// was true, and was a fact nothing checked and nothing would have said had
-/// either constant moved. The bar's own position comes off the same taper, so
-/// the colour under the bar and the figure beside it are one answer.
-///
-/// **Held by whoever draws a meter, not here.** A meter renders sixty times a
-/// second and this is the same string every time, so it is built once and cloned
-/// after — but by the component, beside the class it already keeps that way. A
-/// cache of its own would be one string shared by every meter in the
-/// application, which saves three allocations and buys a second place to reason
-/// about lifetime for it.
 pub(crate) fn meter_stops(headroom: Headroom, silence: Silence) -> AttrValue {
     let floor = silence.position();
 
@@ -955,10 +715,6 @@ pub(crate) fn meter_stops(headroom: Headroom, silence: Silence) -> AttrValue {
 
 /// Which band a reading of `db` decibels falls in, as the class the stylesheet
 /// grounds it with.
-///
-/// A function so it can be *asked*: the browser suite runs livemix without audio
-/// and so never sees a peak above silence, which leaves the one thing this is
-/// for — where the bands meet — with nowhere else to be checked.
 fn peak_band(db: f32, headroom: Headroom) -> &'static str {
     if db >= PEAK_OVER_DB {
         "over"
@@ -974,50 +730,20 @@ fn peak_band(db: f32, headroom: Headroom) -> &'static str {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct PeakReadoutProps {
     pub(crate) sample_source: SampleSource,
-    /// Dimmed on a strip with nothing passing through it, exactly as the meter
-    /// beside it is: this is that meter's marker said as a number, and a reading
-    /// is kept where a control would be removed.
     #[prop_or_default]
     pub(crate) class: Classes,
-    /// What this reading is, in words, since the number carries no unit.
-    ///
-    /// Handed down rather than looked up here: this renders on every meter
-    /// frame, and taking the language as a context would be one more thing to
-    /// re-read sixty times a second for an answer that changes when somebody
-    /// switches languages.
     pub(crate) title: AttrValue,
 }
 
 /// The third shape of a meter: the marker's own value, in decibels.
-///
-/// **The number the white line is at**, standing beside the fader's position so
-/// the two questions a strip is read for — where it has been pushed, and how
-/// loud that came out — are answered on one line.
-///
-/// A component of its own rather than a number the strip works out, for the
-/// reason [`Meter`] is one: the marker is *ballistics*, and where it has got to
-/// only exists between frames. Its core is a core of its own and holds a motion
-/// of its own, which agrees with the bar beside it because both are fed the same
-/// samples under the same settings on the same frames — and which is what keeps
-/// a strip from re-rendering sixty times a second to carry a number it does not
-/// otherwise read.
 pub(crate) struct PeakReadout {
     core: MeterCore,
-    /// Built once, because it carries nothing: this renders on every meter
-    /// frame, and a callback made in `view` would be a new one sixty times a
-    /// second for a press that is always the same press.
     onclick: Callback<MouseEvent>,
 }
 
 /// [`PeakReadout`]'s own messages: the core's, and the one press it has.
-///
-/// A wrapper rather than a variant added to [`Msg`], which the other two shapes
-/// share and neither of which has anything to reset — [`MeterCore::create`]
-/// already asks only that the core's messages convert *into* the component's,
-/// which is exactly this.
 pub(crate) enum PeakMsg {
     Core(Msg),
-    /// Drop the marker, here and in every other meter reading this target.
     Reset,
 }
 
@@ -1101,13 +827,6 @@ mod tests {
     use crate::gain;
 
     /// **The audio arm of the MIDI branch, held to the taper it always was.**
-    ///
-    /// [`reading_position`] is one branch inside the function every meter on the
-    /// desk goes through, and a MIDI bypass that leaked into the audio arm would
-    /// be silent: every bar would sit at a slightly wrong height and go on
-    /// moving, which is a fault nobody reports and everybody blames on something
-    /// else. So the audio answer is asserted to be `gain::from_gain` exactly —
-    /// bit for bit, not nearly — across the travel.
     #[test]
     fn the_audio_mapping_is_the_fader_taper_untouched() {
         let floor = Silence::default().position();
@@ -1130,10 +849,6 @@ mod tests {
     }
 
     /// **A MIDI bar is linear in velocity, which is the whole of "no gain".**
-    ///
-    /// Read back out through [`above`], because that is what the view draws: the
-    /// two together have to come to a straight line from the floor to the top,
-    /// or the taper this was written to escape has crept back in somewhere.
     #[test]
     fn a_midi_bar_is_linear_in_velocity_above_its_floor() {
         for silence in Silence::ALL {
@@ -1196,10 +911,6 @@ mod tests {
     /// written here, so moving the fader's floor without moving the label would
     /// leave the setting quietly lying about itself — which is the state this
     /// row was in, with a label that said `Full` and a level of -120.
-    ///
-    /// Asked of every answer rather than that one, because a test naming the
-    /// awkward case is a test that stops covering the others the moment one of
-    /// them is edited.
     #[test]
     fn a_floor_reads_as_the_level_it_is() {
         for floor in Silence::ALL {
@@ -1223,9 +934,6 @@ mod tests {
     /// each threshold is asked from both sides. The browser suite runs livemix
     /// without audio and never sees a peak above silence, which leaves this the
     /// only place the question is answerable.
-    ///
-    /// Asked of *every* headroom, because that boundary is a setting now and a
-    /// test naming one answer would be a test of the default.
     #[test]
     fn a_peak_is_banded_by_where_it_landed() {
         for headroom in Headroom::ALL {
@@ -1264,12 +972,6 @@ mod tests {
     }
 
     /// **A floor is what a meter reads as nothing.**
-    ///
-    /// That, rather than the room it gives back: the taper spends only its
-    /// bottom seven per cent on everything under -60 dB, so cutting it off
-    /// stretches what is above by a hair and no more. What it does do is decide
-    /// where a meter reads *empty* — room tone and a noise floor stop lighting a
-    /// sliver of every meter on the desk, which is the thing a floor is for.
     #[test]
     fn a_floor_is_what_a_meter_reads_as_nothing() {
         let floor = Silence::Db60.position();
