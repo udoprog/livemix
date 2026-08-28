@@ -1,25 +1,4 @@
 //! One endpoint, opened and running.
-//!
-//! **Shared mode, event driven.** Those two choices are most of what this file
-//! is, and both are deliberate.
-//!
-//! *Shared* because exclusive mode takes the device away from everything else on
-//! the machine. A mixer whose whole purpose is to sit between the desktop's audio
-//! and its outputs cannot be the thing that silences the desktop, and the price —
-//! the engine resamples and mixes livemix in with everyone else, at its rate and
-//! not livemix's — is the price of being a citizen rather than the only tenant.
-//! Two of the things exclusive mode was reached for can be had without it, and
-//! are: a **raw** stream has the vendor's own signal processing taken out from in
-//! front of it, and `MATCH_FORMAT` runs the engine at livemix's rate where
-//! nothing else is holding it at another. Both are asked for and neither is
-//! insisted on; see [`Attempt::all`].
-//!
-//! *Event driven* because the alternative is polling `GetCurrentPadding` on a
-//! timer, and a mixer that keeps its own time on a general-purpose scheduler is a
-//! mixer that glitches whenever the machine is busy. With an event handle the
-//! device says when the next block is due, and — because it says so through a
-//! handle — that wait can be the same `WaitForMultipleObjects` the doorbells are
-//! heard on. See [`crate::wake`], which exists so those two can be one wait.
 
 use std::ffi::c_void;
 use std::ptr;
@@ -52,18 +31,10 @@ use super::com::{self, IAudioCaptureClient, IAudioClient, IAudioRenderClient, Pt
 use super::device::{Devices, Endpoint, Flow};
 
 /// What the engine settled on for one endpoint.
-///
-/// **Not negotiated, reported.** In shared mode the mix format is the engine's,
-/// and asking for anything else is answered with the same format again. What
-/// livemix does with a rate it did not pick is the mixer's problem, exactly as it
-/// is when PipeWire picks one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Layout {
     pub(super) rate: u32,
     pub(super) channels: u16,
-    /// Which speaker positions the channels stand for, as a `SPEAKER_*` mask.
-    /// Zero when the header was too plain to say, which is what
-    /// [`channels`](super::publish::channels) falls back on the count for.
     pub(super) mask: u32,
 }
 
@@ -107,37 +78,13 @@ enum Service {
 }
 
 /// How long a block livemix asks for when nobody has said, in milliseconds.
-///
-/// **Ten milliseconds is not a choice anybody made.** It is the shared-mode
-/// engine's compatibility default, and Microsoft's own low-latency guidance is
-/// that an application wanting anything else has to say so — a stream that says
-/// nothing gets 10 ms whatever the hardware can do. So livemix says.
-///
-/// **Not the endpoint's minimum**, which is where the power draw and the
-/// glitches are, and which the whole machine follows livemix down to: asking for
-/// a small buffer moves *every* application on that endpoint to it until livemix
-/// exits. This is a figure low enough to be worth having and high enough to be a
-/// reasonable thing to do to a laptop somebody else is also using.
-///
-/// Overridden by a stored quantum, which is somebody having said. See
-/// [`Attempt::all`].
 const LOW_LATENCY_MS: u32 = 3;
 
 /// What one open stream was actually given, as the settings page reads it off
 /// the device's own row.
-///
-/// **Two numbers, because a period is not a buffer.** The period is how often
-/// the device wakes livemix; the buffer is what that wake is served out of, and
-/// a shared-mode engine ordinarily allocates more than one period's worth of it.
-/// A page that had only the period could say how often the device answers and
-/// not how much it is holding, which is the number somebody setting a buffer
-/// size is looking for. See [`api::graph::period`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Granted {
-    /// The period the stream was opened at, in frames.
     pub(super) period: u32,
-    /// How many frames the buffer audio is captured out of or rendered into
-    /// holds.
     pub(super) buffer: u32,
 }
 
@@ -145,23 +92,12 @@ pub(super) struct Granted {
 /// and what it has left to play.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Room {
-    /// Frames of room to write into.
     pub(super) space: u32,
-    /// Frames the endpoint still has to play.
     pub(super) padding: u32,
 }
 
 impl Room {
     /// Whether the endpoint has nothing left to play.
-    ///
-    /// **Not the same fault as being handed less than was asked for, and it is
-    /// the worse one.** Short is livemix having produced too little for a device
-    /// that was still playing; dry is the device having already reached the end
-    /// of what it had — so whatever it put out between then and this wake was
-    /// not livemix's audio at all, however full the FIFO behind it happens to
-    /// be. One says the mixer is not keeping up; the other says this thread was
-    /// not scheduled in time, which no amount of mixing headroom fixes and a
-    /// larger device buffer does.
     #[inline]
     pub(super) fn dry(self) -> bool {
         self.padding == 0
@@ -169,94 +105,38 @@ impl Room {
 }
 
 /// An endpoint that has been opened and is ready to be started.
-///
-/// **Field order is drop order, and here it matters.** The device signals the
-/// event for as long as the stream is running, so the client has to be let go of
-/// before the handle is closed: a handle given back while the engine still holds
-/// it is a number that gets reused, and then somebody else's wait is woken by
-/// livemix's soundcard.
 pub(super) struct Stream {
     client: Ptr<IAudioClient>,
     service: Service,
-    /// The handle the device signals when the next block is due, where anything
-    /// signals one at all.
-    ///
-    /// `None` for a loopback stream, which is read rather than asked for and so
-    /// has nothing to announce. See [`Stream::open`].
     event: Option<Event>,
     layout: Layout,
-    /// How many frames the endpoint's buffer holds, which is not how many a cycle
-    /// carries: the engine keeps a whole buffer and wakes livemix once per device
-    /// period.
     frames: u32,
-    /// The period this stream was actually opened at, in frames, where it was
-    /// asked for rather than taken from the device.
-    ///
-    /// `None` is the engine's own period, which is what every stream had before
-    /// a quantum could be asked for and what a machine too old for
-    /// [`IAudioClient3`] still has. See [`Stream::period`].
     period: Option<u32>,
-    /// Whether this is a render endpoint being read rather than played into.
-    ///
-    /// Kept because two things downstream have to know: such a stream signals
-    /// nothing, and it delivers nothing at all while the device is idle — which
-    /// is silence rather than a fault, and must not hold a cycle back. See
-    /// [`Stream::loopback`].
     loopback: bool,
-    /// Whether [`Stream::start`] was reached, so dropping a stream that never
-    /// began does not ask the device to stop something it never started.
     running: bool,
-    /// Whether a packet has been taken off this stream yet.
-    ///
-    /// Only [`Stream::capture`] reads it, and only to spend the discontinuity
-    /// the first packet of every stream carries by construction. See there.
     captured: bool,
 }
 
-// SAFETY: Every interface pointer in a stream was taken in a multithreaded
-// apartment — `Stream::open` and `Stream::describe` are only ever called from
-// the audio thread and the opener thread, and both enter one — and a pointer
-// taken in an MTA may be used from any other MTA thread without marshalling.
-// The event handle is a kernel object the OS serialises. Nothing else in here
-// is tied to a thread. What this does *not* promise is `Sync`: a stream is
-// driven from exactly one thread at a time, which is what the opener hands it
-// over for.
+// SAFETY: Every interface pointer here was taken in a multithreaded apartment —
+// `Stream::open` and `Stream::describe` run only on the audio and opener threads,
+// both of which enter one — and an MTA pointer may be used from any MTA thread
+// without marshalling. The event handle is a kernel object. Not `Sync`: a stream
+// is driven from one thread at a time.
 unsafe impl Send for Stream {}
 
 /// What one endpoint says about itself without being opened: what the engine
 /// is mixing it at, and what periods it will take. See [`Stream::describe`].
-///
-/// **No interface pointer in it**, which is the point: this is what a device
-/// event is answered with, worked out on the opener thread and published on
-/// the audio thread, and everything the publisher needs of an endpoint is here.
 pub(super) struct Described {
-    /// The stable identifier, which is what a link is written against.
     pub(super) id: String,
-    /// What a person reads.
     pub(super) name: String,
     pub(super) flow: Flow,
     pub(super) layout: Layout,
-    /// `None` for a machine too old to be asked, or a device that answered with
-    /// nothing usable.
     pub(super) periods: Option<Periods>,
 }
 
 impl Stream {
     /// What the engine is mixing an endpoint at and what periods it will take,
     /// without opening it.
-    ///
-    /// **Activating is not initializing.** This takes an `IAudioClient` and asks
-    /// it two questions; it never calls `Initialize`, so nothing is reserved,
-    /// nothing is started, and an endpoint another process holds exclusively
-    /// still answers. That is what makes it safe to call for every endpoint on
-    /// the machine just to find out how many channels to publish.
-    ///
-    /// **The periods ride along rather than being asked for separately**,
-    /// because the call that answers them wants the mix format that was just
-    /// read and the client it was read from. Asked apart, this would be a second
-    /// activation per endpoint per pass to re-derive both. `None` is a machine
-    /// older than `IAudioClient3` or a device that answered with nothing usable
-    /// — the same answer for the same reason as everywhere else.
     pub(super) fn describe(endpoint: &Endpoint) -> Result<(Layout, Option<Periods>)> {
         let client = com::activate::<IAudioClient>(&endpoint.device, CLSCTX_ALL)
             .with_context(|| format!("activating an audio client on {}", endpoint.name))?;
@@ -273,14 +153,11 @@ impl Stream {
         // SAFETY: `get_mix_format` succeeded, so this points at a live header.
         let layout = unsafe { read_layout(format) };
 
-        // While the format is still ours to point at, which is the whole reason
-        // this is answered here. `Ask::Low` because `shared_period` insists on
-        // being asked for something and this asks for nothing: what is wanted is
-        // the range, and the period it works out alongside is dropped on the
-        // floor.
+        // While the format is still ours to point at, which is why it is answered
+        // here. `Ask::Low` because `shared_period` insists on being asked for
+        // something; what is wanted is the range.
         //
-        // SAFETY: The same live client and the same live header, neither of them
-        // freed until below.
+        // SAFETY: The same live client and header, neither freed until below.
         let (periods, _) = unsafe { shared_period(&client, format, Ask::Low, endpoint) };
 
         // SAFETY: Ours since `get_mix_format` returned, and read out above.
@@ -299,11 +176,6 @@ impl Stream {
     }
 
     /// Describe every active endpoint on the machine, in both flows.
-    ///
-    /// An endpoint that will not answer is skipped with a warning rather than
-    /// failing the walk: one device in a bad state should cost its own row in
-    /// the patchbay and nothing else. What fails the walk is the enumerator
-    /// itself refusing, which is the machine and not a device.
     pub(super) fn describe_all(devices: &Devices) -> Result<Vec<Described>> {
         let mut described = Vec::new();
 
@@ -344,49 +216,6 @@ impl Stream {
     }
 
     /// Open an endpoint in shared mode and wire its event handle up.
-    ///
-    /// Nothing is started here. A stream that is running is one the device is
-    /// signalling, and the backend's wait has to be built before that begins or
-    /// the first few events are ones nobody is listening for.
-    ///
-    /// Open `endpoint`, asking for the rate `rate` says to.
-    ///
-    /// **Rate conversion is the engine's job, not livemix's.** A capture endpoint
-    /// at 44.1k beside a render endpoint at 48k is not an exotic setup — it is
-    /// what a stock desktop with a line-in and a pair of speakers reports — so a
-    /// mixer that refused one of them would have no input on an ordinary machine.
-    /// `AUTOCONVERTPCM` puts a resampler in the engine's own path, which is both
-    /// better than one written here and the only one that keeps the endpoint in
-    /// shared mode. Where the engine is free to run at the wanted rate instead —
-    /// nobody else holding it at another — `MATCH_FORMAT` asks it to, and then
-    /// there is no resampler at all.
-    ///
-    /// **Whether a refused `MATCH_FORMAT` is then converted into is the
-    /// caller's to say**, and it says it through [`Rate`]. An endpoint the desk
-    /// is squared against has to be at the desk's rate, so it converts; the
-    /// endpoint the desk takes its *clock* from is what decides the desk's
-    /// rate, so for it a wanted rate is a preference and the engine's own is
-    /// the honest answer when the preference is refused — anything else is a
-    /// resampler on the main output, put there by the one flag whose whole
-    /// point was to keep it off, and a settings page told the rate was in force
-    /// when it was not.
-    ///
-    /// `quantum` is the block size livemix would like to run at, in frames, or
-    /// `None` for nobody having said — which is **not** the same as taking the
-    /// engine's own period, and is answered with [`LOW_LATENCY_MS`]. **Asking is
-    /// not getting**: it is clamped to what the endpoint will accept and rounded
-    /// to a multiple of the period it counts in, and a machine older than
-    /// [`IAudioClient3`] cannot be asked at all. What was actually granted is
-    /// [`Stream::period`], and that is what the cycle is measured in.
-    ///
-    /// **Nothing here is one call that either works or does not.** What livemix
-    /// would like — the vendor's processing out of the way, the engine at
-    /// livemix's own rate, a period of livemix's choosing — is three preferences,
-    /// and an endpoint may refuse any of them without there being anything wrong
-    /// with it. So [`Attempt::all`] lays them out in order of what is worth
-    /// having and the first one the endpoint takes is the stream, ending with the
-    /// one that asks for nothing at all and is what every stream did before any
-    /// of this could be asked for.
     pub(super) fn open(
         endpoint: &Endpoint,
         rate: Rate,
@@ -425,9 +254,7 @@ impl Stream {
         };
 
         // Read from both formats before anything below can fail: the engine
-        // allocated the mix format with the task allocator and handed it over,
-        // so every path out of here owes it back — and which of the two the
-        // stream ended up at is only known once it has opened.
+        // allocated the mix format and every path out of here owes it back.
         //
         // SAFETY: The engine's own header, and the copy just made from it.
         let layouts = unsafe { (read_layout(format), read_layout(asked)) };
@@ -549,10 +376,6 @@ impl Stream {
     }
 
     /// Whether this is a render endpoint being read rather than played into.
-    ///
-    /// **What is idle is not what is broken.** Nothing being played to a device
-    /// means nothing to read from it, and a cycle that waited for a block that
-    /// was never coming would stop the whole desk over a quiet machine.
     #[inline]
     pub(super) fn loopback(&self) -> bool {
         self.loopback
@@ -565,9 +388,6 @@ impl Stream {
 
     /// How many frames the endpoint holds, which is not how many a cycle moves:
     /// see [`Stream::period`] for that.
-    ///
-    /// This is the buffer audio is actually captured out of or rendered into,
-    /// which is why it is published as well as paced by — see [`Granted`].
     #[inline]
     pub(super) fn frames(&self) -> u32 {
         self.frames
@@ -575,11 +395,6 @@ impl Stream {
 
     /// Both numbers this stream was actually given, for the device's row on the
     /// settings page.
-    ///
-    /// **Asked together because they are one answer.** A period without the
-    /// buffer it is served out of is half of what "the buffer size this device
-    /// is using" means, and reading them apart would be two walks of the open
-    /// endpoints to publish one row.
     pub(super) fn granted(&self) -> Result<Granted> {
         Ok(Granted {
             period: self.period()?,
@@ -606,15 +421,6 @@ impl Stream {
         Ok(())
     }
     /// How many frames the engine expects to move per wake.
-    ///
-    /// The device period rather than the buffer size: the buffer is what the
-    /// endpoint holds, the period is what one event is worth, and it is the
-    /// period that the mixer's block is squared against.
-    ///
-    /// A stream opened at a period of livemix's own answers with that, and does
-    /// not ask the device: `get_device_period` reports the engine's default
-    /// whatever this stream was opened at, so asking it would report the size
-    /// that was passed over rather than the one in use.
     pub(super) fn period(&self) -> Result<u32> {
         if let Some(period) = self.period {
             return Ok(period);
@@ -646,22 +452,6 @@ impl Stream {
 
     /// Hand over every packet the endpoint has ready, interleaved, answering how
     /// many of them Windows flagged as discontinuous.
-    ///
-    /// Drained to empty rather than one packet per wake: an event says a block
-    /// is due, not that only one is waiting, and a wake that took one packet
-    /// while another sat behind it would fall a period further behind on every
-    /// cycle.
-    ///
-    /// **A discontinuity is the device saying livemix was too late.** The engine
-    /// keeps one buffer per endpoint and overwrites it whether or not anybody
-    /// read it, so a wake that arrives after it has wrapped loses whatever was
-    /// in it — and `DATA_DISCONTINUITY` on the next packet is the only record
-    /// that anything was lost. Nothing else here can see it: the FIFO is handed
-    /// a shorter run of frames and has no way to know a longer one was due.
-    ///
-    /// It is a *count of packets* rather than of frames, because that is what
-    /// the flag is: the gap it stands for is exactly the part nobody was given
-    /// and so exactly the part nobody can measure.
     pub(super) fn capture(&mut self, mut visit: impl FnMut(&[f32], bool)) -> Result<u64> {
         let Service::Capture(service) = &self.service else {
             return Ok(0);
@@ -703,12 +493,9 @@ impl Stream {
                 .context("taking a block from a capture endpoint")?;
             }
 
-            // **The first packet of a stream carries this by design**, which is
-            // the whole reason the flag is not simply counted: a stream that has
-            // just started has no previous position to be continuous with, so
-            // every endpoint would report one fault the moment it opened — and
-            // a size change reopens every endpoint, which is precisely when
-            // somebody is looking at the reading.
+            // The first packet of a stream carries this by design, so counting the
+            // flag would report one fault on every endpoint the moment it opened —
+            // which is exactly when somebody is reading it.
             if flags & (AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY as u32) != 0 {
                 match self.captured {
                     true => discontinuities += 1,
@@ -749,14 +536,6 @@ impl Stream {
     }
 
     /// How much room a render endpoint has, and how much it is still holding.
-    ///
-    /// **Both, off one call, because the second is the reading nothing was
-    /// taking.** `GetCurrentPadding` answers what is left to play; the room to
-    /// write is the rest of the buffer, and that is all this used to return.
-    /// What was thrown away with the padding is the only evidence livemix has
-    /// that it arrived *late*: the whole buffer being free means the endpoint
-    /// played the last of it and then played whatever was left over, before this
-    /// thread was scheduled. See [`Room::dry`].
     pub(super) fn room(&self) -> Result<Room> {
         // A capture endpoint has no room to write into, and asking is a
         // question about the wrong half of the stream.
@@ -785,10 +564,6 @@ impl Stream {
     }
 
     /// Take `frames` frames of room on a render endpoint and fill them.
-    ///
-    /// `fill` is handed exactly `frames * channels` samples, interleaved, and
-    /// whatever it does not write is whatever the engine last left there — so it
-    /// must write all of it.
     pub(super) fn render(&mut self, frames: u32, fill: impl FnOnce(&mut [f32])) -> Result<()> {
         let Service::Render(service) = &self.service else {
             return Ok(());
@@ -851,23 +626,10 @@ impl Drop for Stream {
 }
 
 /// What rate an endpoint is asked to run at.
-///
-/// **Three answers, because a wanted rate means two different things.** For
-/// the endpoint the desk takes its clock from it is a preference: the engine is
-/// asked to run there, and where another application has the engine locked
-/// elsewhere the desk runs at the engine's rate and says so. For every other
-/// endpoint it is a requirement: the desk is already at a rate and this stream
-/// has to be squared against it, so the engine converts where it will not
-/// match. See [`Stream::open`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Rate {
-    /// Whatever the engine is mixing at, which is what nobody having said
-    /// means.
     Engine,
-    /// This rate where the engine will run at it, and the engine's own where it
-    /// will not.
     Prefer(u32),
-    /// This rate, converting into it where the engine will not run at it.
     Require(u32),
 }
 
@@ -885,40 +647,23 @@ impl Rate {
 /// do about it when the engine will not move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Retune {
-    /// Nothing to ask: the engine is already at the wanted rate, or none is
-    /// wanted.
     No,
-    /// Ask the engine to move, and take its own format if it will not.
     Prefer,
-    /// Ask the engine to move, and convert if it will not.
     Require,
 }
 
 /// Which of the two format headers one attempt opens with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Which {
-    /// The engine's own mix format.
     Engine,
-    /// The copy of it at the wanted rate.
     Asked,
 }
 
 /// What block size one attempt asks an endpoint for.
-///
-/// **Three answers and not two**, because "nobody has said" and "take whatever
-/// the engine is doing" were the same `None` and are not the same thing: the
-/// first is livemix picking a period, the second is the fallback that picks none
-/// — and telling them apart is what stops the fallback asking for the same
-/// period that had just been refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ask {
-    /// The block size somebody chose, in frames.
     Wanted(u32),
-    /// Nobody chose one, so livemix asks for the smallest period this endpoint
-    /// takes that is at least [`LOW_LATENCY_MS`] long.
     Low,
-    /// The engine's own period, which is what every stream took before any of
-    /// this could be asked for.
     Engine,
 }
 
@@ -926,20 +671,10 @@ enum Ask {
 /// [`Attempt::all`], which is where the order is decided and argued for.
 #[derive(Debug, Clone, Copy)]
 struct Attempt {
-    /// What kind of stream this is, said through
-    /// [`IAudioClient2`](com::IAudioClient2) before anything else is asked.
     options: AUDCLNT_STREAMOPTIONS,
-    /// The `AUDCLNT_STREAMFLAGS_*` bits the stream is opened with.
     flags: u32,
-    /// The block size this attempt asks for.
     quantum: Ask,
-    /// Whether the endpoint is asked what periods it will take at all.
-    ///
-    /// False only for a loopback, which has no choice to make and so no reason
-    /// to ask; see [`Attempt::all`].
     periods: bool,
-    /// Which format header this attempt opens with, and so which rate the
-    /// stream is at if this is the attempt that takes.
     format: Which,
 }
 
@@ -970,18 +705,6 @@ impl Attempt {
 
     /// Every way livemix will try to open one endpoint, in the order they are
     /// worth having.
-    ///
-    /// **The last one asks for nothing**, and is the stream this endpoint would
-    /// have carried before any of these calls existed. Everything before it is a
-    /// preference, and an endpoint refusing one of them is an ordinary answer
-    /// rather than a fault — which is what makes the order the whole of the
-    /// policy here.
-    ///
-    /// Takes what the endpoint said rather than the endpoint, because the order
-    /// is a rule about preferences rather than about devices — the same
-    /// separation [`api::Periods::fit`] and [`super::transport::ready_for`] are
-    /// written for, and for the same reason: no particular sound card can be
-    /// relied on to produce the cases worth stating.
     fn all(raw: bool, quantum: Option<u32>, loopback: bool, retune: Retune) -> Vec<Self> {
         // **Raw wherever the endpoint said it would take one.** livemix is the
         // mixer, so the vendor's own signal processing sitting in front of it is
@@ -993,28 +716,19 @@ impl Attempt {
             false => AUDCLNT_STREAMOPTIONS_NONE,
         };
 
-        // **A loopback stream is not event driven, and cannot be.** The event a
-        // render endpoint signals is "I need more audio"; a loopback client is
-        // reading what was played to it and has nothing to be asked for, so
-        // nothing signals — least of all while the device is idle, which is
-        // exactly when a wait built over it would never wake. It is polled
-        // instead, off whatever else woke the thread, which costs nothing here:
-        // the loop already pumps every endpoint on every wake without asking
-        // which handle fired. See the note at the top of `super`.
+        // A loopback stream is not event driven and cannot be: the event a render
+        // endpoint signals is "I need more audio", and a loopback reader has nothing
+        // to be asked for. Polled off whatever else woke the thread, which costs
+        // nothing since the loop pumps every endpoint anyway.
         let driven = match loopback {
             true => AUDCLNT_STREAMFLAGS_LOOPBACK,
             false => AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
         };
 
-        // The engine's own resampler, put in the path when livemix is asking for
-        // a rate the engine is not at and will not move to. Better than one
-        // written here, and the only one that keeps the endpoint in shared
-        // mode — but only where the rate is a *requirement*. Where it is a
-        // preference, the engine refusing to move is answered with the engine's
-        // own format and no conversion at all: the desk then runs at the rate
-        // the engine is at, and says so, rather than at the wanted one through
-        // a resampler on the endpoint the whole `MATCH_FORMAT` ask was meant to
-        // keep one off. See [`Rate`].
+        // The engine's own resampler, used when livemix requires a rate the engine
+        // will not move to — the only one that keeps the endpoint in shared mode.
+        // Where the rate is only a preference, the refusal is answered with the
+        // engine's own format and no conversion at all. See [`Rate`].
         let (convert, format) = match retune {
             Retune::Require => (
                 AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
@@ -1038,15 +752,10 @@ impl Attempt {
 
         let mut attempts = Vec::with_capacity(4);
 
-        // **The engine at livemix's rate, rather than converting into it.**
-        // `MATCH_FORMAT` is only honoured while nobody else has the engine
-        // running at something else, and is answered with
-        // `AUDCLNT_E_ENGINE_FORMAT_LOCKED` when they have — so this is a stream
-        // with no resampler in front of it where that is free, and the ordinary
-        // converted stream where it is not.
-        //
-        // Not for a loopback: that is a reader of what other applications are
-        // playing, and a reader does not get to pick the format they write in.
+        // The engine at livemix's rate rather than converting into it. `MATCH_FORMAT`
+        // is only honoured while nobody else has the engine elsewhere, answered with
+        // `AUDCLNT_E_ENGINE_FORMAT_LOCKED` when they have. Not for a loopback, which
+        // does not get to pick the format others write in.
         if retune != Retune::No && !loopback {
             attempts.push(Self {
                 options: raw | AUDCLNT_STREAMOPTIONS_MATCH_FORMAT,
@@ -1078,14 +787,10 @@ impl Attempt {
             });
         }
 
-        // **And neither is a raw stream.** "An option that was refused is one the
-        // next attempt does not carry" was true of `MATCH_FORMAT` and of nothing
-        // else: raw sat on every rung above, so an endpoint that *took* the raw
-        // mode and then refused `Initialize` under its constraints was lost
-        // outright — where a plain shared stream would have opened. Last of all,
-        // because what it gives up is the vendor's signal processing being out
-        // of the way, and having that in front of the mixer is worse than
-        // nothing only if you would rather have nothing.
+        // And neither is a raw stream: raw on every rung above meant an endpoint
+        // that took the raw mode and then refused `Initialize` was lost outright
+        // where a plain shared stream would have opened. Last of all, since what it
+        // buys is the vendor's processing being out of the way.
         if raw != AUDCLNT_STREAMOPTIONS_NONE {
             attempts.push(Self {
                 options: AUDCLNT_STREAMOPTIONS_NONE,
@@ -1101,15 +806,9 @@ impl Attempt {
 }
 
 /// A stream that opened, and what it took.
-///
-/// What the endpoint said it *would* take is not carried back: it is asked of
-/// every endpoint on the machine by [`Stream::describe`] and published on each
-/// one's own node, so a stream that has opened has nothing to add to it. See
-/// [`api::graph::period`].
 struct Opened {
     client: Ptr<IAudioClient>,
     period: Option<u32>,
-    /// Which format it opened with, and so which rate it is at.
     format: Which,
 }
 
@@ -1299,13 +998,6 @@ unsafe fn current_period(client3: &Ptr<com::IAudioClient3>) -> Option<u32> {
 
 /// Say what kind of stream this is going to be, before anything is asked of the
 /// endpoint or opened on it.
-///
-/// **Never fatal.** A machine older than Windows 8 has no
-/// [`IAudioClient2`](com::IAudioClient2) to say it through, and an endpoint may
-/// refuse the options outright; either way what follows is the stream livemix
-/// would have opened without asking, which is a line in the log rather than a
-/// lost endpoint. An option that was refused is one the *next* attempt does not
-/// carry — see [`Attempt::all`].
 fn set_client_properties(
     client: &Ptr<IAudioClient>,
     options: AUDCLNT_STREAMOPTIONS,
@@ -1700,10 +1392,6 @@ mod tests {
     /// some way the most dangerous, so it is exercised against a real endpoint:
     /// `get_mix_format`, `init`, `set_event_handle` and `get_buffer_size` are
     /// four different offsets into it, and all four are reached below.
-    ///
-    /// Skipped rather than failed on a machine with no default endpoint. A build
-    /// server with no sound card is a real thing, and what is under test is the
-    /// calling.
     #[test]
     fn a_default_endpoint_opens_at_a_format_the_mixer_can_take() {
         let _apartment = Apartment::enter(Threading::Multi).expect("a multithreaded apartment");
