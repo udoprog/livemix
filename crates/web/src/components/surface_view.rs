@@ -1,15 +1,4 @@
 //! What one control surface holds, and how the set of them is stored.
-//!
-//! A direct copy of [`crate::components::MixConfigs`]'s shape, deliberately: a
-//! surface is the same kind of thing a mixer view is — a stored arrangement of
-//! the session's, named by a random identifier, one row each — so it is stored
-//! the same way, and anything learned about one applies to the other.
-//!
-//! A **cell** is a live reference to a control that lives somewhere else, at a
-//! place on a grid. It holds no value of its own: what it draws it reads from
-//! the model through [`ControlAddress`], and what it changes it writes there.
-//! That is the whole point of the surface — a fader on it and the fader on the
-//! strip it was taken from are one fader, not two showing the same number.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -27,10 +16,6 @@ use crate::stored::is_default;
 const SURFACE_VERSION: u32 = 1;
 
 /// How many columns a surface has until somebody says otherwise.
-///
-/// Eight, because that is the width a run of channel strips is read in on every
-/// desk there has ever been, and a surface is most often a handful of faders
-/// with their mutes under them.
 pub(crate) const DEFAULT_COLUMNS: usize = 8;
 
 /// How many rows a surface reads in until somebody says otherwise. Four, so an
@@ -50,27 +35,16 @@ pub(crate) type SurfaceId = api::SurfaceId;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Cell {
     pub(crate) address: ControlAddress,
-    /// Zero-based, as the model counts. CSS grid counts from one, and that
-    /// conversion happens in exactly one place; see `components::surface`.
     pub(crate) col: usize,
     pub(crate) row: usize,
     pub(crate) w: usize,
     pub(crate) h: usize,
-    /// What this cell draws the control as, or `None` to take the control's own
-    /// default — which is what a cell nobody has restyled means, and why it is
-    /// an absence rather than a copy of the default.
     pub(crate) widget: Option<Widget>,
 }
 
 impl Cell {
     /// A new cell for one control, at the size that control's own widget is
     /// worth ([`Widget::span`]) rather than at one square.
-    ///
-    /// A fader lands two rows tall because a fader one square long is a throw
-    /// nobody can read or set, and the surface it is landing on has no way of
-    /// knowing that — only the control does. Stored the same as any other size,
-    /// so it is a starting point and not a rule: the cell is dragged to whatever
-    /// suits from there.
     pub(crate) fn new(address: ControlAddress, col: usize, row: usize) -> Self {
         let (w, h) = address.default_widget().span();
 
@@ -110,21 +84,8 @@ impl Cell {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SurfaceConfig {
     pub(crate) name: String,
-    /// What this surface is drawn in wherever it is *named* — the rows of the
-    /// control menu, the windows menu's run of surfaces, the glyph on its own
-    /// tab.
-    ///
-    /// [`api::Color::EMPTY`] is the never-chosen sentinel every other colour in
-    /// livemix uses, and here it does more than mean "unstyled": it means the
-    /// colour is [`auto_color`]'s, worked out from the identifier. So a surface
-    /// has a colour from the moment it exists, which is what makes a run of
-    /// untitled ones tellable apart at all — the complaint this answers is that
-    /// three of them read *Surface*, *Surface*, *Surface* in the one menu that
-    /// puts a control on one.
     pub(crate) color: api::Color,
     pub(crate) columns: usize,
-    /// How many rows the surface reads in, which is the fewest it draws rather
-    /// than a cap on what is on it. See [`Self::rows`].
     pub(crate) rows: usize,
     pub(crate) cells: Vec<Cell>,
 }
@@ -144,20 +105,6 @@ impl Default for SurfaceConfig {
 impl SurfaceConfig {
     /// How many rows this surface draws: the number it was given, and never
     /// fewer than it takes to draw everything on it.
-    ///
-    /// This *was* derived from the cells alone, on the argument that a stored
-    /// count would be a second answer to a question they already answered. What
-    /// that missed is that the rows are what says how *tall a square is*, and a
-    /// square is what a control has to live in: a fader wants two or three of
-    /// them where a knob wants one, so how many rows a surface reads in is
-    /// exactly the question the columns already were.
-    ///
-    /// It is a floor rather than a cap, which is the one place the two axes
-    /// differ, and they differ because the surface does: it grows downwards and
-    /// never sideways (see [`Self::place`]). So a stated number smaller than
-    /// what is on the surface leaves the surface as tall as its contents rather
-    /// than pulling cells on top of one another to obey — and it takes effect on
-    /// its own the moment whatever was hanging below is moved up.
     pub(crate) fn rows(&self) -> usize {
         self.cells
             .iter()
@@ -169,9 +116,6 @@ impl SurfaceConfig {
 
     /// Whether a rectangle is clear, ignoring one cell — the one being moved,
     /// which must not be found to collide with where it already is.
-    ///
-    /// Bounded by what is *drawn* rather than by what was asked for, so every
-    /// square somebody can see is a square they can drop into.
     pub(crate) fn free(&self, at: &Cell, ignoring: Option<usize>) -> bool {
         if at.col + at.w > self.columns || at.row + at.h > self.rows() || at.w == 0 || at.h == 0 {
             return false;
@@ -187,17 +131,6 @@ impl SurfaceConfig {
     /// The first place this cell fits, reading across and then down — which is
     /// where a control added from the menu lands, since the menu says *what* and
     /// the surface is left to say where.
-    ///
-    /// A rectangle and not a square, because a cell arrives at the size its
-    /// control is worth: a fader is two rows tall the moment it lands, and
-    /// looking for one free square would put it half underneath whatever was in
-    /// the row below.
-    ///
-    /// A surface with nowhere for it grows downwards, which is the only
-    /// direction it can grow in: the columns are a choice somebody made, and so
-    /// — from below — are the rows. A control the menu was asked for and that
-    /// nothing drew would be worse than a surface a row taller than it was told
-    /// to be.
     pub(crate) fn place(&self, cell: &Cell) -> (usize, usize) {
         for row in 0..self.rows() {
             for col in 0..self.columns {
@@ -218,10 +151,6 @@ impl SurfaceConfig {
 
     /// The same surface with one more control on it, in the first place that
     /// control fits.
-    ///
-    /// A control already on the surface is not added twice: two cells for one
-    /// fader is two of the same control side by side, which is a surface saying
-    /// something twice rather than saying two things.
     pub(crate) fn with_control(&self, address: ControlAddress) -> Self {
         if self.find(address).is_some() {
             return self.clone();
@@ -332,13 +261,6 @@ impl SurfaceConfig {
     }
 
     /// The same surface a different number of rows tall.
-    ///
-    /// Nothing is moved, unlike [`Self::with_columns`] — and the asymmetry is
-    /// the one [`Self::rows`] states: a number smaller than what is on the
-    /// surface is a floor the contents beat, so it takes effect as whatever is
-    /// hanging below is moved up rather than by pulling cells on top of one
-    /// another to obey at once. Sideways there is nowhere to spill to, which is
-    /// why that direction is a cap and this one is not.
     pub(crate) fn with_rows(&self, rows: usize) -> Self {
         Self {
             rows: rows.clamp(1, MAX_SPAN),
@@ -440,34 +362,16 @@ fn is_one(value: &usize) -> bool {
 }
 
 /// One surface, as it is stored.
-///
-/// `kebab-case` on the container rather than field by field, so a multi-word
-/// field added later is spelled like the ones beside it without anybody having
-/// to remember; every field defaulted and skipped when it is the default, so a
-/// row says what somebody changed and can be read by eye on the raw settings
-/// page. Where a default is not `Default::default()` — the columns, and a cell's
-/// width and height — both halves are written together, which is the rule
-/// [`crate::stored`] states and the trap it exists to close.
 #[derive(Debug, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 struct StoredSurface {
     version: u32,
     #[musli(default, skip_encoding_if = is_default)]
     name: String,
-    /// Added without a version bump, for the reason `rows` below was: a payload
-    /// written before it existed has none, reads as [`api::Color::EMPTY`], and
-    /// that is exactly the surface [`auto_color`] answers for. There is nothing
-    /// an older build could read wrongly either — it did not read this field and
-    /// drew no colour at all, which is the state it is already in.
     #[musli(default, skip_encoding_if = is_default)]
     color: api::Color,
     #[musli(default = default_columns, skip_encoding_if = is_default_columns)]
     columns: usize,
-    /// Added after the fact and deliberately without a version bump: a payload
-    /// written before it existed has no row count, reads as [`DEFAULT_ROWS`],
-    /// and [`DEFAULT_ROWS`] is exactly what such a surface already drew. There
-    /// is nothing for an older build to read wrongly either, since it derived
-    /// this number and will go on deriving it.
     #[musli(default = default_rows, skip_encoding_if = is_default_rows)]
     rows: usize,
     #[musli(default, skip_encoding_if = is_default)]
@@ -480,13 +384,6 @@ struct StoredSurface {
 #[derive(Debug, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 struct StoredCell {
-    /// The one field with nothing sensible to default to: a cell naming no
-    /// control is not a cell.
-    ///
-    /// Text rather than the address itself, which is the one place that is still
-    /// true. A surface is stored as a payload the server never looks inside, and
-    /// the arrangements already out there hold text — so this reads what is
-    /// written and `FromStr` forgives the older spelling. See [`api::control`].
     address: String,
     #[musli(default, skip_encoding_if = is_default)]
     col: usize,
@@ -555,11 +452,6 @@ impl SurfaceConfigs {
 
     /// Read one surface back, or `None` for a payload at a version this build
     /// does not know.
-    ///
-    /// One surface rather than all of them, for the reason a mixer's row is one
-    /// mixer: moving a cell writes that surface and announces that surface, and
-    /// a surface this build cannot read costs that surface rather than every
-    /// surface the session has.
     pub(crate) fn decode(value: &api::Value) -> Option<SurfaceConfig> {
         let stored: StoredSurface = value.decode()?;
 
@@ -587,21 +479,9 @@ impl SurfaceConfigs {
 
 /// The surfaces as everyone else sees them: every surface's stored arrangement,
 /// which of them are unlocked, and the ways of changing either.
-///
-/// Handed down as a context rather than threaded through props, because it is
-/// the *cells* that read it — a cell is told which control it is and asks this
-/// for the rest, which is what lets it be told only that.
 #[derive(Clone, PartialEq)]
 pub(crate) struct SurfaceView {
     configs: Rc<SurfaceConfigs>,
-    /// Which surfaces are being arranged rather than worked.
-    ///
-    /// A set rather than one answer, because the pencil is in one window's
-    /// titlebar and what it guards is the arrangement under that titlebar: one
-    /// press unlocking every surface would arm exactly the ones nobody was
-    /// looking at. Transient, and deliberately never stored — a mode that
-    /// outlives the session it was needed in is a mode nobody remembers turning
-    /// on.
     editing: Rc<BTreeSet<SurfaceId>>,
     set_configs: Callback<SurfaceConfigs>,
     set_editing: Callback<(SurfaceId, bool)>,
@@ -643,11 +523,6 @@ impl SurfaceView {
     /// **What tells two untitled surfaces apart**, which is the whole reason a
     /// surface has a colour: [`Self::name_of`] answers *Surface* for every one of
     /// them, so a menu offering three of them offered the same row three times.
-    ///
-    /// The stored colour, or the one the identifier gives it. Resolved here and
-    /// nowhere else, so a swatch in the control menu, a row of the windows
-    /// menu's run of surfaces and the glyph on the surface's own tab cannot come
-    /// to disagree.
     pub(crate) fn color_of(&self, id: SurfaceId) -> api::Color {
         let stored = self.configs.get(id).color;
 
@@ -671,10 +546,6 @@ impl SurfaceView {
     }
 
     /// Whether one surface may be rearranged: cells moved, resized and removed.
-    ///
-    /// Off by default, and more plainly warranted here than on a mixer: every
-    /// cell *is* a live control, so a press on a fader is either a fader move or
-    /// a cell move and cannot be both. The lock is what tells them apart.
     pub(crate) fn editing(&self, id: SurfaceId) -> bool {
         self.editing.contains(&id)
     }
@@ -697,10 +568,6 @@ impl SurfaceView {
     /// A new, empty surface, answering the identifier it was given so the caller
     /// can open the window showing it.
     /// Whether there is a surface by this name at all.
-    ///
-    /// Asked of the *stored* set rather than of what is on screen: a surface
-    /// that is not open is still a surface, which is the whole of what closing
-    /// one now means.
     pub(crate) fn exists(&self, id: SurfaceId) -> bool {
         self.configs.ids().contains(&id)
     }
@@ -721,11 +588,6 @@ impl SurfaceView {
     }
 
     /// Forget one surface entirely.
-    ///
-    /// Both halves, for the reason [`crate::components::MixView::remove_view`]
-    /// takes both: the stored row goes on its own, and the transient lock does
-    /// not — a surface removed while unlocked would leave its identifier in that
-    /// set for as long as the page is up.
     pub(crate) fn remove_surface(&self, id: SurfaceId) {
         self.set_configs.emit(self.configs.without(id));
         self.set_editing(id, false);
@@ -807,12 +669,6 @@ mod tests {
     }
 
     /// **A colour nobody chose is not stored, and is still a colour.**
-    ///
-    /// The two halves of what makes a run of untitled surfaces legible: nothing
-    /// is written down for a surface whose colour was never set — so a payload
-    /// says what somebody changed, and one written before surfaces had colours
-    /// at all reads exactly as one that was never coloured — and a surface has
-    /// one all the same, worked out from its own identifier.
     #[test]
     fn an_unchosen_colour_is_the_identifiers_own() {
         let configs = SurfaceConfigs::default().with(id(), SurfaceConfig::default());
@@ -984,12 +840,6 @@ mod tests {
 
     /// How many rows a surface reads in is a choice, and the *fewest* it draws
     /// rather than a cap on what is on it.
-    ///
-    /// The rows are what say how tall one square is, which is what a fader has
-    /// to live in — so this is the number reached for when a fader on a surface
-    /// is a stub. A number smaller than what is already there leaves the surface
-    /// as tall as its contents instead of pulling cells on top of one another to
-    /// obey, and takes effect on its own as they are moved up.
     #[test]
     fn the_rows_are_a_floor_and_not_a_cap() {
         let config = SurfaceConfig::default().with_control(gain(1)).with_rows(2);
@@ -1026,9 +876,6 @@ mod tests {
 
     /// A surface grows downwards when its rows are full, because that is the
     /// only direction it can grow in.
-    ///
-    /// Switches, which are one square each: what is being counted here is the
-    /// growing, and faders landing two rows tall would be counting that instead.
     #[test]
     fn a_full_surface_grows_a_row() {
         let mut config = SurfaceConfig::default();
