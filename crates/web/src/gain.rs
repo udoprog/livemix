@@ -1,12 +1,6 @@
 use core::fmt;
 
 /// **The fader's own travel is `api::fader`'s**, not this file's.
-///
-/// It moved there when a desktop volume slider grew one too: a panel running
-/// linearly in gain while the surface ran on this taper would put the same
-/// channel in two places at once, so the curve is one piece of code in the crate
-/// both ends already share. What is left here is the knobs that are only ever
-/// turned in a browser — the trim and the balance — and the labels.
 pub(crate) use api::fader::{FADER_MAX, FADER_STEPS, from_gain, to_gain};
 
 /// Unity, where a fader snaps back to.
@@ -23,9 +17,6 @@ pub(crate) const TRIM_MIN: i32 = -240;
 pub(crate) const TRIM_MAX: i32 = 240;
 
 /// Map a trim knob position to a linear gain.
-///
-/// Unlike a fader, a trim is linear in decibels across its whole travel: it is a
-/// correction of a fixed number of dB, and never reaches for silence.
 pub(crate) fn trim_to_gain(knob: i32) -> f32 {
     from_db(
         (knob.clamp(TRIM_MIN, TRIM_MAX) as f32 / TRIM_PER_DB)
@@ -117,20 +108,11 @@ impl fmt::Display for Db {
 }
 
 /// A linear gain in decibels, as a number rather than as a label.
-///
-/// Silence is `-inf`, which is what the label draws as `-∞` and what a caller
-/// comparing against a threshold has to be given rather than a floor somebody
-/// picked: the two readings of "how loud is this" must not disagree about where
-/// the bottom is.
 pub(crate) fn db(gain: f32) -> f32 {
     gain.log10() * 20.0
 }
 
 /// The way back: a level in decibels as the linear gain it is.
-///
-/// The inverse of [`db`], stated beside it rather than spelled out wherever it
-/// is wanted — which is the one place two readings of "how loud is this" could
-/// come to disagree about the arithmetic between them.
 pub(crate) fn from_db(db: f32) -> f32 {
     10.0f32.powf(db / 20.0)
 }
