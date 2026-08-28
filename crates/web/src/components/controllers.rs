@@ -1,23 +1,12 @@
 //! What the browser knows about the desk's controllers.
 //!
-//! **One answer, read by several windows.** The routing matrix asks whether a
-//! port is a controller's; the traffic window and the mapping list ask which
-//! controller a message belongs to; the controllers page asks for all of it. All
-//! three were about to work it out separately, which is how one decision stops
-//! being one — the same fault `midi_devices` was written to end.
+//! One answer read by several windows: the routing matrix asks whether a port is a
+//! controller's, the traffic window and the mapping list ask which controller a
+//! message belongs to, and the controllers page asks for all of it.
 //!
-//! # A port is a control port because a controller owns it
-//!
-//! There is no flag to read and no join to walk. A controller *is* an input
-//! port, and an output one too when it asks for feedback; a MIDI port no
-//! controller owns is an ordinary MIDI channel. Which side a port is on is the
-//! controller's own answer ([`side`]), so nothing here stores a copy of it.
-//!
-//! **Which is why it is not a strip.** A controller carries nothing that is
-//! mixed, so it has no fader, no place in the mixer's run and no press that
-//! takes it off the desk: it is drawn where it is *patched* (the patchbay, the
-//! matrix) and set up on its own page. The desk names its ports after it, so
-//! everything reading `port.name` says the controller without knowing the word.
+//! A port is a control port because a connection says so — there is no flag to
+//! read. Which side it is on is the port's own direction, so nothing here stores a
+//! copy of it.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -35,11 +24,6 @@ use crate::state::{Change, Listener};
 use crate::ui::{Help, OpenWindows};
 
 /// Every controller this desk holds, in the user's own order.
-///
-/// Ordered here rather than by each caller: it is *their* arrangement, and a
-/// list that reshuffled between windows would be two answers to one question.
-/// Ties broken by the identifier so two unordered controllers keep a stable
-/// order between redraws.
 pub(crate) fn controllers(global: &Global) -> Vec<(ControllerId, Controller)> {
     let mut held = global
         .configs()
@@ -53,10 +37,6 @@ pub(crate) fn controllers(global: &Global) -> Vec<(ControllerId, Controller)> {
 }
 
 /// Which controllers read what arrives on one port, and how each reads it.
-///
-/// **Every one of them**, because a port may be joined to several and each
-/// reads it its own way — which is what the protocol living on the connection
-/// is for.
 #[allow(dead_code, reason = "the controllers page and the traffic window are the callers, and are their own items")]
 pub(crate) fn controllers_of(
     global: &Global,
@@ -73,11 +53,6 @@ pub(crate) fn controllers_of(
 
 /// Whether a controller is fed from another machine rather than from a port of
 /// this desk.
-///
-/// **The one thing that makes a controller with no ports of its own not a broken
-/// one.** Every local controller is made its ports by the desk; one that is
-/// *subscribed* has none and wants none, because what feeds it arrives over a
-/// link. Anything that reads "no ports" as a fault has to ask this first.
 pub(crate) fn is_subscribed(global: &Global, controller: ControllerId) -> bool {
     global.configs().borrow().iter().any(|(key, value)| {
         api::Subscription::id_of(key).is_some()
@@ -92,11 +67,6 @@ pub(crate) fn is_connected(global: &Global, port: PortId) -> bool {
 }
 
 /// Every port every controller owns, as one set.
-///
-/// **Asked once where [`is_connected`] would be asked per port.** The mixer
-/// walks its ports four times over in a render and orders them a fifth, and each
-/// of those has to leave a controller's ports out; asking one port at a time
-/// decodes every controller row again for each of them.
 pub(crate) fn owned_ports(global: &Global) -> HashSet<PortId> {
     controllers(global)
         .into_iter()
@@ -105,10 +75,6 @@ pub(crate) fn owned_ports(global: &Global) -> HashSet<PortId> {
 }
 
 /// Which controller owns one port, if any does.
-///
-/// **What lets a port be drawn as the controller it is.** A controller's ports carry
-/// no name of their own — nobody made them and nobody names them — so the
-/// Inputs and Outputs pages ask this and draw the controller instead.
 pub(crate) fn owner(global: &Global, port: PortId) -> Option<(ControllerId, Controller)> {
     controllers(global)
         .into_iter()
@@ -116,30 +82,17 @@ pub(crate) fn owner(global: &Global, port: PortId) -> Option<(ControllerId, Cont
 }
 
 /// The port a controller owns on one side of the desk.
-///
-/// `Input` is what it hears on, `Output` what it is told on. Answered from the
-/// controller alone: it owns its two and says which is which, so there is no
-/// second answer to disagree with the first.
 pub(crate) fn side(held: &Controller, direction: Direction) -> Option<PortId> {
     held.side(direction)
 }
 
 /// What to call a controller, wherever one is named without its row in hand.
-///
-/// What somebody called it, else the identifier — which is not a name and reads
-/// like what it is, but a row with nothing in it is worse. There is no derived
-/// middle answer the way a port has one: a controller is named by a person or not
-/// at all, since what it is joined to may be several things or nothing.
 pub(crate) fn label(id: ControllerId, held: &Controller) -> String {
     held.label(id)
 }
 
 
 /// Write one controller back, and tell everybody.
-///
-/// **Read, move one thing, write the whole row** — the shape every other
-/// stored-setting editor here uses. Answers whether anything moved, so a press
-/// that changes nothing is not a write and not a redraw.
 pub(crate) fn edit(
     global: &Global,
     id: ControllerId,
@@ -165,10 +118,6 @@ pub(crate) fn edit(
 }
 
 /// Make one, at the end of the user's order.
-///
-/// **Empty**, which is the whole of how one is made: a controller can be named
-/// before its hardware is plugged in, and joining ports to it is a separate
-/// gesture done here or on the routing matrix.
 pub(crate) fn add(global: &Global) {
     let order = controllers(global)
         .last()
@@ -197,13 +146,6 @@ pub(crate) fn add(global: &Global) {
 }
 
 /// Unmake one.
-///
-/// **Its ports go with it, and the desk is what takes them.** They were made
-/// for this controller and nothing else ever read them, so a port left behind
-/// would be one nobody made, nobody names and nothing can reach — but which
-/// ports they are is the *desk's* answer, and the row this browser is holding
-/// is whatever it had when the press was made. So the removal says only which
-/// controller is going; see `SharedState::retire_controller_ports`.
 pub(crate) fn remove(global: &Global, id: ControllerId) {
     global.remove_config(Controller::key(id), Controller::SCOPE);
 }
@@ -222,10 +164,6 @@ pub(crate) fn set_protocol(global: &Global, id: ControllerId, protocol: MidiProt
 
 /// Whether it is told as well as heard, which is what makes it an output port
 /// as well as an input one.
-///
-/// The port itself is the desk's: switching this on is a row saying it wants
-/// one, and the reconcile pass is what makes it. See
-/// `SharedState::reconcile_controller_ports`.
 pub(crate) fn set_feedback(global: &Global, id: ControllerId, feedback: bool) -> bool {
     edit(global, id, |held| {
         if held.feedback == feedback {
@@ -238,10 +176,6 @@ pub(crate) fn set_feedback(global: &Global, id: ControllerId, feedback: bool) ->
 }
 
 /// One controller as the store currently holds it.
-///
-/// **The row and not the list**, for the callers that already know which one
-/// they are about: the edit window is aimed at a controller and asking
-/// [`controllers`] would decode every other one to throw them away.
 pub(crate) fn held(global: &Global, id: ControllerId) -> Option<Controller> {
     global
         .configs()
@@ -252,11 +186,6 @@ pub(crate) fn held(global: &Global, id: ControllerId) -> Option<Controller> {
 
 /// What a name field holds, as a name: the typed text with its edges taken off,
 /// and `None` where nothing is left.
-///
-/// An empty field is *unnamed* rather than named the empty string, which is
-/// what [`label`] falls back from: a row storing `""` would draw a controller
-/// with nothing where its name goes rather than with its identifier. Written
-/// once here because both the page and the edit window have a field to commit.
 pub(crate) fn trimmed(name: String) -> Option<String> {
     let name = name.trim();
     (!name.is_empty()).then(|| name.to_owned())
@@ -287,11 +216,6 @@ pub(crate) fn set_color(global: &Global, id: ControllerId, color: api::Color) ->
 }
 
 /// The colour its name is written in.
-///
-/// **The other half of a pair, and it had no way of being set at all.**
-/// `add` seeds both off `Style::seeded`, so a controller has always *had* a
-/// foreground; the page drew one picker and wrote only the background, which
-/// made the seeded value a colour nobody could change and nobody chose.
 pub(crate) fn set_text_color(global: &Global, id: ControllerId, color: api::Color) -> bool {
     edit(global, id, |held| {
         if held.text_color == color {
@@ -317,55 +241,26 @@ pub(crate) fn set_advertise(global: &Global, id: ControllerId, advertise: bool) 
 
 /// What a press on the page asks for.
 pub(crate) enum Msg {
-    /// Something a row is drawn from moved: a controller, or a port it names.
     Changed,
     SetGlobal(Global),
     SetL10n(L10n),
     SetOpenWindows(OpenWindows),
-    /// Make a controller. Empty, so it can be named before its hardware is there.
     Add,
-    /// Open the window that says what one *is*, spelled out.
-    ///
-    /// A row here is a name, a colour and a run of presses; what each of them
-    /// means has nowhere to go in a cell. The edit window is where every other
-    /// thing on the desk answers that, so a controller answers it there too.
     Configure(ControllerId),
-    /// Unmake one, taking its ports with it; see [`remove`]. Asked for twice:
-    /// the press arms the prompt and the prompt does it.
     ArmRemove(Option<ControllerId>),
     Remove(ControllerId),
     Rename(ControllerId, String),
     Recolor(ControllerId, api::Color),
     Share(ControllerId, bool),
-    /// How this controller is read, and how it is told.
     SetProtocol(ControllerId, MidiProtocol),
-    /// Whether it is told at all, which is what gives it an output port.
     SetFeedback(ControllerId, bool),
-    /// Pick a row up, and put it down where another one is.
     Drag(Option<ControllerId>),
     DropOn(ControllerId),
-    /// Take up a controller another machine is sharing, or put it back.
-    ///
-    /// Taking one up **makes a controller for it**, named after what the far
-    /// end calls it: everything downstream names a controller, so a shared
-    /// controller given one is a controller like any other from that point on.
     Listen(api::MachineId, ControllerId, bool),
-    /// Ask to drive one this desk has taken up. Asking is not having: which
-    /// machine holds the claim is the sharing end's to say.
     Drive(api::MachineId, ControllerId, bool),
 }
 
 /// Every controller this desk answers to, and the two sides of each.
-///
-/// **A controller is not its ports**, which is the whole reason this page exists
-/// separately from the routing matrix: the matrix owns the ports — made,
-/// removed, named, patched — and this owns what they *belong to*. A name, a
-/// colour, an order, whether it is shared, and which ports are its controls and
-/// which its feedbacks.
-///
-/// **Split into local and remote.** A controller another machine is sharing is
-/// taken up here and is a controller like any other afterwards; what it cannot
-/// have is local ports, because what feeds it arrives over a link.
 pub(crate) struct Controllers {
     global: Global,
     _global_handle: ContextHandle<Global>,
@@ -374,18 +269,9 @@ pub(crate) struct Controllers {
     open_windows: OpenWindows,
     _open_windows_handle: ContextHandle<OpenWindows>,
     _configs: Listener<Change<api::ConfigKey>>,
-    /// Redrawn when a *port* moves as well: a row names the ports it is joined
-    /// to, and those names are the ports' own.
     _ports: Listener<Change<PortId>>,
-    /// What the machines this one is joined to are offering, which is the whole
-    /// of the remote half and moves without anything here being touched.
     _shared: Listener<()>,
-    /// The row being dragged, if one is. Held rather than read off the event so
-    /// that a drop knows what was picked up.
     dragging: Option<ControllerId>,
-    /// The controller whose removal has been armed, and the button the prompt is
-    /// placed against — which is the one that armed it, so the row being
-    /// removed is still on screen beside the question.
     confirm_remove: Option<ControllerId>,
     remove_anchor: NodeRef,
 }
@@ -667,11 +553,6 @@ impl Component for Controllers {
 impl Controllers {
     /// Which controllers on this desk stand for one somebody else is sharing, and
     /// which machine each came from.
-    ///
-    /// Read off the subscriptions rather than off a flag on the controller: a
-    /// controller is remote because a subscription points at it, which is one fact
-    /// in one place — the same reasoning that took the control-port flag off a
-    /// port.
     fn subscribed(&self) -> HashMap<ControllerId, api::MachineId> {
         self.global
             .configs()
@@ -826,14 +707,10 @@ impl Controllers {
                         class={classes!("btn", held.feedback.then_some("btn-primary"))}
                         data-test="controller-feedback"
                         aria-pressed={held.feedback.to_string()}
-                        // **What is true now, not what the press is about.**
-                        // The only wording this toggle has is its tooltip, and a
-                        // glyph that reads the same either way leaves "whether
-                        // it is told" as the answer to "is it?".
-                        //
-                        // A literal in each arm because the l10n suite reads the
-                        // keys the code asks for out of the source, and cannot
-                        // see one that is worked out.
+                        // What is true now, not what the press is about: the only
+                        // wording this toggle has is its tooltip. A literal in each
+                        // arm because the l10n suite reads the keys out of the
+                        // source and cannot see one that is worked out.
                         title={match held.feedback {
                             true => self.l10n.text("controllers-feedback-on"),
                             false => self.l10n.text("controllers-feedback-off"),
@@ -876,10 +753,6 @@ impl Controllers {
     }
 
     /// How many mappings name this controller, which is what removing it costs.
-    ///
-    /// Counted rather than listed: what a person needs before pressing is the
-    /// *size* of what goes, and a list of addresses is a paragraph in a popover
-    /// that is two buttons wide.
     fn mappings_naming(&self, id: ControllerId) -> usize {
         self.global
             .configs()
@@ -894,14 +767,6 @@ impl Controllers {
     }
 
     /// One controller another machine is sharing.
-    ///
-    /// **Taken up here, and taking it up makes a controller for it.** Everything
-    /// downstream names a controller — a mapping, the message that moves a
-    /// fader — so a shared controller given one is a controller like any other from
-    /// that point on, and nothing below has to learn the word "peer".
-    ///
-    /// The controller it makes is joined to no local port: what feeds it
-    /// arrives over the link, so there is nothing here for it to be heard on.
     fn remote_row(
         &self,
         ctx: &Context<Self>,
@@ -1019,10 +884,6 @@ impl Controllers {
 }
 
 /// Put one controller where another stands, and close the gap it left.
-///
-/// The order is the user's own, so it is stored rather than derived — and every
-/// row between the two moves by one, which is what dropping onto a row means
-/// everywhere else on this desk.
 fn reorder(global: &Global, carried: ControllerId, onto: ControllerId) -> bool {
     if carried == onto {
         return false;
@@ -1061,11 +922,6 @@ fn reorder(global: &Global, carried: ControllerId, onto: ControllerId) -> bool {
 #[derive(Properties, PartialEq)]
 pub(crate) struct ControllerMetersProps {
     pub(crate) controller: ControllerId,
-    /// Drawn sideways, for a line of a matrix.
-    ///
-    /// **The tight case, and the one this was designed against.** Two bands
-    /// have to fit where a port draws one, so they are the same pair stacked
-    /// rather than a second set of rules for that one place.
     #[prop_or_default]
     pub(crate) line: bool,
     #[prop_or_default]
@@ -1073,24 +929,6 @@ pub(crate) struct ControllerMetersProps {
 }
 
 /// What a controller is saying, and what it is being told.
-///
-/// **Two meters and two colours, wherever a controller is named.** Yellow in, red
-/// out, so a controller that is talking is told apart from one that is only being
-/// talked to at a glance and without reading a label — which is the whole of
-/// what a person wants to know when a fader is not moving and they cannot see
-/// why.
-///
-/// **The loudest of that side's ports, not one bar each.** A controller is joined
-/// to as many ports as somebody gave it, and two ears of one thing are one
-/// thing: a bar apiece would be a row that grows as somebody wires it up. See
-/// [`MeterProps::with`](crate::components::meter), where the reading is taken
-/// across all of them and the motion is advanced once, so a controller's bar
-/// decays exactly as a strip's does.
-///
-/// **Both drawn even where a side has no ports.** A controller with no feedback
-/// port has nothing to be told and reads silence, which is the honest answer
-/// and is also what keeps the pair the same shape wherever it appears: a meter
-/// that came and went would put every row after it out of step.
 #[function_component]
 pub(crate) fn ControllerMeters(props: &ControllerMetersProps) -> Html {
     let global = use_context::<Global>().expect("missing global");
