@@ -1,18 +1,4 @@
 //! A take's waveform, drawn from its peak summary.
-//!
-//! **A component rather than a function, and that is the whole point of it.**
-//! The tracks window renders on the meter frame, because the playhead runs at 60
-//! fps — and a waveform is the most expensive thing in that window by a wide
-//! margin: five hundred columns per channel, each a pair of coordinates
-//! formatted into a `points` attribute, then handed to the virtual DOM to be
-//! diffed against an identical copy of itself. Sixty times a second, per take,
-//! on every lane on screen.
-//!
-//! None of that work says anything, since a summary only changes when a tail
-//! arrives — four times a second on the one take being recorded, and never on
-//! any other. So the drawing is put behind props Yew can compare: equal props
-//! and the subtree is skipped entirely, without being built and without being
-//! diffed. That is the same trade `Meter` makes, and for the same reason.
 
 use std::rc::Rc;
 
@@ -21,28 +7,9 @@ use yew::prelude::*;
 use crate::state::Peaks;
 
 /// The most columns a take is drawn with.
-///
-/// **A ceiling on the drawing, not on what can be seen.** What a lane holds is
-/// the window of a take that is on screen, fetched at the resolution its zoom
-/// can use (`VIEW_COLUMNS` in `components/tracks.rs`), so a take being drawn at
-/// its finest is already about one bucket a pixel and this only has to be
-/// comfortably above that. It was 512, which is *below* it: a take pulled across
-/// the window was drawn with five hundred columns however wide it was, and the
-/// waveform came out as steps — the summary was fine enough and the drawing threw
-/// it away.
-///
-/// Enough headroom for the fetched margin either side of the view as well, so
-/// scrolling does not coarsen what is already on screen.
-///
-/// A *ceiling* rather than a count — see `view`, where how many buckets one
-/// column stands for is what is actually chosen.
 const COLUMNS: usize = 4096;
 
 /// How many buckets one drawn column stands for.
-///
-/// The smallest power of two that brings the take within [`COLUMNS`]; see the
-/// comment at the call site for why it must be a power of two rather than
-/// whatever ratio makes the count come out exactly.
 fn per_column(buckets: usize) -> usize {
     let mut per = 1usize;
 
@@ -54,23 +21,6 @@ fn per_column(buckets: usize) -> usize {
 }
 
 /// How many of a summary's buckets the take actually plays.
-///
-/// **Only what the take plays, whatever the summary holds.** The two can
-/// disagree, and always in the same direction: a summary describes the stretch
-/// that was asked for, and the take can be cut or pulled in under a reply
-/// already on the wire — or under one that was never asked for again, which is
-/// what the head of a cut used to be. Those extra buckets are clipped by the box
-/// and look harmless, and they are not: [`per_column`] is asked how many buckets
-/// there *are*, so a take cut in half went on being drawn at the whole take's
-/// resolution and the shape inside the box did not change at all.
-///
-/// `from` is signed because the summary's first bucket usually begins *before*
-/// the take does — the bucket a take starts inside began up to a bucket earlier,
-/// which is what `tracks::peaks` truncates to — and that bucket is one the
-/// drawing needs, so the count starts there and not at the take's own zero.
-///
-/// Never more than is held, so a summary that is *short* — a take being
-/// recorded, whose far end has not been written yet — draws what there is.
 fn drawn_buckets(len: u64, from: i64, bucket: u32, held: usize) -> usize {
     let covers = (len as i64 - from).max(0) as u64;
     held.min(covers.div_ceil(u64::from(bucket.max(1))) as usize)
@@ -82,36 +32,8 @@ pub(crate) struct Waveform;
 /// this component and is written out by hand.
 #[derive(Properties)]
 pub(crate) struct WaveformProps {
-    /// The summary to draw, or nothing while one is being asked for.
-    ///
-    /// Shared rather than copied, so that handing it to this component costs a
-    /// refcount — and so that **the pointer is the version**. A tail is absorbed
-    /// through `Rc::make_mut`, which leaves a summary that has not changed at
-    /// the same address and moves one that has, which is exactly the question
-    /// [`PartialEq`] below is asked. A counter kept beside it would be a second
-    /// answer to that question, and therefore a second thing to keep in step.
     pub(crate) peaks: Option<Rc<Peaks>>,
-    /// Where the summary's first bucket sits, in frames from the take's start.
-    ///
-    /// **Almost always zero, and the exception is what a resize is.** A summary
-    /// describes the stretch of the recording it was asked for, and pulling an
-    /// edge changes which stretch the take plays — so between the drag and the
-    /// next ask, what is held covers a *different* window from the one being
-    /// drawn. Placed at zero regardless, the audio appeared to slide along with
-    /// the box instead of the box revealing a later part of it, which is a take
-    /// moving rather than a take being cut into.
-    ///
-    /// Signed, because pulling an edge outward puts the summary's start *after*
-    /// the take's: there is simply nothing drawn for the head until the answer
-    /// arrives.
     pub(crate) from: i64,
-    /// How long the take is, in frames.
-    ///
-    /// What the summary is placed against, rather than being stretched to fill
-    /// whatever box it is given: the box is sized from this same number, so the
-    /// two agree by construction and a take that has been summarised only as far
-    /// as the disk has got draws short at its right-hand end instead of drawing
-    /// the whole of itself slightly wrong.
     pub(crate) len: u64,
 }
 
@@ -301,12 +223,6 @@ mod tests {
 
     /// **A summary is placed by where it says it starts, not by what was asked
     /// for.**
-    ///
-    /// It describes a stretch of a *recording*, and the take that asked may have
-    /// been resized since — during a drag, deliberately, and after one because
-    /// the answer and the edit cross on the wire. So the placing is the
-    /// summary's own origin against the take's own offset, one subtraction that
-    /// cannot go stale.
     #[test]
     fn a_summary_is_placed_by_where_it_says_it_starts() {
         // A summary that begins at frame 512 of the recording.
@@ -326,14 +242,6 @@ mod tests {
 
     /// **A summary begins where its first bucket does, not where the take
     /// does.**
-    ///
-    /// The two are the same only while a take plays its recording from the
-    /// start. Pull the near edge and the take begins mid-bucket, so the bucket
-    /// it starts inside began before it did — by up to a whole bucket. Drawn
-    /// from the take's start regardless, the waveform sits that far to the right
-    /// of the audio it summarises, which is the misalignment a left resize
-    /// leaves behind and which no amount of re-asking corrects, because the
-    /// answer is right and the placing was not.
     #[test]
     fn a_summary_begins_where_its_first_bucket_does() {
         const FRAMES: u64 = 512;
@@ -354,12 +262,6 @@ mod tests {
     }
 
     /// **A resize reveals the summary, it does not carry it.**
-    ///
-    /// A summary describes the stretch it was asked for, and pulling an edge
-    /// changes which stretch the take plays — so until the next ask, what is
-    /// held covers a different window from the one being drawn. Placed at zero
-    /// regardless, the audio slid along with the box in whichever direction the
-    /// edge went, which reads as the take moving rather than being cut into.
     #[test]
     fn a_summary_keeps_its_place_as_an_edge_is_pulled() {
         const FRAMES: u64 = 512;
@@ -396,12 +298,6 @@ mod tests {
     }
 
     /// **A take being recorded holds still.**
-    ///
-    /// The bug this guards is the drawing being resampled as the summary grows:
-    /// a bucket already summarised must go on being drawn in the same place,
-    /// however much has arrived since. It may be drawn *coarser* — that is what
-    /// a column standing for more buckets means — but coarser is a position the
-    /// finer drawing also had, so the shape refines and never slides.
     #[test]
     fn a_bucket_is_drawn_in_the_same_place_as_the_take_grows() {
         const BUCKET: u64 = 512;
@@ -432,14 +328,6 @@ mod tests {
     }
 
     /// **A take draws what it plays and no more, however much is held.**
-    ///
-    /// The summary and the take part company the moment one is cut or resized:
-    /// the reply on the wire is about the stretch that was asked for, and the
-    /// head of a cut was never asked about again at all — it matched on every
-    /// other count, so the fetch decided it already had what it needed. Left to
-    /// draw itself from what is held, that take went on being drawn at the whole
-    /// take's resolution, since how many buckets one column stands for is
-    /// decided by how many there are; the shape inside the box did not change.
     #[test]
     fn a_take_draws_its_own_stretch_and_not_what_is_held() {
         const BUCKET: u32 = 512;
