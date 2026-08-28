@@ -97,9 +97,6 @@ impl Connection {
     }
 
     /// Send data to the server.
-    ///
-    /// If this method returns `true`, the interest for the connection has been
-    /// changed and should be updated with the main loop.
     pub fn send(&mut self, outgoing: &mut SendBuf) -> Result<(), Error> {
         match self.socket.write(outgoing) {
             // **Writing nothing is only a closed remote when there was
@@ -129,8 +126,6 @@ impl Connection {
     }
 
     /// Send an outgoing request.
-    ///
-    /// This will write the request to the outgoing buffer.
     #[tracing::instrument(skip(self, pod), fields(remaining = outgoing.len()), ret(level = Level::TRACE))]
     pub fn request(
         &mut self,
