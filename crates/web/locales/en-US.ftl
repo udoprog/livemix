@@ -252,6 +252,10 @@ mix-group-rides = What { $dca } rides
 mix-name-hint = What this mixer is called, which is what tells one tab from another
 mix-name-reset = Give the name up, so the tab is called after nothing but its colour again
 mix-group-dcas = DCAs
+# The control ports and the feedback ports, in one run and folded away unless
+# somebody unfolds it. Named for what is on the other end rather than for the
+# ports, since that is what a person is looking for.
+mix-group-control = Surfaces
 mix-add = Add
 mix-add-port-hint = Add an { $direction } port: name, layout and colour are set from its own strip
 mix-add-bus-hint = Add a stereo bus: its name and layout are set from its own strip

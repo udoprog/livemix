@@ -1039,3 +1039,62 @@ pub async fn the_control_toggle_is_offered_only_on_a_midi_port(
 
     Ok(())
 }
+
+/// The toggle that unfolds the surfaces run, found by the key its label is
+/// drawn from.
+const SHOW_CONTROL: &str = "[data-test='mix-group-control']";
+
+/// **A control port leaves the channels and is folded away**, which is the
+/// whole of what marking one does to the surface.
+///
+/// Two claims, and the second is the one that needs a test. That a control port
+/// is *not* among the inputs is easy to believe and easy to get wrong in the
+/// obvious direction — a port that vanished from the desk entirely would pass a
+/// test that only counted the input run. So this counts the run, unfolds the
+/// section, and finds it there.
+///
+/// **Hidden by default, and that is stored as off rather than as absent.** A
+/// mixer written before the group existed had no control ports to show, so it
+/// reads as folded; a mixer somebody unfolded says so.
+#[tracing::instrument(skip_all)]
+pub async fn a_control_port_leaves_the_channels_for_a_run_of_its_own(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // Two MIDI inputs, so that what is asserted is one of them moving rather
+    // than the run emptying.
+    for n in 1..=2 {
+        driver.find_one_by(ADD_INPUT).await?.context_click().await?;
+        driver.wait_count(ADD_MIDI, 1).await?;
+        driver.find_one_by(ADD_MIDI).await?.click().await?;
+        driver.wait_count(PORT_STRIPS, n).await?;
+    }
+
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // The first becomes a control port, from the strip's own dialog.
+    driver.strip_menu(PORT_MENU, 0, "config").await?;
+    driver.wait_count(CONFIG_CONTROL, 1).await?;
+    driver.find_one_by(CONFIG_CONTROL).await?.click().await?;
+    driver.wait_count(CONFIG_CONTROL_ON, 1).await?;
+
+    // **And it is gone from the surface**, because the run it would be in is
+    // folded and the run it was in no longer holds it.
+    driver.wait_count(PORT_STRIPS, 1).await?;
+
+    // Unfolded from the edit bar, where every other group is turned on and off.
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.wait_count(SHOW_CONTROL, 1).await?;
+    driver.find_one_by(SHOW_CONTROL).await?.click().await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // Both again: the channel in its own run, and the control port in the one
+    // that has just been unfolded.
+    driver.wait_count(PORT_STRIPS, 2).await?;
+
+    Ok(())
+}

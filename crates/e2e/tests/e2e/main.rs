@@ -165,6 +165,7 @@ e2e::harness! {
         a_control_port_is_on_the_matrix_and_carries_no_routes,
         a_midi_port_survives_a_reload,
         the_control_toggle_is_offered_only_on_a_midi_port,
+        a_control_port_leaves_the_channels_for_a_run_of_its_own,
     },
     rules::{
         a_rule_can_be_asked_for_again,

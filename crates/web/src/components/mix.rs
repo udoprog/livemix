@@ -399,6 +399,11 @@ impl Component for Mix {
             let of_direction = ports
                 .values()
                 .filter(|p| p.direction == direction)
+                // **A control port is not a channel of this side.** It has a
+                // run of its own, folded away by default, because nothing it
+                // carries is mixed — so it is not a stage of the signal path
+                // somebody reads across this surface. See `Group::Control`.
+                .filter(|p| !p.control_port)
                 .filter(|p| editing || config.shows(StripKey::Port(direction, p.id)))
                 .collect::<Vec<_>>();
 
@@ -509,8 +514,52 @@ impl Component for Mix {
 
         inner.extend(direction_strips(Direction::Output));
 
-        // Last on the surface, because a DCA is not a stage of the signal path
-        // and putting it between two that are would read as though it were.
+        // **The surfaces patched into this desk, folded away unless asked
+        // for.** After the DCAs and last of all, for a stronger form of the
+        // reason the DCAs are last: a DCA at least rides the signal path, where
+        // a control port is no part of it at all — it is patched, and the
+        // routing matrix is where it is worked on. This is where it can be
+        // looked at.
+        //
+        // **Both directions in one run**, unlike every other port group: a
+        // control port and the feedback port that answers for it are two halves
+        // of one conversation with one surface, and putting the ear at one end
+        // of the surface and the mouth at the other would split a keyboard in
+        // two.
+        if config.show_control {
+            let ports = self.global.ports().borrow();
+
+            let all_control = ports
+                .values()
+                .filter(|p| p.control_port)
+                .filter(|p| editing || config.shows(StripKey::Port(p.direction, p.id)))
+                .collect::<Vec<_>>();
+
+            let (control_page, shown_control) = self.page_of(ctx, Group::Control, &all_control);
+
+            if !shown_control.is_empty() || editing {
+                inner.push(html! {
+                    <group>
+                        <h4 class="group-title">
+                            <span
+                                class={classes!("icon", Group::Control.icon())}
+                                aria-hidden="true"
+                            />
+                            <span class="group-name">{self.l10n.text("mix-group-control")}</span>
+                        </h4>
+                        <strips>
+                            {self.page_column(ctx, Group::Control, control_page, all_control.len())}
+                            {for shown_control.iter().map(|p| {
+                                self.strip(ctx, StripTarget::Port(p.direction, p.id))
+                            })}
+                        </strips>
+                    </group>
+                });
+            }
+        }
+
+        // Last of the mixed groups, because a DCA is not a stage of the signal
+        // path and putting it between two that are would read as though it were.
         let dcas = self.global.dcas().borrow();
         let all_dcas = dcas
             .values()
@@ -957,13 +1006,16 @@ impl Mix {
         // One button per group rather than a hidden/shown pair. There are only
         // two states, so a pair spends twice the width to say the same thing and
         // asks which of them is lit to be read before it can be understood.
-        let group = |label: &str, shown: bool, next: MixConfig| {
+        // Found by the key its label is drawn from, which is what a browser test
+        // can name without knowing the reader's language.
+        let group = |label: &'static str, shown: bool, next: MixConfig| {
             let onclick = link.callback(move |_: MouseEvent| Msg::SetConfig(next.clone()));
 
             html! {
                 <button
                     type="button"
                     class={classes!("form-toggle", shown.then_some("active"))}
+                    data-test={label}
                     aria-pressed={shown.to_string()}
                     {onclick}
                 >
@@ -1071,6 +1123,12 @@ impl Mix {
                     })}
                     {group("mix-group-dcas", config.show_dcas, MixConfig {
                         show_dcas: !config.show_dcas,
+                        ..config.clone()
+                    })}
+                    // Last on the bar for the reason its run is last on the
+                    // surface, and the one group here that starts off.
+                    {group("mix-group-control", config.show_control, MixConfig {
+                        show_control: !config.show_control,
                         ..config.clone()
                     })}
                 </span>
