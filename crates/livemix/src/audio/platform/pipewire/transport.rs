@@ -1,10 +1,4 @@
 //! The mixer's [`Transport`], as one cycle of a PipeWire client node.
-//!
-//! Nothing here decides anything. The mixer asks for the clock, for what each
-//! input port was handed, and for somewhere to put each finished output channel;
-//! all three answers are already sitting in the node's buffers, and this is the
-//! translation between what PipeWire left there and what the mixer expects to
-//! find.
 
 use std::mem::{self, MaybeUninit};
 use std::ptr;
@@ -21,63 +15,22 @@ use crate::mixer::{
 };
 
 /// [`Transport`] over a PipeWire client node, for the span of one cycle.
-///
-/// Built fresh each cycle in the arena the mixer is already using, so it costs
-/// nothing beyond the borrows it holds.
 pub(super) struct PipeWire<'a, 'arena> {
     pub(super) node: &'a ClientNode,
     pub(super) stats: &'a mut Stats,
-    /// Buffers taken this cycle, indexed by [`Acquired`].
-    ///
-    /// Held here rather than by the mixer so `PortOutputBuffer`'s own recycling
-    /// keeps working untouched: `bumpalo::collections::Vec` runs its elements'
-    /// destructors, so one that is never published still returns its
-    /// reservation through `Drop` exactly as before. (`Bump::alloc` would
-    /// *not*, that distinction is load-bearing here.)
     pub(super) acquired: bumpalo::collections::Vec<'arena, Option<Taken<'a>>>,
-    /// Where a published sequence is assembled before being copied into an
-    /// output buffer.
-    ///
-    /// On the bridge rather than here, because this struct is rebuilt in the
-    /// arena every cycle and the scratch must not be: it is a few kilobytes, and
-    /// standing one up per cycle is exactly the work the arena exists to avoid.
     pub(super) sequence_scratch: &'a mut SequenceScratch,
-    /// Where an input port's sequence is read into, likewise reused; see
-    /// [`SequenceEvents`].
     pub(super) sequence_events: &'a mut SequenceEvents,
-    /// The streams a link is feeding into this desk's ports.
-    ///
-    /// On the bridge for the reason the scratch above is, and filled by the
-    /// control plane: what is wired to what is a question about stored rules and
-    /// live links, and neither is a thing a cycle may go and ask. What is left
-    /// here is a port and a lock-free ring, which is all the cycle needs.
     pub(super) feeds: &'a mut [(PortIndex, crate::network::Feed)],
-    /// The streams this desk's ports are feeding out to a link.
-    ///
-    /// The mirror of `feeds`, held and filled the same way: what is left here is
-    /// a port and a lock-free ring, and which link it belongs to was settled on
-    /// the control plane.
     pub(super) taps: &'a mut [(PortIndex, crate::network::Tap)],
 }
 
 /// The buffer a published sequence is assembled in.
-///
-/// Sized to what a MIDI port advertises room for, since that is the largest
-/// buffer any peer will have negotiated against it: a sequence that overran this
-/// could not have been published anyway.
 pub(super) type SequenceScratch = pod::ArrayBuf<{ super::format::CONTROL_BUFFER_BYTES as usize }>;
 
 /// Somewhere one finished output channel is going: a buffer on the livemix
 /// node, still owned by the transport.
-///
-/// One variant, where there were two: a port standing as a device of its own is
-/// written through its ordinary port now, and its node takes it from there.
 pub(super) enum Taken<'a> {
-    /// The buffer, and which port it was taken for.
-    ///
-    /// The port is carried because publishing does not otherwise say: what
-    /// `publish_events` is handed is a handle to what was acquired, and the tap
-    /// a link reads through is keyed by the port. See `Tap`.
     Node(PortOutputBuffer<'a>, PortIndex),
 }
 
@@ -217,15 +170,10 @@ impl Transport for PipeWire<'_, '_> {
             Err(_) => return Err(Acquire::Unnegotiated),
         };
 
-        // **The first block, asked for rather than indexed.** livemix advertises
-        // one block per buffer, but how many a buffer actually has is read off
-        // the wire in `use_buffers` and is the daemon's to decide — so a peer
-        // announcing none is a `[0]` that panics the audio thread. A port with
-        // no block is one that has not finished negotiating, which is a state
-        // this already has an answer for.
-        //
-        // The region is a capacity rather than a length, so it may well be
-        // larger than the quantum; the mixer decides what a short one means.
+        // The first block, asked for rather than indexed: how many a buffer has is
+        // read off the wire in `use_buffers`, so a peer announcing none is a `[0]`
+        // that panics the audio thread. The region is a capacity rather than a
+        // length; the mixer decides what a short one means.
         let Some(data) = ob.buffer().datas.first() else {
             return Err(Acquire::Unnegotiated);
         };
@@ -402,46 +350,18 @@ impl Transport for PipeWire<'_, '_> {
 }
 
 /// The sources feeding one PipeWire input port.
-///
-/// A buffer stays outstanding until the reader has moved on to the next one, so
-/// the block the mixer is summing is never marked for refill underneath it.
 pub(super) struct PipeWireDeliveries<'a> {
     pub(super) mixes: Mixes<'a>,
     pub(super) cycle: u32,
-    /// The buffer currently lent to the reader, and the region descriptor the
-    /// lent slice points through.
-    ///
-    /// The descriptor has to be held rather than dropped after taking a slice
-    /// from it: it owns nothing and frees nothing, but the slice borrows *it*
-    /// rather than the mapping, so it has to outlive what the reader is given.
     pub(super) current: Option<(PortInputBuffer<'a>, Region<[f32]>)>,
-    /// The same, for a port carrying a sequence: its bytes are read as a pod
-    /// rather than cast to samples, so the region is described differently.
     pub(super) current_events: Option<(PortInputBuffer<'a>, Region<[u8]>)>,
-    /// Whether this port carries a sequence, as the mixer told it; see
-    /// [`Deliveries::carries_events`].
     pub(super) events: bool,
-    /// The source currently being handed over, where it is a run of messages.
-    ///
-    /// Borrowed from the bridge rather than owned, so its buffers are
-    /// provisioned once and reused; this struct is rebuilt per port per cycle.
     pub(super) sequence: &'a mut SequenceEvents,
     pub(super) error: Option<anyhow::Error>,
 }
 
 /// One source's messages, taken out of the `SPA_TYPE_Sequence` its producer
 /// left in the buffer.
-///
-/// **It owns them rather than borrowing them**, and that is the whole of why it
-/// exists. Walking a sequence means holding a position inside the buffer being
-/// walked, so anything that walked lazily would have to keep that walker beside
-/// the mapped region it borrows — two fields of one struct, one pointing into
-/// the other, which is the shape Rust has no cheap answer for. The sequence is
-/// therefore read once, into here, and handed over from here.
-///
-/// The copy is the same one the write side makes, for the same reason and at the
-/// same size. Nothing allocates: this is provisioned on the control plane and
-/// reused, exactly as every other buffer on this path is.
 #[derive(Default)]
 pub(super) struct SequenceEvents {
     events: Events,
@@ -449,9 +369,6 @@ pub(super) struct SequenceEvents {
 
 impl SequenceEvents {
     /// Read a producer's buffer into this, replacing whatever was in it.
-    ///
-    /// A buffer holding no sequence is a producer that wrote nothing this cycle,
-    /// which is the ordinary state of a MIDI port rather than a fault.
     fn fill(&mut self, bytes: &[u8]) {
         self.events.begin();
 
@@ -614,10 +531,6 @@ impl Deliveries for PipeWireDeliveries<'_> {
 }
 
 /// The one source a remotely-fed port has this cycle.
-///
-/// One, because a stream is a stream: two links feeding one port would be two
-/// entries in the list above, visited one after the other, and the mixer merges
-/// them exactly as it merges two capture devices patched to one strip.
 struct RemoteDeliveries<'a> {
     feed: Option<&'a mut crate::network::Feed>,
 }
@@ -696,12 +609,6 @@ mod tests {
     }
 
     /// **What livemix writes is what livemix reads.**
-    ///
-    /// The two halves of the codec are the one place a mistake is invisible
-    /// until a device is plugged in: a sequence written wrongly and read back by
-    /// the same wrong reader agrees with itself, so this pins the *shape* — an
-    /// offset, a control type and a run of bytes, all three surviving — rather
-    /// than only that the pair is self-consistent.
     #[test]
     fn a_sequence_survives_being_written_and_read_back() {
         let mut events = Events::default();
@@ -734,11 +641,6 @@ mod tests {
     }
 
     /// A message of an odd length survives whole.
-    ///
-    /// A pod pads every item to a four-byte boundary, so a three-byte note-on
-    /// and a one-byte clock both sit in a four-byte hole — and a reader that
-    /// took the *padded* size would hand on a message with a byte of nothing
-    /// stuck to the end of it, which a synth reads as the start of another.
     #[test]
     fn an_odd_length_message_is_not_padded_on_the_way_back() {
         let mut events = Events::default();
