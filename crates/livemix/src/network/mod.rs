@@ -1,22 +1,17 @@
 //! What livemix reads from the network, and writes to it.
 //!
-//! **A component the mixer reads from, not a backend the mixer runs inside.**
-//! It owns the connections, the buffering and the data modes; it knows what a
-//! block and a sequence are and nothing about what a fader means. The seam it
-//! meets the mixer at is the one that already exists — a remote port is a
-//! `Delivery` like any other, and a remote destination is somewhere to publish
-//! to — and `crate::audio::platform` is where that seam is documented at length.
+//! A component the mixer reads from, not a backend the mixer runs inside: it owns
+//! the connections, the buffering and the data modes, and knows nothing about what
+//! a fader means. The seam it meets the mixer at already exists — a remote port is
+//! a `Delivery` like any other — and `crate::audio::platform` documents it.
 //!
-//! **The mixer must not learn the word "peer".** If it does, the seam is in the
-//! wrong place, and `audio::control`'s reconciliation pass is the precedent for
-//! moving it: what a link *is* belongs on the control plane, and what a cycle
-//! sees is a port.
+//! The mixer must not learn the word "peer". If it does, the seam is in the wrong
+//! place, and `audio::control`'s reconciliation pass is the precedent for moving
+//! it.
 //!
-//! # What crosses the thread boundary
-//!
-//! I/O is the network's and a cycle may not do any, so the two meet at a
-//! lock-free handover per port, provisioned on the control plane exactly as
-//! every other buffer on that path is. [`messages`] is that handover.
+//! I/O is the network's and a cycle may not do any, so the two meet at a lock-free
+//! handover per port, provisioned on the control plane. [`messages`] is that
+//! handover.
 
 // Nothing outside this module reaches for the handover yet: what would is the
 // item that puts frames on the socket, which is the next one. Landed ahead of it
