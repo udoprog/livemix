@@ -1,22 +1,15 @@
 //! The Mackie Control vocabulary: which named control a raw MIDI message is.
 //!
-//! **A fixed, positional language, which is the whole reason this can exist.**
-//! Nothing about an MCU message says what it is *for* — it is an ordinary note,
-//! controller or pitch bend — but the assignment is part of the protocol rather
-//! than something a device chooses: strip 3's fader **is** pitch bend on channel
-//! 3, its V-pot **is** controller `0x13`, its Select **is** note `0x1a`. So a
-//! message arriving over a connection somebody said was MCU can be *decoded*
-//! into the control it names, where the same bytes on a raw connection can only
-//! be matched.
+//! A fixed, positional language, which is why this can exist: nothing about an MCU
+//! message says what it is for, but the assignment is part of the protocol rather
+//! than something a device chooses — strip 3's fader is pitch bend on channel 3.
+//! So a message on a connection somebody said was MCU can be decoded into the
+//! control it names, where the same bytes on a raw connection can only be matched.
 //!
-//! # Why a mapping cannot simply be written by hand for these
-//!
-//! - **A fader is 14-bit pitch bend, one channel per strip.** [`Trigger`] names
-//!   a note or a controller and reads seven bits of value, so neither end of it
-//!   can say what an MCU fader says.
-//! - **The numbering is the protocol's**, so writing `note 0x1a` in a mapping is
-//!   somebody having looked the assignment up and copied it, with nothing left
-//!   on the row to say which control they meant. A decoded control says it.
+//! A mapping cannot be written by hand for these: a fader is 14-bit pitch bend,
+//! where [`Trigger`] names a note or controller and reads seven bits; and the
+//! numbering is the protocol's, so a hand-written `note 0x1a` is an assignment
+//! somebody looked up, with nothing on the row saying which control they meant.
 //!
 //! [`Trigger`]: crate::Trigger
 
@@ -30,15 +23,10 @@ use crate::midi_message::{BEND_CENTRE, MidiControl, MidiControlKind};
 pub const STRIPS: u8 = 8;
 
 /// Which named control on an MCU controller a message belongs to.
-///
-/// A kind and a strip, because that is what the protocol is: one row of eight
-/// of nearly everything, addressed by position. The master fader is strip
-/// [`McuControl::MASTER`], and every other kind ignores a strip past the eighth.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub struct McuControl {
     pub kind: McuKind,
-    /// Which strip, from zero. [`McuControl::MASTER`] for the master fader.
     pub strip: u8,
 }
 
@@ -47,15 +35,6 @@ impl McuControl {
     pub const MASTER: u8 = 8;
 
     /// Which control one raw MIDI 1.0 message names, and what it says.
-    ///
-    /// `None` for anything that is not part of the vocabulary, which is most of
-    /// what crosses a working connection: an MCU controller is also sent a clock,
-    /// and it answers a device query with sysex.
-    ///
-    /// The value is `0..=127` for everything but a fader, which is `0..=16383`
-    /// — the two seven-bit halves of a pitch bend put back together. That is
-    /// the resolution the hardware actually has, and it is the reason a fader
-    /// cannot be written as a [`Trigger`](crate::Trigger).
     pub fn decode(data: &[u8]) -> Option<(McuControl, i32)> {
         let [status, a, b, ..] = data else {
             return None;
@@ -113,11 +92,6 @@ impl McuControl {
 
     /// Where the value a message carries sits, as a span the mixer's own
     /// arithmetic is measured against.
-    ///
-    /// A fader is fourteen bits and everything else is seven, which is the one
-    /// place the difference has to be said out loud: a mapping applying a
-    /// fader's value against `0..=127` would move a strip to its top on the
-    /// first inch of travel.
     pub fn span(&self) -> i32 {
         match self.kind {
             McuKind::Fader => BEND_CENTRE * 2 - 1,
@@ -126,13 +100,6 @@ impl McuControl {
     }
 
     /// The raw control this appears as, which is how a folded monitor names it.
-    ///
-    /// **The other direction from [`McuControl::decode`]**, and it has to
-    /// exist because the traffic window folds what arrived into a
-    /// [`MidiControl`] and never keeps the bytes: a row asking "has this
-    /// control moved" has that to compare against and nothing else. The
-    /// assignment is the protocol's, so this is the same table read the other
-    /// way round rather than a second answer.
     pub fn control(&self) -> MidiControl {
         match self.kind {
             // A fader is pitch bend on the strip's own channel, and a bend is
@@ -157,22 +124,6 @@ impl McuControl {
 
     /// The message that tells a controller where this control is, if it can be
     /// told at all.
-    ///
-    /// **The mirror of [`McuControl::decode`], and deliberately not total.** A
-    /// motorised fader is moved by the same pitch bend it sends, and a lit
-    /// button is lit by the same note it sends, so those two are the decode
-    /// read backwards. The others are not:
-    ///
-    /// - **A V-pot has no position to be told.** It is an endless encoder: it
-    ///   says "one step that way" and has no state a value could set. What is
-    ///   lit around it is the *ring*, which is a control of its own at an
-    ///   address this vocabulary does not name — a device profile rather than
-    ///   the positional language here, and inventing one would be sending a
-    ///   controller messages it has no word for.
-    /// - **A fader's touch is a sensor**, not a lamp. There is nothing to say
-    ///   to it.
-    ///
-    /// `value` is on the control's own scale; see [`McuControl::span`].
     pub fn feedback(&self, value: i32) -> Option<[u8; 3]> {
         let raw = self.control();
 
@@ -223,27 +174,17 @@ impl core::fmt::Display for McuControl {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum McuKind {
-    /// The motorised fader, which is pitch bend on the strip's own channel.
     Fader,
-    /// The endless rotary above it.
     VPot,
-    /// Pressing that rotary in.
     VPotPress,
-    /// The record-arm button.
     RecArm,
     Solo,
     Mute,
     Select,
-    /// The fader being touched, which is what tells a hand on it from the motor
-    /// moving it.
     FaderTouch,
 }
 
 /// Where one kind of button's run of eight starts.
-///
-/// The same numbers [`McuKind::of_note`] reads, said once: a table and its
-/// inverse that were written out separately would be two places for an
-/// assignment to drift.
 fn note_base(kind: McuKind) -> u8 {
     match kind {
         McuKind::RecArm => 0x00,
@@ -273,9 +214,6 @@ impl McuKind {
     ];
 
     /// Which button one note number is, where it is one at all.
-    ///
-    /// The runs are the protocol's own and are contiguous, so this is the table
-    /// written once rather than a branch per kind at each call.
     fn of_note(note: u8) -> Option<McuControl> {
         const RUNS: [McuKind; 5] = [
             McuKind::RecArm,
