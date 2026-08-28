@@ -11,8 +11,6 @@ use crate::{
 use crate::{DynamicBuf, PaddedPod};
 
 /// A POD (Plain Old Data) handler.
-///
-/// This is a wrapper that can be used for encoding and decoding data.
 pub struct Pod<B, P = PaddedPod> {
     buf: B,
     kind: P,
