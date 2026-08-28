@@ -1,18 +1,10 @@
 //! Level detection and the static curves the dynamics plugins follow.
-//!
-//! The two gain computers here are pure functions of a level in decibels, which
-//! is what lets the browser draw a compressor's transfer curve by evaluating the
-//! very function the audio thread evaluates per sample. The envelope follower is
-//! what turns a signal into the level they are fed.
 
 /// How a detector measures the signal it is watching.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Detector {
-    /// Follow the instantaneous peak. Catches transients, reacts to everything.
     #[default]
     Peak,
-    /// Follow the mean square. Closer to how loud something sounds, and it lets
-    /// a transient through.
     Rms,
 }
 
@@ -29,22 +21,13 @@ impl Detector {
 }
 
 /// A one-pole level follower with separate attack and release times.
-///
-/// The coefficients are derived once per reconfiguration by [`time_coeff`] and
-/// handed in per call, so changing an attack time costs nothing per sample and
-/// the follower itself stays two words wide.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct EnvelopeFollower {
-    /// The current level, in the detector's own domain: an amplitude for a peak
-    /// detector, a mean square for an RMS one.
     level: f32,
 }
 
 impl EnvelopeFollower {
     /// Fold one sample in, returning the level as a linear amplitude.
-    ///
-    /// A rising signal uses `attack`, a falling one `release`, and that
-    /// asymmetry is the whole behaviour of a dynamics processor.
     #[inline]
     pub fn process(&mut self, sample: f32, detector: Detector, attack: f32, release: f32) -> f32 {
         let target = match detector {
@@ -71,10 +54,6 @@ impl EnvelopeFollower {
 }
 
 /// The one-pole coefficient for a time constant of `ms` at `rate`.
-///
-/// This is the fraction of the old level a sample keeps, so `0` is instant and
-/// values approaching `1` are slow. A non-positive time is instant, which is
-/// what a zero-attack setting should mean.
 #[inline]
 pub fn time_coeff(ms: f32, rate: f32) -> f32 {
     if ms <= 0.0 || rate <= 0.0 {
@@ -91,14 +70,6 @@ pub fn time_coeff(ms: f32, rate: f32) -> f32 {
 }
 
 /// The level a compressor turns `input_db` into, in decibels.
-///
-/// Below the knee the signal is untouched; above it the excess over `threshold`
-/// is divided by `ratio`. `knee` is the total width in decibels over which the
-/// two meet, centred on the threshold, joined by the quadratic that makes the
-/// slope continuous at both ends.
-///
-/// This is a pure function of the level, which is what the transfer-curve
-/// visualization plots and what the audio path evaluates per sample.
 pub fn compressor_out_db(input_db: f32, threshold: f32, ratio: f32, knee: f32) -> f32 {
     let ratio = ratio.max(1.0);
     let knee = knee.max(0.0);
@@ -117,21 +88,6 @@ pub fn compressor_out_db(input_db: f32, threshold: f32, ratio: f32, knee: f32) -
 }
 
 /// The level a downward expander turns `input_db` into, in decibels.
-///
-/// Above the knee the signal is untouched; below it the shortfall under
-/// `threshold` is multiplied by `ratio`, so a quiet signal gets quieter. At high
-/// ratios this is a noise gate. `range` caps how much attenuation can ever be
-/// applied, which is what keeps a gate from slamming fully shut and instead
-/// leaves the noise floor merely pushed down.
-///
-/// **At [`crate::INFINITE_RATIO`] the slope is gone and the curve is a step**:
-/// everything under the top of the knee drops the whole of the range at once.
-/// That is the limit the arithmetic below is already approaching — at a
-/// thousand to one the knee's parabola falls through the range inside a
-/// fraction of a decibel — and taking the branch says it exactly rather than
-/// leaving the drawing of it to a slope no plot can resolve. **The knee goes
-/// with the slope**, which is not a case being dropped: a knee is how gently
-/// the slope arrives, and there is no slope for it to soften.
 pub fn expander_out_db(input_db: f32, threshold: f32, ratio: f32, knee: f32, range: f32) -> f32 {
     let ratio = ratio.max(1.0);
     let knee = knee.max(0.0);
