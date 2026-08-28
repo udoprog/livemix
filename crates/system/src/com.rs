@@ -1,16 +1,4 @@
 //! Entering a COM apartment, and reading what a COM call answered.
-//!
-//! **An apartment is a property of a thread, which is what makes it this
-//! crate's.** Every COM call a thread makes has to happen inside one, so
-//! whichever part of livemix reaches for COM first ends up owning the same
-//! question — and there is more than one: the WASAPI backend enters one on the
-//! audio thread, and writing a Start menu shortcut enters one wherever
-//! `--install` happens to be running. They were two copies of this file.
-//!
-//! What is *not* here is any interface. Declaring a vtable is a binding
-//! technique rather than a system service, it is only worth doing for the
-//! handful of interfaces a caller actually reaches, and the declarations belong
-//! beside the code that calls them.
 
 use core::fmt;
 
@@ -25,11 +13,6 @@ use windows_sys::core::HRESULT;
 const RPC_E_CHANGED_MODE: HRESULT = 0x80010106_u32 as HRESULT;
 
 /// A failed `HRESULT`, carried as itself.
-///
-/// Kept as the raw code rather than turned into prose at the throw site: the
-/// codes that matter to a caller are ones it *tests for* — an endpoint that went
-/// away mid-stream, a format a device will not take — and an error that has
-/// already become a sentence cannot be asked which one it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Error {
     code: HRESULT,
@@ -52,14 +35,6 @@ impl fmt::Display for Error {
 impl core::error::Error for Error {}
 
 /// Answer an `HRESULT`, which is the one thing every COM call has in common.
-///
-/// **Success is the sign bit being clear, not the code being `S_OK`.** That is
-/// what `SUCCEEDED` means and what every COM call promises, and the audio stack
-/// uses the room: `S_FALSE` is "already so", `AUDCLNT_S_BUFFER_EMPTY` is a
-/// capture buffer with nothing in it, `AUDCLNT_S_POSITION_STALLED` and
-/// `AUDCLNT_S_THREAD_ALREADY_REGISTERED` are answers and not refusals. Accepting
-/// two of them by name and refusing the rest turned the others into errors that
-/// nothing recognised — on the audio thread, one of them ended it.
 #[inline]
 pub fn ok(hr: HRESULT) -> Result<(), Error> {
     if hr >= 0 {
@@ -72,20 +47,12 @@ pub fn ok(hr: HRESULT) -> Result<(), Error> {
 /// Which apartment a thread is asking for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Threading {
-    /// **Promises to pump window messages**, which is what the shell is written
-    /// against and what anything holding a window has to say.
     Single,
-    /// Promises nothing of the sort, which is the honest answer from a thread
-    /// that will never dispatch a message — an audio thread, for one.
     Multi,
 }
 
 /// The COM apartment a thread runs in, left on until it is dropped.
 pub struct Apartment {
-    /// Whether *this* is what put the thread in an apartment, and so whether it
-    /// is this that has to take it back out. A host that had already chosen one
-    /// keeps it — see `RPC_E_CHANGED_MODE`, which is not an error but is very
-    /// much not ours to undo.
     owned: bool,
 }
 
