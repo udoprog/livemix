@@ -11,10 +11,6 @@ use std::collections::BTreeMap;
 use crate::Prop;
 
 /// Collection of properties.
-///
-/// Cloneable so that what the registry reports about a global can be kept
-/// beside the model of that global, rather than being read once into whichever
-/// handful of keys the reader happened to want.
 #[derive(Default, Clone)]
 pub struct Properties {
     data: BTreeMap<String, String>,
