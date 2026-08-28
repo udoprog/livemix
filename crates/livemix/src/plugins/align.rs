@@ -1,14 +1,4 @@
 //! A plain time offset, for aligning one source against another.
-//!
-//! There is no mix and no feedback here: what goes in comes out, later. That is
-//! the whole plugin, and it is deliberately not a mode of the echo: an
-//! alignment is a correction, set once against a distance and then left alone,
-//! and burying it among repeats and damping would make a measurement look like
-//! an effect.
-//!
-//! The delay is the *same* on every channel. A per-channel offset would be a
-//! different tool, and one that quietly ruins the stereo image of anything it is
-//! put across.
 
 use std::collections::BTreeMap;
 
