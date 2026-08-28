@@ -7,15 +7,15 @@
 //!
 //! # One ear per control port
 //!
-//! Not one shared ear that every surface feeds, because a mapping names the
+//! Not one shared ear that every controller feeds, because a mapping names the
 //! port it listens to and a shared one could say what arrived and never which
-//! surface sent it. Two surfaces sending controller 7 on channel 1 is the
+//! controller sent it. Two controllers sending controller 7 on channel 1 is the
 //! ordinary case rather than the exotic one — that is what a controller number
 //! *is* — so the port is the attribution.
 //!
 //! # The ear no longer owns a port, and that is the whole of what changed
 //!
-//! There used to be a port on the livemix node per surface, made by the backend
+//! There used to be a port on the livemix node per controller, made by the backend
 //! from a device's rule and invisible to everything that walks the desk. A
 //! control port *is* a port of the desk: it has a row, a name, a rule, a strip
 //! and a place in the routing matrix, and the cycle reads it exactly as it
@@ -140,7 +140,7 @@ impl Ear {
 
         for event in self.events.iter() {
             // **What arrived, before anything decides what to make of it.**
-            // Finding out whether a surface is heard at all took building a
+            // Finding out whether a controller is heard at all took building a
             // second livemix with this line in it: every other reading — an
             // active link, a negotiated format, a device in the right role —
             // was true while nothing was arriving. At `trace` it costs nothing
@@ -168,9 +168,9 @@ impl Ear {
 /// One raw MIDI 1.0 message queued for a feedback port.
 ///
 /// **The [`Ear`]'s mirror, and it is a different feature.** Listening is what a
-/// control surface is *for*; telling one is optional, because only the hardware
+/// controller is *for*; telling one is optional, because only the hardware
 /// knows whether it has anything to move — a motorised fader has to be told or
-/// it is wrong the moment the mix moves without it, and a surface that echoes
+/// it is wrong the moment the mix moves without it, and a controller that echoes
 /// what it sent will fight the mix if it is also driven from it.
 ///
 /// **There is no buffer here and no port of its own, which the mouth used to

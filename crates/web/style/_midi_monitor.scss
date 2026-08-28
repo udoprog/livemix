@@ -335,3 +335,35 @@
         }
     }
 }
+
+// One MIDI mapping's value column: what it listens to, then the two fields that
+// say how the message is read.
+//
+// **A grid with the same tracks on every row, which is what a flex row could not
+// give.** The two fields are `Select`s and a select fills what it is put in, so
+// laid out as a flex row they each took half the window — and a row with only
+// one of them stretched that one across both places, so the column a reader was
+// following down the table moved. Fixed tracks put every row's mode in the same
+// place whether or not the row beside it offers a take-over.
+//
+// The message itself takes the slack, since it is the part whose length is not
+// this component's to decide: a device can be called anything.
+.midi-mapping {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) $midi-field-width $midi-field-width;
+    align-items: center;
+    gap: $text-gap-sm $padding-sm;
+    min-width: 0;
+}
+
+// What the controller actually sent. Dimmed and not monospaced: it is the sentence
+// the row is read as, where the control's own name in the column beside it is
+// the thing being looked up.
+.midi-listens {
+    min-width: 0;
+    overflow: hidden;
+    color: $hint-color;
+    font-size: $font-size-sm;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

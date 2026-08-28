@@ -99,7 +99,7 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
     // broadcast — and that is the whole of the difference. See `peer::Carried`.
     let mut runs = crate::network::Runs::default();
     // Where one device's message is framed as a run of one, reused so that a
-    // busy surface does not cost an allocation per press.
+    // busy controller does not cost an allocation per press.
     let mut run = Vec::new();
     let mut ticks = interval(super::link::SEND_INTERVAL);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -322,7 +322,7 @@ async fn run(socket: WebSocket, state: PeerState, from: SocketAddr) -> Result<()
             heard = heard.recv() => {
                 let Ok((device, data)) = heard else {
                     // Lagged, which loses messages rather than holding the desk
-                    // up — the only thing a surface's traffic may do — or the
+                    // up — the only thing a controller's traffic may do — or the
                     // sender is gone, which is livemix stopping.
                     continue;
                 };
@@ -671,7 +671,7 @@ impl ws::Handler for Handler {
 ///
 /// A function rather than three branches inside the socket, because the socket
 /// is a seam a test cannot reach and this is the whole of what the socket
-/// decides — the same argument `audio::control::deliver_surfaces` is a function
+/// decides — the same argument `audio::control::deliver_controllers` is a function
 /// for.
 ///
 /// **The credential is checked before the version**, and the order is the point.

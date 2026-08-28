@@ -3959,6 +3959,62 @@ impl Style {
         }
     }
 
+    /// **One colour strategy for everything on the desk that has one.**
+    ///
+    /// A band and its ink, from a number. What varies is the *hue* and nothing
+    /// else: the saturation and the lightness are the same for every one of
+    /// them, so a desk of ten strips reads as a set somebody chose rather than
+    /// as ten colours that happened. That is the whole of the rule, and it is
+    /// here rather than at each of the three places that make something
+    /// coloured, because three copies of it is three palettes.
+    ///
+    /// **From a seed rather than from a source of randomness**, because every
+    /// caller already has one: an identifier that is a random `u64` to begin
+    /// with, or, for the channels a fresh desk ships with, which of the four it
+    /// is. Hues are stepped by the golden angle, which is what keeps a *run* of
+    /// them apart: consecutive seeds land two thirds of the way around the
+    /// wheel from one another, and no small number of them clusters.
+    ///
+    /// Started from the blue livemix has always drawn its first channel in, so a
+    /// desk out of the box looks like the one it used to be.
+    pub fn seeded(seed: u64) -> Style {
+        // The golden angle, as a turn rather than as degrees: the fraction
+        // whose multiples are the furthest thing from repeating.
+        const GOLDEN: f64 = 0.618_033_988_749_895;
+        const FIRST: f64 = 199.0 / 360.0;
+
+        // Multiplied in the fraction and wrapped there, since a `u64` seed is
+        // as often as not an identifier with every bit set: taking the product
+        // modulo one is the whole of what the hue is.
+        let turn = (FIRST + (seed as f64) * GOLDEN).fract();
+        Style::of_hue(turn as f32 * 360.0)
+    }
+
+    /// The band of one hue, at the saturation and lightness the desk draws
+    /// every colour it chooses at, with the ink that reads on it.
+    ///
+    /// Light and not very dark: a band carries a name written over it, and one
+    /// ink for all of them is what keeps a run of strips reading as one desk.
+    /// See [`Style::INK`].
+    pub fn of_hue(hue: f32) -> Style {
+        /// How much colour is in a band. High enough that two neighbouring hues
+        /// are told apart at a glance, short of the point where a run of them
+        /// starts to glare.
+        const SATURATION: f32 = 0.72;
+        /// How light. Chosen against the ink rather than for its own sake: dark
+        /// text on this is legible at the size a strip's name is written.
+        const LIGHTNESS: f32 = 0.68;
+
+        Style::new(Color::of_hsl(hue, SATURATION, LIGHTNESS), Style::INK)
+    }
+
+    /// What a name is written in on a band the desk chose.
+    ///
+    /// One colour for all of them: every band [`Style::of_hue`] makes is light,
+    /// so the name has to be dark on every one of them, and an ink that followed
+    /// the band would be a value per strip saying the same thing.
+    pub const INK: Color = Color::new(0x10, 0x14, 0x18, 0xff);
+
     /// One half of the pair in the form it is stored in.
     pub fn config(&self, field: ConfigField) -> Option<String> {
         let color = match field {
@@ -4099,6 +4155,42 @@ impl Color {
     #[inline]
     pub fn alpha(&self) -> u8 {
         (self.0 >> 24) as u8
+    }
+
+    /// One colour from a hue in degrees, and a saturation and lightness in
+    /// `0..=1`.
+    ///
+    /// Opaque, because everything the desk colours is a band behind something:
+    /// there is nothing here for a colour to be transparent *against*. Values
+    /// outside their ranges are wrapped (the hue) or clamped (the other two),
+    /// so a caller doing arithmetic on a hue does not have to say `% 360.0`.
+    pub fn of_hsl(hue: f32, saturation: f32, lightness: f32) -> Self {
+        let hue = hue.rem_euclid(360.0);
+        let saturation = saturation.clamp(0.0, 1.0);
+        let lightness = lightness.clamp(0.0, 1.0);
+
+        // The usual reading of HSL: a chroma decided by how far the lightness is
+        // from either end, a middle value that places it in the sixth of the
+        // wheel the hue falls in, and a lift that carries the whole triple to
+        // the lightness asked for.
+        let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
+        let sixth = hue / 60.0;
+        let middle = chroma * (1.0 - (sixth % 2.0 - 1.0).abs());
+        let lift = lightness - chroma / 2.0;
+
+        let (r, g, b) = match sixth as u32 {
+            0 => (chroma, middle, 0.0),
+            1 => (middle, chroma, 0.0),
+            2 => (0.0, chroma, middle),
+            3 => (0.0, middle, chroma),
+            4 => (middle, 0.0, chroma),
+            // Five, and six only where the hue landed exactly on the wrap.
+            _ => (chroma, 0.0, middle),
+        };
+
+        let byte = |v: f32| ((v + lift) * 255.0).round().clamp(0.0, 255.0) as u8;
+
+        Color::new(byte(r), byte(g), byte(b), 0xff)
     }
 
     /// Get the luminance of the color.
@@ -4309,9 +4401,85 @@ mod tests {
         AddGraphLinkRequest, BusId, Channel, ChannelMap, Color, ConfigField,
         DEFAULT_SPECTRUM_BANDS, DcaId, Direction, GraphLinkId, GraphLinkUpdatedEvent, HealthEvent,
         Insertion, MAX_CHANNELS, MixId, PEAK_BUCKET, PEAK_LEVELS, ParseRawIdError, PluginId,
-        PortId, RawId, Rule, SessionId, SessionItem, Signal, StateEvent, SurfaceId, ValueExt,
-        WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
+        PortId, RawId, Rule, SessionId, SessionItem, Signal, StateEvent, Style, SurfaceId,
+        ValueExt, WindowId, peak_bucket, peak_level, spectrum_band, value_from_json,
     };
+
+    /// **The colour rule, which is one rule.**
+    ///
+    /// Everything the desk colours for somebody -- a port it makes, a controller
+    /// somebody adds, the four channels it ships with -- comes through here, so
+    /// what this holds to is the thing that makes a desk read as a set: the hue
+    /// is the only part that moves.
+    #[test]
+    fn a_seeded_colour_varies_only_in_its_hue() {
+        // The saturation and the lightness of a colour, read back off it the way
+        // `of_hsl` put them in.
+        fn hsl(color: Color) -> (f32, f32) {
+            let (r, g, b) = (
+                color.red() as f32 / 255.0,
+                color.green() as f32 / 255.0,
+                color.blue() as f32 / 255.0,
+            );
+
+            let max = r.max(g).max(b);
+            let min = r.min(g).min(b);
+
+            let lightness = (max + min) / 2.0;
+            let chroma = max - min;
+
+            let saturation = match chroma == 0.0 {
+                true => 0.0,
+                false => chroma / (1.0 - (2.0 * lightness - 1.0).abs()),
+            };
+
+            (saturation, lightness)
+        }
+
+        let styles = (0..16).map(Style::seeded).collect::<Vec<_>>();
+
+        for style in &styles {
+            let (saturation, lightness) = hsl(style.color);
+
+            assert!((saturation - 0.72).abs() < 0.01, "{saturation}");
+            assert!((lightness - 0.68).abs() < 0.01, "{lightness}");
+
+            // One ink on all of them, and it is opaque: a band with a
+            // transparent name on it is a strip nobody can read.
+            assert_eq!(style.text_color, Style::INK);
+            assert_eq!(style.color.alpha(), 0xff);
+        }
+
+        // **And no two of a run land on the same colour**, which is what the
+        // golden step is for and the whole reason four channels are not one
+        // colour four times.
+        for (i, a) in styles.iter().enumerate() {
+            for b in &styles[i + 1..] {
+                assert_ne!(a.color, b.color);
+            }
+        }
+    }
+
+    /// The wheel's six sectors, each read back as the colour it names. A hue
+    /// past the end wraps rather than clamping, which is what lets a caller step
+    /// a hue without saying `% 360.0` every time.
+    #[test]
+    fn a_hue_names_its_own_sector() {
+        let hue = |h: f32| Color::of_hsl(h, 1.0, 0.5);
+
+        assert_eq!(hue(0.0), Color::new(0xff, 0x00, 0x00, 0xff));
+        assert_eq!(hue(120.0), Color::new(0x00, 0xff, 0x00, 0xff));
+        assert_eq!(hue(240.0), Color::new(0x00, 0x00, 0xff, 0xff));
+        assert_eq!(hue(360.0), hue(0.0));
+        assert_eq!(hue(-120.0), hue(240.0));
+
+        // No colour at all is a grey at whatever lightness was asked for,
+        // whichever hue it was asked with.
+        assert_eq!(
+            Color::of_hsl(200.0, 0.0, 0.5),
+            Color::new(0x80, 0x80, 0x80, 0xff)
+        );
+    }
 
     /// **A sendable thing is its row, and the row is read back the one way.**
     ///

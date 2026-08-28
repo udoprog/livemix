@@ -769,12 +769,17 @@ peers-copy-key = Copy
 peers-joined = Joined to
 peers-remove = Stop being joined to this one
 peers-add-address = Address
-peers-add-address-hint = Where the other livemix is listening, as host and port. It is the address shown on that machine's own Address page.
+peers-add-address-hint = Where the other livemix is listening, as host and port, such as mixer:8140. It is the address shown on that machine's own Address page.
 peers-add-key = Its key
 peers-add-key-hint = The other machine's key, copied from its own peer page.
 peers-add-name = What to call it
 peers-add-name-hint = What this desk calls it, or leave it empty to use whatever it calls itself. Two names for one link is ordinary: "the stage box" is what it is from here.
-peers-add = Add
+peers-add = Add a peer
+peers-add-cancel = Leave it unadded
+peers-none = Not joined to anything yet.
+peers-remove-prompt = Stop being joined to this one?
+peers-remove-cost = The address and the key go with the row, so joining again means being given both a second time.
+peers-remove-action = Remove
 # Where one link stands. Four words, and the same four wherever a peer is named:
 # a matrix that drew a peer as live while this page knew it was down would be a
 # mixer lying about where the signal is going.
@@ -1190,6 +1195,8 @@ midi-takeover-pickup = Wait to catch up, so the fader does nothing until it pass
 midi-takeover-scale = Close the gap, so the two move together until they meet
 midi-clear = Clear
 midi-clear-hint = Forget this mapping. The control stays where it is; nothing on the controller moves it any more.
+midi-clear-prompt = Forget this mapping?
+midi-clear-cost = Nothing on the controller moves { $control } after this, and the mapping comes back only by learning it again.
 midi-orphaned = { $count } mappings to a device that is no longer here ({ $device })
 midi-orphaned-hint = Some mappings name a device this desk no longer has.
 midi-orphaned-hint-detail = These were made before removing a device kept its row, so the record of which hardware they meant is gone and the desk cannot work it out. Point each group at the device it used to be and they work again. This cannot happen to new mappings: removing a device now keeps it, and restoring one brings its mappings back with it.
@@ -1311,6 +1318,7 @@ midi-mcu-master = Master { $kind }
 midi-mcu-master-strip = Master
 midi-trigger-mcu-kind = Which control on the controller
 midi-trigger-mcu-strip = Which strip it is on
+routing-add = What goes here
 routing-add-input = Input
 routing-add-output = Output
 routing-add-midi = MIDI
@@ -1345,6 +1353,8 @@ routing-in-chain-hint = Whether the strip carries on with what this effect produ
 graph-filter-port = Show only this port
 graph-no-ports = No ports available
 graph-backend-unknown = Unknown backend
+graph-add = What goes here
+graph-add-controller = Controller
 graph-carried = This channel carries { $count } links
 # The way from a row of the patchbay to what the device behind it actually says
 # about itself. It opens the inspector already narrowed to that device, by a

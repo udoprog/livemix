@@ -580,6 +580,13 @@ pub(crate) enum Msg {
     /// is where the *patched* kinds belong — a control port is worked on here
     /// and merely appears on the rail.
     AddPort(Direction, api::Signal),
+    /// Ask what to make on one axis, or put the question away.
+    ///
+    /// **One press and a menu, not a button per kind.** The two kinds a matrix
+    /// can make are a row of buttons only if the bar is where the press lives;
+    /// as a ghost in the grid there is one place the line goes and the menu is
+    /// what says which kind goes there.
+    AddMenu(Option<(f64, f64, RoutingAxis)>),
     /// Open one thing on an axis out into its channels, or put them back.
     ///
     /// Reported up exactly like the kinds beside it, and for the same reason:
@@ -671,6 +678,9 @@ pub(crate) struct Routing {
     /// The line whose ellipsis is up, and where the pointer was. Placed at the
     /// pointer for the reason the effect menu beside it is.
     line_at: Option<(f64, f64, End)>,
+    /// The axis whose ghost was pressed, and where the pointer was. Placed at
+    /// the pointer for the reason the two menus above it are.
+    add_at: Option<(f64, f64, RoutingAxis)>,
 }
 
 impl Component for Routing {
@@ -714,6 +724,7 @@ impl Component for Routing {
             open_windows,
             _open_windows_handle,
             line_at: None,
+            add_at: None,
             presses: RefCell::new(HashMap::new()),
             open: (*ctx.props().open).clone(),
             menu: None,
@@ -794,7 +805,12 @@ impl Component for Routing {
                 true
             }
             Msg::AddPort(direction, signal) => {
+                self.add_at = None;
                 self.global.add_port(direction, api::Kind::Mono, signal);
+                true
+            }
+            Msg::AddMenu(at) => {
+                self.add_at = at;
                 true
             }
             Msg::ShowRoutes(filter) => {
@@ -1077,7 +1093,10 @@ impl Component for Routing {
         // before the first row of it is drawn: two columns of names, then one
         // per destination line. Auto-placement in row flow never *creates* a
         // column, so the count has to be written out.
-        let width = 2 + destinations
+        // **Plus one for the ghost**: the column where the next destination
+        // will stand is a column of the grid like any other, which is the whole
+        // of what "the add is a ghost where the line goes" means here.
+        let width = 3 + destinations
             .iter()
             .map(|run| run.lines.len())
             .sum::<usize>();
@@ -1096,6 +1115,12 @@ impl Component for Routing {
                     } else {
                         html! { <>{for run.lines.iter().map(|_| spacer())}</> }
                     })}
+
+                    // Nothing stands over the ghost: it is not a run and has no
+                    // name to be headed by. The cell is here because a row one
+                    // short lets the flow carry the next row's first cell into
+                    // it.
+                    {spacer()}
                 </section>
             }
         });
@@ -1122,6 +1147,8 @@ impl Component for Routing {
                         })}
                     </>
                 })}
+
+                {self.add_ghost(ctx, RoutingAxis::To)}
             </section>
         };
 
@@ -1147,6 +1174,11 @@ impl Component for Routing {
 
                             {self.side_line(ctx, run, line, index)}
                             {for ticks}
+
+                            // Under the ghost column, where there is no
+                            // crosspoint: the line it stands for does not exist
+                            // yet, so there is nothing here to press.
+                            {spacer()}
                         </section>
                     }
                 });
@@ -1154,6 +1186,17 @@ impl Component for Routing {
                 html! { <>{for lines}</> }
             })
             .collect::<Vec<_>>();
+
+        // The row the next source will stand in. Its cells after the ghost are
+        // empty for the reason the source rows' last one is: there is no line
+        // yet, so there is no crosspoint against it.
+        let ghost_row = html! {
+            <section class="matrix-row">
+                {run_cell()}
+                {self.add_ghost(ctx, RoutingAxis::From)}
+                {for (2..width).map(|_| spacer())}
+            </section>
+        };
 
         // **A side may be empty, and what that draws is a sentence.** A route is
         // a pairing, so an axis with nothing on it has no crosspoints to offer:
@@ -1167,23 +1210,31 @@ impl Component for Routing {
             <div class="rows">
                 {self.filter_bar(ctx)}
 
+                // **The sentence and the grid, not one or the other.** An axis
+                // with nothing on it has no crosspoints to offer, and a
+                // rectangle of nothing reads as a matrix that has failed rather
+                // than one nobody has put anything on yet -- so the note says
+                // so. The grid stays under it all the same: the ghosts are how
+                // a line is made, and hiding them with the matrix would leave
+                // an empty desk with nowhere to press.
                 if empty {
                     <Note
                         text={self.l10n.text("routing-empty")}
                         detail={self.l10n.text("routing-empty-hint")}
                         test="routing-empty"
                     />
-                } else {
-                    <section
-                        class="matrix"
-                        data-test="routing-matrix"
-                        style={format!("grid-template-columns: repeat({width}, max-content);")}
-                    >
-                        {heads}
-                        {corner}
-                        {for rows}
-                    </section>
                 }
+
+                <section
+                    class="matrix"
+                    data-test="routing-matrix"
+                    style={format!("grid-template-columns: repeat({width}, max-content);")}
+                >
+                    {heads}
+                    {corner}
+                    {for rows}
+                    {ghost_row}
+                </section>
 
                 // The ask behind the meters on an effect's output lines: while
                 // they are on screen the backend renders every output, so a bar
@@ -1201,6 +1252,7 @@ impl Component for Routing {
 
                 {self.effect_menu(ctx)}
                 {self.line_menu(ctx)}
+                {self.add_menu(ctx)}
             </div>
         }
     }
@@ -2304,54 +2356,6 @@ impl Routing {
             }
         };
 
-        // **What each side can have added to it**, beside the switches that say
-        // what is drawn.
-        //
-        // Here rather than only on the mixer's own rail, because this is where a
-        // control port is configured: it is patched, not mixed, so the matrix is
-        // where somebody works on one and the strip rail is where it merely
-        // appears. A press that made one only on the rail would send them to the
-        // wrong window to do the thing this window is for.
-        let add = move |axis: RoutingAxis| {
-            let direction = axis.direction();
-
-            // **The label is resolved at the call, not passed as a key.** The
-            // l10n suite reads the keys the code asks for out of the source,
-            // and it can only see a literal at the `text` call: a key handed
-            // through an argument is a key nothing appears to ask for, which is
-            // exactly how these four strings came to be deleted as orphans and
-            // left three buttons with no label on them.
-            let press = |what: AttrValue, test: &'static str, make: fn(Direction) -> Msg| {
-                let onclick = link.callback(move |_: MouseEvent| make(direction));
-
-                html! {
-                    <button type="button" class="btn" data-test={test} {onclick}>
-                        <span class="icon plus" />
-                        <span>{what}</span>
-                    </button>
-                }
-            };
-
-            html! {
-                <span class="matrix-adds segmented">
-                    {press(
-                        match direction {
-                            Direction::Input => self.l10n.text("routing-add-input"),
-                            Direction::Output => self.l10n.text("routing-add-output"),
-                        },
-                        "routing-add-port",
-                        |direction| Msg::AddPort(direction, api::Signal::Audio),
-                    )}
-                    {press(
-                        self.l10n.text("routing-add-midi"),
-                        "routing-add-midi",
-                        |direction| Msg::AddPort(direction, api::Signal::Midi),
-                    )}
-
-                </span>
-            }
-        };
-
         html! {
             <div class="matrix-filters">
                 {for RoutingAxis::ALL.into_iter().map(|axis| html! {
@@ -2361,10 +2365,113 @@ impl Routing {
                     <div class="matrix-filter-side" data-test="routing-filter-side">
                         <span class="matrix-axis">{self.l10n.text(axis.key())}</span>
                         {for RoutingKind::ALL.into_iter().map(|which| kind(axis, which))}
-                        {add(axis)}
                     </div>
                 })}
             </div>
+        }
+    }
+
+    /// Where the next line on one axis will stand.
+    ///
+    /// **The add is a place, not a button in the bar.** It used to be a run of
+    /// presses over the matrix -- one per kind, per side -- which is a row of
+    /// buttons to read before you find out what any of them does to the grid
+    /// underneath. Dashed and in the grid, it says the one thing a person needs:
+    /// a line goes *here*, and pressing asks which kind.
+    ///
+    /// Both axes carry one, because both of them are this desk's own: the
+    /// routing matrix is what livemix mixes into what, so there is something to
+    /// make on either side. The patchbay is the other case and answers
+    /// differently -- see `graph_links`, where the rows are somebody else's
+    /// hardware and only the column axis can be added to.
+    fn add_ghost(&self, ctx: &Context<Self>, axis: RoutingAxis) -> Html {
+        let link = ctx.link();
+
+        let (class, test, hint) = match axis {
+            RoutingAxis::From => (
+                "matrix-cell matrix-name matrix-ghost",
+                "routing-add-from",
+                self.l10n.text("routing-add-input"),
+            ),
+            RoutingAxis::To => (
+                "matrix-cell matrix-col matrix-ghost",
+                "routing-add-to",
+                self.l10n.text("routing-add-output"),
+            ),
+        };
+
+        html! {
+            <button
+                type="button"
+                class={class}
+                data-test={test}
+                title={hint}
+                onclick={link.callback(move |e: MouseEvent| {
+                    Msg::AddMenu(Some((e.client_x() as f64, e.client_y() as f64, axis)))
+                })}
+            >
+                <span class="icon plus" />
+            </button>
+        }
+    }
+
+    /// What can be made on the axis whose ghost was pressed.
+    ///
+    /// Placed at the pointer rather than anchored to the ghost, for the reason
+    /// the line and effect menus are: a matrix is scrolled, and a cell's layout
+    /// box can be a long way off screen.
+    fn add_menu(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+
+        let Some((x, y, axis)) = self.add_at else {
+            return Html::default();
+        };
+
+        let direction = axis.direction();
+
+        // **Resolved at the call, not passed as a key.** The l10n suite reads
+        // the keys the code asks for out of the source and can only see a
+        // literal at the `text` call: a key handed through an argument is a key
+        // nothing appears to ask for, which is how these strings came to be
+        // deleted as orphans once already.
+        let port = match direction {
+            Direction::Input => self.l10n.text("routing-add-input"),
+            Direction::Output => self.l10n.text("routing-add-output"),
+        };
+
+        html! {
+            <ContextMenu
+                icon="plus"
+                prompt={self.l10n.text("routing-add")}
+                at={(x, y)}
+                on_close={link.callback(|()| Msg::AddMenu(None))}
+            >
+                <div class="menu-list">
+                    <button
+                        type="button"
+                        class="menu-option"
+                        data-test="routing-add-port"
+                        onclick={link.callback(move |_: MouseEvent| {
+                            Msg::AddPort(direction, api::Signal::Audio)
+                        })}
+                    >
+                        <span class="icon plus" aria-hidden="true" />
+                        <span>{port}</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        class="menu-option"
+                        data-test="routing-add-midi"
+                        onclick={link.callback(move |_: MouseEvent| {
+                            Msg::AddPort(direction, api::Signal::Midi)
+                        })}
+                    >
+                        <span class="icon plus" aria-hidden="true" />
+                        <span>{self.l10n.text("routing-add-midi")}</span>
+                    </button>
+                </div>
+            </ContextMenu>
         }
     }
 

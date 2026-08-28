@@ -27,6 +27,17 @@ const PORT_STRIPS: &str = "strip[data-target-type='port']";
 /// two ends the cell joins. `.on` and `.off` are the toggle's own classes, which
 /// is how a made route is told from an offered one.
 const MATRIX: &str = "[data-test='routing-matrix']";
+/// The ghosts where the next line on either axis goes, which is where a port is
+/// made now that the bar has no add buttons on it.
+const ADD_FROM: &str = "[data-test='routing-add-from']";
+const ADD_TO: &str = "[data-test='routing-add-to']";
+/// What the ghost offers: one press and a menu, rather than a button per kind
+/// standing in a bar over the grid.
+const ADD_MENU_PORT: &str = "[data-test='routing-add-port']";
+const ADD_MENU_MIDI: &str = "[data-test='routing-add-midi']";
+/// One destination line, which is what a column of the matrix is: what a port
+/// made from the ghost is counted by.
+const TO_LINE: &str = "[data-test='routing-line'][data-axis='to']";
 const DIRECT_CELL: &str = "[data-test='routing-direct-cell'] .link-toggle";
 const DIRECT_ON: &str = "[data-test='routing-direct-cell'] .link-toggle.on";
 const DIRECT_OFF: &str = "[data-test='routing-direct-cell'] .link-toggle.off";
@@ -366,12 +377,15 @@ pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
 
     driver.press_nth(TO_PORTS, 0).await?;
 
-    // What an axis with nothing on it draws is a sentence, not a grid: there are
-    // no crosspoints to offer, and the press that emptied it is right above the
-    // note.
+    // What an axis with nothing on it draws is a sentence *and* a grid with no
+    // crosspoints in it: there are none to offer, and the press that emptied it
+    // is right above the note. The grid stays because the ghosts are in it, and
+    // an empty desk with nowhere to press would be one nobody could fill.
     driver.wait_count(EMPTY, 1).await?;
-    driver.wait_count(MATRIX, 0).await?;
+    driver.wait_count(MATRIX, 1).await?;
     driver.wait_count(DIRECT_CELL, 0).await?;
+    driver.wait_count(ADD_FROM, 1).await?;
+    driver.wait_count(ADD_TO, 1).await?;
 
     driver.snapshot("routing-empty").await?;
 
@@ -403,11 +417,27 @@ pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
 
     driver.press_nth(FROM_PORTS, 0).await?;
     driver.wait_count(EMPTY, 1).await?;
-    driver.wait_count(MATRIX, 0).await?;
+    driver.wait_count(MATRIX, 1).await?;
 
     driver.press_nth(FROM_PORTS, 0).await?;
     driver.wait_count(EMPTY, 0).await?;
     driver.wait_count(SEND_CELL, 1).await?;
+
+    // **And the way a line is made is the ghost at the end of its own axis.**
+    // The bar has no add buttons on it any more: the press is where the line
+    // will be, and which kind goes there is the menu it opens rather than a
+    // button per kind to read first.
+    let lines = driver.find_all(By::Css(TO_LINE)).await?.len();
+
+    driver.find_one_by(ADD_TO).await?.click().await?;
+    driver.wait_count(ADD_MENU_PORT, 1).await?;
+    driver.wait_count(ADD_MENU_MIDI, 1).await?;
+
+    driver.find_one_by(ADD_MENU_PORT).await?.click().await?;
+
+    // The menu goes with the press, and the axis is one line longer.
+    driver.wait_count(ADD_MENU_PORT, 0).await?;
+    driver.wait_count(TO_LINE, lines + 1).await?;
 
     Ok(())
 }

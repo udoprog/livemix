@@ -16,7 +16,7 @@ const MIDI_WINDOW: &str = "[data-window='midi']";
 
 /// The table, and what stands in it when there is nothing to list.
 const MIDI_TABLE: &str = "[data-test='midi-table']";
-const MIDI_EMPTY: &str = "[data-test='midi-table'] .data-empty";
+const MIDI_EMPTY: &str = "[data-test='midi-table'] .entity-empty";
 
 /// The two rows of the control menu this window is reached from.
 const CONTROL_LEARN: &str = "[data-test='control-midi-learn']";
@@ -379,7 +379,7 @@ pub async fn a_mapping_lights_up_while_its_control_moves(
     Ok(())
 }
 
-const TOUCHED: &str = "[data-test='midi-table'] .data-row[data-touched='true']";
+const TOUCHED: &str = "[data-test='midi-table'] .entity-row[data-touched='true']";
 
 const TRIGGER_CHANNEL: &str = "[data-test='midi-trigger-channel']";
 const TRIGGER_NUMBER: &str = "[data-test='midi-trigger-number']";
@@ -788,7 +788,13 @@ const PEER: &str = "[data-test='peer']";
 const ADD_ADDRESS: &str = "[data-test='peer-add-address']";
 const ADD_KEY: &str = "[data-test='peer-add-key']";
 const ADD: &str = "[data-test='peer-add']";
+/// The ghost at the foot of the list, which is where a peer is made: the fields
+/// are the row it will be and they are not there until it is asked for.
+const ADD_OPEN: &str = "[data-test='peer-add-open']";
 const REMOVE: &str = "[data-test='peer-remove']";
+/// Removing a peer takes an address and a credential off the desk, so the press
+/// arms a question rather than doing it.
+const REMOVE_CONFIRM: &str = "[data-test='peer-remove-confirm']";
 
 /// **A setting that is not in force yet is greyed rather than gone.**
 ///
@@ -1015,6 +1021,8 @@ pub async fn a_peer_is_joined_with_an_address_and_a_key(
     // Enter commits each field, which is what `onchange` answers to: a field
     // still being typed into has not been decided, and a form that stored every
     // keystroke would be one that wrote a peer for every prefix of an address.
+    driver.find_one_by(ADD_OPEN).await?.click().await?;
+
     driver
         .find_one_by(ADD_ADDRESS)
         .await?
@@ -1036,7 +1044,7 @@ pub async fn a_peer_is_joined_with_an_address_and_a_key(
     // is a row saying one thing in two columns.
     driver.wait_count("[data-test='peer-address']", 0).await?;
     driver
-        .wait_texts("[data-test='peer'] .form-label", ["stage-left:8140"])
+        .wait_texts("[data-test='peer'] .entity-name", ["stage-left:8140"])
         .await?;
 
     // And it says where it stands from the moment it exists. **Not reachable**
@@ -1057,6 +1065,7 @@ pub async fn a_peer_is_joined_with_an_address_and_a_key(
     // And it is this machine's own instruction rather than a relationship, so
     // taking it away is a press on this end and nothing else.
     driver.find_one_by(REMOVE).await?.click().await?;
+    driver.find_one_by(REMOVE_CONFIRM).await?.click().await?;
     driver.wait_count(PEER, 0).await?;
 
     Ok(())
@@ -1089,6 +1098,8 @@ pub async fn two_mixers_join_and_say_when_one_goes(
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.find_one_by(NETWORK_TAB).await?.click().await?;
+
+    driver.find_one_by(ADD_OPEN).await?.click().await?;
 
     driver
         .find_one_by(ADD_ADDRESS)
@@ -1262,6 +1273,8 @@ pub async fn a_peers_ports_are_drawn_on_both_sides(
 
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.find_one_by(NETWORK_TAB).await?.click().await?;
+
+    driver.find_one_by(ADD_OPEN).await?.click().await?;
 
     driver
         .find_one_by(ADD_ADDRESS)

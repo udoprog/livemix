@@ -104,68 +104,10 @@
     grid-template-columns: auto minmax(0, 1fr) auto;
 }
 
-// More than one thing can be done to a row. They sit in the one column together
-// rather than each claiming it, which is what keeps every row's buttons at the
-// same place across a table where some rows offer more than others.
-.data-actions {
-    grid-column: 3;
-    display: flex;
-    align-items: center;
-    gap: $text-gap-sm;
-}
-
-// The value column where it is written into rather than only read: the field
-// takes the width and the marks that say why it will not save sit at the end of
-// it, beside what they are about rather than in a column of their own.
-.data-edit {
-    display: flex;
-    align-items: center;
-    gap: $text-gap-sm;
-
-    .data-input {
-        flex: 1;
-    }
-
-    // A block is read down, so the marks belong at its top line rather than
-    // centred against the whole of it.
-    &:has(.data-area) {
-        align-items: flex-start;
-    }
-}
-
-// What that column holds. Dimmed until it is wanted, exactly as a field's help
-// mark is: one sits on every row, and a column of bright buttons would compete
-// with the values they belong to.
 .data-action {
     grid-column: 3;
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    padding: 0 $padding-xs;
-    border: 0;
-    border-radius: $border-radius-sm;
-    background: transparent;
-    color: $text-color;
-    cursor: pointer;
-    opacity: 0.4;
 
-    .icon {
-        height: 0.9em;
-    }
-
-    &:hover,
-    &:focus-visible {
-        opacity: 1;
-        background: $hover-background-color;
-    }
-
-    &:focus {
-        outline: none;
-    }
-
-    &:focus-visible {
-        @include ring($primary-color);
-    }
+    @include row-action;
 
     // What the row is *for* while it is being edited, so it is the one button
     // there that is not dimmed away, and it says plainly when it cannot be
@@ -174,15 +116,6 @@
     &.data-action-primary:not([disabled]) {
         color: $primary-color;
         opacity: 1;
-    }
-
-    &[disabled] {
-        opacity: 0.2;
-        cursor: default;
-
-        &:hover {
-            background: transparent;
-        }
     }
 }
 
@@ -284,115 +217,4 @@
 // width. The inset is the window body's; see `.window-body`.
 .inspector-page {
     min-width: 0;
-}
-
-// A value that can be typed into rather than only read. It sits in the value
-// column and has to *be* that column: a table where the editable rows are
-// narrower than the ones being read is a column that is not a column.
-//
-// Drawn as the text it replaces until it is touched (no border, no box), so a
-// table of these still reads as a list of values rather than as a form. What
-// says it can be edited is that a caret goes in it, which is what somebody
-// looking for that will try.
-.data-input {
-    width: 100%;
-    min-width: 0;
-    padding: $padding-xs $padding-sm;
-    border: $ring-width solid transparent;
-    border-radius: $border-radius-sm;
-    background: transparent;
-    color: $text-color;
-    font-family: $monospace-font;
-    font-size: $font-size-sm;
-
-    &:hover {
-        background: $hover-background-color;
-    }
-
-    &:focus {
-        outline: none;
-        background: $hover-background-color;
-        border-color: $border-color;
-    }
-
-    &:focus-visible {
-        @include ring($primary-color);
-    }
-
-    // What is typed cannot be stored: the server drops a payload that is not
-    // JSON without a word, so the refusal has to be visible here. Marked rather
-    // than blocked: it is a value part-way through being typed, and most of the
-    // way to a valid one is invalid.
-    &.invalid,
-    &.invalid:focus {
-        border-color: $danger-color;
-    }
-}
-
-// The same field, given the room to show a payload laid out rather than as the
-// one line it is stored as. A stored arrangement is a hundred characters of
-// JSON, and reading one through a field a few words wide is what the button
-// that opens this is for.
-.data-area {
-    display: block;
-    width: 100%;
-    resize: vertical;
-    white-space: pre;
-    // Wraps nowhere and scrolls sideways instead: a pretty-printed payload is
-    // read by its indentation, and a line folded back to the left margin is a
-    // line that has lost its place in the tree.
-    overflow-wrap: normal;
-    overflow-x: auto;
-}
-
-// One MIDI mapping's value column: what it listens to, then the two fields that
-// say how the message is read.
-//
-// **A grid with the same tracks on every row, which is what a flex row could not
-// give.** The two fields are `Select`s and a select fills what it is put in, so
-// laid out as a flex row they each took half the window — and a row with only
-// one of them stretched that one across both places, so the column a reader was
-// following down the table moved. Fixed tracks put every row's mode in the same
-// place whether or not the row beside it offers a take-over.
-//
-// The message itself takes the slack, since it is the part whose length is not
-// this component's to decide: a device can be called anything.
-.midi-mapping {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) $midi-field-width $midi-field-width;
-    align-items: center;
-    gap: $text-gap-sm $padding-sm;
-    min-width: 0;
-}
-
-// What the surface actually sent. Dimmed and not monospaced: it is the sentence
-// the row is read as, where the control's own name in the column beside it is
-// the thing being looked up.
-.midi-listens {
-    min-width: 0;
-    overflow: hidden;
-    color: $hint-color;
-    font-size: $font-size-sm;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-// **A mapping whose control is being touched right now.**
-//
-// Mapping a surface by hand is reading a manual and typing numbers, and the only
-// way to find out whether they were the right numbers was to try the knob and
-// watch for something else to move. The row answers instead, so a surface can be
-// mapped out by sweeping it.
-//
-// Drawn on the row's own edge rather than as a fill: the row carries three
-// controls and a name, and a wash behind them would take the contrast off the
-// things being read while the thing being looked for is a *change*. A mark at
-// the start of the line is what the eye finds while the other hand is on the
-// hardware.
-//
-// The same accent the traffic window lights a moving control with, deliberately:
-// the two windows are showing one fact, and two colours for it would be the desk
-// disagreeing with itself.
-.data-row[data-touched='true'] > .data-key {
-    box-shadow: inset $ring-width 0 0 0 $primary-color;
 }

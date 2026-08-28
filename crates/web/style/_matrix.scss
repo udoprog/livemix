@@ -153,6 +153,45 @@
     }
 }
 
+// **Where the next line on an axis goes.**
+//
+// The add used to be a run of buttons in the bar over the matrix, one per kind
+// per side, which is a row of labels to read before finding out what any of them
+// does to the grid underneath. Dashed and standing in the grid, it says the one
+// thing worth saying: a line goes here. Which kind is the menu it opens, the
+// same shape `.entity-ghost` follows at the foot of a managed table and
+// `add-strip` at the end of the mixer's run.
+//
+// It takes the cell it stands in whichever axis it is on: in the name column it
+// is as wide as a name, and in the header row it is as tall as the turned bands
+// beside it. No rule of its own for either, because the cell already has one.
+.matrix-ghost {
+    align-items: center;
+    justify-content: center;
+
+    padding: $padding-xs;
+    border: 0;
+    border-radius: $border-radius-sm;
+    background: none;
+    color: theme.sink($text-color, 20%);
+    cursor: pointer;
+
+    @include dashed-ring(theme.fade($text-color, 60%));
+
+    // Lit by a wash rather than by its outline hardening from dashed to solid:
+    // an outline that stops being dashed under the pointer stops saying "a line
+    // could go here" at the moment it is aimed at.
+    &:hover {
+        background: rgba($primary-color, 0.12);
+        color: $primary-color;
+    }
+
+    .icon {
+        --icon-color: currentColor;
+        height: 1em;
+    }
+}
+
 // A crosspoint the model has no route for: a bus into a bus, an effect's output
 // into a detector, an effect keyed off the strip it runs on.
 //

@@ -11,10 +11,10 @@ use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Channel, SampleSource, Toggle};
+use crate::components::{Channel, SampleSource, Toggle, controllers};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, GraphLink, Listener};
-use crate::ui::{GraphFilter, OpenWindows, Opened, RulesFilter, WindowKind};
+use crate::ui::{ContextMenu, GraphFilter, OpenWindows, Opened, RulesFilter, WindowKind};
 
 /// A row in the matrix: one port out in the graph, and the node that owns it.
 ///
@@ -282,6 +282,10 @@ fn backend_group(node: &GraphNode) -> (usize, &str) {
 /// is. See `.matrix-group-head`, and `components/routing.rs`, which groups both
 /// of its axes the same way.
 struct Column {
+    /// The controller that owns this port, where one does. Such a column is
+    /// drawn as the controller: its name, its colour, and its own pair of
+    /// meters in place of the port's single bar.
+    controller: Option<api::ControllerId>,
     port: PortId,
     /// Which channel of the port this stands for, or `None` for the whole of a
     /// port that has not been opened out.
@@ -410,6 +414,18 @@ pub(crate) enum Msg {
     /// the window is. The same press, the same set and the same storage the
     /// routing matrix uses; see [`Opened`].
     ToggleOpen(Opened),
+    /// Ask what to make on the column axis, or put the question away.
+    ///
+    /// **One press and a menu, not a button per kind.** The three things this
+    /// desk can put on the column axis are an input, an output and a controller;
+    /// as a ghost in the grid there is one place they go, and the menu is what
+    /// says which of them goes there.
+    AddMenu(Option<(f64, f64)>),
+    /// Make a port of this window's own direction.
+    AddPort(api::Signal),
+    /// Make a controller, which the server gives its ports; see
+    /// `controllers::add`.
+    AddController,
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -508,6 +524,10 @@ pub(crate) struct GraphLinks {
     /// is what it is adopted from whenever that moves — another screen opening
     /// a port, or this window being rebuilt from a stored arrangement.
     open: BTreeSet<Opened>,
+    /// Where the pointer was when the ghost was pressed. Placed at the pointer
+    /// rather than anchored, for the reason the routing matrix's menus are: a
+    /// matrix is scrolled, so a cell's layout box can be a long way off screen.
+    add_at: Option<(f64, f64)>,
 }
 
 impl Component for GraphLinks {
@@ -546,6 +566,7 @@ impl Component for GraphLinks {
             _open_windows_handle,
             presses: RefCell::new(HashMap::new()),
             open: (*ctx.props().open).clone(),
+            add_at: None,
         }
     }
 
@@ -709,6 +730,21 @@ impl Component for GraphLinks {
                 ctx.props().onopen.emit(Rc::new(self.open.clone()));
                 true
             }
+            Msg::AddMenu(at) => {
+                self.add_at = at;
+                true
+            }
+            Msg::AddPort(signal) => {
+                self.add_at = None;
+                self.global
+                    .add_port(ctx.props().direction, api::Kind::Mono, signal);
+                true
+            }
+            Msg::AddController => {
+                self.add_at = None;
+                controllers::add(&self.global);
+                true
+            }
             Msg::Filter(port) => {
                 // The same panel showing less of the graph, not a second one
                 // beside it: there is one links window per side, so asking to
@@ -765,25 +801,43 @@ impl Component for GraphLinks {
             .filter(|p| p.direction == direction)
             .filter(|p| filter_port.is_empty() || p.id == filter_port)
             .flat_map(|p| {
+                // **A controller's port is drawn as the controller.** Nobody
+                // made that port and nobody named it: it exists because a
+                // controller owns it, so the name and the colour a person knows
+                // it by are the controller's. This is the whole of "an external
+                // node is patched straight into a controller" on screen — the
+                // row is the hardware, the column is the controller, and the
+                // port between them is livemix's own business.
+                let owner = controllers::owner(&self.global, p.id);
+
+                let (name, style) = match &owner {
+                    Some((id, held)) => (controllers::label(*id, held), held.style()),
+                    None => (p.name.clone(), p.style),
+                };
+
+                let controller = owner.map(|(id, _)| id);
+
                 if !self.opened(p.id) || p.kind.channels() < 2 {
                     return vec![Column {
                         port: p.id,
+                        controller,
                         channel: None,
-                        label: p.name.clone(),
-                        name: p.name.clone(),
+                        label: name.clone(),
+                        name,
                         channels: p.kind.channels(),
-                        style: p.style,
+                        style,
                     }];
                 }
 
                 p.channels()
                     .map(|channel| Column {
                         port: p.id,
+                        controller,
                         channel: Some(channel as u32),
                         label: p.channel_side(channel),
-                        name: p.name.clone(),
+                        name: name.clone(),
                         channels: p.kind.channels(),
-                        style: p.style,
+                        style,
                     })
                     .collect()
             })
@@ -978,6 +1032,99 @@ impl GraphLinks {
         }
     }
 
+    /// Where the next thing this desk owns will stand, at the end of the run of
+    /// columns.
+    ///
+    /// **On the column axis and nowhere else.** The columns are livemix's own
+    /// ports and the rows are whatever the machine is offering: an input, an
+    /// output and a controller are things this desk makes, and there is nothing
+    /// down the other axis to add because somebody else's hardware is not
+    /// livemix's to make.
+    fn add_ghost(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+
+        html! {
+            <button
+                type="button"
+                class="matrix-cell matrix-col matrix-ghost"
+                data-test="graph-add"
+                title={self.l10n.text("graph-add")}
+                onclick={link.callback(move |e: MouseEvent| {
+                    Msg::AddMenu(Some((e.client_x() as f64, e.client_y() as f64)))
+                })}
+            >
+                <span class="icon plus" />
+            </button>
+        }
+    }
+
+    /// What can be made on the column axis.
+    ///
+    /// A controller among them, because a controller *is* a column here: it owns
+    /// a control port and, with feedback on, a mouth, and those are what the
+    /// hardware is patched to. See `controllers::owner`, which is what draws
+    /// such a column under the controller's own name.
+    fn add_menu(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+
+        let Some((x, y)) = self.add_at else {
+            return Html::default();
+        };
+
+        // **Resolved at the call, not passed as a key.** The l10n suite reads
+        // the keys the code asks for out of the source and can only see a
+        // literal at the `text` call.
+        let port = match ctx.props().direction {
+            Direction::Input => self.l10n.text("routing-add-input"),
+            Direction::Output => self.l10n.text("routing-add-output"),
+        };
+
+        html! {
+            <ContextMenu
+                icon="plus"
+                prompt={self.l10n.text("graph-add")}
+                at={(x, y)}
+                on_close={link.callback(|()| Msg::AddMenu(None))}
+            >
+                <div class="menu-list">
+                    <button
+                        type="button"
+                        class="menu-option"
+                        data-test="graph-add-port"
+                        onclick={link.callback(|_: MouseEvent| {
+                            Msg::AddPort(api::Signal::Audio)
+                        })}
+                    >
+                        <span class="icon plus" aria-hidden="true" />
+                        <span>{port}</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        class="menu-option"
+                        data-test="graph-add-midi"
+                        onclick={link.callback(|_: MouseEvent| {
+                            Msg::AddPort(api::Signal::Midi)
+                        })}
+                    >
+                        <span class="icon plus" aria-hidden="true" />
+                        <span>{self.l10n.text("routing-add-midi")}</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        class="menu-option"
+                        data-test="graph-add-controller"
+                        onclick={link.callback(|_: MouseEvent| Msg::AddController)}
+                    >
+                        <span class="icon plus" aria-hidden="true" />
+                        <span>{self.l10n.text("graph-add-controller")}</span>
+                    </button>
+                </div>
+            </ContextMenu>
+        }
+    }
+
     /// The presses a row of the matrix carries: the one that opens the device
     /// out into its ports, and the one that goes and asks what the device
     /// actually *says* about itself.
@@ -1160,7 +1307,13 @@ impl GraphLinks {
         // which of that node's ports it is — three where the backends are being
         // told apart as well — and a fourth for the presses that open a run out.
         let by = usize::from(by_backend);
-        let width = cols.len() + 3 + by;
+
+        // **Plus one for the ghost.** The column where the next thing this desk
+        // owns will stand is a column of the grid like any other, which is what
+        // "the add is a ghost where the line goes" means here. On the column
+        // axis only: the rows are the machine's own hardware, and there is
+        // nothing down that side for livemix to make.
+        let width = cols.len() + 4 + by;
 
         // **Which column each of those stands in, said outright.**
         //
@@ -1283,6 +1436,7 @@ impl GraphLinks {
                         onclick={(!grouped).then(|| onclick.clone())}
                         style={col.style}
                         source={SampleSource::Port(port)}
+                        controller={col.controller}
                         channel={col.channel.map(|channel| channel as usize)}
                         title={self.l10n.text("graph-filter-port")}>
                         <span class="name">{col.label.clone()}</span>
@@ -1328,6 +1482,15 @@ impl GraphLinks {
                 (false, _) => html! { <section class="matrix-cell" /> },
             });
         }
+
+        // The place the next input, output or controller goes, at the end of the
+        // run of columns. One press and a menu rather than a button per kind:
+        // see `add_menu`.
+        head.push(self.add_ghost(ctx));
+
+        // Nothing stands over it in the row of channel names, and no row has a
+        // tick against it: the thing it stands for does not exist yet.
+        names.push(html! { <section class="matrix-cell" /> });
 
         // A cell each for the columns of names, rather than one corner spanning
         // them: an empty cell needs no telling how far to reach, and the corner
@@ -1681,9 +1844,15 @@ impl GraphLinks {
                     // arrives from there — the backend, which is the outermost
                     // of them, furthest from the ticks either way, and the
                     // presses, which are the innermost, against them.
+                    // Under the ghost, where there is no crosspoint: the
+                    // column it stands for is a thing nobody has made yet, so
+                    // there is nothing on this row to press against it.
+                    let ghost = html! { <section class="matrix-cell" /> };
+
                     let cells = if row_header_right {
                         ticks
                             .into_iter()
+                            .chain([ghost])
                             .chain(acts)
                             .chain([side])
                             .chain(group_head)
@@ -1696,6 +1865,7 @@ impl GraphLinks {
                             .chain([side])
                             .chain(acts)
                             .chain(ticks)
+                            .chain([ghost])
                             .collect::<Vec<_>>()
                     };
 
@@ -1716,12 +1886,18 @@ impl GraphLinks {
         let style = format!("grid-template-columns: repeat({width}, max-content);");
 
         html! {
-            // No heading: the window this is in is titled after it, and saying
-            // it twice costs a row of the matrix's height to do so.
-            <section {class} {style}>
-                {header}
-                {for body}
-            </section>
+            <>
+                // No heading: the window this is in is titled after it, and
+                // saying it twice costs a row of the matrix's height to do so.
+                <section {class} {style}>
+                    {header}
+                    {for body}
+                </section>
+
+                // Beside the grid and not in it: a menu placed among the cells
+                // would be a grid item, and it is placed at the pointer anyway.
+                {self.add_menu(ctx)}
+            </>
         }
     }
 }

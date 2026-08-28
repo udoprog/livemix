@@ -22,26 +22,26 @@ const SHOW_RAW: &str = "[data-test='show-raw']";
 const RAW_TABLE: &str = "[data-test='raw-table']";
 const RAW_KEY: &str = "[data-test='raw-key']";
 const RAW_REMOVE: &str = "[data-test='raw-remove']";
-const INVALID: &str = ".data-input.invalid";
+const INVALID: &str = ".entity-input.invalid";
 
 /// The value of the row keyed `layout`, which is written the moment anything is
 /// arranged: opening this very window is enough.
-const LAYOUT_VALUE: &str = "//div[@class='data-row'][.//*[@data-test='raw-key'][text()='layout']]\
+const LAYOUT_VALUE: &str = "//div[@class='entity-row'][.//*[@data-test='raw-key'][text()='layout']]\
      //input[@data-test='raw-value']";
 
-const LAYOUT_REMOVE: &str = "//div[@class='data-row'][.//*[@data-test='raw-key'][text()='layout']]\
+const LAYOUT_REMOVE: &str = "//div[@class='entity-row'][.//*[@data-test='raw-key'][text()='layout']]\
      //*[@data-test='raw-remove']";
 
 /// Storing is a press, or Enter in the field; see `Raw::row`.
-const LAYOUT_SAVE: &str = "//div[@class='data-row'][.//*[@data-test='raw-key'][text()='layout']]\
+const LAYOUT_SAVE: &str = "//div[@class='entity-row'][.//*[@data-test='raw-key'][text()='layout']]\
      //*[@data-test='raw-save']";
 
 /// The same three, for a strip's own `gain`. A number rather than a document,
 /// which is what most of a keyed row is.
-const GAIN_VALUE: &str = "//div[@class='data-row'][.//*[@data-test='raw-key'][text()='gain']]\
+const GAIN_VALUE: &str = "//div[@class='entity-row'][.//*[@data-test='raw-key'][text()='gain']]\
      //input[@data-test='raw-value']";
 
-const GAIN_SAVE: &str = "//div[@class='data-row'][.//*[@data-test='raw-key'][text()='gain']]\
+const GAIN_SAVE: &str = "//div[@class='entity-row'][.//*[@data-test='raw-key'][text()='gain']]\
      //*[@data-test='raw-save']";
 
 /// The menu button of one strip on the desk, and the row of it that opens what

@@ -302,6 +302,56 @@
     }
 }
 
+// A press that acts on one row of a table, in the column at the end of it.
+//
+// **Shared by the reading table and the entity table, because it is one
+// gesture.** A row's press looks the same whether the row is a property being
+// copied into a rule or an entity being removed; what differs is the table
+// around it, and a near-copy of this in two files is how two tables come to
+// disagree about what a row press looks like.
+//
+// Dimmed until it is wanted: one sits on every row, and a column of bright
+// buttons would compete with the values they belong to.
+@mixin row-action($primary: false) {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    padding: 0 $padding-xs;
+    border: 0;
+    border-radius: $border-radius-sm;
+    background: transparent;
+    color: $text-color;
+    cursor: pointer;
+    opacity: 0.4;
+
+    .icon {
+        height: 0.9em;
+    }
+
+    &:hover,
+    &:focus-visible {
+        opacity: 1;
+        background: $hover-background-color;
+    }
+
+    &:focus {
+        outline: none;
+    }
+
+    &:focus-visible {
+        @include ring($primary-color);
+    }
+
+    &[disabled] {
+        opacity: 0.2;
+        cursor: default;
+
+        &:hover {
+            background: transparent;
+        }
+    }
+}
+
 @mixin dashed-ring($color, $width: $ring-width) {
     outline: $width dashed $color;
     outline-offset: -$width;

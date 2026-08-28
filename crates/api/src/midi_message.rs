@@ -5,7 +5,7 @@
 //! kinds a mapping can listen for. This is the third reader, and the only one
 //! that has to understand *everything*: a monitor exists to say what arrived,
 //! and a window that could only name a controller message would be a window
-//! that says nothing about the surface somebody is trying to debug.
+//! that says nothing about the controller somebody is trying to debug.
 //!
 //! # Why the decoding is here and not in the window that draws it
 //!
@@ -48,7 +48,7 @@ const SYSTEM_MIN: u8 = 0x80;
 /// seven-bit halves say at rest.
 pub const BEND_CENTRE: i32 = 8192;
 
-/// One control on a surface, as the thing a value belongs to.
+/// One control on a controller, as the thing a value belongs to.
 ///
 /// **What makes two messages the same control**, which is the whole of what the
 /// live half of a monitor is folded on: turn a knob and the second message
@@ -57,7 +57,7 @@ pub const BEND_CENTRE: i32 = 8192;
 #[musli(Text, name_all = "kebab-case")]
 pub struct MidiControl {
     /// The MIDI channel, 0-15. Counted from one wherever a person reads it,
-    /// which every surface's manual does.
+    /// which every controller's manual does.
     pub channel: u8,
     pub kind: MidiControlKind,
     /// Which controller or which note. Zero for the kinds that are one control
@@ -161,7 +161,7 @@ impl MidiMessage {
         // by a full buffer — and a value out of range is drawn by the monitor,
         // scaled by a mapping, and read as a velocity by a meter. Found by
         // `arbitrary_bytes_are_read_without_panicking_or_lying`, on bytes no
-        // working surface sends and any wire can carry.
+        // working controller sends and any wire can carry.
         let data_byte = |index: usize| data.get(index).copied().filter(|b| *b < SYSTEM_MIN);
 
         let a = data_byte(1);
@@ -179,7 +179,7 @@ impl MidiMessage {
 
         match (status & 0xf0, a, b) {
             // A note-on with no velocity is a note-off, which is how a great
-            // many surfaces release a key — read as an "on" it would leave the
+            // many controllers release a key — read as an "on" it would leave the
             // monitor showing a chord nobody is holding.
             (NOTE_ON, Some(note), Some(velocity)) => voice(
                 MidiControlKind::Note,
@@ -243,11 +243,11 @@ mod tests {
         }
     }
 
-    /// The four a surface actually sends, on a channel that is not the first —
+    /// The four a controller actually sends, on a channel that is not the first —
     /// a message read on channel 0 whatever it said would pass every test
     /// written on channel 0.
     #[test]
-    fn what_a_surface_sends_is_read_off_it() {
+    fn what_a_controller_sends_is_read_off_it() {
         assert_eq!(
             MidiMessage::read(&[0xb2, 7, 100]),
             MidiMessage::Voice {
@@ -327,14 +327,14 @@ mod tests {
         assert_eq!(MidiMessage::read(&[0x20, 0x90, 60]), MidiMessage::Unknown);
         assert_eq!(MidiMessage::read(&[0x90, 60]), MidiMessage::Unknown);
     }
-    /// **A seeded generator, because the bytes a surface sends are not the
+    /// **A seeded generator, because the bytes a controller sends are not the
     /// bytes a parser has to survive.**
     ///
     /// Every message this reads comes off a wire that anything can be plugged
     /// into, and the graph hands over whatever arrived — a UMP packet from a
     /// newer bridge, a run cut in half by a full buffer, a device sending
     /// something its own manual does not document. The four tests above cover
-    /// what a surface sends when it is working. This covers the rest, which is
+    /// what a controller sends when it is working. This covers the rest, which is
     /// the half that reaches a parser as a crash rather than as a message.
     ///
     /// Not a dependency and not a fuzzer: sixteen thousand cases from an

@@ -371,9 +371,9 @@ impl Component for Raw {
                     }
                 }}
 
-                <div class="data-table actionable form-wide" data-test="raw-table">
+                <div class="entity-table form-wide" data-test="raw-table">
                     if self.asked && self.entries.is_empty() {
-                        <span class="data-empty">{self.l10n.text("raw-empty")}</span>
+                        <span class="entity-empty">{self.l10n.text("raw-empty")}</span>
                     } else {
                         { for rows }
                     }
@@ -507,12 +507,12 @@ impl Raw {
         let removable = target.scope().is_some();
 
         html! {
-            <div class="data-row" key={key.to_string()}>
-                <div class="data-key" data-test="raw-key">{key.to_string()}</div>
-                <div class="data-value data-edit">
+            <div class="entity-row" key={key.to_string()}>
+                <div class="entity-name" data-test="raw-key">{key.to_string()}</div>
+                <div class="entity-cell entity-edit">
                     if expanded {
                         <textarea
-                            class={classes!("data-input", "data-area", (!valid).then_some("invalid"))}
+                            class={classes!("entity-input", "entity-area", (!valid).then_some("invalid"))}
                             data-test="raw-value"
                             rows={rows}
                             value={value}
@@ -523,7 +523,7 @@ impl Raw {
                     } else {
                         <input
                             type="text"
-                            class={classes!("data-input", (!valid).then_some("invalid"))}
+                            class={classes!("entity-input", (!valid).then_some("invalid"))}
                             data-test="raw-value"
                             value={value}
                             readonly={!settable}
@@ -545,10 +545,10 @@ impl Raw {
                 // a run of them rather than one button: the grid gives this
                 // column what it needs and every row's buttons line up whether
                 // or not a row is offering all of them.
-                <div class="data-actions">
+                <div class="entity-actions">
                     <button
                         type="button"
-                        class="data-action"
+                        class="entity-action"
                         data-test="raw-expand"
                         title={self.l10n.text(if expanded { "raw-collapse-hint" } else { "raw-expand-hint" })}
                         onclick={link.callback(move |_: MouseEvent| Msg::Expand(key))}
@@ -566,7 +566,7 @@ impl Raw {
                     if conflict {
                         <button
                             type="button"
-                            class="data-action"
+                            class="entity-action"
                             data-test="raw-accept"
                             title={self.l10n.text("raw-accept-hint")}
                             onclick={link.callback(move |_: MouseEvent| Msg::Revert(key))}
@@ -576,7 +576,7 @@ impl Raw {
 
                         <button
                             type="button"
-                            class="data-action"
+                            class="entity-action"
                             data-test="raw-override"
                             title={self.l10n.text("raw-override-hint")}
                             onclick={link.callback(move |_: MouseEvent| Msg::Override(key))}
@@ -591,7 +591,7 @@ impl Raw {
                     if settable {
                         <button
                             type="button"
-                            class="data-action data-action-primary"
+                            class="entity-action entity-action-primary"
                             data-test="raw-save"
                             disabled={!savable}
                             title={self.l10n.msg("raw-save-hint", &args([("key", key.to_string())]))}
@@ -608,7 +608,7 @@ impl Raw {
                     if removable {
                         <button
                             type="button"
-                            class="data-action"
+                            class="entity-action"
                             data-test="raw-remove"
                             title={self.l10n.msg("raw-remove-hint", &args([("key", key.to_string())]))}
                             onclick={link.callback(move |_: MouseEvent| Msg::Remove(key))}

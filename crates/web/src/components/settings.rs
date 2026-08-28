@@ -55,7 +55,8 @@ use crate::components::meter::{Headroom, MeterConfig, Silence};
 use crate::components::mix_view::MixView;
 use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings,
-    Choice, Note, NumberField, Select, Switch, TapSelect, TextInput, form, include_current,
+    Choice, Confirm, Note, NumberField, Select, Switch, TapSelect, TextInput, form,
+    include_current,
 };
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
@@ -259,6 +260,11 @@ pub(crate) enum Msg {
     /// And whether it is asking to drive it as well as hear it.
     /// One field of the peer being typed in.
     SetPeerDraft(PeerField, String),
+    /// Open or close the row a peer is typed into.
+    AddingPeer(bool),
+    /// Put the removal question up against the press that asked it, or take it
+    /// down.
+    ArmRemovePeer(Option<api::PeerId>),
     /// Write the peer being typed in, and clear the fields.
     AddPeer,
     /// Stop being joined to one.
@@ -501,6 +507,18 @@ pub(crate) struct Settings {
     /// writing one as soon as an address was typed would put a row in the list
     /// that could never connect and that somebody would have to go and delete.
     peer_draft: PeerDraft,
+    /// Whether the draft row is open, which is what the ghost at the foot of
+    /// the list turns on.
+    ///
+    /// **Closed until it is asked for**, the way every other list on the desk
+    /// puts its add where the new row will be rather than standing three fields
+    /// under the table whether or not anybody is making a peer.
+    peer_adding: bool,
+    /// Which peer has its removal question up, if any.
+    confirm_peer: Option<api::PeerId>,
+    /// The press the question is placed against. One ref, because only one
+    /// question is up at a time.
+    peer_anchor: NodeRef,
 }
 
 /// Which of the three fields under the peer list moved.
@@ -616,6 +634,9 @@ impl Component for Settings {
             datagram_port: None,
             restarting: None,
             peer_draft: PeerDraft::default(),
+            peer_adding: false,
+            confirm_peer: None,
+            peer_anchor: NodeRef::default(),
         }
     }
 
@@ -1008,9 +1029,27 @@ impl Component for Settings {
                 }
 
                 self.peer_draft = PeerDraft::default();
+                self.peer_adding = false;
+                true
+            }
+            Msg::AddingPeer(adding) => {
+                self.peer_adding = adding;
+
+                // Emptied on the way out as well as on the way in, for the
+                // reason a stored peer clears the draft: a row abandoned
+                // half-typed is not a row somebody wants back.
+                if !adding {
+                    self.peer_draft = PeerDraft::default();
+                }
+
+                true
+            }
+            Msg::ArmRemovePeer(armed) => {
+                self.confirm_peer = armed;
                 true
             }
             Msg::RemovePeer(id) => {
+                self.confirm_peer = None;
                 self.global
                     .remove_config(api::Peer::key_of(id), api::Peer::SCOPE);
                 true
@@ -2042,7 +2081,24 @@ impl Settings {
         let states = self.global.peers().borrow();
 
         let rows = peers.into_iter().map(|(id, peer)| {
-            let remove = link.callback(move |_: MouseEvent| Msg::RemovePeer(id));
+            // The question this row's trash press puts up. A peer is an address
+            // and a credential somebody was given, and neither is anywhere on
+            // this desk once the row is gone.
+            let armed = self.confirm_peer == Some(id);
+
+            let confirm = armed.then(|| {
+                html! {
+                    <Confirm
+                        prompt={self.l10n.text("peers-remove-prompt")}
+                        cost={self.l10n.text("peers-remove-cost")}
+                        action={self.l10n.text("peers-remove-action")}
+                        anchor={self.peer_anchor.clone()}
+                        onconfirm={link.callback(move |()| Msg::RemovePeer(id))}
+                        oncancel={link.callback(|()| Msg::ArmRemovePeer(None))}
+                        test="peer-remove-confirm"
+                    />
+                }
+            });
 
             // Where it stands, which is the server's answer and not this page's
             // guess. A peer the server has not reported on yet reads as
@@ -2072,10 +2128,10 @@ impl Settings {
             };
 
             html! {
-                <div class="form-field" data-test="peer">
-                    <span class="form-label">{name}</span>
+                <div class="entity-row" data-test="peer" key={id.to_string()}>
+                    <span class="entity-name">{name}</span>
 
-                    <span class="form-value form-reading-row">
+                    <span class="entity-cell form-reading-row">
                         // One word for where the link stands, drawn the same
                         // wherever a peer is named. The state rides the
                         // attribute rather than the class alone, so a browser
@@ -2125,22 +2181,31 @@ impl Settings {
                         if let Some(address) = reading {
                             <span class="form-reading" data-test="peer-address">{address}</span>
                         }
+                    </span>
 
+                    <span class="entity-actions">
                         <button
-                            class="btn danger"
+                            ref={armed.then(|| self.peer_anchor.clone()).unwrap_or_default()}
+                            type="button"
+                            class="entity-action"
                             data-test="peer-remove"
                             title={self.l10n.text("peers-remove")}
-                            onclick={remove}
+                            onclick={link.callback(move |_: MouseEvent| {
+                                Msg::ArmRemovePeer(Some(id))
+                            })}
                         >
                             <span class="icon trash" />
                         </button>
                     </span>
+
+                    {confirm}
                 </div>
             }
         });
 
         let draft = &self.peer_draft;
         let ready = draft.peer().is_some();
+        let peers_empty = self.peers().is_empty();
 
         let onaddress = link.callback(|e: Event| {
             let input: HtmlInputElement = e.target_unchecked_into();
@@ -2192,51 +2257,107 @@ impl Settings {
                 {jitter}
 
                 <div class="form-heading">{self.l10n.text("peers-joined")}</div>
-                {for rows}
 
-                {self.field("peers-add-address", "peers-add-address-hint", html! {
-                    <input
-                        class="input-text"
-                        type="text"
-                        data-test="peer-add-address"
-                        placeholder="mixer:8140"
-                        value={draft.address.clone()}
-                        onchange={onaddress}
-                    />
-                })}
+                // **The list and the place the next one goes, in one grid.**
+                // The three fields used to stand under the table as form rows,
+                // which said "a peer is three settings of this page" where what
+                // they make is a *row*: they are the row, drawn where it will
+                // be, and the ghost is what opens them.
+                <div
+                    class="entity-table form-wide"
+                    data-test="peers-table"
+                    // What it is called, where it stands, and the one press.
+                    style="--entity-columns: auto minmax(0, 1fr) auto;"
+                >
+                    if peers_empty {
+                        <span class="entity-empty">{self.l10n.text("peers-none")}</span>
+                    }
 
-                {self.field("peers-add-key", "peers-add-key-hint", html! {
-                    <input
-                        class="input-text"
-                        type="text"
-                        data-test="peer-add-key"
-                        value={draft.key.clone()}
-                        onchange={onkey}
-                    />
-                })}
+                    {for rows}
 
-                {self.field("peers-add-name", "peers-add-name-hint", html! {
-                    <div class="form-reading-row">
-                        <input
-                            class="input-text"
-                            type="text"
-                            data-test="peer-add-name"
-                            value={draft.name.clone()}
-                            onchange={onname}
-                        />
+                    if self.peer_adding {
+                        // Three fields on one line and the press at the end,
+                        // which is the shape of the row it is standing in: an
+                        // address, what it is called, and the credential that
+                        // gets in.
+                        <div class="entity-row" data-test="peer-draft">
+                            <span class="entity-name">
+                                <input
+                                    class="entity-input"
+                                    type="text"
+                                    data-test="peer-add-address"
+                                    placeholder={self.l10n.text("peers-add-address")}
+                                    title={self.l10n.text("peers-add-address-hint")}
+                                    value={draft.address.clone()}
+                                    onchange={onaddress}
+                                />
+                            </span>
 
+                            <span class="entity-cell form-reading-row">
+                                <input
+                                    class="entity-input"
+                                    type="text"
+                                    data-test="peer-add-name"
+                                    placeholder={self.l10n.text("peers-add-name")}
+                                    title={self.l10n.text("peers-add-name-hint")}
+                                    value={draft.name.clone()}
+                                    onchange={onname}
+                                />
+
+                                <input
+                                    class="entity-input"
+                                    type="text"
+                                    data-test="peer-add-key"
+                                    placeholder={self.l10n.text("peers-add-key")}
+                                    title={self.l10n.text("peers-add-key-hint")}
+                                    value={draft.key.clone()}
+                                    onchange={onkey}
+                                />
+                            </span>
+
+                            <span class="entity-actions">
+                                // Shown while it cannot be pressed rather than
+                                // withheld: an address with no key is a knock
+                                // that would be refused, and a button that
+                                // appears when the row is finally right is one
+                                // somebody spends the half-typed row looking
+                                // for.
+                                <button
+                                    type="button"
+                                    class="entity-action entity-action-primary"
+                                    data-test="peer-add"
+                                    disabled={!ready}
+                                    title={self.l10n.text("peers-add")}
+                                    onclick={link.callback(|_: MouseEvent| Msg::AddPeer)}
+                                >
+                                    <span class="icon check" />
+                                </button>
+
+                                <button
+                                    type="button"
+                                    class="entity-action"
+                                    data-test="peer-add-cancel"
+                                    title={self.l10n.text("peers-add-cancel")}
+                                    onclick={link.callback(|_: MouseEvent| {
+                                        Msg::AddingPeer(false)
+                                    })}
+                                >
+                                    <span class="icon x-mark" />
+                                </button>
+                            </span>
+                        </div>
+                    } else {
                         <button
                             type="button"
-                            class="btn btn-primary"
-                            data-test="peer-add"
-                            disabled={!ready}
-                            onclick={link.callback(|_: MouseEvent| Msg::AddPeer)}
+                            class="entity-ghost"
+                            data-test="peer-add-open"
+                            title={self.l10n.text("peers-add")}
+                            onclick={link.callback(|_: MouseEvent| Msg::AddingPeer(true))}
                         >
-                            <span class="icon plus" aria-hidden="true" />
-                            <span>{self.l10n.text("peers-add")}</span>
+                            <span class="icon plus" />
                         </button>
-                    </div>
-                })}
+                    }
+                </div>
             </div>
         }
     }

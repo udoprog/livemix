@@ -116,3 +116,140 @@
         margin-top: $padding;
     }
 }
+
+// What the row *is*, in the first column. The name a person knows the thing by,
+// and where a table is keyed by something written down rather than named — a
+// stored key, a control's address — it is monospaced, because those are read
+// character by character and compared against something else on screen.
+.entity-name {
+    grid-column: 1;
+    justify-self: start;
+    min-width: 0;
+    color: $heading-color;
+    font-family: $monospace-font;
+    font-size: $font-size-sm;
+}
+
+// A cell between the name and the presses. Wraps rather than being cut off: a
+// stored payload is occasionally a whole command line, and a truncated one is a
+// value you cannot read at the moment you went looking for it.
+.entity-cell {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-family: $monospace-font;
+    font-size: $font-size-sm;
+    color: $text-color;
+}
+
+// The same cell where it is written into rather than only read: the field takes
+// the width and the marks that say why it will not save sit at the end of it,
+// beside what they are about rather than in a column of their own.
+.entity-edit {
+    display: flex;
+    align-items: center;
+    gap: $text-gap-sm;
+
+    .entity-input {
+        flex: 1;
+    }
+
+    // A block is read down, so the marks belong at its top line rather than
+    // centred against the whole of it.
+    &:has(.entity-area) {
+        align-items: flex-start;
+    }
+}
+
+// A value that can be typed into. It sits in the cell and has to *be* that
+// cell: a table where the editable rows are narrower than the ones beside them
+// is a column that is not a column.
+//
+// Drawn as the text it replaces until it is touched (no border, no box), so a
+// table of these still reads as a list of values rather than as a form. What
+// says it can be edited is that a caret goes in it, which is what somebody
+// looking for that will try.
+.entity-input {
+    width: 100%;
+    min-width: 0;
+    padding: $padding-xs $padding-sm;
+    border: $ring-width solid transparent;
+    border-radius: $border-radius-sm;
+    background: transparent;
+    color: $text-color;
+    font-family: $monospace-font;
+    font-size: $font-size-sm;
+
+    &:hover {
+        background: $hover-background-color;
+    }
+
+    &:focus {
+        outline: none;
+        background: $hover-background-color;
+        border-color: $border-color;
+    }
+
+    &:focus-visible {
+        @include ring($primary-color);
+    }
+
+    // What is typed cannot be stored: the server drops a payload that is not
+    // JSON without a word, so the refusal has to be visible here. Marked rather
+    // than blocked: it is a value part-way through being typed, and most of the
+    // way to a valid one is invalid.
+    &.invalid,
+    &.invalid:focus {
+        border-color: $danger-color;
+    }
+}
+
+// The same field, given the room to show a payload laid out rather than as the
+// one line it is stored as. A stored arrangement is a hundred characters of
+// JSON, and reading one through a field a few words wide is what the button
+// that opens this is for.
+.entity-area {
+    display: block;
+    width: 100%;
+    resize: vertical;
+    white-space: pre;
+    // Wraps nowhere and scrolls sideways instead: a pretty-printed payload is
+    // read by its indentation, and a line folded back to the left margin is a
+    // line that has lost its place in the tree.
+    overflow-wrap: normal;
+    overflow-x: auto;
+}
+
+// One press in the actions column. The same gesture a reading table's row press
+// is, which is why both take it from the one mixin.
+.entity-action {
+    @include row-action;
+
+    // What the row is *for* while it is being edited, so it is the one button
+    // there that is not dimmed away, and it says plainly when it cannot be
+    // pressed, since a press that silently does nothing is indistinguishable
+    // from one that did not land.
+    &.entity-action-primary:not([disabled]) {
+        color: $primary-color;
+        opacity: 1;
+    }
+}
+
+// **A row whose thing is being touched right now.**
+//
+// Mapping a controller by hand is reading a manual and typing numbers, and the
+// only way to find out whether they were the right numbers was to try the knob
+// and watch for something else to move. The row answers instead, so a controller
+// can be mapped out by sweeping it.
+//
+// Drawn on the row's own edge rather than as a fill: the row carries three
+// controls and a name, and a wash behind them would take the contrast off the
+// things being read while the thing being looked for is a *change*. A mark at
+// the start of the line is what the eye finds while the other hand is on the
+// hardware.
+//
+// The same accent the traffic window lights a moving control with, deliberately:
+// the two windows are showing one fact, and two colours for it would be the desk
+// disagreeing with itself.
+.entity-row[data-touched='true'] > .entity-name {
+    box-shadow: inset $ring-width 0 0 0 $primary-color;
+}

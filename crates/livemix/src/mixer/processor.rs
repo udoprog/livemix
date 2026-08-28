@@ -168,13 +168,13 @@ pub(crate) struct Processor {
     /// the publish succeeds, and it carries nothing.
     ///
     /// So what `tell` writes is held here and merged in *after* the begin. A
-    /// `Vec` walked linearly for the reason `ears` is: a desk has a surface or
+    /// `Vec` walked linearly for the reason `ears` is: a desk has a controller or
     /// two.
     pub(crate) told: Vec<(ApiPortId, Events)>,
     /// What each control port has heard this cycle; see [`Ear`].
     ///
     /// A `Vec` walked linearly rather than a map, because a desk has a control
-    /// surface or two: the walk is a handful of comparisons and it happens only
+    /// controller or two: the walk is a handful of comparisons and it happens only
     /// for a channel that carries events at all.
     pub(crate) ears: Vec<Ear>,
     pub(crate) report_diag: bool,
@@ -1741,7 +1741,7 @@ impl Processor {
     /// one.
     ///
     /// **An ear is kept where its port is still a control port**, which is what
-    /// makes renaming one, rewiring it or replugging the surface behind it cost
+    /// makes renaming one, rewiring it or replugging the controller behind it cost
     /// nothing: what an ear buffers belongs to the port, and the port has not
     /// gone anywhere. What it heard and nobody drained goes only when the port
     /// stops being a control port — and that is right, because those messages
@@ -1816,7 +1816,7 @@ impl Processor {
     /// `dropped` is what an ear could not hold. It is reported here rather than
     /// counted into [`crate::shared::Health`] because it is not an xrun: those
     /// are signal handed to livemix that did not come out the other side, and
-    /// nothing an ear hears was ever going anywhere. What it means is a surface
+    /// nothing an ear hears was ever going anywhere. What it means is a controller
     /// talking faster than the desk is reading, which is a thing to say once and
     /// out loud rather than a lane on a meter.
     #[cfg_attr(
@@ -1833,7 +1833,7 @@ impl Processor {
                 tracing::warn!(
                     port = %ear.port,
                     dropped,
-                    "control surface sent more than an ear could hold"
+                    "controller sent more than an ear could hold"
                 );
             }
         }
@@ -2053,7 +2053,7 @@ impl Processor {
             let Some((slot, channel)) = output_channels.get(port) else {
                 // Not a strip's, and there is nothing else it could be. A
                 // feedback port is a MIDI output strip, so what livemix tells a
-                // surface is queued into that channel and published by the
+                // controller is queued into that channel and published by the
                 // ordinary pass below; the port of its own that used to be
                 // acquired here went with the mouth. See `Processor::tell`.
                 continue;
@@ -2136,7 +2136,7 @@ impl Processor {
             // would go out as a publish carrying nothing.
             //
             // Taken whether or not the port is ready, and only *given* to a
-            // ready one: a message to a surface nothing can reach is stale by
+            // ready one: a message to a controller nothing can reach is stale by
             // the next pass anyway, and holding it would be a queue that grows
             // for as long as the cable is out.
             if let Some((_, queued)) = told.iter_mut().find(|(port, _)| *port == d.id) {

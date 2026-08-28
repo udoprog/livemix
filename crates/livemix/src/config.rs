@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use api::{
-    BusId, ChainHost, Channel, ChannelMap, Color, ConfigField, ConfigKey, DcaId, DcaTarget,
+    BusId, ChainHost, Channel, ChannelMap, ConfigField, ConfigKey, DcaId, DcaTarget,
     Direction, GraphLinkId, Insertion, Kind, MidiMeter, PluginId, PluginKind, PluginTap, Polarity,
     PortId, RecordingId, Rule, SessionId, Sidechain, Signal, SnippetId, Style, TrackId,
     TrackTarget, Value, ValueExt,
@@ -48,25 +48,14 @@ pub(crate) struct Config {
     pub(crate) recordings: BTreeMap<RecordingId, Recording>,
 }
 
-/// The colours the four channels a fresh livemix ships with are drawn in, band
-/// and name together.
+/// How many channels a fresh livemix ships with.
 ///
-/// Stated rather than derived, because what these are for is telling four strips
-/// apart at a glance: a hash over the name would be arbitrary where four
-/// well-separated hues are not, and a fifth channel the user adds gets no colour
-/// at all rather than one that happens to collide. The hues are the analyzer's
-/// (`components/rta.rs`), so a desk and its traces read as one palette.
-const CHANNEL_STYLES: [Style; 4] = [
-    Style::new(Color::new(0x4f, 0xc3, 0xf7, 0xff), CHANNEL_TEXT),
-    Style::new(Color::new(0xff, 0x8a, 0x65, 0xff), CHANNEL_TEXT),
-    Style::new(Color::new(0x81, 0xc7, 0x84, 0xff), CHANNEL_TEXT),
-    Style::new(Color::new(0xba, 0x68, 0xc8, 0xff), CHANNEL_TEXT),
-];
-
-/// The name on a seeded channel's band. One colour for all four: the bands are
-/// light enough that the name has to be dark on every one of them, and a text
-/// colour that follows the band would be four values saying the same thing.
-const CHANNEL_TEXT: Color = Color::new(0x10, 0x14, 0x18, 0xff);
+/// Their colours are not stated here any more: they come from
+/// [`Style::seeded`], the one rule everything on this desk that has a colour is
+/// given one by, so the four a desk arrives with are the same kind of thing as
+/// the fifth somebody adds. Four well-separated hues is what the rule's golden
+/// step gives for a run of four, which is what these were picked by hand to be.
+const CHANNELS: u64 = 4;
 
 impl Config {
     /// The least a configuration can be: the session that always exists, and the
@@ -186,7 +175,8 @@ impl Config {
             outputs: BTreeMap::new(),
         }];
 
-        for (i, style) in CHANNEL_STYLES.into_iter().enumerate() {
+        for i in 0..CHANNELS {
+            let style = Style::seeded(i);
             let id = PortId::random();
 
             ports.push(Port {

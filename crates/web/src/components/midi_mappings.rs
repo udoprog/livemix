@@ -33,7 +33,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Choice, ControlAddress, ControlAddressExt, Note, NumberField, Select, controllers, named,
+    Choice, Confirm, ControlAddress, ControlAddressExt, Note, NumberField, Select, controllers,
+    named,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -68,6 +69,8 @@ pub(crate) enum Msg {
     /// for the wrong thing, has neither — and until now the only way to change
     /// what a mapping answers to was to make it again.
     SetTrigger(api::MidiBindingId, api::Trigger),
+    /// Put the question up against the press that asked it, or take it down.
+    ArmClear(Option<api::MidiBindingId>),
     Clear(api::MidiBindingId),
     /// Point every mapping naming a removed control port at one that exists.
     ///
@@ -116,6 +119,12 @@ pub(crate) struct MidiMappings {
     now: u64,
     /// The clock this window asks on, and the one-at-a-time guard with it.
     ticker: Ticker,
+    /// Which row has its removal question up, if any.
+    confirm_clear: Option<api::MidiBindingId>,
+    /// The press the question is placed against, so the row being forgotten is
+    /// still on screen beside it. One `NodeRef` and not one per row: only one
+    /// question is up at a time, and the ref is taken by whichever row armed it.
+    clear_anchor: NodeRef,
 }
 
 impl Component for MidiMappings {
@@ -163,6 +172,8 @@ impl Component for MidiMappings {
             sources: Vec::new(),
             now: 0,
             ticker,
+            confirm_clear: None,
+            clear_anchor: NodeRef::default(),
         }
     }
 
@@ -254,7 +265,12 @@ impl Component for MidiMappings {
                 self.write(id, |mapping| mapping.takeover = takeover);
                 false
             }
+            Msg::ArmClear(armed) => {
+                self.confirm_clear = armed;
+                true
+            }
             Msg::Clear(id) => {
+                self.confirm_clear = None;
                 self.global
                     .remove_config(api::MidiMapping::key(id), api::MidiMapping::SCOPE);
                 false
@@ -286,6 +302,28 @@ impl Component for MidiMappings {
 
         let rows = mappings.into_iter().map(|(id, mapping)| {
             let control = self.control_name(mapping.control);
+
+            // The question this row's trash press puts up, drawn only by the
+            // row that armed it: `Confirm` places itself against the button, so
+            // it belongs in the row rather than at the foot of the table.
+            let armed = self.confirm_clear == Some(id);
+
+            let confirm = armed.then(|| {
+                html! {
+                    <Confirm
+                        prompt={self.l10n.text("midi-clear-prompt")}
+                        cost={self.l10n.msg(
+                            "midi-clear-cost",
+                            &args([("control", control.to_string())]),
+                        )}
+                        action={self.l10n.text("midi-clear")}
+                        anchor={self.clear_anchor.clone()}
+                        onconfirm={link.callback(move |()| Msg::Clear(id))}
+                        oncancel={link.callback(|()| Msg::ArmClear(None))}
+                        test="midi-clear-confirm"
+                    />
+                }
+            });
 
             let modes = api::MidiMode::ALL
                 .iter()
@@ -346,12 +384,12 @@ impl Component for MidiMappings {
 
             html! {
                 <div
-                    class="data-row"
+                    class="entity-row"
                     key={id.to_string()}
                     data-touched={self.touched(&mapping).to_string()}
                 >
-                    <div class="data-key" data-test="midi-control">{control}</div>
-                    <div class="data-value midi-mapping">
+                    <div class="entity-name" data-test="midi-control">{control}</div>
+                    <div class="entity-cell midi-mapping">
                         // **One mark with one meaning: this will never receive
                         // anything.** The reasons differ -- the controller is
                         // gone, it is joined to nothing on the way in, or it
@@ -489,16 +527,24 @@ impl Component for MidiMappings {
                                 onchange={link.callback(move |t| Msg::SetTakeover(id, t))} />
                         }
                     </div>
-                    <div class="data-actions">
+                    <div class="entity-actions">
+                        // **Asked before it happens.** A learned mapping is a
+                        // manual read and numbers typed, or a knob swept with
+                        // the window armed; forgetting one costs that again,
+                        // and there is nothing to press to get it back.
                         <button
-                            class="btn danger"
+                            ref={armed.then(|| self.clear_anchor.clone()).unwrap_or_default()}
+                            type="button"
+                            class="entity-action"
                             title={self.l10n.text("midi-clear-hint")}
                             data-test="midi-clear"
-                            onclick={link.callback(move |_: MouseEvent| Msg::Clear(id))}
+                            onclick={link.callback(move |_: MouseEvent| Msg::ArmClear(Some(id)))}
                         >
-                            {self.l10n.text("midi-clear")}
+                            <span class="icon trash" />
                         </button>
                     </div>
+
+                    {confirm}
                 </div>
             }
         });
@@ -522,8 +568,8 @@ impl Component for MidiMappings {
                     .collect::<Vec<_>>();
 
                 html! {
-                    <div class="data-row" key={dead.to_string()} data-test="midi-orphans">
-                        <div class="data-key">{
+                    <div class="entity-row" key={dead.to_string()} data-test="midi-orphans">
+                        <div class="entity-name">{
                             self.l10n.msg(
                                 "midi-orphaned",
                                 &args([
@@ -532,7 +578,7 @@ impl Component for MidiMappings {
                                 ]),
                             )
                         }</div>
-                        <div class="data-value">
+                        <div class="entity-cell">
                             // `current` is the dead identifier, which is none of the
                             // options on purpose: the button then names nothing,
                             // which is the honest reading. There is no current
@@ -564,14 +610,20 @@ impl Component for MidiMappings {
                         detail={self.l10n.text("midi-orphaned-hint-detail")}
                     />
 
-                    <div class="data-table form-wide" data-test="midi-orphan-table">
+                    <div
+                        class="entity-table form-wide"
+                        data-test="midi-orphan-table"
+                        // Two columns and no presses: what was lost, and the
+                        // controller it is being pointed at.
+                        style="--entity-columns: auto minmax(0, 1fr);"
+                    >
                         { for orphans }
                     </div>
                 }
 
-                <div class="data-table actionable form-wide" data-test="midi-table">
+                <div class="entity-table form-wide" data-test="midi-table">
                     if empty {
-                        <span class="data-empty">{self.l10n.text("midi-mappings-empty")}</span>
+                        <span class="entity-empty">{self.l10n.text("midi-mappings-empty")}</span>
                     } else {
                         { for rows }
                     }

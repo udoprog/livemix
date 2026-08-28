@@ -28,7 +28,7 @@ pub(crate) use self::shared::ClockSettings;
 // what it is — one more thing shared state can be asked to do — rather than as a
 // layer over it.
 //
-// **Both of these are reached only by a backend with a port to hear a surface
+// **Both of these are reached only by a backend with a port to hear a controller
 // on**, which is the graph and not WASAPI: an endpoint is a rendering or capture
 // device and there is nothing on one to carry a sequence. The same division
 // `Format::Midi` and `Delivery::Events` are already marked under.
@@ -38,7 +38,7 @@ pub(crate) use self::shared::ClockSettings;
 )]
 mod control;
 
-// What the desk does when a control surface sends something: learn a mapping,
+// What the desk does when a controller sends something: learn a mapping,
 // or move whatever the mappings name. Its own module rather than more of
 // `control`, because that one is about resolving *an address* and this is about
 // answering *a message*, and only one of them is half of a pair with the
@@ -52,7 +52,7 @@ mod midi;
 #[cfg(test)]
 pub(crate) use self::midi::testing as midi_testing;
 
-// Everything those messages *were*, kept so that a surface which does nothing
+// Everything those messages *were*, kept so that a controller which does nothing
 // can be told from one nobody named. Beside `midi` rather than inside it,
 // because that module is about acting on a message and this one is about
 // remembering it — and unlike that one it is reached by the web server on every

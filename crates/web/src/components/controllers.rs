@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use api::{Controller, ControllerId, Direction, MidiProtocol, PortId};
+use api::{Controller, ControllerId, Direction, MidiProtocol, PortId, Style};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
@@ -157,8 +157,17 @@ pub(crate) fn add(global: &Global) {
 
     let id = ControllerId::new(crate::ui::random_u64());
 
+    // **A colour of its own from the moment it exists**, off the identifier,
+    // which is already random. One rule for every coloured thing on the desk
+    // (see `Style::seeded`), so a run of controllers reads as a set and no two
+    // made in a row land on the same colour -- where the default was one colour
+    // for all of them until somebody picked.
+    let style = Style::seeded(id.get());
+
     let held = Controller {
         order,
+        color: style.color,
+        text_color: style.text_color,
         ..Controller::default()
     };
 

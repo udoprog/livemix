@@ -1604,7 +1604,12 @@ impl<'a> SharedState<'a> {
                 // decides the rest of the row too.
                 if signal.is_midi() { Kind::Mono } else { kind },
                 signal,
-                Style::default(),
+                // **A colour of its own from the moment it exists.** From the
+                // identifier, which is already a random `u64`, so the desk needs
+                // no second source of randomness and a port keeps the colour it
+                // was made with. One rule for every coloured thing here; see
+                // `Style::seeded`.
+                Style::seeded(port_id.get()),
             ),
         );
 
@@ -1666,7 +1671,13 @@ impl<'a> SharedState<'a> {
                 Channel::Mono,
                 Kind::Mono,
                 signal,
-                Style::default(),
+                // The same rule as every other port, off the identifier the
+                // caller drew; see `add_port`. A controller's ports are made
+                // through here, and a controller draws them under its own
+                // colour anyway -- but a port with none at all would be one the
+                // patchbay could not tell from the rest if it ever lost its
+                // owner.
+                Style::seeded(id.get()),
             ),
         );
 
