@@ -1,26 +1,18 @@
 //! The socket datagrams arrive on, and the one they leave from.
 //!
-//! # Bound where they are *received*
-//!
 //! One socket per machine, bound because somebody stored a port (see
-//! `api::PeerConfig::datagrams`). That is deliberate and it is the whole shape
-//! of this mode: the receiving end is the one that has to bind and the one whose
-//! firewall has to be opened, so it is the one that decides. A sender cannot
-//! turn this on remotely.
+//! `api::PeerConfig::datagrams`): the receiving end is the one that has to bind
+//! and open a firewall, so it is the one that decides, and a sender cannot turn
+//! this on remotely.
 //!
-//! # What arrives is dropped unless it was let in
+//! What arrives is dropped unless it was let in. Every datagram is checked
+//! against the tokens issued over `/peer` before a field of it is acted on, and
+//! everything else is dropped without being parsed. See [`super::datagram`].
 //!
-//! A port on a network takes whatever is sent to it. Every datagram is checked
-//! against the tokens issued over `/peer` — the socket that has already checked
-//! a key — before a single field of it is acted on, and everything else is
-//! dropped without being parsed. See [`super::datagram`].
-//!
-//! # Nothing here is ever answered
-//!
-//! Not acknowledged, not retried, not asked about. A datagram that is lost is a
-//! block that is lost, which the sequence tells the far end about and which it
-//! counts. The moment one could cause a retransmit it would have the latency of
-//! the socket it was meant to avoid.
+//! Nothing here is ever answered — not acknowledged, retried or asked about. A
+//! lost datagram is a lost block, which the sequence tells the far end about. The
+//! moment one could cause a retransmit it would have the latency of the socket it
+//! was meant to avoid.
 
 use std::io;
 use std::net::SocketAddr;
@@ -33,30 +25,14 @@ use super::Engine;
 use super::datagram::{Datagram, MAX};
 
 /// Bind the socket this machine takes datagrams on.
-///
-/// Answers `None` where nothing is stored, which is the ordinary case: this mode
-/// is off until somebody turns it on, and a machine with no socket bound is one
-/// every link falls back to the control socket for.
-///
-/// A port that cannot be bound is reported and is **not** fatal. livemix carries
-/// signal without this, so a mixer that would not start because a second socket
-/// was in use would be a mixer refusing to run for the sake of an optimisation.
 pub(crate) async fn bind(host: Option<&str>, port: Option<u16>) -> Option<Arc<UdpSocket>> {
     let port = port?;
 
-    // Unspecified unless somebody pinned an interface, which is what it always
-    // was: a peer reaches this machine at whatever address it already dialled,
-    // and pinning one would refuse the others for no reason this end knows.
-    //
-    // Somewhere to say otherwise, because a desk on a stage LAN and a house wifi
-    // both may mean to take signal on only one of them.
-    //
-    // **Resolved rather than parsed.** What is stored is what somebody picked
-    // out of the address menu, and that menu's first choice is `localhost`,
-    // which is a name and not a number: `"localhost:8141".parse::<SocketAddr>()`
-    // fails, so parsing would have quietly refused the one address every machine
-    // certainly has. Handing the pair to `bind` lets it resolve, which is what
-    // the web server does with the same stored form.
+    // Unspecified unless somebody pinned an interface: a peer reaches this machine
+    // at whatever address it dialled. Resolved rather than parsed, since what is
+    // stored comes out of the address menu whose first choice is `localhost` —
+    // `"localhost:8141".parse::<SocketAddr>()` fails. `bind` resolves it, as the
+    // web server does with the same stored form.
     match host {
         Some(host) => match UdpSocket::bind((host, port)).await {
             Ok(socket) => {
@@ -98,11 +74,6 @@ pub(crate) async fn bind(host: Option<&str>, port: Option<u16>) -> Option<Arc<Ud
 }
 
 /// Read datagrams until the socket goes away.
-///
-/// One task for the machine rather than one per link, because there is one
-/// socket: which link a datagram belongs to is what its token says, and asking
-/// that is cheaper than binding a port per conversation and telling every far end
-/// which of them to use.
 pub(crate) async fn receive(socket: Arc<UdpSocket>, engine: Arc<Engine>) -> Result<()> {
     // Sized to the largest datagram this build sends. A longer one is somebody
     // else's, and truncating it is what `recv_from` does — which is fine,
@@ -163,11 +134,6 @@ pub(crate) async fn receive(socket: Arc<UdpSocket>, engine: Arc<Engine>) -> Resu
 }
 
 /// Whether an error on a datagram socket is one to carry on past.
-///
-/// **Nearly all of them are.** A datagram socket has no connection to lose:
-/// what is reported here is usually the previous *send* failing — an
-/// unreachable host, a router saying no — and stopping the reader for that would
-/// be one machine going away taking the whole fast path with it.
 fn recoverable(error: &io::Error) -> bool {
     !matches!(
         error.kind(),
@@ -176,41 +142,21 @@ fn recoverable(error: &io::Error) -> bool {
 }
 
 /// How often a link that has said nothing says nothing out loud.
-///
-/// Slow enough to cost nothing on a desk with several links, and fast enough
-/// that a path which does not work is noticed inside [`WINDOW`] while somebody
-/// is still setting the machine up.
 pub(crate) const BEAT: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// How long a link goes without a datagram before it gives up on this path.
-///
-/// Several heartbeats, so that a burst of loss is not a fallback: what this is
-/// for is a path that does not work at all — a firewall, a rule nobody opened —
-/// and not a network having a bad moment, which is what this mode is *for*
-/// tolerating.
 pub(crate) const WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Where one link's datagrams go, and the socket they go from.
-///
-/// **Per link rather than per machine**, unlike the socket they arrive on: what
-/// a sender needs is somewhere to send from, and a socket of its own is a few
-/// bytes of kernel state against having to share one across tasks that come and
-/// go with their links.
 pub(crate) struct Sending {
     socket: UdpSocket,
     to: SocketAddr,
-    /// What the far end issued for this link; see `super::datagram`.
     token: u64,
-    /// Where a datagram is written before it goes, reused across sends.
     out: Vec<u8>,
 }
 
 impl Sending {
     /// Open the way to one far end, or `None` where there is none to open.
-    ///
-    /// The host comes from the address this link was made with rather than from
-    /// anything the far end said about itself: an address a machine states about
-    /// *itself* is the one thing on a network most likely to be wrong.
     pub(crate) async fn open(host: &str, fast: peer::Fast) -> Option<Sending> {
         let port = fast.port?;
         let to = tokio::net::lookup_host((host, port)).await.ok()?.next()?;
@@ -230,13 +176,6 @@ impl Sending {
     }
 
     /// Say nothing, so that the far end knows this path is working.
-    ///
-    /// **Because nothing on it is ever answered.** A sender cannot tell a
-    /// datagram that arrived from one a firewall ate; only the receiver knows,
-    /// and on a quiet link there is nothing for it to know *from*. So a link
-    /// that has said nothing lately says nothing out loud, on a clock slow
-    /// enough to cost nothing and fast enough that a fallback is noticed while
-    /// somebody is still setting the desk up.
     pub(crate) async fn beat(&mut self) {
         let datagram = Datagram {
             token: self.token,
@@ -255,17 +194,6 @@ impl Sending {
     }
 
     /// Put one run on the wire, and answer whether it went.
-    ///
-    /// **Nothing is retried and nothing is waited for.** A send that fails is a
-    /// block that is lost, which is what this path is: the far end's sequence
-    /// notices, and the alternative — trying again — is the latency this mode
-    /// was chosen to avoid.
-    ///
-    /// A run too long for one datagram answers `false` and is **not** lost: the
-    /// caller sends it the reliable way instead. Fragmenting it is refused for
-    /// the reason [`MAX`] gives — a fragmented datagram is lost whenever any
-    /// fragment is — and dropping it would make a block of audio at a large
-    /// quantum something this mode silently could not carry.
     pub(crate) async fn send(&mut self, run: &super::engine::Outgoing) -> bool {
         let datagram = Datagram {
             token: self.token,
@@ -300,25 +228,6 @@ mod tests {
     /// **What was let in arrives, and what was not is dropped.** The whole of
     /// what the socket decides, over a real one on the loopback — because the
     /// only way to be sure a datagram survives the crossing is to send one.
-    ///
-    /// Not an e2e test, deliberately: one that bound a port would fail on
-    /// somebody's machine for a reason that has nothing to do with livemix. This
-    /// binds a port the operating system picked, which is the version of that
-    /// which cannot collide.
-    /// **A pinned address is bound to, a name is resolved, and one this machine
-    /// does not have takes no datagrams at all.**
-    ///
-    /// `localhost` is the case that would otherwise be missed. It is the first
-    /// choice in the address menu and it is a *name*, so an implementation that
-    /// parsed the stored text as a `SocketAddr` would refuse the one address
-    /// every machine certainly has, while working perfectly on every numeric one
-    /// anybody would think to try by hand.
-    ///
-    /// The last third is the design decision rather than a mechanism. An address
-    /// is pinned to keep signal off a network, so an address that cannot be
-    /// bound must not fall back to every interface: that is the opposite of what
-    /// the setting was set for, done silently. Links go back to the control
-    /// socket instead, which is what they do wherever datagrams are off.
     #[tokio::test]
     async fn a_pinned_address_is_bound_and_a_bad_one_takes_nothing() {
         let pinned = bind(Some("127.0.0.1"), Some(0))
