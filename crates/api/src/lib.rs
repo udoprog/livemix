@@ -79,6 +79,9 @@ pub use self::control::{
     ControlAddress, ControlStrip, GlobalControl, ParseControlError, StripControl,
 };
 
+pub mod mcu;
+pub use self::mcu::{McuControl, McuKind};
+
 pub mod midi_binding;
 pub use self::midi_binding::{Grip, MidiMode, Takeover};
 

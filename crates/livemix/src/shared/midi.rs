@@ -24,8 +24,8 @@
 use std::time::{Duration, Instant};
 
 use api::{
-    ControlAddress, Controller, ControllerId, Direction, MachineId, MidiBindingId, MidiMapping,
-    MidiMode, MidiProtocol, PortId, Subscription, Takeover, Trigger,
+    ControlAddress, Controller, ControllerId, Direction, MachineId, McuControl, MidiBindingId,
+    MidiMapping, MidiMode, MidiProtocol, PortId, Subscription, Takeover, Trigger,
 };
 
 use super::{ClientEvent, SharedState};
@@ -104,8 +104,8 @@ impl SharedState<'_> {
         // find. See `super::monitor`.
         self.note_midi(port, data);
 
-        for (controller, _) in self.controllers_of(port) {
-            self.on_surface_message(controller, data);
+        for (controller, protocol) in self.controllers_of(port) {
+            self.on_surface_message(controller, protocol, data);
         }
     }
 
@@ -119,7 +119,16 @@ impl SharedState<'_> {
     /// On a busy desk this is a great many messages that no mapping wants, so
     /// the cheap questions are asked first: is anything learning, and does any
     /// mapping listen for this.
-    pub(crate) fn on_surface_message(&self, controller: ControllerId, data: &[u8]) {
+    /// `protocol` is how *this* surface reads the port, which is what makes an
+    /// MCU fader a fader rather than a pitch bend on channel 3. A port joined
+    /// to two surfaces reaches this twice and may be read differently each
+    /// time, which is the whole reason the protocol sits on the connection.
+    pub(crate) fn on_surface_message(
+        &self,
+        controller: ControllerId,
+        protocol: MidiProtocol,
+        data: &[u8],
+    ) {
         // Passed on before it is acted on, and passed on whatever this desk
         // makes of it: what a subscriber wants is what the *surface* said, and
         // a message this desk has no mapping for is one the machine over there
@@ -130,7 +139,7 @@ impl SharedState<'_> {
             // Only something a mapping could act on. A clock tick, an
             // active-sensing byte and a note-off all reach here, and binding a
             // control to one of those is a control that never moves again.
-            if let Some(trigger) = learnable(data) {
+            if let Some(trigger) = learnable(protocol, data) {
                 self.write_mapping(controller, control, trigger);
                 self.disarm_midi_learn();
             }
@@ -175,11 +184,22 @@ impl SharedState<'_> {
                 .copied()
                 .unwrap_or_default();
 
-            let outcome = api::midi_binding::apply(
+            // **How wide the message is**, which is the fader's alone: an MCU
+            // fader is fourteen bits of pitch bend, and read against a
+            // controller's 127 it would reach the top of its travel in the
+            // first hundredth of an inch.
+            let full = mapping
+                .trigger
+                .mcu
+                .map(|mcu| mcu.span())
+                .unwrap_or(api::midi_binding::MIDI_MAX);
+
+            let outcome = api::midi_binding::apply_wide(
                 mapping.mode,
                 mapping.takeover,
                 grip,
                 value,
+                full,
                 current,
                 span,
             );
@@ -240,6 +260,20 @@ impl SharedState<'_> {
             .iter()
             .filter_map(|(key, value)| Some((Controller::id_of(key)?, Controller::decode(value)?)))
             .collect()
+    }
+
+    /// How one surface is read where nothing names a port; see
+    /// [`Controller::protocol`].
+    ///
+    /// A surface that is not there at all reads raw, which is the same answer
+    /// one joined to nothing gets: there is nothing to decode against.
+    pub(crate) fn controller_protocol(&self, controller: ControllerId) -> MidiProtocol {
+        self.config()
+            .lock()
+            .get(&Controller::key(controller))
+            .and_then(Controller::decode)
+            .map(|held| held.protocol())
+            .unwrap_or_default()
     }
 
     /// Every control port on this desk: what a surface is heard on, and what a
@@ -451,7 +485,23 @@ impl SharedState<'_> {
 /// A note-*off* is deliberately not learnable even though it matches. Learning
 /// happens on the press, and taking the release would bind the pad to the moment
 /// somebody let go of it.
-fn learnable(data: &[u8]) -> Option<Trigger> {
+fn learnable(protocol: MidiProtocol, data: &[u8]) -> Option<Trigger> {
+    // **Decoded rather than matched, where the connection says MCU.** The
+    // assignment is part of the protocol -- strip 3's fader *is* pitch bend on
+    // channel 3 -- so what is stored is the control's name and not the bytes
+    // that happen to spell it. A message the vocabulary does not have is not
+    // learnable at all here: it is a clock, or a button this desk has no word
+    // for, and writing the raw form instead would quietly make an MCU surface
+    // half raw.
+    if protocol == MidiProtocol::Mcu {
+        let (mcu, _) = McuControl::decode(data)?;
+
+        return Some(Trigger {
+            mcu: Some(mcu),
+            ..Trigger::default()
+        });
+    }
+
     let [status, a, ..] = data else {
         return None;
     };
@@ -463,11 +513,13 @@ fn learnable(data: &[u8]) -> Option<Trigger> {
             channel,
             controller: *a,
             note: false,
+            mcu: None,
         }),
         0x90 => Some(Trigger {
             channel,
             controller: *a,
             note: true,
+            mcu: None,
         }),
         _ => None,
     }
@@ -576,32 +628,70 @@ mod tests {
     /// somebody pressing something.
     #[test]
     fn only_a_gesture_can_be_learned() {
+        let raw = MidiProtocol::Raw;
+
         // A controller and a note: the two things a person pressed.
         assert_eq!(
-            learnable(&[0xb2, 7, 64]),
+            learnable(raw, &[0xb2, 7, 64]),
             Some(Trigger {
                 channel: 2,
                 controller: 7,
-                note: false
+                note: false,
+                mcu: None,
             })
         );
 
         assert_eq!(
-            learnable(&[0x90, 36, 100]),
+            learnable(raw, &[0x90, 36, 100]),
             Some(Trigger {
                 channel: 0,
                 controller: 36,
-                note: true
+                note: true,
+                mcu: None,
             })
         );
 
         // And everything else that comes down the same cable.
-        assert_eq!(learnable(&[0xf8]), None, "a clock tick");
-        assert_eq!(learnable(&[0xfe]), None, "active sensing");
-        assert_eq!(learnable(&[0xe0, 0, 64]), None, "a pitch bend");
-        assert_eq!(learnable(&[0xc0, 5]), None, "a program change");
-        assert_eq!(learnable(&[0x80, 36, 0]), None, "a note-off");
-        assert_eq!(learnable(&[]), None);
+        assert_eq!(learnable(raw, &[0xf8]), None, "a clock tick");
+        assert_eq!(learnable(raw, &[0xfe]), None, "active sensing");
+        assert_eq!(learnable(raw, &[0xe0, 0, 64]), None, "a pitch bend");
+        assert_eq!(learnable(raw, &[0xc0, 5]), None, "a program change");
+        assert_eq!(learnable(raw, &[0x80, 36, 0]), None, "a note-off");
+        assert_eq!(learnable(raw, &[]), None);
+    }
+
+    /// **The same bytes, read as the control they name.**
+    ///
+    /// A pitch bend is not learnable at all on a raw connection — it is the
+    /// wheel, and there is nothing in a [`Trigger`] to say which wheel — and on
+    /// an MCU one it is strip 3's fader, which is the difference the protocol
+    /// on the connection is for. The two assertions are the same message.
+    ///
+    /// **And a message the vocabulary does not have is not learned rawly
+    /// instead.** Falling back would make an MCU surface half raw at whichever
+    /// button the table happens not to cover, which is a mapping that works
+    /// until somebody presses the wrong thing.
+    #[test]
+    fn an_mcu_connection_learns_the_control_and_not_the_bytes() {
+        let bend = [0xe3, 0x40, 0x51];
+
+        assert_eq!(learnable(MidiProtocol::Raw, &bend), None);
+
+        assert_eq!(
+            learnable(MidiProtocol::Mcu, &bend),
+            Some(Trigger {
+                mcu: Some(McuControl {
+                    kind: api::McuKind::Fader,
+                    strip: 3,
+                }),
+                ..Trigger::default()
+            })
+        );
+
+        // A note the MCU vocabulary has no word for, which a raw connection
+        // would have learned happily.
+        assert!(learnable(MidiProtocol::Raw, &[0x90, 0x40, 0x7f]).is_some());
+        assert_eq!(learnable(MidiProtocol::Mcu, &[0x90, 0x40, 0x7f]), None);
     }
 
     /// **Arming, moving a knob, and finding a mapping.** The whole gesture, and
@@ -633,7 +723,7 @@ mod tests {
         assert_eq!(state.midi_learning(), Some(control));
 
         // A clock tick is not a gesture, so it neither binds nor disarms.
-        state.on_surface_message(device, &[0xf8]);
+        state.on_surface_message(device, MidiProtocol::Raw, &[0xf8]);
         assert_eq!(
             state.midi_learning(),
             Some(control),
@@ -642,7 +732,7 @@ mod tests {
         assert!(state.midi_mappings().is_empty());
 
         // A knob is.
-        state.on_surface_message(device, &[0xb2, 7, 64]);
+        state.on_surface_message(device, MidiProtocol::Raw, &[0xb2, 7, 64]);
 
         assert_eq!(state.midi_learning(), None, "it stayed armed");
 
@@ -655,6 +745,86 @@ mod tests {
         assert_eq!(mapping.trigger.channel, 2);
         assert_eq!(mapping.trigger.controller, 7);
         assert_eq!(mapping.mode, api::MidiMode::Absolute);
+    }
+
+    /// **A fader moved on an MCU surface writes a mapping naming that fader,
+    /// and moves the strip across its whole travel.**
+    ///
+    /// The done-criterion of the item, end to end. Two things are being
+    /// asserted and the second is the one that would rot quietly: the mapping
+    /// says *strip 3's fader* rather than a channel and a number, **and** the
+    /// value is read as the fourteen bits it actually carries. Read against a
+    /// controller's 127 a fader reaches the top of the mix in the first
+    /// hundredth of an inch of its throw, which is a mapping that looks
+    /// perfectly correct on the row and is unusable in the hand.
+    #[test]
+    fn an_mcu_fader_learns_as_a_fader_and_moves_the_whole_way() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let port = *state.ports().lock().keys().next().unwrap();
+
+        let control = ControlAddress::Strip {
+            strip: api::ControlStrip::Port {
+                direction: api::Direction::Input,
+                port,
+            },
+            control: api::StripControl::Gain,
+        };
+
+        let device = deaf_surface(&state, MidiProtocol::Mcu).0;
+
+        state.arm_midi_learn(control);
+
+        // Strip 3's fader, all the way down: pitch bend on channel 3 with both
+        // halves at zero.
+        state.on_surface_message(device, MidiProtocol::Mcu, &[0xe3, 0x00, 0x00]);
+
+        let mappings = state.midi_mappings();
+        assert_eq!(mappings.len(), 1);
+
+        let (_, mapping) = &mappings[0];
+
+        assert_eq!(
+            mapping.trigger.mcu,
+            Some(McuControl {
+                kind: api::McuKind::Fader,
+                strip: 3,
+            }),
+            "the mapping did not name the control it saw"
+        );
+
+        // The fader ships at unity and the message said the bottom, so it
+        // follows -- `Takeover` lets a control that disagrees by the whole
+        // travel through, which the raw path already asserts.
+        state.on_surface_message(device, MidiProtocol::Mcu, &[0xe3, 0x00, 0x00]);
+        assert_eq!(state.ports().lock()[&port].state.gain, 0.0);
+
+        // **The top of the throw, said in fourteen bits.** Read as seven this
+        // is `0x7f` out of `0x7f` at both ends of the travel, so the assertion
+        // below passes either way; what tells them apart is the *middle*.
+        state.on_surface_message(device, MidiProtocol::Mcu, &[0xe3, 0x7f, 0x7f]);
+        assert_eq!(state.ports().lock()[&port].state.gain, 1.0);
+
+        // **Two messages that differ only in the fine half**, which is the one
+        // pair that can tell the readings apart. A seven-bit reader takes the
+        // coarse byte and calls it the value, so to it these are the same
+        // message and the fader does not move at all; gross position cannot
+        // separate them, because the coarse half *is* the position to within
+        // one step of 128.
+        state.on_surface_message(device, MidiProtocol::Mcu, &[0xe3, 0x00, 0x40]);
+        let coarse = state.ports().lock()[&port].state.gain;
+
+        state.on_surface_message(device, MidiProtocol::Mcu, &[0xe3, 0x7f, 0x40]);
+        let fine = state.ports().lock()[&port].state.gain;
+
+        assert!(
+            fine > coarse,
+            "the fine half of a fader moved nothing: {coarse} then {fine}, \
+             so it is being read as seven bits"
+        );
     }
 
     /// **Exactly one machine drives a surface, and it is the one that asked
@@ -750,7 +920,11 @@ mod tests {
             control: api::StripControl::Gain,
         });
 
-        state.on_surface_message(deaf_surface(&state, api::MidiProtocol::Raw).0, &[0xb0, 7, 0]);
+        state.on_surface_message(
+            deaf_surface(&state, api::MidiProtocol::Raw).0,
+            MidiProtocol::Raw,
+            &[0xb0, 7, 0],
+        );
 
         assert_eq!(
             state.ports().lock()[&port].state.gain,
@@ -790,7 +964,7 @@ mod tests {
 
         // The message that made the mapping is not also the first thing it acts
         // on, so the fader is still where it shipped.
-        state.on_surface_message(device, &[0xb0, 7, 100]);
+        state.on_surface_message(device, MidiProtocol::Raw, &[0xb0, 7, 100]);
         assert_eq!(
             state.ports().lock()[&port].state.gain,
             1.0,
@@ -800,7 +974,7 @@ mod tests {
         // The fader ships at unity and the knob is at the bottom: they disagree
         // by the whole travel, and the fader follows anyway rather than waiting
         // to be crossed.
-        state.on_surface_message(device, &[0xb0, 7, 0]);
+        state.on_surface_message(device, MidiProtocol::Raw, &[0xb0, 7, 0]);
         assert_eq!(
             state.ports().lock()[&port].state.gain,
             0.0,
@@ -808,7 +982,7 @@ mod tests {
         );
 
         // And it goes on driving from wherever it is asked to.
-        state.on_surface_message(device, &[0xb0, 7, 127]);
+        state.on_surface_message(device, MidiProtocol::Raw, &[0xb0, 7, 127]);
         assert_eq!(state.ports().lock()[&port].state.gain, 1.0);
     }
     /// **Only a control port is listened to**, which is the whole of what the

@@ -279,6 +279,10 @@ pub struct Outcome {
 /// `current` is where the mix is *now*, in the control's own steps, and `span`
 /// is its full travel. Both are asked for rather than assumed, because a fader
 /// runs 0..1000 and a trim runs -200..400 and a switch runs 0..1.
+///
+/// The message is read as seven bits, which is what a controller and a note
+/// carry and so what all but one kind of message on a desk says. See
+/// [`apply_wide`] for the exception.
 pub fn apply(
     mode: MidiMode,
     takeover: Takeover,
@@ -287,8 +291,32 @@ pub fn apply(
     current: i32,
     span: (i32, i32),
 ) -> Outcome {
+    apply_wide(mode, takeover, grip, value, MIDI_MAX, current, span)
+}
+
+/// [`apply`], for a message that carries more than seven bits of value.
+///
+/// `full` is the largest value the *message* can carry, which is
+/// [`MIDI_MAX`] for everything but an MCU fader: that is a pitch bend, so it
+/// says fourteen bits and its top is [`crate::McuControl::span`]. Reading one
+/// against 127 would put a fader at the top of its travel within the first
+/// hundredth of an inch and leave the rest of the throw doing nothing.
+///
+/// Only the *absolute* reading uses it. A relative mode is a step rather than a
+/// position and every dialect of one is seven bits wide, and a toggle asks only
+/// whether the value is zero.
+pub fn apply_wide(
+    mode: MidiMode,
+    takeover: Takeover,
+    grip: Grip,
+    value: i32,
+    full: i32,
+    current: i32,
+    span: (i32, i32),
+) -> Outcome {
     let (low, high) = span;
-    let value = value.clamp(0, MIDI_MAX);
+    let full = full.max(1);
+    let value = value.clamp(0, full);
 
     match mode {
         MidiMode::Toggle => {
@@ -338,7 +366,7 @@ pub fn apply(
             }
         }
         MidiMode::Absolute => {
-            let wanted = low + (value * (high - low)) / MIDI_MAX;
+            let wanted = low + (value * (high - low)) / full;
 
             if grip == Grip::Held {
                 return Outcome {

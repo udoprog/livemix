@@ -216,6 +216,27 @@ impl Controller {
         crate::Style::new(self.color, self.text_color)
     }
 
+    /// How this surface is read where nothing names a port: what its
+    /// connections agree on, and raw where it has none.
+    ///
+    /// **A surface fed over a link is the case with none.** It is joined to no
+    /// port of this desk — what feeds it arrives from the machine sharing it —
+    /// so there is nothing on it to read a protocol off, and what comes over
+    /// the wire is taken as it arrives. Saying otherwise would take the far
+    /// end's word for something the far end never said: the advertisement
+    /// carries a name, whether it has feedback and who is driving it, and not
+    /// how it is read.
+    ///
+    /// Where the connections disagree the first one wins, which is the only
+    /// answer available and is why this is not asked wherever a port is in
+    /// hand: [`Controller::protocol_of`] is exact and this is the fallback.
+    pub fn protocol(&self) -> MidiProtocol {
+        self.connections
+            .first()
+            .map(|connection| connection.protocol)
+            .unwrap_or_default()
+    }
+
     /// How this surface reads what crosses one port, if it is joined to it at
     /// all.
     ///

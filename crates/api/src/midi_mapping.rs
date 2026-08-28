@@ -72,8 +72,8 @@
 //! gets.
 
 use crate::{
-    ConfigField, ConfigKey, ConfigScope, ControlAddress, ControllerId, MidiBindingId, MidiMode,
-    Takeover, Value, ValueExt, is_default,
+    ConfigField, ConfigKey, ConfigScope, ControlAddress, ControllerId, McuControl, MidiBindingId,
+    MidiMode, Takeover, Value, ValueExt, is_default,
 };
 use musli::{Decode, Encode};
 
@@ -99,6 +99,12 @@ const VERSION: u32 = 3;
 /// **Note messages are matched here too**, with the note number standing where a
 /// controller number would: a pad on a control surface sends a note, and it is a
 /// button as much as any button is. What tells them apart is [`Trigger::note`].
+///
+/// **A named MCU control is the other kind of trigger**, and it is a field
+/// rather than a second type because everything downstream of a match is the
+/// same either way: a value arrives and a control moves. What it cannot be is a
+/// channel and a number — see [`McuControl`], where the fader that is fourteen
+/// bits of pitch bend is the argument.
 #[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, name_all = "kebab-case")]
 pub struct Trigger {
@@ -111,6 +117,15 @@ pub struct Trigger {
     /// Whether this listens for a note rather than a controller.
     #[musli(default, skip_encoding_if = is_default)]
     pub note: bool,
+    /// The named MCU control this listens for, where it listens for one.
+    ///
+    /// **Set, it is the whole of the trigger** and the three fields above are
+    /// not read: what identifies an MCU control is its name in the protocol,
+    /// and the channel and number it happens to arrive on are that name spelled
+    /// out. A row carrying one was learned over a connection somebody said was
+    /// MCU; see `SharedState::on_surface_message`.
+    #[musli(default, skip_encoding_if = Option::is_none)]
+    pub mcu: Option<McuControl>,
 }
 
 impl Trigger {
@@ -120,6 +135,13 @@ impl Trigger {
     /// `None` for anything else, which is nearly everything: a desk with a
     /// clock running sees twenty-four messages a beat that no mapping wants.
     pub fn matches(&self, data: &[u8]) -> Option<i32> {
+        // The named control first and on its own, because it is not a
+        // narrowing of the raw match below it: an MCU fader is a pitch bend,
+        // which the raw arm does not read at all.
+        if let Some(mcu) = self.mcu {
+            return mcu.matches(data);
+        }
+
         let [status, a, b, ..] = data else {
             return None;
         };
@@ -263,6 +285,7 @@ mod tests {
                 channel: 2,
                 controller: 7,
                 note: false,
+                mcu: None,
             },
             mode: MidiMode::Absolute,
             takeover: Takeover::Pickup,
@@ -316,6 +339,7 @@ mod tests {
             channel: 2,
             controller: 7,
             note: false,
+            mcu: None,
         };
 
         // The one it wants: channel 2, controller 7, value 64.
@@ -342,6 +366,7 @@ mod tests {
             channel: 0,
             controller: 36,
             note: true,
+            mcu: None,
         };
 
         assert_eq!(trigger.matches(&[0x90, 36, 100]), Some(100));

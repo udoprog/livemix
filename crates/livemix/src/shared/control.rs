@@ -590,14 +590,14 @@ mod tests {
             // Learned from a note, which is what makes the mapping a Toggle;
             // see `write_mapping`. The learning message does not also move it.
             state.arm_midi_learn(ControlAddress::Strip { strip, control });
-            state.on_surface_message(device, &[0x90, note, 96]);
+            state.on_surface_message(device, api::MidiProtocol::Raw, &[0x90, note, 96]);
 
             assert!(
                 !reads(&state, port, control),
                 "{control:?} did not start off, so nothing below means anything"
             );
 
-            state.on_surface_message(device, &[0x90, note, 96]);
+            state.on_surface_message(device, api::MidiProtocol::Raw, &[0x90, note, 96]);
             assert!(
                 reads(&state, port, control),
                 "{control:?} did not switch on"
@@ -606,7 +606,7 @@ mod tests {
             // The press the user could not make work. Before the read side told
             // the truth this stayed on, because `current` was pinned at zero and
             // every press computed `Some(1)`.
-            state.on_surface_message(device, &[0x90, note, 96]);
+            state.on_surface_message(device, api::MidiProtocol::Raw, &[0x90, note, 96]);
             assert!(
                 !reads(&state, port, control),
                 "{control:?} never switched back off"

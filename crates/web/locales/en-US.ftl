@@ -1291,6 +1291,22 @@ routing-hide-fx = Hide the effects on this channel
 # case; the other two are the two the model refuses outright.
 routing-void = No route joins these. An input feeds a bus, an output or a detector; a bus and an effect's output reach an output port.
 routing-void-signal = One of these carries audio and the other carries MIDI. There is nothing that turns a note into a block of samples, so they do not join.
+midi-listens-mcu = { $device }, { $control }
+# The Mackie Control vocabulary, named for a person. A kind and a strip, which
+# is what the protocol is: one row of eight of nearly everything.
+midi-mcu-fader = Fader
+midi-mcu-vpot = V-pot
+midi-mcu-vpot-press = V-pot press
+midi-mcu-rec-arm = Record arm
+midi-mcu-solo = Solo
+midi-mcu-mute = Mute
+midi-mcu-select = Select
+midi-mcu-fader-touch = Fader touch
+midi-mcu-strip = { $kind } { $strip }
+midi-mcu-master = Master { $kind }
+midi-mcu-master-strip = Master
+midi-trigger-mcu-kind = Which control on the surface
+midi-trigger-mcu-strip = Which strip it is on
 routing-add-input = Input
 routing-add-output = Output
 routing-add-midi = MIDI

@@ -479,8 +479,15 @@ pub(super) fn said(shared: &SharedState<'_>, sharing: &mut Sharing, says: &peer:
         return;
     };
 
+    // **How the surface over there is read, as best this end can say.** The
+    // advertisement carries a name, whether it has feedback and who is driving
+    // it, and not a protocol -- so a surface fed over a link and joined to no
+    // port of this desk reads what arrives as it arrives; see
+    // `Controller::protocol`.
+    let protocol = shared.controller_protocol(local);
+
     for message in crate::network::messages(says.messages) {
-        shared.on_surface_message(local, message);
+        shared.on_surface_message(local, protocol, message);
     }
 }
 

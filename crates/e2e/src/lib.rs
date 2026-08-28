@@ -1918,6 +1918,7 @@ impl Session {
                     channel: 0,
                     controller: 7,
                     note: false,
+                    mcu: None,
                 },
                 mode: api::MidiMode::Absolute,
                 takeover: api::Takeover::default(),

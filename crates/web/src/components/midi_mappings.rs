@@ -294,9 +294,33 @@ impl Component for MidiMappings {
             let sweeping = matches!(mapping.mode, api::MidiMode::Absolute);
 
             // Copied out so each press can send the whole trigger with one field
-            // moved: a `Trigger` is three fields and setting one means saying
-            // what the other two still are.
+            // moved: a `Trigger` is a handful of fields and setting one means
+            // saying what the others still are.
             let trigger = mapping.trigger;
+
+            // The MCU vocabulary, offered as it is laid out. Built per row
+            // rather than once, which is what every other `Select` on this row
+            // already does: the options carry the row's own callbacks.
+            let kinds = api::McuKind::ALL
+                .into_iter()
+                .map(|kind| Choice::new(kind, self.l10n.text(mcu_kind_key(kind))))
+                .collect::<Vec<_>>();
+
+            // Nine, because the ninth fader is the master. Offered on every
+            // kind, since a surface with fewer strips than the protocol has
+            // simply never sends the ones it has not got -- where a list that
+            // guessed how many to show would be this window deciding what
+            // hardware somebody owns.
+            let strips = (0..=api::McuControl::MASTER)
+                .map(|strip| {
+                    let label = match strip == api::McuControl::MASTER {
+                        true => self.l10n.text("midi-mcu-master-strip"),
+                        false => AttrValue::from((strip + 1).to_string()),
+                    };
+
+                    Choice::new(strip, label)
+                })
+                .collect::<Vec<_>>();
 
             html! {
                 <div
@@ -316,59 +340,90 @@ impl Component for MidiMappings {
                         // answers to the wrong thing, has neither. Until now the
                         // only way to change this was to make the mapping again.
                         //
-                        // Note or controller first, because it decides what the
-                        // number beside it *means*: the same 7 is a middle-ish
-                        // key or the volume controller depending on this, and a
-                        // number field with no answer to that is a field nobody
-                        // can fill in correctly.
-                        <button
-                            type="button"
-                            class="btn"
-                            data-test="midi-trigger-note"
-                            aria-pressed={mapping.trigger.note.to_string()}
-                            title={self.l10n.text("midi-trigger-note-hint")}
-                            onclick={link.callback(move |_: MouseEvent| {
-                                Msg::SetTrigger(id, api::Trigger {
-                                    note: !trigger.note,
-                                    ..trigger
-                                })
-                            })}
-                        >
-                            {self.l10n.text(if mapping.trigger.note {
-                                "midi-trigger-note"
-                            } else {
-                                "midi-trigger-controller"
-                            })}
-                        </button>
+                        // **A named control is picked, not typed**, which is the
+                        // whole difference MCU makes: the assignment is the
+                        // protocol's, so there is no channel and no number to
+                        // get wrong -- there is a kind and a strip, and every
+                        // pairing of those is a control that exists.
+                        if let Some(mcu) = mapping.trigger.mcu {
+                            <Select<api::McuKind>
+                                current={mcu.kind}
+                                options={kinds}
+                                prompt={self.l10n.text("midi-trigger-mcu-kind")}
+                                test="midi-trigger-mcu-kind"
+                                onchange={link.callback(move |kind| {
+                                    Msg::SetTrigger(id, api::Trigger {
+                                        mcu: Some(api::McuControl { kind, ..mcu }),
+                                        ..trigger
+                                    })
+                                })} />
 
-                        // **Counted from one, as every surface's manual counts
-                        // them**, and from zero on the wire. This window is the
-                        // one place that has to translate.
-                        <NumberField<u8>
-                            value={Some(mapping.trigger.channel + 1)}
-                            min={1u8}
-                            max={16u8}
-                            title={self.l10n.text("midi-trigger-channel-hint")}
-                            test="midi-trigger-channel"
-                            on_commit={link.callback(move |channel: u8| {
-                                Msg::SetTrigger(id, api::Trigger {
-                                    channel: channel.saturating_sub(1),
-                                    ..trigger
-                                })
-                            })} />
+                            <Select<u8>
+                                current={mcu.strip}
+                                options={strips}
+                                prompt={self.l10n.text("midi-trigger-mcu-strip")}
+                                test="midi-trigger-mcu-strip"
+                                onchange={link.callback(move |strip| {
+                                    Msg::SetTrigger(id, api::Trigger {
+                                        mcu: Some(api::McuControl { strip, ..mcu }),
+                                        ..trigger
+                                    })
+                                })} />
+                        } else {
+                            // Note or controller first, because it decides what
+                            // the number beside it *means*: the same 7 is a
+                            // middle-ish key or the volume controller depending
+                            // on this, and a number field with no answer to that
+                            // is a field nobody can fill in correctly.
+                            <button
+                                type="button"
+                                class="btn"
+                                data-test="midi-trigger-note"
+                                aria-pressed={mapping.trigger.note.to_string()}
+                                title={self.l10n.text("midi-trigger-note-hint")}
+                                onclick={link.callback(move |_: MouseEvent| {
+                                    Msg::SetTrigger(id, api::Trigger {
+                                        note: !trigger.note,
+                                        ..trigger
+                                    })
+                                })}
+                            >
+                                {self.l10n.text(if mapping.trigger.note {
+                                    "midi-trigger-note"
+                                } else {
+                                    "midi-trigger-controller"
+                                })}
+                            </button>
 
-                        <NumberField<u8>
-                            value={Some(mapping.trigger.controller)}
-                            min={0u8}
-                            max={127u8}
-                            title={self.l10n.text("midi-trigger-number-hint")}
-                            test="midi-trigger-number"
-                            on_commit={link.callback(move |number: u8| {
-                                Msg::SetTrigger(id, api::Trigger {
-                                    controller: number,
-                                    ..trigger
-                                })
-                            })} />
+                            // **Counted from one, as every surface's manual
+                            // counts them**, and from zero on the wire. This
+                            // window is the one place that has to translate.
+                            <NumberField<u8>
+                                value={Some(mapping.trigger.channel + 1)}
+                                min={1u8}
+                                max={16u8}
+                                title={self.l10n.text("midi-trigger-channel-hint")}
+                                test="midi-trigger-channel"
+                                on_commit={link.callback(move |channel: u8| {
+                                    Msg::SetTrigger(id, api::Trigger {
+                                        channel: channel.saturating_sub(1),
+                                        ..trigger
+                                    })
+                                })} />
+
+                            <NumberField<u8>
+                                value={Some(mapping.trigger.controller)}
+                                min={0u8}
+                                max={127u8}
+                                title={self.l10n.text("midi-trigger-number-hint")}
+                                test="midi-trigger-number"
+                                on_commit={link.callback(move |number: u8| {
+                                    Msg::SetTrigger(id, api::Trigger {
+                                        controller: number,
+                                        ..trigger
+                                    })
+                                })} />
+                        }
 
                         <Select<api::MidiMode>
                             current={mapping.mode}
@@ -630,22 +685,70 @@ impl MidiMappings {
             .map(|(_, held)| held.connections.iter().map(|c| c.port).collect::<Vec<_>>())
             .unwrap_or_default();
 
-        let wanted = match mapping.trigger.note {
-            true => api::MidiControlKind::Note,
-            false => api::MidiControlKind::Controller,
+        // **What the trigger looks like in the monitor.** The traffic window
+        // folds what arrived into a `MidiControl` and keeps no bytes, so a
+        // named MCU control is compared by the raw control it appears as --
+        // which is `McuControl::control`, the same table `decode` reads the
+        // other way round.
+        //
+        // A V-pot and a button carry no channel of their own in that reading,
+        // and neither does an MCU trigger: the channel *is* the strip on a
+        // fader and is not part of the address anywhere else. So the channel is
+        // compared only where the raw form puts one there.
+        let wanted = match mapping.trigger.mcu {
+            Some(mcu) => mcu.control(),
+            None => api::MidiControl {
+                channel: mapping.trigger.channel,
+                kind: match mapping.trigger.note {
+                    true => api::MidiControlKind::Note,
+                    false => api::MidiControlKind::Controller,
+                },
+                number: mapping.trigger.controller,
+            },
         };
+
+        // A bend is one control per channel, so the channel is its address; a
+        // note and a controller are numbered and MCU does not use the channel
+        // to tell two of them apart.
+        let by_channel = wanted.kind == api::MidiControlKind::Bend || mapping.trigger.mcu.is_none();
 
         self.sources
             .iter()
             .filter(|source| ports.contains(&source.port))
             .any(|source| {
                 source.state.iter().any(|state| {
-                    state.control.kind == wanted
-                        && state.control.channel == mapping.trigger.channel
-                        && state.control.number == mapping.trigger.controller
+                    state.control.kind == wanted.kind
+                        && state.control.number == wanted.number
+                        && (!by_channel || state.control.channel == wanted.channel)
                         && self.now.saturating_sub(state.at) <= MOVING_MS
                 })
             })
+    }
+
+    /// What one named MCU control is called, in words.
+    ///
+    /// The kind and the strip, counted from one as every surface's manual
+    /// counts them — and the ninth fader is the master, which has no strip
+    /// number to give.
+    fn mcu_name(&self, mcu: api::McuControl) -> String {
+        let kind = self.l10n.text(mcu_kind_key(mcu.kind));
+
+        if mcu.kind == api::McuKind::Fader && mcu.strip == api::McuControl::MASTER {
+            return self
+                .l10n
+                .msg("midi-mcu-master", &args([("kind", kind.to_string())]))
+                .to_string();
+        }
+
+        self.l10n
+            .msg(
+                "midi-mcu-strip",
+                &args([
+                    ("kind", kind.to_string()),
+                    ("strip", (mcu.strip + 1).to_string()),
+                ]),
+            )
+            .to_string()
     }
 
     fn listens(&self, mapping: &api::MidiMapping) -> String {
@@ -657,6 +760,18 @@ impl MidiMappings {
             // orphans, which are offered re-attachment above. The identifier is
             // what they have left, and it is what groups them.
             .unwrap_or_else(|| mapping.controller.to_string());
+
+        // **A named control says its name and nothing else.** A channel and a
+        // number are what a raw trigger has instead of a name; spelling an MCU
+        // fader out as "bend on channel 4" would be the address it was decoded
+        // *from*, which is the thing this window exists to stop somebody having
+        // to read.
+        if let Some(mcu) = mapping.trigger.mcu {
+            return self.l10n.msg(
+                "midi-listens-mcu",
+                &args([("device", device), ("control", self.mcu_name(mcu))]),
+            );
+        }
 
         // Channels are counted from one for a person and from zero on the wire,
         // which is the one place this window has to translate: every surface's
@@ -677,6 +792,22 @@ impl MidiMappings {
                 ("channel", channel.to_string()),
             ]),
         )
+    }
+}
+
+/// The l10n key naming one MCU control kind. A `match` rather than a formatted
+/// key, for the reason the mode's own is one: a kind added later is a compile
+/// error here rather than a string nobody notices is missing.
+fn mcu_kind_key(kind: api::McuKind) -> &'static str {
+    match kind {
+        api::McuKind::Fader => "midi-mcu-fader",
+        api::McuKind::VPot => "midi-mcu-vpot",
+        api::McuKind::VPotPress => "midi-mcu-vpot-press",
+        api::McuKind::RecArm => "midi-mcu-rec-arm",
+        api::McuKind::Solo => "midi-mcu-solo",
+        api::McuKind::Mute => "midi-mcu-mute",
+        api::McuKind::Select => "midi-mcu-select",
+        api::McuKind::FaderTouch => "midi-mcu-fader-touch",
     }
 }
 

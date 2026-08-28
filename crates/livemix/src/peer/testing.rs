@@ -1221,7 +1221,7 @@ mod tests {
                 .answering
                 .shared
                 .shared()
-                .on_surface_message(device, &[0xb0, 7, value]);
+                .on_surface_message(device, api::MidiProtocol::Raw, &[0xb0, 7, value]);
         };
 
         // **Turned until it lands, because nothing here is acknowledged.**

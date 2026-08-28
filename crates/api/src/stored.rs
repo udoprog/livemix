@@ -110,6 +110,7 @@ mod tests {
                     channel: 2,
                     controller: 7,
                     note: false,
+                    mcu: None,
                 },
                 mode: MidiMode::Absolute,
                 takeover: Takeover::Pickup,
