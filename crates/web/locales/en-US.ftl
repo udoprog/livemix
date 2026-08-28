@@ -1291,6 +1291,16 @@ routing-hide-fx = Hide the effects on this channel
 # case; the other two are the two the model refuses outright.
 routing-void = No route joins these. An input feeds a bus, an output or a detector; a bus and an effect's output reach an output port.
 routing-void-signal = One of these carries audio and the other carries MIDI. There is nothing that turns a note into a block of samples, so they do not join.
+routing-add-input = Input
+routing-add-output = Output
+routing-add-midi = MIDI
+routing-add-controller = Surface
+# A crosspoint between a port and a surface, which is a connection rather than a
+# route: what it holds is which protocol the surface reads that port as.
+routing-connection-hint = Which protocol this surface reads this port as, or join it to one.
+routing-connection-menu = How this port is read
+routing-connection-detach = Not joined
+routing-void-controller = A surface is joined to the MIDI ports of this desk and to nothing else. What it hears comes in on an input and what it is told goes out on an output.
 routing-void-control = One of these is a control port. What arrives on one moves mappings rather than being mixed, so there is no route to make here.
 routing-void-key = This detector already reads this strip: that is what it hears when nothing is keyed into it.
 routing-void-tap = An effect cannot deliver into the port it runs on, which would be a feedback path.
@@ -1300,8 +1310,8 @@ routing-line-config = Settings
 routing-line-remove = Remove
 routing-show-inputs = Inputs
 routing-show-outputs = Outputs
-routing-show-control = Control ports
-routing-show-feedback = Feedback ports
+routing-show-control = Controls
+routing-show-feedback = Feedbacks
 routing-show-buses = Buses
 # A side may be emptied outright: the bar refuses nothing, and a window can be
 # narrowed to something that has since gone. What that draws is this, where the

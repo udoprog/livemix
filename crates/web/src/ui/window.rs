@@ -323,6 +323,11 @@ impl RoutingKind {
     /// does, and a stronger one**: an input is where a surface is *heard* and an
     /// output is where one is *told*, which are two halves of a conversation
     /// rather than one thing seen from two sides.
+    ///
+    /// Neither word says *port*, and that is deliberate: this switch draws the
+    /// surfaces as well as the ports they are joined to, which are the two ends
+    /// of one connection. A switch that could show one and not the other would
+    /// be a row of connections with an end missing.
     pub(crate) fn key(self, axis: RoutingAxis) -> &'static str {
         match (axis, self) {
             (RoutingAxis::From, RoutingKind::Ports) => "routing-show-inputs",

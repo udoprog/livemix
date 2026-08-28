@@ -1,3 +1,4 @@
+@use 'theme';
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -172,6 +173,57 @@
     .icon {
         height: 50%;
         opacity: 0.12;
+    }
+}
+
+// A crosspoint between a port of the desk and a surface, which is a connection
+// rather than a route.
+//
+// **A mark and not a tick, because there is no on and off.** A connection is
+// raw MIDI, or MCU, or absent, and a checkbox has nowhere to say which of the
+// first two it is -- so the cell wears the protocol's short word and a press
+// reopens the menu that set it. Empty, it is a faint plus: something can be
+// made here, which is what `.chip-dashed` says in the same words elsewhere.
+//
+// Sized by `control-height` like the toggle beside it, so a row of connections
+// and a row of ticks line up: a matrix is read by running the eye along a line,
+// and a cell of its own height is a line that steps.
+.matrix-connection {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: $border-radius-sm;
+    background: transparent;
+    color: $hint-color;
+    font: inherit;
+    font-size: $font-size-xs;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    cursor: pointer;
+
+    @include control-height;
+    @include control-height($property: width);
+    @include pressable;
+
+    .icon {
+        height: 50%;
+        opacity: 0.3;
+    }
+
+    &:hover .icon {
+        opacity: 0.7;
+    }
+
+    // Joined: the accent washed into the desk's own ground, which is what a
+    // chosen chip already wears. The word rather than a tick, since which
+    // protocol it is is the whole of what the cell says.
+    &.active {
+        background: theme.wash($primary-color, 22%, $sunken-color);
+        color: $light-text-color;
+
+        @include ring($primary-color);
     }
 }
 

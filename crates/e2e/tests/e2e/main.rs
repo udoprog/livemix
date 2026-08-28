@@ -166,6 +166,7 @@ e2e::harness! {
         a_midi_port_survives_a_reload,
         every_line_of_the_matrix_carries_an_ellipsis,
         a_surface_is_made_empty_and_given_its_ports,
+        a_surface_is_patched_from_the_matrix,
     },
     rules::{
         a_rule_can_be_asked_for_again,

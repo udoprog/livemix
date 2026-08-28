@@ -272,6 +272,13 @@ pub async fn a_pairing_with_no_route_is_drawn_and_greyed(
 
     driver.open_window("toolbar-routing").await?;
 
+    // **The surfaces off both axes first**, because this test counts voids
+    // exactly and every session seeds a surface: a surface's line is voided
+    // against everything but a MIDI port, so leaving it on would add squares
+    // that have nothing to do with the rule being measured here.
+    driver.press_nth(FROM_CONTROL, 0).await?;
+    driver.press_nth(TO_CONTROL, 0).await?;
+
     // The input feeds the bus, the bus delivers to the output, and the input
     // reaches the output on its own.
     driver.wait_count(SEND_CELL, 1).await?;
@@ -304,6 +311,11 @@ const FROM_PORTS: &str = "[data-test='routing-from-ports']";
 const FROM_BUSES: &str = "[data-test='routing-from-buses']";
 const TO_PORTS: &str = "[data-test='routing-to-ports']";
 const TO_BUSES: &str = "[data-test='routing-to-buses']";
+/// The third kind: the surfaces and the ports they are joined to. Every session
+/// seeds a surface, so this is on and standing on both axes unless a test says
+/// otherwise; see `a_surface_is_made_empty_and_given_its_ports`.
+const FROM_CONTROL: &str = "[data-test='routing-from-control']";
+const TO_CONTROL: &str = "[data-test='routing-to-control']";
 
 /// **Each side of the matrix answers on its own, and every press answers.**
 ///
@@ -328,6 +340,13 @@ pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
     add_ports(driver, 1, 1).await?;
 
     driver.open_window("toolbar-routing").await?;
+
+    // **The surfaces off both axes first**, because this test is about the
+    // ports and the buses and about a side being emptied: every session seeds a
+    // surface, which stands on both axes under a third kind, so a side would
+    // never come out empty however many of the other two were given up.
+    driver.press_nth(FROM_CONTROL, 0).await?;
+    driver.press_nth(TO_CONTROL, 0).await?;
 
     // Everything, which is what a window that has never been told otherwise
     // shows: the direct crosspoint, and both sides of the one bus a fresh
@@ -357,9 +376,8 @@ pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
     driver.wait_count(DELIVER_CELL, 0).await?;
     driver.wait_count(DIRECT_CELL, 1).await?;
 
-    // A side down to its last kind gives that one up like any other: the To side
-    // gave up its buses above, so this empties it. Nothing is refused, and every
-    // button on the bar goes on saying what it says.
+    // A side down to its last kind gives that one up like any other. Nothing is
+    // refused, and every button on the bar goes on saying what it says.
     ensure!(
         driver.find_one_by(TO_PORTS).await?.enabled().await?,
         "the bar refused a side's last kind"
@@ -1157,6 +1175,108 @@ pub async fn a_surface_is_made_empty_and_given_its_ports(
     // And removing the surface unsays every connection at once.
     driver.press_nth(CONTROLLER_REMOVE, mine).await?;
     driver.wait_count(CONTROLLER, before).await?;
+
+    Ok(())
+}
+
+/// Every press a crosspoint between a port and a surface carries.
+const CONNECTION_CELL: &str = "[data-test='routing-connection']";
+const CONNECTION_JOINED: &str = "[data-test='routing-connection'].active";
+const CONNECTION_PROTOCOL: &str = "[data-test='routing-connection-protocol']";
+const CONNECTION_DETACH: &str = "[data-test='routing-connection-detach']";
+const ADD_CONTROLLER: &str = "[data-test='routing-add-controller']";
+
+/// **A surface is patched from the matrix, which is where everything else on
+/// this desk is patched.**
+///
+/// The controllers page can do this too and is where a surface is *named*. What
+/// the matrix adds is the reading: a surface on both axes, so which ports it
+/// hears and which it is told through is read off the same rectangle as every
+/// other connection on the desk rather than out of a list in another window.
+///
+/// **A menu and not a tick**, which is the whole shape of the cell. A
+/// connection is raw MIDI, or MCU, or absent — three answers, where a checkbox
+/// has two — so the press opens the protocols and the cell then wears the one
+/// it was given. Changing to the other is the same press again, and so is
+/// taking it away.
+#[tracing::instrument(skip_all)]
+pub async fn a_surface_is_patched_from_the_matrix(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // A MIDI input for it to hear on, made the way the matrix makes one.
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.context_click().await?;
+    driver.wait_count(ADD_MIDI, 1).await?;
+    driver.find_one_by(ADD_MIDI).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    // Counted before, because every session seeds a surface of its own so that
+    // the fixture's traffic is read by something; see
+    // `a_surface_is_made_empty_and_given_its_ports`.
+    let before = driver.find_all(By::Css(CONNECTION_CELL)).await?.len();
+
+    // **The surface is made from the matrix**, which is the press beside the
+    // one that makes a port: a matrix that could patch a surface but not make
+    // one would send somebody to another window to start what they finish here.
+    driver.press_nth(ADD_CONTROLLER, 0).await?;
+
+    // A new surface is a new line on *both* axes, so the rectangle grows by
+    // more than one cell. What matters is that it grew.
+    let after = driver.find_all(By::Css(CONNECTION_CELL)).await?.len();
+    ensure!(
+        after > before,
+        "adding a surface put no crosspoints on the matrix: {before} then {after}"
+    );
+
+    // Nothing is joined yet, which is what makes the counts below mean
+    // something.
+    driver.wait_count(CONNECTION_JOINED, 0).await?;
+
+    // **Joined, by picking a protocol.** The menu is where the answer is given;
+    // the cell is where it is read back.
+    driver.press_nth(CONNECTION_CELL, 0).await?;
+    driver.press_nth(CONNECTION_PROTOCOL, 0).await?;
+    driver.wait_count(CONNECTION_JOINED, 1).await?;
+
+    let raw = driver
+        .find_one_by(CONNECTION_JOINED)
+        .await?
+        .attr("data-protocol")
+        .await?;
+
+    // **Changed to the other**, which is the same press again: a connection is
+    // not remade to be read differently.
+    driver.press_nth(CONNECTION_JOINED, 0).await?;
+    driver.press_nth(CONNECTION_PROTOCOL, 1).await?;
+    driver.wait_count(CONNECTION_JOINED, 1).await?;
+
+    let mcu = driver
+        .find_one_by(CONNECTION_JOINED)
+        .await?
+        .attr("data-protocol")
+        .await?;
+
+    ensure!(
+        raw != mcu,
+        "the cell read {raw:?} for both protocols, so it is not saying which one it is"
+    );
+
+    // And detached from the same menu, since taking the mark away is the third
+    // thing that one question answers.
+    driver.press_nth(CONNECTION_JOINED, 0).await?;
+    driver.press_nth(CONNECTION_DETACH, 0).await?;
+    driver.wait_count(CONNECTION_JOINED, 0).await?;
+
+    // The crosspoint is still there to join again: detaching unsays the
+    // connection and leaves the port and the surface where they were.
+    driver.wait_count(CONNECTION_CELL, after).await?;
 
     Ok(())
 }
