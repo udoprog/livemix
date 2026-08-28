@@ -1,16 +1,5 @@
 //! The marks that sit beside a label and say something on hover: what a setting
 //! does, why a value will not be accepted, and why one cannot be saved.
-//!
-//! A dialog that states every setting's rationale underneath it is read once
-//! and skipped over ever after, and the prose is what pushes the controls apart
-//! in the meantime. The sentence is therefore kept a hover away from the label
-//! it explains rather than set permanently under the control it applies to.
-//!
-//! The three are one component with a different tint and glyph each, for the
-//! reason a strip's buttons are one `Block`: what they *are* is a mark against
-//! something with a sentence behind it, and drawing that twice is two of them
-//! drifting apart. What differs is the only thing that should: whether the
-//! sentence is an explanation, a refusal, or a question about who wins.
 
 use web_sys::HtmlElement;
 use yew::prelude::*;
@@ -20,23 +9,14 @@ use crate::ui::{PortalHost, popover};
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
-    /// The sentence to show, already translated: a hint is as often composed
-    /// from the model as it is looked up by key.
     pub(crate) text: AttrValue,
 }
 
 /// What a mark is saying, which decides how loudly it says it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    /// An explanation of the control beside it. Dimmed: one sits in nearly
-    /// every label, and a column of bright marks would compete with them.
     Help,
-    /// What is in the field cannot be stored. Not dimmed: a refusal nobody
-    /// notices is a field that quietly forgets what was typed into it.
     Mistake,
-    /// What is stored moved while this was being typed. Its own kind rather
-    /// than a second `Mistake`, because nothing here is wrong: there are two
-    /// answers and the question is which of them wins.
     Conflict,
 }
 
@@ -74,23 +54,15 @@ struct MarkProps {
 }
 
 pub(crate) enum Msg {
-    /// The pointer entered or left the trigger.
     Hover(bool),
-    /// The trigger gained or lost focus, which is how it is opened without a
-    /// pointer, and how it is opened and dismissed by touch.
     Focus(bool),
 }
 
 struct Mark {
-    /// The trigger, measured directly so placement never depends on event
-    /// targets, which are unreliable under Yew's delegated dispatch.
     anchor: NodeRef,
     bubble: NodeRef,
     hover: bool,
     focus: bool,
-    /// The bubble's `(width, height)` at its last placement, compared after
-    /// each render to decide whether to re-place. Position is what `place`
-    /// itself writes, so comparing size avoids a re-place feedback loop.
     placed: Option<(f64, f64)>,
     errors: ErrorSink,
     portal: PortalHost,
@@ -105,12 +77,6 @@ impl Mark {
     }
 
     /// The bubble, drawn through the [`PortalHost`] rather than beside the mark.
-    ///
-    /// A bubble clamped past the edge of the window it belongs to would
-    /// otherwise be painted underneath whatever window is in front of that one;
-    /// see `PortalHost` for why. The placement is unaffected either way:
-    /// `popover::place` writes its coordinates onto the bubble's own style, so
-    /// none of them are inherited from where the bubble sits.
     fn bubble(&self, text: &AttrValue, kind: Kind) -> Html {
         if !self.open() {
             return Html::default();
