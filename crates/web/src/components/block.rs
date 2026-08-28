@@ -1,12 +1,4 @@
 //! One pressable block, and the row that holds a run of them.
-//!
-//! Lifted out of [`crate::components::Strip`], which is where it was written and
-//! where the argument for it is made: every button on a strip is the same
-//! object, differing only in a colour and a glyph, so the geometry is stated
-//! once and each button says only what it is for. It lives here now because the
-//! control surface draws the same buttons for controls it has borrowed, and a
-//! second copy of that geometry is precisely the nine-ways-to-drift problem this
-//! type was made to end.
 
 use web_sys::{KeyboardEvent, MouseEvent};
 use yew::prelude::*;
@@ -15,62 +7,20 @@ use crate::Global;
 use crate::components::ControlAddress;
 
 /// One pressable block, and the whole of what one is.
-///
-/// Every button is the same object: a block an input tall, centred, rounded, and
-/// tinted by what it does. What differs between the config button, the mute, the
-/// removal and the rest is a colour and a glyph, so that is all each one states:
-/// the `purpose` class is what the stylesheet tints from, and the shape is
-/// written once. Ten separate elements said the same geometry ten times and
-/// could disagree about it in nine ways.
 pub(crate) struct Block {
-    /// The class the stylesheet tints and the reader tells them apart by.
     purpose: &'static str,
-    /// The `data-test` a browser test finds it with. The class would do, but a
-    /// class is a styling decision and can be restyled out from under a test.
     test: &'static str,
     title: AttrValue,
-    /// The glyph, for a button whose whole label is one. `None` for the three
-    /// that spell themselves out: mute, solo, and FX with its count.
     icon: Option<&'static str>,
-    /// Whatever is inside it, for the buttons that are not a bare glyph.
     body: Html,
-    /// Lit, because what it switches is on.
     active: bool,
-    /// Whether being lit means being *pressed*, which is a narrower thing: a
-    /// button that switches something says so to a screen reader, and one that
-    /// opens a window or arms a prompt does not, however it is drawn.
     toggle: bool,
-    /// Present but with nothing to act on, so drawn and not pressable.
     unavailable: bool,
-    /// Pressed only when there is something behind it. Absent for the marker
-    /// that is only ever read.
     onclick: Option<Callback<MouseEvent>>,
-    /// Set when the block itself needs holding onto: the removal prompt hangs
-    /// off its own button.
     anchor: Option<NodeRef>,
-    /// A class beyond the purpose and the states above, for the one button
-    /// whose glyph carries its own colour.
     extra: Option<&'static str>,
-    /// Takes whatever the row has left over, rather than an equal share of it.
-    ///
-    /// A row of blocks divides the line between them, which is right on a strip
-    /// where every block is a glyph: eight squares across a channel. It is wrong
-    /// the moment one of them carries a *name* — the name is as long as it is,
-    /// and the glyph beside it is a square whatever happens, so a half each puts
-    /// a two-word name in a box it has to be clipped into while the caret next
-    /// to it sits in four times the room it needs. See `row`, where the two
-    /// sizings meet.
     fill: bool,
-    /// Which control this button *is*, for the right-click menu to find by
-    /// walking up from whatever was pressed.
-    ///
-    /// One attribute here answers for every button on a strip at once, which is
-    /// the reason the menu is delegated from the root rather than wired per
-    /// control: a button added later is addressable by saying what it is, not by
-    /// being remembered in a list somewhere else.
     address: Option<ControlAddress>,
-    /// Whether this is the control livemix is waiting to learn a mapping onto.
-    /// See [`Block::address`], which is the only thing that sets it.
     learning: bool,
 }
 
@@ -143,9 +93,6 @@ impl Block {
     }
 
     /// Take whatever the row has left over rather than an equal share of it.
-    ///
-    /// For the blocks that carry a name: what is beside them keeps the square
-    /// every icon-only button in the application is, and this takes the rest.
     pub(crate) fn fill(mut self) -> Self {
         self.fill = true;
         self
@@ -153,17 +100,6 @@ impl Block {
 
     /// Say which control this is, so a right-click on it can be resolved — and
     /// draw it as waiting when it is the one livemix is learning.
-    ///
-    /// **The model is asked here rather than by the caller**, because the two
-    /// answers have to come from one place: the block that says which control it
-    /// is is exactly the block that has to pulse, and a caller passing the
-    /// second separately is a caller that can pass a stale one. The cost is a
-    /// borrow and a comparison of two `Copy` values per addressed block, which
-    /// is nothing beside what a strip already does per render.
-    ///
-    /// The *other* half is the caller's and cannot be taken from it: a block is
-    /// drawn by whatever component is rendering, and a component that does not
-    /// watch [`Global::on_midi_learn`] will not be rendering when this changes.
     pub(crate) fn address(mut self, address: ControlAddress, global: &Global) -> Self {
         self.address = Some(address);
         self.learning = *global.midi_learn().borrow() == Some(address);
@@ -251,20 +187,6 @@ impl Block {
 }
 
 /// A run of blocks across one line.
-///
-/// Every row on a strip is the same row: the blocks in it share the width
-/// between them, whether there are two of them or one. It is a row even for a
-/// single block so that a strip carrying one is exactly as tall there as a
-/// strip carrying two, which is the whole reason a run of strips can be read
-/// across at all.
-///
-/// **Unless one of them says it fills** ([`Block::fill`]), and then the run is
-/// sized by what its blocks hold instead: the ones that are a bare glyph keep
-/// the square width every icon-only button in the application has, and the ones
-/// with a name in them take the rest. Which of the two a row is is decided by
-/// what is *in* it rather than by the caller saying so, because it is a fact
-/// about the row's contents either way — see `row:has(> block.fill)` in
-/// `style/_controls.scss`.
 pub(crate) fn row(blocks: impl IntoIterator<Item = Block>) -> Html {
     let blocks = blocks.into_iter().map(Block::render).collect::<Vec<_>>();
 
