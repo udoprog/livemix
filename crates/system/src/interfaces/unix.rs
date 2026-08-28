@@ -10,24 +10,6 @@ use std::vec::Vec;
 use super::Interface;
 
 /// Every address this machine currently has, on interfaces that are up.
-///
-/// Answers an empty list rather than an error when it cannot ask. There is
-/// nothing a caller could do with the failure: this is a list of suggestions,
-/// and a settings page that offered none because the kernel was busy would be
-/// indistinguishable from a machine with no network, which is a state it has to
-/// be able to draw anyway.
-///
-/// Two things are deliberately left out.
-///
-/// * Interfaces that are down, because an address that cannot be bound is not a
-///   choice.
-/// * IPv6 link-local addresses, because they only mean anything alongside the
-///   interface they were found on: `fe80::1` is a different host on every
-///   link, and livemix would be storing an address that means one thing here
-///   and another after a reboot.
-///
-/// Loopback is *not* left out: it is the default, and a list that omitted it
-/// would be a list you could not choose the safe answer from.
 pub fn interfaces() -> Vec<Interface> {
     let mut out = Vec::new();
     let mut head = ptr::null_mut();
