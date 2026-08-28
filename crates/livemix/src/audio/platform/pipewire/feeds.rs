@@ -1,28 +1,19 @@
 //! Wiring a peer's stream into the port a rule says it feeds.
 //!
-//! **The control-plane half of the seam.** `network::feed` is the other half —
-//! what a cycle is handed — and between the two there is nothing in the mixer
-//! that knows the word "peer". This is where that stops being an aspiration: a
-//! stored rule is matched against the patchbay, some of what it matches is a
-//! peer's, and what comes of that is a port with a lock-free ring against it.
+//! The control-plane half of the seam; `network::feed` is the other, and between
+//! them nothing in the mixer knows the word "peer". A stored rule is matched
+//! against the patchbay, some of what it matches is a peer's, and what comes of
+//! that is a port with a lock-free ring against it.
 //!
-//! # Why this is not the graph reconciler
+//! Not the graph reconciler: `graph::reconcile_graph_links` does the same matching
+//! and then asks the daemon for a link, which a peer's port is not. That pass never
+//! sees one because it matches against its own registry snapshot while a peer is
+//! published into shared state — two passes over two snapshots, split by
+//! construction rather than by a check either could forget.
 //!
-//! `graph::reconcile_graph_links` does the same matching and then asks the
-//! daemon to make a link. A peer's port is not something the daemon has ever
-//! heard of, so that pass must never see one — and it never does, because it
-//! matches against its own registry snapshot (`graph.nodes_seen`), while a peer
-//! is published into *shared state* and nowhere else. Two passes over two
-//! snapshots, and the split is by construction rather than by a check either of
-//! them could forget.
-//!
-//! # One reader
-//!
-//! A stream has one handover and a handover has one reading end, so two rules
-//! naming the same peer port cannot both be fed: the second finds nothing to
-//! claim and is left alone. That is a real limitation rather than an oversight —
-//! what would fix it is a fan-out on the reading side, and nothing has asked for
-//! one.
+//! One reader: a stream has one handover and a handover one reading end, so two
+//! rules naming the same peer port cannot both be fed. A real limitation rather
+//! than an oversight — what would fix it is a fan-out on the reading side.
 
 use std::collections::BTreeMap;
 use std::mem;
@@ -39,13 +30,6 @@ use super::graph::DesiredLink;
 
 impl Bridge {
     /// Bring the feeds and the taps into line with what is currently wired.
-    ///
-    /// Runs only when something moved it, which is a rule being edited or a peer
-    /// saying what it offers. Both are rare and neither is in a cycle.
-    ///
-    /// **Both directions in one pass**, because they are one question asked
-    /// twice: which of this desk's ports is joined to which of a link's streams,
-    /// and which way it points.
     pub(super) fn reconcile_feeds(&mut self, client: &SharedClient) {
         if !mem::take(&mut self.feeds_dirty) {
             return;
@@ -203,16 +187,6 @@ impl Bridge {
 }
 
 /// Which of the desk's ports a link's streams are wired to, one way round.
-///
-/// Answered rather than applied, which is what makes the deciding testable: what
-/// comes back is a pair per wire, and whether it is the right set is the whole
-/// question. `index` is how a stored rule's own end — a port and a channel — is
-/// resolved to the number a cycle knows it by.
-///
-/// `direction` is the desk's own end, so [`Direction::Input`] answers what feeds
-/// this desk and [`Direction::Output`] what leaves it. One function for both,
-/// because a wire read the wrong way round is the one mistake worth making
-/// impossible to make twice.
 pub(super) fn wanted_wires<'a>(
     nodes: &BTreeMap<GlobalId, GraphNode>,
     ports: &BTreeMap<GlobalId, GraphPort>,
