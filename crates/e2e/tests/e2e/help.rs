@@ -1,9 +1,4 @@
 //! The introduction livemix puts up the first time it is opened.
-//!
-//! **Every other test in the suite starts with it answered** — it is drawn over
-//! the workspace, so nothing underneath it can be pressed. These are the two
-//! that ask for it (`tutorial` in the `harness!` list), and between them they
-//! cover the only two ways it goes away: for now, and for good.
 
 use e2e::prelude::*;
 
@@ -27,11 +22,6 @@ const SHOW_HELP: &str = "[data-test='toolbar-help']";
 
 /// **A livemix nobody has answered introduces itself**, and the introduction is
 /// prose with a picture in it rather than a paragraph of chrome.
-///
-/// The picture is the half worth asserting on: it is bundled with the frontend
-/// and named from the markdown, so an image element on the page is the whole of
-/// that path working — the list, the reference, and the `data:` URL between
-/// them. A name nothing answers for draws no element at all.
 #[tracing::instrument(skip_all)]
 pub async fn the_introduction_is_shown_over_the_workspace(
     driver: &mut TestDriver,
@@ -68,11 +58,6 @@ pub async fn the_introduction_is_shown_over_the_workspace(
 }
 
 /// **Closing it is for now; answering it is for good.**
-///
-/// The two are one gesture apart on screen and are the whole of what the stored
-/// cutoff is for, so they are asserted the only way that tells them apart: by
-/// reloading the page, which is a new browser window as far as the server is
-/// concerned.
 #[tracing::instrument(skip_all)]
 pub async fn closing_is_for_now_and_answering_is_for_good(
     driver: &mut TestDriver,
@@ -106,11 +91,6 @@ pub async fn closing_is_for_now_and_answering_is_for_good(
 }
 
 /// **Answered is not gone**: the windows menu asks for the introduction back.
-///
-/// It is the one row in that menu that does not stand for a window, and it shows
-/// the introduction *whole* — a reader who has answered it is owed nothing, so a
-/// press that only offered what was outstanding would offer nothing at all,
-/// which is exactly the reader most likely to press it.
 #[tracing::instrument(skip_all)]
 pub async fn the_introduction_can_be_asked_for_again(
     driver: &mut TestDriver,
@@ -151,13 +131,6 @@ const PAGE: &str = "[data-test='help-page'][data-page='port-matching']";
 const LINK: &str = "[data-test='help-body'] a.help-link";
 
 /// **Asked for, help is the manual: a rail of pages, and links between them.**
-///
-/// Two claims that only hold together. The rail is what makes the manual
-/// something to read rather than a page somebody was handed, and it is drawn
-/// *only* when help was asked for — what is owed is paged through instead, for
-/// the reason the module header gives. And a link from one page to another goes
-/// there rather than navigating: livemix is a mixer somebody is using, and a
-/// link that left would take a running desk off the screen.
 #[tracing::instrument(skip_all)]
 pub async fn the_manual_is_a_rail_of_pages_that_link_to_each_other(
     driver: &mut TestDriver,
@@ -230,11 +203,6 @@ const CURRENT: &str = "[data-test='help-body'] mark.help-hit-current";
 
 /// **A search runs over the whole manual and sends the reader to what it
 /// found.**
-///
-/// The claim worth holding is that it crosses *pages*: a field that only marked
-/// the page already open would be a find-in-page, and what a manual needs is the
-/// page the answer is on. So this searches for something the introduction does
-/// not contain, and asserts the panel moved to a page that does.
 #[tracing::instrument(skip_all)]
 pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
     driver: &mut TestDriver,
@@ -304,12 +272,9 @@ pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
 
     driver.wait_texts(TITLE, ["The mixer"]).await?;
 
-    // A table in the manual is a table: `display: block` on one takes it out of
-    // the layout that makes a row a row, so the scrolling is the wrapper's.
-    // Nothing shipped a table until the manual did.
-    //
-    // On the page that has them, which is reached by hand: what page a *hit* is
-    // on is a fact about the manual's prose and not something to assert against.
+    // A table in the manual is a table: `display: block` takes one out of the layout
+    // that makes a row a row, so the scrolling is the wrapper's. On the page that
+    // has them, reached by hand, since which page a hit is on is prose.
     driver
         .find_one_by("[data-test='help-page'][data-page='port-matching']")
         .await?
@@ -369,15 +334,6 @@ const DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='routing']";
 const DEMO_CELL: &str = "[data-test='help-body'] .help-demo [data-test='routing-direct-cell']";
 
 /// **A demo in the manual is the real control, on a desk that is not.**
-///
-/// The claim worth holding is that it is *live*: a page about routing can say
-/// what a matrix is, and what it cannot do in prose is let somebody press a cell
-/// and see the tick appear. It works because of a rule the frontend already
-/// follows — a mutator applies to the local model first and sends second — so a
-/// `Global` with no channel behind it is not an inert one.
-///
-/// And that it is a desk of its own: the mixer behind the panel is untouched by
-/// anything pressed here.
 #[tracing::instrument(skip_all)]
 pub async fn a_demo_in_the_manual_is_the_real_control(
     driver: &mut TestDriver,
@@ -431,14 +387,6 @@ const RULES_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='rules']"
 const GRAPH_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='inspector']";
 
 /// **A rule can be written in the manual, and it matches a real graph.**
-///
-/// Two things had to be true for that, and neither was. Adding is the one edit a
-/// browser does *not* apply itself — the server names the new thing — so the
-/// press did nothing at all on a model with no server behind it, and there was
-/// no graph to match against even if it had. So the demo names its own
-/// (`Global::detached`) and the desk carries the very nodes the page's examples
-/// name, which is what makes an example on that page something a reader can try
-/// rather than something they have to believe.
 #[tracing::instrument(skip_all)]
 pub async fn a_rule_can_be_written_in_the_manual(
     driver: &mut TestDriver,
@@ -526,17 +474,6 @@ pub async fn a_rule_can_be_written_in_the_manual(
 }
 
 /// **The inspector is narrowed by a rule, not by a search over its text.**
-///
-/// It is the reference a rule is written against, so the way to ask which of
-/// these a rule would catch is to write the rule — matched by the same
-/// `Rule::is_match` the server matches with, against the same properties listed
-/// underneath. A substring search would answer a different question: the rule
-/// finds one device, the word finds every port of it and every stream that
-/// mentions it.
-///
-/// Read on the manual's own inspector, for the reason every other graph test
-/// here is: `e2e::run` starts livemix `without_audio`, so the demo's is the only
-/// graph in the suite.
 #[tracing::instrument(skip_all)]
 pub async fn the_inspector_is_narrowed_by_a_rule(
     driver: &mut TestDriver,
@@ -622,15 +559,6 @@ pub async fn the_inspector_is_narrowed_by_a_rule(
 }
 
 /// **A rule tried out in the inspector is given to a channel from there.**
-///
-/// Which is the whole reason the field is in this window: a rule tried against
-/// every node on the machine at once and found to catch the right ones is one
-/// somebody wants to keep, and keeping a rule means putting it on a channel. It
-/// used to mean opening the rules window, aiming it at a port picked before the
-/// rule was written, and typing the rule out again.
-///
-/// The menu is two faces because the desk is: a strip, and then which side of
-/// it, only where there is a side to ask about.
 #[tracing::instrument(skip_all)]
 pub async fn a_rule_tried_in_the_inspector_is_given_to_a_channel(
     driver: &mut TestDriver,
@@ -708,17 +636,6 @@ pub async fn a_rule_tried_in_the_inspector_is_given_to_a_channel(
 }
 
 /// **A row of the patchbay reaches what the device behind it publishes.**
-///
-/// A patchbay draws conclusions — a name and a run of ticks — and the inspector
-/// draws the reasons. Getting from one to the other meant opening the inspector
-/// by hand and finding the same device again in a list of everything on the
-/// machine, then reading a property off it and writing a rule out somewhere
-/// else again. The press carries the rule: the window opens narrowed to that
-/// device, by the very rule a link to it would be made of.
-///
-/// The press is in the manual's patchbay, which is the only graph this suite
-/// has; the window it opens is the application's own, since a demo replaces the
-/// model and nothing else.
 #[tracing::instrument(skip_all)]
 pub async fn the_patchbay_reaches_the_inspector_by_a_rule(
     driver: &mut TestDriver,
@@ -802,20 +719,6 @@ const DEMO_TICK: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'
 const DEMO_ON: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] .link-toggle.on";
 
 /// **A link somebody else made is a third state, and pressing it adopts it.**
-///
-/// The case this is about is the common one: a desktop, a patchbay or `pw-link`
-/// has wired something into a livemix port, so the signal really is travelling
-/// and livemix has no rule saying it should be. Drawn as an empty cell that
-/// would be a lie — the port would read as unwired while audio went through it
-/// — and drawn as a tick it would be a promise livemix does not keep, since
-/// nothing puts that link back once the device goes.
-///
-/// The press writes the exact rule, which is the same press an empty cell
-/// carries; the server's own reconciler is what then takes the hand-made link
-/// down as it makes the rule's. Only the first half of that is visible here: a
-/// demo has no server, and `e2e::run` starts livemix `without_audio`, so the
-/// real window has no graph to wire. What is asserted is the state and the
-/// gesture, which is the whole of what a browser decides.
 #[tracing::instrument(skip_all)]
 pub async fn the_patchbay_offers_to_adopt_a_link_somebody_else_made(
     driver: &mut TestDriver,
@@ -870,18 +773,6 @@ pub async fn the_patchbay_offers_to_adopt_a_link_somebody_else_made(
 }
 
 /// **A port is one column of the patchbay until it is opened out.**
-///
-/// The links windows drew a column per *channel*, so a desk of stereo ports was
-/// a matrix with twice as many columns as it had strips — the very fault the
-/// routing matrix was taken apart to fix, in the window beside it. A port is one
-/// column now, with the same press on the cell carrying its name, and a tick on
-/// a collapsed column patches every channel under it: wiring a device into a
-/// stereo strip is one press, and both sides of it go to the same place.
-///
-/// Read on the manual's own patchbay, for the reason the tests around it are:
-/// `e2e::run` starts livemix `without_audio`, so the real window has no graph to
-/// wire and no rows to draw. The demo is the same component on a made-up
-/// machine, and the desk it is played on has one stereo input for exactly this.
 #[tracing::instrument(skip_all)]
 pub async fn a_port_is_one_column_of_the_patchbay_until_it_is_opened(
     driver: &mut TestDriver,
@@ -948,18 +839,6 @@ pub async fn a_port_is_one_column_of_the_patchbay_until_it_is_opened(
 
 /// **And a node out in the graph is one row until it is opened**, with the
 /// pairing a press on a collapsed crosspoint writes being the natural fold.
-///
-/// The rows were one per *port* a node publishes, which is the longer axis of
-/// the two: a machine of stereo devices was a matrix as deep as it had
-/// endpoints, and patching a device into a strip was two presses in two rows
-/// that are only ever pressed together. The press is the one the columns carry,
-/// on the name that already heads the run.
-///
-/// **The fold is what makes one press on a collapsed pairing honest**: a stereo
-/// device into a stereo strip lands FL on L and FR on R, so opening either side
-/// afterwards reads back a diagonal and not a square. That is `ChannelMap::fold`'s
-/// own rule — the one the mixer applies before a map is set on a link — said
-/// over ports and channels instead of two channel layouts.
 #[tracing::instrument(skip_all)]
 pub async fn a_node_is_one_row_of_the_patchbay_until_it_is_opened(
     driver: &mut TestDriver,
@@ -982,12 +861,9 @@ pub async fn a_node_is_one_row_of_the_patchbay_until_it_is_opened(
 
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
-    // Four nodes on the demo graph publish into this side, and each is one row:
-    // nine endpoints between them, none of which is a row of its own yet. One
-    // head, and it is the webcam's: a node publishing a single port is drawn a
-    // port at a time whatever the set says, since a row calling one port a whole
-    // device would say less than the port's own name does. The three with
-    // something to collapse have none.
+    // Four nodes publish into this side, one row each, nine endpoints between them.
+    // One head, the webcam's: a node publishing a single port is drawn a port at a
+    // time whatever the set says.
     driver.wait_count(DEMO_ROW, 4).await?;
     driver.wait_count(DEMO_ROW_HEAD, 1).await?;
     driver.wait_count(OPEN_NODE, 4).await?;
@@ -1052,16 +928,6 @@ pub async fn a_node_is_one_row_of_the_patchbay_until_it_is_opened(
 const DEMO_METER: &str = "[data-test='help-body'] .help-demo line-meter .cover";
 
 /// **A demo has something going through it.**
-///
-/// A meter reading nothing beside the paragraph explaining what a meter is reads
-/// as a mixer that is not working, which is the wrong lesson for a manual to be
-/// teaching in passing. Everything else about a demo is the real component on a
-/// model that happens to be made up; the levels are the one part of that model
-/// that is not stored anywhere but *arrives*, so the demo states them itself.
-///
-/// Asserted as movement rather than as a number: what is drawn at any one moment
-/// is the meter's own ballistics, and what has to be true is that it is being
-/// given something to follow.
 #[tracing::instrument(skip_all)]
 pub async fn a_demo_has_something_going_through_it(
     driver: &mut TestDriver,
@@ -1105,28 +971,6 @@ pub async fn a_demo_has_something_going_through_it(
 
 /// **A node's name fills the column, is set against the right of it, and what is
 /// past the cap wraps rather than being cut.**
-///
-/// A node is named by whatever published it, and what the graph publishes is a
-/// device description — *Built-in Audio Analog Stereo* — so the patchbay's name
-/// column was as wide as the longest name on the machine and the ticks the
-/// matrix is *for* were pushed off the side of the panel.
-///
-/// The cap alone was not the answer: ellipsed, a machine with two of anything
-/// showed a column of identical stubs, since what tells one device from another
-/// is usually the end of its name. A group head stands beside a whole run of
-/// ports, so it has room to grow down that a single-line head does not.
-///
-/// **And the cap is on the column, not on the name in it.** A row that is a
-/// whole device spans *both* columns of names — there is no port to name beside
-/// it — so a name held to the width of one of them wrapped with the other
-/// standing empty next to it. What is capped is how wide the column may get;
-/// what the name then takes is the column.
-///
-/// Read on the manual's own patchbay, because that is the only place in this
-/// suite where there is a graph to draw: `e2e::run` starts livemix
-/// `without_audio`, so the real window has no nodes in it. The demo's are the
-/// same component drawing the same markup against a made-up machine, and one of
-/// them is deliberately long enough to need a second line.
 #[tracing::instrument(skip_all)]
 pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
     driver: &mut TestDriver,
@@ -1203,12 +1047,9 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
         insets.push(head.width - name.width);
     }
 
-    // **Every one of them leaves the same, which is what says they fill.** A box
-    // as wide as its own name leaves whatever that name did not use, so names of
-    // three lengths leave three different amounts; a box that has taken its
-    // column leaves the cell's own padding and nothing else, whatever it says.
-    // The padding is not spelled here — what is asserted is that it is the same
-    // for all of them, which is the claim.
+    // Every one of them leaves the same, which is what says they fill: a box as wide
+    // as its own name would leave three different amounts for three lengths. The
+    // padding is not spelled here, only that it is the same for all.
     let nearest = insets.iter().copied().fold(f64::INFINITY, f64::min);
     let furthest = insets.iter().copied().fold(0.0f64, f64::max);
 
@@ -1246,11 +1087,8 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
          from the right of their column, so they are not set against one edge"
     );
 
-    // **And one of them is actually on more than one line**, or none of this
-    // proves the cap does anything: short names sit inside any cap there is, and
-    // a test that only asked whether they fitted would pass with the cap taken
-    // off. The demo's interface is named the way a real one is, at a line's
-    // length.
+    // And one of them is actually on more than one line, or none of this proves the
+    // cap does anything: short names sit inside any cap there is.
     //
     // Read with its node **opened**, which is where a name is held to one column
     // rather than to the two a whole device spans: that is the case the cap is
@@ -1294,19 +1132,6 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
 
 /// **The press that opens a run stands in a column of its own, and everything
 /// on a row stands in the middle of it.**
-///
-/// The two go together because they are the same fault: a name here is capped
-/// and wraps, so a row is as tall as whatever its device is called and as wide
-/// as however much of the cap that name used. A press drawn inside the name
-/// cell was therefore at a different place on every row — a run of devices was
-/// a run of presses scattered across the column, and the one thing a column of
-/// controls is read by is being able to run a finger down it. A tick left at the
-/// top of a row two lines tall came loose from the name it answers to in the
-/// same way.
-///
-/// Read on the manual's own patchbay, for the reason the test above is: the
-/// suite's livemix runs `without_audio`, so this is the only graph there is to
-/// draw, and one of its devices is deliberately named at a line's length.
 #[tracing::instrument(skip_all)]
 pub async fn the_presses_that_open_a_run_stand_in_a_column_of_their_own(
     driver: &mut TestDriver,
