@@ -1,48 +1,8 @@
 //! How a strip's fader maps its travel onto a linear gain.
-//!
-//! **Here rather than in the frontend, because more than one thing rides a
-//! fader now.** The mixing surface has always had this curve; a desktop volume
-//! widget has one too, and a panel slider that ran linearly in gain while the
-//! surface ran on the taper below would put the same channel in two places at
-//! once — the strip at unity and the slider three quarters of the way up, each
-//! insisting it was right. So the curve is one piece of code, in the crate both
-//! ends already share, exactly as [`crate::peak_level`] is.
-//!
-//! The taper is fine where a fader is ridden and coarse down towards silence,
-//! which is what a real fader's travel does: the top third of it is the ten
-//! decibels either side of unity, and the bottom tenth runs from -60 dB down to
-//! the point where a signal has stopped being one.
 
 use core::ops::Range;
 
 /// Where a fader gives up and calls it silence.
-///
-/// **Every segment is linear in decibels, this one included**, which it was not:
-/// the bottom stretch used to approach `-inf` logarithmically, so the first step
-/// off silence was already -64 dB and the whole of the bottom seven per cent of
-/// the travel was four decibels and then a cliff. What a hand found there was a
-/// fader that did nothing until it hit the end and went quiet.
-///
-/// **Twenty-four bits down, because that is where the numbers run out rather
-/// than where a converter does.** It was -120, on the argument that no
-/// analogue-to-digital hardware reaches further, so nothing could have
-/// *produced* a quieter signal. That is true of a recording and beside the point
-/// in a mixer: what a fader pulls down is not a converter's output but a mix,
-/// and everything past the first gain stage lives in `f32` with far more range
-/// than the thing that fed it. A digital path is not bounded by the noise floor
-/// of the hardware at its edge.
-///
-/// So it is the format's own floor — 6.02 dB a bit — which is also the one
-/// number here that explains itself: -144 is recognisably twenty-four bits,
-/// where -120 was a figure that had to be looked up to be understood, and duly
-/// was.
-///
-/// It costs a little resolution and nothing else. The taper spends knob `0..70`
-/// on this segment either way, so a step down here is 1.2 dB rather than 0.86 —
-/// in the stretch nobody rides a fader in. Nothing stored moves: a gain is
-/// written down as a linear gain and not as a position, so the same fader
-/// carries the same level across the change and only sits a hair differently on
-/// its own scale.
 pub const FADER_SILENCE_DB: f32 = -144.0;
 
 /// One stretch of a fader's travel, and the decibels it spans.
@@ -59,9 +19,6 @@ impl Step {
 }
 
 /// The travel of a strip's fader, in decibels.
-///
-/// The last segment reaches past unity: a fader is ridden up as well as down,
-/// and a channel that has to be boosted has nowhere else to be boosted from.
 pub static FADER_STEPS: &[Step] = &[
     Step::new(0..70, FADER_SILENCE_DB..-60.0),
     Step::new(70..290, -60.0..-30.0),
@@ -75,20 +32,9 @@ pub static FADER_STEPS: &[Step] = &[
 pub const FADER_UNITY: u32 = 760;
 
 /// The top of a fader's travel: where [`FADER_STEPS`] ends.
-///
-/// Stated once because more than one thing needs it — the range element the
-/// strip drives, anything reading a fader position back as a fraction of its
-/// throw, and the desktop slider, which is that fraction. Two numbers saying how
-/// long the travel is would be one of them left behind the first time the table
-/// is relaid.
 pub const FADER_MAX: u32 = 1000;
 
 /// Map an integer knob position to a linear gain.
-///
-/// **The bottom of the travel is silence and the rest is one rule.** Every
-/// segment interpolates linearly in decibels, so what is left of the special
-/// cases is the one position that is not a level at all; see
-/// [`FADER_SILENCE_DB`].
 pub fn to_gain(knob: u32, steps: &[Step]) -> f32 {
     let knob = knob.clamp(0, FADER_MAX);
 
@@ -150,18 +96,11 @@ pub fn from_gain(gain: f32, steps: &[Step]) -> u32 {
 
 /// A fader position as the fraction of its travel a desktop slider is, in
 /// `0.0..=1.0`.
-///
-/// The one place a gain becomes a slider position, so a panel and the surface
-/// cannot come to disagree about where a channel's fader is.
 pub fn gain_to_slider(gain: f32) -> f64 {
     f64::from(from_gain(gain, FADER_STEPS).min(FADER_MAX)) / f64::from(FADER_MAX)
 }
 
 /// And back: what a slider dragged to `position` asks the fader to be.
-///
-/// A position outside the slider's own travel is clamped rather than refused: a
-/// panel is somebody else's code, and the honest reading of "past the end" is
-/// the end.
 pub fn slider_to_gain(position: f64) -> f32 {
     let knob = (position.clamp(0.0, 1.0) * f64::from(FADER_MAX)).round() as u32;
     to_gain(knob, FADER_STEPS)
@@ -179,12 +118,6 @@ mod tests {
     }
 
     /// **The bottom of the travel is a fade, not a cliff.**
-    ///
-    /// It approached silence logarithmically, so one step off the bottom was
-    /// already -64 dB and the remaining sixty-nine steps of the segment covered
-    /// the four decibels up to -60: what a hand found down there was a fader
-    /// that did nothing at all until it hit the end and went quiet. Every
-    /// segment is linear in decibels now, and this is the one that was not.
     #[test]
     fn the_bottom_of_the_travel_fades_rather_than_falling_off() {
         let db = |knob| to_gain(knob, FADER_STEPS).log10() * 20.0;
