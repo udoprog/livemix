@@ -1,10 +1,4 @@
 //! Keying a detector off another strip, from the effects window.
-//!
-//! A sidechain is the one thing in that window which is not built from a
-//! parameter descriptor (it is a *link*, naming a source, the point on that
-//! source it is tapped at, and the channels it folds), so it is also the one
-//! nothing else in the panel covers. These press what a hand would press: unlock
-//! the surface, make the ports, open a strip's effects, and wire the detector.
 
 use e2e::TestDriver;
 use e2e::prelude::*;
@@ -61,10 +55,6 @@ fn slot(kind: &str) -> String {
 
 /// The press that opens the link, the sources it offers, and the tap point
 /// under them.
-///
-/// The point is a `TapSelect` like every other tap point in the application, so
-/// it is one button in the link's menu with the four points behind *it* — which
-/// is why `TAP_PICK` and `TAP` are two selectors rather than one.
 const SIDECHAIN: &str = "[data-test='plugin-sidechain']";
 const SOURCE: &str = "[data-test='plugin-source']";
 const TAP_PICK: &str = "[data-test='plugin-sidechain-tap']";
@@ -92,18 +82,12 @@ const TAP_OFF: &str = "[data-test='routing-tap-cell'] .link-toggle.off";
 const PLUGIN_OUTPUT: &str = "[data-test='plugin-output']";
 
 /// Make `count` input ports, leaving the surface locked again afterwards.
-///
-/// Ports are livemix's to name, so they come back `input1`, `input2`, and so on
-/// in the order they were asked for.
 async fn add_inputs(driver: &mut TestDriver, count: usize) -> Result<()> {
     add_ports(driver, count, 0).await
 }
 
 /// Make `inputs` input ports and `outputs` output ports, leaving the surface
 /// locked again afterwards.
-///
-/// Ports are livemix's to name, so they come back `input1`, `output1`, and so on
-/// in the order they were asked for.
 async fn add_ports(driver: &mut TestDriver, inputs: usize, outputs: usize) -> Result<()> {
     driver.find_one_by(EDIT).await?.click().await?;
 
@@ -142,14 +126,6 @@ async fn open_link(driver: &mut TestDriver) -> Result<()> {
 }
 
 /// Press Add, take the first gap it reveals, then pick a kind from the menu.
-///
-/// The first gap is the head of the pre-fader chain, which always exists: an
-/// empty chain still has the one gap either side of its fader. Which gap it is
-/// does not matter to these tests; that it is *a* gap, and that the effect
-/// lands, is what they are about.
-///
-/// Each step is waited for rather than assumed: the gaps appear on the render
-/// after Add, and the menu is placed only once it has been measured.
 async fn add_plugin(driver: &mut TestDriver, kind: &str) -> Result<()> {
     let pick = pick(kind);
     raise_chain(driver).await?;
@@ -161,15 +137,6 @@ async fn add_plugin(driver: &mut TestDriver, kind: &str) -> Result<()> {
 }
 
 /// Bring the chain rail back to the front of the box it is in.
-///
-/// The rail and an effect's own window are two windows on purpose, and a window
-/// opened into a side dock joins the box already there — so opening an effect
-/// puts the rail behind it as a tab, and the rail's Add button leaves the page
-/// with it. Pressing that tab is what a hand would do, and it is what has to
-/// happen before there is a gap to aim at.
-///
-/// Silent when there is no tab strip yet: one window in a box has nothing to
-/// take turns with, which is the state the first effect is added from.
 async fn raise_chain(driver: &mut TestDriver) -> Result<()> {
     for tab in driver.find_all(By::Css(CHAIN_TAB)).await? {
         tab.click().await?;
@@ -179,9 +146,6 @@ async fn raise_chain(driver: &mut TestDriver) -> Result<()> {
 }
 
 /// Open one effect's own window, which is what a press on its slot does.
-///
-/// Adding an effect no longer puts its controls on screen: the rail says where
-/// it went, and the controls are a window of their own that is asked for.
 async fn open_plugin(driver: &mut TestDriver, kind: &str) -> Result<()> {
     let slot = slot(kind);
     driver.wait_count(&slot, 1).await?;
@@ -200,10 +164,6 @@ async fn link_text(driver: &TestDriver) -> Result<String> {
 }
 
 /// Only a plugin that declares a sidechain input is offered one.
-///
-/// The descriptor decides this, so the equalizer half is not a formality: it is
-/// what catches the link being drawn for every plugin the moment the check moves
-/// or the descriptor changes shape.
 #[tracing::instrument(skip_all)]
 pub async fn only_a_detector_is_offered_a_sidechain(
     driver: &mut TestDriver,
@@ -231,10 +191,6 @@ pub async fn only_a_detector_is_offered_a_sidechain(
 }
 
 /// The menu offers every other input port, and never the strip it is on.
-///
-/// Keying a plugin off the port it is running on is the same thing as not keying
-/// it at all, and the server answers such a request with "none", so offering it
-/// would be a control whose every use silently undid itself.
 #[tracing::instrument(skip_all)]
 pub async fn a_plugin_is_not_offered_the_strip_it_runs_on(
     driver: &mut TestDriver,
@@ -268,11 +224,6 @@ pub async fn a_plugin_is_not_offered_the_strip_it_runs_on(
 }
 
 /// Making a link says so on the press, and the press is what the link reads as.
-///
-/// The server never reports a change back to the client that made it, so this is
-/// also the assertion that the local model was updated by the same press that
-/// sent the request: the bug this frontend produces over and over, where an
-/// edit reaches every other browser and not the surface that made it.
 #[tracing::instrument(skip_all)]
 pub async fn keying_a_compressor_off_another_port_says_so(
     driver: &mut TestDriver,
@@ -309,10 +260,6 @@ pub async fn keying_a_compressor_off_another_port_says_so(
 
 /// A link carries where on the source it is tapped, and the two move
 /// independently.
-///
-/// Which strip is only half of a link: a key taken ahead of that strip's fader
-/// follows what the source is, and one taken after it follows what the source is
-/// contributing. Re-picking the source must not quietly reset that.
 #[tracing::instrument(skip_all)]
 pub async fn a_link_carries_where_it_is_tapped(
     driver: &mut TestDriver,
@@ -363,11 +310,6 @@ pub async fn a_link_carries_where_it_is_tapped(
 }
 
 /// The matrix window makes and breaks the same links the effects window does.
-///
-/// A column there is one-hot, because a plugin has one detector: ticking a cell
-/// moves the link rather than adding one, and ticking the one already on breaks
-/// it. That is the whole of what separates this grid from the routing matrix it
-/// is drawn like, so it is what the test presses.
 #[tracing::instrument(skip_all)]
 pub async fn the_matrix_makes_and_breaks_a_link(
     driver: &mut TestDriver,
@@ -420,12 +362,6 @@ pub async fn the_matrix_makes_and_breaks_a_link(
 
 /// The tap grid delivers a plugin output to an output port, and is a grid of
 /// free toggles rather than a one-hot one.
-///
-/// That contrast is the whole of what separates the two grids in this window: a
-/// detector has one input, so its column moves; an output is a source like any
-/// other here, so it may feed as many destinations as it is pointed at. Pressing
-/// a second cell in the same row and finding the first still on is what says the
-/// difference is real rather than a heading.
 #[tracing::instrument(skip_all)]
 pub async fn the_matrix_taps_a_plugin_output_into_ports(
     driver: &mut TestDriver,
@@ -464,10 +400,6 @@ pub async fn the_matrix_taps_a_plugin_output_into_ports(
 }
 
 /// Only a plugin with more than one output is asked which one the chain carries.
-///
-/// A control offering a single choice is a question with one answer, so a
-/// compressor does not get one: the same rule that keeps the key off an
-/// equalizer, from the other end of the plugin.
 #[tracing::instrument(skip_all)]
 pub async fn only_a_plugin_with_several_outputs_chooses_one(
     driver: &mut TestDriver,
@@ -544,12 +476,6 @@ pub async fn only_a_plugin_with_several_outputs_chooses_one(
 }
 
 /// The routing window follows a switch thrown on the effect's own window.
-///
-/// The in-chain switch is one fact drawn in two rooms, and the matrix redraws
-/// for a plugin change made anywhere — the effect's editor, another browser —
-/// not only for one made in the matrix itself. It sat showing the old answer
-/// until something else happened to redraw it, because the one window drawn
-/// from three stores was listening to two of them.
 #[tracing::instrument(skip_all)]
 pub async fn the_routing_window_follows_an_effects_own_switch(
     driver: &mut TestDriver,
@@ -594,11 +520,6 @@ pub async fn the_routing_window_follows_an_effects_own_switch(
 }
 
 /// An effect's own window reads its outputs and the links standing on them.
-///
-/// Below the parameters: what each output is producing, whether the chain
-/// carries on with it, and every port a tap delivers it to. The links are made
-/// in the routing window; what this asserts is that making one shows up where
-/// the effect is being worked, without that window having to be open.
 #[tracing::instrument(skip_all)]
 pub async fn an_effects_window_reads_its_outputs_and_links(
     driver: &mut TestDriver,
@@ -639,11 +560,6 @@ pub async fn an_effects_window_reads_its_outputs_and_links(
 /// Whether the chain carries on with an effect is on the effect's own window,
 /// beside which output it carries — the same switch the routing window offers,
 /// saying the same words, because it is the same fact about the same slot.
-///
-/// On the plugin because that is where somebody working the effect is: taking a
-/// reverb out of its chain is how it becomes a send, and having to open the
-/// routing window to say so is a second window for a fact about the one already
-/// open.
 #[tracing::instrument(skip_all)]
 pub async fn an_effect_is_taken_out_of_its_chain_from_its_own_window(
     driver: &mut TestDriver,
