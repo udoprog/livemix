@@ -1,20 +1,4 @@
 //! A named `spawn_blocking`, and a runtime shutdown that cannot hang on one.
-//!
-//! A blocking task cannot be cancelled. Tokio hands it a thread, and the only
-//! thing that ends it is the closure returning, so dropping a runtime waits for
-//! every task still running, with no deadline at all. One task that never
-//! returns is therefore a Ctrl-C that never comes back, and tokio has nothing to
-//! say about which task that is: by the time the runtime is waiting, a blocking
-//! task is just a thread.
-//!
-//! So each one is named where it is spawned and recorded here while it runs.
-//! [`shutdown`] then gives them a deadline instead of forever and, when the
-//! deadline passes, says which ones it walked away from. That report is the
-//! whole point: a hang nobody can name is a hang nobody can fix.
-//!
-//! Names are `&'static str` because a name here is a place in the source rather
-//! than a description of the work. That costs nothing to keep, and it is what
-//! has to be looked up afterwards.
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -25,9 +9,6 @@ use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
 /// What is running, and what to call the next one.
-///
-/// One lock rather than one per field: it is only ever taken twice per task, at
-/// each end of something already long enough to be worth a thread.
 static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
     tasks: BTreeMap::new(),
     next: 0,
@@ -46,17 +27,11 @@ struct Task {
 /// One blocking task that has not returned yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Running {
-    /// The name it was spawned under.
     pub name: &'static str,
-    /// How long it has been running.
     pub elapsed: Duration,
 }
 
 /// Spawn a blocking task under a name.
-///
-/// Otherwise exactly [`tokio::task::spawn_blocking`]: same bounds, same
-/// [`JoinHandle`], and the same rule that nothing here can cancel it once it has
-/// started.
 pub fn spawn<F, R>(name: &'static str, task: F) -> JoinHandle<R>
 where
     F: FnOnce() -> R + Send + 'static,
@@ -73,9 +48,6 @@ where
 }
 
 /// Every blocking task currently running, longest-running first.
-///
-/// Ordered that way because the one holding a shutdown open is nearly always the
-/// one that has been there longest.
 pub fn running() -> Vec<Running> {
     let now = Instant::now();
 
@@ -101,12 +73,6 @@ pub fn running() -> Vec<Running> {
 
 /// Shut `runtime` down, giving its blocking tasks `timeout` to finish rather
 /// than forever.
-///
-/// Returns `true` when they all did. When they did not, the ones still running
-/// are logged by name and their threads are left exactly where they are: the
-/// process is on its way out, and a hang at the very end of shutting down is
-/// worse than a task that never got to write its last line. Returning from
-/// `main` afterwards ends the process without waiting for them.
 pub fn shutdown(runtime: Runtime, timeout: Duration) -> bool {
     runtime.shutdown_timeout(timeout);
 
