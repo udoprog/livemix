@@ -1,22 +1,10 @@
 //! Recursive descent over the tokens, loosest operator outermost.
-//!
-//! Each level takes the level below it and then as many repetitions as it finds,
-//! so `or` sits above `and` sits above `not` sits above a comparison, and a
-//! rule reads the way the same expression reads in any other language.
-//!
-//! The tree is built through [`Rule::all`], [`Rule::any`] and [`Rule::not`]
-//! rather than by naming the variants, which is what makes parsing the exact
-//! inverse of writing a rule out: a run of `and` is one flat conjunction however
-//! it was bracketed, and the four ways to ask about presence all land on the
-//! same two trees.
 
 use super::lexer::{Lexer, Token, TokenKind};
 use super::{ParseRuleError, Pattern, Rule, RuleErrorKind, Span};
 
 pub(super) struct Parser<'a> {
     lexer: Lexer<'a>,
-    /// The lexer is one token ahead whenever a level had to look before it could
-    /// decide whether the operator it is repeating is there.
     peeked: Option<Token>,
 }
 
