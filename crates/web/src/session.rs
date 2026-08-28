@@ -1,12 +1,4 @@
 //! Which session this browser is looking through.
-//!
-//! The choice is the browser's, not the machine's: two people on the same
-//! livemix are expected to be in different sessions, so it is remembered in
-//! localStorage exactly as the chosen language is, and never in the database.
-//!
-//! Nothing here is authoritative. The server decides what a client is actually
-//! in and says so with a `SessionJoined`, so a session remembered here that no
-//! longer exists costs one round trip and lands on [`SessionId::DEFAULT`].
 
 use api::SessionId;
 
