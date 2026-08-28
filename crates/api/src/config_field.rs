@@ -109,6 +109,11 @@ fields! {
     // `shared::SharedState::control_mouth`.
     Control = "control",
 
+    // One control surface: its name, its colour, its place in the user's own
+    // order, whether it is shared, and every port joined to it. See
+    // [`Controller`](crate::Controller).
+    Controller = "controller",
+
     // Whether any machine on the far end of any link may listen to this control
     // port.
     //

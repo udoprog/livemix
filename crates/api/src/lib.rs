@@ -85,6 +85,9 @@ pub use self::midi_device::{MidiDevice};
 pub mod midi_binding;
 pub use self::midi_binding::{Grip, MidiMode, Takeover};
 
+mod controller;
+pub use self::controller::{Connection, Controller, MidiProtocol};
+
 mod midi_mapping;
 pub use self::midi_mapping::{MidiMapping, Trigger};
 
@@ -953,6 +956,12 @@ id! {
     /// is the same device. An identifier derived from what the graph currently
     /// calls it would undo that on the first replug.
     pub struct MidiDeviceId;
+    /// One control surface: what it is called, what it looks like, and which of
+    /// the desk's ports are joined to it.
+    ///
+    /// Opaque and drawn at random for the reason a [`MidiDeviceId`] is: what it
+    /// names is a thing somebody made, not anything the graph handed out.
+    pub struct ControllerId;
     /// One mapping: a message from a device, and the control it moves.
     ///
     /// Opaque and drawn at random for the reason a [`MidiDeviceId`] is.

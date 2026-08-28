@@ -133,6 +133,32 @@ mod tests {
         );
 
         survives_a_column(
+            "Controller",
+            Controller {
+                name: Some("Minilab".to_owned()),
+                color: Color::new(0x20, 0x80, 0xc0, 0xff),
+                text_color: Color::new(0xff, 0xff, 0xff, 0xff),
+                order: 3,
+                advertise: true,
+                // Two, with different protocols: a list is the shape that
+                // breaks, and one connection would round-trip whether or not
+                // the run did.
+                connections: vec![
+                    Connection {
+                        port: PortId::new(0x1f),
+                        protocol: MidiProtocol::Mcu,
+                    },
+                    Connection {
+                        port: PortId::new(0x2c),
+                        protocol: MidiProtocol::Raw,
+                    },
+                ],
+            },
+            Controller::encode,
+            Controller::decode,
+        );
+
+        survives_a_column(
             "GraphConfig",
             GraphConfig {
                 quantum: Some(256),
