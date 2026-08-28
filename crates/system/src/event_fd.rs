@@ -62,9 +62,6 @@ impl EventFd {
     }
 
     /// Receive a single event.
-    ///
-    /// Note that if an event is not available, this will block until one is
-    /// sent.
     pub fn read(&self) -> io::Result<u64> {
         unsafe {
             let mut value = mem::MaybeUninit::<u64>::uninit();
