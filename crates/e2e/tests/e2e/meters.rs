@@ -39,17 +39,17 @@ const STRIP_AUDIO_BARS: &str = "strip[data-target-type='port'] meters .meter[dat
 /// destinations across the top carry `.meter`. A selector written for one finds
 /// nothing on the other.
 const MATRIX: &str = "[data-test='routing-matrix']";
-/// **A channel's own band, which is what this is about.** A surface draws a
-/// pair of MIDI bands on its line as well (`controllers::SurfaceMeters`), and
-/// those are a different reading: what a *surface* is saying and being told,
+/// **A channel's own band, which is what this is about.** A controller draws a
+/// pair of MIDI bands on its line as well (`controllers::ControllerMeters`), and
+/// those are a different reading: what a *controller* is saying and being told,
 /// rather than what a channel carries. Excluded by where they sit rather than
 /// by a mark of their own, since the pair is already inside its own element.
 const SIDE_BARS: &str =
-    "[data-test='routing-matrix'] line-meter:not([data-test='surface-meters'] *)";
+    "[data-test='routing-matrix'] line-meter:not([data-test='controller-meters'] *)";
 const SIDE_MIDI_BARS: &str =
-    "[data-test='routing-matrix'] line-meter[data-midi='true']:not([data-test='surface-meters'] *)";
+    "[data-test='routing-matrix'] line-meter[data-midi='true']:not([data-test='controller-meters'] *)";
 
-/// Unlock the surface, make one audio input and one MIDI input, and lock it
+/// Unlock the controller, make one audio input and one MIDI input, and lock it
 /// again.
 ///
 /// The MIDI one second, so that "the last strip added" and "the MIDI strip"

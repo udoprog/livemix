@@ -1,0 +1,118 @@
+@use 'theme';
+@use 'variables' as *;
+@use 'mixins' as *;
+
+// A table of things you *manage*: rows that are edited, presses that act on the
+// row, and a place where the next one is made.
+//
+// **Not `.data-table`, and that distinction is the whole reason this file
+// exists.** A data table is a *reading* — its own note says it holds "what
+// something says about itself and is only read", a column of names beside a
+// column of values. Borrowing it for a row of eight controls means overriding
+// the one thing it is: its grid. That was done twice here, and both times the
+// rows came out wrapped onto three lines with no two of them agreeing about
+// where anything was.
+//
+// So: one shape, said once, for every list on the desk that edits, adds and
+// removes entities.
+//
+// **The columns are the only thing a page says**, and it says them inline as a
+// custom property, the way a matrix group head already gives its own span. Every
+// other decision — that rows line up, that the presses are last, that the ghost
+// spans the width — belongs to the shape rather than to the page.
+.entity-table {
+    display: grid;
+    grid-template-columns: var(--entity-columns, auto minmax(0, 1fr) auto);
+    align-items: center;
+    gap: $padding-xs $padding-sm;
+    min-width: 0;
+}
+
+// A row is a grouping and not a box, so its parts sit in the table's own grid
+// and line up with every other row's. The same argument `.data-row` makes, and
+// the reason a row cannot carry a background of its own: see `.entity-row` on
+// hover below, which tints its *cells*.
+.entity-row {
+    display: contents;
+}
+
+// **Every press in the one column, at the end.** A row reads left to right as
+// *what this is* and then *what can be done to it*, and putting the presses in
+// one column is what keeps them at the same place down a table where some rows
+// offer more than others.
+//
+// Glyphs, not words: anything that needs a sentence is a context menu, which is
+// somewhere to put the sentence that is not the width of every row.
+.entity-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: $text-gap-sm;
+}
+
+// Where the next row goes.
+//
+// **Drawn as the place rather than as a press somewhere else that says a row
+// will appear**, which is the rule `add-strip` follows at the end of the
+// mixer's run and `.chip-dashed` in a run of chips: dashes say a thing could
+// *go* here, so they go where it would go. A button in a heading has to be read
+// to find out what it does to the list under it.
+//
+// Across the whole width, because that is the row it stands in for.
+.entity-ghost {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    padding: $padding-xs;
+    border: 0;
+    border-radius: $border-radius-sm;
+    background: none;
+    color: theme.sink($text-color, 20%);
+    cursor: pointer;
+
+    @include dashed-ring(theme.fade($text-color, 60%));
+
+    // Lit by a wash rather than by its outline hardening from dashed to solid,
+    // for the reason `add-strip` gives: an outline that stops being dashed under
+    // the pointer is one that stops saying "a row could go here" at the moment
+    // it is aimed at.
+    &:hover {
+        background: rgba($primary-color, 0.12);
+        color: $primary-color;
+    }
+
+    .icon {
+        --icon-color: currentColor;
+    }
+}
+
+// What stands where the rows would, in a table with nothing in it yet. Across
+// the width for the reason the ghost is: it is standing in for a row.
+.entity-empty {
+    grid-column: 1 / -1;
+    min-width: 0;
+    color: $hint-color;
+    font-size: $font-size-sm;
+}
+
+// A heading over a group of rows, where one table holds more than one group.
+.entity-heading {
+    grid-column: 1 / -1;
+    min-width: 0;
+    color: $heading-color;
+    font-weight: bold;
+    font-size: $font-size-sm;
+
+    @include helped;
+
+    // A heading that is not the first thing in its table is closing one group
+    // off from the next, and the table's own row gap is the spacing *within* a
+    // group; without this the heading sits as close to the row above it as that
+    // row does to the one above that, and the group it names reads as belonging
+    // to the one before it. The same rule `.data-heading` follows.
+    &:not(:first-child) {
+        margin-top: $padding;
+    }
+}

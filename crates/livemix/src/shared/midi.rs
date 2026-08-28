@@ -1,8 +1,8 @@
-//! What the desk does when a control surface sends something.
+//! What the desk does when a controller sends something.
 //!
 //! Two things, and which one depends on whether anybody is learning:
 //!
-//! - **Armed**, the next message a surface sends is written down as a mapping
+//! - **Armed**, the next message a controller sends is written down as a mapping
 //!   onto whatever control was pointed at, and the arming is over.
 //! - **Otherwise**, every mapping listening for that message moves its control.
 //!
@@ -18,14 +18,14 @@
 //! # Why it times out
 //!
 //! A desk left armed binds the next stray message to whatever was last
-//! right-clicked, and a control surface with a clock on it is never quiet for
+//! right-clicked, and a controller with a clock on it is never quiet for
 //! long. So arming is a thing that lapses; see [`LEARN_TIMEOUT`].
 
 use std::time::{Duration, Instant};
 
 use api::{
     ControlAddress, Controller, ControllerId, Direction, MachineId, McuControl, MidiBindingId,
-    MidiMapping, MidiMode, MidiProtocol, PortId, Subscription, Takeover, Trigger,
+    MidiMapping, MidiMode, MidiProtocol, PortId, Signal, Subscription, Takeover, Trigger,
 };
 
 use super::{ClientEvent, SharedState};
@@ -45,7 +45,7 @@ pub(crate) struct Learning {
 }
 
 impl SharedState<'_> {
-    /// Wait for the next message from any control surface, and map it onto
+    /// Wait for the next message from any controller, and map it onto
     /// `control`.
     ///
     /// Arming again re-aims rather than queueing: a person who right-clicks a
@@ -88,20 +88,20 @@ impl SharedState<'_> {
 
     /// One raw MIDI 1.0 message, and the control port it arrived on.
     ///
-    /// **What arrives on a port is read by every surface joined to it**, each
+    /// **What arrives on a port is read by every controller joined to it**, each
     /// in its own protocol — so this is the port half of the path and
-    /// [`SharedState::on_surface_message`] is the surface half. A port joined
+    /// [`SharedState::on_controller_message`] is the controller half. A port joined
     /// to two controllers hands the message to both, which is the arrangement
     /// the protocol living on the connection is for.
     ///
     /// The monitor is written here rather than there, because this is the half
-    /// that has the port in hand: a surface fed over a link has none, and what
+    /// that has the port in hand: a controller fed over a link has none, and what
     /// a line says it came in on is the whole of what answers *why is nothing
-    /// arriving* on a surface heard on two.
+    /// arriving* on a controller heard on two.
     pub(crate) fn on_midi_message(&self, port: PortId, data: &[u8]) {
         for (controller, protocol) in self.controllers_of(port) {
-            // **Written down once per surface that read it**, here where both
-            // halves are in hand. A port joined to two surfaces is two lines,
+            // **Written down once per controller that read it**, here where both
+            // halves are in hand. A port joined to two controllers is two lines,
             // because two things read it and each read it its own way — and a
             // line written once against the port could not say which.
             //
@@ -110,32 +110,32 @@ impl SharedState<'_> {
             // deliberately not applied — is exactly the one somebody has the
             // window open to find. See `super::monitor`.
             self.note_midi(controller, port, data);
-            self.on_surface_message(controller, protocol, data);
+            self.on_controller_message(controller, protocol, data);
         }
     }
 
-    /// One raw MIDI 1.0 message, and the surface that read it.
+    /// One raw MIDI 1.0 message, and the controller that read it.
     ///
     /// **The entry point a message reaches whether it came off a port or off a
-    /// link.** A surface shared from another machine has no local port at all,
+    /// link.** A controller shared from another machine has no local port at all,
     /// so a path that could only be entered with one had nowhere to put it;
     /// what everything below names is the controller.
     ///
     /// On a busy desk this is a great many messages that no mapping wants, so
     /// the cheap questions are asked first: is anything learning, and does any
     /// mapping listen for this.
-    /// `protocol` is how *this* surface reads the port, which is what makes an
+    /// `protocol` is how *this* controller reads the port, which is what makes an
     /// MCU fader a fader rather than a pitch bend on channel 3. A port joined
-    /// to two surfaces reaches this twice and may be read differently each
+    /// to two controllers reaches this twice and may be read differently each
     /// time, which is the whole reason the protocol sits on the connection.
-    pub(crate) fn on_surface_message(
+    pub(crate) fn on_controller_message(
         &self,
         controller: ControllerId,
         protocol: MidiProtocol,
         data: &[u8],
     ) {
         // Passed on before it is acted on, and passed on whatever this desk
-        // makes of it: what a subscriber wants is what the *surface* said, and
+        // makes of it: what a subscriber wants is what the *controller* said, and
         // a message this desk has no mapping for is one the machine over there
         // may well have.
         self.heard(controller, data);
@@ -228,7 +228,7 @@ impl SharedState<'_> {
             trigger,
             // **What was learned decides the mode**, as far as one message can:
             // a note is a button, so it toggles. Everything else is assumed to be
-            // a control with a position, which is what most of a surface is —
+            // a control with a position, which is what most of a controller is —
             // and the mapping window is where an encoder is corrected, because
             // one message genuinely cannot tell an encoder from a knob.
             mode: if trigger.note {
@@ -267,68 +267,219 @@ impl SharedState<'_> {
             .collect()
     }
 
-    /// How one surface is read where nothing names a port; see
-    /// [`Controller::protocol`].
+    /// How one controller reads what reaches it.
     ///
-    /// A surface that is not there at all reads raw, which is the same answer
-    /// one joined to nothing gets: there is nothing to decode against.
+    /// A controller that is not there at all reads raw, which is what every
+    /// controller is until somebody says otherwise.
     pub(crate) fn controller_protocol(&self, controller: ControllerId) -> MidiProtocol {
         self.config()
             .lock()
             .get(&Controller::key(controller))
             .and_then(Controller::decode)
-            .map(|held| held.protocol())
+            .map(|held| held.protocol)
             .unwrap_or_default()
     }
 
-    /// Every control port on this desk: what a surface is heard on, and what a
+    /// Make every controller the ports it owns, and unmake the one it stopped
+    /// asking for.
+    ///
+    /// **A controller *is* an input port, and an output one too when it asks for
+    /// feedback**, so the ports are the desk's to arrange rather than something
+    /// somebody makes and joins by hand. What a person does is name a controller
+    /// and say whether it has motors; what follows from that is this.
+    ///
+    /// **Here rather than in the browser, because a port's identifier is the
+    /// server's to draw.** A browser cannot make a port and name it in the same
+    /// breath: it would have to write the row, wait for the port to come back,
+    /// and write the row again — and between those two writes there is a
+    /// controller pointing at nothing that every other screen can see.
+    ///
+    /// Restated rather than driven by an event, for the reason
+    /// `Bridge::reconcile_ears` is: it is a comparison of two short lists, the
+    /// things that move it are not all one kind of event, and a flag that missed
+    /// one would be a controller that is deaf until somebody touches a setting.
+    ///
+    /// **It only ever makes.** A controller that has gone takes its ports with it
+    /// at the moment it goes, because that is the only moment anything knows
+    /// which ports were its: ownership is written on the controller, so a sweep
+    /// afterwards would be looking for a fact that left with the row.
+    pub(crate) fn reconcile_controller_ports(&self) {
+        for (id, held) in self.controllers() {
+            let mut moved = held.clone();
+
+            if !self.has_midi_port(held.control, Direction::Input) {
+                moved.control = Some(self.add_port(Direction::Input, api::Kind::Mono, Signal::Midi));
+            }
+
+            match held.feedback {
+                // Asked for and missing, or asked for and pointing at a port
+                // that is not there any more.
+                true if !self.has_midi_port(held.mouth, Direction::Output) => {
+                    moved.mouth =
+                        Some(self.add_port(Direction::Output, api::Kind::Mono, Signal::Midi));
+                }
+                // Switched off: the port goes, which is what switching the
+                // motors off *is*. There is no flag anywhere else to keep in
+                // step with this one.
+                false => {
+                    if let Some(mouth) = held.mouth {
+                        // **Retired rather than removed**, because this is the
+                        // desk's own decision rather than the asking client's:
+                        // a plain removal is reported to everyone *but* the
+                        // client that asked, and that client is the one holding
+                        // a strip that has to go. See `retire_port`.
+                        self.retire_port(mouth);
+                    }
+
+                    moved.mouth = None;
+                }
+                _ => {}
+            }
+
+            // Written back only where something moved, so a pass over a settled
+            // desk is a read and not a broadcast to every screen watching.
+            if moved != held
+                && let Some(payload) = moved.encode()
+            {
+                self.set_config(Controller::key(id), payload);
+            }
+        }
+    }
+
+    /// Take a controller's ports off the desk, because the controller is going.
+    ///
+    /// **The last moment anything knows which ports were its.** Ownership is
+    /// written on the row, so a sweep afterwards would be looking for a fact
+    /// that left with it — and a port left behind is one nobody made, nobody
+    /// names and nothing can reach.
+    ///
+    /// Here rather than in the browser for the reason
+    /// [`SharedState::set_controller_config`] gives: the row a client is
+    /// holding is whatever it had when the press was made, and the ports on it
+    /// are the desk's answer, which may not have arrived yet.
+    pub(crate) fn retire_controller_ports(&self, controller: ControllerId) {
+        let held = self
+            .config()
+            .lock()
+            .get(&Controller::key(controller))
+            .and_then(Controller::decode);
+
+        let Some(held) = held else {
+            return;
+        };
+
+        for port in held.ports() {
+            self.retire_port(port);
+        }
+    }
+
+    /// Write a controller row that came from a client, keeping the ports this
+    /// desk drew for it.
+    ///
+    /// **A client must not be able to say what a controller's ports are**, and
+    /// it does not have to be malicious to try: it writes the row it is holding,
+    /// and the row it is holding is whatever it had when the press was made. Two
+    /// presses in quick succession — make it, then switch its motors on — and
+    /// the second carries a copy from before the desk had answered the first.
+    ///
+    /// Taken literally that row says *I have no ports*, so the pass below makes
+    /// another pair and the first pair is left on the desk owned by nobody. That
+    /// is exactly what happened: three ports for one controller with feedback.
+    ///
+    /// So the identifiers are the desk's on the way in as well as on the way
+    /// out. Everything else on the row is the client's to set.
+    pub(crate) fn set_controller_config(&self, id: ControllerId, value: api::Value) {
+        let key = Controller::key(id);
+
+        let held = self.config().lock().get(&key).and_then(Controller::decode);
+
+        let Some((mut incoming, held)) = Controller::decode(&value).zip(held) else {
+            // Nothing stored yet, or a row this build cannot read: there are no
+            // ports to keep, so it goes down as it arrived.
+            self.set_config(key, value);
+            return;
+        };
+
+        incoming.control = held.control;
+        incoming.mouth = held.mouth;
+
+        if let Some(payload) = incoming.encode() {
+            self.set_config(key, payload);
+        }
+    }
+
+    /// Whether this is a MIDI port of the desk, facing the way it should.
+    ///
+    /// A controller holding the identifier of a port that has gone is a controller
+    /// with no ear, and the pass above makes it another — so this is the
+    /// question that makes "missing" and "removed underneath it" the same case.
+    fn has_midi_port(&self, port: Option<PortId>, direction: Direction) -> bool {
+        let Some(port) = port else {
+            return false;
+        };
+
+        self.ports()
+            .lock()
+            .get(&port)
+            .is_some_and(|port| port.direction == direction && port.signal.is_midi())
+    }
+
+    /// Every control port on this desk: what a controller is heard on, and what a
     /// message is attributed by.
     ///
-    /// **A port is one because a connection says so.** There is no flag: the
-    /// ports table is asked only for the *direction*, which is what decides
-    /// which side of a surface a connection is on. A port no controller names
-    /// is an ordinary MIDI channel.
+    /// **A port is one because a controller owns it.** There is no flag and no
+    /// list of joins to read: a controller *is* an input port, and a port no
+    /// controller owns is an ordinary MIDI channel.
     pub(crate) fn control_ports(&self) -> Vec<PortId> {
-        self.connected_ports(Direction::Input)
+        self.owned_ports(Direction::Input)
     }
 
-    /// And every feedback port: what a motorised surface is told on.
-    pub(crate) fn feedback_ports(&self) -> Vec<PortId> {
-        self.connected_ports(Direction::Output)
-    }
-
-    /// Every port some controller is joined to, on one side of the desk.
+    /// And every feedback port: what a motorised controller is told on.
     ///
-    /// The two locks are taken one after the other rather than together: the
-    /// connections come out of the configuration and the directions out of the
-    /// ports, and holding both at once would be an order nothing else here
-    /// uses — which is the only thing a deadlock needs.
-    fn connected_ports(&self, direction: Direction) -> Vec<PortId> {
+    /// **Only the tests ask on this side.** What the server does with a feedback
+    /// port it reaches through the controller that owns it
+    /// ([`SharedState::controller_mouths`]), because a message is encoded in
+    /// that controller's protocol; a flat list of ports has nowhere to carry
+    /// that. The browser asks the same question of its own model, for the
+    /// Outputs page.
+    #[cfg(test)]
+    pub(crate) fn feedback_ports(&self) -> Vec<PortId> {
+        self.owned_ports(Direction::Output)
+    }
+
+    /// Every port some controller owns, on one side of the desk.
+    ///
+    /// **The side is the controller's own now**, where it used to be the port's
+    /// direction looked up against the desk: a controller named ports somebody
+    /// else had made, and owns its two now, so there is no second answer to
+    /// disagree with the first.
+    ///
+    /// **The port still has to be there, and that check is not a leftover.**
+    /// What this feeds is `Bridge::reconcile_ears`, which is what the cycle
+    /// copies: a controller holding the identifier of a port that has been removed
+    /// would go on being listened to on it until the next reconcile pass hands
+    /// it another. Removed and not-yet-made are the same absence here, and the
+    /// pass that fixes it is the one that reads this.
+    fn owned_ports(&self, direction: Direction) -> Vec<PortId> {
         let mut ports = self
             .controllers()
             .into_iter()
-            .flat_map(|(_, held)| held.connections)
-            .map(|c| c.port)
+            .filter_map(|(_, held)| held.side(direction))
             .collect::<Vec<_>>();
 
         ports.sort();
         ports.dedup();
 
         let held = self.ports().lock();
-
-        ports.retain(|id| {
-            held.get(id)
-                .is_some_and(|port| port.direction == direction && port.signal.is_midi())
-        });
-
+        ports.retain(|id| held.contains_key(id));
         ports
     }
 
-    /// Which controllers read what arrives on one port, and how each reads it.
+    /// Which controller reads what arrives on one port, and how it reads it.
     ///
-    /// **Every one of them, because a port may be joined to several and each
-    /// reads it its own way.** One movement can satisfy a mapping on each,
-    /// which is the arrangement the protocol living on the connection is for.
+    /// **At most one**, since a controller owns its ports: a list, because the
+    /// callers walk it and because a port nobody owns is an ordinary MIDI
+    /// channel that this answers about with nothing.
     pub(crate) fn controllers_of(&self, port: PortId) -> Vec<(ControllerId, MidiProtocol)> {
         self.controllers()
             .into_iter()
@@ -336,18 +487,20 @@ impl SharedState<'_> {
             .collect()
     }
 
-    /// The feedback ports one controller is told on.
+    /// The feedback port one controller is told on, where it has one.
     ///
     /// **Said outright rather than inferred.** This used to pair an ear to a
-    /// mouth when their rules happened to match, which could not express a
-    /// surface heard on two ports and told on one — and was an inference where
-    /// a connection is a statement.
+    /// mouth when their rules happened to match, which was an inference where
+    /// ownership is a statement.
+    ///
     /// **The protocol comes with the port**, because it is what decides how a
-    /// message is *encoded* on the way out: a surface told through an MCU
-    /// connection is moved by fourteen bits of pitch bend, and the same surface
-    /// told through a raw one is moved by a controller message. A list of bare
-    /// ports would leave that to be looked up again, once per message, from the
-    /// row this already has open.
+    /// message is *encoded* on the way out: a controller told in MCU is moved by
+    /// fourteen bits of pitch bend, and the same controller told rawly is moved by
+    /// a controller message. A bare port would leave that to be looked up
+    /// again, once per message, from the row this already has open.
+    ///
+    /// A list of at most one, because the callers walk it and because a controller
+    /// that asked for no feedback has nothing here.
     pub(crate) fn controller_mouths(
         &self,
         controller: ControllerId,
@@ -360,18 +513,21 @@ impl SharedState<'_> {
             return Vec::new();
         };
 
-        let outputs = self.feedback_ports();
-
-        held.connections
-            .iter()
-            .map(|c| (c.port, c.protocol))
-            .filter(|(port, _)| outputs.contains(port))
+        // **The port still has to be on the desk**, which is the same check
+        // `owned_ports` makes and for the same reason: a controller naming a
+        // port that has been removed has nothing to speak on, and a message
+        // told to one is a message told to nothing. The reconcile pass gives it
+        // another; until it does, this is silence rather than a lie.
+        held.side(Direction::Output)
+            .filter(|port| self.ports().lock().contains_key(port))
+            .map(|port| (port, held.protocol))
+            .into_iter()
             .collect()
     }
 
     /// Every controller a machine on the far end of a link may listen to.
     ///
-    /// **A surface, not a port**: one heard on two ports is shared once, and
+    /// **A controller, not a port**: one heard on two ports is shared once, and
     /// what a subscriber takes up is the thing with a name on it.
     pub(crate) fn advertised_controllers(&self) -> Vec<ControllerId> {
         self.controllers()
@@ -400,7 +556,7 @@ impl SharedState<'_> {
     /// this one.
     ///
     /// By the name *this* desk knows each one as, which is what everything
-    /// downstream names a surface by; see [`Subscription::local`]. What decides
+    /// downstream names a controller by; see [`Subscription::local`]. What decides
     /// it is what the sharing end said, not what this one asked for — a claim is
     /// the sharing machine's to grant.
     pub(crate) fn driven_here(&self) -> Vec<ControllerId> {
@@ -443,17 +599,17 @@ impl SharedState<'_> {
 
     /// Settle what one machine is asking to drive.
     ///
-    /// **First come, and it is held rather than granted forever**: a surface
+    /// **First come, and it is held rather than granted forever**: a controller
     /// somebody else already drives is not taken, and every one this machine
     /// held and no longer asks for is let go — so a subscriber that stops asking
     /// releases it without anybody pressing anything, and so does one whose link
     /// went away (`peer::sharing::Sharing::gone` asks for nothing).
     ///
-    /// Only a surface this desk actually shares **and has a feedback port for**
+    /// Only a controller this desk actually shares **and has a feedback port for**
     /// can be claimed. The first stops a claim outliving the flag that made it
     /// possible; the second is what used to be a device's `feedback` flag and
-    /// is a better answer than a flag — driving a surface means writing to its
-    /// feedback port, so one without any is a surface there is nothing to
+    /// is a better answer than a flag — driving a controller means writing to its
+    /// feedback port, so one without any is a controller there is nothing to
     /// grant.
     pub(crate) fn set_driving(&self, machine: MachineId, wanted: &[ControllerId]) {
         let shared = self
@@ -490,7 +646,7 @@ impl SharedState<'_> {
 
 /// The message this is, if it is one a control could be bound to.
 ///
-/// **Not everything a surface sends is a gesture.** A clock tick, an
+/// **Not everything a controller sends is a gesture.** A clock tick, an
 /// active-sensing byte, a pitch bend and a program change all arrive down the
 /// same cable, and a mapping learned onto one of those is a control that never
 /// moves again — or one that moves in time with the music. So learning answers
@@ -505,7 +661,7 @@ fn learnable(protocol: MidiProtocol, data: &[u8]) -> Option<Trigger> {
     // channel 3 -- so what is stored is the control's name and not the bytes
     // that happen to spell it. A message the vocabulary does not have is not
     // learnable at all here: it is a clock, or a button this desk has no word
-    // for, and writing the raw form instead would quietly make an MCU surface
+    // for, and writing the raw form instead would quietly make an MCU controller
     // half raw.
     if protocol == MidiProtocol::Mcu {
         let (mcu, _) = McuControl::decode(data)?;
@@ -541,47 +697,57 @@ fn learnable(protocol: MidiProtocol, data: &[u8]) -> Option<Trigger> {
 
 #[cfg(test)]
 pub(crate) mod testing {
-    use api::{Connection, Controller, ControllerId, Direction, MidiProtocol, PortId, Signal};
+    use api::{Controller, ControllerId, Direction, MidiProtocol, PortId, Signal};
 
     use crate::shared::SharedState;
 
-    /// Stand up a surface the way a desk actually holds one: a controller, a
-    /// MIDI input joined to it to be heard on, and a MIDI output joined to it
-    /// to be told on.
+    /// Stand up a controller the way a desk actually holds one: a controller with a
+    /// port to be heard on and a port to be told on, both its own.
     ///
-    /// **The connections are what make it a surface.** There is no flag on
-    /// either port: a port is a control port because a controller names it, and
-    /// which side it is on is its own direction.
-    pub(crate) fn surface(
+    /// **Owning them is what makes it a controller.** There is no flag on either
+    /// port and no list of joins: a controller *is* an input port, and an output
+    /// one too when it asks for feedback.
+    pub(crate) fn controller(
         state: &SharedState<'_>,
         protocol: MidiProtocol,
     ) -> (ControllerId, PortId, PortId) {
         let ear = state.add_port(Direction::Input, api::Kind::Mono, Signal::Midi);
         let mouth = state.add_port(Direction::Output, api::Kind::Mono, Signal::Midi);
-        let id = join(state, &[(ear, protocol), (mouth, protocol)]);
+        let id = own(state, protocol, Some(ear), Some(mouth));
         (id, ear, mouth)
     }
 
-    /// A surface with nothing to tell it on: one that is listened to and has no
+    /// A controller with nothing to tell it on: one that is listened to and has no
     /// motors, which is most of them.
-    pub(crate) fn deaf_surface(
+    pub(crate) fn deaf_controller(
         state: &SharedState<'_>,
         protocol: MidiProtocol,
     ) -> (ControllerId, PortId) {
         let ear = state.add_port(Direction::Input, api::Kind::Mono, Signal::Midi);
-        let id = join(state, &[(ear, protocol)]);
+        let id = own(state, protocol, Some(ear), None);
         (id, ear)
     }
 
-    /// Make a controller joined to these ports, and answer what it is called.
-    pub(crate) fn join(state: &SharedState<'_>, ports: &[(PortId, MidiProtocol)]) -> ControllerId {
+    /// Make a controller owning these ports, and answer what it is called.
+    ///
+    /// **The ports are given rather than made**, because the reconcile pass is
+    /// what makes them on a running desk and a test standing one up by hand is
+    /// standing in for that pass. A test that wants a controller heard on a port
+    /// the desk does not have hands one it invented, which is what makes the
+    /// "sending into a desk that has no such port" case reachable at all.
+    pub(crate) fn own(
+        state: &SharedState<'_>,
+        protocol: MidiProtocol,
+        control: Option<PortId>,
+        mouth: Option<PortId>,
+    ) -> ControllerId {
         let id = ControllerId::random();
 
         let held = Controller {
-            connections: ports
-                .iter()
-                .map(|&(port, protocol)| Connection { port, protocol })
-                .collect(),
+            protocol,
+            feedback: mouth.is_some(),
+            control,
+            mouth,
             ..Controller::default()
         };
 
@@ -592,7 +758,7 @@ pub(crate) mod testing {
         id
     }
 
-    /// Say that a surface may be listened to from another machine.
+    /// Say that a controller may be listened to from another machine.
     pub(crate) fn share(state: &SharedState<'_>, id: ControllerId) {
         let mut held = state
             .controllers()
@@ -631,7 +797,7 @@ mod tests {
 
     use anyhow::Result;
 
-    use super::testing::{deaf_surface, share, surface};
+    use super::testing::{deaf_controller, share, controller};
     use super::*;
 
     /// **Learning answers to a gesture and to nothing else.**
@@ -682,7 +848,7 @@ mod tests {
     /// on the connection is for. The two assertions are the same message.
     ///
     /// **And a message the vocabulary does not have is not learned rawly
-    /// instead.** Falling back would make an MCU surface half raw at whichever
+    /// instead.** Falling back would make an MCU controller half raw at whichever
     /// button the table happens not to cover, which is a mapping that works
     /// until somebody presses the wrong thing.
     #[test]
@@ -731,13 +897,13 @@ mod tests {
 
         // The control port the knob arrives on, which is what the mapping is
         // keyed by: a message is attributed by where it came in.
-        let device = deaf_surface(&state, api::MidiProtocol::Raw).0;
+        let device = deaf_controller(&state, api::MidiProtocol::Raw).0;
 
         state.arm_midi_learn(control);
         assert_eq!(state.midi_learning(), Some(control));
 
         // A clock tick is not a gesture, so it neither binds nor disarms.
-        state.on_surface_message(device, MidiProtocol::Raw, &[0xf8]);
+        state.on_controller_message(device, MidiProtocol::Raw, &[0xf8]);
         assert_eq!(
             state.midi_learning(),
             Some(control),
@@ -746,7 +912,7 @@ mod tests {
         assert!(state.midi_mappings().is_empty());
 
         // A knob is.
-        state.on_surface_message(device, MidiProtocol::Raw, &[0xb2, 7, 64]);
+        state.on_controller_message(device, MidiProtocol::Raw, &[0xb2, 7, 64]);
 
         assert_eq!(state.midi_learning(), None, "it stayed armed");
 
@@ -761,7 +927,7 @@ mod tests {
         assert_eq!(mapping.mode, api::MidiMode::Absolute);
     }
 
-    /// **A fader moved on an MCU surface writes a mapping naming that fader,
+    /// **A fader moved on an MCU controller writes a mapping naming that fader,
     /// and moves the strip across its whole travel.**
     ///
     /// The done-criterion of the item, end to end. Two things are being
@@ -788,13 +954,13 @@ mod tests {
             control: api::StripControl::Gain,
         };
 
-        let device = deaf_surface(&state, MidiProtocol::Mcu).0;
+        let device = deaf_controller(&state, MidiProtocol::Mcu).0;
 
         state.arm_midi_learn(control);
 
         // Strip 3's fader, all the way down: pitch bend on channel 3 with both
         // halves at zero.
-        state.on_surface_message(device, MidiProtocol::Mcu, &[0xe3, 0x00, 0x00]);
+        state.on_controller_message(device, MidiProtocol::Mcu, &[0xe3, 0x00, 0x00]);
 
         let mappings = state.midi_mappings();
         assert_eq!(mappings.len(), 1);
@@ -813,13 +979,13 @@ mod tests {
         // The fader ships at unity and the message said the bottom, so it
         // follows -- `Takeover` lets a control that disagrees by the whole
         // travel through, which the raw path already asserts.
-        state.on_surface_message(device, MidiProtocol::Mcu, &[0xe3, 0x00, 0x00]);
+        state.on_controller_message(device, MidiProtocol::Mcu, &[0xe3, 0x00, 0x00]);
         assert_eq!(state.ports().lock()[&port].state.gain, 0.0);
 
         // **The top of the throw, said in fourteen bits.** Read as seven this
         // is `0x7f` out of `0x7f` at both ends of the travel, so the assertion
         // below passes either way; what tells them apart is the *middle*.
-        state.on_surface_message(device, MidiProtocol::Mcu, &[0xe3, 0x7f, 0x7f]);
+        state.on_controller_message(device, MidiProtocol::Mcu, &[0xe3, 0x7f, 0x7f]);
         assert_eq!(state.ports().lock()[&port].state.gain, 1.0);
 
         // **Two messages that differ only in the fine half**, which is the one
@@ -828,10 +994,10 @@ mod tests {
         // message and the fader does not move at all; gross position cannot
         // separate them, because the coarse half *is* the position to within
         // one step of 128.
-        state.on_surface_message(device, MidiProtocol::Mcu, &[0xe3, 0x00, 0x40]);
+        state.on_controller_message(device, MidiProtocol::Mcu, &[0xe3, 0x00, 0x40]);
         let coarse = state.ports().lock()[&port].state.gain;
 
-        state.on_surface_message(device, MidiProtocol::Mcu, &[0xe3, 0x7f, 0x40]);
+        state.on_controller_message(device, MidiProtocol::Mcu, &[0xe3, 0x7f, 0x40]);
         let fine = state.ports().lock()[&port].state.gain;
 
         assert!(
@@ -841,18 +1007,185 @@ mod tests {
         );
     }
 
-    /// **Exactly one machine drives a surface, and it is the one that asked
-    /// first.** Two mixers with different mixes both feeding one motorised
-    /// surface is the case that makes two subscribers worth having, and the
-    /// faders visibly fight — so the second ask is not granted, and every
-    /// subscriber is told the same answer rather than each believing it won.
+    /// **A controller is made its ports, and gives up the one it stops asking
+    /// for.**
+    ///
+    /// The whole of what "a controller owns its ports" means on a running desk:
+    /// somebody names a controller and says whether it has motors, and the ports
+    /// follow. Nobody makes one and joins it by hand, so there is no state in
+    /// which a controller points at a port that is somebody else's.
     #[test]
-    fn one_machine_drives_a_surface() {
+    fn a_controller_is_made_the_ports_it_owns() {
         let config = crate::config::Config::new();
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        let (ear, _, _) = surface(&state, api::MidiProtocol::Raw);
+        // A controller as the browser writes one: a name and nothing else. The
+        // ports are not its to draw.
+        let id = ControllerId::new(0x33);
+
+        let held = Controller {
+            name: Some("Minilab".to_owned()),
+            ..Controller::default()
+        };
+
+        state.set_config(Controller::key(id), held.encode().unwrap());
+
+        assert!(
+            state.control_ports().is_empty(),
+            "a controller drew its own port, which is the server's to do"
+        );
+
+        state.reconcile_controller_ports();
+
+        let ears = state.control_ports();
+        assert_eq!(ears.len(), 1, "the controller was not made an ear");
+
+        // **And it is an ear rather than a channel**, which is the whole claim:
+        // a port a controller owns is a control port, and nothing else makes one.
+        assert_eq!(state.controllers_of(ears[0]), [(id, MidiProtocol::Raw)]);
+
+        // Nothing to be told on, because it has not asked.
+        assert!(state.feedback_ports().is_empty());
+
+        // Settled: a second pass over a desk that has everything it asked for
+        // makes nothing, or every pass would be a new port and a broadcast to
+        // every screen watching.
+        state.reconcile_controller_ports();
+        assert_eq!(state.control_ports(), ears);
+
+        // Motors switched on, which is what makes it an output port too.
+        let mut held = state
+            .controllers()
+            .into_iter()
+            .find(|&(held, _)| held == id)
+            .map(|(_, held)| held)
+            .unwrap();
+
+        held.feedback = true;
+        state.set_config(Controller::key(id), held.encode().unwrap());
+        state.reconcile_controller_ports();
+
+        let mouths = state.feedback_ports();
+        assert_eq!(mouths.len(), 1, "the motors were switched on and nothing was made");
+        assert_eq!(state.control_ports(), ears, "its ear moved under it");
+
+        // And switched off again: the port goes with them. There is no flag
+        // anywhere else that could disagree about whether it has motors.
+        let mut held = state
+            .controllers()
+            .into_iter()
+            .find(|&(held, _)| held == id)
+            .map(|(_, held)| held)
+            .unwrap();
+
+        held.feedback = false;
+        state.set_config(Controller::key(id), held.encode().unwrap());
+        state.reconcile_controller_ports();
+
+        assert!(
+            state.feedback_ports().is_empty(),
+            "the port outlived the motors being switched off"
+        );
+
+        assert!(
+            !state.ports().lock().contains_key(&mouths[0]),
+            "the port left the controller but stayed on the desk"
+        );
+    }
+
+    /// **A client cannot say what a controller's ports are.**
+    ///
+    /// It does not have to be trying: it writes the row it is holding, and two
+    /// presses in quick succession — make it, then switch its motors on — means
+    /// the second carries a copy from before the desk answered the first. Taken
+    /// literally that row says *I have no ports*, so the reconcile pass makes
+    /// another pair and the first pair is left on the desk owned by nobody.
+    ///
+    /// Which is what happened, on a browser, and cost three ports for one
+    /// controller with feedback.
+    #[test]
+    fn a_stale_row_cannot_take_a_controllers_ports_away() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let id = ControllerId::new(0x55);
+        state.set_controller_config(id, Controller::default().encode().unwrap());
+        state.reconcile_controller_ports();
+
+        let ears = state.control_ports();
+        assert_eq!(ears.len(), 1);
+
+        // The row a browser was holding before the desk answered: no ports, and
+        // now asking for motors as well.
+        let stale = Controller {
+            feedback: true,
+            ..Controller::default()
+        };
+
+        state.set_controller_config(id, stale.encode().unwrap());
+        state.reconcile_controller_ports();
+
+        assert_eq!(
+            state.control_ports(),
+            ears,
+            "the ear it already had was thrown away and drawn again"
+        );
+
+        assert_eq!(state.feedback_ports().len(), 1, "the motors were not given a port");
+
+        // Three would be the bug: the pair it was given, plus the pair the
+        // stale row asked for.
+        let ports = state.ports().lock().len();
+        assert_eq!(ports, 2, "one controller with feedback left {ports} ports on the desk");
+    }
+
+    /// **A controller whose ear was removed underneath it is made another.**
+    ///
+    /// A port can go without the controller going — a database from a build that
+    /// numbered them differently, or a removal that reached the ports table and
+    /// not the row. What must not happen is a controller sitting deaf for ever
+    /// holding the identifier of something that is not there, so "missing" and
+    /// "removed underneath it" are deliberately the same case.
+    #[test]
+    fn a_controller_that_lost_its_ear_is_made_another() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let id = ControllerId::new(0x44);
+        state.set_config(Controller::key(id), Controller::default().encode().unwrap());
+        state.reconcile_controller_ports();
+
+        let [ear] = state.control_ports()[..] else {
+            panic!("the controller was not made an ear");
+        };
+
+        state.remove_port(ear);
+        assert!(state.control_ports().is_empty());
+
+        state.reconcile_controller_ports();
+
+        let [made] = state.control_ports()[..] else {
+            panic!("the controller was left deaf");
+        };
+
+        assert_ne!(made, ear, "it was handed back the port that had gone");
+    }
+
+    /// **Exactly one machine drives a controller, and it is the one that asked
+    /// first.** Two mixers with different mixes both feeding one motorised
+    /// controller is the case that makes two subscribers worth having, and the
+    /// faders visibly fight — so the second ask is not granted, and every
+    /// subscriber is told the same answer rather than each believing it won.
+    #[test]
+    fn one_machine_drives_a_controller() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let (ear, _, _) = controller(&state, api::MidiProtocol::Raw);
         share(&state, ear);
 
         let one = MachineId::new(1);
@@ -871,39 +1204,39 @@ mod tests {
         assert_eq!(state.driver_of(ear), Some(two));
     }
 
-    /// **A surface nobody shares cannot be driven**, whoever asks. The claim is
+    /// **A controller nobody shares cannot be driven**, whoever asks. The claim is
     /// what the sharing end hands out, so one that outlived the flag that made
     /// it possible would be a machine driving hardware its owner had stopped
     /// offering.
     #[test]
-    fn a_surface_that_is_not_shared_cannot_be_driven() {
+    fn a_controller_that_is_not_shared_cannot_be_driven() {
         let config = crate::config::Config::new();
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
         // It has motors — a feedback port answers for it — and it is not
         // shared.
-        let (ear, _, _) = surface(&state, api::MidiProtocol::Raw);
+        let (ear, _, _) = controller(&state, api::MidiProtocol::Raw);
 
         state.set_driving(MachineId::new(1), &[ear]);
         assert_eq!(state.driver_of(ear), None);
     }
 
-    /// And neither can one with nothing to drive: a surface with no feedback
+    /// And neither can one with nothing to drive: a controller with no feedback
     /// port has nothing to be told, so a claim on it is a press that would do
     /// nothing.
     ///
     /// **Which is the flag that went.** A device row said whether it had motors
-    /// and somebody had to set it; a surface has them when somebody made the
+    /// and somebody had to set it; a controller has them when somebody made the
     /// port that reaches them, which is the same answer arrived at by making
     /// the thing rather than by describing it.
     #[test]
-    fn a_surface_with_no_feedback_port_cannot_be_driven() {
+    fn a_controller_with_no_feedback_port_cannot_be_driven() {
         let config = crate::config::Config::new();
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        let (ear, _) = deaf_surface(&state, api::MidiProtocol::Raw);
+        let (ear, _) = deaf_controller(&state, api::MidiProtocol::Raw);
         share(&state, ear);
 
         state.set_driving(MachineId::new(1), &[ear]);
@@ -934,8 +1267,8 @@ mod tests {
             control: api::StripControl::Gain,
         });
 
-        state.on_surface_message(
-            deaf_surface(&state, api::MidiProtocol::Raw).0,
+        state.on_controller_message(
+            deaf_controller(&state, api::MidiProtocol::Raw).0,
             MidiProtocol::Raw,
             &[0xb0, 7, 0],
         );
@@ -966,7 +1299,7 @@ mod tests {
         let port = *state.ports().lock().keys().next().unwrap();
         // The control port the knob arrives on, which is what the mapping is
         // keyed by: a message is attributed by where it came in.
-        let device = deaf_surface(&state, api::MidiProtocol::Raw).0;
+        let device = deaf_controller(&state, api::MidiProtocol::Raw).0;
 
         state.arm_midi_learn(ControlAddress::Strip {
             strip: api::ControlStrip::Port {
@@ -978,7 +1311,7 @@ mod tests {
 
         // The message that made the mapping is not also the first thing it acts
         // on, so the fader is still where it shipped.
-        state.on_surface_message(device, MidiProtocol::Raw, &[0xb0, 7, 100]);
+        state.on_controller_message(device, MidiProtocol::Raw, &[0xb0, 7, 100]);
         assert_eq!(
             state.ports().lock()[&port].state.gain,
             1.0,
@@ -988,7 +1321,7 @@ mod tests {
         // The fader ships at unity and the knob is at the bottom: they disagree
         // by the whole travel, and the fader follows anyway rather than waiting
         // to be crossed.
-        state.on_surface_message(device, MidiProtocol::Raw, &[0xb0, 7, 0]);
+        state.on_controller_message(device, MidiProtocol::Raw, &[0xb0, 7, 0]);
         assert_eq!(
             state.ports().lock()[&port].state.gain,
             0.0,
@@ -996,7 +1329,7 @@ mod tests {
         );
 
         // And it goes on driving from wherever it is asked to.
-        state.on_surface_message(device, MidiProtocol::Raw, &[0xb0, 7, 127]);
+        state.on_controller_message(device, MidiProtocol::Raw, &[0xb0, 7, 127]);
         assert_eq!(state.ports().lock()[&port].state.gain, 1.0);
     }
     /// **Only a control port is listened to**, which is the whole of what the
@@ -1004,7 +1337,7 @@ mod tests {
     /// a channel carries is the mix's business rather than something to bind
     /// controls to.
     ///
-    /// This replaces a test about the Surface *role*, and the replacement is
+    /// This replaces a test about the Controller *role*, and the replacement is
     /// the item: a role said what a device was for on a row beside the desk,
     /// where the flag says what a port on the desk *is*.
     #[test]
@@ -1013,7 +1346,7 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        let (_, control) = deaf_surface(&state, api::MidiProtocol::Raw);
+        let (_, control) = deaf_controller(&state, api::MidiProtocol::Raw);
 
         // A MIDI channel beside it, and an audio port: neither is listened to,
         // and they are different reasons. One carries messages that are the
@@ -1027,7 +1360,7 @@ mod tests {
     }
 
     /// **A feedback port is not something to listen to**, which is the one way
-    /// the two sides of a surface could have been confused: a controller names
+    /// the two sides of a controller could have been confused: a controller names
     /// both, and which is which is the port's own direction.
     #[test]
     fn a_feedback_port_is_not_listened_to() {
@@ -1035,7 +1368,7 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        let (_, ear, mouth) = surface(&state, api::MidiProtocol::Raw);
+        let (_, ear, mouth) = controller(&state, api::MidiProtocol::Raw);
 
         assert_eq!(state.control_ports(), vec![ear], "the ear is heard on");
         assert_eq!(state.feedback_ports(), vec![mouth], "the mouth is told on");
@@ -1054,9 +1387,9 @@ mod tests {
     /// dead identifier was not.
     ///
     /// **Unplugged is still not removed.** A control port whose rule matches
-    /// nothing is a surface that is not there this second, which is a fact
+    /// nothing is a controller that is not there this second, which is a fact
     /// about the graph rather than a choice, and it goes on being listened to
-    /// so that a surface coming back down the same cable needs no setting up.
+    /// so that a controller coming back down the same cable needs no setting up.
     /// That distinction survived the change and this asserts it rather than
     /// trusting it.
     #[test]
@@ -1065,9 +1398,9 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        // Two surfaces, each heard on a port of its own.
-        let (_, going) = deaf_surface(&state, api::MidiProtocol::Raw);
-        let (_, staying) = deaf_surface(&state, api::MidiProtocol::Raw);
+        // Two controllers, each heard on a port of its own.
+        let (_, going) = deaf_controller(&state, api::MidiProtocol::Raw);
+        let (_, staying) = deaf_controller(&state, api::MidiProtocol::Raw);
 
         let mut ports = state.control_ports();
         ports.sort();
@@ -1145,8 +1478,8 @@ mod tests {
                 control: api::StripControl::Gain,
             };
 
-            // The surface the mapping will name, and the port it is heard on.
-            let (device, ear) = deaf_surface(&state, api::MidiProtocol::Raw);
+            // The controller the mapping will name, and the port it is heard on.
+            let (device, ear) = deaf_controller(&state, api::MidiProtocol::Raw);
 
             // Learned rather than written: the mapping under test is the one a
             // person actually makes, and `write_mapping` is reached the way
@@ -1179,7 +1512,7 @@ mod tests {
 
         assert_eq!(
             mapping.controller, device,
-            "the mapping came back naming a different surface"
+            "the mapping came back naming a different controller"
         );
 
         assert_eq!(
@@ -1193,7 +1526,7 @@ mod tests {
         // which is exactly the shape the orphaned-mapping bug takes.
         assert!(
             state.controllers().iter().any(|&(id, _)| id == device),
-            "the mapping outlived the surface it names"
+            "the mapping outlived the controller it names"
         );
 
         assert!(

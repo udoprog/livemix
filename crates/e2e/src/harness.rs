@@ -95,7 +95,19 @@ pub struct Setup {
     /// the inspector and the list of MIDI devices are each a reading of an empty
     /// map unless something is put there. See `Session::graph`.
     pub graph: bool,
-    /// Start with two control surfaces having already sent something.
+    /// Start with two controllers already made.
+    ///
+    /// **A controller owns its ports**, so seeding one is not a stored row on
+    /// its own any more: the desk makes it a MIDI input, and that input is a
+    /// strip like every other. So this is a flag rather than something every
+    /// session gets — a default that grew two strips is a suite where a
+    /// selector that used to find one thing silently finds three.
+    ///
+    /// Implied by [`Self::midi`] and [`Self::mapped`], which both need one:
+    /// traffic is read by the controller whose port it arrived on, and a
+    /// mapping names a controller. See `Session::controllers`.
+    pub controllers: bool,
+    /// Start with two controllers having already sent something.
     ///
     /// The third fixture nothing in the browser can produce: a MIDI message
     /// arrives on an ear a graph backend stands up, and a session here runs

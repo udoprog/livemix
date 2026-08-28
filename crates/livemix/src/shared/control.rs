@@ -22,7 +22,7 @@
 //! # Why the server needs it
 //!
 //! A MIDI mapping is a stored address acted on with no browser necessarily
-//! connected. A fader moved on a control surface has to move the mix whether or
+//! connected. A fader moved on a controller has to move the mix whether or
 //! not anybody has a tab open, so resolving an address cannot be something only
 //! a browser can do.
 
@@ -61,7 +61,7 @@ impl SharedState<'_> {
     /// control. It moves nothing rather than moving something else.
     pub(crate) fn control_position(&self, address: ControlAddress) -> Option<(i32, (i32, i32))> {
         // A panic is a press rather than a place. Read as off, which is what a
-        // button on a control surface does with it either way: a momentary one
+        // button on a controller does with it either way: a momentary one
         // ignores what is reported, and a toggle flips away from it and fires.
         if let ControlAddress::Global {
             control: GlobalControl::MidiPanic,
@@ -325,7 +325,7 @@ impl SharedState<'_> {
             // Where a strip's meter reads is a point rather than a level, and
             // the four of them are not a travel a controller can sweep: a knob
             // turned a third of the way would land between two of them. Left to
-            // the surface, which offers them as a choice.
+            // the controller, which offers them as a choice.
             StripControl::Tap => {}
         }
     }
@@ -565,7 +565,7 @@ mod tests {
         // The control port every message below arrives on, which is what a
         // mapping names. A port rather than an identifier picked out of the
         // air: a message is attributed by where it came in.
-        let device = crate::shared::midi_testing::deaf_surface(&state, api::MidiProtocol::Raw).0;
+        let device = crate::shared::midi_testing::deaf_controller(&state, api::MidiProtocol::Raw).0;
 
         // **Polarity is missing from this list on purpose.** Its read side is
         // fixed with the rest and is covered by the test below, but a polarity
@@ -590,14 +590,14 @@ mod tests {
             // Learned from a note, which is what makes the mapping a Toggle;
             // see `write_mapping`. The learning message does not also move it.
             state.arm_midi_learn(ControlAddress::Strip { strip, control });
-            state.on_surface_message(device, api::MidiProtocol::Raw, &[0x90, note, 96]);
+            state.on_controller_message(device, api::MidiProtocol::Raw, &[0x90, note, 96]);
 
             assert!(
                 !reads(&state, port, control),
                 "{control:?} did not start off, so nothing below means anything"
             );
 
-            state.on_surface_message(device, api::MidiProtocol::Raw, &[0x90, note, 96]);
+            state.on_controller_message(device, api::MidiProtocol::Raw, &[0x90, note, 96]);
             assert!(
                 reads(&state, port, control),
                 "{control:?} did not switch on"
@@ -606,7 +606,7 @@ mod tests {
             // The press the user could not make work. Before the read side told
             // the truth this stayed on, because `current` was pinned at zero and
             // every press computed `Some(1)`.
-            state.on_surface_message(device, api::MidiProtocol::Raw, &[0x90, note, 96]);
+            state.on_controller_message(device, api::MidiProtocol::Raw, &[0x90, note, 96]);
             assert!(
                 !reads(&state, port, control),
                 "{control:?} never switched back off"

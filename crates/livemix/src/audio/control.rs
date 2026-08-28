@@ -760,7 +760,7 @@ pub(crate) fn restate_dcas(
 
 /// Act on everything livemix's ears heard last cycle.
 ///
-/// **The seam between the two halves of a control surface.** The cycle hears
+/// **The seam between the two halves of a controller.** The cycle hears
 /// and may lock nothing; this decides, and needs the model for every part of
 /// it: which mappings answer to the message, what the control they move is
 /// worth now, whether a learn is armed. See [`crate::mixer::Ear`].
@@ -772,7 +772,7 @@ pub(crate) fn restate_dcas(
     not(any(unix, test, feature = "bench")),
     allow(dead_code, reason = "only a graph has an ear to listen with")
 )]
-pub(crate) fn deliver_surfaces(
+pub(crate) fn deliver_controllers(
     feedback: &mut Feedback,
     mixer: &mut Processor,
     shared: &SharedState<'_>,
@@ -781,46 +781,46 @@ pub(crate) fn deliver_surfaces(
         shared.on_midi_message(port, data);
 
         // Before the mix has been asked where the control now is, and
-        // deliberately: what the surface just said is where the surface already
+        // deliberately: what the controller just said is where the controller already
         // has it, so this is what stops the answer going back out. See
         // [`note_heard`].
         note_heard(feedback, shared, data);
     });
 }
 
-/// What each mapping's control was last reported to its surface as.
+/// What each mapping's control was last reported to its controller as.
 ///
 /// Held by the caller for the reason [`TrackScratch`] is: this runs on every
 /// control-plane pass, and most passes move nothing.
 ///
 /// **The comparison is the whole mechanism.** A fader drag is one gesture and a
-/// hundred and twenty messages down a 31250-baud wire is a surface that lags a
+/// hundred and twenty messages down a 31250-baud wire is a controller that lags a
 /// second behind the hand — so what goes out is the *difference*, and a pass
 /// that finds every control where it left it says nothing at all. That is also
 /// what makes a poll acceptable where the plan said "on change": noticing a
-/// change by looking is still only telling the surface about changes.
+/// change by looking is still only telling the controller about changes.
 #[derive(Default)]
 pub(crate) struct Feedback {
-    /// What machines driving this desk's surfaces have told them, by the
-    /// surface each is for. Reused across passes so that a link nobody is
+    /// What machines driving this desk's controllers have told them, by the
+    /// controller each is for. Reused across passes so that a link nobody is
     /// driving costs no allocation.
     pub(crate) told_here: Vec<(api::ControllerId, Vec<u8>)>,
     /// On the *control's* own scale rather than seven bits, which is what makes
     /// the comparison honest for an MCU fader: two positions a fourteen-bit
     /// message can tell apart must not fold into one number here, or the second
-    /// of them is never sent and the surface sits an inch behind the mix.
+    /// of them is never sent and the controller sits an inch behind the mix.
     told: HashMap<api::MidiBindingId, i32>,
 }
 
-/// Tell every control surface with motors where the controls it drives are.
+/// Tell every controller with motors where the controls it drives are.
 ///
-/// **Between cycles, like [`deliver_surfaces`] and for the same reason**: what
+/// **Between cycles, like [`deliver_controllers`] and for the same reason**: what
 /// a control is worth is the model's, and reading the model takes a lock. What
 /// comes out of here is bytes in a buffer the cycle publishes.
 ///
 /// Only where a value means a *position*. An endless encoder has none — its
 /// messages say "one step that way", so a value sent to one would be read as a
-/// step and the surface would walk the control across the room. The three modes
+/// step and the controller would walk the control across the room. The three modes
 /// with a position are the three that are told.
 #[cfg_attr(
     not(any(unix, test, feature = "bench")),
@@ -831,11 +831,11 @@ pub(crate) fn deliver_feedback(
     mixer: &mut Processor,
     shared: &SharedState<'_>,
 ) {
-    // **Where each surface is told**, worked out once per pass rather than per
+    // **Where each controller is told**, worked out once per pass rather than per
     // mapping: it reads the stored controllers, and the mappings below are
     // walked anyway.
     //
-    // A surface may be told on several ports, so this is a list rather than an
+    // A controller may be told on several ports, so this is a list rather than an
     // answer — and one with no feedback port has an empty list, which is the
     // whole of what "no motors" means now that there is no flag for it.
     let mouths = shared
@@ -844,14 +844,14 @@ pub(crate) fn deliver_feedback(
         .map(|(id, _)| (id, shared.controller_mouths(id)))
         .collect::<HashMap<_, _>>();
 
-    // What machines driving this desk's surfaces have said, passed on before
+    // What machines driving this desk's controllers have said, passed on before
     // anything is worked out: it is somebody else's answer about where a control
     // is, and it must not be overwritten by this desk's own in the same pass.
     shared.take_told(&mut feedback.told_here);
 
     for (controller, message) in feedback.told_here.drain(..) {
-        // Passed on as it arrived, on every port the surface is told through:
-        // it is the driving machine's bytes about its own surface, already
+        // Passed on as it arrived, on every port the controller is told through:
+        // it is the driving machine's bytes about its own controller, already
         // encoded over there, and re-encoding it here would be this desk
         // second-guessing a message it did not compose.
         for (mouth, _) in shared.controller_mouths(controller) {
@@ -859,7 +859,7 @@ pub(crate) fn deliver_feedback(
         }
     }
 
-    // Which of the surfaces this desk answers to are on another machine and held
+    // Which of the controllers this desk answers to are on another machine and held
     // by this one. Asked once per pass rather than per mapping: it is a walk of
     // the stored rows, and the mappings below are walked anyway.
     let driven = shared.driven_here();
@@ -876,7 +876,7 @@ pub(crate) fn deliver_feedback(
                 let Some((position, (min, max))) = shared.control_position(mapping.control) else {
                     // A mapping onto a strip that has gone. Nothing to say about
                     // it, and nothing to remember either: if it comes back, the
-                    // surface is told then.
+                    // controller is told then.
                     continue;
                 };
 
@@ -903,16 +903,16 @@ pub(crate) fn deliver_feedback(
             continue;
         };
 
-        // **Told on every feedback port the surface has that speaks the
+        // **Told on every feedback port the controller has that speaks the
         // message's own protocol**, and `tell` answering false on all of them
-        // is what stops this remembering a message that never went: a surface
+        // is what stops this remembering a message that never went: a controller
         // with no feedback port has nothing to move.
         //
         // **The protocol has to match**, and that is the item's whole point:
         // the encoding belongs to the connection rather than to the delivery
         // path. An MCU fader's pitch bend sent down a raw connection is three
-        // bytes a raw surface reads as its pitch wheel, and a raw controller
-        // message sent to an MCU surface is one it has no word for. A surface
+        // bytes a raw controller reads as its pitch wheel, and a raw controller
+        // message sent to an MCU controller is one it has no word for. A controller
         // joined on both is told on the connection the mapping was learned
         // over, which is the one that can act on it.
         let wanted = match mapping.trigger.mcu.is_some() {
@@ -930,7 +930,7 @@ pub(crate) fn deliver_feedback(
             sent |= mixer.tell(mouth, &message);
         }
 
-        // Or over the link, for a surface that is not on this machine at all —
+        // Or over the link, for a controller that is not on this machine at all —
         // and only where this desk actually holds the claim, since driving one
         // it does not hold is the thing the claim exists to stop.
         if !sent && driven.contains(&mapping.controller) {
@@ -949,11 +949,11 @@ pub(crate) fn deliver_feedback(
     feedback.told.retain(|id, _| live.contains(id));
 }
 
-/// What was said to a surface, so the next pass knows whether to say it again.
+/// What was said to a controller, so the next pass knows whether to say it again.
 ///
 /// Recorded when a message *arrives* as well as when one is sent, which is what
 /// stops a knob being answered with what it just said: moving a fader from the
-/// surface moves the mix to exactly where the surface already has it, and a
+/// controller moves the mix to exactly where the controller already has it, and a
 /// message going back would be livemix and the desk each telling the other
 /// something neither needed to hear.
 #[cfg_attr(
@@ -1528,7 +1528,7 @@ mod tests {
         assert!(update.count > 0, "the rig's transport times every cycle");
         assert!(update.min <= update.max);
     }
-    /// **A knob on a control surface moves a fader, with nobody watching.**
+    /// **A knob on a controller moves a fader, with nobody watching.**
     ///
     /// The whole arc, and the one test that crosses the seam: a mapping is
     /// stored, a message arrives on livemix's ear in a cycle, the pass between
@@ -1537,10 +1537,10 @@ mod tests {
     /// this is what it bought.
     ///
     /// Everything but PipeWire itself. What is left uncovered is one call in
-    /// the backend's loop, which is why [`super::deliver_surfaces`] is a
+    /// the backend's loop, which is why [`super::deliver_controllers`] is a
     /// function here rather than a closure there.
     #[test]
-    fn a_knob_on_a_surface_moves_a_fader() {
+    fn a_knob_on_a_controller_moves_a_fader() {
         let config = crate::config::Config::new();
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
@@ -1555,7 +1555,7 @@ mod tests {
         // mapping learned below names.
         let ear = api::PortId::new(1);
         state.add_port_with_id(ear, api::Direction::Input, api::Signal::Midi);
-        crate::shared::midi_testing::join(&state, &[(ear, api::MidiProtocol::Raw)]);
+        crate::shared::midi_testing::own(&state, api::MidiProtocol::Raw, Some(ear), None);
 
         // The desk, as the model holds it: one audio input with a fader.
         let port = state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
@@ -1590,7 +1590,7 @@ mod tests {
         let mut turn = |rig: &mut Rig, value: u8| {
             rig.feed_midi(0, &[(0, &[0xb0, 7, value])]);
             rig.cycle().expect("cycle");
-            super::deliver_surfaces(&mut feedback, &mut rig.mixer, &state);
+            super::deliver_controllers(&mut feedback, &mut rig.mixer, &state);
             state.ports().lock()[&port].state.gain
         };
 
@@ -1617,7 +1617,7 @@ mod tests {
         let gain = turn(&mut rig, 64);
         assert!(gain > 0.2 && gain < 0.3, "a knob half way landed at {gain}");
     }
-    /// A surface, under the identifiers the rig hands out to its first input
+    /// A controller, under the identifiers the rig hands out to its first input
     /// and its first output.
     ///
     /// **Both models have to agree on what a port is called**, because these
@@ -1625,10 +1625,10 @@ mod tests {
     /// the control plane writes, and the whole point is a message crossing
     /// between them. See `SharedState::add_port_with_id`.
     ///
-    /// The controller is what joins the two ports into one surface, and what a
+    /// The controller is what joins the two ports into one controller, and what a
     /// mapping names — there is no flag on either port and no rule pairing
     /// them.
-    fn surface_ports(
+    fn controller_ports(
         state: &crate::shared::SharedState<'_>,
     ) -> (api::ControllerId, api::PortId, api::PortId) {
         let ear = api::PortId::new(1);
@@ -1637,36 +1637,35 @@ mod tests {
         state.add_port_with_id(ear, api::Direction::Input, api::Signal::Midi);
         state.add_port_with_id(mouth, api::Direction::Output, api::Signal::Midi);
 
-        let id = crate::shared::midi_testing::join(
+        let id = crate::shared::midi_testing::own(
             state,
-            &[
-                (ear, api::MidiProtocol::Raw),
-                (mouth, api::MidiProtocol::Raw),
-            ],
+            api::MidiProtocol::Raw,
+            Some(ear),
+            Some(mouth),
         );
 
         (id, ear, mouth)
     }
 
-    /// **A fader moved on screen reaches the surface driving it**, which is the
+    /// **A fader moved on screen reaches the controller driving it**, which is the
     /// whole of what a motor is for: the fader on the desk is wrong the moment
     /// the mix moves without it.
     ///
     /// And it is said once. A drag is one gesture and a hundred and twenty
-    /// messages down a 31250-baud wire is a surface a second behind the hand, so
+    /// messages down a 31250-baud wire is a controller a second behind the hand, so
     /// what goes out is the difference and a pass that finds nothing moved says
     /// nothing at all.
     #[test]
-    fn a_fader_moved_on_screen_is_told_to_the_surface() {
+    fn a_fader_moved_on_screen_is_told_to_the_controller() {
         let config = crate::config::Config::new();
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        // The surface, as the desk holds it: a control port to hear it on and
+        // The controller, as the desk holds it: a control port to hear it on and
         // a feedback port to tell it on, paired by naming the same hardware.
         // Both under the identifiers the rig hands out, since a message
         // crossing between the two models is only the same port if they agree.
-        let (_device, ear, mouth_id) = surface_ports(&state);
+        let (_device, ear, mouth_id) = controller_ports(&state);
 
         let port = state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
 
@@ -1710,12 +1709,12 @@ mod tests {
             (!said.is_empty()).then_some(said)
         };
 
-        // The first pass tells it where things are, whatever they are: a surface
+        // The first pass tells it where things are, whatever they are: a controller
         // that has just been plugged in knows nothing.
         assert_eq!(
             settle(&mut rig),
             Some(vec![(0, vec![0xb0, 7, 127])]),
-            "the surface was never told where the fader was"
+            "the controller was never told where the fader was"
         );
 
         assert_eq!(settle(&mut rig), None, "it repeated itself");
@@ -1735,13 +1734,13 @@ mod tests {
         assert_eq!(settle(&mut rig), None, "it spoke with nothing to speak on");
     }
 
-    /// **A fader moved on screen reaches an MCU surface as a fader**, which is
+    /// **A fader moved on screen reaches an MCU controller as a fader**, which is
     /// the done-criterion of the item that put the encoding on the connection.
     ///
     /// Three things are being asserted and each of them was a different bug:
     ///
-    /// - the path runs *through the controller* -- the mapping names a surface,
-    ///   the surface names its feedback connections, and nothing anywhere
+    /// - the path runs *through the controller* -- the mapping names a controller,
+    ///   the controller names its feedback connections, and nothing anywhere
     ///   matches a rule to work out where to speak;
     /// - what goes out is the fader's own message, fourteen bits of pitch bend
     ///   on the strip's channel, rather than the seven-bit controller message
@@ -1761,15 +1760,10 @@ mod tests {
         state.add_port_with_id(ear, api::Direction::Input, api::Signal::Midi);
         state.add_port_with_id(mouth, api::Direction::Output, api::Signal::Midi);
 
-        // **Both connections MCU**, which is what says how the surface is read
-        // and how it is told. Nothing else on the desk says so.
-        let _device = crate::shared::midi_testing::join(
-            &state,
-            &[
-                (ear, api::MidiProtocol::Mcu),
-                (mouth, api::MidiProtocol::Mcu),
-            ],
-        );
+        // **MCU**, which is what says how the controller is read and how it is
+        // told. Nothing else on the desk says so.
+        let _device =
+            crate::shared::midi_testing::own(&state, api::MidiProtocol::Mcu, Some(ear), Some(mouth));
 
         let port = state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
 
@@ -1807,7 +1801,7 @@ mod tests {
         assert_eq!(
             settle(&mut rig),
             Some(vec![(0, vec![0xe3, 0x7f, 0x7f])]),
-            "the surface was not told where its fader was, as a fader"
+            "the controller was not told where its fader was, as a fader"
         );
 
         assert_eq!(settle(&mut rig), None, "it repeated itself");
@@ -1834,11 +1828,11 @@ mod tests {
         );
     }
 
-    /// **A knob turned on the surface is not answered with what it just said.**
+    /// **A knob turned on the controller is not answered with what it just said.**
     ///
-    /// The mix ends up exactly where the surface already has it, so a message
+    /// The mix ends up exactly where the controller already has it, so a message
     /// going back would be livemix and the desk each telling the other something
-    /// neither needed to hear — and on a surface that echoes what it is sent,
+    /// neither needed to hear — and on a controller that echoes what it is sent,
     /// the beginning of a loop.
     #[test]
     fn a_knob_is_not_answered_with_its_own_value() {
@@ -1846,7 +1840,7 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        let (_device, ear, _) = surface_ports(&state);
+        let (_device, ear, _) = controller_ports(&state);
 
         let port = state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
 
@@ -1882,7 +1876,7 @@ mod tests {
             rig.feed_midi(0, &[(0, &[0xb0, 7, value])]);
             rig.cycle().expect("cycle");
 
-            super::deliver_surfaces(&mut feedback, &mut rig.mixer, &state);
+            super::deliver_controllers(&mut feedback, &mut rig.mixer, &state);
             super::deliver_feedback(&mut feedback, &mut rig.mixer, &state);
             rig.cycle().expect("cycle");
 
@@ -1893,7 +1887,7 @@ mod tests {
         // mapping is made says where the knob *is*.
         assert!(!turn(&mut rig, 127), "the desk answered a knob it ignored");
 
-        // And now it is driving. The fader lands exactly where the surface
+        // And now it is driving. The fader lands exactly where the controller
         // already has it, which is the case this is about.
         assert!(
             !turn(&mut rig, 0),

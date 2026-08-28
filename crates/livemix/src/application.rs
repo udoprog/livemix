@@ -248,10 +248,10 @@ pub struct Application<F = Pending<Exit>> {
     /// What the backend would have found in the graph, on the same terms; see
     /// [`Application::with_graph`].
     graph: (Vec<api::GraphNode>, Vec<api::GraphPort>),
-    /// What a control surface would have sent, where there is no surface to
+    /// What a controller would have sent, where there is no controller to
     /// send it; see [`Application::with_midi`].
     midi: Vec<(api::PortId, Vec<u8>)>,
-    /// The control surfaces to write down before anything arrives; see
+    /// The controllers to write down before anything arrives; see
     /// [`Application::with_controllers`].
     controllers: Vec<(api::ControllerId, api::Controller)>,
     midi_mappings: Vec<(api::MidiBindingId, api::MidiMapping)>,
@@ -457,8 +457,8 @@ impl Application {
         self
     }
 
-    /// Say what the desk's control surfaces have sent, for a run that has no
-    /// surfaces.
+    /// Say what the desk's controllers have sent, for a run that has no
+    /// controllers.
     ///
     /// **The browser suite's, and the only way the MIDI traffic window can be
     /// reached from a browser at all.** A message arrives on an ear that a
@@ -504,10 +504,10 @@ impl Application {
         self
     }
 
-    /// The control surfaces this desk answers to, written before anything
+    /// The controllers this desk answers to, written before anything
     /// arrives.
     ///
-    /// **A message is read by the surfaces its port is joined to and by nothing
+    /// **A message is read by the controllers its port is joined to and by nothing
     /// else**, so a fixture that seeds traffic and no controller seeds traffic
     /// nobody reads — which is correct, and is not what a test of learning or
     /// of a mapping lighting up is about.
@@ -528,7 +528,7 @@ impl Application {
     ///
     /// A channel rather than a handle, so nothing internal leaves the crate:
     /// what a caller gets is the ability to say "this device sent these bytes",
-    /// which is exactly what a surface can say and nothing more.
+    /// which is exactly what a controller can say and nothing more.
     ///
     /// **It enters where [`Self::with_midi`] enters** — `on_midi_message`, past
     /// the transport and the ear — so it moves mappings, fills the monitor and
@@ -682,16 +682,43 @@ where
             // written as; see `Application::with_midi_mappings`. Before the
             // traffic below, so a seeded message is acted on by a seeded
             // mapping rather than arriving at a desk that has not read them yet.
-            // Before the mappings, because a mapping names a surface: a desk
+            // Before the mappings, because a mapping names a controller: a desk
             // that read the mapping first would hold one pointing at nothing
             // for as long as it took to read the next row.
             for (id, held) in &self.controllers {
+                // **The ports first, under the identifiers the row names.** A
+                // controller owns its ports, so a seeded row naming ports this
+                // run has never made is a row the reconcile pass reads as
+                // *missing its ears* — it would draw two more and rewrite the
+                // row, and the fixture would then be speaking on ports nothing
+                // owns. Standing them up here is standing in for the pass.
+                for (port, direction) in [
+                    (held.control, api::Direction::Input),
+                    (held.mouth, api::Direction::Output),
+                ] {
+                    if let Some(port) = port {
+                        shared
+                            .shared()
+                            .add_port_with_id(port, direction, api::Signal::Midi);
+                    }
+                }
+
                 if let Some(payload) = held.encode() {
                     shared
                         .shared()
                         .set_config(api::Controller::key(*id), payload);
                 }
             }
+
+            // **And the ports every controller owns**, which is the desk's to make
+            // and not the row's to carry: a seeded controller names ports that this
+            // run has not drawn, and one loaded from the database names ports a
+            // *previous* run drew. Both cases are the same question — does this
+            // controller have its ears — and this is the one answer to it.
+            //
+            // Here rather than only on a write, because a desk that has just
+            // started has read every controller it holds and had no write at all.
+            shared.shared().reconcile_controller_ports();
 
             for (id, mapping) in &self.midi_mappings {
                 if let Some(payload) = mapping.encode() {
@@ -701,7 +728,7 @@ where
                 }
             }
 
-            // And anything a surface sends *while* the run is going, which is
+            // And anything a controller sends *while* the run is going, which is
             // the half `with_midi` cannot reach; see
             // `Application::with_live_midi`. Its own task, because it outlives
             // this block and ends when the channel is dropped.
@@ -715,7 +742,7 @@ where
                 });
             }
 
-            // And whatever a surface would have sent, on the same terms and
+            // And whatever a controller would have sent, on the same terms and
             // down the same call the backend makes; see
             // `Application::with_midi`.
             for (port, data) in &self.midi {
@@ -1576,7 +1603,7 @@ async fn maybe_command(systray: Option<&systray::Handle>) -> systray::Command {
 /// The strips the desktop is offered as volume controls.
 ///
 /// Read whole on the tray's own tick rather than announced on a change, for the
-/// reason the status above is: a panel is not a mixing surface, what it wants is
+/// reason the status above is: a panel is not a mixing controller, what it wants is
 /// where the slider is *now*, and a fader being dragged in a browser moves
 /// faster than a panel can be told.
 ///
@@ -1602,7 +1629,7 @@ fn systray_controls(client: &SharedClient) -> Vec<systray::Control> {
 /// Act on what the desktop asked of a control.
 ///
 /// Every one of the three goes through `update_state`, which is the request a
-/// fader on the surface moves through: a panel is one more client, so a slider
+/// fader on the controller moves through: a panel is one more client, so a slider
 /// dragged in it takes exactly the path a slider dragged in a browser does —
 /// including the coalescing that keeps a drag to one database write and one
 /// re-broadcast per burst.

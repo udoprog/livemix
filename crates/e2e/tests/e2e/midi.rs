@@ -1,8 +1,8 @@
-//! The window that lists what a control surface moves.
+//! The window that lists what a control controller moves.
 //!
 //! **What is not here is a mapping.** Making one takes a message from a device
-//! in the Surface role, and a suite that drives a real livemix has no MIDI
-//! hardware to send one — see `livemix::audio::control::deliver_surfaces`, which
+//! in the Controller role, and a suite that drives a real livemix has no MIDI
+//! hardware to send one — see `livemix::audio::control::deliver_controllers`, which
 //! is where that arc is tested with both ends held at once. What the browser can
 //! be asked is everything up to the mapping: that the window opens, that it says
 //! plainly when there is nothing in it, and that a control with nothing bound to
@@ -22,7 +22,7 @@ const MIDI_EMPTY: &str = "[data-test='midi-table'] .data-empty";
 const CONTROL_LEARN: &str = "[data-test='control-midi-learn']";
 const CONTROL_MAPPINGS: &str = "[data-test='control-midi-mappings']";
 
-/// A control drawn as waiting for a surface to move. By the attribute rather
+/// A control drawn as waiting for a controller to move. By the attribute rather
 /// than by the class, for the reason every other test here reaches for one: a
 /// class is a stylesheet's business and this is a *state*.
 const LEARNING: &str = "[data-learning='true']";
@@ -84,18 +84,33 @@ pub async fn a_learned_control_ends_up_mapped(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
+    let before_strips = driver.find_all(By::Css(PORT_STRIP)).await?.len();
+
     driver.find_one_by(EDIT).await?.click().await?;
     driver.find_one_by(ADD_INPUT).await?.click().await?;
-    driver.wait_count(PORT_STRIP, 1).await?;
+    // **A delta, not a total.** This session asked for controllers, and a
+    // controller owns a MIDI input: the desk already has theirs before this
+    // adds one of its own.
+    driver.wait_count(PORT_STRIP, before_strips + 1).await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
-    driver.find_one_by(PORT_MUTE).await?.context_click().await?;
+    // **The strip this test made, not the first one on the desk.** This session
+    // asked for controllers, and a controller owns a MIDI input: there are
+    // strips here that belong to them, and the one being mapped is the one
+    // added above.
+    let mutes = driver.find_all(By::Css(PORT_MUTE)).await?;
+
+    mutes
+        .get(before_strips)
+        .context("the strip this test made had no mute")?
+        .context_click()
+        .await?;
     driver.wait_count(MENU, 1).await?;
     driver.find_one_by(CONTROL_LEARN).await?.click().await?;
     driver.wait_count(LEARNING, 1).await?;
 
     // A controller moved, from a device that has never been named. **That is
-    // deliberate**: learning is how a surface becomes useful before anybody has
+    // deliberate**: learning is how a controller becomes useful before anybody has
     // been to the settings page, and a mapping against an unnamed device is
     // exactly what a first-run desk produces.
     session.send_midi(Session::KEYS, &[0xb0, 7, 64]).await?;
@@ -117,43 +132,43 @@ pub async fn a_learned_control_ends_up_mapped(
     Ok(())
 }
 
-/// The pair of meters a surface carries, and the two colours that tell them
+/// The pair of meters a controller carries, and the two colours that tell them
 /// apart.
-const METERS: &str = "[data-test='surface-meters']";
-const METER_IN: &str = "[data-test='surface-meters'] .meter.midi:not(.outgoing)";
-const METER_OUT: &str = "[data-test='surface-meters'] .meter.midi.outgoing";
+const METERS: &str = "[data-test='controller-meters']";
+const METER_IN: &str = "[data-test='controller-meters'] .meter.midi:not(.outgoing)";
+const METER_OUT: &str = "[data-test='controller-meters'] .meter.midi.outgoing";
 
-/// **A surface carries two meters wherever it is named**, and they are two
+/// **A controller carries two meters wherever it is named**, and they are two
 /// colours: what it says and what it is told.
 ///
-/// A surface that is talking and one that is only being talked to look the same
+/// A controller that is talking and one that is only being talked to look the same
 /// in every table of numbers on the desk, and the question somebody has when a
 /// fader is not moving is exactly which of those it is. So the pair is drawn
-/// beside the name, in the two windows a surface is named in.
+/// beside the name, in the two windows a controller is named in.
 ///
-/// **Both bands, even where a side has no ports.** The fixture's surfaces are
+/// **Both bands, even where a side has no ports.** The fixture's controllers are
 /// heard on one port each and told on none, so the outgoing band reads silence
 /// -- which is the honest answer and is also what keeps the pair the same shape
 /// wherever it appears: a meter that came and went would put every row after it
 /// out of step.
 #[tracing::instrument(skip_all)]
-pub async fn a_surface_carries_two_meters(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
+pub async fn a_controller_carries_two_meters(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    // On the traffic window, where a row is a surface.
+    // On the traffic window, where a row is a controller.
     driver.open_window(TRAFFIC_ENTRY).await?;
     driver.wait_count(SOURCE, 2).await?;
     driver.wait_count(METERS, 2).await?;
     driver.wait_count(METER_IN, 2).await?;
     driver.wait_count(METER_OUT, 2).await?;
 
-    driver.snapshot("surface-meters").await?;
+    driver.snapshot("controller-meters").await?;
 
-    // And on the surfaces page, which is where a surface is made and named.
+    // And on the controllers page, which is where a controller is made and named.
     driver.open_window("toolbar-controllers").await?;
 
     let rows = driver.find_all(By::Css(CONTROLLER_ROW)).await?.len();
-    ensure!(rows > 0, "no surface was seeded");
+    ensure!(rows > 0, "no controller was seeded");
 
     driver.wait_count(METERS, rows).await?;
     driver.wait_count(METER_IN, rows).await?;
@@ -162,25 +177,26 @@ pub async fn a_surface_carries_two_meters(driver: &mut TestDriver, _: &mut Sessi
     Ok(())
 }
 
-/// The mark on a mapping nothing can ever arrive on, and the surfaces page it
+/// The mark on a mapping nothing can ever arrive on, and the controllers page it
 /// opens.
 const DEAF: &str = "[data-test='midi-deaf']";
 const CONTROLLERS_WINDOW: &str = "[data-window='controllers']";
 const CONTROLLER_ROW: &str = "[data-test='controller']";
 const CONTROLLER_REMOVE: &str = "[data-test='controller-remove']";
+const CONTROLLER_REMOVE_CONFIRM: &str = "[data-test='controller-remove-confirm']";
 
-/// **A mapping whose surface can no longer hear says so, and the mark is the
-/// way to the surface that did it.**
+/// **A mapping whose controller can no longer hear says so, and the mark is the
+/// way to the controller that did it.**
 ///
 /// A mapping is a row that looks perfectly correct whatever has happened to the
-/// surface underneath it: the control is named, the trigger is filled in, and
+/// controller underneath it: the control is named, the trigger is filled in, and
 /// nothing on it moves when the knob is turned because nothing is arriving at
 /// all. There is no way to tell that from a wrong number by reading.
 ///
-/// **One mark with one meaning.** The surface removed, the surface joined to
-/// nothing, and the surface with no connection left in this mapping's protocol
+/// **One mark with one meaning.** The controller removed, the controller joined to
+/// nothing, and the controller with no connection left in this mapping's protocol
 /// are three reasons and one answer -- *nothing will ever arrive here* -- and
-/// what somebody does about all three is the same: go to the surface. So the
+/// what somebody does about all three is the same: go to the controller. So the
 /// mark is a press that goes there.
 #[tracing::instrument(skip_all)]
 pub async fn a_mapping_that_can_never_fire_says_so(
@@ -189,12 +205,27 @@ pub async fn a_mapping_that_can_never_fire_says_so(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
+    let before_strips = driver.find_all(By::Css(PORT_STRIP)).await?.len();
+
     driver.find_one_by(EDIT).await?.click().await?;
     driver.find_one_by(ADD_INPUT).await?.click().await?;
-    driver.wait_count(PORT_STRIP, 1).await?;
+    // **A delta, not a total.** This session asked for controllers, and a
+    // controller owns a MIDI input: the desk already has theirs before this
+    // adds one of its own.
+    driver.wait_count(PORT_STRIP, before_strips + 1).await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
-    driver.find_one_by(PORT_MUTE).await?.context_click().await?;
+    // **The strip this test made, not the first one on the desk.** This session
+    // asked for controllers, and a controller owns a MIDI input: there are
+    // strips here that belong to them, and the one being mapped is the one
+    // added above.
+    let mutes = driver.find_all(By::Css(PORT_MUTE)).await?;
+
+    mutes
+        .get(before_strips)
+        .context("the strip this test made had no mute")?
+        .context_click()
+        .await?;
     driver.wait_count(MENU, 1).await?;
     driver.find_one_by(CONTROL_LEARN).await?.click().await?;
     driver.wait_count(LEARNING, 1).await?;
@@ -206,13 +237,13 @@ pub async fn a_mapping_that_can_never_fire_says_so(
     driver.wait_count(MIDI_WINDOW, 1).await?;
     driver.wait_count(TRIGGER_CHANNEL, 1).await?;
 
-    // **Unmarked while the surface can still hear it**, which is what makes the
+    // **Unmarked while the controller can still hear it**, which is what makes the
     // count below mean something: a mark that were always there would say
     // nothing at all.
     driver.wait_count(DEAF, 0).await?;
 
-    // **The surface taken away**, which is the strongest of the three reasons
-    // and the one this session can drive. The fixture's surface names the two
+    // **The controller taken away**, which is the strongest of the three reasons
+    // and the one this session can drive. The fixture's controller names the two
     // ports `Session::send_midi` speaks on, and those are not ports of the desk
     // -- so it has no connection chips to press, and removing the row is how it
     // stops being able to hear.
@@ -220,12 +251,21 @@ pub async fn a_mapping_that_can_never_fire_says_so(
     driver.wait_count(CONTROLLERS_WINDOW, 1).await?;
 
     let rows = driver.find_all(By::Css(CONTROLLER_ROW)).await?.len();
-    ensure!(rows > 0, "no surface was seeded to remove");
+    ensure!(rows > 0, "no controller was seeded to remove");
 
     driver.press_nth(CONTROLLER_REMOVE, 0).await?;
+
+    // Asked about before it happens: a controller takes its ports with it and
+    // orphans every mapping learned against it, which is what the prompt says.
+    driver
+        .find_one_by(CONTROLLER_REMOVE_CONFIRM)
+        .await?
+        .click()
+        .await?;
+
     driver.wait_count(CONTROLLER_ROW, rows - 1).await?;
 
-    // And the row says so. Back through the toolbar, since the surfaces window
+    // And the row says so. Back through the toolbar, since the controllers window
     // is docked over it.
     driver.open_window(MIDI_ENTRY).await?;
     driver.wait_count(MIDI_WINDOW, 1).await?;
@@ -233,7 +273,7 @@ pub async fn a_mapping_that_can_never_fire_says_so(
 
     driver.snapshot("midi-deaf").await?;
 
-    // Pressing the mark goes to the surface, which is where every reason a row
+    // Pressing the mark goes to the controller, which is where every reason a row
     // is dead is put right.
     driver.press_nth(DEAF, 0).await?;
     driver.wait_count(CONTROLLERS_WINDOW, 1).await?;
@@ -245,7 +285,7 @@ pub async fn a_mapping_that_can_never_fire_says_so(
 /// hands.**
 ///
 /// Learning needs the knob: arm a control, touch it, and the desk writes down
-/// what arrived. Somebody reading a surface's manual has no knob to touch, and
+/// what arrived. Somebody reading a controller's manual has no knob to touch, and
 /// somebody fixing a mapping that answers to the wrong thing would have to make
 /// it again. So the three fields are on the row.
 ///
@@ -296,10 +336,10 @@ pub async fn a_mapping_is_told_what_to_listen_for(
 
 /// **A mapping lights up while the control it listens for is being touched.**
 ///
-/// Mapping a surface by hand is reading a manual and typing numbers, and until
+/// Mapping a controller by hand is reading a manual and typing numbers, and until
 /// now the only way to find out whether they were the right numbers was to try
 /// the knob and watch for something else to move. A row that answers is what
-/// lets somebody sweep a surface and map it out.
+/// lets somebody sweep a controller and map it out.
 ///
 /// **Matched on the trigger rather than on the mapping firing**, which is the
 /// distinction that makes it useful while the numbers are still wrong: a mapping
@@ -454,7 +494,7 @@ pub async fn the_traffic_window_says_when_nothing_has_been_heard(
 /// stands now.**
 ///
 /// The whole of what the window is for, in the one arrangement that can prove
-/// it: two surfaces, so a window that filed everything under one source would
+/// it: two controllers, so a window that filed everything under one source would
 /// fail here where it would look right with one. The traffic is seeded
 /// (`harness::Setup::midi`) because a message arrives on an ear a graph backend
 /// stands up, and this suite runs without one.
@@ -466,7 +506,7 @@ pub async fn traffic_is_grouped_by_the_device_that_sent_it(
     driver.wait_page("page-mix").await?;
     driver.open_window(TRAFFIC_ENTRY).await?;
 
-    // Two surfaces sent something, so there are two groups — and never the one
+    // Two controllers sent something, so there are two groups — and never the one
     // group a window that ignored the source would draw.
     driver.wait_count(SOURCE, 2).await?;
 
@@ -530,7 +570,7 @@ pub async fn the_log_narrows_to_one_source_and_back(
     driver.wait_count(LINE, 6).await?;
 
     // Both halves are narrowed, which is the point of narrowing: the whole
-    // window becomes about one surface. The pads sent one message of the six,
+    // window becomes about one controller. The pads sent one message of the six,
     // and sources are drawn in name order -- Keys, then Pads.
     driver.press_nth(SOURCE_ONLY, 1).await?;
     driver.wait_count(LINE, 1).await?;
@@ -565,8 +605,8 @@ pub async fn the_log_narrows_to_one_source_and_back(
 /// **And it is the log alone**, which is the change. The two halves answer
 /// different questions -- the log is the tail of what arrived, the table is
 /// where every control is *now* -- and one press used to wipe both, so somebody
-/// who wanted a surface's stale rows gone had to throw away the evidence of how
-/// they got there. Each surface has a press of its own for the other half.
+/// who wanted a controller's stale rows gone had to throw away the evidence of how
+/// they got there. Each controller has a press of its own for the other half.
 #[tracing::instrument(skip_all)]
 pub async fn the_log_can_be_cleared_and_the_desk_forgets_it(
     driver: &mut TestDriver,
@@ -587,16 +627,16 @@ pub async fn the_log_can_be_cleared_and_the_desk_forgets_it(
     // refilled by the very next poll and this would flake rather than fail.
     driver.wait_count(LINE, 0).await?;
 
-    // **And the surfaces are still there, where they were.** Where a control
+    // **And the controllers are still there, where they were.** Where a control
     // is was never something the log was holding, so clearing the log must not
     // take it -- that was one press answering two questions, and somebody who
-    // wanted a surface's stale rows gone had to throw away the evidence of how
+    // wanted a controller's stale rows gone had to throw away the evidence of how
     // they got there.
     driver.wait_count(SOURCE, 2).await?;
 
     driver.snapshot("midi-traffic-cleared").await?;
 
-    // The other half, per surface: forgetting where one surface's controls are
+    // The other half, per controller: forgetting where one controller's controls are
     // leaves the other alone.
     driver.press_nth(SOURCE_CLEAR, 0).await?;
     driver.wait_count(SOURCE, 1).await?;
@@ -644,7 +684,7 @@ pub async fn the_traffic_window_lists_the_ports_it_listens_on(
     driver.find_one_by(SILENT).await?;
 
     // And the list half says *why*: this desk has no control port, so there is
-    // nothing for a surface to be patched into. A row here would be the window
+    // nothing for a controller to be patched into. A row here would be the window
     // claiming to listen on something.
     driver.wait_count(TRAFFIC_ROW, 0).await?;
     driver.wait_count(TRAFFIC_NONE, 1).await?;

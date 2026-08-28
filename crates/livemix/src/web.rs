@@ -725,7 +725,7 @@ async fn handler(
                 // Broadcast rather than answered, so that a *second* browser
                 // draws the control as waiting too. That is the whole reason
                 // the arming lives on the server: one place holds it, and every
-                // surface reads the same answer.
+                // controller reads the same answer.
                 // Every link at once rather than the one that moved, because
                 // they are drawn as a set: a page listing four reads them
                 // together, and four messages to say one moved is four renders
@@ -1331,7 +1331,7 @@ async fn handler(
         // What closes the join. Everything above is one row per window and one
         // per setting, and a client redrawing on each of them draws the
         // arrangement being assembled a window at a time, which is exactly what
-        // the surface coming up looked like. Between the join and this the
+        // the controller coming up looked like. Between the join and this the
         // client applies without waking anything.
         server.broadcast(api::StateEvent::SessionStated)?;
 
@@ -1922,7 +1922,7 @@ impl ws::Handler for MyHandler {
         // this socket, so all of it is reported with their channel attached.
         // Reached for once here rather than per arm: an arm that reached for the
         // state plainly would be reporting a client's own edit back to it as if
-        // livemix had decided it, which is the thing that fights their surface.
+        // livemix had decided it, which is the thing that fights their controller.
         let shared = self.client.shared_from(incoming.channel());
 
         match id {
@@ -2419,10 +2419,23 @@ impl ws::Handler for MyHandler {
                 // had to check was JSON before it could be let near the flush.
                 match request.scope {
                     api::ConfigScope::Global => {
-                        shared.set_config(request.key, request.value);
+                        // **A controller's ports follow the row that asks for
+                        // them.** Naming a controller, or switching its motors
+                        // on, is a config write like any other; what it means
+                        // for the desk is a port made or unmade, and that is
+                        // the server's because a port's identifier is — on the
+                        // way in as well, which is what `set_controller_config`
+                        // is for.
+                        match api::Controller::id_of(&request.key) {
+                            Some(id) => {
+                                shared.set_controller_config(id, request.value);
+                                shared.reconcile_controller_ports();
+                            }
+                            None => shared.set_config(request.key, request.value),
+                        }
                     }
                     // Written to the session this socket is in rather than to
-                    // one it names: a client can only ever rearrange the surface
+                    // one it names: a client can only ever rearrange the controller
                     // it is looking through. One that has joined nothing has
                     // nowhere to put it.
                     api::ConfigScope::Session => {
@@ -2441,6 +2454,17 @@ impl ws::Handler for MyHandler {
 
                 match request.scope {
                     api::ConfigScope::Global => {
+                        // **A controller takes its ports with it, and the desk
+                        // is what takes them.** They are the desk's to make and
+                        // so the desk's to unmake: a browser doing it would
+                        // have to know which ports they were, and the row it is
+                        // holding is whatever it had when the press was made.
+                        // See `set_controller_config`, where the same staleness
+                        // cost three ports for one controller.
+                        if let Some(id) = api::Controller::id_of(&request.key) {
+                            shared.retire_controller_ports(id);
+                        }
+
                         shared.remove_config(request.key);
                     }
                     // The session this socket is in, exactly as a write is; see
@@ -2628,7 +2652,7 @@ impl ws::Handler for MyHandler {
                 };
 
                 // Asked for rather than broadcast, like the log above it and
-                // unlike the model: a surface running a clock is forty messages
+                // unlike the model: a controller running a clock is forty messages
                 // a second, and pushing those to every connected browser to be
                 // dropped is the wire carrying a diagnostic nothing asked for.
                 outgoing.write(shared.midi_monitor(request.after));

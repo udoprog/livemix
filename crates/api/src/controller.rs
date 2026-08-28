@@ -1,27 +1,27 @@
-//! One control surface, as the desk holds it.
+//! One controller, as the desk holds it.
 //!
 //! # Three links, and this is the third
 //!
 //! An external MIDI port is found by a [`Rule`](crate::Rule); a rule is written
 //! on an ordinary MIDI port of the desk; and that port is **connected** to a
-//! controller, which is the surface itself. The first two links existed before
+//! controller, which is the controller itself. The first two links existed before
 //! this did, and between them they could say what a port listens to and nothing
 //! about what the thing on the other end *is*.
 //!
 //! # A port is a control port because a connection says so
 //!
 //! There is no flag on a port. A port named by no connection is an ordinary
-//! MIDI channel, and one named by a connection is a surface's — which is one
+//! MIDI channel, and one named by a connection is a controller's — which is one
 //! fact in one place rather than a switch and an association that can disagree.
 //!
-//! # A surface is not its ports
+//! # A controller is not its ports
 //!
-//! Everything a person says about a surface is said about the whole: what it is
+//! Everything a person says about a controller is said about the whole: what it is
 //! called, what colour it is, whether it is shared, where it sits in their own
-//! order. Said per port instead, each is repeated as many times as the surface
+//! order. Said per port instead, each is repeated as many times as the controller
 //! has endpoints and is free to disagree with itself.
 //!
-//! # The protocol is on the connection, not on the surface
+//! # The protocol is on the connection, not on the controller
 //!
 //! Deliberately, and it was chosen knowing what it allows: one controller may
 //! hear one port as raw MIDI and another as MCU. So the protocol lives on
@@ -29,7 +29,7 @@
 //!
 //! # Which side a connection is on is not stored
 //!
-//! It follows from the port's direction — an input is one of the surface's
+//! It follows from the port's direction — an input is one of the controller's
 //! **controls**, an output one of its **feedbacks** — and a port's direction is
 //! fixed when it is made. Storing the side as well would be a second answer to
 //! a settled question, and the only thing a second answer can do is disagree.
@@ -41,10 +41,16 @@ use crate::{
 };
 
 /// Bumped only if the shape changes incompatibly. An unrecognized version reads
-/// as nothing rather than as a half-understood surface, which is the reading
+/// as nothing rather than as a half-understood controller, which is the reading
 /// every stored row here gets: a controller livemix has misread is one reading
 /// a keyboard in a protocol nobody chose.
-const VERSION: u32 = 1;
+/// **Two, because a controller owns its ports now rather than naming them.** A row
+/// written before this holds a list of connections to ports somebody made by
+/// hand, and there is nothing to turn one into: the ports it names are ports of
+/// the desk that this controller does not own and must not adopt. The rows read as
+/// nothing and the controllers are made again, which is the reading an
+/// unrecognized row already gets everywhere else here.
+const VERSION: u32 = 2;
 
 /// What a connection speaks.
 ///
@@ -60,7 +66,7 @@ pub enum MidiProtocol {
     Raw,
     /// Mackie Control Universal: a fixed, positional vocabulary rather than a
     /// set of mappings somebody wrote, and a *conversation* rather than a
-    /// stream — a surface in this mode expects to be told things.
+    /// stream — a controller in this mode expects to be told things.
     Mcu,
 }
 
@@ -99,27 +105,6 @@ impl core::str::FromStr for MidiProtocol {
     }
 }
 
-/// One port joined to a controller, and how what crosses it is read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Connection {
-    /// Which port. Its *direction* is which side of the surface this is; see
-    /// this module's own note.
-    pub port: PortId,
-    pub protocol: MidiProtocol,
-}
-
-/// JSON envelope for one connection.
-#[derive(Debug, Encode, Decode, PartialEq)]
-#[musli(Text, name_all = "kebab-case")]
-struct StoredConnection<'de> {
-    /// As the text a [`PortId`] prints as, for the reason
-    /// [`crate::MidiMapping`] stores its address as text: this column is JSON,
-    /// and what survives that leg is what `crate::stored` measures.
-    port: Option<&'de str>,
-    #[musli(default, skip_encoding_if = is_default)]
-    protocol: MidiProtocol,
-}
-
 /// JSON envelope for [`Controller`].
 #[derive(Debug, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
@@ -138,11 +123,21 @@ struct Stored<'de> {
     #[musli(default, skip_encoding_if = is_default)]
     advertise: bool,
     #[musli(default, skip_encoding_if = is_default)]
-    connections: Vec<StoredConnection<'de>>,
+    protocol: MidiProtocol,
+    #[musli(default, skip_encoding_if = is_default)]
+    feedback: bool,
+    /// The ports the server drew for it, as the text a [`PortId`] prints as —
+    /// for the reason [`crate::MidiMapping`] stores its address as text: this
+    /// column is JSON, and what survives that leg is what `crate::stored`
+    /// measures.
+    #[musli(default, skip_encoding_if = is_default)]
+    control: Option<&'de str>,
+    #[musli(default, skip_encoding_if = is_default)]
+    mouth: Option<&'de str>,
 }
 
-/// One control surface: what it is called, what it looks like, and which of the
-/// desk's ports are joined to it.
+/// One controller: what it is called, what it looks like, and the ports it
+/// owns.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Controller {
     /// What somebody called it, or `None` for one nobody has named — drawn by
@@ -156,16 +151,38 @@ pub struct Controller {
     /// there is no rule about which wins.
     pub color: Color,
     pub text_color: Color,
-    /// Where it sits in the user's order of their surfaces.
+    /// Where it sits in the user's order of their controllers.
     pub order: u32,
-    /// Whether a machine on the far end of a link may listen to this surface.
+    /// Whether a machine on the far end of a link may listen to this controller.
     ///
-    /// **On the surface rather than on a port**, because that is what is
-    /// shared: one heard on two ports is shared once, not twice.
+    /// **On the controller rather than on a port**, because that is what is
+    /// shared: a controller is shared, not an ear.
     pub advertise: bool,
-    /// Every port joined to it, either side. Which side each is on follows from
-    /// its direction; see this module's own note.
-    pub connections: Vec<Connection>,
+    /// How what arrives is read, and how what goes out is written.
+    ///
+    /// **One per controller**, because a controller speaks one language: it was on the
+    /// connection while a port could be joined to several controllers that each
+    /// read it their own way, and a controller that owns its ports is the only
+    /// thing reading them.
+    pub protocol: MidiProtocol,
+    /// Whether it is to be *told* as well as heard, which is what makes it an
+    /// output port as well as an input one.
+    ///
+    /// A switch rather than a port somebody makes: a controller with motors is a
+    /// fact about the hardware, and what follows from it — the port, the place
+    /// on the Outputs page, the claim another machine can take — is the desk's
+    /// to arrange.
+    pub feedback: bool,
+    /// The port it hears on, and the port it is told on.
+    ///
+    /// **Drawn by the server and written back here, not chosen.** A port's
+    /// identifier is the server's to hand out, so a browser cannot make one and
+    /// name it in the same breath; the reconcile pass makes what a controller is
+    /// missing and unmakes what it no longer asks for. `None` is a controller whose
+    /// ports have not been made yet, which is every controller for as long as it
+    /// takes one pass to notice.
+    pub control: Option<PortId>,
+    pub mouth: Option<PortId>,
 }
 
 impl Controller {
@@ -190,23 +207,31 @@ impl Controller {
         }
     }
 
-    /// What this surface is joined to on one side of the desk.
+    /// The port on one side of this controller.
     ///
-    /// `Input` is what it hears — its controls; `Output` is what it is told on
-    /// — its feedbacks. Answered against the ports the caller holds, because
-    /// the side is the *port's* direction and nothing here stores a copy of it.
-    pub fn side<'a>(
-        &'a self,
-        direction: crate::Direction,
-        of: impl Fn(PortId) -> Option<crate::Direction> + 'a,
-    ) -> impl Iterator<Item = Connection> + 'a {
-        self.connections
-            .iter()
-            .copied()
-            .filter(move |c| of(c.port) == Some(direction))
+    /// `Input` is what it hears on — its control port; `Output` is what it is
+    /// told on — its feedback port, which it has only where it asked for one.
+    ///
+    /// **No longer answered against the ports the caller holds.** It used to be,
+    /// because a controller *named* ports somebody else made and the side was the
+    /// port's own direction. A controller owns its ports now, so which is which is
+    /// a fact about the controller and there is nothing to look up.
+    pub fn side(&self, direction: crate::Direction) -> Option<PortId> {
+        match direction {
+            crate::Direction::Input => self.control,
+            crate::Direction::Output => self.mouth,
+        }
     }
 
-    /// What this surface is drawn in, as the same [`Style`](crate::Style) a
+    /// Every port this controller owns, in no particular order.
+    ///
+    /// What goes when it goes, and what the desk has to have made for it; see
+    /// the reconcile pass, which is the only thing that makes or unmakes one.
+    pub fn ports(&self) -> impl Iterator<Item = PortId> + '_ {
+        self.control.into_iter().chain(self.mouth)
+    }
+
+    /// What this controller is drawn in, as the same [`Style`](crate::Style) a
     /// port carries.
     ///
     /// One type rather than a colour and a text colour handed around
@@ -216,50 +241,25 @@ impl Controller {
         crate::Style::new(self.color, self.text_color)
     }
 
-    /// What to call this surface: its own name, or its identifier where nobody
+    /// What to call this controller: its own name, or its identifier where nobody
     /// has given it one.
     ///
     /// **One answer, on the type**, because both ends need it: the browser
     /// draws it and the server resolves it into the traffic window's rows, and
-    /// two spellings of "what is this called" is how the same surface comes to
+    /// two spellings of "what is this called" is how the same controller comes to
     /// read as two.
     pub fn label(&self, id: ControllerId) -> String {
         self.name.clone().unwrap_or_else(|| id.to_string())
     }
 
-    /// How this surface is read where nothing names a port: what its
-    /// connections agree on, and raw where it has none.
+    /// How this controller reads one of its ports, or `None` for a port that is
+    /// not one of them.
     ///
-    /// **A surface fed over a link is the case with none.** It is joined to no
-    /// port of this desk — what feeds it arrives from the machine sharing it —
-    /// so there is nothing on it to read a protocol off, and what comes over
-    /// the wire is taken as it arrives. Saying otherwise would take the far
-    /// end's word for something the far end never said: the advertisement
-    /// carries a name, whether it has feedback and who is driving it, and not
-    /// how it is read.
-    ///
-    /// Where the connections disagree the first one wins, which is the only
-    /// answer available and is why this is not asked wherever a port is in
-    /// hand: [`Controller::protocol_of`] is exact and this is the fallback.
-    pub fn protocol(&self) -> MidiProtocol {
-        self.connections
-            .first()
-            .map(|connection| connection.protocol)
-            .unwrap_or_default()
-    }
-
-    /// How this surface reads what crosses one port, if it is joined to it at
-    /// all.
-    ///
-    /// **`None` is not a surface that reads it rawly**, and the difference
-    /// matters: a port this controller has no connection to is one whose
-    /// messages are none of its business, where a raw connection is one it
-    /// reads and finds nothing in.
+    /// **`None` is not a controller that reads it rawly**, and the difference
+    /// matters: a port this controller does not own is one whose messages are none
+    /// of its business, where a raw one is a port it reads and finds nothing in.
     pub fn protocol_of(&self, port: PortId) -> Option<MidiProtocol> {
-        self.connections
-            .iter()
-            .find(|c| c.port == port)
-            .map(|c| c.protocol)
+        self.ports().any(|held| held == port).then_some(self.protocol)
     }
 
     /// Read one back, or `None` for a row this build cannot understand.
@@ -270,47 +270,27 @@ impl Controller {
             return None;
         }
 
-        // **A connection this build cannot read is dropped, rather than taking
-        // the surface with it.** A controller that lost one of three endpoints
-        // is still that controller and is one press from whole; one that
-        // vanished is a name, a colour and an arrangement nobody can get back.
-        let connections = stored
-            .connections
-            .iter()
-            .filter_map(|c| {
-                Some(Connection {
-                    port: c.port?.parse().ok()?,
-                    protocol: c.protocol,
-                })
-            })
-            .collect();
-
+        // **A port this build cannot read is dropped, rather than taking the
+        // controller with it.** A controller that lost the identifier of a port is
+        // still that controller -- the reconcile pass makes it another and it is
+        // whole again -- where one that vanished is a name, a colour and an
+        // arrangement nobody can get back.
         Some(Self {
             name: stored.name.map(str::to_owned),
             color: stored.color,
             text_color: stored.text_color,
             order: stored.order,
             advertise: stored.advertise,
-            connections,
+            protocol: stored.protocol,
+            feedback: stored.feedback,
+            control: stored.control.and_then(|port| port.parse().ok()),
+            mouth: stored.mouth.and_then(|port| port.parse().ok()),
         })
     }
 
     pub fn encode(&self) -> Option<Value> {
-        let ports = self
-            .connections
-            .iter()
-            .map(|c| c.port.to_string())
-            .collect::<Vec<_>>();
-
-        let connections = self
-            .connections
-            .iter()
-            .zip(&ports)
-            .map(|(c, port)| StoredConnection {
-                port: Some(port.as_str()),
-                protocol: c.protocol,
-            })
-            .collect();
+        let control = self.control.map(|port| port.to_string());
+        let mouth = self.mouth.map(|port| port.to_string());
 
         crate::value_of(&Stored {
             version: VERSION,
@@ -319,7 +299,10 @@ impl Controller {
             text_color: self.text_color,
             order: self.order,
             advertise: self.advertise,
-            connections,
+            protocol: self.protocol,
+            feedback: self.feedback,
+            control: control.as_deref(),
+            mouth: mouth.as_deref(),
         })
     }
 }
@@ -337,41 +320,33 @@ mod tests {
             text_color: Color::new(0xff, 0xff, 0xff, 0xff),
             order: 3,
             advertise: true,
-            connections: vec![
-                Connection {
-                    port: PortId::new(0x1f),
-                    protocol: MidiProtocol::Mcu,
-                },
-                Connection {
-                    port: PortId::new(0x2c),
-                    protocol: MidiProtocol::Raw,
-                },
-                Connection {
-                    port: PortId::new(0x3d),
-                    protocol: MidiProtocol::Mcu,
-                },
-            ],
+            protocol: MidiProtocol::Mcu,
+            feedback: true,
+            control: Some(PortId::new(0x1f)),
+            mouth: Some(PortId::new(0x2c)),
         }
     }
 
-    /// **A controller survives being written down and read back**, connections
-    /// and all. The connections are the part that matters: they are what makes
-    /// a run of ports one surface, and one that did not round-trip would be a
-    /// desk that forgets which keyboard it is talking to.
+    /// **A controller survives being written down and read back**, its ports and
+    /// all. The ports are the part that matters: they are what the desk made
+    /// for it, and one that did not round-trip would be a desk that makes a
+    /// second pair on every restart and leaves the first standing.
     #[test]
     fn a_controller_round_trips_through_its_row() {
         let value = controller().encode().unwrap();
         assert_eq!(Controller::decode(&value), Some(controller()));
     }
 
-    /// **A surface joined to nothing is still a surface.** One is made empty
-    /// and given its ports afterwards, so the state between those two presses
-    /// has to survive being written down — and a desk that dropped it would
-    /// lose the name somebody had just typed.
+    /// **A controller whose ports have not been made yet is still a controller.** One
+    /// is made on its own page and the desk draws its ports on the next pass,
+    /// so the state between those two moments has to survive being written down
+    /// — and a desk that dropped it would lose the name somebody had just
+    /// typed.
     #[test]
-    fn a_controller_joined_to_nothing_is_still_one() {
+    fn a_controller_with_no_ports_yet_is_still_one() {
         let held = Controller {
-            connections: Vec::new(),
+            control: None,
+            mouth: None,
             ..controller()
         };
 
@@ -379,52 +354,44 @@ mod tests {
         assert_eq!(Controller::decode(&value), Some(held));
     }
 
-    /// **Which side a connection is on is the port's direction and nothing
-    /// else**, which is what keeps a surface from being joined to a port on the
-    /// wrong side of itself: there is no second answer to disagree with the
-    /// first.
+    /// **Which side a port is on is a fact about the controller**, now that the
+    /// controller owns it. It used to be the port's own direction, looked up
+    /// against the desk, because a controller named ports somebody else had made.
     #[test]
-    fn a_connections_side_is_its_ports_direction() {
+    fn a_controllers_sides_are_its_own_two_ports() {
         let held = controller();
 
-        let of = |port: PortId| match port == PortId::new(0x3d) {
-            true => Some(Direction::Output),
-            false => Some(Direction::Input),
+        assert_eq!(held.side(Direction::Input), Some(PortId::new(0x1f)));
+        assert_eq!(held.side(Direction::Output), Some(PortId::new(0x2c)));
+
+        // A controller with no feedback has nothing on that side, which is what
+        // makes it an input port and not also an output one.
+        let deaf = Controller {
+            feedback: false,
+            mouth: None,
+            ..controller()
         };
 
-        let controls = held.side(Direction::Input, of).collect::<Vec<_>>();
-        let feedbacks = held.side(Direction::Output, of).collect::<Vec<_>>();
-
-        assert_eq!(controls.len(), 2, "the two inputs are what it hears");
-        assert_eq!(feedbacks.len(), 1, "the output is what it is told on");
-
-        // And a port it is not joined to is on neither side, whatever its
-        // direction: the sides are a reading of the connections rather than of
-        // the desk.
-        assert!(
-            !controls.iter().chain(&feedbacks).any(|c| c.port == PortId::new(0x99)),
-            "a port with no connection landed on a side"
-        );
+        assert_eq!(deaf.side(Direction::Output), None);
+        assert_eq!(deaf.ports().count(), 1);
     }
 
-    /// **A surface that does not read a port at all is not a surface that reads
-    /// it rawly.** A raw connection is one it reads and finds nothing in; no
-    /// connection is one whose messages are none of its business, and a caller
-    /// that confused the two would decode every MIDI port on the machine.
+    /// **A controller that does not own a port at all is not a controller that reads
+    /// it rawly.** A raw port is one it reads and finds nothing in; a port it
+    /// does not own is one whose messages are none of its business, and a
+    /// caller that confused the two would decode every MIDI port on the
+    /// machine.
     #[test]
-    fn a_port_with_no_connection_has_no_protocol() {
+    fn a_port_it_does_not_own_has_no_protocol() {
         let held = controller();
 
         assert_eq!(
             held.protocol_of(PortId::new(0x1f)),
-            Some(MidiProtocol::Mcu)
+            Some(MidiProtocol::Mcu),
+            "its own control port is read in its own protocol"
         );
 
-        assert_eq!(
-            held.protocol_of(PortId::new(0x2c)),
-            Some(MidiProtocol::Raw)
-        );
-
+        assert_eq!(held.protocol_of(PortId::new(0x2c)), Some(MidiProtocol::Mcu));
         assert_eq!(held.protocol_of(PortId::new(0x99)), None);
     }
 
@@ -440,24 +407,27 @@ mod tests {
             text_color: Color::EMPTY,
             order: 0,
             advertise: false,
-            connections: Vec::new(),
+            protocol: MidiProtocol::Raw,
+            feedback: false,
+            control: None,
+            mouth: None,
         })
         .unwrap();
 
         assert_eq!(Controller::decode(&value), None);
     }
 
-    /// **A connection nobody gave a protocol is raw**, which is what every one
-    /// is until somebody says otherwise — and what a row written before a third
+    /// **A controller nobody gave a protocol is raw**, which is what every one is
+    /// until somebody says otherwise — and what a row written before a third
     /// protocol existed has to go on meaning.
     #[test]
-    fn a_connection_with_no_protocol_is_raw() {
+    fn a_controller_with_no_protocol_is_raw() {
         assert_eq!(MidiProtocol::default(), MidiProtocol::Raw);
 
         // Written as the text a `PortId` actually prints as, which is URL-safe
         // base64 rather than a decimal: a hand-written number does not parse,
-        // and a connection whose port does not parse is dropped — so the row
-        // would have arrived empty and this would have proven nothing.
+        // and a port that does not parse is dropped — so the row would have
+        // arrived without one and this would have proven nothing.
         let port = PortId::new(0x1f).to_string();
 
         let value = crate::value_of(&Stored {
@@ -467,21 +437,21 @@ mod tests {
             text_color: Color::EMPTY,
             order: 0,
             advertise: false,
-            connections: vec![StoredConnection {
-                port: Some(port.as_str()),
-                protocol: MidiProtocol::default(),
-            }],
+            protocol: MidiProtocol::default(),
+            feedback: false,
+            control: Some(port.as_str()),
+            mouth: None,
         })
         .unwrap();
 
         let held = Controller::decode(&value).unwrap();
 
         assert_eq!(
-            held.connections.len(),
-            1,
-            "the connection was dropped, so what follows means nothing"
+            held.control,
+            Some(PortId::new(0x1f)),
+            "the port was dropped, so what follows means nothing"
         );
 
-        assert_eq!(held.connections[0].protocol, MidiProtocol::Raw);
+        assert_eq!(held.protocol, MidiProtocol::Raw);
     }
 }

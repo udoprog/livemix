@@ -2,7 +2,7 @@
 //! destination across the top, and the pairings the model has no route for drawn
 //! and greyed rather than left out.
 //!
-//! Driven the way a hand drives it — unlock the surface, make the ports, open
+//! Driven the way a hand drives it — unlock the controller, make the ports, open
 //! the routing window and tick the crosspoint — because that is the whole of
 //! what the feature is on screen. What it asserts beyond the tick is the reload:
 //! everything a browser shows after an edit is its own local copy, so a test that
@@ -48,7 +48,7 @@ const OPEN: &str = "[data-test='routing-open']";
 const OPEN_SOURCE_PORT: &str = "[data-axis='from'][data-kind='port'] [data-test='routing-open']";
 const OPEN_DEST_PORT: &str = "[data-axis='to'][data-kind='port'] [data-test='routing-open']";
 
-/// Make `inputs` input ports and `outputs` output ports, leaving the surface
+/// Make `inputs` input ports and `outputs` output ports, leaving the controller
 /// locked again afterwards.
 async fn add_ports(driver: &TestDriver, inputs: usize, outputs: usize) -> Result<()> {
     driver.find_one_by(EDIT).await?.click().await?;
@@ -272,13 +272,6 @@ pub async fn a_pairing_with_no_route_is_drawn_and_greyed(
 
     driver.open_window("toolbar-routing").await?;
 
-    // **The surfaces off both axes first**, because this test counts voids
-    // exactly and every session seeds a surface: a surface's line is voided
-    // against everything but a MIDI port, so leaving it on would add squares
-    // that have nothing to do with the rule being measured here.
-    driver.press_nth(FROM_CONTROL, 0).await?;
-    driver.press_nth(TO_CONTROL, 0).await?;
-
     // The input feeds the bus, the bus delivers to the output, and the input
     // reaches the output on its own.
     driver.wait_count(SEND_CELL, 1).await?;
@@ -311,11 +304,6 @@ const FROM_PORTS: &str = "[data-test='routing-from-ports']";
 const FROM_BUSES: &str = "[data-test='routing-from-buses']";
 const TO_PORTS: &str = "[data-test='routing-to-ports']";
 const TO_BUSES: &str = "[data-test='routing-to-buses']";
-/// The third kind: the surfaces and the ports they are joined to. Every session
-/// seeds a surface, so this is on and standing on both axes unless a test says
-/// otherwise; see `a_surface_is_made_empty_and_given_its_ports`.
-const FROM_CONTROL: &str = "[data-test='routing-from-control']";
-const TO_CONTROL: &str = "[data-test='routing-to-control']";
 
 /// **Each side of the matrix answers on its own, and every press answers.**
 ///
@@ -340,13 +328,6 @@ pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
     add_ports(driver, 1, 1).await?;
 
     driver.open_window("toolbar-routing").await?;
-
-    // **The surfaces off both axes first**, because this test is about the
-    // ports and the buses and about a side being emptied: every session seeds a
-    // surface, which stands on both axes under a third kind, so a side would
-    // never come out empty however many of the other two were given up.
-    driver.press_nth(FROM_CONTROL, 0).await?;
-    driver.press_nth(TO_CONTROL, 0).await?;
 
     // Everything, which is what a window that has never been told otherwise
     // shows: the direct crosspoint, and both sides of the one bus a fresh
@@ -858,43 +839,20 @@ pub async fn a_control_port_is_on_the_matrix_and_carries_no_routes(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    // **Two MIDI inputs, and only one of them joined to a surface.** One page
-    // state gives both readings, which is what makes the two rules comparable:
-    // the routing window covers the mixer, so a test that measured one rule,
-    // went back for the other and measured it would be closing and reopening a
-    // window to compare two numbers.
+    // **A plain MIDI channel beside the controllers this session was given.**
+    // One page state gives both readings, which is what makes the two rules
+    // comparable: the routing window covers the mixer, so a test that measured
+    // one rule, went back for the other and measured it would be closing and
+    // reopening a window to compare two numbers.
+    //
+    // The control ports are the *controllers'* own, and there is nothing to
+    // join: making a controller is what makes its port, so what this session
+    // was seeded with is already the arrangement being measured.
     driver.find_one_by(EDIT).await?.click().await?;
-
-    for n in 1..=2 {
-        driver.find_one_by(ADD_INPUT).await?.context_click().await?;
-        driver.wait_count(ADD_MIDI, 1).await?;
-        driver.find_one_by(ADD_MIDI).await?.click().await?;
-        driver.wait_count(PORT_STRIPS, n).await?;
-    }
-
+    driver.find_one_by(ADD_INPUT).await?.context_click().await?;
+    driver.wait_count(ADD_MIDI, 1).await?;
+    driver.find_one_by(ADD_MIDI).await?.click().await?;
     driver.find_one_by(EDIT).await?.click().await?;
-
-    // **One of them becomes a control port by being joined to a surface**,
-    // which is the only thing that makes a port one: there is no flag, so this
-    // is made where surfaces are made.
-    driver.open_window("toolbar-controllers").await?;
-
-    // Counted before, for the reason
-    // `a_surface_is_made_empty_and_given_its_ports` counts: every session
-    // seeds a surface of its own so that the fixture's traffic is read.
-    let before = driver.find_all(By::Css(CONTROLLER)).await?.len();
-    driver.find_one_by(CONTROLLER_ADD).await?.click().await?;
-    driver.wait_count(CONTROLLER, before + 1).await?;
-
-    driver.press_nth(CONTROLLER_JOIN_CONTROL, before).await?;
-    driver.press_nth(SELECT_OPTION, 0).await?;
-
-    driver
-        .wait_count(
-            By::Css(format!("{CONTROLLER_CONTROLS} {CONTROLLER_CONNECTION}")),
-            1,
-        )
-        .await?;
 
     driver.open_window("toolbar-routing").await?;
     driver.wait_count(MATRIX, 1).await?;
@@ -1053,16 +1011,14 @@ const CONTROLLER: &str = "[data-test='controller']";
 const CONTROLLER_ADD: &str = "[data-test='controller-add']";
 const CONTROLLER_NAME: &str = "[data-test='controller-name']";
 const CONTROLLER_REMOVE: &str = "[data-test='controller-remove']";
-const CONTROLLER_CONTROLS: &str = "[data-test='controller-controls']";
-const CONTROLLER_FEEDBACKS: &str = "[data-test='controller-feedbacks']";
-const CONTROLLER_JOIN_CONTROL: &str = "[data-test='controller-join-control']";
-const CONTROLLER_JOIN_FEEDBACK: &str = "[data-test='controller-join-feedback']";
-const CONTROLLER_CONNECTION: &str = "[data-test='controller-connection']";
-/// One answer in an open `Select`, which is how every "choose one of these" on
-/// this desk is pressed.
-const SELECT_OPTION: &str = "[data-test='select-option']";
+const CONTROLLER_FEEDBACK: &str = "[data-test='controller-feedback']";
+/// The press that puts the controllers window away, so the mixer behind it is
+/// drawn again.
+const CONTROLLERS_CLOSE: &str =
+    "//*[@data-window='controllers']//*[@data-test='window-close']";
+const CONTROLLER_REMOVE_CONFIRM: &str = "[data-test='controller-remove-confirm']";
 
-/// **A surface is made empty and given its ports afterwards**, which is the
+/// **A controller is made empty and given its ports afterwards**, which is the
 /// gesture the page is built around: a controller can be named before its
 /// hardware is plugged in, because it is named rather than found.
 ///
@@ -1073,46 +1029,23 @@ const SELECT_OPTION: &str = "[data-test='select-option']";
 /// easy to get wrong in the obvious direction: a page that removed the port
 /// with the connection would pass a test that only counted the connections.
 #[tracing::instrument(skip_all)]
-pub async fn a_surface_is_made_empty_and_given_its_ports(
+pub async fn a_controller_is_made_empty_and_given_its_ports(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    // A MIDI input and a MIDI output to join, made where ports are made. An
-    // audio port on each side first, in the order
-    // `the_control_toggle_is_offered_only_on_a_midi_port` uses: a side with
-    // nothing on it draws its run differently, and this test is not about that.
-    driver.find_one_by(EDIT).await?.click().await?;
-
-    driver.find_one_by(ADD_INPUT).await?.click().await?;
-    driver.wait_count(PORT_STRIPS, 1).await?;
-
-    driver.find_one_by(ADD_OUTPUT).await?.click().await?;
-    driver.wait_count(PORT_STRIPS, 2).await?;
-
-    driver.find_one_by(ADD_INPUT).await?.context_click().await?;
-    driver.wait_count(ADD_MIDI, 1).await?;
-    driver.find_one_by(ADD_MIDI).await?.click().await?;
-    driver.wait_count(PORT_STRIPS, 3).await?;
-
-    driver.find_one_by(ADD_OUTPUT).await?.context_click().await?;
-    driver.wait_count(ADD_MIDI, 1).await?;
-    driver.find_one_by(ADD_MIDI).await?.click().await?;
-
-    let strips = driver.find_all(By::Css(PORT_STRIPS)).await?.len();
-    ensure!(strips == 4, "after four adds there were {strips} strips");
-
-    driver.find_one_by(EDIT).await?.click().await?;
+    // **Counted as strips, with the window put away between times.** A port a
+    // controller owns is a port of the desk, so the mixer is where it shows —
+    // and the controllers window docks over the mixer, where only the front
+    // window of a box is drawn. So the window is closed to look and opened
+    // again to press, which is what a hand does too.
+    let before_strips = driver.find_all(By::Css(PORT_STRIPS)).await?.len();
 
     driver.open_window("toolbar-controllers").await?;
 
-    // **Counted before, because the fixture speaks as a surface of its own.**
-    // Every session seeds one so that `Session::send_midi` has something that
-    // reads it, so this counts the one it adds rather than assuming the page
-    // starts empty.
     let before = driver.find_all(By::Css(CONTROLLER)).await?.len();
-    driver.find_one_by(CONTROLLER_ADD).await?.click().await?;
+    driver.press_nth(CONTROLLER_ADD, 0).await?;
     driver.wait_count(CONTROLLER, before + 1).await?;
 
     // The new one is last: rows are in the user's own order and one just made
@@ -1122,161 +1055,56 @@ pub async fn a_surface_is_made_empty_and_given_its_ports(
     // It has a name field, drawn by its identifier until somebody types one.
     driver.wait_count(CONTROLLER_NAME, before + 1).await?;
 
-    // **Joined on each side independently.** The offer lists every free MIDI
-    // port on that side once per protocol, so picking one is picking both the
-    // port and how it is read.
-    driver.press_nth(CONTROLLER_JOIN_CONTROL, mine).await?;
-    driver.press_nth(SELECT_OPTION, 0).await?;
+    // Feedback switched on gives it an output too, which is what makes a
+    // controller an output port as well as an input one.
+    driver.press_nth(CONTROLLER_FEEDBACK, mine).await?;
+
+    // **And it has both its ports**, which is the whole of what owning them
+    // means: nobody made either and nobody joined them.
+    driver
+        .find_one_by(By::XPath(CONTROLLERS_CLOSE))
+        .await?
+        .click()
+        .await?;
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(PORT_STRIPS, before_strips + 2).await?;
+
+    // And switched off again, the feedback port goes with it. There is no flag
+    // anywhere else that could disagree about whether it has motors.
+    driver.open_window("toolbar-controllers").await?;
+    driver.press_nth(CONTROLLER_FEEDBACK, mine).await?;
 
     driver
-        .wait_count(
-            By::Css(format!("{CONTROLLER_CONTROLS} {CONTROLLER_CONNECTION}")),
-            1,
-        )
+        .find_one_by(By::XPath(CONTROLLERS_CLOSE))
+        .await?
+        .click()
         .await?;
+    driver.wait_page("page-mix").await?;
+    driver.wait_count(PORT_STRIPS, before_strips + 1).await?;
 
-    driver.press_nth(CONTROLLER_JOIN_FEEDBACK, mine).await?;
-    driver.press_nth(SELECT_OPTION, 0).await?;
-
-    driver
-        .wait_count(
-            By::Css(format!("{CONTROLLER_FEEDBACKS} {CONTROLLER_CONNECTION}")),
-            1,
-        )
-        .await?;
-
-    // **Detaching leaves the port.** Two strips before, two strips after: a
-    // connection is a statement that a port is this surface's, and unsaying it
-    // does not unmake the port.
-    driver
-        .press_nth(
-            By::Css(format!("{CONTROLLER_CONTROLS} {CONTROLLER_CONNECTION}")),
-            0,
-        )
-        .await?;
-
-    driver
-        .wait_count(
-            By::Css(format!("{CONTROLLER_CONTROLS} {CONTROLLER_CONNECTION}")),
-            0,
-        )
-        .await?;
-
-    // **And the port is still there to join again**, which is how "detaching
-    // leaves the port on the desk" is read from this window. Counting strips
-    // would be the obvious way and is not available: the mixer is not mounted
-    // while a window is docked over it, which is the same fact `data-page`
-    // makes about reloads — see `web::e2e`.
-    driver.press_nth(CONTROLLER_JOIN_CONTROL, 0).await?;
-    let offered = driver.find_all(By::Css(SELECT_OPTION)).await?.len();
-    ensure!(offered > 0, "the port was not offered again after detaching");
-    driver.press_nth(SELECT_OPTION, 0).await?;
-
-    // And removing the surface unsays every connection at once.
+    // **Removing it takes its ports with it**, which is the other half: they
+    // were made for it and nothing else ever read them, so a port left behind
+    // would be one nobody made and nothing can reach.
+    driver.open_window("toolbar-controllers").await?;
     driver.press_nth(CONTROLLER_REMOVE, mine).await?;
+
+    // Asked about first, because it cannot be pressed again to undo it.
+    driver
+        .find_one_by(CONTROLLER_REMOVE_CONFIRM)
+        .await?
+        .click()
+        .await?;
+
     driver.wait_count(CONTROLLER, before).await?;
 
-    Ok(())
-}
-
-/// Every press a crosspoint between a port and a surface carries.
-const CONNECTION_CELL: &str = "[data-test='routing-connection']";
-const CONNECTION_JOINED: &str = "[data-test='routing-connection'].active";
-const CONNECTION_PROTOCOL: &str = "[data-test='routing-connection-protocol']";
-const CONNECTION_DETACH: &str = "[data-test='routing-connection-detach']";
-const ADD_CONTROLLER: &str = "[data-test='routing-add-controller']";
-
-/// **A surface is patched from the matrix, which is where everything else on
-/// this desk is patched.**
-///
-/// The controllers page can do this too and is where a surface is *named*. What
-/// the matrix adds is the reading: a surface on both axes, so which ports it
-/// hears and which it is told through is read off the same rectangle as every
-/// other connection on the desk rather than out of a list in another window.
-///
-/// **A menu and not a tick**, which is the whole shape of the cell. A
-/// connection is raw MIDI, or MCU, or absent — three answers, where a checkbox
-/// has two — so the press opens the protocols and the cell then wears the one
-/// it was given. Changing to the other is the same press again, and so is
-/// taking it away.
-#[tracing::instrument(skip_all)]
-pub async fn a_surface_is_patched_from_the_matrix(
-    driver: &mut TestDriver,
-    _: &mut Session,
-) -> Result<()> {
+    driver
+        .find_one_by(By::XPath(CONTROLLERS_CLOSE))
+        .await?
+        .click()
+        .await?;
     driver.wait_page("page-mix").await?;
-
-    // A MIDI input for it to hear on, made the way the matrix makes one.
-    driver.find_one_by(EDIT).await?.click().await?;
-    driver.find_one_by(ADD_INPUT).await?.context_click().await?;
-    driver.wait_count(ADD_MIDI, 1).await?;
-    driver.find_one_by(ADD_MIDI).await?.click().await?;
-    driver.wait_count(PORT_STRIPS, 1).await?;
-    driver.find_one_by(EDIT).await?.click().await?;
-
-    driver.open_window("toolbar-routing").await?;
-    driver.wait_count(MATRIX, 1).await?;
-
-    // Counted before, because every session seeds a surface of its own so that
-    // the fixture's traffic is read by something; see
-    // `a_surface_is_made_empty_and_given_its_ports`.
-    let before = driver.find_all(By::Css(CONNECTION_CELL)).await?.len();
-
-    // **The surface is made from the matrix**, which is the press beside the
-    // one that makes a port: a matrix that could patch a surface but not make
-    // one would send somebody to another window to start what they finish here.
-    driver.press_nth(ADD_CONTROLLER, 0).await?;
-
-    // A new surface is a new line on *both* axes, so the rectangle grows by
-    // more than one cell. What matters is that it grew.
-    let after = driver.find_all(By::Css(CONNECTION_CELL)).await?.len();
-    ensure!(
-        after > before,
-        "adding a surface put no crosspoints on the matrix: {before} then {after}"
-    );
-
-    // Nothing is joined yet, which is what makes the counts below mean
-    // something.
-    driver.wait_count(CONNECTION_JOINED, 0).await?;
-
-    // **Joined, by picking a protocol.** The menu is where the answer is given;
-    // the cell is where it is read back.
-    driver.press_nth(CONNECTION_CELL, 0).await?;
-    driver.press_nth(CONNECTION_PROTOCOL, 0).await?;
-    driver.wait_count(CONNECTION_JOINED, 1).await?;
-
-    let raw = driver
-        .find_one_by(CONNECTION_JOINED)
-        .await?
-        .attr("data-protocol")
-        .await?;
-
-    // **Changed to the other**, which is the same press again: a connection is
-    // not remade to be read differently.
-    driver.press_nth(CONNECTION_JOINED, 0).await?;
-    driver.press_nth(CONNECTION_PROTOCOL, 1).await?;
-    driver.wait_count(CONNECTION_JOINED, 1).await?;
-
-    let mcu = driver
-        .find_one_by(CONNECTION_JOINED)
-        .await?
-        .attr("data-protocol")
-        .await?;
-
-    ensure!(
-        raw != mcu,
-        "the cell read {raw:?} for both protocols, so it is not saying which one it is"
-    );
-
-    // And detached from the same menu, since taking the mark away is the third
-    // thing that one question answers.
-    driver.press_nth(CONNECTION_JOINED, 0).await?;
-    driver.press_nth(CONNECTION_DETACH, 0).await?;
-    driver.wait_count(CONNECTION_JOINED, 0).await?;
-
-    // The crosspoint is still there to join again: detaching unsays the
-    // connection and leaves the port and the surface where they were.
-    driver.wait_count(CONNECTION_CELL, after).await?;
+    driver.wait_count(PORT_STRIPS, before_strips).await?;
 
     Ok(())
 }
+

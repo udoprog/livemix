@@ -29,7 +29,7 @@ use crate::midi_message::{BEND_CENTRE, MidiControl, MidiControlKind};
 /// fader like the eight beside it and is addressed as one.
 pub const STRIPS: u8 = 8;
 
-/// Which named control on an MCU surface a message belongs to.
+/// Which named control on an MCU controller a message belongs to.
 ///
 /// A kind and a strip, because that is what the protocol is: one row of eight
 /// of nearly everything, addressed by position. The master fader is strip
@@ -49,7 +49,7 @@ impl McuControl {
     /// Which control one raw MIDI 1.0 message names, and what it says.
     ///
     /// `None` for anything that is not part of the vocabulary, which is most of
-    /// what crosses a working connection: an MCU surface is also sent a clock,
+    /// what crosses a working connection: an MCU controller is also sent a clock,
     /// and it answers a device query with sysex.
     ///
     /// The value is `0..=127` for everything but a fader, which is `0..=16383`
@@ -155,7 +155,7 @@ impl McuControl {
         }
     }
 
-    /// The message that tells a surface where this control is, if it can be
+    /// The message that tells a controller where this control is, if it can be
     /// told at all.
     ///
     /// **The mirror of [`McuControl::decode`], and deliberately not total.** A
@@ -168,7 +168,7 @@ impl McuControl {
     ///   lit around it is the *ring*, which is a control of its own at an
     ///   address this vocabulary does not name — a device profile rather than
     ///   the positional language here, and inventing one would be sending a
-    ///   surface messages it has no word for.
+    ///   controller messages it has no word for.
     /// - **A fader's touch is a sensor**, not a lamp. There is nothing to say
     ///   to it.
     ///
@@ -213,7 +213,7 @@ impl core::fmt::Display for McuControl {
             return write!(f, "master-fader");
         }
 
-        // Counted from one, which is how every surface's manual numbers its
+        // Counted from one, which is how every controller's manual numbers its
         // strips and how the person holding it will read this back.
         write!(f, "{}-{}", self.kind.key(), self.strip + 1)
     }
@@ -399,7 +399,7 @@ mod tests {
     }
 
     /// **Not everything on the wire is a control**, and the ones that are not
-    /// must decode to nothing rather than to the nearest thing: an MCU surface
+    /// must decode to nothing rather than to the nearest thing: an MCU controller
     /// is sent a clock, and a note outside every run is a button this
     /// vocabulary does not have.
     #[test]
@@ -435,8 +435,8 @@ mod tests {
     }
 
     /// **A fader is told with the same message it sends**, which is the whole
-    /// of what makes a motorised surface work: what goes out has to be
-    /// something the surface would have sent, or the two ends are speaking
+    /// of what makes a motorised controller work: what goes out has to be
+    /// something the controller would have sent, or the two ends are speaking
     /// different languages about the same fader.
     #[test]
     fn a_fader_is_told_with_the_message_it_sends() {

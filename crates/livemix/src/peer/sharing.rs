@@ -9,7 +9,7 @@
 //! on them, which is the only form a mapping can be learned against.
 //!
 //! It is also one-to-many where a wire is one-to-one. Two mixers listening to
-//! one control surface is the monitor engineer's desk, and a wire would have to
+//! one controller is the monitor engineer's desk, and a wire would have to
 //! be drawn twice to say it.
 //!
 //! # Who stores what
@@ -24,9 +24,9 @@
 //!
 //! # Driving is a separate claim
 //!
-//! Hearing a surface and moving its faders are different things to want, and
+//! Hearing a controller and moving its faders are different things to want, and
 //! only one machine may have the second: two mixers with different mixes feeding
-//! one motorised surface is the case that makes two subscribers worth having,
+//! one motorised controller is the case that makes two subscribers worth having,
 //! and the faders visibly fight. So the claim is held by the *sharing* end and
 //! restated to everybody, which is what makes every subscriber draw the same
 //! answer rather than each believing it won.
@@ -352,7 +352,7 @@ impl Sharing {
     /// number for it.
     ///
     /// `None` for one this desk does not hold the claim on, which is what stops
-    /// a mixer telling a surface where its faders are while another mixer is
+    /// a mixer telling a controller where its faders are while another mixer is
     /// doing the same thing.
     pub(super) fn tells(
         &mut self,
@@ -386,7 +386,7 @@ impl Sharing {
 /// In the order the rows come back sorted by identifier, so two restatements of
 /// an unmoved desk are the same list rather than two shuffles of one.
 fn made(shared: &SharedState<'_>) -> Vec<Made> {
-    // **A surface, not a port.** One heard on two ports is shared once, and
+    // **A controller, not a port.** One heard on two ports is shared once, and
     // what a subscriber takes up is the thing with a name on it. An instrument
     // crossing a link is what wiring is for, and one shared this way would
     // arrive with an identity and nowhere to be. See `api::Subscription`.
@@ -404,7 +404,7 @@ fn made(shared: &SharedState<'_>) -> Vec<Made> {
             // What this desk calls it, which is what somebody named it: sending
             // nothing would be a row with no label on the far end.
             name: names.get(&id).cloned().unwrap_or_else(|| id.to_string()),
-            // Nothing to drive is nothing to claim, and a surface with no
+            // Nothing to drive is nothing to claim, and a controller with no
             // feedback port must not offer a press that would do nothing.
             feedback: !shared.controller_mouths(id).is_empty(),
             driven_by: shared.driver_of(id),
@@ -479,22 +479,22 @@ pub(super) fn said(shared: &SharedState<'_>, sharing: &mut Sharing, says: &peer:
         return;
     };
 
-    // **How the surface over there is read, as best this end can say.** The
+    // **How the controller over there is read, as best this end can say.** The
     // advertisement carries a name, whether it has feedback and who is driving
-    // it, and not a protocol -- so a surface fed over a link and joined to no
+    // it, and not a protocol -- so a controller fed over a link and joined to no
     // port of this desk reads what arrives as it arrives; see
     // `Controller::protocol`.
     let protocol = shared.controller_protocol(local);
 
     for message in crate::network::messages(says.messages) {
-        shared.on_surface_message(local, protocol, message);
+        shared.on_controller_message(local, protocol, message);
     }
 }
 
 /// Deliver one run a machine driving a device sent it; [`said`] the other way.
 ///
 /// Refused unless that machine actually holds the claim, which is the whole of
-/// what a claim is worth: two mixers telling one surface where its faders are is
+/// what a claim is worth: two mixers telling one controller where its faders are is
 /// the thing the claim exists to stop, and a check only on the asking side would
 /// be a check the asking side could be wrong about.
 pub(super) fn told(shared: &SharedState<'_>, sharing: &mut Sharing, tells: &peer::Tells<'_>) {
@@ -523,7 +523,7 @@ pub(super) fn told(shared: &SharedState<'_>, sharing: &mut Sharing, tells: &peer
 ///
 /// A run is what crosses a link — length-prefixed messages back to back, the
 /// same framing the handover ring uses — and a device says one message at a
-/// time. Written into a buffer the caller reuses, so a busy surface does not
+/// time. Written into a buffer the caller reuses, so a busy controller does not
 /// cost an allocation per press.
 pub(crate) fn frame(out: &mut Vec<u8>, message: &[u8]) {
     out.clear();
@@ -535,7 +535,7 @@ pub(crate) fn frame(out: &mut Vec<u8>, message: &[u8]) {
 mod tests {
     use api::{ControllerId, MachineId, Subscription};
 
-    use crate::shared::midi_testing::{deaf_surface, name, share, surface};
+    use crate::shared::midi_testing::{deaf_controller, name, share, controller};
 
     use super::{Made, Sharing, Wanted, frame, said, told};
 
@@ -604,7 +604,7 @@ mod tests {
         assert_eq!(mappings[0].1.controller, local);
     }
 
-    /// **The whole arc, with both machines held at once.** A surface plugged
+    /// **The whole arc, with both machines held at once.** A controller plugged
     /// into one desk, shared; taken up on another; learned onto a control there;
     /// and the control moves when somebody turns the knob. That is what the
     /// first five phases are for, and it is asserted here rather than in the
@@ -615,7 +615,7 @@ mod tests {
     /// real livemixes exchanging what they share. Between the two, every part of
     /// the path is held by something.
     #[test]
-    fn a_control_moves_from_a_surface_on_another_machine() {
+    fn a_control_moves_from_a_controller_on_another_machine() {
         let config = crate::config::Config::new();
 
         // The machine with the hardware on it.
@@ -623,7 +623,7 @@ mod tests {
         let there = there.shared();
         let theirs = MachineId::new(0x1f);
 
-        let (device, _) = deaf_surface(&there, api::MidiProtocol::Raw);
+        let (device, _) = deaf_controller(&there, api::MidiProtocol::Raw);
         name(&there, device, "Keys");
         share(&there, device);
 
@@ -750,8 +750,8 @@ mod tests {
         assert!(sharing.restate_shared(&state).is_none());
         assert!(sharing.restate_wanted(&state).is_none());
 
-        // A surface to share moves one of them and not the other.
-        let (device, _, _) = surface(&state, api::MidiProtocol::Raw);
+        // A controller to share moves one of them and not the other.
+        let (device, _, _) = controller(&state, api::MidiProtocol::Raw);
         name(&state, device, "Keys");
         share(&state, device);
 
@@ -955,16 +955,9 @@ mod tests {
 
         let held = api::Controller {
             advertise: true,
-            connections: vec![
-                api::Connection {
-                    port: ear,
-                    protocol: api::MidiProtocol::Raw,
-                },
-                api::Connection {
-                    port: mouth,
-                    protocol: api::MidiProtocol::Raw,
-                },
-            ],
+            feedback: true,
+            control: Some(ear),
+            mouth: Some(mouth),
             ..api::Controller::default()
         };
 
@@ -1018,13 +1011,13 @@ mod tests {
     /// **A machine that does not hold the claim cannot drive a device**, and the
     /// check is on the *sharing* side. One only on the asking side would be a
     /// check the asking side could be wrong about — and two mixers telling one
-    /// surface where its faders are is exactly what the claim exists to stop.
+    /// controller where its faders are is exactly what the claim exists to stop.
     #[test]
     fn a_machine_without_the_claim_cannot_drive() {
         let (shared, machine) = linked();
         let state = shared.shared();
 
-        let (device, _, _) = surface(&state, api::MidiProtocol::Raw);
+        let (device, _, _) = controller(&state, api::MidiProtocol::Raw);
         share(&state, device);
 
         let mut sharing = Sharing::new(Some(machine));

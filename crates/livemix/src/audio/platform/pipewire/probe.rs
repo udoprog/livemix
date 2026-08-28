@@ -7,7 +7,7 @@
 //! diffed either side of the delivery fix and came out *identical* — same
 //! tests, same outcomes — because they seed traffic by calling
 //! `Shared::on_midi_message` directly, which enters after the transport, the
-//! cycle, the ear and `deliver_surfaces`. They assert what happens once livemix
+//! cycle, the ear and `deliver_controllers`. They assert what happens once livemix
 //! *has* a message. They cannot fail when livemix never gets one.
 //!
 //! `mixer::testing`'s rig was taught to hold events back unless
@@ -122,7 +122,7 @@ fn a_message_sent_to_midi_through_reaches_the_ear() -> Result<()> {
     // writing back into it would be this test hearing its own echo.
     let device = state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Midi);
 
-    crate::shared::midi_testing::join(&state, &[(device, api::MidiProtocol::Raw)]);
+    crate::shared::midi_testing::own(&state, api::MidiProtocol::Raw, Some(device), None);
 
     state.graph_links().lock().insert(
         api::GraphLinkId::random(),

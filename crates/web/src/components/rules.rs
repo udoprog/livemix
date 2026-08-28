@@ -34,7 +34,7 @@ use crate::ui::{GraphFilter, Help, OpenWindows, RulesFilter, WindowKind};
 /// What one rule in this window *is*.
 ///
 /// A graph link, which is now the only thing a rule is written on. It used to
-/// be one of two, the other being a MIDI device row beside the desk; a surface
+/// be one of two, the other being a MIDI device row beside the desk; a controller
 /// is a controller joined to ports now, so its rules are the ports' and go
 /// through the same store as every other. The enum is kept over a bare
 /// [`GraphLinkId`] because it names the *question* — what a draft or an edit is
@@ -50,8 +50,8 @@ pub(crate) enum RuleId {
 /// different questions: what a section holds, versus what a draft or an edit
 /// names.
 ///
-/// **There is no control target any more.** A surface used to have rules of its
-/// own, on a device row beside the desk; a surface is a controller joined to
+/// **There is no control target any more.** A controller used to have rules of its
+/// own, on a device row beside the desk; a controller is a controller joined to
 /// ports now, and a rule belongs to the port it is written on like every other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RuleTarget {

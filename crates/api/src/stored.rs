@@ -127,19 +127,15 @@ mod tests {
                 text_color: Color::new(0xff, 0xff, 0xff, 0xff),
                 order: 3,
                 advertise: true,
-                // Two, with different protocols: a list is the shape that
-                // breaks, and one connection would round-trip whether or not
-                // the run did.
-                connections: vec![
-                    Connection {
-                        port: PortId::new(0x1f),
-                        protocol: MidiProtocol::Mcu,
-                    },
-                    Connection {
-                        port: PortId::new(0x2c),
-                        protocol: MidiProtocol::Raw,
-                    },
-                ],
+                protocol: MidiProtocol::Mcu,
+                // Set, because `skip_encoding_if` means a `false` is not
+                // written at all — a sample left at the default would round-trip
+                // an absent field and prove nothing about this one.
+                feedback: true,
+                // Both, because a controller with feedback has two and they must
+                // not come back the same way round.
+                control: Some(PortId::new(0x1f)),
+                mouth: Some(PortId::new(0x2c)),
             },
             Controller::encode,
             Controller::decode,

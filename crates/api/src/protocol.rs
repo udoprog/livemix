@@ -2431,7 +2431,7 @@ pub struct ForceQuantumRequest {
     pub rate: Option<u32>,
 }
 
-/// Wait for the next thing a control surface sends, and map it onto a control.
+/// Wait for the next thing a controller sends, and map it onto a control.
 ///
 /// The address itself. It was the address's *text* for a while, on the argument
 /// that one spelling doing every job cannot drift from itself — which was
@@ -2452,13 +2452,13 @@ pub struct SetMidiLearnRequest {
 /// How long an arming lasts before it lapses, in milliseconds.
 ///
 /// Long enough to reach the hardware and move something, short enough that a
-/// desk somebody walked away from is not still waiting. A control surface sends
+/// desk somebody walked away from is not still waiting. A controller sends
 /// a clock twenty-four times a beat, so "until something arrives" is not a
 /// timeout at all — it is the next tick.
 ///
 /// **Here rather than only on the server, because both ends have to keep it.**
 /// The server checks it on the way out of an arming, which is right there and
-/// wrong for a browser: nothing asks on a desk with no surface plugged in, so a
+/// wrong for a browser: nothing asks on a desk with no controller plugged in, so a
 /// control armed and walked away from would go on saying it was waiting for
 /// something that is never going to send anything. So the browser runs the same
 /// clock over its own copy — started when it hears, a few milliseconds after the
@@ -2646,7 +2646,7 @@ pub struct LogsResponse {
 
 /// How many bytes of one message are kept.
 ///
-/// Everything a surface sends is three bytes or fewer, so this only ever bites
+/// Everything a controller sends is three bytes or fewer, so this only ever bites
 /// on a sysex — a dump that can run to kilobytes, of which the head is what
 /// somebody comparing against a manual reads. The true length rides along
 /// ([`MidiEvent::len`]), so a truncated message says it is one rather than
@@ -2668,20 +2668,20 @@ pub struct MidiEvent {
     /// When it arrived, in milliseconds since the Unix epoch — the server's
     /// clock, rendered in the reader's zone by the browser.
     pub at: u64,
-    /// Which **surface** read it, which is what the log is grouped and filtered
+    /// Which **controller** read it, which is what the log is grouped and filtered
     /// by.
     ///
     /// **Recorded as the message arrives, not worked out when it is drawn.** A
-    /// port joined to two surfaces is written down twice, once for each,
+    /// port joined to two controllers is written down twice, once for each,
     /// because each genuinely read it its own way — and rewiring afterwards
     /// must not rewrite what the log says happened.
     pub controller: ControllerId,
-    /// Which port it came in on, or [`PortId::EMPTY`] for a surface fed over a
+    /// Which port it came in on, or [`PortId::EMPTY`] for a controller fed over a
     /// link, which has no port of this desk at all.
     ///
-    /// **On the line as well as the surface**, which is what answers *why is
-    /// nothing arriving* on a surface heard on two ports: the row says the
-    /// surface, and this says which of its ears is speaking.
+    /// **On the line as well as the controller**, which is what answers *why is
+    /// nothing arriving* on a controller heard on two ports: the row says the
+    /// controller, and this says which of its ears is speaking.
     pub port: PortId,
     /// The message, up to [`MIDI_EVENT_BYTES`] of it.
     pub data: Vec<u8>,
@@ -2697,7 +2697,7 @@ pub struct MidiEvent {
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 pub struct MidiState {
     pub control: MidiControl,
-    /// Which of the surface's ears this control came in on; see
+    /// Which of the controller's ears this control came in on; see
     /// [`MidiEvent::port`], which carries it for the same reason.
     pub port: PortId,
     /// Where it is. `0..=127`, or `0..=16383` about [`BEND_CENTRE`] for a bend.
@@ -2711,17 +2711,17 @@ pub struct MidiState {
 
 /// One source, and what it is doing.
 ///
-/// **A source is a surface**, which is what a mapping names and what a person
+/// **A source is a controller**, which is what a mapping names and what a person
 /// thinks they own. It was a device, and then a control port; a port is neither
-/// of those — one keyboard read as raw by one surface and as MCU by another is
+/// of those — one keyboard read as raw by one controller and as MCU by another is
 /// one port and two rows here, because they are two things that read it, and a
-/// surface heard on two ports is one row rather than two halves of one keyboard
+/// controller heard on two ports is one row rather than two halves of one keyboard
 /// filed apart.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 pub struct MidiSource {
     pub controller: ControllerId,
-    /// What to call it, resolved by the server: what the surface is named, so a
-    /// source whose surface has since been removed still says which one it was.
+    /// What to call it, resolved by the server: what the controller is named, so a
+    /// source whose controller has since been removed still says which one it was.
     pub label: String,
     /// How many messages it has sent this run, including the ones that have
     /// rolled out of the log.
@@ -2729,7 +2729,7 @@ pub struct MidiSource {
     /// When it last said anything.
     pub at: u64,
     /// Every control it has touched, in control order rather than in the order
-    /// they were touched: a table that reordered itself as a surface was played
+    /// they were touched: a table that reordered itself as a controller was played
     /// is one nobody can read a value off.
     pub state: Vec<MidiState>,
 }
@@ -2738,7 +2738,7 @@ pub struct MidiSource {
 ///
 /// **Asked for rather than broadcast**, exactly like [`LogsRequest`] and for the
 /// first of its two reasons: nobody is watching MIDI traffic most of the time,
-/// and a surface with a clock on it sends twenty-four messages a beat that every
+/// and a controller with a clock on it sends twenty-four messages a beat that every
 /// connected browser would then be handed to drop. The self-feeding argument is
 /// the log's alone — a message is something a *device* sent, so nothing here can
 /// cause one.
@@ -2748,13 +2748,13 @@ pub struct MidiMonitorRequest {
     pub after: u64,
 }
 
-/// Forget where one surface's controls are, leaving every message it sent in
+/// Forget where one controller's controls are, leaving every message it sent in
 /// the log.
 ///
 /// **The other half of a clear, and they are different questions.** The log is
 /// the tail of what arrived; the state is the fold saying where every control
 /// is *now*. One press used to wipe both, which meant somebody who wanted a
-/// surface's stale rows gone had to throw away the evidence of how they got
+/// controller's stale rows gone had to throw away the evidence of how they got
 /// there.
 ///
 /// **It cannot touch the ring**, and that is the trap worth naming: the log's
@@ -2815,7 +2815,7 @@ pub struct MidiMonitorResponse {
     /// Every kept message after the sequence asked for, oldest first.
     pub events: Vec<MidiEvent>,
     /// Every source that has said anything this run, whether or not it said any
-    /// of it recently — a surface that has gone quiet is exactly what somebody
+    /// of it recently — a controller that has gone quiet is exactly what somebody
     /// opens this window to find out about.
     pub sources: Vec<MidiSource>,
     /// How many messages after that sequence the server no longer keeps; see
@@ -2836,7 +2836,7 @@ pub struct MidiMonitorResponse {
     /// The *server's* clock and not the browser's, for the reason the stamps
     /// are the server's: the two are as often as not different machines, and a
     /// page whose own clock ran a minute ahead would draw every control as idle
-    /// however hard the surface was being worked.
+    /// however hard the controller was being worked.
     pub now: u64,
 }
 
@@ -3663,11 +3663,11 @@ pub enum StateEvent {
     /// exist: what a session is showing is one row per window and one per
     /// setting, and a client that redrew on each of them would draw the
     /// arrangement being assembled a window at a time. Between the two it
-    /// applies without waking anything, and this is what puts the surface up.
+    /// applies without waking anything, and this is what puts the controller up.
     ///
     /// It closes a *join*, where [`StateEvent::Started`] closes a connect: the
     /// machine's own state is stated up front, but the session's cannot be until
-    /// the client has said which session it is in, so a surface is only ready
+    /// the client has said which session it is in, so a controller is only ready
     /// once both have arrived.
     #[musli(Text, name = "session-stated")]
     SessionStated,

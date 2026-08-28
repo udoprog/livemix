@@ -388,20 +388,20 @@ impl Machine {
             .unwrap_or_default()
     }
 
-    /// Put a control surface on this desk and share it, answering the control
+    /// Put a controller on this desk and share it, answering the control
     /// port it is heard on — which is what the far end takes up and what every
     /// mapping over there names.
     ///
-    /// **A controller, and the two ports it is joined to.** A surface is a
+    /// **A controller, and the two ports it is joined to.** A controller is a
     /// controller: the ports are how it is heard and told, the connections are
     /// what make them its, and the share flag on the controller is what puts it
     /// on the wire. A feedback connection is what "it has motors" means, and so
     /// what makes driving it something to offer at all.
-    pub(crate) fn share_surface(&self, name: &str) -> api::ControllerId {
+    pub(crate) fn share_controller(&self, name: &str) -> api::ControllerId {
         use crate::shared::midi_testing;
 
         let state = self.shared.shared();
-        let (id, _, _) = midi_testing::surface(&state, api::MidiProtocol::Raw);
+        let (id, _, _) = midi_testing::controller(&state, api::MidiProtocol::Raw);
 
         midi_testing::name(&state, id, name);
         midi_testing::share(&state, id);
@@ -419,7 +419,7 @@ impl Machine {
             .cloned()
     }
 
-    /// Take up a surface another machine is sharing, and answer the control
+    /// Take up a controller another machine is sharing, and answer the control
     /// port this desk will hear it on.
     ///
     /// **A control port somebody made, which is what the settings page now
@@ -427,7 +427,8 @@ impl Machine {
     /// what it named was a device; everything downstream names a port, and a
     /// port is something on the desk.
     pub(crate) fn take_up(&self, device: &api::SharedDevice) -> api::ControllerId {
-        let local = crate::shared::midi_testing::join(&self.shared.shared(), &[]);
+        let local =
+            crate::shared::midi_testing::own(&self.shared.shared(), api::MidiProtocol::Raw, None, None);
 
         let payload = api::Subscription {
             local,
@@ -1170,7 +1171,7 @@ mod tests {
         drop(link);
     }
 
-    /// **A surface on one machine moves a fader on another, over a socket.**
+    /// **A controller on one machine moves a fader on another, over a socket.**
     ///
     /// The arc the whole feature is for, with a network in the middle: shared on
     /// one desk, taken up on the other, learned onto a control there, and moved.
@@ -1178,12 +1179,12 @@ mod tests {
     /// identity still on them — which is the only form a mapping can name, and
     /// the reason sharing exists beside wiring.
     #[tokio::test]
-    async fn a_surface_on_another_machine_moves_a_fader() {
+    async fn a_controller_on_another_machine_moves_a_fader() {
         let joined = Joined::start().await.expect("two machines");
 
         // Plugged into the machine that answered, which is the end with no row
         // for the one it is talking to: the harder way round.
-        let device = joined.answering.share_surface("Keys");
+        let device = joined.answering.share_controller("Keys");
 
         until("the share to be heard", {
             let dialling = &joined.dialling;
@@ -1221,13 +1222,13 @@ mod tests {
                 .answering
                 .shared
                 .shared()
-                .on_surface_message(device, api::MidiProtocol::Raw, &[0xb0, 7, value]);
+                .on_controller_message(device, api::MidiProtocol::Raw, &[0xb0, 7, value]);
         };
 
         // **Turned until it lands, because nothing here is acknowledged.**
         // Nothing is carried for a device nobody has asked for, and the ask
         // crosses on the link's own clock — so the first turn may be a moment
-        // early. A surface sends continuously and this is what that looks like;
+        // early. A controller sends continuously and this is what that looks like;
         // waiting on a handshake instead would mean inventing one for the test.
         until("the mapping to be learned", || {
             turn(64);
@@ -1250,7 +1251,7 @@ mod tests {
         // The knob is at the top and the fader is half way, so the first message
         // moves nothing — a knob untouched since the mapping was made says where
         // it *is*. Turning it down crosses, and from there it is driving.
-        until("the fader to follow the surface", || {
+        until("the fader to follow the controller", || {
             turn(127);
             turn(0);
             state.ports().lock()[&port].state.gain == 0.0
@@ -1258,21 +1259,21 @@ mod tests {
         .await;
     }
 
-    /// **Exactly one machine drives a shared surface, and both are told the
+    /// **Exactly one machine drives a shared controller, and both are told the
     /// same answer.**
     ///
-    /// Two mixers with different mixes feeding one motorised surface is the case
+    /// Two mixers with different mixes feeding one motorised controller is the case
     /// that makes two subscribers worth having, and it is the case where the
     /// faders visibly fight. The claim is the sharing end's to grant, so what
     /// each subscriber draws is what it was *told* rather than what it asked
     /// for — which is the only way two of them agree.
     #[tokio::test]
-    async fn one_machine_drives_a_shared_surface() {
+    async fn one_machine_drives_a_shared_controller() {
         let answering = super::Machine::start().await.expect("a machine");
         let one = super::Machine::start().await.expect("a machine");
         let two = super::Machine::start().await.expect("a machine");
 
-        let device = answering.share_surface("Keys");
+        let device = answering.share_controller("Keys");
 
         let first = one.join(&answering);
         let second = two.join(&answering);
@@ -1338,10 +1339,10 @@ mod tests {
     /// matters: a check only where it is asked for is one the asker could be
     /// wrong about.
     #[tokio::test]
-    async fn only_the_holder_can_tell_a_shared_surface_anything() {
+    async fn only_the_holder_can_tell_a_shared_controller_anything() {
         let joined = Joined::start().await.expect("two machines");
 
-        let device = joined.answering.share_surface("Keys");
+        let device = joined.answering.share_controller("Keys");
 
         until("the share to be heard", {
             let dialling = &joined.dialling;
@@ -1377,7 +1378,7 @@ mod tests {
 
         let mut told = Vec::new();
 
-        until("the surface to be told where its fader is", || {
+        until("the controller to be told where its fader is", || {
             state.tell_shared(local, &[0xb0, 7, 64]);
             joined.answering.shared.shared().take_told(&mut told);
             !told.is_empty()

@@ -1634,7 +1634,11 @@ impl<'a> SharedState<'a> {
     /// running desk names a port before it exists — an identifier is livemix's
     /// to draw (see [`SharedState::add_port`]) precisely so that no client can
     /// have put a strip on screen for itself.
-    #[cfg(test)]
+    ///
+    /// **Also how a seeded controller's ports are stood up**
+    /// (`Application::with_controllers`): a controller owns its ports and the
+    /// row names them, so a fixture has to make them under the identifiers it
+    /// named or the reconcile pass reads the row as missing its ears.
     pub(crate) fn add_port_with_id(
         &self,
         id: PortId,
@@ -1709,8 +1713,29 @@ impl<'a> SharedState<'a> {
         });
     }
 
-    /// Remove the given port.
+    /// Remove the given port, on behalf of the client that asked.
+    ///
+    /// The removal is reported to every *other* client, because the one that
+    /// asked has taken the strip off its own model already; see
+    /// [`SharedState::notify`].
     pub(crate) fn remove_port(&self, port_id: PortId) {
+        self.remove_port_inner(port_id, self.origin);
+    }
+
+    /// Remove a port the *desk* decided to remove, and tell everybody.
+    ///
+    /// **The distinction is not pedantry: it is a strip that will not go
+    /// away.** A client's own removal is reported to everyone but that client,
+    /// which is right when the client is the one that asked. It is wrong when
+    /// livemix removed the port off its own bat while handling some other
+    /// request — a controller whose motors were switched off, say — because
+    /// then the browser that pressed has no idea the port has gone and goes on
+    /// drawing it until something else makes it re-read the desk.
+    pub(crate) fn retire_port(&self, port_id: PortId) {
+        self.remove_port_inner(port_id, ChannelId::NONE);
+    }
+
+    fn remove_port_inner(&self, port_id: PortId, origin: ChannelId) {
         let mut ports = self.inner.ports.lock();
 
         if ports.remove(&port_id).is_some() {
@@ -1738,7 +1763,8 @@ impl<'a> SharedState<'a> {
             // map removal with no IO, so nothing is held across an await.
             self.forget_midi_source(port_id);
 
-            self.notify(ClientEvent::PortRemoved(port_id));
+            self.restate_arrangement(&ClientEvent::PortRemoved(port_id));
+            self.inner.notify(origin, ClientEvent::PortRemoved(port_id));
 
             // Cascade: drop any graph links that referenced this port so shared
             // state stays consistent with the database cascade.

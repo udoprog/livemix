@@ -1,15 +1,15 @@
-//! What the browser knows about the desk's control surfaces.
+//! What the browser knows about the desk's controllers.
 //!
 //! **One answer, read by several windows.** The routing matrix asks whether a
-//! port is a surface's; the traffic window and the mapping list ask which
-//! surface a message belongs to; the controllers page asks for all of it. All
+//! port is a controller's; the traffic window and the mapping list ask which
+//! controller a message belongs to; the controllers page asks for all of it. All
 //! three were about to work it out separately, which is how one decision stops
 //! being one — the same fault `midi_devices` was written to end.
 //!
 //! # A port is a control port because a connection says so
 //!
 //! There is no flag to read. A MIDI port named by some controller's connection
-//! is that surface's; one named by none is an ordinary MIDI channel. Which side
+//! is that controller's; one named by none is an ordinary MIDI channel. Which side
 //! it is on is the port's own direction, so nothing here stores a copy of it.
 
 use std::collections::HashMap;
@@ -21,7 +21,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Choice, ColorInput, LineMeter, Meter, Note, SampleSource, Select, Switch,
+    Choice, ColorInput, Confirm, LineMeter, Meter, Note, SampleSource, Select,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -64,14 +64,13 @@ pub(crate) fn controllers_of(
         .collect()
 }
 
-/// Whether a surface is fed from another machine rather than from a port of
+/// Whether a controller is fed from another machine rather than from a port of
 /// this desk.
 ///
-/// **The one thing that makes an empty surface not a broken one.** A controller
-/// with no connections is usually one somebody has made and not yet wired; one
-/// that is *subscribed* has nothing local to be wired to, because what feeds it
-/// arrives over a link. Anything that reads "joined to nothing" as a fault has
-/// to ask this first.
+/// **The one thing that makes a controller with no ports of its own not a broken
+/// one.** Every local controller is made its ports by the desk; one that is
+/// *subscribed* has none and wants none, because what feeds it arrives over a
+/// link. Anything that reads "no ports" as a fault has to ask this first.
 pub(crate) fn is_subscribed(global: &Global, controller: ControllerId) -> bool {
     global.configs().borrow().iter().any(|(key, value)| {
         api::Subscription::id_of(key).is_some()
@@ -79,43 +78,37 @@ pub(crate) fn is_subscribed(global: &Global, controller: ControllerId) -> bool {
     })
 }
 
-/// Whether any surface is joined to this port, which is the whole of what makes
-/// it a control or feedback port.
+/// Whether a controller owns this port, which is the whole of what makes it a
+/// control or feedback port.
 pub(crate) fn is_connected(global: &Global, port: PortId) -> bool {
-    controllers(global)
-        .iter()
-        .any(|(_, held)| held.protocol_of(port).is_some())
+    owner(global, port).is_some()
 }
 
-/// What one controller is joined to on one side of the desk.
+/// Which controller owns one port, if any does.
 ///
-/// `Input` is what it hears, `Output` what it is told on. Answered against the
-/// ports rather than from the controller alone, because the side *is* the
-/// port's direction.
-#[allow(dead_code, reason = "the controllers page draws the two sides, and is its own item")]
-pub(crate) fn side(
-    global: &Global,
-    held: &Controller,
-    direction: Direction,
-) -> Vec<(PortId, MidiProtocol)> {
-    let ports = global.ports().borrow();
+/// **What lets a port be drawn as the controller it is.** A controller's ports carry
+/// no name of their own — nobody made them and nobody names them — so the
+/// Inputs and Outputs pages ask this and draw the controller instead.
+pub(crate) fn owner(global: &Global, port: PortId) -> Option<(ControllerId, Controller)> {
+    controllers(global)
+        .into_iter()
+        .find(|(_, held)| held.ports().any(|held| held == port))
+}
 
-    held.connections
-        .iter()
-        .filter(|c| {
-            ports
-                .get(&c.port)
-                .is_some_and(|port| port.direction == direction)
-        })
-        .map(|c| (c.port, c.protocol))
-        .collect()
+/// The port a controller owns on one side of the desk.
+///
+/// `Input` is what it hears on, `Output` what it is told on. Answered from the
+/// controller alone: it owns its two and says which is which, so there is no
+/// second answer to disagree with the first.
+pub(crate) fn side(held: &Controller, direction: Direction) -> Option<PortId> {
+    held.side(direction)
 }
 
 /// What to call a controller, wherever one is named without its row in hand.
 ///
 /// What somebody called it, else the identifier — which is not a name and reads
 /// like what it is, but a row with nothing in it is worse. There is no derived
-/// middle answer the way a port has one: a surface is named by a person or not
+/// middle answer the way a port has one: a controller is named by a person or not
 /// at all, since what it is joined to may be several things or nothing.
 pub(crate) fn label(id: ControllerId, held: &Controller) -> String {
     held.label(id)
@@ -153,7 +146,7 @@ pub(crate) fn edit(
 
 /// Make one, at the end of the user's order.
 ///
-/// **Empty**, which is the whole of how one is made: a surface can be named
+/// **Empty**, which is the whole of how one is made: a controller can be named
 /// before its hardware is plugged in, and joining ports to it is a separate
 /// gesture done here or on the routing matrix.
 pub(crate) fn add(global: &Global) {
@@ -176,45 +169,42 @@ pub(crate) fn add(global: &Global) {
 
 /// Unmake one.
 ///
-/// **Its ports stay on the desk.** A connection is a statement that a port is
-/// this surface's, and taking the surface away unsays it — it does not unmake
-/// the port, which is a thing of the desk that the routing matrix owns.
+/// **Its ports go with it, and the desk is what takes them.** They were made
+/// for this controller and nothing else ever read them, so a port left behind
+/// would be one nobody made, nobody names and nothing can reach — but which
+/// ports they are is the *desk's* answer, and the row this browser is holding
+/// is whatever it had when the press was made. So the removal says only which
+/// controller is going; see `SharedState::retire_controller_ports`.
 pub(crate) fn remove(global: &Global, id: ControllerId) {
     global.remove_config(Controller::key(id), Controller::SCOPE);
 }
 
-/// Join a port to a surface, or move an existing connection to another
-/// protocol.
-///
-/// Moved rather than doubled: a second connection on one port would be the same
-/// wire drawn twice, and taking one off would then look like nothing happened.
-pub(crate) fn join(
-    global: &Global,
-    id: ControllerId,
-    port: PortId,
-    protocol: MidiProtocol,
-) -> bool {
+/// How this controller is read, and written on the way back.
+pub(crate) fn set_protocol(global: &Global, id: ControllerId, protocol: MidiProtocol) -> bool {
     edit(global, id, |held| {
-        if let Some(held) = held.connections.iter_mut().find(|c| c.port == port) {
-            if held.protocol == protocol {
-                return false;
-            }
-
-            held.protocol = protocol;
-            return true;
+        if held.protocol == protocol {
+            return false;
         }
 
-        held.connections.push(api::Connection { port, protocol });
+        held.protocol = protocol;
         true
     })
 }
 
-/// And take one off, which leaves the port where it is.
-pub(crate) fn detach(global: &Global, id: ControllerId, port: PortId) -> bool {
+/// Whether it is told as well as heard, which is what makes it an output port
+/// as well as an input one.
+///
+/// The port itself is the desk's: switching this on is a row saying it wants
+/// one, and the reconcile pass is what makes it. See
+/// `SharedState::reconcile_controller_ports`.
+pub(crate) fn set_feedback(global: &Global, id: ControllerId, feedback: bool) -> bool {
     edit(global, id, |held| {
-        let before = held.connections.len();
-        held.connections.retain(|c| c.port != port);
-        held.connections.len() != before
+        if held.feedback == feedback {
+            return false;
+        }
+
+        held.feedback = feedback;
+        true
     })
 }
 
@@ -224,40 +214,42 @@ pub(crate) enum Msg {
     Changed,
     SetGlobal(Global),
     SetL10n(L10n),
-    /// Make a surface. Empty, so it can be named before its hardware is there.
+    /// Make a controller. Empty, so it can be named before its hardware is there.
     Add,
-    /// Unmake one. Its ports stay on the desk; see [`remove`].
+    /// Unmake one, taking its ports with it; see [`remove`]. Asked for twice:
+    /// the press arms the prompt and the prompt does it.
+    ArmRemove(Option<ControllerId>),
     Remove(ControllerId),
     Rename(ControllerId, String),
     Recolor(ControllerId, api::Color),
     Share(ControllerId, bool),
-    /// Join a port to a surface, or move a connection to another protocol.
-    Join(ControllerId, PortId, MidiProtocol),
-    /// And take one off, which leaves the port where it is.
-    Detach(ControllerId, PortId),
+    /// How this controller is read, and how it is told.
+    SetProtocol(ControllerId, MidiProtocol),
+    /// Whether it is told at all, which is what gives it an output port.
+    SetFeedback(ControllerId, bool),
     /// Pick a row up, and put it down where another one is.
     Drag(Option<ControllerId>),
     DropOn(ControllerId),
-    /// Take up a surface another machine is sharing, or put it back.
+    /// Take up a controller another machine is sharing, or put it back.
     ///
     /// Taking one up **makes a controller for it**, named after what the far
     /// end calls it: everything downstream names a controller, so a shared
-    /// surface given one is a surface like any other from that point on.
+    /// controller given one is a controller like any other from that point on.
     Listen(api::MachineId, ControllerId, bool),
     /// Ask to drive one this desk has taken up. Asking is not having: which
     /// machine holds the claim is the sharing end's to say.
     Drive(api::MachineId, ControllerId, bool),
 }
 
-/// Every control surface this desk answers to, and the two sides of each.
+/// Every controller this desk answers to, and the two sides of each.
 ///
-/// **A surface is not its ports**, which is the whole reason this page exists
+/// **A controller is not its ports**, which is the whole reason this page exists
 /// separately from the routing matrix: the matrix owns the ports — made,
 /// removed, named, patched — and this owns what they *belong to*. A name, a
 /// colour, an order, whether it is shared, and which ports are its controls and
 /// which its feedbacks.
 ///
-/// **Split into local and remote.** A surface another machine is sharing is
+/// **Split into local and remote.** A controller another machine is sharing is
 /// taken up here and is a controller like any other afterwards; what it cannot
 /// have is local ports, because what feeds it arrives over a link.
 pub(crate) struct Controllers {
@@ -275,6 +267,11 @@ pub(crate) struct Controllers {
     /// The row being dragged, if one is. Held rather than read off the event so
     /// that a drop knows what was picked up.
     dragging: Option<ControllerId>,
+    /// The controller whose removal has been armed, and the button the prompt is
+    /// placed against — which is the one that armed it, so the row being
+    /// removed is still on screen beside the question.
+    confirm_remove: Option<ControllerId>,
+    remove_anchor: NodeRef,
 }
 
 impl Component for Controllers {
@@ -305,6 +302,8 @@ impl Component for Controllers {
             _ports,
             _shared,
             dragging: None,
+            confirm_remove: None,
+            remove_anchor: NodeRef::default(),
         }
     }
 
@@ -355,8 +354,12 @@ impl Component for Controllers {
                 held.advertise = advertise;
                 true
             }),
-            Msg::Join(id, port, protocol) => join(&self.global, id, port, protocol),
-            Msg::Detach(id, port) => detach(&self.global, id, port),
+            Msg::ArmRemove(armed) => {
+                self.confirm_remove = armed;
+                true
+            }
+            Msg::SetProtocol(id, protocol) => set_protocol(&self.global, id, protocol),
+            Msg::SetFeedback(id, feedback) => set_feedback(&self.global, id, feedback),
             Msg::Drag(id) => {
                 self.dragging = id;
                 false
@@ -373,7 +376,7 @@ impl Component for Controllers {
 
                 match (on, held) {
                     // Already taken up: nothing to do rather than a second
-                    // controller for one surface.
+                    // controller for one controller.
                     (true, Some(_)) => false,
                     (true, None) => {
                         let name = self
@@ -467,7 +470,7 @@ impl Component for Controllers {
         let link = ctx.link();
         let held = controllers(&self.global);
 
-        // Which of them are somebody else's. A remote surface is one this desk
+        // Which of them are somebody else's. A remote controller is one this desk
         // has taken up over a link: it is joined to no local port, because what
         // feeds it does not arrive on one.
         let remote = self.subscribed();
@@ -479,7 +482,7 @@ impl Component for Controllers {
             .collect::<Vec<_>>();
 
         // **What other machines are offering**, rather than what this desk has
-        // taken up: a surface that is shared and not taken up is exactly what
+        // taken up: a controller that is shared and not taken up is exactly what
         // somebody opens this half to find, and one that is taken up is drawn
         // in the same row saying so.
         let shared = self
@@ -502,9 +505,14 @@ impl Component for Controllers {
                     <Help text={self.l10n.text("controllers-local-hint")} />
                 </h3>
 
-                <div class="data-table controllers-table form-wide" data-test="controllers-table">
+                // grip, colour, meters, name, protocol, and every press last.
+                <div
+                    class="entity-table form-wide"
+                    style="--entity-columns: auto auto auto minmax(6em, 1fr) auto auto;"
+                    data-test="controllers-table"
+                >
                     if rows.is_empty() {
-                        <span class="data-empty" data-test="controllers-none">
+                        <span class="entity-empty" data-test="controllers-none">
                             {self.l10n.text("controllers-none")}
                         </span>
                     } else {
@@ -518,7 +526,7 @@ impl Component for Controllers {
                     // where a row will appear instead of standing there.
                     <button
                         type="button"
-                        class="data-ghost"
+                        class="entity-ghost"
                         data-test="controller-add"
                         title={self.l10n.text("controllers-add-hint")}
                         onclick={link.callback(|_: MouseEvent| Msg::Add)}
@@ -532,12 +540,14 @@ impl Component for Controllers {
                     <Help text={self.l10n.text("controllers-remote-hint")} />
                 </h3>
 
+                // A mark, the name, which machine it is from, and the presses.
                 <div
-                    class="data-table controllers-remote-table form-wide"
+                    class="entity-table form-wide"
+                    style="--entity-columns: auto minmax(6em, 1fr) auto auto;"
                     data-test="controllers-remote-table"
                 >
                     if shared.is_empty() {
-                        <span class="data-empty" data-test="controllers-none-remote">
+                        <span class="entity-empty" data-test="controllers-none-remote">
                             {self.l10n.text("controllers-none-remote")}
                         </span>
                     } else {
@@ -550,11 +560,11 @@ impl Component for Controllers {
 }
 
 impl Controllers {
-    /// Which surfaces on this desk stand for one somebody else is sharing, and
+    /// Which controllers on this desk stand for one somebody else is sharing, and
     /// which machine each came from.
     ///
     /// Read off the subscriptions rather than off a flag on the controller: a
-    /// surface is remote because a subscription points at it, which is one fact
+    /// controller is remote because a subscription points at it, which is one fact
     /// in one place — the same reasoning that took the control-port flag off a
     /// port.
     fn subscribed(&self) -> HashMap<ControllerId, api::MachineId> {
@@ -569,7 +579,7 @@ impl Controllers {
             .collect()
     }
 
-    /// One surface of this desk.
+    /// One controller of this desk.
     fn row(&self, ctx: &Context<Self>, id: ControllerId, held: &Controller) -> Html {
         let link = ctx.link();
 
@@ -582,9 +592,45 @@ impl Controllers {
             })
         };
 
+        let protocols = MidiProtocol::ALL
+            .into_iter()
+            .map(|protocol| Choice::new(protocol, AttrValue::from(protocol.to_string())))
+            .collect::<Vec<_>>();
+
+        // Copied out so each press can send the state it is toggling *to*: a
+        // press reads what is on the row now and asks for the other thing.
+        let feedback = held.feedback;
+        let advertise = held.advertise;
+
+        // **Asked before it happens.** A controller takes its ports with it, and
+        // every mapping learned against it is left naming something that is not
+        // there — which is exactly the kind of cost `Confirm` exists to say out
+        // loud rather than leaving somebody to find out.
+        let armed = self.confirm_remove == Some(id);
+        let anchor = self.remove_anchor.clone();
+
+        let confirm = armed.then(|| {
+            let mappings = self.mappings_naming(id);
+
+            html! {
+                <Confirm
+                    prompt={self.l10n.text("controllers-remove-prompt")}
+                    cost={self.l10n.msg(
+                        "controllers-remove-cost",
+                        &args([("mappings", mappings.to_string())]),
+                    )}
+                    action={self.l10n.text("controllers-remove")}
+                    anchor={self.remove_anchor.clone()}
+                    onconfirm={link.callback(move |()| Msg::Remove(id))}
+                    oncancel={link.callback(|()| Msg::ArmRemove(None))}
+                    test="controller-remove-confirm"
+                />
+            }
+        });
+
         html! {
             <div
-                class="data-row"
+                class="entity-row"
                 data-test="controller"
                 data-controller={id.to_string()}
                 style={held.style().port_style()}
@@ -621,8 +667,8 @@ impl Controllers {
 
                 // What it is saying and what it is being told, beside its name
                 // and before its connections: the first question about a
-                // surface is whether anything is coming out of it.
-                <SurfaceMeters controller={id} />
+                // controller is whether anything is coming out of it.
+                <ControllerMeters controller={id} />
 
                 <input
                     class="input-text fill"
@@ -634,112 +680,92 @@ impl Controllers {
                     onchange={rename}
                 />
 
-                {self.side(ctx, id, held, Direction::Input)}
-                {self.side(ctx, id, held, Direction::Output)}
+                // **How it is read, which is a choice and so a menu.** One per
+                // controller: a controller speaks one language, and what it is joined
+                // to is no longer a list of things that could each be read
+                // differently.
+                <Select<MidiProtocol>
+                    current={held.protocol}
+                    options={protocols}
+                    prompt={self.l10n.text("controllers-protocol")}
+                    test="controller-protocol"
+                    onchange={link.callback(move |protocol| Msg::SetProtocol(id, protocol))} />
 
-                <Switch
-                    check=true
-                    on={held.advertise}
-                    label={self.l10n.text("controllers-share")}
-                    title={self.l10n.text("controllers-share-hint")}
-                    test="controller-share"
-                    onchange={link.callback(move |on| Msg::Share(id, on))}
-                />
+                // **Every press in the one column at the end**, which is what
+                // `.entity-actions` is for: it keeps them at the same place
+                // down a table where some rows offer more than others, and it
+                // is why a row reads left to right as *what this is* and then
+                // *what can be done to it*.
+                <div class="entity-actions">
+                    // Glyphs, not words. Whether it is told as well as heard,
+                    // and whether another machine may listen: two states apiece,
+                    // so two toggles rather than two menus.
+                    <button
+                        type="button"
+                        class={classes!("btn", held.feedback.then_some("btn-primary"))}
+                        data-test="controller-feedback"
+                        aria-pressed={held.feedback.to_string()}
+                        title={self.l10n.text("controllers-feedback-hint")}
+                        onclick={link.callback(move |_: MouseEvent| {
+                            Msg::SetFeedback(id, !feedback)
+                        })}
+                    >
+                        <span class="icon arrow-uturn-left" />
+                    </button>
 
-                <button
-                    type="button"
-                    class="btn danger"
-                    data-test="controller-remove"
-                    title={self.l10n.text("controllers-remove-hint")}
-                    onclick={link.callback(move |_: MouseEvent| Msg::Remove(id))}
-                >
-                    <span class="icon trash" />
-                </button>
+                    <button
+                        type="button"
+                        class={classes!("btn", held.advertise.then_some("btn-primary"))}
+                        data-test="controller-share"
+                        aria-pressed={held.advertise.to_string()}
+                        title={self.l10n.text("controllers-share-hint")}
+                        onclick={link.callback(move |_: MouseEvent| {
+                            Msg::Share(id, !advertise)
+                        })}
+                    >
+                        <span class="icon globe-alt" />
+                    </button>
+
+                    <button
+                        ref={anchor}
+                        type="button"
+                        class="btn danger"
+                        data-test="controller-remove"
+                        title={self.l10n.text("controllers-remove-hint")}
+                        onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}
+                    >
+                        <span class="icon trash" />
+                    </button>
+                </div>
+
+                {confirm}
             </div>
         }
     }
 
-    /// One side of a surface: the ports it is joined to on that side, each with
-    /// the protocol that connection speaks, and the press that joins another.
-    fn side(
-        &self,
-        ctx: &Context<Self>,
-        id: ControllerId,
-        held: &Controller,
-        direction: Direction,
-    ) -> Html {
-        let link = ctx.link();
-        let joined = side(&self.global, held, direction);
-        let ports = self.ports_on(direction);
-
-        // What is not joined yet, which is what the press offers. A port
-        // already on this side is not offered again: a second connection to one
-        // port would be the same wire drawn twice.
-        let free = ports
+    /// How many mappings name this controller, which is what removing it costs.
+    ///
+    /// Counted rather than listed: what a person needs before pressing is the
+    /// *size* of what goes, and a list of addresses is a paragraph in a popover
+    /// that is two buttons wide.
+    fn mappings_naming(&self, id: ControllerId) -> usize {
+        self.global
+            .configs()
+            .borrow()
             .iter()
-            .filter(|(port, _)| !joined.iter().any(|(held, _)| held == port))
-            .flat_map(|(port, name)| {
-                MidiProtocol::ALL.into_iter().map(move |protocol| {
-                    Choice::new(
-                        (*port, protocol),
-                        AttrValue::from(format!("{name} · {protocol}")),
-                    )
-                    .key(format!("{port}:{protocol}"))
-                })
+            .filter_map(|(key, value)| {
+                api::MidiMapping::id_of(key)?;
+                api::MidiMapping::decode(value)
             })
-            .collect::<Vec<_>>();
-
-        html! {
-            <span class="chips" data-test={match direction {
-                Direction::Input => "controller-controls",
-                Direction::Output => "controller-feedbacks",
-            }}>
-                {for joined.iter().map(|&(port, protocol)| {
-                    let name = ports
-                        .iter()
-                        .find(|(held, _)| *held == port)
-                        .map(|(_, name)| name.clone())
-                        .unwrap_or_else(|| port.to_string());
-
-                    html! {
-                        <button
-                            type="button"
-                            class="chip active"
-                            data-test="controller-connection"
-                            data-protocol={protocol.short()}
-                            title={self.l10n.text("controllers-detach-hint")}
-                            onclick={link.callback(move |_: MouseEvent| Msg::Detach(id, port))}
-                        >
-                            <span>{format!("{name} · {protocol}")}</span>
-                        </button>
-                    }
-                })}
-
-                if !free.is_empty() {
-                    <Select<(PortId, MidiProtocol)>
-                        current={(PortId::default(), MidiProtocol::Raw)}
-                        options={free}
-                        prompt={self.l10n.text(match direction {
-                            Direction::Input => "controllers-join-control",
-                            Direction::Output => "controllers-join-feedback",
-                        })}
-                        test={match direction {
-                            Direction::Input => "controller-join-control",
-                            Direction::Output => "controller-join-feedback",
-                        }}
-                        onchange={link.callback(move |(port, protocol)| {
-                            Msg::Join(id, port, protocol)
-                        })} />
-                }
-            </span>
-        }
+            .filter(|mapping| mapping.controller == id)
+            .count()
     }
 
-    /// One surface another machine is sharing.
+    /// One controller another machine is sharing.
     ///
     /// **Taken up here, and taking it up makes a controller for it.** Everything
     /// downstream names a controller — a mapping, the message that moves a
-    /// fader — so a shared surface given one is a surface like any other from
+    /// fader — so a shared controller given one is a controller like any other from
     /// that point on, and nothing below has to learn the word "peer".
     ///
     /// The controller it makes is joined to no local port: what feeds it
@@ -757,6 +783,11 @@ impl Controllers {
         let taken = self.subscription(machine, remote);
         let local = taken.map(|held| held.local);
 
+        // What each press asks for, which is the other of the two states it is
+        // reading: a toggle says what it would become.
+        let taken_up = local.is_none();
+        let driving = taken.is_some_and(|held| held.driving);
+
         // Held by somebody else, which is a state rather than a refusal: the
         // press is there and it is not this machine's to press. Read off what
         // was shared, so both subscribers draw the same thing.
@@ -771,7 +802,7 @@ impl Controllers {
 
         html! {
             <div
-                class="data-row"
+                class="entity-row"
                 data-test="controller-remote"
                 data-taken={local.is_some().to_string()}
                 key={format!("{machine}:{remote}")}
@@ -788,32 +819,44 @@ impl Controllers {
                     )}
                 </span>
 
-                <Switch
-                    check=true
-                    on={local.is_some()}
-                    label={self.l10n.text("controllers-listen")}
-                    title={self.l10n.text("controllers-listen-hint")}
-                    test="controller-listen"
-                    onchange={link.callback(move |on| Msg::Listen(machine, remote, on))}
-                />
-
-                // Only where there is anything to drive: a surface with no
-                // feedback side has nothing to be told, so a press on it would
-                // do nothing whoever held it.
-                if device.feedback {
-                    <Switch
-                        check=true
-                        on={taken.is_some_and(|held| held.driving)}
-                        label={self.l10n.text("controllers-drive")}
-                        disabled={elsewhere || local.is_none()}
-                        title={self.l10n.text(match elsewhere {
-                            true => "controllers-drive-taken",
-                            false => "controllers-drive-hint",
+                <div class="entity-actions">
+                    // Taken up, or not: two states, so a toggle rather than a
+                    // menu. The glyph is the ear the local rows wear.
+                    <button
+                        type="button"
+                        class={classes!("btn", local.is_some().then_some("btn-primary"))}
+                        data-test="controller-listen"
+                        aria-pressed={local.is_some().to_string()}
+                        title={self.l10n.text("controllers-listen-hint")}
+                        onclick={link.callback(move |_: MouseEvent| {
+                            Msg::Listen(machine, remote, taken_up)
                         })}
-                        test="controller-drive"
-                        onchange={link.callback(move |on| Msg::Drive(machine, remote, on))}
-                    />
-                }
+                    >
+                        <span class="icon signal" />
+                    </button>
+
+                    // Only where there is anything to drive: a controller with
+                    // no feedback side has nothing to be told, so a press on it
+                    // would do nothing whoever held it.
+                    if device.feedback {
+                        <button
+                            type="button"
+                            class={classes!("btn", driving.then_some("btn-primary"))}
+                            data-test="controller-drive"
+                            aria-pressed={driving.to_string()}
+                            disabled={elsewhere || local.is_none()}
+                            title={self.l10n.text(match elsewhere {
+                                true => "controllers-drive-taken",
+                                false => "controllers-drive-hint",
+                            })}
+                            onclick={link.callback(move |_: MouseEvent| {
+                                Msg::Drive(machine, remote, !driving)
+                            })}
+                        >
+                            <span class="icon arrow-uturn-left" />
+                        </button>
+                    }
+                </div>
             </div>
         }
     }
@@ -828,7 +871,7 @@ impl Controllers {
             .machine
     }
 
-    /// What this desk has stored against one machine's surface, if anything.
+    /// What this desk has stored against one machine's controller, if anything.
     fn subscription(
         &self,
         machine: api::MachineId,
@@ -841,23 +884,9 @@ impl Controllers {
             .and_then(api::Subscription::decode)
     }
 
-    /// Every MIDI port on one side of the desk, by name.
-    fn ports_on(&self, direction: Direction) -> Vec<(PortId, String)> {
-        let mut ports = self
-            .global
-            .ports()
-            .borrow()
-            .values()
-            .filter(|port| port.direction == direction && port.signal.is_midi())
-            .map(|port| (port.id, port.name.clone()))
-            .collect::<Vec<_>>();
-
-        ports.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-        ports
-    }
 }
 
-/// Put one surface where another stands, and close the gap it left.
+/// Put one controller where another stands, and close the gap it left.
 ///
 /// The order is the user's own, so it is stored rather than derived — and every
 /// row between the two moves by one, which is what dropping onto a row means
@@ -898,7 +927,7 @@ fn reorder(global: &Global, carried: ControllerId, onto: ControllerId) -> bool {
 }
 
 #[derive(Properties, PartialEq)]
-pub(crate) struct SurfaceMetersProps {
+pub(crate) struct ControllerMetersProps {
     pub(crate) controller: ControllerId,
     /// Drawn sideways, for a line of a matrix.
     ///
@@ -911,27 +940,27 @@ pub(crate) struct SurfaceMetersProps {
     pub(crate) class: Classes,
 }
 
-/// What a surface is saying, and what it is being told.
+/// What a controller is saying, and what it is being told.
 ///
-/// **Two meters and two colours, wherever a surface is named.** Yellow in, red
-/// out, so a surface that is talking is told apart from one that is only being
+/// **Two meters and two colours, wherever a controller is named.** Yellow in, red
+/// out, so a controller that is talking is told apart from one that is only being
 /// talked to at a glance and without reading a label — which is the whole of
 /// what a person wants to know when a fader is not moving and they cannot see
 /// why.
 ///
-/// **The loudest of that side's ports, not one bar each.** A surface is joined
+/// **The loudest of that side's ports, not one bar each.** A controller is joined
 /// to as many ports as somebody gave it, and two ears of one thing are one
 /// thing: a bar apiece would be a row that grows as somebody wires it up. See
 /// [`MeterProps::with`](crate::components::meter), where the reading is taken
-/// across all of them and the motion is advanced once, so a surface's bar
+/// across all of them and the motion is advanced once, so a controller's bar
 /// decays exactly as a strip's does.
 ///
-/// **Both drawn even where a side has no ports.** A surface with no feedback
+/// **Both drawn even where a side has no ports.** A controller with no feedback
 /// port has nothing to be told and reads silence, which is the honest answer
 /// and is also what keeps the pair the same shape wherever it appears: a meter
 /// that came and went would put every row after it out of step.
 #[function_component]
-pub(crate) fn SurfaceMeters(props: &SurfaceMetersProps) -> Html {
+pub(crate) fn ControllerMeters(props: &ControllerMetersProps) -> Html {
     let global = use_context::<Global>().expect("missing global");
 
     let held = controllers(&global)
@@ -940,10 +969,13 @@ pub(crate) fn SurfaceMeters(props: &SurfaceMetersProps) -> Html {
         .map(|(_, held)| held)
         .unwrap_or_default();
 
+    // At most one a side, since a controller owns its two. Still a list, because
+    // the bar below takes the loudest of what it is given and a side with
+    // nothing on it reads silence.
     let ears = |direction| {
-        side(&global, &held, direction)
+        side(&held, direction)
+            .map(SampleSource::Port)
             .into_iter()
-            .map(|(port, _)| SampleSource::Port(port))
             .collect::<Vec<_>>()
     };
 
@@ -979,8 +1011,8 @@ pub(crate) fn SurfaceMeters(props: &SurfaceMetersProps) -> Html {
 
     html! {
         <span
-            class={classes!("surface-meters", props.line.then_some("line"), props.class.clone())}
-            data-test="surface-meters"
+            class={classes!("controller-meters", props.line.then_some("line"), props.class.clone())}
+            data-test="controller-meters"
         >
             {bar(ears(Direction::Input), false)}
             {bar(ears(Direction::Output), true)}

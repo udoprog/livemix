@@ -30,7 +30,7 @@ windows-hint = Everything livemix shows is a window. A strip opens its own effec
 windows-working = Worked on
 windows-routing = Routing
 windows-about = About livemix
-# **Neither of these opens a window.** A mixer and a surface are things somebody
+# **Neither of these opens a window.** A mixer and a controller are things somebody
 # made and that outlive the windows they are drawn in, so each row leads into the
 # run of them — show one, recolour it, unmake it, or make another — where every
 # other row here is one window and puts it up. Named for the thing rather than
@@ -46,12 +46,12 @@ toolbar-windows-back = Back to the windows
 toolbar-mixers-back = Back to the mixers
 toolbar-surfaces-back = Back to the surfaces
 
-# Handing a mixer or a surface to another session. What is copied is the
-# arrangement and nothing else: a mixer says which strips it shows, a surface
+# Handing a mixer or a controller to another session. What is copied is the
+# arrangement and nothing else: a mixer says which strips it shows, a controller
 # says which controls are on it, and the strips and the controls are the one
 # desk everybody is already sharing.
 send-hint = Which session it goes to. A copy leaves this one where it is; a move takes it off this session.
-send-help = A mixer and a surface belong to the session they were made in, so this is how one gets to another session. Only the arrangement travels: the strips it shows and the controls on it are the same desk, whichever session is looking at it.
+send-help = A mixer and a controller belong to the session they were made in, so this is how one gets to another session. Only the arrangement travels: the strips it shows and the controls on it are the same desk, whichever session is looking at it.
 send-copy = Copy it into { $session }, and keep it here
 send-copied = Copied into { $session }
 send-move = Move it into { $session }, so it is no longer here
@@ -66,7 +66,7 @@ toolbar-clock-at = Buffer size, currently { $frames }; click to pick another, wh
 ## Sessions (session_selector.rs, session_config.rs)
 
 session-prompt = Session
-session-select-hint = Which saved surface this browser is looking through. Everyone shares one mixer; a session only remembers how it is being looked at.
+session-select-hint = Which saved controller this browser is looking through. Everyone shares one mixer; a session only remembers how it is being looked at.
 session-unnamed = Unnamed
 session-name-reset = Give the name up, so this session is listed as unnamed again
 session-people = { $count ->
@@ -76,7 +76,7 @@ session-people = { $count ->
 session-people-label = In this session
 session-people-hint = How many browsers are looking through this session right now. Counted from the connections themselves, so it is what is open, not what has ever been open.
 session-add = New session
-session-add-hint = Make a session and join it. It starts on an empty surface.
+session-add-hint = Make a session and join it. It starts on an empty controller.
 session-configure-hint = Settings for { $name }
 session-empty = Press the button beside a session in the picker to name it here.
 session-hint = A session remembers which windows are open and which strips are on show.
@@ -200,11 +200,11 @@ dsp-health-output-events-dropped-hint = A MIDI message reached an output port an
 
 ## Mixer (mix.rs, including its toolbar)
 
-mix-edit-hint = Unlock the surface: name this view, add, remove and hide strips
-mix-editing-hint = Lock the surface again
+mix-edit-hint = Unlock the controller: name this view, add, remove and hide strips
+mix-editing-hint = Lock the controller again
 mix-page-hint = Show strips { $from } to { $to }
 # Appended to the above, like strip-name-drag: a strip can be dragged into place
-# whether or not the surface is unlocked.
+# whether or not the controller is unlocked.
 mix-page-drop = { " " }(drop a strip here to put it last on this page)
 # How many strips a group shows, on the edit bar. It was `mixer-page-size-*`,
 # named after the Mixer settings *page*, which is gone: what a mixer shows is the
@@ -240,7 +240,7 @@ mix-untitled = Mixer
 # moment it is made, worked out from its own identifier — so the run of them in
 # the windows menu is legible before anybody has named anything, which is the
 # case that was broken. Clearing it puts it back to that one rather than to no
-# colour at all. Same argument, same wording, as `surface-color`.
+# colour at all. Same argument, same wording, as `controller-color`.
 mix-color = What colour this mixer is drawn in wherever it is named
 
 # The windows menu's run of mixers. A mixer outlives the window it is drawn in,
@@ -259,13 +259,13 @@ mixers-forget-prompt = Remove?
 mixers-forget-cascade = Unmaking a mixer takes its name, its colour and the arrangement it holds: which strips it shows, which it hides, and how many at a time. The strips themselves are untouched: every other mixer still shows them, and nothing about the mix changes.
 mixers-add-action = Add a mixer
 # A mixer opened onto one strip's routes, or one DCA's assignments, which is a
-# panel beside the surface rather than another view of it. Titled with the word
+# panel beside the controller rather than another view of it. Titled with the word
 # on the button that opened it; see `mix-group-sends`.
 window-mix-sends = Feeds: { $name }
 window-mix-receives = Fed by: { $name }
 window-mix-rides = Rides: { $name }
 
-## Control surface (surface.rs, control.rs, control_menu.rs)
+## Controller (controller.rs, control.rs, control_menu.rs)
 
 # A grid of live references to controls that live elsewhere. Nothing on one is a
 # copy: a fader here and the fader on its strip are the same fader.
@@ -278,7 +278,7 @@ surface-editing-hint = Lock the surface again, so its controls can be worked
 surface-empty = Right-click any control, anywhere, to put it here
 surface-resize = Drag to resize, a square at a time
 surface-remove = Take this control off the surface
-# **What tells two untitled surfaces apart.** Every surface has a colour from the
+# **What tells two untitled controllers apart.** Every controller has a colour from the
 # moment it is made, worked out from its own identifier — so the run of them in
 # the control menu is legible before anybody has named anything, which is the
 # case that was broken. Clearing it puts it back to that one rather than to no
@@ -288,8 +288,8 @@ surface-name-reset = Give the name up, so the surface is told apart by its colou
 surface-columns = How many columns the surface reads in
 surface-rows = How many rows the surface reads in, which is how tall one square is
 
-# The windows menu's run of control surfaces, beside its run of mixers and
-# worded the same way. A surface outlives the window it is drawn in, so this is
+# The windows menu's run of controllers, beside its run of mixers and
+# worded the same way. A controller outlives the window it is drawn in, so this is
 # where a closed one is opened again and where one is unmade for good. It was a
 # page of the settings window; a mixer needed the same list, and two lists of
 # made things belong beside each other in the menu both are opened from rather
@@ -311,7 +311,7 @@ control-menu = Control
 # What was aimed at: the control first, the strip it is on second, because the
 # menu is about the control and the strip is which one of them.
 control-subject = { $control } on { $strip }
-# What each control is called on a surface, where nothing around it says.
+# What each control is called on a controller, where nothing around it says.
 # The words the strip already has are the strip's own keys (strip-mute,
 # config-monitor, strip-polarity-title) rather than a second spelling here; only
 # the controls the strip names with a sentence needed a word of their own.
@@ -332,16 +332,16 @@ control-source-tap-hint = Where this route is taken from: either side of the sou
 control-record-hint = Whether this strip is armed for recording. It has no state of its own: it stands for the lanes tapping this strip, and pressing it arms every one of them.
 control-param-hint = A parameter of an effect in this strip's chain. What its travel means is the plugin's, and is read from the live plugin rather than from a copy, since two plugins spell a key the same and mean different ranges by it.
 control-add-to = Add to { $name }
-control-add-to-new = Add to a new surface
+control-add-to-new = Add to a new controller
 control-remove-from = Remove from { $name }
 control-reset = Reset to default
 control-copy-address = Copy address
 # Arming, and the same button once it is armed. Learning waits for a control
-# surface to send something and binds that to this control; it times out on its
+# controller to send something and binds that to this control; it times out on its
 # own, so "cancel" is a way to stop early rather than the only way out.
 # The panic, as the control menu heads it. The bar's own hint says the same
 # thing at length; this is the one line a menu has room for.
-control-midi-panic-hint = Tells every MIDI destination to stop. It is a control like any other, so it can go on a surface or under a button on a desk, which is where a panic is most use.
+control-midi-panic-hint = Tells every MIDI destination to stop. It is a control like any other, so it can go on a controller or under a button on a desk, which is where a panic is most use.
 # On a control that already answers to something. The count is the point of the
 # row: two knobs bound to one fader is what somebody opens the window to find.
 control-midi-mappings = { $count ->
@@ -400,7 +400,7 @@ strip-raw = Show what livemix has actually stored about this strip
 strip-raw-name = Stored
 strip-remove = Remove
 strip-remove-prompt = Remove?
-strip-remove-hint = Remove { $name } from the surface
+strip-remove-hint = Remove { $name } from the controller
 strip-remove-cascade = Removing { $name } takes its routes and its plugin chain with it.
 # The two directions a strip is looked along, which is one question asked twice
 # and is therefore worded once: a mixer of what feeds this, and a mixer of what
@@ -469,7 +469,7 @@ strip-source-tap-hint = Which of the source strip's four points travels down thi
 # does, an inch below — so these are what say which is which.
 strip-gain-unity = Fader position in dB. Click to return it to unity.
 strip-peak = The loudest this has been in dB, which is where the marker floating in the meter is. Press to clear it
-strip-hide-hint = Hide this strip in this mixer. It stays on every other one, and comes back here while the surface is unlocked.
+strip-hide-hint = Hide this strip in this mixer. It stays on every other one, and comes back here while the controller is unlocked.
 strip-show-hint = Show this strip in this mixer again
 # Wiring one of the routes in a run, said in the run's own words: this is the
 # button that makes what "Feeds" and "Fed by" list.
@@ -852,13 +852,13 @@ solo-no-monitors-detail = Press the cog on an output strip and turn Monitor on, 
 ## Layout (settings.rs)
 
 layout-title = Layout
-layout-hint = How the surface is arranged is set by moving the windows themselves, and is remembered per session.
+layout-hint = How the controller is arranged is set by moving the windows themselves, and is remembered per session.
 layout-hint-detail = Which windows are open, where they are docked and how big they are all follow the windows. The one thing that cannot be done by moving them is to give the whole arrangement up at once.
 layout-reset = Reset the layout
 layout-reset-hint = Closes every window, puts the docks back to their share of the screen and gives every panel its own height again. This window goes with the rest of them.
 layout-reset-action = Reset
 
-# Which desk the surface is read on. Beside the arrangement rather than on a page
+# Which desk the controller is read on. Beside the arrangement rather than on a page
 # of its own: both are what the workspace looks like and both are the session's.
 theme = Appearance
 theme-hint = Which desk this screen reads. Stored against the session, so two people on one livemix can be in different rooms; the mixer itself is the same either way.
@@ -871,7 +871,7 @@ raw-global-hint = Settings for this machine, exactly as they are stored: the key
 raw-session-hint = Settings for the session this browser is looking through, exactly as they are stored.
 raw-session-hint-detail = Everyone else in it sees these; everyone in another session has their own.
 raw-thing-hint = What livemix has written down about this, key by key.
-raw-thing-hint-detail = A setting is stored here and read from here, so this is what to look at when what is on the surface and what livemix is doing appear to disagree. What is typed is sent the same way the control that owns it sends it, and the row then shows what came of it.
+raw-thing-hint-detail = A setting is stored here and read from here, so this is what to look at when what is on the controller and what livemix is doing appear to disagree. What is typed is sent the same way the control that owns it sends it, and the row then shows what came of it.
 raw-empty = Nothing stored.
 raw-gone = That is no longer there.
 raw-save-hint = Store { $key }
@@ -1144,11 +1144,11 @@ toolbar-inspector = Show what the graph publishes: every node, its ports, and th
 toolbar-raw = Show what livemix has actually stored, key by key
 toolbar-logs = Show what the server has been logging, as it logs it
 toolbar-midi = Show every MIDI mapping: which knob moves which control
-toolbar-midi-monitor = Show what the control surfaces are actually sending, as they send it
-toolbar-controllers = Set up the control surfaces this desk answers to
+toolbar-midi-monitor = Show what the controllers are actually sending, as they send it
+toolbar-controllers = Set up the controllers this desk answers to
 # The mapping window. What a row says, and the two fields it lets you correct.
 midi-mappings-hint = Every MIDI mapping this desk holds.
-midi-mappings-hint-detail = To add one, right-click the control you want moved, choose MIDI learn, and move the knob you want it on. Learning binds a control to whatever a surface sends next and never says which message it picked. This is where that can be read, where a mapping that answers to the wrong knob can be cleared, and where one can be told what to listen for by hand instead.
+midi-mappings-hint-detail = To add one, right-click the control you want moved, choose MIDI learn, and move the knob you want it on. Learning binds a control to whatever a controller sends next and never says which message it picked. This is where that can be read, where a mapping that answers to the wrong knob can be cleared, and where one can be told what to listen for by hand instead.
 midi-mappings-empty = Nothing is mapped yet. Right-click a control and choose MIDI learn, then move the knob you want it on.
 # A person's channel numbers start at one. Livemix's start at zero, because that
 # is what is on the wire; this is the one place the two are reconciled, and it is
@@ -1160,7 +1160,7 @@ midi-listens-note = { $device }, note { $number } on channel { $channel }
 midi-trigger-note = Note
 midi-trigger-controller = Controller
 midi-trigger-note-hint = Whether this listens for a key being played or for a controller being moved. It decides what the number beside it means, since the same number is a different thing under each.
-midi-trigger-channel-hint = The MIDI channel to listen on, counted from one the way a surface's manual counts them.
+midi-trigger-channel-hint = The MIDI channel to listen on, counted from one the way a controller's manual counts them.
 midi-trigger-number-hint = The controller number, or the note number where this listens for a note.
 
 midi-mode = How the message is read
@@ -1182,14 +1182,14 @@ midi-mode-relative-twos-hint = For a knob that turns forever. Turning up counts 
 midi-mode-relative-signed-hint = For a knob that turns forever. Turning up counts from 1 and turning down counts from 65, so both directions send small numbers and only the half tells them apart.
 midi-mode-relative-offset-hint = For a knob that turns forever. It rests at 64 and sends above that turning up and below it turning down, so a still knob sends the middle of the range.
 # Only offered where the control has a travel to catch up across. Both of these
-# are answers to the same question: the surface and the mix disagree about where
+# are answers to the same question: the controller and the mix disagree about where
 # the control is, and something has to give.
 midi-takeover = When the fader and the mix disagree
 midi-takeover-now = Take over now, so the mix jumps to where the fader is
 midi-takeover-pickup = Wait to catch up, so the fader does nothing until it passes the mix
 midi-takeover-scale = Close the gap, so the two move together until they meet
 midi-clear = Clear
-midi-clear-hint = Forget this mapping. The control stays where it is; nothing on the surface moves it any more.
+midi-clear-hint = Forget this mapping. The control stays where it is; nothing on the controller moves it any more.
 midi-orphaned = { $count } mappings to a device that is no longer here ({ $device })
 midi-orphaned-hint = Some mappings name a device this desk no longer has.
 midi-orphaned-hint-detail = These were made before removing a device kept its row, so the record of which hardware they meant is gone and the desk cannot work it out. Point each group at the device it used to be and they work again. This cannot happen to new mappings: removing a device now keeps it, and restoring one brings its mappings back with it.
@@ -1224,29 +1224,28 @@ window-logs = Log
 window-midi = MIDI mappings
 window-midi-monitor = MIDI traffic
 window-controllers = Controllers
-controllers-hint = The control surfaces this desk answers to.
-controllers-hint-detail = A surface is heard on the MIDI ports joined to its controls side, and told on the ports joined to its feedbacks side. Which side a port is on is its own direction, so there is nothing to choose. Each connection speaks a protocol of its own, so one surface can be read as plain MIDI on one port and as MCU on another. The ports themselves are made and patched in the routing matrix.
+controllers-hint = The controllers this desk answers to.
+controllers-hint-detail = A controller owns its ports: making one gives it a MIDI input to be heard on, and switching feedback on gives it an output to be told on. Nobody makes those ports and nobody names them. Patch a controller to the hardware it stands for on the Inputs page, where it appears under its own name, and on the Outputs page once it has feedback.
 controllers-local = On this desk
-controllers-local-hint = Add a surface, name it, and join MIDI ports to its two sides. A surface can be set up before its hardware is plugged in, since it is named rather than found.
+controllers-local-hint = Add a controller, name it, and join MIDI ports to its two sides. A controller can be set up before its hardware is plugged in, since it is named rather than found.
 controllers-remote = Shared by other machines
-controllers-remote-hint = A surface another machine is sharing, taken up here. It works exactly as one of your own from that point on, and it cannot be given local ports because what feeds it arrives over the link.
-controllers-add-hint = Make a surface. It starts empty, so you can name it before joining any ports to it.
-controllers-none = No surfaces yet.
+controllers-remote-hint = A controller another machine is sharing, taken up here. It works exactly as one of your own from that point on, and it cannot be given local ports because what feeds it arrives over the link.
+controllers-add-hint = Make a controller. It starts empty, so you can name it before joining any ports to it.
+controllers-none = No controllers yet.
 controllers-none-remote = No machine you are joined to is sharing one.
-controllers-name-hint = What to call this surface. Left empty it is drawn by its identifier, which is not a name.
-controllers-color = The colour this surface is drawn in, wherever it is named
-controllers-share = Share
-controllers-share-hint = Let livemix on other machines listen to this surface. They take it up themselves and it arrives with its name still on it, so it can be mapped over there exactly as it is here.
-controllers-remove-hint = Unmake this surface. Its ports stay on the desk.
-controllers-detach-hint = Take this port off the surface. The port stays on the desk.
-controllers-join-control = Hear it on
-controllers-join-feedback = Tell it on
+controllers-name-hint = What to call this controller. Left empty it is drawn by its identifier, which is not a name.
+controllers-color = The colour this controller is drawn in, wherever it is named
+controllers-share-hint = Let livemix on other machines listen to this controller. They take it up themselves and it arrives with its name still on it, so it can be mapped over there exactly as it is here.
+controllers-remove-hint = Unmake this controller and its ports
+controllers-remove = Remove
+controllers-remove-prompt = Remove this controller?
+controllers-remove-cost = Its ports go with it, and { $mappings } mappings learned against it are left naming a controller that is not there. They are offered a new one in the mappings window.
+controllers-protocol = How this controller is read, and how it is told
+controllers-feedback-hint = Whether this controller is told where its controls are, which gives it an output port
 controllers-from = From { $machine }
-controllers-listen = Listen
-controllers-listen-hint = Take this surface up. It joins the list above with its name still on it, so it can be mapped here exactly as if it were plugged in.
-controllers-drive = Drive
-controllers-drive-hint = Also tell this surface where the controls it drives actually are, so its motorised faders follow this mix. Only one machine can, because two mixes feeding one surface make its faders fight.
-controllers-drive-taken = Another machine is driving this surface. Only one can.
+controllers-listen-hint = Take this controller up. It joins the list above with its name still on it, so it can be mapped here exactly as if it were plugged in.
+controllers-drive-hint = Also tell this controller where the controls it drives actually are, so its motorised faders follow this mix. Only one machine can, because two mixes feeding one controller make its faders fight.
+controllers-drive-taken = Another machine is driving this controller. Only one can.
 window-session = Session
 window-session-target = Session: { $name }
 window-fx-port = { $direction }: { $name }
@@ -1292,10 +1291,10 @@ routing-void = No route joins these. An input feeds a bus, an output or a detect
 routing-void-signal = One of these carries audio and the other carries MIDI. There is nothing that turns a note into a block of samples, so they do not join.
 # One mark with one meaning: nothing will ever arrive on this mapping. The
 # three reasons differ; what to do about them does not.
-midi-deaf-gone = The surface this listens to has been removed, so nothing will ever arrive here. Open the surfaces to make one, then re-attach these below.
-midi-deaf-unjoined = This surface is joined to no MIDI input, so nothing will ever arrive here. Open the surfaces to join one.
-midi-deaf-protocol = This surface has no connection left that speaks the protocol this mapping is written in, so nothing will ever arrive here. Open the surfaces to join one.
-midi-monitor-clear-state-hint = Forget where this surface's controls are. Every message it sent stays in the log, which is a different question and used to be cleared with it.
+midi-deaf-gone = The controller this listens to has been removed, so nothing will ever arrive here. Open the controllers to make one, then re-attach these below.
+midi-deaf-unjoined = This controller is joined to no MIDI input, so nothing will ever arrive here. Open the controllers to join one.
+midi-deaf-protocol = This controller has no connection left that speaks the protocol this mapping is written in, so nothing will ever arrive here. Open the controllers to join one.
+midi-monitor-clear-state-hint = Forget where this controller's controls are. Every message it sent stays in the log, which is a different question and used to be cleared with it.
 midi-listens-mcu = { $device }, { $control }
 # The Mackie Control vocabulary, named for a person. A kind and a strip, which
 # is what the protocol is: one row of eight of nearly everything.
@@ -1310,18 +1309,13 @@ midi-mcu-fader-touch = Fader touch
 midi-mcu-strip = { $kind } { $strip }
 midi-mcu-master = Master { $kind }
 midi-mcu-master-strip = Master
-midi-trigger-mcu-kind = Which control on the surface
+midi-trigger-mcu-kind = Which control on the controller
 midi-trigger-mcu-strip = Which strip it is on
 routing-add-input = Input
 routing-add-output = Output
 routing-add-midi = MIDI
-routing-add-controller = Surface
-# A crosspoint between a port and a surface, which is a connection rather than a
-# route: what it holds is which protocol the surface reads that port as.
-routing-connection-hint = Which protocol this surface reads this port as, or join it to one.
-routing-connection-menu = How this port is read
-routing-connection-detach = Not joined
-routing-void-controller = A surface is joined to the MIDI ports of this desk and to nothing else. What it hears comes in on an input and what it is told goes out on an output.
+# A crosspoint between a port and a controller, which is a connection rather than a
+# route: what it holds is which protocol the controller reads that port as.
 routing-void-control = One of these is a control port. What arrives on one moves mappings rather than being mixed, so there is no route to make here.
 routing-void-key = This detector already reads this strip: that is what it hears when nothing is keyed into it.
 routing-void-tap = An effect cannot deliver into the port it runs on, which would be a feedback path.
@@ -1448,8 +1442,8 @@ logs-folder-hint = Show the log files in a file browser, on the machine the serv
 ##
 ## Two halves: what every source is doing now, and every message it has sent.
 
-midi-monitor-hint = Every MIDI message this desk is listening to, and what each control surface is doing now.
-midi-monitor-hint-detail = Grouped by the device it came from. The table is where each control stands; the list under it is the messages themselves, as they arrived. A knob that does nothing here is a knob livemix is not hearing at all, which is a different fault from one nothing is mapped to. This is the control surfaces only. A device in the Port role is a channel of the desk rather than something livemix listens to, so what it plays is mixed and none of it appears here however well it is working. To see whether a channel is receiving, read the MIDI meter on its own strip.
+midi-monitor-hint = Every MIDI message this desk is listening to, and what each controller is doing now.
+midi-monitor-hint-detail = Grouped by the device it came from. The table is where each control stands; the list under it is the messages themselves, as they arrived. A knob that does nothing here is a knob livemix is not hearing at all, which is a different fault from one nothing is mapped to. This is the controllers only. A device in the Port role is a channel of the desk rather than something livemix listens to, so what it plays is mixed and none of it appears here however well it is working. To see whether a channel is receiving, read the MIDI meter on its own strip.
 # The device list at the head of the traffic window. What is *there*, as
 # against the traffic below it, which is what has *arrived*.
 # The one control for naming a device, used by the settings page and by the
@@ -1466,16 +1460,16 @@ midi-devices-silent-port = Patched, and nothing has arrived yet
 midi-devices-unplugged = Its rule names hardware that is not plugged in
 midi-devices-linked = Fed from another machine over a link
 
-midi-monitor-silent = No surface has sent anything yet. A message is read by the surfaces the port it arrived on is joined to and by nothing else, so a MIDI input joined to none is never shown here however busy it is. An ordinary MIDI channel is played into the mix and is read off its own strip's meter.
+midi-monitor-silent = No controller has sent anything yet. A message is read by the controllers the port it arrived on is joined to and by nothing else, so a MIDI input joined to none is never shown here however busy it is. An ordinary MIDI channel is played into the mix and is read off its own strip's meter.
 midi-monitor-no-controls = Heard from, but nothing that names a control.
 midi-monitor-empty = No messages from this device yet.
 midi-monitor-empty-all = Nothing is being kept. Whatever arrives next will appear here.
 midi-monitor-count = Showing { $shown } of { $kept } messages
 midi-monitor-missed = { $missed } earlier messages are no longer kept.
 midi-monitor-source-count = { $count } messages
-midi-monitor-only-hint = Make the whole window about this surface, list and log alike. Press again to show all of them.
+midi-monitor-only-hint = Make the whole window about this controller, list and log alike. Press again to show all of them.
 midi-monitor-clear = Clear log
-midi-monitor-clear-hint = Throw away every message kept so far, on the desk and in every window watching it. Where the controls are is left alone, which is a different question and has a press of its own on each surface.
+midi-monitor-clear-hint = Throw away every message kept so far, on the desk and in every window watching it. Where the controls are is left alone, which is a different question and has a press of its own on each controller.
 midi-monitor-all = All devices
 midi-monitor-all-hint = Stop narrowing the list to one device
 midi-monitor-follow = Follow

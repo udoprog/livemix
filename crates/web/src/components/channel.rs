@@ -1,6 +1,6 @@
 //! One channel of the mixer, wherever it is named.
 //!
-//! A *channel* here is anything the surface carries a fader or a tick for: an
+//! A *channel* here is anything the controller carries a fader or a tick for: an
 //! input port, an output port, a bus, a send feeding one, a DCA. The element was
 //! `<port>` and the pressable one was a `PortLink`, which named the commonest of
 //! them and left the rest borrowing the word: a bus's band and a DCA's were
@@ -58,9 +58,9 @@ pub(crate) struct ChannelProps {
     /// foot is the right-hand edge.
     #[prop_or_default]
     pub(crate) vertical: bool,
-    /// The surface this band names, where it names one.
+    /// The controller this band names, where it names one.
     ///
-    /// **A surface's reading is a pair rather than a level**, so it cannot come
+    /// **A controller's reading is a pair rather than a level**, so it cannot come
     /// through [`ChannelProps::source`]: what it says and what it is told are
     /// two bars and two colours. Given here so that the band draws it the way
     /// it draws every other meter — turned where the band is turned, ruled
@@ -68,7 +68,7 @@ pub(crate) struct ChannelProps {
     /// outside, which is how a column head came to have horizontal bars in a
     /// vertical band.
     #[prop_or_default]
-    pub(crate) surface: Option<api::ControllerId>,
+    pub(crate) controller: Option<api::ControllerId>,
     /// Whether what this names carries MIDI, which decides how its meter reads
     /// a level rather than whether it has one; see `MeterProps::midi`.
     ///
@@ -107,11 +107,11 @@ pub(crate) struct ChannelProps {
 pub(crate) fn Channel(props: &ChannelProps) -> Html {
     // Out of the flow in both shapes, so the name stays in the middle of the
     // band rather than being shouldered aside by a bar sitting beside it.
-    // A surface first: it has a pair rather than a level, and the pair is drawn
+    // A controller first: it has a pair rather than a level, and the pair is drawn
     // by the same rule the single bar below it follows.
-    let meter = match props.surface {
+    let meter = match props.controller {
         Some(controller) => Some(html! {
-            <controllers::SurfaceMeters {controller} line={!props.vertical} />
+            <controllers::ControllerMeters {controller} line={!props.vertical} />
         }),
         None => props.source.target().map(|target| {
             if props.vertical {

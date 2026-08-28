@@ -7,7 +7,7 @@
 //!
 //! - [`bridge`] is the control plane, the pass between cycles.
 //! - [`device`] is a strip standing in the graph as a node of its own.
-//! - [`ear`] is the port livemix listens to a control surface on.
+//! - [`ear`] is the port livemix listens to a controller on.
 //! - [`graph`] reconciles stored links against the links that are up.
 //! - [`format`] is what livemix says it carries, and what it accepts.
 //! - [`transport`] is one cycle, seen from the mixer's side.
@@ -173,26 +173,26 @@ impl<'a> AudioBackend<'a> {
 
             // Say where every device's fader is, if it has moved. Here rather
             // than on an event because there is no event to hang it on: gain and
-            // mute are knob-rate, so the surface writes the lock-free cell and
+            // mute are knob-rate, so the controller writes the lock-free cell and
             // coalesces behind a dirty flag, and nothing wakes this thread for
             // them. See `Bridge::sync_device_props`, which is two loads per
             // device when nothing has moved.
             self.bridge.sync_device_props(&mut self.stream)?;
 
-            // **What a control surface said, acted on here rather than in the
+            // **What a controller said, acted on here rather than in the
             // cycle that heard it.** Moving a mapped control needs the model —
             // which mappings answer to the message, what the control is worth
             // now, whether a learn is armed — and the cycle may not take a lock
             // to find out. So the cycle copies and this drains, one wakeup
             // later, on this thread, beside every other control-plane pass.
             //
-            // Unconditional and cheap: a desk with no control surface has no
+            // Unconditional and cheap: a desk with no controller has no
             // ears, and the walk is over an empty vector.
             {
                 let shared = self.client.shared();
                 let feedback = &mut self.bridge.feedback;
 
-                control::deliver_surfaces(feedback, &mut self.inner, &shared);
+                control::deliver_controllers(feedback, &mut self.inner, &shared);
 
                 // After, so a knob turned this wakeup is answered with silence
                 // rather than with what it just said.

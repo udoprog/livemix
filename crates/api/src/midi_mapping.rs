@@ -5,7 +5,7 @@
 //! A mapping named a port for a while, and before that a device. Neither is the
 //! unit: a port may be joined to several **controllers** and each reads what
 //! crosses it in its own protocol, so the port alone cannot say how a mapping
-//! should be read. Naming the controller can — and it is what makes a surface
+//! should be read. Naming the controller can — and it is what makes a controller
 //! that is part raw and part MCU unambiguous, since the two are different
 //! controllers over the same hardware.
 //!
@@ -82,9 +82,9 @@ use musli::{Decode, Encode};
 /// nobody pointed it at.
 ///
 /// **Three, because a mapping names a controller now rather than a port.** A
-/// port may be joined to several surfaces and each reads it its own way, so the
+/// port may be joined to several controllers and each reads it its own way, so the
 /// port alone no longer says how a mapping should be read — and there is
-/// nothing to turn an old row into, since the surface a port belongs to is a
+/// nothing to turn an old row into, since the controller a port belongs to is a
 /// thing somebody makes. The rows read as nothing and the mappings are made
 /// again, which is the reading an unrecognized row already gets everywhere else
 /// here.
@@ -97,7 +97,7 @@ const VERSION: u32 = 3;
 /// mapping matches on.
 ///
 /// **Note messages are matched here too**, with the note number standing where a
-/// controller number would: a pad on a control surface sends a note, and it is a
+/// controller number would: a pad on a controller sends a note, and it is a
 /// button as much as any button is. What tells them apart is [`Trigger::note`].
 ///
 /// **A named MCU control is the other kind of trigger**, and it is a field
@@ -123,7 +123,7 @@ pub struct Trigger {
     /// not read: what identifies an MCU control is its name in the protocol,
     /// and the channel and number it happens to arrive on are that name spelled
     /// out. A row carrying one was learned over a connection somebody said was
-    /// MCU; see `SharedState::on_surface_message`.
+    /// MCU; see `SharedState::on_controller_message`.
     #[musli(default, skip_encoding_if = Option::is_none)]
     pub mcu: Option<McuControl>,
 }
@@ -201,7 +201,7 @@ struct Stored<'de> {
 /// One mapping, as the model holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MidiMapping {
-    /// The surface this listens to, which is the mapping's namespace; see
+    /// The controller this listens to, which is the mapping's namespace; see
     /// [`Stored::controller`].
     pub controller: ControllerId,
     pub control: ControlAddress,

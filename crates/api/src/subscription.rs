@@ -11,7 +11,7 @@
 //! here, and what is on the wire is the two ends restating both while a link is
 //! up.
 //!
-//! # Only a control surface is shared
+//! # Only a controller is shared
 //!
 //! A shared device arrives with its identity on it, which is the one form a
 //! mapping can be learned against — and that is the whole reason sharing exists
@@ -26,7 +26,7 @@
 //! A subscription outlives the link, exactly as a [`Rule`](crate::Rule) naming an
 //! unplugged interface outlives the cable. The row stays and the device is drawn
 //! greyed — the same greyed row a named-but-absent local device already is, for
-//! the same reason. Pruning it would be a desk forgetting a control surface
+//! the same reason. Pruning it would be a desk forgetting a controller
 //! because somebody restarted the machine it is plugged into.
 
 use musli::{Decode, Encode};
@@ -34,7 +34,7 @@ use musli::{Decode, Encode};
 use crate::{ConfigField, ConfigKey, ConfigScope, ControllerId, MachineId, Value, ValueExt};
 
 /// Bumped only if the shape changes incompatibly. An unrecognized row reads as
-/// nothing rather than as a half-understood subscription: a control surface
+/// nothing rather than as a half-understood subscription: a controller
 /// livemix has misread is one sending the mixer messages nobody asked for.
 ///
 /// **Three, because both halves of the key are controllers now** — and the bump
@@ -61,7 +61,7 @@ struct Stored {
 /// What this machine wants of one device on another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Subscription {
-    /// What *this* desk knows the surface as: **a controller of its own**.
+    /// What *this* desk knows the controller as: **a controller of its own**.
     ///
     /// **A name of its own, drawn here when the subscription is made**, and it
     /// is what makes this item almost nothing to write. Everything downstream —
@@ -70,7 +70,7 @@ pub struct Subscription {
     /// from that point on and nothing below has to learn the word "peer".
     ///
     /// **The controller it names is joined to no local port**, and that is the
-    /// one thing about it worth saying twice. A local surface is heard on ports
+    /// one thing about it worth saying twice. A local controller is heard on ports
     /// of the desk; there is nothing local for this one to be joined to,
     /// because what feeds it arrives over a link. So a controller with no
     /// connections reads as *fed from elsewhere* rather than as one somebody
@@ -83,8 +83,8 @@ pub struct Subscription {
     /// Whether this machine is asking to *drive* the device as well as hear it.
     ///
     /// **A separate thing to want, and only one machine may have it.** Hearing a
-    /// surface and moving its faders are different: two mixers with different
-    /// mixes both feeding one motorised surface is the monitor engineer's desk,
+    /// controller and moving its faders are different: two mixers with different
+    /// mixes both feeding one motorised controller is the monitor engineer's desk,
     /// which is the reason to want two subscribers in the first place, and the
     /// faders visibly fight.
     ///
@@ -104,7 +104,7 @@ impl Subscription {
     ///
     /// **Both identifiers, because neither is enough.** The port's number is the
     /// *sharing* machine's, and two machines number theirs separately — so a key
-    /// naming only the port would have one machine's surface answering to
+    /// naming only the port would have one machine's controller answering to
     /// another's row the first time two numbers collided.
     pub fn key(machine: MachineId, port: ControllerId) -> ConfigKey {
         ConfigKey::field(ConfigField::Shared)
@@ -170,7 +170,7 @@ mod tests {
 
     /// **The key names the machine as well as the port.** A port's number is
     /// the sharing machine's own, so two machines number theirs separately: read
-    /// by the port alone, one machine's control surface would answer to
+    /// by the port alone, one machine's controller would answer to
     /// another's row the first time two numbers happened to agree.
     #[test]
     fn a_key_names_the_machine_as_well() {

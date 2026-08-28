@@ -67,7 +67,7 @@ pub(crate) struct MidiOffer {
     ///
     /// **Because a device is not always one thing you want all of.** A bridge
     /// hangs several protocols off one node, and naming the lot binds a rule
-    /// that matches every one of them — so a keyboard and the control surface
+    /// that matches every one of them — so a keyboard and the controller
     /// beside it arrive on the same ear and their messages mix. Being able to
     /// name one endpoint is what stops that, and the device name is what makes
     /// a list of endpoints readable rather than a column of near-identical
@@ -79,7 +79,7 @@ impl MidiOffer {
     /// Whether a stored device's rule names this one.
     ///
     /// Any port of it, because a rule is written against a *port* and a device
-    /// is several: one naming what a surface listens on has still named the
+    /// is several: one naming what a controller listens on has still named the
     /// device, and one naming the node has named all of them.
     pub(crate) fn matched(&self, rule: &api::Rule) -> bool {
         self.ports.iter().any(|props| rule.is_match(props))
@@ -91,7 +91,7 @@ impl MidiOffer {
 /// **A node is a device, unless the node is a bridge carrying several.** That
 /// exception is not exotic: it is how every ALSA MIDI device on a Linux machine
 /// arrives. PipeWire's sequencer bridge publishes *one* node, `Midi-Bridge`,
-/// and puts every keyboard, every control surface and the MIDI socket on the
+/// and puts every keyboard, every controller and the MIDI socket on the
 /// audio interface on it as port pairs — so a list built by node offered a
 /// single row called `Midi-Bridge`, standing for all of them at once, and no
 /// device on the machine could be named. A rule stored from that row matches
@@ -109,7 +109,7 @@ impl MidiOffer {
 /// reboot. `port.alias` is what survives, so that is what the rule enumerates —
 /// one alias per endpoint the device presents, both directions of each, since a
 /// capture port and the playback port beside it carry the same alias and a
-/// surface with motors on it is reached through the second.
+/// controller with motors on it is reached through the second.
 pub(crate) fn offers<'a>(
     nodes: impl Iterator<Item = &'a api::GraphNode>,
     ports: impl Iterator<Item = &'a api::GraphPort>,
@@ -204,7 +204,7 @@ pub(crate) fn offers<'a>(
             });
 
             // **And one per endpoint, so a device does not have to be taken
-            // whole.** A bridge carrying a keyboard and a control surface on one
+            // whole.** A bridge carrying a keyboard and a controller on one
             // node is named by one rule today, and both arrive on the same ear
             // with their messages mixed. Naming a single `port.alias` is what
             // separates them.
@@ -458,7 +458,7 @@ mod tests {
         // **The endpoint's rule names one alias, not the device's two.** That is
         // the whole point of offering it: a bridge hangs several protocols off
         // one node, and a rule matching all of them puts a keyboard and a
-        // control surface on the same ear with their messages mixed.
+        // controller on the same ear with their messages mixed.
         let mcu = offers
             .iter()
             .find(|offer| offer.label == "MCU/HUI")
@@ -478,7 +478,7 @@ mod tests {
         let minilab = &offers[1];
 
         // Both endpoints and both directions of each, since a rule is what the
-        // ear is linked by and a surface with motors on it is written to.
+        // ear is linked by and a controller with motors on it is written to.
         assert_eq!(minilab.ports.len(), 4);
 
         // Named by what survives the next plug. `port.group` is the sequencer

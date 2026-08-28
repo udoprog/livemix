@@ -86,7 +86,7 @@ pub mod midi_binding;
 pub use self::midi_binding::{Grip, MidiMode, Takeover};
 
 mod controller;
-pub use self::controller::{Connection, Controller, MidiProtocol};
+pub use self::controller::{Controller, MidiProtocol};
 
 mod midi_mapping;
 pub use self::midi_mapping::{MidiMapping, Trigger};

@@ -544,10 +544,10 @@ impl TestElement {
     /// Right-click the element.
     ///
     /// The one gesture in the application that is not a plain press: a
-    /// right-click over any control is what puts it on a control surface. It
+    /// right-click over any control is what puts it on a control controller. It
     /// goes through an action chain because that is the only way to say *which*
     /// button, and it is aimed at the element rather than at a point so the
-    /// press lands where the control is however the surface has been arranged.
+    /// press lands where the control is however the controller has been arranged.
     pub async fn context_click(&self) -> Result<()> {
         tracing::trace!("Context-clicking element");
 
@@ -590,7 +590,7 @@ impl TestElement {
             .action_chain()
             .move_to_element_center(&self.inner)
             .click_and_hold()
-            // Past whatever threshold the surface uses before a press becomes a
+            // Past whatever threshold the controller uses before a press becomes a
             // drag, then to where the drop is being aimed. One move is enough
             // for the application; two is what a hand does, and is what keeps
             // this honest if the threshold ever moves.
@@ -708,7 +708,7 @@ impl TestElement {
 
     /// Whether the control can be worked at all.
     ///
-    /// A control the surface has taken out of reach is a real answer — a bar
+    /// A control the controller has taken out of reach is a real answer — a bar
     /// refusing to leave a window with nothing in it, a button with nothing to
     /// act on — and it is one nothing else here can ask: a disabled control is
     /// present, named and visible, and only the browser knows a press would do
@@ -735,7 +735,7 @@ impl TestDriver {
     /// Layout bugs of the "does not fill the space" kind only show when there
     /// *is* space, so a test for one has to make some: at the default size the
     /// mixer's own controls happen to come to about the height of the window,
-    /// and a surface that is sized by its content looks identical to one that
+    /// and a controller that is sized by its content looks identical to one that
     /// is sized by its window.
     pub async fn set_window_size(&self, width: u32, height: u32) -> Result<()> {
         tracing::trace!(width, height, "Sizing the window");
@@ -860,7 +860,7 @@ impl TestDriver {
     ///
     /// The four events a drop is made of, in the order a hand makes them. The
     /// `dragover` is what a target answers to say it will take the drop, and it
-    /// is the one the surface reads to say where the carry would land — so it
+    /// is the one the controller reads to say where the carry would land — so it
     /// goes out before the drop rather than being folded into it.
     pub async fn drag_onto(&self, from: &TestElement, to: &TestElement) -> Result<()> {
         tracing::trace!("Carrying one element onto another");
@@ -882,7 +882,7 @@ impl TestDriver {
     }
 
     /// Carry one element over another without letting go, so that what the
-    /// surface says about the offer can be read.
+    /// controller says about the offer can be read.
     pub async fn drag_over(&self, from: &TestElement, to: &TestElement) -> Result<()> {
         tracing::trace!("Carrying one element over another");
 
@@ -943,7 +943,7 @@ impl TestDriver {
     /// **Dispatched rather than performed**, for [`Self::wheel`]'s reason: this
     /// client's action chain names the left and right buttons and not the
     /// middle one. The whole gesture is delivered — the press, the release and
-    /// the `auxclick` the browser makes of the pair — because a surface that
+    /// the `auxclick` the browser makes of the pair — because a controller that
     /// answers the middle button answers it in two places at once: the press,
     /// which is where a drag would otherwise start and where the browser's own
     /// autoscroll is armed, and the click, which is where the thing is done.
@@ -965,7 +965,7 @@ impl TestDriver {
     /// Carry a held drag somewhere else without letting go of it.
     ///
     /// **What a drag is worth testing is what it draws while it is happening**,
-    /// and a gesture that can only ever be aimed once cannot say that a surface
+    /// and a gesture that can only ever be aimed once cannot say that a controller
     /// *stopped* offering something. Aiming at a window's body and then at its
     /// titlebar is one continuous carry in a hand, and taking it apart into two
     /// drags asks two questions where the interesting one is the difference.
@@ -1038,7 +1038,7 @@ impl TestDriver {
     /// The counterpart of [`Self::wait_until`] for *doing* something rather than
     /// looking at something, and it exists for the same reason: every look a
     /// test takes is a snapshot of a page that is still moving, and so is every
-    /// press. An element is found, the surface re-renders, and the click lands on
+    /// press. An element is found, the controller re-renders, and the click lands on
     /// a handle the browser has already replaced, which WebDriver reports as a
     /// stale reference. `wait_until` cannot express that, because repeating a
     /// press is not the same as repeating a question. Finding and pressing
@@ -1229,9 +1229,9 @@ impl TestDriver {
     }
 
     /// Press one row of one of the windows menu's two runs — the mixers, or the
-    /// control surfaces — opening the menu and turning to that run first.
+    /// control controllers — opening the menu and turning to that run first.
     ///
-    /// Three presses rather than two, because a mixer and a surface are things
+    /// Three presses rather than two, because a mixer and a controller are things
     /// somebody *made* and outlive the windows they are drawn in: the row naming
     /// each leads into the run of them rather than making another. `pane` is the
     /// row that leads in (`toolbar-mixers` / `toolbar-surfaces`) and `test` is the
@@ -1461,7 +1461,7 @@ impl TestDriver {
 /// the setup the harness does *not* reuse; the browser is [`Browser`].
 pub struct Session {
     tx: oneshot::Sender<()>,
-    /// What a surface sends while the run is going; see [`Session::send_midi`].
+    /// What a controller sends while the run is going; see [`Session::send_midi`].
     midi: tokio::sync::mpsc::Sender<(api::PortId, Vec<u8>)>,
     app: JoinHandle<Result<livemix::Exit>>,
     /// Where the browser reaches this server.
@@ -1592,7 +1592,7 @@ impl Session {
             false => (Vec::new(), Vec::new()),
         };
 
-        // **What a surface would send, while the run is going.** Held by the
+        // **What a controller would send, while the run is going.** Held by the
         // session so a test can say "this device sent these bytes" at the moment
         // it means to, which is the half `with_midi` cannot reach: a learn is
         // completed by a message arriving *after* a press in the browser.
@@ -1616,16 +1616,19 @@ impl Session {
                 true => Self::mappings(),
                 false => Vec::new(),
             })
-            // **Seeded always, because the fixture speaks as a surface.** A
-            // message is read by the controllers its port is joined to and by
-            // nothing else, so traffic on a port no controller names is traffic
-            // nobody reads — and `Session::send_midi` is a live path any test
-            // may reach for without saying so in its setup.
+            // **Asked for rather than always**, which is the change a
+            // controller owning its ports forces: seeding one makes the desk
+            // give it a MIDI input, and that input is a strip. Every session
+            // getting two would be a suite where a selector that used to find
+            // one strip silently finds three.
             //
-            // It costs a stored row in every session and is honest about what
-            // the fixture is: `Session::KEYS` and `Session::PADS` are this
-            // surface's two ports.
-            .with_controllers(Self::controllers())
+            // A message is read by the controller whose port it arrived on and
+            // by nothing else, so `Session::send_midi` needs one of these: a
+            // test that speaks without asking is speaking to nobody.
+            .with_controllers(match setup.controllers || setup.midi || setup.mapped {
+                true => Self::controllers(),
+                false => Vec::new(),
+            })
             .with_live_midi(midi_rx)
             .with_tracks_dir(TRACKS)
             .with_storage(livemix::storage::Memory::new())
@@ -1794,7 +1797,7 @@ impl Session {
         };
 
         // Both directions of each endpoint, since one alias covers the pair and
-        // that is what lets one rule reach a surface both ways.
+        // that is what lets one rule reach a controller both ways.
         let mut at = 52;
 
         for (group, device, endpoints) in [
@@ -1832,22 +1835,22 @@ impl Session {
     pub const KEYS: api::PortId = api::PortId::new(0x11);
     pub const PADS: api::PortId = api::PortId::new(0x22);
 
-    /// The surface the seeded traffic arrives on, and what
+    /// The controller the seeded traffic arrives on, and what
     /// [`Session::mappings`] binds against.
     ///
     /// Bare for the reason the ports are: a fixture names what it seeds, and
     /// two machines' identifiers never meet here.
-    pub const SURFACE: api::ControllerId = api::ControllerId::new(0x33);
+    pub const CONTROLLER: api::ControllerId = api::ControllerId::new(0x33);
 
-    /// A second surface, so that grouping is provable rather than assumed.
+    /// A second controller, so that grouping is provable rather than assumed.
     ///
-    /// One surface is a window that would look right however the messages were
+    /// One controller is a window that would look right however the messages were
     /// filed. Two, each with a port of its own, is what makes a row mean
     /// something — and it is also the ordinary desk: a keyboard and the pads
     /// beside it are two things somebody thinks of separately.
-    pub const PAD_SURFACE: api::ControllerId = api::ControllerId::new(0x44);
+    pub const PAD_CONTROLLER: api::ControllerId = api::ControllerId::new(0x44);
 
-    /// What two surfaces would have sent, in the order they sent it.
+    /// What two controllers would have sent, in the order they sent it.
     ///
     /// A knob swept, a key struck and let go, and one message from a second
     /// device — which is what makes the grouping provable rather than assumed:
@@ -1871,33 +1874,35 @@ impl Session {
         out
     }
 
-    /// The surfaces the seeded traffic arrives on: one per seeded port.
+    /// The controllers the seeded traffic arrives on: one per seeded port.
     ///
-    /// **Two, because the traffic window is grouped by surface.** A message is
-    /// read by the surfaces its port is joined to and by nothing else, so both
+    /// **Two, because the traffic window is grouped by controller.** A message is
+    /// read by the controllers its port is joined to and by nothing else, so both
     /// ports need one or what `Self::midi` sends is traffic nobody reads — and
-    /// one surface holding both would make every message in the fixture one
+    /// one controller holding both would make every message in the fixture one
     /// group, which is a window that looks right however the messages are
     /// filed.
     ///
     /// Read *rawly*, which is what a mapping learned from it will be. Named, so
     /// that rows are ordered by a name rather than by an identifier drawn at
     /// random.
+    ///
+    /// **The ports are named here rather than left to the desk to draw**, which
+    /// is what makes `Session::send_midi` reach them: the reconcile pass makes a
+    /// controller the ports it is missing, and a fixture that let it would not
+    /// know the identifiers to speak on. What it seeds is the state that pass
+    /// leaves behind.
     fn controllers() -> Vec<(api::ControllerId, api::Controller)> {
-        let joined = |name: &str, port| {
-            api::Controller {
-                name: Some(name.to_owned()),
-                connections: vec![api::Connection {
-                    port,
-                    protocol: api::MidiProtocol::Raw,
-                }],
-                ..api::Controller::default()
-            }
+        let owning = |name: &str, port| api::Controller {
+            name: Some(name.to_owned()),
+            protocol: api::MidiProtocol::Raw,
+            control: Some(port),
+            ..api::Controller::default()
         };
 
         vec![
-            (Self::SURFACE, joined("Keys", Self::KEYS)),
-            (Self::PAD_SURFACE, joined("Pads", Self::PADS)),
+            (Self::CONTROLLER, owning("Keys", Self::KEYS)),
+            (Self::PAD_CONTROLLER, owning("Pads", Self::PADS)),
         ]
     }
 
@@ -1910,11 +1915,11 @@ impl Session {
     /// a port that does not exist yet. `MidiPanic` is a control the desk always
     /// has and nothing has to create, which is what makes it nameable from here.
     ///
-    /// **The mapping's own surface is under the same wall and on the other side
+    /// **The mapping's own controller is under the same wall and on the other side
     /// of it.** A mapping names the controller it listens to, and this fixture
     /// names one the desk does not have — which is deliberate here, since what
     /// these tests read is the mapping window's handling of a mapping whose
-    /// surface is not on the desk. A test that wants a live one makes the
+    /// controller is not on the desk. A test that wants a live one makes the
     /// controller in the browser first and reads its identifier back.
     ///
     /// Listens for controller 7 on channel 1, which is the sweep `Self::midi`
@@ -1924,7 +1929,7 @@ impl Session {
         vec![(
             api::MidiBindingId::new(0x51),
             api::MidiMapping {
-                controller: Self::SURFACE,
+                controller: Self::CONTROLLER,
                 control: api::ControlAddress::Global {
                     control: api::GlobalControl::MidiPanic,
                 },

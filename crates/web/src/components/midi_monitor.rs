@@ -1,9 +1,9 @@
-//! What the desk's control surfaces are actually sending.
+//! What the desk's controllers are actually sending.
 //!
-//! **The one question about a control surface nothing else can answer.** A
+//! **The one question about a controller nothing else can answer.** A
 //! fader that will not move has four possible faults and they look identical
 //! from the fader: the device is not named, the cable carries nothing, the
-//! surface sends a message nobody expected, or the mapping listens for a
+//! controller sends a message nobody expected, or the mapping listens for a
 //! different one. The mappings window says what livemix is *listening* for; this
 //! says what it *heard*, and the two together turn that guess into a reading.
 //!
@@ -27,7 +27,7 @@
 //! # It asks, and it asks on a clock
 //!
 //! The log window's shape and for its first reason (see [`api::LogsRequest`]):
-//! nobody is watching MIDI traffic most of the time, and a surface with a clock
+//! nobody is watching MIDI traffic most of the time, and a controller with a clock
 //! on it is forty messages a second that every connected browser would be handed
 //! to drop. Faster than the log's second, because a knob being turned is a thing
 //! somebody is doing *now* and a table that answered a second later would read
@@ -64,7 +64,7 @@ const POLL_MS: i32 = 100;
 ///
 /// Matched to the server's own ring (`livemix`'s `shared::monitor::KEEP_EVENTS`)
 /// rather than derived from it, since it is not on the wire: what it has to be
-/// is *at least* as many, or a window following a busy surface would drop
+/// is *at least* as many, or a window following a busy controller would drop
 /// messages the server was still willing to hand over and there would be no way
 /// to tell that from a server that had rolled.
 const KEEP_EVENTS: usize = 2_000;
@@ -90,17 +90,17 @@ pub(crate) enum Msg {
     Arrived(api::MidiMonitorResponse),
     /// The connection is new, so anything asked for over the last one is gone.
     Reconnected,
-    /// Show only this surface's messages, or all of them again.
+    /// Show only this controller's messages, or all of them again.
     Only(Option<api::ControllerId>),
     /// Throw away the log, and only the log.
     ///
     /// **Where the controls are is a different question**, and one press used
-    /// to answer both: somebody who wanted a surface's stale rows gone had to
+    /// to answer both: somebody who wanted a controller's stale rows gone had to
     /// throw away the evidence of how they got there. See [`Msg::ClearState`].
     Clear,
     /// And it has, with the numbering to go on from.
     Cleared(api::ClearMidiMonitorResponse),
-    /// Forget where one surface's controls are, leaving its messages in the
+    /// Forget where one controller's controls are, leaving its messages in the
     /// log.
     ClearState(api::ControllerId),
     /// Follow the foot of the log, or stop.
@@ -338,11 +338,11 @@ impl Component for MidiMonitor {
         // long ago" are measured against. The *server's* clock rather than the
         // browser's: the two are on different machines as often as not, and a
         // page whose own clock is a minute ahead would draw every control as
-        // idle however hard somebody was working the surface.
+        // idle however hard somebody was working the controller.
         let now = self.now;
 
         // **The filter narrows both halves.** The whole window becomes about
-        // one surface, which is why somebody narrowed it: a list of surfaces
+        // one controller, which is why somebody narrowed it: a list of controllers
         // left standing over a log showing one of them is the window half
         // answering the question it was asked.
         let listed = self
@@ -538,7 +538,7 @@ impl MidiMonitor {
         }
 
         // The fold is republished whole every poll, so this is a comparison
-        // rather than a merge: a surface nobody is touching answers with the
+        // rather than a merge: a controller nobody is touching answers with the
         // same table it answered with last time, and redrawing that is a table
         // that flickers ten times a second for no reason.
         if self.sources != response.sources {
@@ -600,9 +600,9 @@ impl MidiMonitor {
         };
 
         // **The colour it was given, looked up rather than sent.** The browser
-        // holds the surfaces itself and draws every other view of one from that
+        // holds the controllers itself and draws every other view of one from that
         // row, so a colour on the wire would be a second copy to keep in step.
-        // A surface that has been removed keeps its name, which the server
+        // A controller that has been removed keeps its name, which the server
         // resolved, and wears the default.
         let style = controllers::controllers(&self.global)
             .into_iter()
@@ -635,11 +635,11 @@ impl MidiMonitor {
                     // the reading this window is for: a row that has gone quiet
                     // and one that never spoke look the same in a table of
                     // numbers.
-                    <controllers::SurfaceMeters controller={device} />
+                    <controllers::ControllerMeters controller={device} />
 
-                    // **This surface's state, and nothing else's.** The log is
+                    // **This controller's state, and nothing else's.** The log is
                     // cleared by the press in the titlebar; this forgets where
-                    // one surface's controls are and leaves every message it
+                    // one controller's controls are and leaves every message it
                     // sent where it is. They are two questions, and one press
                     // used to answer both.
                     <button
@@ -824,7 +824,7 @@ impl MidiMonitor {
             &args([
                 // Counted from one for a person and from zero on the wire, which
                 // is the one translation this window has to make: every
-                // surface's manual says "channel 1".
+                // controller's manual says "channel 1".
                 ("channel", (control.channel + 1).to_string()),
                 ("number", control.number.to_string()),
             ]),
@@ -864,13 +864,13 @@ impl MidiMonitor {
             >
                 <span class="midi-at">{clock(event.at)}</span>
                 <span class="midi-device">{self.label(event.controller)}</span>
-                // Which of the surface's ears spoke, beside the name rather
-                // than instead of it: the surface is what a mapping names and
+                // Which of the controller's ears spoke, beside the name rather
+                // than instead of it: the controller is what a mapping names and
                 // the port is what answers "why is nothing arriving" on a
-                // surface heard on two.
+                // controller heard on two.
                 //
                 // **Drawn empty rather than left out** where there is no port
-                // -- a surface fed over a link has none. A line is a row of a
+                // -- a controller fed over a link has none. A line is a row of a
                 // grid, and a column that came and went would put every line
                 // after it out of step with the ones above.
                 <span class="midi-ear" data-test="midi-ear">
@@ -882,10 +882,10 @@ impl MidiMonitor {
         }
     }
 
-    /// What to call one surface on a log line.
+    /// What to call one controller on a log line.
     ///
-    /// Read off the fold rather than out of the desk's own surfaces, so a line
-    /// and the row above it never disagree about a name — and a surface that
+    /// Read off the fold rather than out of the desk's own controllers, so a line
+    /// and the row above it never disagree about a name — and a controller that
     /// has since been removed keeps whatever the fold last called it.
     fn label(&self, controller: api::ControllerId) -> String {
         self.sources
@@ -898,9 +898,9 @@ impl MidiMonitor {
     /// What to call the port one line came in on, or nothing where it came over
     /// a link and has none.
     ///
-    /// **On the line as well as the surface**, which is what answers *why is
-    /// nothing arriving* on a surface heard on two ports: the row says which
-    /// surface, and this says which of its ears spoke.
+    /// **On the line as well as the controller**, which is what answers *why is
+    /// nothing arriving* on a controller heard on two ports: the row says which
+    /// controller, and this says which of its ears spoke.
     fn ear(&self, port: api::PortId) -> Option<String> {
         if port.is_empty() {
             return None;
@@ -960,7 +960,7 @@ fn fill_of(state: &api::MidiState) -> String {
 
 /// The message as it arrived, and how much of it there was.
 ///
-/// Everything a surface sends is three bytes, so the length only ever shows on a
+/// Everything a controller sends is three bytes, so the length only ever shows on a
 /// sysex — where the head is what somebody compares against a manual and the
 /// rest is a dump. A message that was cut says so rather than reading as a short
 /// one; see [`api::MIDI_EVENT_BYTES`].

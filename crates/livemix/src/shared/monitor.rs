@@ -1,8 +1,8 @@
 //! Everything the desk's devices have said, kept so somebody can look at it.
 //!
-//! **A control surface that does nothing is the hardest fault on a desk**,
+//! **A controller that does nothing is the hardest fault on a desk**,
 //! because there are four places it can be wrong and none of them says which:
-//! the device may not be named, the cable may carry nothing, the surface may
+//! the device may not be named, the cable may carry nothing, the controller may
 //! send a message nobody expected, or the mapping may listen for a different
 //! one. Every one of those looks the same from a fader that will not move — and
 //! livemix could answer none of them, because nothing kept what arrived.
@@ -29,7 +29,7 @@
 //! Unlike the meters, and deliberately: what somebody opening this window wants
 //! first is the message they *just* sent, and a ring that started filling when
 //! the window opened would be empty exactly then. The cost is bounded and small
-//! — a surface running a clock is some forty messages a second, against a ring
+//! — a controller running a clock is some forty messages a second, against a ring
 //! of [`KEEP_EVENTS`] — and it is paid on the control plane, beside the
 //! broadcast that already copies every message for the links.
 
@@ -43,7 +43,7 @@ use super::SharedState;
 /// How many messages are kept.
 ///
 /// A fader sweep is a hundred and twenty of them and a chord is a dozen, so this
-/// is a few minutes of somebody working a surface — long enough that a window
+/// is a few minutes of somebody working a controller — long enough that a window
 /// opened *after* the thing that went wrong still has it, and short enough that
 /// a desk left running with a clock ticking into it never grows.
 const KEEP_EVENTS: usize = 2_000;
@@ -77,16 +77,16 @@ pub(crate) struct Monitor {
     /// clear would have reported the whole run as missed. Reading *gone* as
     /// *lost* is easy to write twice, so both places say the other exists.
     oldest: u64,
-    /// Every source that has said anything this run, **keyed by the surface
+    /// Every source that has said anything this run, **keyed by the controller
     /// that read it**.
     ///
-    /// A port joined to two surfaces is two rows here, because two things read
-    /// what crossed it and each read it its own way; a surface heard on two
+    /// A port joined to two controllers is two rows here, because two things read
+    /// what crossed it and each read it its own way; a controller heard on two
     /// ports is one row, because it is one thing somebody owns. Which ear a
     /// control came in on is on the control (`Held::port`).
     ///
     /// Pruned when a control port is *removed* and at no other time — see
-    /// [`SharedState::forget_midi_source`]. A surface that has merely gone
+    /// [`SharedState::forget_midi_source`]. A controller that has merely gone
     /// quiet is precisely what somebody opens the window to find out about, and
     /// a row that vanished when the cable was pulled would take the evidence
     /// with it.
@@ -115,14 +115,14 @@ struct Source {
     /// Ordered by the control rather than by when it moved, because that is the
     /// order it is *read* in: a table that reshuffled itself as somebody played
     /// would be one nobody can take a value off. Bounded by what a channel can
-    /// name — sixteen channels of a hundred and twenty-eight — so a surface
+    /// name — sixteen channels of a hundred and twenty-eight — so a controller
     /// sweeping every controller it has is a table and not a leak.
     state: BTreeMap<MidiControl, Held>,
 }
 
 impl Source {
-    /// Whether any control of this surface came in on one port, which is what
-    /// says a removed port has anything of this surface's to take with it.
+    /// Whether any control of this controller came in on one port, which is what
+    /// says a removed port has anything of this controller's to take with it.
     fn saw(&self, port: PortId) -> bool {
         self.state.values().any(|held| held.port == port)
     }
@@ -131,7 +131,7 @@ impl Source {
 /// Where one control is.
 #[derive(Clone, Copy)]
 struct Held {
-    /// Which ear it came in on, or [`PortId::EMPTY`] for a surface fed over a
+    /// Which ear it came in on, or [`PortId::EMPTY`] for a controller fed over a
     /// link; see [`api::MidiState::port`].
     port: PortId,
     value: i32,
@@ -245,11 +245,11 @@ impl SharedState<'_> {
     /// the log discontiguous, which is why [`Monitor::oldest`] is a field and
     /// not arithmetic over the ring's length: this drops messages without
     /// losing them, and only the second of those is something to report.
-    /// **Keyed by the surface now, so a port is forgotten by what it left
-    /// behind.** A source is a surface and a surface outlives any one of its
+    /// **Keyed by the controller now, so a port is forgotten by what it left
+    /// behind.** A source is a controller and a controller outlives any one of its
     /// ports, so removing a port drops that port's *lines* and the controls
-    /// that came in on it, and leaves the surface standing wherever it is still
-    /// being heard. A surface with nothing left goes with the last of them.
+    /// that came in on it, and leaves the controller standing wherever it is still
+    /// being heard. A controller with nothing left goes with the last of them.
     pub(crate) fn forget_midi_source(&self, port: PortId) {
         let mut monitor = self.inner_monitor().lock();
 
@@ -267,11 +267,11 @@ impl SharedState<'_> {
             source.state.retain(|_, held| held.port != port);
         }
 
-        // A surface with no controls left *and* no lines left is one this
+        // A controller with no controls left *and* no lines left is one this
         // window has nothing to say about, so its row goes with them: the
         // monitor's whole argument is that its table and its tail cannot
         // disagree. One still heard elsewhere stays, which is the reason a
-        // source is a surface rather than a port.
+        // source is a controller rather than a port.
         let heard = monitor
             .events
             .iter()
@@ -283,7 +283,7 @@ impl SharedState<'_> {
             .retain(|id, source| !source.state.is_empty() || heard.contains(id));
     }
 
-    /// Forget where one surface's controls are, and nothing else.
+    /// Forget where one controller's controls are, and nothing else.
     ///
     /// **The ring is not touched, and that is the point.** `Monitor::oldest`
     /// moves for exactly one reason — a message evicted to make room — so a
@@ -292,13 +292,13 @@ impl SharedState<'_> {
     /// message that made it stays in the log.
     ///
     /// The count and the stamp go with the controls: they are the fold's own
-    /// summary of what this surface has done, and leaving them behind would be
+    /// summary of what this controller has done, and leaving them behind would be
     /// a row saying a hundred messages over a table with nothing in it.
     pub(crate) fn clear_controller_state(&self, controller: ControllerId) {
         let mut monitor = self.inner_monitor().lock();
 
-        // Removed rather than emptied: an empty row is one that says a surface
-        // has been heard from and shows nothing, which is the reading a surface
+        // Removed rather than emptied: an empty row is one that says a controller
+        // has been heard from and shows nothing, which is the reading a controller
         // that has gone quiet already has. It comes back on the next message.
         monitor.sources.remove(&controller);
     }
@@ -313,7 +313,7 @@ impl SharedState<'_> {
     /// **The log alone**, which is the half it is named for. Where the controls
     /// are is a different question and was never something the log held, so a
     /// press that wiped both was one gesture answering two — and somebody who
-    /// wanted a surface's stale rows gone had to throw away the evidence of how
+    /// wanted a controller's stale rows gone had to throw away the evidence of how
     /// they got there. See [`SharedState::clear_controller_state`].
     ///
     /// `next` is deliberately *not* reset. It is what tells a window reading
@@ -336,14 +336,14 @@ impl SharedState<'_> {
     /// `after` is a sequence rather than a time, for the reason
     /// [`api::MidiEvent::seq`] gives.
     pub(crate) fn midi_monitor(&self, after: u64) -> api::MidiMonitorResponse {
-        // What each surface is called, read here rather than written down
-        // beside each message: a surface renamed is renamed everywhere at once,
+        // What each controller is called, read here rather than written down
+        // beside each message: a controller renamed is renamed everywhere at once,
         // and the alternative is a log that goes on calling it what it was.
         //
-        // **The name and not the colour.** The browser holds the surfaces
+        // **The name and not the colour.** The browser holds the controllers
         // itself and draws every other view of one from that row, so a colour
         // sent here would be a second copy to keep in step. What it cannot look
-        // up is a surface that has been *removed*, which is the one thing this
+        // up is a controller that has been *removed*, which is the one thing this
         // resolves.
         let named = self
             .controllers()
@@ -362,7 +362,7 @@ impl SharedState<'_> {
             .sources
             .iter()
             .map(|(&controller, source)| {
-                // A source whose surface livemix no longer holds is still a
+                // A source whose controller livemix no longer holds is still a
                 // source, and what it can be called then is what it is keyed
                 // by: the row says *something was sending and this desk does
                 // not know what it was*, which is worth more than hiding it.
@@ -392,7 +392,7 @@ impl SharedState<'_> {
             .collect::<Vec<_>>();
 
         // By name, because that is what the window draws them under and a map's
-        // own order is a hash's. Ties broken by the identifier, so two surfaces
+        // own order is a hash's. Ties broken by the identifier, so two controllers
         // called the same thing keep a stable order between polls.
         sources.sort_by(|a, b| {
             a.label
@@ -438,20 +438,20 @@ mod tests {
     ///
     /// A port and a controller joined to it, because that is what makes a port
     /// one: the monitor is fed by `on_midi_message`, which hands a message to
-    /// every surface the port belongs to, and a port belonging to none is never
+    /// every controller the port belongs to, and a port belonging to none is never
     /// read as control at all.
     fn control_port(state: &crate::shared::SharedState<'_>) -> (ControllerId, PortId) {
-        crate::shared::midi_testing::deaf_surface(state, api::MidiProtocol::Raw)
+        crate::shared::midi_testing::deaf_controller(state, api::MidiProtocol::Raw)
     }
 
-    /// A surface joined to one port that need not be on the desk.
+    /// A controller joined to one port that need not be on the desk.
     ///
-    /// **Nothing is written down for a port no surface is joined to**, which is
+    /// **Nothing is written down for a port no controller is joined to**, which is
     /// what makes this a helper rather than a `PortId` conjured on the spot: a
-    /// message is read by the surfaces its port is joined to and by nothing
+    /// message is read by the controllers its port is joined to and by nothing
     /// else, so a test speaking on a bare port is a test where nothing happens.
     fn heard_on(state: &crate::shared::SharedState<'_>, port: PortId) -> ControllerId {
-        crate::shared::midi_testing::join(state, &[(port, api::MidiProtocol::Raw)])
+        crate::shared::midi_testing::own(state, api::MidiProtocol::Raw, Some(port), None)
     }
 
     /// A desk with nothing on it, since everything here is about what arrives
@@ -470,7 +470,7 @@ mod tests {
         let shared = desk();
         let state = shared.shared();
         let device = PortId::new(7);
-        let surface = heard_on(&state, device);
+        let controller = heard_on(&state, device);
 
         for value in [10, 40, 100] {
             state.on_midi_message(device, &[0xb0, 7, value]);
@@ -495,7 +495,7 @@ mod tests {
             panic!("expected one source, got {}", answer.sources.len());
         };
 
-        assert_eq!(source.controller, surface);
+        assert_eq!(source.controller, controller);
         assert_eq!(source.count, 3);
 
         let [state] = &source.state[..] else {
@@ -508,7 +508,7 @@ mod tests {
     }
 
     /// **Grouped by source**, which is the whole of what a monitor is for on a
-    /// desk with two surfaces on it: the same message from two devices is two
+    /// desk with two controllers on it: the same message from two devices is two
     /// rows, and a mapping that answers one of them is answering the one that
     /// says so here.
     #[test]
@@ -541,12 +541,12 @@ mod tests {
         assert_eq!(counts, wanted);
     }
 
-    /// **One port, two surfaces, two rows.** A port may be joined to as many
-    /// surfaces as somebody gives it and each reads what crosses it its own
+    /// **One port, two controllers, two rows.** A port may be joined to as many
+    /// controllers as somebody gives it and each reads what crosses it its own
     /// way, so a message is written down once for each — and a line written
     /// against the *port* could not have said which of them read it.
     #[test]
-    fn a_port_two_surfaces_read_is_written_down_twice() {
+    fn a_port_two_controllers_read_is_written_down_twice() {
         let shared = desk();
         let state = shared.shared();
 
@@ -574,12 +574,12 @@ mod tests {
         assert_eq!(read, wanted);
 
         // And every line says which ear it came in on, which is what answers
-        // "why is nothing arriving" on a surface heard on two ports.
+        // "why is nothing arriving" on a controller heard on two ports.
         assert!(answer.events.iter().all(|event| event.port == port));
     }
 
     /// **Clearing the log leaves the controls where they are**, and clearing a
-    /// surface's state leaves its messages in the log. They are two questions
+    /// controller's state leaves its messages in the log. They are two questions
     /// and one press used to answer both.
     #[test]
     fn the_log_and_the_state_are_cleared_apart() {
@@ -587,7 +587,7 @@ mod tests {
         let state = shared.shared();
 
         let port = PortId::new(4);
-        let surface = heard_on(&state, port);
+        let controller = heard_on(&state, port);
 
         state.on_midi_message(port, &[0xb0, 7, 64]);
 
@@ -610,13 +610,13 @@ mod tests {
         state.on_midi_message(port, &[0xb0, 7, 100]);
 
         // The state alone. Every message it sent is still in the log.
-        state.clear_controller_state(surface);
+        state.clear_controller_state(controller);
 
         let answer = state.midi_monitor(next - 1);
 
         assert!(
             answer.sources.is_empty(),
-            "the surface's controls were not forgotten"
+            "the controller's controls were not forgotten"
         );
 
         assert_eq!(answer.events.len(), 1, "its messages went with its controls");
@@ -672,7 +672,7 @@ mod tests {
 
     /// What cannot be read is still written down. A clock tick names no
     /// control, so it is a line and not a row — and the count says the desk
-    /// heard it, which is what tells a surface sending nothing from one sending
+    /// heard it, which is what tells a controller sending nothing from one sending
     /// something nobody expected.
     #[test]
     fn a_message_that_names_no_control_is_a_line_and_not_a_row() {
@@ -724,7 +724,7 @@ mod tests {
         let state = shared.shared();
 
         let (_, going) = control_port(&state);
-        let (staying_surface, staying) = control_port(&state);
+        let (staying_controller, staying) = control_port(&state);
 
         state.on_midi_message(going, &[0xb0, 7, 10]);
         state.on_midi_message(staying, &[0xb0, 7, 20]);
@@ -742,7 +742,7 @@ mod tests {
             .map(|source| source.controller)
             .collect::<Vec<_>>();
 
-        assert_eq!(devices, [staying_surface], "the deleted device's row is gone");
+        assert_eq!(devices, [staying_controller], "the deleted device's row is gone");
 
         let said = answer
             .events
@@ -765,12 +765,12 @@ mod tests {
 
         let (_, named) = control_port(&state);
 
-        // A surface heard on a port the desk has no row for: something is
+        // A controller heard on a port the desk has no row for: something is
         // sending and this desk does not know what it is, which is the state
         // the window exists to show and the one that must survive a removal
         // beside it.
         let unknown = PortId::new(9);
-        let unknown_surface = heard_on(&state, unknown);
+        let unknown_controller = heard_on(&state, unknown);
 
         state.on_midi_message(named, &[0xb0, 7, 10]);
         state.on_midi_message(unknown, &[0xb0, 7, 20]);
@@ -787,7 +787,7 @@ mod tests {
 
         assert_eq!(
             devices,
-            [unknown_surface],
+            [unknown_controller],
             "a device nobody configured is still sending and still says so"
         );
     }

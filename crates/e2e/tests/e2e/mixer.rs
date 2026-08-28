@@ -1,9 +1,9 @@
-//! What one mixer shows is the mixer's own, and it is said while the surface is
+//! What one mixer shows is the mixer's own, and it is said while the controller is
 //! unlocked.
 //!
 //! Both of these go through the edit lock, because that is where every decision
 //! about the arrangement now lives: which strips a view holds, and which inputs
-//! feed a bus. Locked, the surface is faders and nothing else.
+//! feed a bus. Locked, the controller is faders and nothing else.
 
 use e2e::prelude::*;
 
@@ -138,7 +138,7 @@ const PAGE_ACTIVE: &str = "[data-test='mix-page'].active";
 
 /// The menu button on an input strip, and on a send strip.
 ///
-/// Both presses about whether a strip is on the surface at all — hidden from
+/// Both presses about whether a strip is on the controller at all — hidden from
 /// this view, or taken off the mixer entirely — live behind it now: they are
 /// decisions about the arrangement, made once and left, and the column is for
 /// what a hand goes to while a mix is running.
@@ -186,7 +186,7 @@ pub async fn what_a_view_shows_is_said_only_while_unlocked(
 }
 
 /// **Putting two channels the right way round is not a decision that wants a
-/// mode.** A strip is dragged into place on a locked surface, like every other
+/// mode.** A strip is dragged into place on a locked controller, like every other
 /// mixer there is.
 ///
 /// It is the one arrangement edit that needs no guard: a drag is taken hold of
@@ -221,7 +221,7 @@ pub async fn a_strip_is_dragged_into_place_without_unlocking(
 
     // A route is the exception, and stays one: it stands beside the strip whose
     // routes are on show, in a run that is the model's own, so there is nowhere
-    // on the surface for it to be moved among. The bus's own strip is drawn at
+    // on the controller for it to be moved among. The bus's own strip is drawn at
     // the head of that run and is still a strip, so the window holds two bands
     // and one handle.
     driver
@@ -250,7 +250,7 @@ pub async fn sends_open_in_a_mixer_of_their_own_and_are_wired_from_there(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    // The surface ships with one bus and no ports, so there is an input to
+    // The controller ships with one bus and no ports, so there is an input to
     // make before there is a send to make.
     driver.find_one_by(EDIT).await?.click().await?;
     driver
@@ -309,7 +309,7 @@ pub async fn sends_open_in_a_mixer_of_their_own_and_are_wired_from_there(
         .wait_count("[data-test='strip-link'].active", 1)
         .await?;
 
-    // Routed, so it survives the surface being locked.
+    // Routed, so it survives the controller being locked.
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
     driver.wait_count(INPUT_STRIPS, 1).await?;
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
@@ -419,7 +419,7 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
     }
 
     // What the input sends to: the bus, and the output port it could feed
-    // directly. Both are offered while the surface is unlocked, each with
+    // directly. Both are offered while the controller is unlocked, each with
     // the button that would wire it.
     driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
 
@@ -446,7 +446,7 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
     // is: the model carries no gain on a link, and what moves a direct out
     // is the source strip's own. So the fader, the mute and the solo are
     // there and they are that strip's — which is what the address on them
-    // says, and is why a surface holding that fader recognises it here.
+    // says, and is why a controller holding that fader recognises it here.
     driver
         .wait_count("strip[data-target-type='direct'] fader", 1)
         .await?;
@@ -549,7 +549,7 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
     Ok(())
 }
 
-/// **A route that is wired survives the surface being locked, read from either
+/// **A route that is wired survives the controller being locked, read from either
 /// end.** The bus's own side of that is asserted above; this is the same link
 /// seen from the input port feeding it, which is the reading with no test until
 /// now.
@@ -714,7 +714,7 @@ pub async fn a_route_says_where_it_is_taken_from(
         )
         .await?;
 
-    // Wired first, so that what follows survives the surface being locked:
+    // Wired first, so that what follows survives the controller being locked:
     // choosing a point on a route that is not wired says what it *will*
     // read and leaves it unwired, which is the whole reason the row it makes
     // assigns nothing. The link is one of the presses that stayed on the
@@ -781,12 +781,12 @@ pub async fn a_route_says_where_it_is_taken_from(
     Ok(())
 }
 
-/// Hiding a strip has to show on the surface that asked for it, immediately.
+/// Hiding a strip has to show on the controller that asked for it, immediately.
 /// This is the local-update rule: a change this client made is never reported
 /// back to it, so a mutator that does not apply it here is a button that does
 /// nothing.
 #[tracing::instrument(skip_all)]
-pub async fn hiding_a_strip_shows_on_the_surface_that_asked(
+pub async fn hiding_a_strip_shows_on_the_controller_that_asked(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -1183,7 +1183,7 @@ pub async fn removing_a_strip_is_asked_about_from_its_menu(
 /// A paged group says which strips are on each page and is turned by pressing
 /// one, beside the strips rather than in the heading above them. The buttons are
 /// a way *between* pages rather than part of the arrangement, so unlike the edit
-/// bar they stay once the surface is locked again.
+/// bar they stay once the controller is locked again.
 #[tracing::instrument(skip_all)]
 pub async fn a_paged_group_names_its_pages_beside_the_strips(
     driver: &mut TestDriver,
@@ -1226,7 +1226,7 @@ pub async fn a_paged_group_names_its_pages_beside_the_strips(
     driver.find_all(By::Css(PAGE)).await?[1].click().await?;
     driver.wait_count(INPUT_PORTS, 1).await?;
 
-    // Locked, the surface is faders, but a fader on another page is still
+    // Locked, the controller is faders, but a fader on another page is still
     // reachable, so the column stays where the edit bar goes.
     driver.find_one_by(EDIT).await?.click().await?;
     driver.wait_count(EDIT_BAR, 0).await?;
@@ -1275,7 +1275,7 @@ pub async fn a_turned_page_is_remembered_across_a_reload(
     driver.wait_page("page-mix").await?;
 
     // Back on the page it was left on, holding the one strip that page is
-    // named after, and not on the first, which is where a surface that had
+    // named after, and not on the first, which is where a controller that had
     // forgotten would come up.
     driver.wait_texts(PAGE, ["1-4", "5"]).await?;
     driver.wait_count(INPUT_PORTS, 1).await?;
@@ -1294,8 +1294,8 @@ pub async fn a_turned_page_is_remembered_across_a_reload(
 /// What a mixer's inputs section has been given over to is part of what that
 /// view *shows*, so it is stored with the rest of it rather than held as
 /// interaction state beside the lock: a mixer given over to a bus's sends is
-/// being used that way for as long as that bus is being worked on, and a surface
-/// that came back showing its inputs is a surface that forgot what it was set
+/// being used that way for as long as that bus is being worked on, and a controller
+/// that came back showing its inputs is a controller that forgot what it was set
 /// to.
 ///
 /// A reload is the only way to ask what the *server* holds: everything drawn
@@ -1403,9 +1403,9 @@ pub async fn a_send_strip_is_the_same_height_as_the_strips_beside_it(
 }
 
 /// A send strip is the input port's own strip, so it is still an input strip: it
-/// can be hidden from the view and taken off the surface, just as it can in the
+/// can be hidden from the view and taken off the controller, just as it can in the
 /// inputs column. Losing those made the same port removable in one mixer and not
-/// in the other, which is a surface lying about what it is showing.
+/// in the other, which is a controller lying about what it is showing.
 #[tracing::instrument(skip_all)]
 pub async fn a_send_strip_keeps_the_controls_an_input_strip_has(
     driver: &mut TestDriver,
@@ -1499,7 +1499,7 @@ pub async fn the_status_bar_opens_another_mixer(
         .wait_texts(".window-tabs .tab.active .tab-text", [name.as_str()])
         .await?;
 
-    // And the surface can be closed like any other window, first one
+    // And the controller can be closed like any other window, first one
     // included: back to a single tabless mixer.
     driver
         .find_one_by(".window-tabs .tab.active")
@@ -1635,12 +1635,12 @@ pub async fn strips_fill_the_height_of_the_window_they_are_in(
         .await?
         .parse::<f64>()?;
 
-    ensure!(inner > 0.0, "the surface has no height at all");
+    ensure!(inner > 0.0, "the controller has no height at all");
 
     // The strips take everything the workspace has but its own padding.
     ensure!(
         groups / inner > 0.9,
-        "the strips come to {groups}px in a {inner}px surface, so they are \
+        "the strips come to {groups}px in a {inner}px controller, so they are \
              sized by their own controls rather than by the window"
     );
 
@@ -1811,7 +1811,7 @@ pub async fn a_tab_dragged_along_its_row_is_replaced_by_its_ghost(
 /// A drop is measured against a titlebar or a tab strip and nothing else
 /// (`tab_target_at`), but the offer was drawn by ringing the whole panel — so a
 /// window aimed at anywhere in its body lit up and then refused, which is a
-/// surface saying one thing and doing another. This is that difference: the same
+/// controller saying one thing and doing another. This is that difference: the same
 /// carry, aimed at the body and then at the bar above it, answering nothing and
 /// then answering.
 ///
@@ -2108,7 +2108,7 @@ pub async fn the_playhead_reads_the_same_in_both_places(
 /// A strip is a column the width of a fader, read across a run of twenty of
 /// them, so every button standing in it is one more thing to look past to find
 /// the mute. What it keeps is the fader, mute, solo, arm, the analyzer, the
-/// effects rail and the surface's own eye and bin; what it is *set up* with —
+/// effects rail and the controller's own eye and bin; what it is *set up* with —
 /// what it is, where it is wired, what feeds it, its polarity, trim, balance and
 /// where it is metered — is one press further in.
 ///
@@ -2332,7 +2332,7 @@ pub async fn a_long_name_is_fitted_to_the_strip(
 /// blocks divides its line between them and a browser's button brings a box with
 /// it. What it did not bring either was the rest of what a button is — the tab
 /// order, Enter and Space, and a name for what an assistive technology is
-/// looking at — so the whole surface below the level of a form was pointer-only,
+/// looking at — so the whole controller below the level of a form was pointer-only,
 /// and the arrows walked a `Select`'s menu and straight past a strip's.
 #[tracing::instrument(skip_all)]
 pub async fn a_strips_controls_can_be_reached_by_keyboard(
@@ -2461,7 +2461,7 @@ pub async fn a_drop_region_stands_where_the_window_would_land(
         .await?;
 
     // The room the drop takes, taken now. Nothing else on the row says where a
-    // window is going as plainly as the surface making space for it.
+    // window is going as plainly as the controller making space for it.
     driver
         .wait_until("the centre to give the new dock its room", async || {
             let now = driver.find_one_by(WORKSPACE_CENTER).await?.rect().await?;
@@ -2508,7 +2508,7 @@ pub async fn a_drop_region_stands_where_the_window_would_land(
 ///
 /// A lone centre window aimed at the centre's own band is a gesture that has
 /// asked for the arrangement it is looking at. It used to be answered like any
-/// other drop — the surface lit up, and the drop took the window out of its
+/// other drop — the controller lit up, and the drop took the window out of its
 /// column and put it back — where the honest answer is no offer at all, so that
 /// a hand which has changed its mind can simply let go.
 #[tracing::instrument(skip_all)]
@@ -3040,7 +3040,7 @@ pub async fn a_box_dragged_by_its_titlebar_carries_every_tab_in_it(
 ///
 /// The windows menu's run of mixers is the way back, and the one place a mixer
 /// is unmade on purpose. The same test as
-/// `surface::a_closed_surface_is_kept_and_reopened_from_the_windows_menu`,
+/// `surface::a_closed_controller_is_kept_and_reopened_from_the_windows_menu`,
 /// deliberately: the two are the same kind of thing and are now managed side by
 /// side in the one menu, so the day they stop behaving alike is a bug.
 #[tracing::instrument(skip_all)]
@@ -3157,9 +3157,9 @@ pub async fn a_menu_carrying_a_sentence_is_not_as_wide_as_the_sentence(
 ///
 /// Every unnamed mixer is called *Mixer*, so a run of three offered the same row
 /// three times and picking the right one meant trying one — which is word for
-/// word the complaint a surface's colour already answers. A mixer has a colour
+/// word the complaint a controller's colour already answers. A mixer has a colour
 /// from the moment it exists, worked out from its own identifier
-/// (`components::auto_color`, shared with the surface so the two runs standing
+/// (`components::auto_color`, shared with the controller so the two runs standing
 /// in one menu cannot be told apart by two different wheels), and a name typed
 /// on its edit bar is what the row says.
 ///
@@ -3481,7 +3481,7 @@ pub async fn a_tabs_close_button_is_inset_alike_on_every_side(
 
 /// **A MIDI channel is made, drawn as one, and will not cross with audio.**
 ///
-/// The whole of what a MIDI strip is, from the surface: it is added by the same
+/// The whole of what a MIDI strip is, from the controller: it is added by the same
 /// slot every other channel is, it is drawn with everything a sequence has no
 /// use for taken away, and the matrix will not join it to an audio end.
 ///
@@ -3497,7 +3497,7 @@ pub async fn a_midi_channel_is_made_and_drawn_without_a_fader(
     driver.wait_page("page-mix").await?;
 
     // Adding a channel is behind the lock, like every other edit to what the
-    // surface holds.
+    // controller holds.
     driver.find_one_by(EDIT).await?.click().await?;
     driver.wait_count(EDIT_BAR, 1).await?;
 

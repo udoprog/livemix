@@ -3,8 +3,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use api::{
-    BusId, ChainHost, ChannelMap, ControllerId, Direction, Insertion, MidiProtocol, PluginId,
-    PluginKind, PluginTap, PortId, Sidechain, Signal, Style,
+    BusId, ChainHost, ChannelMap, ControllerId, Direction, Insertion, PluginId, PluginKind,
+    PluginTap, PortId, Sidechain, Signal, Style,
 };
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
@@ -18,7 +18,6 @@ use crate::l10n::{L10n, args};
 use crate::state::{Bus, ById, Change, Listener, Port};
 use crate::ui::{
     ContextMenu, OpenWindows, Opened, RoutingAxis, RoutingFilter, RoutingKind, RoutingKinds,
-    WindowKind,
 };
 
 /// One tick of the matrix: the two ends it joins, and which channel of each, or
@@ -188,9 +187,6 @@ fn toggled(
 pub(crate) enum End {
     Port(PortId),
     Bus(BusId),
-    /// A control surface, which stands on both axes as a bus does: what it
-    /// *hears* on the way in, what is fed back to it on the way out.
-    Controller(ControllerId),
     /// One of an effect's outputs, which is a source.
     Out(ChainHost, PluginId, u8),
     /// An effect's detector, which is a destination.
@@ -222,9 +218,9 @@ struct Line {
     label: String,
     /// What the band on it reads.
     source: SampleSource,
-    /// The surface it is an end of, where it is one. A surface's band reads a
-    /// *pair* rather than a level; see [`ChannelProps::surface`].
-    surface: Option<ControllerId>,
+    /// The controller it is an end of, where it is one. A controller's band reads a
+    /// *pair* rather than a level; see [`ChannelProps::controller`].
+    controller: Option<ControllerId>,
     /// The effect this line belongs to, where it is one of an effect's rather
     /// than one of the channel's own. Such a line is drawn as the strip's own
     /// rail draws a slot; see [`Slot`].
@@ -266,7 +262,6 @@ struct Slot {
 enum RunKind {
     Port,
     Bus,
-    Controller,
 }
 
 impl RunKind {
@@ -274,7 +269,6 @@ impl RunKind {
         match self {
             RunKind::Port => "port",
             RunKind::Bus => "bus",
-            RunKind::Controller => "controller",
         }
     }
 }
@@ -335,15 +329,6 @@ struct Run {
 enum Crossing {
     /// A route that can be made or broken here.
     Route(Cell),
-    /// A **connection** between a port of the desk and a surface, which is not
-    /// a route at all: nothing is mixed, and what the cell holds is *which
-    /// protocol* the surface reads that port as. So it is a menu rather than a
-    /// tick — there is no on and off, there is raw MIDI, MCU, and not joined.
-    ///
-    /// The side follows from the port's direction, which is why it is not
-    /// carried: an input is one of the surface's controls, an output one of its
-    /// feedbacks. See `api::Controller::side`.
-    Connection(ControllerId, PortId),
     /// Nothing joins these two ends, and the sentence saying why.
     ///
     /// **Drawn rather than left out.** A hole in a rectangle this size is read
@@ -365,31 +350,6 @@ impl Crossing {
     /// nothing but one ever reaches it.
     fn of(from: &Line, to: &Line) -> Self {
         let (a, b) = (from.channel, to.channel);
-
-        // **A surface first of all, above every rule below it**, because a
-        // surface breaks all of them: it carries no signal to compare, it is
-        // not mixed, and the two ports it meets are very often control ports —
-        // so every rule under this one would answer *void* about the row that
-        // is the whole reason a surface is on the matrix.
-        //
-        // A MIDI input met on the way in is one of its controls; a MIDI output
-        // met on the way out is one of its feedbacks. Anything else against a
-        // surface is voided as a crossed signal already is: a surface and a bus
-        // have nothing to say to one another, and neither do two surfaces.
-        match (from.end, to.end) {
-            (End::Port(port), End::Controller(id)) | (End::Controller(id), End::Port(port)) => {
-                return match from.signal == Signal::Midi || to.signal == Signal::Midi {
-                    true => Self::Connection(id, port),
-                    // A surface hears MIDI and nothing else, so an audio port
-                    // against one is the crossed-signal rule arriving early.
-                    false => Self::Void("routing-void-signal"),
-                };
-            }
-            (End::Controller(_), _) | (_, End::Controller(_)) => {
-                return Self::Void("routing-void-controller");
-            }
-            _ => {}
-        }
 
         // **Before anything else, and above every rule below it**: samples and
         // messages do not join. There is no arithmetic that turns a note into a
@@ -607,11 +567,6 @@ pub(crate) enum Msg {
     /// do not is a row whose columns no longer line up, and a matrix is read by
     /// running the eye along a line.
     LineMenu(Option<(f64, f64, End)>),
-    /// Put the menu on one crosspoint between a port and a surface up where the
-    /// pointer is, or take it down.
-    ConnectionMenu(Option<(f64, f64, ControllerId, PortId)>),
-    /// Join a port to a surface as one protocol, or take the connection away.
-    Connect(ControllerId, PortId, Option<MidiProtocol>),
     /// Take one end off the desk, from that menu.
     ///
     /// **Here as well as on the strip rail**, which is the other half of the
@@ -625,11 +580,6 @@ pub(crate) enum Msg {
     /// is where the *patched* kinds belong — a control port is worked on here
     /// and merely appears on the rail.
     AddPort(Direction, api::Signal),
-    /// Make a surface, from the same row of presses that makes a port.
-    ///
-    /// Empty, as the controllers page makes one: a surface can be set up before
-    /// its hardware is plugged in, and joining is the crosspoints' business.
-    AddController,
     /// Open one thing on an axis out into its channels, or put them back.
     ///
     /// Reported up exactly like the kinds beside it, and for the same reason:
@@ -684,7 +634,7 @@ pub(crate) struct Routing {
     /// another browser — left the matrix showing the old answer until
     /// something else happened to redraw it.
     _plugins: Listener<Change<ChainHost>>,
-    /// The surfaces, which are config rows: what stands on the two axes and
+    /// The controllers, which are config rows: what stands on the two axes and
     /// what every crosspoint against one says is read from them, so a
     /// controller made or joined anywhere has to redraw this.
     _configs: Listener<Change<api::ConfigKey>>,
@@ -721,8 +671,6 @@ pub(crate) struct Routing {
     /// The line whose ellipsis is up, and where the pointer was. Placed at the
     /// pointer for the reason the effect menu beside it is.
     line_at: Option<(f64, f64, End)>,
-    /// The crosspoint whose protocol menu is up, and where the pointer was.
-    connection_at: Option<(f64, f64, ControllerId, PortId)>,
 }
 
 impl Component for Routing {
@@ -739,7 +687,7 @@ impl Component for Routing {
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _buses = global.on_buses(ctx.link().callback(|_| Msg::Changed));
         let _plugins = global.on_plugins(ctx.link().callback(|_| Msg::Changed));
-        // The surfaces, which are config rows: what is on the two axes and what
+        // The controllers, which are config rows: what is on the two axes and what
         // every crosspoint against one says is read from them, so a controller
         // made or joined anywhere has to redraw this.
         let _configs = global.on_config(ctx.link().callback(|_| Msg::Changed));
@@ -766,7 +714,6 @@ impl Component for Routing {
             open_windows,
             _open_windows_handle,
             line_at: None,
-            connection_at: None,
             presses: RefCell::new(HashMap::new()),
             open: (*ctx.props().open).clone(),
             menu: None,
@@ -825,19 +772,6 @@ impl Component for Routing {
                 self.line_at = at;
                 true
             }
-            Msg::ConnectionMenu(at) => {
-                self.connection_at = at;
-                true
-            }
-            Msg::Connect(id, port, protocol) => {
-                match protocol {
-                    Some(protocol) => controllers::join(&self.global, id, port, protocol),
-                    None => controllers::detach(&self.global, id, port),
-                };
-
-                self.connection_at = None;
-                true
-            }
             Msg::RemoveEnd(end) => {
                 match end {
                     End::Port(id) => {
@@ -848,8 +782,7 @@ impl Component for Routing {
                         }
                     }
                     End::Bus(id) => self.global.remove_bus(id),
-                    End::Controller(id) => controllers::remove(&self.global, id),
-                    // Neither is a thing on the desk to remove: an effect's
+                            // Neither is a thing on the desk to remove: an effect's
                     // output and its detector are parts of a plugin, and the
                     // plugin is unmade where it was made. The menu on those
                     // lines is drawn disabled, so this is unreachable rather
@@ -862,10 +795,6 @@ impl Component for Routing {
             }
             Msg::AddPort(direction, signal) => {
                 self.global.add_port(direction, api::Kind::Mono, signal);
-                true
-            }
-            Msg::AddController => {
-                controllers::add(&self.global);
                 true
             }
             Msg::ShowRoutes(filter) => {
@@ -1272,7 +1201,6 @@ impl Component for Routing {
 
                 {self.effect_menu(ctx)}
                 {self.line_menu(ctx)}
-                {self.connection_menu(ctx)}
             </div>
         }
     }
@@ -1321,13 +1249,13 @@ impl Routing {
         let port_run = |port: &Port, direction: Direction| {
             let host = ChainHost::Port { id: port.id };
 
-            // **Which switch on the bar answers for it.** A port some surface is
+            // **Which switch on the bar answers for it.** A port some controller is
             // joined to is not a channel of the desk — nothing it carries is
             // mixed and every crosspoint on its row is voided — so it is
             // narrowed to and away from on its own, rather than appearing and
             // disappearing with the channels it has nothing to do with.
             //
-            // Derived rather than stored: a port is a surface's because a
+            // Derived rather than stored: a port is a controller's because a
             // connection names it, and a flag beside that could only disagree.
             let kind = match controllers::is_connected(&self.global, port.id) {
                 true => RoutingKind::Control,
@@ -1411,56 +1339,6 @@ impl Routing {
             runs.extend(port_run(port, Direction::Output));
         }
 
-        // **A surface on both axes, as a bus is**, and last on each: a route
-        // runs out of an input, through a bus and into an output, and what a
-        // surface is joined to is read after all of that rather than in the
-        // middle of it.
-        //
-        // Under the same switch as the control ports, because they are two
-        // halves of one thing: a control port is a port some surface is joined
-        // to, so a bar that could show one and not the other would be a row of
-        // connections with one end of them missing.
-        //
-        // Left off while the window is narrowed — to one effect, which is a
-        // filter a surface has no end in, or to one port on this axis, which is
-        // that column asked for and nothing else.
-        if props.kinds.shows(axis, RoutingKind::Control)
-            && props.filter_effect.is_none()
-            && props.filter_bus.is_none()
-            && filter.is_empty()
-        {
-            for (id, held) in controllers::controllers(&self.global) {
-                let label = controllers::label(id, &held);
-
-                runs.push(Run {
-                    kind: RunKind::Controller,
-                    name: label.clone(),
-                    style: held.style(),
-                    head: false,
-                    // Nothing to narrow to: a filter names a port or a bus and
-                    // a surface is neither. Its own page is where one is looked
-                    // at alone.
-                    filter: None,
-                    channels: None,
-                    effects: None,
-                    lines: vec![Line {
-                        end: End::Controller(id),
-                        surface: Some(id),
-                        channel: None,
-                        width: 1,
-                        signal: Signal::Midi,
-                        // Not a control *port*. That flag draws the void over a
-                        // port carrying nothing mixed; a surface is answered
-                        // before that rule is reached at all.
-                        control: false,
-                        label,
-                        source: SampleSource::None,
-                        slot: None,
-                    }],
-                });
-            }
-        }
-
         runs
     }
 
@@ -1484,7 +1362,7 @@ impl Routing {
         if !self.opened(Opened::Channels { host }) || width < 2 {
             return vec![Line {
                 end,
-                surface: None,
+                controller: None,
                 channel: None,
                 width,
                 signal,
@@ -1498,7 +1376,7 @@ impl Routing {
         (0..width)
             .map(|channel| Line {
                 end,
-                surface: None,
+                controller: None,
                 channel: Some(channel),
                 width,
                 signal,
@@ -1618,7 +1496,7 @@ impl Routing {
                 (0..channels)
                     .map(|channel| Line {
                         end: End::Key(effect.host, effect.id),
-                        surface: None,
+                        controller: None,
                         channel: opened.then_some(channel),
                         width: effect.width,
                         // An effect runs over samples, and a MIDI strip carries
@@ -1658,7 +1536,7 @@ impl Routing {
 
                         Line {
                             end: End::Out(effect.host, effect.id, output),
-                            surface: None,
+                            controller: None,
                             channel: opened.then_some(channel),
                             width: effect.width,
                             // Audio; see the detector above.
@@ -1695,7 +1573,6 @@ impl Routing {
         effects: &[Effect],
     ) -> Html {
         match Crossing::of(from, to) {
-            Crossing::Connection(id, port) => self.connection(ctx, id, port),
             Crossing::Route(cell) => {
                 let checked = self.ticked(cell, from, to, ports, buses, effects);
 
@@ -1720,102 +1597,6 @@ impl Routing {
                     <span class="icon minus-small" />
                 </section>
             },
-        }
-    }
-
-    /// One crosspoint between a port and a surface: which protocol that surface
-    /// reads that port as, or nothing where they are not joined.
-    ///
-    /// **A menu rather than a tick, because there is no on and off.** A
-    /// connection is raw MIDI, or MCU, or absent, and a checkbox cannot say
-    /// which of the first two it is. So an empty cell offers the menu and a
-    /// joined one wears the protocol's short mark and reopens it — which is
-    /// also where detaching is, since taking the mark away is the third thing
-    /// the same question answers.
-    fn connection(&self, ctx: &Context<Self>, id: ControllerId, port: PortId) -> Html {
-        let protocol = controllers::controllers_of(&self.global, port)
-            .into_iter()
-            .find(|(held, ..)| *held == id)
-            .map(|(.., protocol)| protocol);
-
-        let onclick = ctx.link().callback(move |e: MouseEvent| {
-            Msg::ConnectionMenu(Some((e.client_x() as f64, e.client_y() as f64, id, port)))
-        });
-
-        html! {
-            <section class="matrix-cell route" data-test="routing-connection-cell">
-                <button
-                    type="button"
-                    class={classes!("matrix-connection", protocol.is_some().then_some("active"))}
-                    data-test="routing-connection"
-                    data-protocol={protocol.map(MidiProtocol::short)}
-                    title={self.l10n.text("routing-connection-hint")}
-                    {onclick}
-                >
-                    {match protocol {
-                        Some(protocol) => html! { <span>{protocol.short()}</span> },
-                        None => html! { <span class="icon plus-small" /> },
-                    }}
-                </button>
-            </section>
-        }
-    }
-
-    /// What a press on a connection opens: the protocols it can be read as, and
-    /// the press that takes the connection away.
-    fn connection_menu(&self, ctx: &Context<Self>) -> Html {
-        let Some((x, y, id, port)) = self.connection_at else {
-            return Html::default();
-        };
-
-        let link = ctx.link();
-
-        let held = controllers::controllers_of(&self.global, port)
-            .into_iter()
-            .find(|(held, ..)| *held == id)
-            .map(|(.., protocol)| protocol);
-
-        html! {
-            <ContextMenu
-                icon="adjustments-horizontal"
-                prompt={self.l10n.text("routing-connection-menu")}
-                at={(x, y)}
-                on_close={link.callback(|()| Msg::ConnectionMenu(None))}
-            >
-                <div class="menu-list">
-                    {for MidiProtocol::ALL.into_iter().map(|protocol| html! {
-                        <button
-                            type="button"
-                            class={classes!(
-                                "menu-option",
-                                (held == Some(protocol)).then_some("selected"),
-                            )}
-                            data-test="routing-connection-protocol"
-                            data-protocol={protocol.short()}
-                            onclick={link.callback(move |_: MouseEvent| {
-                                Msg::Connect(id, port, Some(protocol))
-                            })}
-                        >
-                            <span>{protocol.to_string()}</span>
-                        </button>
-                    })}
-
-                    // **Disabled rather than absent while there is nothing to
-                    // take away**, which is this matrix's rule for a menu: a
-                    // list that grows a row once the cell is joined is a list
-                    // whose rows move under the hand that opened it.
-                    <button
-                        type="button"
-                        class="menu-option"
-                        data-test="routing-connection-detach"
-                        disabled={held.is_none()}
-                        onclick={link.callback(move |_: MouseEvent| Msg::Connect(id, port, None))}
-                    >
-                        <span class="icon trash" aria-hidden="true" />
-                        <span>{self.l10n.text("routing-connection-detach")}</span>
-                    </button>
-                </div>
-            </ContextMenu>
         }
     }
 
@@ -1994,7 +1775,7 @@ impl Routing {
                         onclick={(!run.head).then(|| self.narrow(ctx, run)).flatten()}
                         style={run.style}
                         source={line.source}
-                        surface={line.surface}
+                        controller={line.controller}
                         channel={line.channel}
                         midi={line.signal.is_midi()}
                         title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
@@ -2034,7 +1815,7 @@ impl Routing {
                         onclick={(!run.head).then(|| self.narrow(ctx, run)).flatten()}
                         style={run.style}
                         source={line.source}
-                        surface={line.surface}
+                        controller={line.controller}
                         channel={line.channel}
                         midi={line.signal.is_midi()}
                         title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
@@ -2109,7 +1890,7 @@ impl Routing {
     /// plugin and a plugin is unmade where it was made.
     fn ellipsis(&self, ctx: &Context<Self>, line: &Line) -> Html {
         let end = line.end;
-        let live = matches!(end, End::Port(_) | End::Bus(_) | End::Controller(_));
+        let live = matches!(end, End::Port(_) | End::Bus(_));
 
         let onclick = live.then(|| {
             ctx.link().callback(move |e: MouseEvent| {
@@ -2147,7 +1928,7 @@ impl Routing {
 
         // **Where the thing on this line is set up.** A port and a bus have a
         // settings dialog of their own, which is the same one their strip's cog
-        // opens; a surface is set up on the controllers page, which is that page
+        // opens; a controller is set up on the controllers page, which is that page
         // rather than a second copy of its fields here.
         let open_windows = self.open_windows.clone();
 
@@ -2166,10 +1947,6 @@ impl Routing {
                     vec![Msg::LineMenu(None)]
                 })
             }
-            End::Controller(_) => link.batch_callback(move |_: MouseEvent| {
-                open_windows.show(WindowKind::Controllers);
-                vec![Msg::LineMenu(None)]
-            }),
             // Not reachable: the press is disabled on those lines.
             End::Out(..) | End::Key(..) => return Html::default(),
         };
@@ -2367,7 +2144,7 @@ impl Routing {
     }
 
     /// Every effect there is, in the order the strips holding them are read
-    /// across the surface.
+    /// across the controller.
     ///
     /// A chain whose host this client has not been told about yet is skipped
     /// rather than drawn against a blank: a row nobody can name is a row nobody
@@ -2571,16 +2348,6 @@ impl Routing {
                         |direction| Msg::AddPort(direction, api::Signal::Midi),
                     )}
 
-                    // **And a surface, beside the ports.** A surface stands on
-                    // both axes, so the press is on both sides: it is the same
-                    // press either way and makes the same empty controller,
-                    // because what a surface is joined to is decided at the
-                    // crosspoints rather than by which side it was made from.
-                    {press(
-                        self.l10n.text("routing-add-controller"),
-                        "routing-add-controller",
-                        |_| Msg::AddController,
-                    )}
                 </span>
             }
         };

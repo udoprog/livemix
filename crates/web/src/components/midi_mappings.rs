@@ -48,7 +48,7 @@ use crate::ui::{OpenWindows, Ticker, WindowKind};
 /// with itself about what is happening right now.
 const MOVING_MS: u64 = 400;
 
-/// How often this window asks what the surfaces are doing.
+/// How often this window asks what the controllers are doing.
 ///
 /// The traffic window's own rate, and for its reason: a knob being turned is
 /// something somebody is doing now, and a row that lit a second late would read
@@ -64,7 +64,7 @@ pub(crate) enum Msg {
     /// What one mapping listens for, set by hand rather than learned.
     ///
     /// **Learning needs the device in your hands and a control to arm on.**
-    /// Somebody reading a surface's manual, or fixing a mapping that listens
+    /// Somebody reading a controller's manual, or fixing a mapping that listens
     /// for the wrong thing, has neither — and until now the only way to change
     /// what a mapping answers to was to make it again.
     SetTrigger(api::MidiBindingId, api::Trigger),
@@ -75,10 +75,10 @@ pub(crate) enum Msg {
     /// one at a time would be the same answer given N times, and a half-moved
     /// group is a state nobody asked for.
     Reattach(api::ControllerId, api::ControllerId),
-    /// Go to the surface a mapping names, which is where whatever is wrong with
+    /// Go to the controller a mapping names, which is where whatever is wrong with
     /// it is put right.
     ShowController,
-    /// The clock says ask what the surfaces are doing.
+    /// The clock says ask what the controllers are doing.
     Poll,
     /// And the answer.
     Arrived(api::MidiMonitorResponse),
@@ -92,7 +92,7 @@ pub(crate) struct MidiMappings {
     _global_handle: ContextHandle<Global>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    /// Where the mark on a dead row goes: the page a surface is joined on,
+    /// Where the mark on a dead row goes: the page a controller is joined on,
     /// which is where every reason a row is dead is put right.
     open_windows: OpenWindows,
     _open_windows_handle: ContextHandle<OpenWindows>,
@@ -105,7 +105,7 @@ pub(crate) struct MidiMappings {
     /// Every source and what it is doing, as the desk last folded it.
     ///
     /// **So a row can light up while the control it listens for is being
-    /// touched.** Mapping a surface by hand means reading a manual and typing
+    /// touched.** Mapping a controller by hand means reading a manual and typing
     /// numbers, and the only way to find out whether the number was right was to
     /// try the knob and watch something else move. This is the same reading the
     /// traffic window draws, brought to the row that is being filled in.
@@ -329,7 +329,7 @@ impl Component for MidiMappings {
                 .collect::<Vec<_>>();
 
             // Nine, because the ninth fader is the master. Offered on every
-            // kind, since a surface with fewer strips than the protocol has
+            // kind, since a controller with fewer strips than the protocol has
             // simply never sends the ones it has not got -- where a list that
             // guessed how many to show would be this window deciding what
             // hardware somebody owns.
@@ -353,13 +353,13 @@ impl Component for MidiMappings {
                     <div class="data-key" data-test="midi-control">{control}</div>
                     <div class="data-value midi-mapping">
                         // **One mark with one meaning: this will never receive
-                        // anything.** The reasons differ -- the surface is
+                        // anything.** The reasons differ -- the controller is
                         // gone, it is joined to nothing on the way in, or it
                         // has no connection left speaking this mapping's own
                         // protocol -- and a state per reason would be three
                         // marks to learn for one answer somebody can act on.
                         // What they have in common is that the row is dead and
-                        // the surface is where it is brought back.
+                        // the controller is where it is brought back.
                         if let Some(why) = self.deaf(&mapping) {
                             <button
                                 type="button"
@@ -372,11 +372,11 @@ impl Component for MidiMappings {
                             </button>
                         }
 
-                        // The surface's own pair, beside what this row listens
+                        // The controller's own pair, beside what this row listens
                         // for: a mapping that is not moving is either a wrong
-                        // number or a surface saying nothing, and until these
+                        // number or a controller saying nothing, and until these
                         // were here the row could not tell somebody which.
-                        <controllers::SurfaceMeters controller={mapping.controller} />
+                        <controllers::ControllerMeters controller={mapping.controller} />
 
                         <span class="midi-listens" data-test="midi-listens">
                             {self.listens(&mapping)}
@@ -384,7 +384,7 @@ impl Component for MidiMappings {
 
                         // **What it listens for, by hand.** Learning needs the
                         // device in your hands and a control to arm on; somebody
-                        // reading a surface's manual, or fixing a mapping that
+                        // reading a controller's manual, or fixing a mapping that
                         // answers to the wrong thing, has neither. Until now the
                         // only way to change this was to make the mapping again.
                         //
@@ -443,7 +443,7 @@ impl Component for MidiMappings {
                                 })}
                             </button>
 
-                            // **Counted from one, as every surface's manual
+                            // **Counted from one, as every controller's manual
                             // counts them**, and from zero on the wire. This
                             // window is the one place that has to translate.
                             <NumberField<u8>
@@ -609,24 +609,24 @@ impl MidiMappings {
 
     /// Why this mapping can never receive anything, or `None` where it can.
     ///
-    /// **Three reasons and one answer.** A surface that has been removed, one
+    /// **Three reasons and one answer.** A controller that has been removed, one
     /// joined to nothing on the way in, and one whose remaining controls
     /// connections all speak a protocol this mapping is not written in are the
     /// same fact from the row's point of view: nothing will ever arrive here.
     /// The reason is carried only for the hover, since what somebody does about
     /// it is the same in all three cases.
     ///
-    /// **A surface fed over a link is not deaf**, and that is the case worth
+    /// **A controller fed over a link is not deaf**, and that is the case worth
     /// stating: it is joined to no port of this desk *by construction*, because
     /// what feeds it arrives from the machine sharing it. Reading it as broken
-    /// would put a warning on every mapping of every borrowed surface.
+    /// would put a warning on every mapping of every borrowed controller.
     fn deaf(&self, mapping: &api::MidiMapping) -> Option<&'static str> {
         let Some(held) = controllers::controllers(&self.global)
             .into_iter()
             .find(|&(id, _)| id == mapping.controller)
             .map(|(_, held)| held)
         else {
-            // The surface has been removed. Offered re-attachment further up
+            // The controller has been removed. Offered re-attachment further up
             // as well, which is the group answer; the mark is the row's own.
             return Some("midi-deaf-gone");
         };
@@ -636,46 +636,33 @@ impl MidiMappings {
             return None;
         }
 
-        let ports = self.global.ports();
-        let ports = ports.borrow();
-
-        // **Only a port that is *there* and faces the wrong way is discounted.**
-        // A connection naming a port this window has no row for is left
-        // counting: the port table is the browser's own reading and a surface
-        // must not be called broken on the strength of a table this window does
-        // not own -- a session that has not loaded the ports yet would otherwise
-        // mark every mapping on the desk. What a *removed* port leaves behind is
-        // the connection going with it, which this sees as an absence.
-        let heard = held
-            .connections
-            .iter()
-            .filter(|c| {
-                ports
-                    .get(&c.port)
-                    .is_none_or(|port| port.direction == api::Direction::Input)
-            })
-            .collect::<Vec<_>>();
-
-        if heard.is_empty() {
+        // **The controller's own ear**, which is the whole of what it hears on: a
+        // controller owns its ports, so there is no list to walk, no port that
+        // could belong to something else, and no reading of the port table to
+        // be wrong about.
+        if held.side(api::Direction::Input).is_none() {
             return Some("midi-deaf-unjoined");
         }
 
+        // And it has to be read in the language this row is written in. A
+        // mapping learned over MCU names a fader, and a controller switched back to
+        // raw has nothing that will ever say so.
         let wanted = match mapping.trigger.mcu.is_some() {
             true => api::MidiProtocol::Mcu,
             false => api::MidiProtocol::Raw,
         };
 
-        if !heard.iter().any(|c| c.protocol == wanted) {
+        if held.protocol != wanted {
             return Some("midi-deaf-protocol");
         }
 
         None
     }
 
-    /// Every surface on this desk, with what it is called.
+    /// Every controller on this desk, with what it is called.
     ///
     /// What a mapping can name, and so what an orphaned one can be re-attached
-    /// to. A surface joined to nothing is in here all the same: that is one
+    /// to. A controller joined to nothing is in here all the same: that is one
     /// somebody has made and not yet wired, which is a state rather than an
     /// absence — and its mappings work the moment a port is joined to it.
     fn control_ports(&self) -> Vec<(api::ControllerId, String)> {
@@ -693,7 +680,7 @@ impl MidiMappings {
     /// back on, the way a device row had — so every mapping that named it is
     /// left pointing at nothing the moment the strip goes.
     ///
-    /// The desk cannot work out which surface that was: what named the hardware
+    /// The desk cannot work out which controller that was: what named the hardware
     /// was the port's own rule and it went with the port. It can only ask,
     /// which is what the offer beside them does.
     fn orphans(&self) -> Vec<(api::ControllerId, usize)> {
@@ -767,13 +754,13 @@ impl MidiMappings {
     }
 
     /// The message this mapping answers, as a person would read it off a
-    /// surface's manual: the device, then what it sent.
+    /// controller's manual: the device, then what it sent.
     /// Whether the control this mapping listens for is being touched right now.
     ///
-    /// **What makes a mapping typed by hand checkable.** Reading a surface's
+    /// **What makes a mapping typed by hand checkable.** Reading a controller's
     /// manual gives you a channel and a number; the only way to find out whether
     /// they were the right ones was to try the knob and watch for something else
-    /// to move. Now the row itself answers, so a surface can be mapped out by
+    /// to move. Now the row itself answers, so a controller can be mapped out by
     /// sweeping it.
     ///
     /// Matched on the *trigger* rather than on the mapping having fired, which
@@ -815,8 +802,8 @@ impl MidiMappings {
         // to tell two of them apart.
         let by_channel = wanted.kind == api::MidiControlKind::Bend || mapping.trigger.mcu.is_none();
 
-        // **The surface's own row**, which is what a source is now: a mapping
-        // names a surface, and the fold is grouped by the surface that read the
+        // **The controller's own row**, which is what a source is now: a mapping
+        // names a controller, and the fold is grouped by the controller that read the
         // message rather than by the port it crossed. That is the same answer
         // the port list used to reach for by hand.
         self.sources
@@ -834,7 +821,7 @@ impl MidiMappings {
 
     /// What one named MCU control is called, in words.
     ///
-    /// The kind and the strip, counted from one as every surface's manual
+    /// The kind and the strip, counted from one as every controller's manual
     /// counts them — and the ninth fader is the master, which has no strip
     /// number to give.
     fn mcu_name(&self, mcu: api::McuControl) -> String {
@@ -863,7 +850,7 @@ impl MidiMappings {
             .into_iter()
             .find(|&(id, _)| id == mapping.controller)
             .map(|(id, held)| controllers::label(id, &held))
-            // Nothing at all is a mapping whose surface has been removed — the
+            // Nothing at all is a mapping whose controller has been removed — the
             // orphans, which are offered re-attachment above. The identifier is
             // what they have left, and it is what groups them.
             .unwrap_or_else(|| mapping.controller.to_string());
@@ -881,7 +868,7 @@ impl MidiMappings {
         }
 
         // Channels are counted from one for a person and from zero on the wire,
-        // which is the one place this window has to translate: every surface's
+        // which is the one place this window has to translate: every controller's
         // manual says "channel 1".
         let channel = mapping.trigger.channel + 1;
 

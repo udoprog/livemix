@@ -93,7 +93,7 @@ pub(super) struct Bridge {
     /// the reason every other flag here is — naming three rules in one edit is
     /// three events and should be one pass.
     pub(super) feeds_dirty: bool,
-    /// What each mapping's control was last reported to its surface as; see
+    /// What each mapping's control was last reported to its controller as; see
     /// `control::deliver_feedback`.
     pub(super) feedback: control::Feedback,
 }
@@ -769,7 +769,7 @@ impl Bridge {
     /// Make the mixer's ears match the desk's control ports.
     ///
     /// **All that is left of a pass that used to build ports.** There was a
-    /// port on the livemix node per control surface, made from a device's rule,
+    /// port on the livemix node per controller, made from a device's rule,
     /// linked by hand here and invisible to everything that walks the desk. A
     /// control port is a port of the desk: the pass above stands it up, its own
     /// rule finds its hardware through the graph reconciler, and the cycle
@@ -780,7 +780,7 @@ impl Bridge {
     /// Restated every pass rather than dirtied by an event, for the reason
     /// `refresh_tracks` is: it is a comparison of two short lists, the things
     /// that move it are not all one kind of event, and a flag that missed one
-    /// would be a surface that goes quiet until somebody touches a setting.
+    /// would be a controller that goes quiet until somebody touches a setting.
     fn reconcile_ears(&mut self, client: &SharedClient, mixer: &mut Processor) {
         let wanted = client.shared().control_ports();
         mixer.set_ears(&wanted);

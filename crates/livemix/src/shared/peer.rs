@@ -40,7 +40,7 @@ impl SharedState<'_> {
     /// forgets its links every time the machine reboots. Rolling the
     /// [`api::MachineId`] is worse and quieter: every subscription any other
     /// machine holds against this one is stored against that name, so a new one
-    /// is a control surface that silently stops arriving where it was set up.
+    /// is a controller that silently stops arriving where it was set up.
     pub(crate) fn ensure_peer_key(&self) -> bool {
         let mut config = self.peer_config();
 
