@@ -1,26 +1,4 @@
 //! Naming one control, wherever in the mixer it lives, and reading it back.
-//!
-//! Every surface in livemix draws controls that belong to it: a strip draws its
-//! own fader, an effects window draws its own parameters. A control *surface*
-//! draws controls that belong somewhere else, so it needs a way to name one that
-//! survives being written to the database and read back by another browser an
-//! hour later. That name is [`api::ControlAddress`], and it lives in `api`
-//! because the server has to act on one too: a MIDI mapping is a stored address
-//! moved with no browser necessarily connected. Its text spelling is
-//! [`fmt::Display`], and it is what a stored cell holds, what the right-click
-//! menu copies, and what rides the DOM as `data-control` so a press can be
-//! resolved back to the control under it.
-//!
-//! **What is here is the drawing of one**, which is [`ControlAddressExt`]: what
-//! a control is worth, what it is called, which widget it wears, which notices
-//! it has to listen to. None of that is needed to move a fader, and all of it
-//! needs the browser's model.
-//!
-//! The resolver below is one exhaustive match rather than a trait with an impl
-//! per control. A control added later must then be a compile error at every arm
-//! that has to answer for it — which is the argument `Glide::glide` and
-//! `Level::ALL` are written under — where a trait would let one be added and
-//! quietly answer for nothing.
 
 use api::{
     BusId, ChainHost, ControlAddress, ControlStrip, DcaId, Direction, Insertion, PluginKind,
@@ -53,29 +31,13 @@ const STEP_NOTCH: Notch = Notch::new(1);
 const TRIM_NOTCH: Notch = Notch::new(10);
 
 /// What a control is drawn as.
-///
-/// Every address has one of these it wears by default ([`ControlAddress::
-/// default_widget`]); a cell may override it with any the address will honestly
-/// answer to ([`ControlAddress::widgets`]). A fader standing for a mute is not
-/// among them: a control that cannot act is removed rather than offered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Widget {
-    /// A vertical throw, drawn with the meters it is read against — which is the
-    /// mixer's own group and not a fader on its own. What anything sweeping a
-    /// level wears by default.
     Fader,
-    /// A dial, which says its value in the space of its own diameter. What a
-    /// correction read at a glance wears: trim, balance, and every plugin
-    /// parameter, since a chain has more parameters than a surface has width.
     Knob,
-    /// A switch, lit while what it switches is on.
     Toggle,
-    /// A press that does one thing: step a tap point round its four places, or
-    /// a choice round its names.
     Button,
-    /// The value and nothing else. A reading, never a control.
     Readout,
-    /// The level passing the strip this control is on. Also a reading.
     Meter,
 }
 
@@ -91,9 +53,6 @@ impl Widget {
     ];
 
     /// The word this widget is stored and drawn under.
-    ///
-    /// One word for both, so a stored cell cannot come to name a widget
-    /// differently from the button that set it.
     pub(crate) fn name(self) -> &'static str {
         match self {
             Widget::Fader => "fader",
@@ -113,19 +72,6 @@ impl Widget {
     }
 
     /// How many squares of a surface one of these is worth when it lands.
-    ///
-    /// A fader is two rows tall and everything else is a square, because a
-    /// fader is the one widget read along its own length: what it says is where
-    /// the thumb stands against the meter beside it, and a throw one square long
-    /// says that at a resolution nobody can read or set. A knob, a switch, a
-    /// button and a readout are each as legible in one square as in four.
-    ///
-    /// Only where a cell *lands*. Anything can be dragged to any size after
-    /// that, and how tall a square is in the first place is the surface's row
-    /// count — this is the answer for somebody who has set neither.
-    ///
-    /// Exhaustive with no `_`, so a widget added later has to be put on one side
-    /// or the other before it compiles.
     pub(crate) fn span(self) -> (usize, usize) {
         match self {
             Widget::Fader => (1, 2),
@@ -137,26 +83,10 @@ impl Widget {
 }
 
 /// Everything the browser does with an address that the server has no use for.
-///
-/// The address itself is [`api::ControlAddress`] — one type, one codec, one
-/// spelling, because two copies of a grammar kept in step by hand is one of them
-/// drifting and one of them already had. What is here is the half that never
-/// crossed the boundary in the first place: what a control is *worth*, what it
-/// is called, which widgets it can honestly wear, and which notices it has to
-/// listen to. None of that is needed to move a fader, and all of it needs the
-/// browser's model.
-///
-/// A trait because the address is another crate's. It reads as a method, which
-/// is what it was.
 pub(crate) trait ControlAddressExt {
     /// Read everything a cell drawing this control needs, or `None` when what it
     /// names is not there — a port removed, a plugin deleted, or a control its
     /// strip does not carry (a DCA has no trim, an input has no monitor).
-    ///
-    /// One value rather than five accessors, because this is exactly what a
-    /// cell's redraw check compares: a field read separately at render time is
-    /// one the comparison cannot see, and that is the documented bug where a
-    /// control goes on showing a value that has changed.
     fn read(self, global: &Global) -> Option<Reading>;
 
     /// Move it, in the same integer steps [`Self::read`] answers with.
@@ -199,18 +129,10 @@ impl ControlAddressExt for ControlAddress {
             ControlAddress::Strip { strip, control } => {
                 read_strip(global, strip_target(strip), control)
             }
-            // Always there, and never lit. A panic is a press rather than a
-            // state: what it puts right is on the far side of a MIDI cable and
-            // livemix cannot see it, so there is nothing for the button to
-            // report back — and a light that could not be put out would be the
-            // control lying about itself.
-            //
-            // It reads the same whether or not livemix believes a note is
-            // playing, which is the one thing about it that has to be true. It
-            // is reached for when the desk is already wrong, and a control that
-            // dimmed itself when the tracker said there was nothing to stop
-            // would be inert in exactly the case where the tracker is what
-            // broke.
+            // Always there and never lit: a panic is a press rather than a state, and
+            // what it puts right is on the far side of a cable livemix cannot see.
+            // It reads the same whether or not livemix believes a note is playing,
+            // since it is reached for when the tracker is what broke.
             ControlAddress::Global { control } => Some(Reading {
                 position: 0,
                 min: 0,
@@ -260,12 +182,6 @@ impl ControlAddressExt for ControlAddress {
     /// Move it, in the same integer steps [`Self::read`] answers with, so a
     /// widget never converts a unit. Every conversion stays in [`crate::gain`]
     /// and [`crate::param`] with this as their only caller here.
-    ///
-    /// Whatever this control is *beside* is read out of the model now rather
-    /// than taken from a [`Reading`] captured when the cell was drawn. Gain,
-    /// mute and solo travel together in one request, so a mute written against
-    /// a gain the hand has since moved past would put the fader back — the
-    /// documented failure where pressing solo restates a stale gain.
     fn write(self, global: &Global, position: i32) {
         match self {
             ControlAddress::Strip { strip, control } => {
@@ -311,9 +227,6 @@ impl ControlAddressExt for ControlAddress {
     }
 
     /// What this control wears when the cell holding it says nothing.
-    ///
-    /// Pure: it depends on what the control *is*, never on what it is worth, so
-    /// a cell does not change shape as the mix moves.
     fn default_widget(self) -> Widget {
         match self {
             ControlAddress::Strip { strip: _, control } => match control {
@@ -415,13 +328,6 @@ impl ControlAddressExt for ControlAddress {
 
     /// The descriptor behind a parameter address, resolved against whichever
     /// plugin kind can carry that key.
-    ///
-    /// Answered from the descriptor tables rather than from the model, so it
-    /// holds for a cell drawn before its plugin has arrived. Where two kinds
-    /// spell a parameter the same the first is taken, which is what makes this
-    /// safe only for the questions that do not depend on the range — the *shape*
-    /// of the control rather than its travel. [`Self::read`] resolves against
-    /// the live plugin, which is where the range comes from.
     fn unit(self) -> Option<Unit> {
         let ControlAddress::Param {
             host: _,
@@ -440,11 +346,6 @@ impl ControlAddressExt for ControlAddress {
     }
 
     /// Whether a change naming one port is one this control draws from.
-    ///
-    /// Asked *before* anything is read, which is the whole point: a bus's change
-    /// notice fires for every send feeding it, so a surface of cells that all
-    /// re-read on every notice is the twenty-four-rereads-per-tick problem
-    /// [`crate::components::Strip`] already avoids this way.
     fn watches_port(self, change: Change<PortId>) -> bool {
         let Change::One(id) = change else {
             return true;
@@ -518,63 +419,20 @@ impl ControlAddressExt for ControlAddress {
 /// it. See [`ControlAddress::read`] for why it is one value.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Reading {
-    /// The position, in the integer steps this control is worked in.
     pub(crate) position: i32,
     pub(crate) min: i32,
     pub(crate) max: i32,
-    /// Where a double-click returns to, and what the control reads as neutral
-    /// when it colours itself.
     pub(crate) detent: i32,
-    /// What this position reads as, already in the control's own unit.
     pub(crate) text: String,
-    /// Whether it is lit, for the controls that switch rather than sweep.
     pub(crate) on: bool,
-    /// What the control is called, on a cell with room for a word. Carried here
-    /// rather than read at render time because it comes from a different part of
-    /// the model than the value does, and a redraw check can only see what it
-    /// holds.
     pub(crate) label: String,
-    /// How many meters the strip behind this control has, which is one per
-    /// channel — and `0` for a control with no strip behind it at all, which is
-    /// every plugin parameter. A fader is drawn with its meters exactly as the
-    /// mixer draws one, so this is as much a part of what a cell looks like as
-    /// the position is, and it is here for the same reason everything else is:
-    /// a redraw check can only see what it holds.
     pub(crate) channels: usize,
-    /// Whether the strip behind this control carries MIDI, which decides how its
-    /// meters read a level; see `MeterProps::midi`.
-    ///
-    /// Here beside `channels` and filled in the same place for the same reason:
-    /// it is a fact about the strip rather than about the control, and a redraw
-    /// check can only see what the reading holds.
-    ///
-    /// **A surface cell drew an audio meter for a MIDI strip until this
-    /// existed**, while the very same strip in the mixer drew the flat yellow
-    /// band — the two views of one control disagreeing about what it carries,
-    /// which is the drift `StripTarget` exists to have ended.
     pub(crate) midi: bool,
-    /// Whether it carries samples, which is drawn as the ordinary bar.
-    ///
-    /// **Two flags rather than one**, for the reason `Strip`'s `Look` has two:
-    /// a channel may come to carry both, and asking "MIDI *or* audio" has no
-    /// answer for an instrument. Nothing produces that yet, so these are always
-    /// opposites today.
     pub(crate) audio: bool,
-    /// How a knob drawn for this control prints its position, or `None` for one
-    /// with no continuous travel to print. A cell asked to draw a knob for such
-    /// a control falls back to the bare readout rather than turning a switch
-    /// into a dial — which [`ControlAddress::widgets`] already refuses to offer,
-    /// so this only catches a cell stored by some other build.
     pub(crate) readout: Option<Readout>,
 }
 
 /// The surface's name for a strip an address names.
-///
-/// The other half of [`StripTarget::strip`], and total in this direction too:
-/// every strip an address can name is one the surface draws. What it cannot say
-/// is which *route* was pressed to reach it, and it does not have to — a control
-/// on a direct out is the source strip's control, which is the normalizing
-/// `StripTarget::strip` already did on the way in.
 fn strip_target(strip: ControlStrip) -> StripTarget {
     match strip {
         ControlStrip::Port {
@@ -588,12 +446,6 @@ fn strip_target(strip: ControlStrip) -> StripTarget {
 }
 
 /// The tap points this strip offers.
-///
-/// Four where there are chains for a point to sit either side of, and the two
-/// fader-relative ones otherwise — which is the same question
-/// [`crate::components::insertion_toggle`] and `fader_toggle` are told apart by,
-/// asked here so a cell and the strip's own menu cannot come to offer different
-/// places.
 fn tap_points(target: StripTarget) -> &'static [Insertion] {
     static AROUND_CHAINS: [Insertion; 4] = Insertion::ALL;
     static FADER_ONLY: [Insertion; 2] = Insertion::CHAINS;
@@ -611,11 +463,6 @@ fn tap_points(target: StripTarget) -> &'static [Insertion] {
 }
 
 /// A boolean control's reading, said once for the eight of them.
-///
-/// Every one of these leaves `channels` at nothing and [`read_strip`] fills it
-/// in once per strip, which is where it is known: it is a fact about the strip
-/// the control sits on rather than about the control, and stating it in each of
-/// the five constructors below would be stating it five times.
 fn switch(on: bool, label: String) -> Reading {
     Reading {
         position: i32::from(on),
@@ -710,11 +557,6 @@ fn tap_reading(target: StripTarget, meter: Insertion, label: String) -> Reading 
 }
 
 /// Read one control off one strip.
-///
-/// Every arm that answers `None` is a control the strip does not carry, which is
-/// what a cell draws as a placeholder rather than as a defaulted zero: a DCA has
-/// no trim to be at unity, and saying it does would be a lie a fader is happy to
-/// tell.
 fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Option<Reading> {
     match target {
         StripTarget::Port(direction, port_id) => {
@@ -840,23 +682,15 @@ fn read_strip(global: &Global, target: StripTarget, control: StripControl) -> Op
                 ..reading
             })
         }
-        // **A route carries no control at all**, so a surface can hold no cell
-        // for one: it has no fader, no mute, no solo, no analyzer and no tap
-        // point, and the one thing it does have — whether it is wired — is not a
-        // `StripControl`. None of its buttons is right-clickable onto a surface
-        // for exactly that reason, so this is never reached from a press; it is
-        // reached from a *stored* cell, which is why the honest answer is that
-        // there is nothing to read rather than a defaulted zero.
+        // A route carries no control at all, so a surface can hold no cell for one:
+        // the one thing it has, whether it is wired, is not a `StripControl`. Never
+        // reached from a press, only from a stored cell, so the honest answer is
+        // that there is nothing to read rather than a defaulted zero.
         StripTarget::BusOut(..) | StripTarget::Direct(..) => None,
     }
 }
 
 /// Write one control on one strip.
-///
-/// The fader trio reads the other two out of the model as it writes, for the
-/// reason [`ControlAddress::write`] states. Everything else is a mutator of its
-/// own on [`Global`], which is where the knowledge of how a change is applied,
-/// announced and sent already lives — this only chooses between them.
 fn write_strip(global: &Global, target: StripTarget, control: StripControl, position: i32) {
     // **A route has no fader**, so the four controls below that name one simply
     // do not act. A surface cannot hold a cell for one either — a route is not
@@ -971,41 +805,13 @@ fn write_strip(global: &Global, target: StripTarget, control: StripControl, posi
 }
 
 /// What one control *is*, in the three lengths the application asks for it.
-///
-/// **A cell has to say what it holds.** A strip says it by where a control
-/// stands — a knob at the head of the strip under a name band is that strip's
-/// trim, and nothing else it could be — where a surface is a grid of squares
-/// somebody arranged, and two of them borrowed from one strip read as the same
-/// control drawn twice. So a borrowed control carries its own name, and it is
-/// the mixer's: the caption under a knob on a surface is the caption under the
-/// same knob on the strip it came from.
-///
-/// One function for all three because they are one answer at different lengths,
-/// and a control named in three places is a control that comes to be called
-/// three things.
 pub(crate) struct Named {
-    /// The few characters a knob prints under its dial — `TRIM`, `BAL`,
-    /// `FADER` — which is exactly what the mixer's own knobs print. `None` for
-    /// a control no knob is drawn for, where the cell falls back to the reading.
     pub(crate) caption: Option<AttrValue>,
-    /// A word for it, which heads a menu about it and titles the knob.
     pub(crate) name: AttrValue,
-    /// The sentence saying what it does and what moving it costs.
-    ///
-    /// Carried *behind* a menu's heading rather than across it: a popover is
-    /// sized by what is in it, and a sentence explaining a row of buttons is
-    /// several times wider than the buttons. See [`crate::ui::ContextMenu`]'s
-    /// `help`.
     pub(crate) hint: AttrValue,
 }
 
 /// What a control is called. See [`Named`].
-///
-/// The words are the ones already on the strip wherever the strip has one —
-/// `strip-mute`, `config-monitor`, `strip-polarity-title` — because a second key
-/// saying *Mute* is a second key that can be translated differently, which is
-/// the argument [`Control`] holds its `l10n` under. Only the controls the strip
-/// names with a sentence rather than a word needed one of their own.
 pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Named {
     let (target, control) = match address {
         ControlAddress::Strip {
@@ -1098,11 +904,6 @@ pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Nam
 }
 
 /// What one channel of a strip is called.
-///
-/// Lifted out of the strip's polarity buttons so a control borrowed onto a
-/// surface is about the same channel by the same word. A layout wider than a
-/// pair has no side to name, so it is numbered instead — from one, because that
-/// is how the rest of the application counts channels to a reader.
 pub(crate) fn channel_name(channels: usize, channel: usize, l10n: &L10n) -> AttrValue {
     if channels > 2 {
         return AttrValue::from(
@@ -1127,18 +928,6 @@ struct Face {
 }
 
 /// The strip's own drawing of one control.
-///
-/// One answer for both surfaces, which is the whole claim a control surface
-/// makes: a mute on a surface and the mute on the strip it was taken from are
-/// one control, not two pictures of one value. Drawn any other way there are two
-/// drawings to keep in step, and the pair drift — which is the argument [`Block`]
-/// itself was lifted out of [`crate::components::Strip`] under, and the reason
-/// the tints it is drawn with moved out of the mixer's stylesheet with it.
-///
-/// The *purpose class* is what is shared and the `data-test` is not: a class is
-/// a styling decision, where a test name is a promise to a browser test. So a
-/// cell is still `control-toggle` to whatever finds it, and is tinted as the
-/// mute it is.
 fn face(address: ControlAddress, look: &Reading, l10n: &L10n) -> Face {
     /// The value and nothing else, for a control livemix draws no button of its
     /// own for anywhere: every plugin parameter, and anything a stored cell from
@@ -1213,12 +1002,10 @@ fn face(address: ControlAddress, look: &Reading, l10n: &L10n) -> Face {
                 "ellipsis-horizontal-circle"
             },
         ),
-        // The tap glyph *is* the answer: the same strip drawn four ways, with
-        // the caret where the point is. So the button says where it reads
-        // without being pressed, exactly as it does on a strip — which is the
-        // one control here whose picture depends on what it is worth, and the
-        // reason this is resolved against the points rather than against the
-        // reading's text.
+        // The tap glyph is the answer: the same strip drawn four ways with the caret
+        // where the point is, so the button says where it reads without being
+        // pressed. The one control here whose picture depends on its value, hence
+        // resolving against the points rather than the reading's text.
         StripControl::Tap => Face {
             class: "meter-tap",
             title,
@@ -1235,16 +1022,6 @@ fn face(address: ControlAddress, look: &Reading, l10n: &L10n) -> Face {
 }
 
 /// The meters beside a borrowed control, in one run to its right.
-///
-/// The meters are the *strip's*, not the control's: what is being read is the
-/// signal the control sits on. A strip nothing passes through keeps them and
-/// dims them, for the reason the mixer does — a fader is read by how far up its
-/// own meter the bar is, and the scale goes with the meter.
-///
-/// **The same run the mixer draws**, down to the mono strip's single wide bar;
-/// see `components::Strip` for why they are all on one side. A surface cell and
-/// a strip are two drawings of one control, and a meter that stood somewhere
-/// else on one of them would be the pair disagreeing about what a channel is.
 fn meters(target: StripTarget, channels: usize, midi: bool, audio: bool) -> Html {
     let dim = classes!((!target.signal()).then_some("unavailable"));
 
@@ -1276,19 +1053,9 @@ fn meters(target: StripTarget, channels: usize, midi: bool, audio: bool) -> Html
 }
 
 /// One borrowed control, drawn on a surface that is not its own.
-///
-/// Three props, for the reason [`crate::components::Strip`] has three: a cell is
-/// *told* which control it is and how it is drawn, and reads everything else out
-/// of the model against that. Being handed the value instead would mean the
-/// surface knowing, per cell, what that control means and how to write it — two
-/// places knowing what a mute is, which is the drift `StripTarget` exists to
-/// have ended.
 pub(crate) struct Control {
     global: Global,
     _global_handle: ContextHandle<Global>,
-    /// What the buttons are called, and the two of them whose whole label is a
-    /// word — a mute's `M` and a solo's `S`, which are the strip's own strings
-    /// rather than a second pair that could be translated differently.
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     _ports: Listener<Change<PortId>>,
@@ -1296,32 +1063,16 @@ pub(crate) struct Control {
     _dcas: Listener<Change<DcaId>>,
     _plugins: Listener<Change<ChainHost>>,
     _midi_learn: Listener<()>,
-    /// Whether livemix is waiting for a control surface to move, aimed here.
-    ///
-    /// The cell is the only feedback there is while armed, on purpose: a modal
-    /// would cover the mixer, and what somebody needs to see is *which* control
-    /// is waiting, which is a thing only the control can say.
     learning: bool,
-    /// Everything `view` draws, compared against the model to decide a redraw.
-    /// Everything, for the reason `Strip::Look` states: a value read straight
-    /// out of the model at render time is one this comparison cannot see.
     look: Option<Reading>,
-    /// The position under the hand, which is ahead of the model for the whole of
-    /// a drag. See [`Knob`].
     knob: Knob<i32>,
     presses: Presses,
 }
 
 pub(crate) enum ControlMsg {
-    /// The model moved, somewhere this cell might be reading from.
     Changed,
-    /// A position this cell has been moved to.
     Set(i32),
-    /// Flip whatever this control switches. Carries what it is *on* rather than
-    /// what it would set, so the callback is built once and never rebuilt.
     Toggle,
-    /// Step to the next place, wrapping. What a button does to a tap point or a
-    /// choice, which are places rather than a travel.
     Step,
     SetGlobal(Global),
     SetL10n(L10n),
@@ -1346,15 +1097,8 @@ impl Presses {
 
 #[derive(Properties, Clone, Copy, PartialEq)]
 pub(crate) struct ControlProps {
-    /// Which control this is. Everything else is read against it.
     pub(crate) address: ControlAddress,
-    /// What it is drawn as, already resolved by the caller against the cell's
-    /// override and the address's default — so this never has to ask what it
-    /// would otherwise be.
     pub(crate) widget: Widget,
-    /// Whether it can be worked. A surface being *arranged* renders every cell
-    /// inert, which is what stops a press being both a fader move and a cell
-    /// move at once.
     #[prop_or_default]
     pub(crate) disabled: bool,
 }
@@ -1649,10 +1393,6 @@ impl Component for Control {
 
 impl Control {
     /// Re-read the model, reporting whether anything this cell draws has moved.
-    ///
-    /// The position is *offered* to the knob rather than assigned: a value of
-    /// ours coming back is the model catching up, and anything else arriving
-    /// mid-drag is somewhere the control has already been.
     fn reread(&mut self, ctx: &Context<Self>) -> bool {
         let address = ctx.props().address;
         let look = address.read(&self.global);
@@ -1684,11 +1424,6 @@ fn learning(global: &Global, address: ControlAddress) -> bool {
 }
 
 /// What a control of the desk is called.
-///
-/// Not out of the string table, which is the arrangement a plugin parameter is
-/// already on and for the same reason: the name goes into a [`Reading`], and a
-/// reading is taken where there is no localizer to hand. One word, spelled here,
-/// so the cell label and the menu heading cannot come to disagree.
 pub(crate) fn global_label(control: api::GlobalControl) -> &'static str {
     match control {
         api::GlobalControl::MidiPanic => "Panic",
