@@ -1,33 +1,20 @@
 //! Two mixers, in one process, joined by a real socket.
 //!
-//! # Why this exists at all
-//!
 //! Everything under `network` is tested by handing one end's output to the other
-//! end's input directly, which is right for what each piece decides and says
-//! nothing about the piece that carries it. The conversation — greet, offer,
-//! restate, carry, withdraw, reconnect — is the part with the *ordering* in it,
-//! and ordering is exactly what a direct call cannot get wrong.
+//! end's input directly, which says nothing about ordering — and the conversation
+//! (greet, offer, restate, carry, withdraw, reconnect) is where the ordering is.
+//! The one bug this feature shipped with was of that kind: the dialling end
+//! registered its listeners after the greeting, so the far end's first
+//! restatement was a race, and every piece was correct.
 //!
-//! The one bug this whole feature shipped with was of that kind: the dialling end
-//! registered its broadcast listeners after the greeting, so the far end's first
-//! restatement of what it offered was a race. Every piece was correct. Nothing
-//! that tested a piece could have found it.
+//! The browser suite runs its servers `without_audio`, so there is no signal to
+//! put into a port. This is the same two machines with the mixer left out, which
+//! is what lets it reach in and say what the engine holds.
 //!
-//! # Why not the browser suite
-//!
-//! That one drives two whole livemixes and is the right place for what a person
-//! sees, but it runs its servers `without_audio`: no cycle runs, so there is no
-//! signal to put into a port and nothing to assert about what came out. This is
-//! the same two machines with the mixer left out — which is what makes it able to
-//! reach in and say what the engine holds.
-//!
-//! # What is real here and what is not
-//!
-//! Real: the axum router, the `/peer` route, the websocket, the greeting, the
-//! key, the protocol crate, both engines, and the link task with its own
-//! reconnection. Not real: the audio thread. What a cycle would have written into
-//! a handover is written by the test instead, which is the same seam the mixer
-//! meets and the reason it can be.
+//! Real here: the axum router, the `/peer` route, the websocket, the greeting,
+//! the key, the protocol crate, both engines, and the link task with its own
+//! reconnection. Not real: the audio thread — what a cycle would write into a
+//! handover is written by the test instead.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -44,35 +31,16 @@ use crate::shared::Shared;
 use crate::web::PeerState;
 
 /// How long a test waits for something the two ends have to agree on.
-///
-/// Generous, because what is being waited for crosses a socket and a runtime
-/// this machine is also building on: a timeout tuned to a quiet laptop is a test
-/// that fails on a busy one for a reason that has nothing to do with livemix.
 const PATIENCE: Duration = Duration::from_secs(5);
 
 /// One livemix, as much of it as a link needs.
 pub(crate) struct Machine {
     pub(crate) shared: Shared,
     pub(crate) engine: Arc<Engine>,
-    /// Where its `/peer` route is listening, once it is.
     pub(crate) address: SocketAddr,
-    /// What the far end has to present to be let in.
     pub(crate) key: String,
-    /// The socket this machine takes datagrams on, while it takes any.
     datagrams: Option<AbortOnDrop>,
-    /// What its links offer a far end, standing in for `network::taking`.
-    ///
-    /// The harness binds its own socket rather than running that supervisor, so
-    /// this is where the port it picked is published. Held here rather than
-    /// handed out, because a watch with no sender left alive is one whose
-    /// receivers see it close.
     offer: tokio::sync::watch::Sender<Option<u16>>,
-    /// The server, while there is one.
-    ///
-    /// An `Option` because a machine can be stopped and started again on the
-    /// same address, which is what a far end going away and coming back *is*:
-    /// keeping the address and the state is what makes it the same machine
-    /// rather than a different one answering.
     server: Option<Running>,
 }
 
@@ -88,8 +56,6 @@ impl Drop for AbortOnDrop {
 /// One running `/peer` server.
 struct Running {
     task: JoinHandle<()>,
-    /// Trips when the machine stops, so an upgraded socket goes with the router
-    /// that made it — the same guard `web::Closing` is.
     closing: tokio::sync::watch::Sender<bool>,
 }
 
@@ -102,10 +68,6 @@ impl Drop for Running {
 
 impl Machine {
     /// Stand one up on a port the operating system picked.
-    ///
-    /// A port nobody chose, because two of these run at once in one test and a
-    /// number written here would be a test that fails when another one is
-    /// running beside it.
     pub(crate) async fn start() -> Result<Machine> {
         let config = crate::config::Config::new();
         let shared = Shared::from_config(&config).context("standing up shared state")?;
@@ -146,13 +108,10 @@ impl Machine {
 
         let address = listener.local_addr().context("reading the bound address")?;
 
-        // With the connection info, because `/peer` reads where a caller is
-        // reaching it from: that address is the only one datagrams are ever sent
-        // to. See `peer::serve::handler`.
-        // Told not to wait, for the reason the server itself is; see
-        // `web::serve`. Inlined rather than behind a helper because the
-        // connection info is implemented for the *concrete* wrapper, so a
-        // helper's `impl Listener` loses exactly what the route needs.
+        // With the connection info, since `/peer` reads where a caller is reaching
+        // it from and that is the only address datagrams are sent to. Told not to
+        // wait, as the server is. Inlined rather than behind a helper, whose
+        // `impl Listener` would lose the concrete wrapper the route needs.
         let listener = listener.tap_io(|stream| {
             let _ = stream.set_nodelay(true);
         });
@@ -174,19 +133,11 @@ impl Machine {
     }
 
     /// Take this machine's server away, leaving everything it knows.
-    ///
-    /// **What a far end going away actually is**, and the only honest way to
-    /// produce one: a link that is *told* the other end has gone is a link being
-    /// handed the answer these tests exist to check it works out.
     pub(crate) fn stop(&mut self) {
         self.server = None;
     }
 
     /// Put it back, on the address it had.
-    ///
-    /// The same address and the same state, which is what makes it the same
-    /// machine rather than a different one answering: a link comes back to the
-    /// key it was joined with and the ports it was offered.
     pub(crate) async fn start_again(&mut self) -> Result<()> {
         let (closing, closed) = tokio::sync::watch::channel(false);
 
@@ -228,12 +179,6 @@ impl Machine {
     }
 
     /// Put a MIDI port on this desk, and answer what it is called.
-    ///
-    /// The name rather than the identifier, because the name is what crosses: an
-    /// offer carries the offering end's own word for a port, and the far end has
-    /// no way to say anything about the identifier behind it. Which is the whole
-    /// point — a test that looked one up by identifier would be reaching across
-    /// a boundary the feature does not have.
     pub(crate) fn add_midi_port(&self, direction: api::Direction) -> String {
         let state = self.shared.shared();
         state.add_port(direction, api::Kind::Mono, api::Signal::Midi);
@@ -249,9 +194,6 @@ impl Machine {
     }
 
     /// Which stream one of *this* machine's own ports is offered on, by name.
-    ///
-    /// `None` until the offer has been made, which is what a test waits on: an
-    /// offer goes out on the link's own clock rather than when the port appears.
     pub(crate) fn offered_as(&self, name: &str) -> Option<crate::network::Stream> {
         let state = self.shared.shared();
         let ports = state.ports().lock();
@@ -272,11 +214,6 @@ impl Machine {
 
     /// Which stream a port the *far* end offered arrived on, by the name it was
     /// offered under.
-    ///
-    /// Found the way the thing that wires one finds it: a port in the patchbay,
-    /// matched on what it says about itself, turned into a stream by the engine.
-    /// A test that reached into the tables directly would be testing a lookup
-    /// nothing uses.
     pub(crate) fn heard_as(&self, name: &str) -> Option<crate::network::Stream> {
         let state = self.shared.shared();
         let ports = state.graph_ports().lock();
@@ -291,11 +228,6 @@ impl Machine {
     }
 
     /// Say what this desk's graph is running at.
-    ///
-    /// **Audio is not offered until the graph has said**, because an offer made
-    /// against a guessed rate is one the far end refuses and then has to be told
-    /// about again. There is no audio thread here, so the test says it — which
-    /// is the same seam the backend writes through.
     pub(crate) fn clocked_at(&self, rate: u32, frames: u32) {
         let state = self.shared.shared();
         state.set_graph_rate(rate);
@@ -318,14 +250,6 @@ impl Machine {
     }
 
     /// Take datagrams on a port the operating system picked, and answer which.
-    ///
-    /// Bound *before* the port is stored, because the number is the socket's to
-    /// tell us: a test that picked one would be a test that fails when something
-    /// else on the machine picked the same. This is the same two steps the
-    /// application takes, in the same order.
-    ///
-    /// Must be called before joining, since where a machine takes datagrams is
-    /// settled in one exchange as the link comes up.
     pub(crate) async fn take_datagrams(&mut self) -> Result<u16> {
         let socket = crate::network::bind(None, Some(0))
             .await
@@ -348,10 +272,6 @@ impl Machine {
     }
 
     /// Say this machine takes datagrams on `port`, binding nothing.
-    ///
-    /// What a firewall that drops them looks like from the far end: a port
-    /// offered, nothing listening, and no way for either end to be told — which
-    /// is the case the whole fallback exists for.
     pub(crate) fn say_datagrams(&self, port: Option<u16>) {
         let state = self.shared.shared();
         let mut config = state.peer_config();
@@ -391,12 +311,6 @@ impl Machine {
     /// Put a controller on this desk and share it, answering the control
     /// port it is heard on — which is what the far end takes up and what every
     /// mapping over there names.
-    ///
-    /// **A controller, and the two ports it is joined to.** A controller is a
-    /// controller: the ports are how it is heard and told, the connections are
-    /// what make them its, and the share flag on the controller is what puts it
-    /// on the wire. A feedback connection is what "it has motors" means, and so
-    /// what makes driving it something to offer at all.
     pub(crate) fn share_controller(&self, name: &str) -> api::ControllerId {
         use crate::shared::midi_testing;
 
@@ -421,11 +335,6 @@ impl Machine {
 
     /// Take up a controller another machine is sharing, and answer the control
     /// port this desk will hear it on.
-    ///
-    /// **A control port somebody made, which is what the settings page now
-    /// asks for.** This used to draw a random identifier, which was safe while
-    /// what it named was a device; everything downstream names a port, and a
-    /// port is something on the desk.
     pub(crate) fn take_up(&self, device: &api::SharedDevice) -> api::ControllerId {
         let local =
             crate::shared::midi_testing::own(&self.shared.shared(), api::MidiProtocol::Raw, None, None);
@@ -465,10 +374,6 @@ impl Machine {
 
     /// Dial `far` from this machine, and keep the link up until the answer is
     /// dropped.
-    ///
-    /// A link rather than the supervisor, because a test says which machines are
-    /// joined rather than storing rows and waiting for a pass to notice: what
-    /// the pass does is asserted where it is decided.
     pub(crate) fn join(&self, far: &Machine) -> Link {
         let id = api::PeerId::random();
 
@@ -508,8 +413,6 @@ impl Machine {
 
 /// One dialled link, for as long as it is held.
 pub(crate) struct Link {
-    /// This machine's own name for it, which is what its state is reported
-    /// under.
     pub(crate) id: api::PeerId,
     task: JoinHandle<()>,
 }
@@ -523,19 +426,10 @@ impl Drop for Link {
 }
 
 /// How long one run takes to cross, over many runs.
-///
-/// **The worst one, not the average**, because what a person hears is the worst
-/// one: a path that is quick nine times in ten and slow once is a path with an
-/// audible fault in it, and an average hides exactly that.
 pub(crate) struct Crossing {
     pub(crate) worst: Duration,
     pub(crate) total: Duration,
     pub(crate) runs: u32,
-    /// The very first one, kept apart.
-    ///
-    /// A cost paid once while a link warms up is a different problem from one
-    /// paid on every run, and an aggregate that mixed them would hide whichever
-    /// of the two is actually there.
     pub(crate) first: Duration,
 }
 
@@ -559,10 +453,6 @@ impl core::fmt::Display for Crossing {
 }
 
 /// Send `runs` runs one at a time, waiting for each, and say how long they took.
-///
-/// One at a time on purpose: what is being measured is how long a run takes to
-/// get there, and a pipeline of them measures throughput instead — which is not
-/// what a desk is waiting on.
 pub(crate) async fn crossing(
     engine: &Engine,
     tx: &mut crate::network::Sender,
@@ -612,21 +502,12 @@ pub(crate) async fn crossing(
 }
 
 /// Wait until `f` answers true, or fail saying what was being waited for.
-///
-/// Polled rather than woken, because what is being waited for is two machines
-/// agreeing and there is no one signal that means it: the alternative is a
-/// notification per thing a test might want, invented for the test.
 pub(crate) async fn until(what: &str, mut f: impl FnMut() -> bool) {
     let deadline = tokio::time::Instant::now() + PATIENCE;
 
-    // **Yield before sleeping**, because a timer is what a latency measurement
-    // would otherwise be quantised by: tokio's rounds up to about a millisecond,
-    // so a test that slept between polls could not see anything faster than that
-    // and would report the timer's granularity as though it were livemix's.
-    //
-    // A few hundred turns is worth microseconds of spinning and covers anything
-    // this is timing; after that it is waiting for something slow and a sleep is
-    // the polite way to do it.
+    // Yield before sleeping, or the measurement is quantised by tokio's timer,
+    // which rounds up to about a millisecond. A few hundred turns covers anything
+    // this is timing; after that it is waiting for something slow.
     for _ in 0..50_000 {
         if f() {
             return;
@@ -647,17 +528,9 @@ pub(crate) async fn until(what: &str, mut f: impl FnMut() -> bool) {
 }
 
 /// Two machines, joined both ways round.
-///
-/// **One dials and one answers, and that difference is the point of returning
-/// both.** A link is symmetric once it is up, and the only way to know that is
-/// true is to assert the same things from each end.
 pub(crate) struct Joined {
     pub(crate) dialling: Machine,
     pub(crate) answering: Machine,
-    /// Held, because dropping it takes the link down; see [`Link`].
-    ///
-    /// Never read, and that is what it is for: a test that let this go would be
-    /// a test whose link went away underneath it.
     #[allow(dead_code, reason = "held so the link outlives the test")]
     pub(crate) link: Link,
 }
@@ -723,12 +596,6 @@ mod tests {
     /// conversation rather than the pieces: the pieces are covered, and what
     /// this says is that they happen in an order that works — which is the only
     /// thing a socket adds and the only thing a direct call cannot get wrong.
-    ///
-    /// Read through the seam the bridge reads through, deliberately. The sending
-    /// end takes the writing half of its own offer and the receiving end claims
-    /// the reading half of what it heard, which is what the control plane does
-    /// on each side; a test that reached into the tables would be asserting a
-    /// path nothing takes.
     #[tokio::test]
     async fn a_run_crosses_a_real_socket() {
         let joined = Joined::start().await.expect("two machines");
@@ -848,27 +715,6 @@ mod tests {
     }
 
     /// **The far end's *first* restatement is heard.**
-    ///
-    /// The regression for the one bug this feature shipped with: the dialling
-    /// end used to register its broadcast listeners *after* the greeting, and a
-    /// broadcast reaches nobody who is not already listening. The far end
-    /// restates everything the moment it has welcomed somebody, so what was lost
-    /// was the first statement of what it offers — and the next one comes only
-    /// when something over there moves, which may be never.
-    ///
-    /// **Set up so that never is the case.** The answering machine has its port
-    /// before the link exists and nothing touches it afterwards, so there is
-    /// exactly one restatement to hear. A test that added the port after the
-    /// link came up would pass either way, because adding it is itself the thing
-    /// that moves.
-    ///
-    /// Checked by hand against the old order, which is the only way to know a
-    /// regression test regresses: with the listeners moved back after the
-    /// greeting this times out, and it does so because the far end now says what
-    /// it offers *in the same breath as the welcome* rather than on the next
-    /// turn of a clock. While the statement waited on a tick the race was two
-    /// milliseconds wide and one process always won it — which is to say the
-    /// test would have passed either way, and been a test of nothing.
     #[tokio::test]
     async fn the_first_restatement_is_heard() {
         let answering = super::Machine::start().await.expect("a machine");
@@ -904,15 +750,6 @@ mod tests {
     }
 
     /// **A link that comes back is a new conversation.**
-    ///
-    /// A reconnection is not a pause. Whatever a stream meant on the socket that
-    /// dropped it does not mean now, so the identifiers are new and the
-    /// handovers start empty — which is what stops a chord that was in flight
-    /// when the far end went from arriving after it came back, minutes later, as
-    /// music from a moment that has passed.
-    ///
-    /// What survives is what is *stored*: the row, and so the link itself, which
-    /// comes back on its own with nobody re-configuring anything.
     #[tokio::test]
     async fn a_link_that_comes_back_is_a_new_conversation() {
         let mut answering = super::Machine::start().await.expect("a machine");
@@ -986,21 +823,6 @@ mod tests {
     }
 
     /// **A run put in after the far end came back comes out the other side.**
-    ///
-    /// The two tests above stop either side of this gap and nothing joined
-    /// them: [`a_run_crosses_a_real_socket`] carries a run over a link that was
-    /// never interrupted, and
-    /// [`a_link_that_comes_back_is_a_new_conversation`] asserts what does *not*
-    /// arrive across an outage. So what was covered was silence before the
-    /// reconnection and silence after it, and nothing said the thing a person
-    /// actually cares about: that it works again.
-    ///
-    /// **The point is the stored rule surviving, not the link surviving.** The
-    /// link is pinned elsewhere. A reconnection hands out a new `LinkId` and
-    /// renumbers streams from one, so a rule naming the far end's port has to
-    /// resolve *through that renumbering* to a pipe that carries — and every
-    /// identifier it was written against is stale by then. A test that reached
-    /// for the old offer would be asserting the conversation that ended.
     #[tokio::test]
     async fn a_rule_still_carries_after_the_far_end_comes_back() {
         let mut answering = super::Machine::start().await.expect("a machine");
@@ -1077,13 +899,6 @@ mod tests {
 
     /// **A socket that has gone takes its box out of the patchbay; a peer that
     /// is merely down keeps it.**
-    ///
-    /// Two rules that look alike and are opposite, and the difference is which
-    /// end is asking. The end that *dialled* keeps the ports, because it has a
-    /// row: a rule naming one has to survive the far end being switched off, or
-    /// a network hiccup silently unpatches a desk. The end that *answered* never
-    /// configured anything, so when the socket goes there is nothing left for
-    /// its ports to belong to.
     #[tokio::test]
     async fn a_socket_that_has_gone_takes_its_box_with_it() {
         let answering = super::Machine::start().await.expect("a machine");
@@ -1172,12 +987,6 @@ mod tests {
     }
 
     /// **A controller on one machine moves a fader on another, over a socket.**
-    ///
-    /// The arc the whole feature is for, with a network in the middle: shared on
-    /// one desk, taken up on the other, learned onto a control there, and moved.
-    /// What crosses is a *device* rather than a signal — the events with the
-    /// identity still on them — which is the only form a mapping can name, and
-    /// the reason sharing exists beside wiring.
     #[tokio::test]
     async fn a_controller_on_another_machine_moves_a_fader() {
         let joined = Joined::start().await.expect("two machines");
@@ -1261,12 +1070,6 @@ mod tests {
 
     /// **Exactly one machine drives a shared controller, and both are told the
     /// same answer.**
-    ///
-    /// Two mixers with different mixes feeding one motorised controller is the case
-    /// that makes two subscribers worth having, and it is the case where the
-    /// faders visibly fight. The claim is the sharing end's to grant, so what
-    /// each subscriber draws is what it was *told* rather than what it asked
-    /// for — which is the only way two of them agree.
     #[tokio::test]
     async fn one_machine_drives_a_shared_controller() {
         let answering = super::Machine::start().await.expect("a machine");
@@ -1334,10 +1137,6 @@ mod tests {
     /// claim.** The one thing on this wire travelling toward the machine the
     /// hardware is plugged into: a motorised fader following a mix being made
     /// somewhere else.
-    ///
-    /// The refusal is checked on the *sharing* side, which is the half that
-    /// matters: a check only where it is asked for is one the asker could be
-    /// wrong about.
     #[tokio::test]
     async fn only_the_holder_can_tell_a_shared_controller_anything() {
         let joined = Joined::start().await.expect("two machines");
@@ -1392,11 +1191,6 @@ mod tests {
     }
 
     /// **A run crosses over datagrams once both ends take them.**
-    ///
-    /// The whole of mode two end to end: negotiated on the control socket,
-    /// carried on a different one, and said on the face of the link — which is
-    /// the part that matters, because a link quietly not using the fast path
-    /// looks exactly like one that is.
     #[tokio::test]
     async fn a_run_crosses_over_datagrams() {
         let mut answering = super::Machine::start().await.expect("a machine");
@@ -1443,18 +1237,6 @@ mod tests {
     }
 
     /// **And the same when it is the end that *answered* that moves.**
-    ///
-    /// The mirror of the test below, and it is a separate test rather than a
-    /// parameter because the two work by different mechanisms and only one of
-    /// them existed first. A websocket's ends are not the same shape: the
-    /// dialling end pushes a move by asking `Datagrams` again, and the answering
-    /// end cannot ask anything at all — so it broadcasts that it moved and the
-    /// dialling end asks on its behalf.
-    ///
-    /// Without that broadcast this case simply did not work, and it is half of
-    /// all links, since every link is set up from one side. It was invisible
-    /// because the visible symptom is nothing: signal keeps flowing on the
-    /// control socket and only the fast path is quietly lost.
     #[tokio::test]
     async fn a_datagram_port_moves_under_a_live_link_that_answered() {
         let mut answering = super::Machine::start().await.expect("a machine");
@@ -1523,24 +1305,6 @@ mod tests {
 
     /// **A port that moves under a live link keeps carrying**, without the link
     /// being taken down to do it.
-    ///
-    /// This is what the setting being live *means*. Before it, the socket was
-    /// bound once as livemix started and a port typed into the settings page did
-    /// nothing until the next restart; the obvious way to make it apply was to
-    /// restart the link, which takes the control socket down to fix the fast one
-    /// and is worse than the problem.
-    ///
-    /// So the moving end re-offers over the socket that is already up, and the
-    /// far end opens a new sender to the new port. What this asserts is the part
-    /// that would silently rot: that the far end acts on an offer which has
-    /// *moved* rather than only on the first one it ever saw. It opened once and
-    /// never again before this, so a re-offer was answered by an end still
-    /// sending where it always had, and signal stopped without anything saying
-    /// so.
-    ///
-    /// The link is deliberately not touched between the two crossings — no
-    /// rejoin, no reconnect — because a test that dropped it would pass against
-    /// the very implementation this exists to rule out.
     #[tokio::test]
     async fn a_datagram_port_moves_under_a_live_link() {
         let mut answering = super::Machine::start().await.expect("a machine");
@@ -1589,13 +1353,10 @@ mod tests {
 
         assert_ne!(first, second, "the port did not actually move");
 
-        // **A datagram that arrived after the move**, which is the assertion.
-        //
-        // Not that a run arrives: signal falls back to the control socket the
-        // moment datagrams stop, so a run would arrive whether or not any of
-        // this worked, and a test asserting only that passes against an
-        // implementation which never moved the port at all. This one was written
-        // that way first and did exactly that.
+        // A datagram that arrived after the move, which is the assertion. Not that
+        // a run arrives: signal falls back to the control socket the moment
+        // datagrams stop, so that would pass against an implementation which never
+        // moved the port.
         got.clear();
 
         until("a run to arrive over the moved port", || {
@@ -1628,20 +1389,6 @@ mod tests {
     }
 
     /// **A link that is losing signal says so on the face of the peer.**
-    ///
-    /// The fault this whole count exists for, and the quietest one this layer
-    /// has: a link dropping runs goes on working. Most of what it is given
-    /// arrives, and what does not comes out as a note that never sounded or a
-    /// fader that jumped — which reads as a desk behaving strangely rather than
-    /// as a network losing packets, and is the difference between an evening
-    /// spent on the wire and one spent on the mix.
-    ///
-    /// The gap is made rather than waited for: this link is carried over a
-    /// socket that does not lose anything, which is the point of it, so the only
-    /// way to have a lost run here is to hand the engine the frame that follows
-    /// one. Everything after that is the real path — the stream counts it, the
-    /// link drains it on its own clock, and it comes back out of the same call
-    /// the settings page reads.
     #[tokio::test]
     async fn a_link_that_is_losing_signal_says_so() {
         let answering = super::Machine::start().await.expect("a machine");
@@ -1713,13 +1460,6 @@ mod tests {
 
     /// **A link that is offered a port nothing is listening on goes back to the
     /// control socket, and says so.**
-    ///
-    /// The case the whole fallback exists for: a rule nobody opened, a network
-    /// that drops them. Nothing on that path is ever acknowledged, so neither
-    /// end can be *told* — only the receiving end knows, and on a quiet link it
-    /// has nothing to know it from, which is what the heartbeat is for.
-    ///
-    /// The link keeps working the whole time. What changes is only how fast.
     #[tokio::test]
     async fn a_fast_path_that_does_not_work_is_given_up_on() {
         let answering = super::Machine::start().await.expect("a machine");
@@ -1779,16 +1519,6 @@ mod tests {
     }
 
     /// **A machine that takes no datagrams itself can still send them.**
-    ///
-    /// The fast path is switched on where datagrams are *received*, so one end
-    /// may take them and the other not — a stage box feeding a mixer through a
-    /// firewall that was opened in one direction, which is the ordinary way a
-    /// firewall gets opened.
-    ///
-    /// The end with no socket of its own has nothing to watch for and must not
-    /// give up on that account: it can never receive a datagram, so a window
-    /// waiting for one would expire every time and take a working path down with
-    /// it.
     #[tokio::test]
     async fn one_end_taking_datagrams_is_enough_to_send() {
         let mut answering = super::Machine::start().await.expect("a machine");
@@ -1844,12 +1574,6 @@ mod tests {
 
     /// **A block of audio crosses a socket and comes out as the samples that
     /// went in.**
-    ///
-    /// Read and written through the same seam the cycle meets: a tap on one end
-    /// and a feed on the other, which is what the control plane builds and what
-    /// the mixer never sees behind. The samples are converted explicitly at each
-    /// end, so this also says the two machines agree about byte order — which is
-    /// a promise a link has to keep and a pointer cast would not.
     #[tokio::test]
     async fn a_block_of_audio_crosses_a_socket() {
         let answering = super::Machine::start().await.expect("a machine");
@@ -1911,10 +1635,6 @@ mod tests {
     /// **A machine running at another rate draws no port for the audio**, which
     /// is the refusal end to end: silent, wrong, or absent, and absent is the
     /// one somebody can act on.
-    ///
-    /// Its MIDI ports still cross, which is what says this is a refusal of the
-    /// offer rather than of the machine: a sequence has no rate, so there is
-    /// nothing for it to disagree about.
     #[tokio::test]
     async fn an_offer_at_another_rate_draws_no_port() {
         let answering = super::Machine::start().await.expect("a machine");
@@ -1946,14 +1666,6 @@ mod tests {
     }
 
     /// **How long a run takes to cross, said out loud.**
-    ///
-    /// Not a threshold anybody should tune against — a build machine is a busy
-    /// machine — but a number that appears in the output, so that a change which
-    /// makes this path slower is visible to whoever made it rather than
-    /// discovered on a stage.
-    ///
-    /// The bound is deliberately loose and deliberately *there*: anything past
-    /// it is not jitter, it is a mechanism.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_run_crosses_quickly() {
         let answering = super::Machine::start().await.expect("a machine");
@@ -1988,20 +1700,6 @@ mod tests {
     }
 
     /// **And how long one takes on a desk that is not nearly empty.**
-    ///
-    /// Every other measurement here is one port on one link, which is the one
-    /// shape this path is certainly quick on. What a link actually does per
-    /// wakeup is walk *every* stream leaving this machine and skip the ones
-    /// that are not its own — so the cost of a run is a function of how much
-    /// else is standing, and a desk with a stage's worth of ports on it is the
-    /// case that would show it.
-    ///
-    /// Measured rather than restructured. The walk is a compare per stream on a
-    /// map that is small by construction, and rewriting it to index by link
-    /// before knowing whether it costs anything would be an optimisation
-    /// defended against no evidence. This is the evidence, and it is cheap to
-    /// keep: if the number here ever pulls away from the one above, the walk is
-    /// what to look at first.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_loaded_desk_crosses_a_run_just_as_quickly() {
         let answering = super::Machine::start().await.expect("a machine");
@@ -2054,11 +1752,6 @@ mod tests {
 
     /// **And how long one takes over datagrams**, which is the path whose whole
     /// reason for existing is that it is quicker.
-    ///
-    /// If this is not meaningfully faster than the control socket then the fast
-    /// path is buying nothing: what it avoids is a lost packet stalling
-    /// everything behind it, and if a poll is added on top of that then the poll
-    /// is what a desk is waiting on either way.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_run_crosses_datagrams_quickly() {
         let mut answering = super::Machine::start().await.expect("a machine");
@@ -2098,12 +1791,6 @@ mod tests {
     }
 
     /// **And the same measured the other way round.**
-    ///
-    /// The two ends of a websocket are not the same shape underneath — one
-    /// dialled and one answered — and only one of the two sockets is livemix's
-    /// to configure. So the direction that leaves the *dialling* end is measured
-    /// separately, because a delay that lived only there would be invisible to
-    /// the measurement above and audible on a stage.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_run_crosses_quickly_from_the_dialling_end() {
         let answering = super::Machine::start().await.expect("a machine");
@@ -2139,16 +1826,6 @@ mod tests {
 
     /// **A machine running a different block size draws no port for the audio
     /// either.**
-    ///
-    /// The rate is not the only thing two ends have to agree about. A block is
-    /// what a cycle plays, and a feed hands one over per cycle — so a far end
-    /// producing blocks of a different length is one whose blocks arrive at the
-    /// wrong rate *and* are the wrong length when they do: too few samples is a
-    /// gap and too many is audio nobody plays.
-    ///
-    /// Refused for the same reason a rate mismatch is, and it is the same
-    /// refusal: a port that is not drawn, rather than one that is drawn and
-    /// sounds wrong.
     #[tokio::test]
     async fn an_offer_at_another_block_size_draws_no_port() {
         let answering = super::Machine::start().await.expect("a machine");
@@ -2180,18 +1857,6 @@ mod tests {
     }
 
     /// **A link made before the graph started still offers its audio.**
-    ///
-    /// The ordinary order of events on a machine that starts up: the server
-    /// listens, links come up, and the audio backend connects a moment later.
-    /// Until it does there is no rate, so there is nothing to offer audio at —
-    /// and nothing announces a clock, which is deliberate for a browser
-    /// (`web::serve` polls and compares once a second, because a reading that is
-    /// a moment late has lost nothing).
-    ///
-    /// A link is not a reading. What a stale clock costs there is audio offered
-    /// at a rate the desk is no longer running, or never offered at all — so it
-    /// compares too, which is two atomic loads on a clock it is already waking
-    /// on.
     #[tokio::test]
     async fn a_link_offers_audio_once_the_graph_has_started() {
         let answering = super::Machine::start().await.expect("a machine");
