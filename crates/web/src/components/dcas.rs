@@ -1,17 +1,4 @@
 //! DCAs: which fader is riding this strip, and which strips a fader is riding.
-//!
-//! Split two ways. [`Dcas`] is where the assignment is *made*, in the strip's
-//! edit window alongside everything else that is set once and then left alone,
-//! and [`DcaRides`] is the same membership read from the DCA's own end. Both are
-//! settings, so neither is on the strip: the surface is faders, and a question
-//! only asked while the wiring is being changed does not belong on it.
-//!
-//! This is the only way faders are ganged. Control groups did the same job from
-//! the other side (every fader in the group moved to the same place), and the
-//! trouble with that is what it leaves behind: a strip whose fader has been
-//! moved by its group says nothing about where its own hand left it. A DCA
-//! leaves every fader alone and scales what passes it, so a strip can always be
-//! read on its own.
 
 use api::{DcaId, DcaTarget};
 use yew::prelude::*;
@@ -21,28 +8,20 @@ use crate::state::Global;
 use crate::state::{Change, Listener, use_changes};
 
 pub(crate) enum Msg {
-    /// Something this component reads moved.
     Changed,
     SetL10n(L10n),
-    /// Put this strip under a DCA, or take it back out.
     Assign(DcaId, bool),
 }
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
-    /// The strip whose membership is being edited.
     pub(crate) target: DcaTarget,
 }
 
 /// The assignment editor: every DCA there is, and which of them ride this strip.
-///
-/// No button to make one here: a DCA is a strip, and a strip is made on the
-/// surface with the other strips, from the slot at the end of its run.
 pub(crate) struct Dcas {
     global: Global,
     _global_handle: ContextHandle<Global>,
-    /// What this component watches. Held because dropping a listener is how you
-    /// stop watching.
     _dcas: Listener<Change<DcaId>>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
@@ -142,9 +121,6 @@ impl Component for Dcas {
 }
 
 /// The strip a [`DcaTarget`] names, as a DCA's own edit page lists it.
-///
-/// A DCA has no strips of its own to point at, so its page is the one place the
-/// membership is read from the other end: what this fader is riding, by name.
 #[derive(Properties, PartialEq)]
 pub(crate) struct RidesProps {
     pub(crate) dca_id: DcaId,
