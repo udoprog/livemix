@@ -1,6 +1,4 @@
 /// Helper trait for dealing with raw identifiers.
-///
-/// This allows identifiers types to be used with the [`Id`] helper type.
 pub trait RawId
 where
     Self: Copy + Default,
