@@ -319,14 +319,11 @@ pod::macros::id! {
     }
 
     /// Different IO area types.
-    ///
-    /// Represents `enum spa_io_type`.
     #[example = BUFFERS]
     #[module = protocol::id]
     pub struct IoType {
         UNKNOWN,
         /// Area to exchange buffers, `struct spa_io_buffers`.
-        ///
         #[constant = libspa_sys::SPA_IO_Buffers]
         BUFFERS = 1,
         /// Expected byte range, `struct spa_io_range` (currently not used in
@@ -362,8 +359,6 @@ pod::macros::id! {
     }
 
     /// Properties for audio `SPA_TYPE_OBJECT_Format`.
-    ///
-    /// Represents `enum spa_format`.
     #[example = MEDIA_TYPE]
     #[module = protocol::id]
     pub struct Format {
@@ -476,10 +471,6 @@ pod::macros::id! {
     }
 
     /// Which side of a node or a port is meant, as an id inside a pod.
-    ///
-    /// The same two words [`crate::consts::Direction`] carries on the wire and a
-    /// separate type for the same reason every id here is one: this is what goes
-    /// *inside* a parameter object, where a direction is an `Id` like any other.
     #[example = INPUT]
     #[module = protocol::id]
     pub struct Direction {
@@ -491,11 +482,6 @@ pod::macros::id! {
     }
 
     /// The properties of a `SPA_TYPE_OBJECT_ParamPortConfig`.
-    ///
-    /// What a node says about the shape of its own ports, and what a session
-    /// manager writes to ask for another shape. A node that reports none of this
-    /// is one nothing will adapt, which for anything published as an
-    /// `Audio/Sink` or `Audio/Source` means a device nothing will link to.
     #[example = MODE]
     #[module = protocol::id]
     pub struct ParamPortConfig {
@@ -518,10 +504,6 @@ pod::macros::id! {
     }
 
     /// How a node's ports are laid out.
-    ///
-    /// livemix's own are only ever [`PortConfigMode::DSP`]: one mono plane per
-    /// channel, which is what a strip *is*. The rest are named so that a mode
-    /// asked for and refused can be said out loud.
     #[example = DSP]
     #[module = protocol::id]
     pub struct PortConfigMode {
@@ -540,10 +522,6 @@ pod::macros::id! {
 
     /// Where one channel of a layout sits, as `SPA_FORMAT_AUDIO_position`
     /// carries it.
-    ///
-    /// Only the handful livemix has layouts for. A channel outside this set is
-    /// not something the mixer can produce, so naming one would be claiming a
-    /// layout it has no fader for.
     #[example = MONO]
     #[module = protocol::id]
     pub struct AudioChannel {
@@ -784,8 +762,6 @@ pod::macros::id! {
     }
 
     /// properties for SPA_TYPE_OBJECT_ParamMeta.
-    ///
-    /// Equivalent to `enum spa_param_meta`.
     #[example = TYPE]
     #[module = protocol::id]
     pub struct ParamMeta {
@@ -799,8 +775,6 @@ pod::macros::id! {
     }
 
     /// properties for SPA_TYPE_OBJECT_ParamIO
-    ///
-    /// This corresponds to `enum spa_param_io`.
     #[example = SIZE]
     #[module = protocol::id]
     pub struct ParamIo {
@@ -814,8 +788,6 @@ pod::macros::id! {
     }
 
     /// properties for SPA_TYPE_OBJECT_ParamLatency.
-    ///
-    /// Equivalent to `enum spa_param_latency`.
     #[example = DIRECTION]
     #[module = protocol::id]
     pub struct ParamLatency {
