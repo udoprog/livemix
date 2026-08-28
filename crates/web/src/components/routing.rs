@@ -222,6 +222,9 @@ struct Line {
     label: String,
     /// What the band on it reads.
     source: SampleSource,
+    /// The surface it is an end of, where it is one. A surface's band reads a
+    /// *pair* rather than a level; see [`ChannelProps::surface`].
+    surface: Option<ControllerId>,
     /// The effect this line belongs to, where it is one of an effect's rather
     /// than one of the channel's own. Such a line is drawn as the strip's own
     /// rail draws a slot; see [`Slot`].
@@ -1442,6 +1445,7 @@ impl Routing {
                     effects: None,
                     lines: vec![Line {
                         end: End::Controller(id),
+                        surface: Some(id),
                         channel: None,
                         width: 1,
                         signal: Signal::Midi,
@@ -1480,6 +1484,7 @@ impl Routing {
         if !self.opened(Opened::Channels { host }) || width < 2 {
             return vec![Line {
                 end,
+                surface: None,
                 channel: None,
                 width,
                 signal,
@@ -1493,6 +1498,7 @@ impl Routing {
         (0..width)
             .map(|channel| Line {
                 end,
+                surface: None,
                 channel: Some(channel),
                 width,
                 signal,
@@ -1612,6 +1618,7 @@ impl Routing {
                 (0..channels)
                     .map(|channel| Line {
                         end: End::Key(effect.host, effect.id),
+                        surface: None,
                         channel: opened.then_some(channel),
                         width: effect.width,
                         // An effect runs over samples, and a MIDI strip carries
@@ -1651,6 +1658,7 @@ impl Routing {
 
                         Line {
                             end: End::Out(effect.host, effect.id, output),
+                            surface: None,
                             channel: opened.then_some(channel),
                             width: effect.width,
                             // Audio; see the detector above.
@@ -1986,20 +1994,13 @@ impl Routing {
                         onclick={(!run.head).then(|| self.narrow(ctx, run)).flatten()}
                         style={run.style}
                         source={line.source}
+                        surface={line.surface}
                         channel={line.channel}
                         midi={line.signal.is_midi()}
                         title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
                     >
                         <span class="name">{line.label.clone()}</span>
                     </Channel>
-
-                    // A surface has no signal passing through it, so the band
-                    // above draws no bar -- what it has instead is the pair
-                    // that says whether it is speaking and whether it is being
-                    // spoken to. See `controllers::SurfaceMeters`.
-                    if let End::Controller(id) = line.end {
-                        <controllers::SurfaceMeters controller={id} line=true />
-                    }
 
                     {self.ellipsis(ctx, line)}
                     {self.extras(ctx, run, false)}
@@ -2033,18 +2034,13 @@ impl Routing {
                         onclick={(!run.head).then(|| self.narrow(ctx, run)).flatten()}
                         style={run.style}
                         source={line.source}
+                        surface={line.surface}
                         channel={line.channel}
                         midi={line.signal.is_midi()}
                         title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
                     >
                         {line.label.clone()}
                     </Channel>
-
-                    // See the column head: a surface's own pair, where the
-                    // band has no signal to draw.
-                    if let End::Controller(id) = line.end {
-                        <controllers::SurfaceMeters controller={id} line=true />
-                    }
 
                     {self.ellipsis(ctx, line)}
                     {self.extras(ctx, run, false)}

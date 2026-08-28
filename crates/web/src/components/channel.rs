@@ -22,7 +22,7 @@ use api::Style;
 use unicode_width::UnicodeWidthStr;
 use yew::prelude::*;
 
-use crate::components::{LineMeter, Meter, SampleSource};
+use crate::components::{LineMeter, Meter, SampleSource, controllers};
 
 /// How much room a name asks for, as the one custom property the stylesheet
 /// sizes it by.
@@ -58,6 +58,17 @@ pub(crate) struct ChannelProps {
     /// foot is the right-hand edge.
     #[prop_or_default]
     pub(crate) vertical: bool,
+    /// The surface this band names, where it names one.
+    ///
+    /// **A surface's reading is a pair rather than a level**, so it cannot come
+    /// through [`ChannelProps::source`]: what it says and what it is told are
+    /// two bars and two colours. Given here so that the band draws it the way
+    /// it draws every other meter — turned where the band is turned, ruled
+    /// along the foot where it is not — rather than by hanging one on the
+    /// outside, which is how a column head came to have horizontal bars in a
+    /// vertical band.
+    #[prop_or_default]
+    pub(crate) surface: Option<api::ControllerId>,
     /// Whether what this names carries MIDI, which decides how its meter reads
     /// a level rather than whether it has one; see `MeterProps::midi`.
     ///
@@ -96,18 +107,25 @@ pub(crate) struct ChannelProps {
 pub(crate) fn Channel(props: &ChannelProps) -> Html {
     // Out of the flow in both shapes, so the name stays in the middle of the
     // band rather than being shouldered aside by a bar sitting beside it.
-    let meter = props.source.target().map(|target| {
-        if props.vertical {
-            html! {
-                <Meter
-                    sample_source={props.source}
-                    channel={props.channel}
-                    midi={props.midi} />
+    // A surface first: it has a pair rather than a level, and the pair is drawn
+    // by the same rule the single bar below it follows.
+    let meter = match props.surface {
+        Some(controller) => Some(html! {
+            <controllers::SurfaceMeters {controller} line={!props.vertical} />
+        }),
+        None => props.source.target().map(|target| {
+            if props.vertical {
+                html! {
+                    <Meter
+                        sample_source={props.source}
+                        channel={props.channel}
+                        midi={props.midi} />
+                }
+            } else {
+                html! { <LineMeter {target} channel={props.channel} midi={props.midi} /> }
             }
-        } else {
-            html! { <LineMeter {target} channel={props.channel} midi={props.midi} /> }
-        }
-    });
+        }),
+    };
 
     let class = classes!(
         props.class.clone(),

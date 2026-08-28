@@ -497,25 +497,12 @@ impl Component for Controllers {
                     detail={self.l10n.text("controllers-hint-detail")}
                 />
 
-                <div class="columns midi-devices-head">
-                    <h3 class="form-heading fill">
-                        {self.l10n.text("controllers-local")}
-                        <Help text={self.l10n.text("controllers-local-hint")} />
-                    </h3>
+                <h3 class="form-heading">
+                    {self.l10n.text("controllers-local")}
+                    <Help text={self.l10n.text("controllers-local-hint")} />
+                </h3>
 
-                    <button
-                        type="button"
-                        class="btn"
-                        data-test="controller-add"
-                        title={self.l10n.text("controllers-add-hint")}
-                        onclick={link.callback(|_: MouseEvent| Msg::Add)}
-                    >
-                        <span class="icon plus" />
-                        <span>{self.l10n.text("controllers-add")}</span>
-                    </button>
-                </div>
-
-                <div class="data-table actionable form-wide" data-test="controllers-table">
+                <div class="data-table controllers-table form-wide" data-test="controllers-table">
                     if rows.is_empty() {
                         <span class="data-empty" data-test="controllers-none">
                             {self.l10n.text("controllers-none")}
@@ -523,6 +510,21 @@ impl Component for Controllers {
                     } else {
                         {for rows}
                     }
+
+                    // **A ghost where the next one goes**, which is how a thing
+                    // is added everywhere else here: `add-strip` at the end of
+                    // the mixer's run, a dashed chip where another can be
+                    // named. A press in the heading is a control that says
+                    // where a row will appear instead of standing there.
+                    <button
+                        type="button"
+                        class="data-ghost"
+                        data-test="controller-add"
+                        title={self.l10n.text("controllers-add-hint")}
+                        onclick={link.callback(|_: MouseEvent| Msg::Add)}
+                    >
+                        <span class="icon plus" />
+                    </button>
                 </div>
 
                 <h3 class="form-heading">
@@ -530,7 +532,10 @@ impl Component for Controllers {
                     <Help text={self.l10n.text("controllers-remote-hint")} />
                 </h3>
 
-                <div class="data-table form-wide" data-test="controllers-remote-table">
+                <div
+                    class="data-table controllers-remote-table form-wide"
+                    data-test="controllers-remote-table"
+                >
                     if shared.is_empty() {
                         <span class="data-empty" data-test="controllers-none-remote">
                             {self.l10n.text("controllers-none-remote")}

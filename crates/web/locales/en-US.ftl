@@ -1230,7 +1230,6 @@ controllers-local = On this desk
 controllers-local-hint = Add a surface, name it, and join MIDI ports to its two sides. A surface can be set up before its hardware is plugged in, since it is named rather than found.
 controllers-remote = Shared by other machines
 controllers-remote-hint = A surface another machine is sharing, taken up here. It works exactly as one of your own from that point on, and it cannot be given local ports because what feeds it arrives over the link.
-controllers-add = Add
 controllers-add-hint = Make a surface. It starts empty, so you can name it before joining any ports to it.
 controllers-none = No surfaces yet.
 controllers-none-remote = No machine you are joined to is sharing one.

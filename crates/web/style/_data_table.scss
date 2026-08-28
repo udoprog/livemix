@@ -1,3 +1,4 @@
+@use 'theme';
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -395,4 +396,65 @@
 // disagreeing with itself.
 .data-row[data-touched='true'] > .data-key {
     box-shadow: inset $ring-width 0 0 0 $primary-color;
+}
+
+// The surfaces page: one column per part of a row, so that every row lines up
+// down the list.
+//
+// **A `.data-table` is key-and-value by default, and this is neither.** The
+// plain table is two columns and `.actionable` is three, which is the shape a
+// row of `.data-key` / `.data-value` / `.data-actions` needs. A row of eight
+// bare parts dropped into three columns does not overflow or scroll: it *wraps*,
+// onto three lines of its own, and no two rows agree about where anything is.
+// So a table whose rows are made of parts rather than of a key and a value says
+// what its columns are.
+.data-table.controllers-table {
+    // grip, colour, meters, name, controls, feedbacks, sharing, remove.
+    grid-template-columns:
+        auto auto auto
+        minmax(6em, 1fr)
+        minmax(0, 1fr) minmax(0, 1fr)
+        auto auto;
+}
+
+.data-table.controllers-remote-table {
+    // A mark, the name, which machine it is from, and the two switches.
+    grid-template-columns: auto minmax(6em, 1fr) auto auto auto;
+}
+
+// Where the next row goes, drawn as the place rather than as a press somewhere
+// else that says a row will appear.
+//
+// **The same argument `add-strip` makes at the end of the mixer's run**, and
+// `.chip-dashed` in a run of chips: dashes say a thing could *go* here, so they
+// go where it would go. A button in the heading above is a control that has to
+// be read to find out what it does to the list below it.
+//
+// Across the whole width, because that is the row it stands in for.
+.data-ghost {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    padding: $padding-xs;
+    border: 0;
+    border-radius: $border-radius-sm;
+    background: none;
+    color: theme.sink($text-color, 20%);
+    cursor: pointer;
+
+    @include dashed-ring(theme.fade($text-color, 60%));
+
+    // Lit by a wash rather than by its outline hardening, for the reason
+    // `add-strip` gives: an outline that stops being dashed under the pointer is
+    // one that stops saying "a row could go here" at the moment it is aimed at.
+    &:hover {
+        background: rgba($primary-color, 0.12);
+        color: $primary-color;
+    }
+
+    .icon {
+        --icon-color: currentColor;
+    }
 }
