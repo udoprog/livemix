@@ -1,13 +1,4 @@
 //! The format the websocket speaks, which the address can ask for.
-//!
-//! Descriptive by default and JSON when it is asked for, so the traffic can be
-//! read by eye in devtools. What makes that worth a browser test rather than a
-//! unit one is that JSON is the [`Text`] mode: every `#[musli(Text, …)]`
-//! attribute in `api` comes into force at once, and a type whose text side is
-//! wrong is one nothing would notice until somebody switched this on to
-//! diagnose something else.
-//!
-//! [`Text`]: musli::mode::Text
 
 use e2e::TestDriver;
 use e2e::prelude::*;
@@ -33,16 +24,6 @@ const CONFIG_NAME: &str = "[data-test='config-name']";
 const FORMAT_CHIP: &str = "[data-test='toolbar-format']";
 
 /// **Everything crosses the wire in JSON, and it all still works.**
-///
-/// The opening burst of state, a request, the report of what came of it, and the
-/// whole of it again after a reload — because what a format changes is not one
-/// message but every one of them, in both directions.
-///
-/// A rename is the round trip worth driving: it is a request carrying a keyed
-/// value (`api::SetPortConfigRequest`), and the answer comes back as the
-/// configuration event that made this connection descriptive in the first
-/// place. Reading it back after a reload is what makes it the *server's* answer
-/// rather than the local copy.
 #[tracing::instrument(skip_all)]
 pub async fn the_address_can_ask_for_json(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
     driver.wait_page("page-mix").await?;
