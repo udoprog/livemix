@@ -19,34 +19,15 @@ use crate::{Global, gain};
 /// referenced, so any view can open the same dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConfigTarget {
-    /// An input or output port.
     Port(PortId),
-    /// One source feeding a bus.
     BusInput(BusId, PortId),
-    /// A bus configuration.
     Bus(BusId),
-    /// A DCA: a fader with no signal, so the one target here that has neither a
-    /// layout nor a meter.
     Dca(DcaId),
-    /// A controller: the one target here that is not a strip at all.
-    ///
-    /// **Aimed at from this window rather than given one of its own**, which is
-    /// what the four above already establish: there is one "what is this thing"
-    /// window and it is pointed at things. A controller is a thing on the desk
-    /// with a name, two colours and a handful of switches, and a second window
-    /// saying that would be a second answer to where such a question is asked.
-    ///
-    /// It carries no signal, so every field about a signal — the meter, the
-    /// trim, the tap, solo safe, the DCAs — is *absent* on it rather than drawn
-    /// and inert, exactly as a DCA's meter is.
     Controller(ControllerId),
 }
 
 impl ConfigTarget {
     /// The same target, as the thing a DCA rides, when it is one.
-    ///
-    /// A send is a route rather than a strip and a DCA does not ride itself, so
-    /// neither answers here.
     #[inline]
     fn dca_target(self) -> Option<DcaTarget> {
         match self {
@@ -59,12 +40,6 @@ impl ConfigTarget {
     }
 
     /// The same target, as the thing that carries a fader.
-    ///
-    /// Every *strip* is one, which is the whole difference from
-    /// [`ConfigTarget::dca_target`]: a send has no fader for a DCA to ride but
-    /// has one of its own, and a DCA is a fader with nothing under it. A
-    /// controller is the one target here that is not a strip and so carries no
-    /// fader at all — which is why this answers with an option now.
     #[inline]
     fn control_target(self) -> Option<ControlTarget> {
         Some(match self {
@@ -78,68 +53,44 @@ impl ConfigTarget {
 }
 
 pub(crate) enum Msg {
-    /// Something this component reads moved.
     Changed,
     SetL10n(L10n),
     SetOpenWindows(OpenWindows),
     SetMeter(Insertion),
     SetInsertion(Insertion),
     SetTrim(i32),
-    /// A keystroke in the name field. Held as a draft until it is committed.
     EditName(String),
-    /// Commit whatever the name field holds, on blur or on enter.
     CommitName,
     SetKind(Kind),
     SetChannel(Channel),
     SetColor(Color),
     SetTextColor(Color),
-    /// Make this output port somewhere the solo cue is heard, or stop it being
-    /// one.
     SetMonitor(bool),
-    /// Exempt this strip from an in-place solo, or stop exempting it.
     SetSoloSafe(bool),
-    /// Offer this strip to the desktop as a volume control, or take it back.
     SetDesktop(bool),
-    /// Stand this port in the graph as a node of its own, or fold it back into
-    /// the livemix node.
     SetDevice(bool),
-    /// Draw a MIDI meter beside this strip's level, never draw one, or follow
-    /// what the channel carries.
     SetMidi(api::MidiMeter),
-    /// How a controller is read, and how it is told.
     SetProtocol(MidiProtocol),
-    /// Whether a controller is told as well as heard, which is what gives it an
-    /// output port.
     SetFeedback(bool),
-    /// Whether a machine on the far end of a link may listen to a controller.
     SetAdvertise(bool),
 }
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    /// The strip being edited. Which one that is belongs to the window, not to
-    /// this: there is one edit window and it is pointed at things.
     pub(crate) target: ConfigTarget,
 }
 
 pub(crate) struct Config {
     global: Global,
     _global_handle: ContextHandle<Global>,
-    /// What this component watches. Held because dropping a
-    /// listener is how you stop watching.
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     _dcas: Listener<Change<DcaId>>,
-    /// Watched for the running backend, which decides whether a strip can be
-    /// offered to the machine as a device at all. See `config-device`.
     _clock: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     open_windows: OpenWindows,
     _open_windows_handle: ContextHandle<OpenWindows>,
-    /// The name being typed, held until the server is showing it back. The
-    /// whole surface is restated on any change, so a field driven straight from
-    /// the model would be rewritten mid-word.
     name: Option<String>,
 }
 
@@ -429,16 +380,10 @@ impl Component for Config {
         // a channel layout that this dialog is now the only place to set. A
         // route through a bus is neither, and has none of this.
         let identity_fields = identity.clone().map(|id| {
-            // The draft while there is one, the model's name otherwise. But
-            // *always* a value, never an absent one.
-            //
-            // Omitting it while typing looks like it should leave the field
-            // alone, and does not: Yew's `Value::apply_diff` writes an empty
-            // string when a value it had goes away, so every redraw arriving
-            // mid-word wiped the field and left only what had been typed since
-            // the last one. Given a value it compares against the DOM first and
-            // writes nothing when they already agree, which is the whole of what
-            // "leave the field alone" needed to be.
+            // The draft while there is one, the model's name otherwise — but always
+            // a value. Yew's `Value::apply_diff` writes an empty string when a value
+            // it had goes away, so omitting it wipes the field on every redraw
+            // arriving mid-word.
             let name = self.name.clone().unwrap_or(id.name);
 
             let oninput = ctx.link().callback(|e: InputEvent| {
@@ -584,14 +529,10 @@ impl Component for Config {
         });
 
 
-        // **What a controller is, spelled out.** The controllers page is a list
-        // and a row there is a name, a colour and a run of glyphs: what any of
-        // them *means* has nowhere to go in a cell, which is what this window
-        // exists to answer for every other thing on the desk.
-        //
-        // Under the name and the colours, which every target here shares, and
-        // above nothing: a controller has none of the strip fields below, so
-        // this is the whole of its page.
+        // What a controller is, spelled out: the controllers page is a list, and
+        // what a row there means has nowhere to go in a cell. Under the name and
+        // colours every target shares, and above nothing — a controller has none of
+        // the strip fields below.
         let controller_fields = self.controller(ctx).map(|(_, held)| {
             let protocols = MidiProtocol::ALL
                 .into_iter()
@@ -763,18 +704,11 @@ impl Component for Config {
             )
         });
 
-        // **Which strips the desktop draws as volume sliders.**
-        //
-        // Here for the reason solo safe is: it is a decision about what the desk
-        // *is*, made once when a channel is patched, not something mixed on. And
-        // per strip rather than a list on the settings page, because the
-        // question is asked *of* a strip — this one, the one already on screen —
-        // and a page listing every channel with a tick beside it would be the
-        // same answer given somewhere that cannot see what it is about.
-        //
-        // A send is not offered: it is a route into a bus rather than a channel
-        // anybody would look for in a panel, which is what `api::DesktopTarget`
-        // says and what makes this absent rather than inert there.
+        // Which strips the desktop draws as volume sliders. Here for the reason solo
+        // safe is: a decision about what the desk is, made once when a channel is
+        // patched. Per strip rather than a list on the settings page, the question
+        // being asked of the strip already on screen. A send is not offered, being a
+        // route into a bus; see `api::DesktopTarget`.
         let desktop_field = self.desktop(ctx).map(|desktop| {
             let onclick = ctx
                 .link()
@@ -799,24 +733,12 @@ impl Component for Config {
             )
         });
 
-        // **Whether this port stands in the graph as a node of its own.**
-        //
-        // Beside `desktop` because they are the two questions about how this
-        // strip meets the desktop, and deliberately not one switch: being
-        // *mixed* from the panel and being *selectable* as a device are
-        // different things, and a channel can want either without the other.
-        //
-        // Only a port has one. A media class is carried by a node and what a
-        // node exposes is ports, so there is nothing for a bus or a DCA to
-        // stand as — which is why this is absent on them rather than inert.
-        // **And whether the running backend can offer one at all.** A port
-        // published as a device is a node the rest of the machine can pick by
-        // name, which is something a graph server does and something a backend
-        // opening its own devices has no way to do. Left drawn and disabled
-        // rather than taken away: the setting is stored, and it comes back the
-        // day livemix runs on a stack that can honour it.
-        //
-        // Nothing running is not an answer, so it is not treated as one.
+        // Whether this port stands in the graph as a node of its own. Beside
+        // `desktop`, the two being how this strip meets the desktop, and not one
+        // switch: being mixed from the panel and being selectable as a device are
+        // different things. Only a port has one, a media class being carried by a
+        // node. Disabled rather than taken away where the running backend cannot
+        // offer one, since the setting is stored either way.
         let backend = self.global.clock().borrow().backend;
 
         let publishes_devices = backend
@@ -861,14 +783,10 @@ impl Component for Config {
             )
         });
 
-        // **Whether this strip draws a MIDI meter beside its audio one.**
-        //
-        // A setting rather than something worked out, and the reason is the
-        // routing matrix: it refuses to join two ends carrying different
-        // signals, so nothing that is *routed* into a channel can tell you
-        // anything its own signal did not already say. `api::MidiMeter` carries
-        // the argument, and `routing::a_midi_source_and_an_audio_bus_do_not_join`
-        // is what holds it up.
+        // Whether this strip draws a MIDI meter beside its audio one. A setting
+        // rather than something worked out: the routing matrix refuses to join two
+        // ends carrying different signals, so nothing routed into a channel can say
+        // anything its own signal did not. See `api::MidiMeter`.
         let midi_field = self.midi(ctx).map(|midi| {
             let onchange = ctx.link().callback(Msg::SetMidi);
 
@@ -938,20 +856,12 @@ impl Component for Config {
 
 /// What a target *is*, as opposed to how it is metered: the fields the ports and
 /// buses pages used to own, which now live in this dialog.
-///
-/// A bus is a name and a channel layout. A port is that plus where it sits in
-/// the graph and the colour it is drawn in.
 #[derive(Clone, PartialEq)]
 struct Identity {
     name: String,
-    /// The channel layout, when the target has one. A DCA does not: no signal
-    /// passes through it, so there is nothing to be wide.
     kind: Option<Kind>,
-    /// The band beside the name, and the colour the name is written in. A port,
-    /// a bus and a DCA all carry them.
     style: Style,
     port: Option<PortIdentity>,
-    /// Which noun the colour hints name this target by.
     noun: &'static str,
 }
 
@@ -959,16 +869,11 @@ struct Identity {
 struct PortIdentity {
     channel: Channel,
     direction: Direction,
-    /// Whether this port is somewhere the solo cue is heard. Only an output
-    /// port can be one, so an input never offers it.
     monitor: bool,
 }
 
 impl Config {
     /// The target's identity as the model currently holds it.
-    ///
-    /// A route through a bus has none: it is not a thing in its own right, only
-    /// the pairing of a port with a bus.
     fn identity(&self, ctx: &Context<Self>) -> Option<Identity> {
         match ctx.props().target {
             ConfigTarget::Port(port_id) => {
@@ -1039,10 +944,6 @@ impl Config {
 
     /// What a controller is that a strip is not: how it is read, whether it is
     /// told, and whether another machine may listen.
-    ///
-    /// Read off the store on every render like everything else here, so a change
-    /// made on the controllers page and one made in this window arrive by the
-    /// same door.
     fn controller(&self, ctx: &Context<Self>) -> Option<(ControllerId, api::Controller)> {
         let ConfigTarget::Controller(id) = ctx.props().target else {
             return None;
@@ -1053,11 +954,6 @@ impl Config {
 
     /// One named field, put back to its default by a double-click anywhere in
     /// it.
-    ///
-    /// The same gesture a rotary knob, a plugin parameter and every page of the
-    /// settings window answer to. A field with no default worth naming (the
-    /// name, the channel, the colours, the layout) is built inline instead and
-    /// simply does not respond, which is honest: there is nothing to go back to.
     fn setting(&self, label: &str, hint: AttrValue, control: Html, reset: Callback<()>) -> Html {
         let ondblclick = reset.reform(|event: MouseEvent| event.prevent_default());
 
@@ -1073,17 +969,6 @@ impl Config {
     }
 
     /// Whether this strip is currently exempt from an in-place solo.
-    ///
-    /// Read straight off the model on every render, like everything else here,
-    /// so a change made from another browser and one made from this one arrive
-    /// by the same door. Answers for a send as well as for the three things
-    /// [`Config::identity`] knows about: a send carries a solo switch, so it
-    /// carries this.
-    /// Whether the desktop is being offered this strip as a volume control.
-    ///
-    /// `None` for a send, which is the one target that is not offered at all;
-    /// see [`api::DesktopTarget`]. Read off the model on every render, like
-    /// everything else here.
     fn desktop(&self, ctx: &Context<Self>) -> Option<bool> {
         match ctx.props().target {
             ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.desktop),
@@ -1094,10 +979,6 @@ impl Config {
     }
 
     /// Whether this port stands in the graph as a node of its own.
-    ///
-    /// A **port** and nothing else, unlike `desktop`, which every fader answers:
-    /// what a node exposes is ports, and a bus is a mix with none. So this is
-    /// absent on the other three rather than inert.
     fn device(&self, ctx: &Context<Self>) -> Option<bool> {
         match ctx.props().target {
             ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.device),
@@ -1109,10 +990,6 @@ impl Config {
     }
 
     /// Whether this strip draws a MIDI meter beside its audio one.
-    ///
-    /// `None` for a DCA, which carries no signal at all and so has no meter for
-    /// one to stand beside, and for a send, which is drawn from the settings of
-    /// the two strips it joins rather than from any of its own.
     fn midi(&self, ctx: &Context<Self>) -> Option<api::MidiMeter> {
         match ctx.props().target {
             ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.midi),
@@ -1144,9 +1021,6 @@ impl Config {
     }
 
     /// Store one configuration value against the target.
-    ///
-    /// Each key travels on its own, so changing a colour says only that the
-    /// colour changed rather than restating everything the target is.
     fn set_config(&mut self, ctx: &Context<Self>, field: ConfigField, value: String) {
         self.set_config_value(ctx, field, api::Value::from(value));
     }
@@ -1167,11 +1041,6 @@ impl Config {
     }
 
     /// Commit whatever the name field holds, if it says anything new.
-    ///
-    /// A controller is named by a person or not at all, so an emptied field
-    /// makes it *unnamed* rather than named the empty string; see
-    /// `controllers::trimmed`. A strip always has a name and keeps whatever was
-    /// typed.
     fn commit_name(&mut self, ctx: &Context<Self>) {
         let Some(name) = self.name.clone() else {
             return;
@@ -1197,21 +1066,10 @@ impl Config {
 }
 
 /// The settings the dialog shows for whatever it was opened on.
-///
-/// **Not what it is called.** That is the window's title, and the window manager
-/// asks it (`WindowManager::window_title`); a heading here saying the same thing
-/// a hand's breadth below the titlebar is the name read twice.
 struct Current {
-    /// Where the target's meter taps, or `None` for a target with no signal to
-    /// meter. Only a DCA has none.
     meter: Option<Insertion>,
-    /// Whether the meter tap can sit either side of a plugin chain, which it can
-    /// only do on a target that has chains: a port or a bus, not a single route
-    /// through one.
     meter_effects: bool,
-    /// `None` for a port: routing insertion is a bus-input setting.
     insertion: Option<Insertion>,
-    /// `None` unless the target is an input port, the only thing with a trim.
     trim: Option<f32>,
 }
 
@@ -1307,11 +1165,6 @@ fn trim_control(l10n: &L10n, trim: f32, on_change: Callback<i32>) -> Html {
 
 /// The glyph for one tap point: the strip drawn as a fader with a star for that
 /// side's effects, and a caret marking where the meter reads.
-///
-/// Named by [`Insertion::short`], but only after [`Insertion::from_tap_index`]
-/// has collapsed `Unknown` onto the point it actually behaves as. There are
-/// four glyphs because there are four points; the decoding sentinel is not a
-/// fifth, and asking for `unknown.svg` would draw nothing at all.
 pub(crate) fn tap_glyph(insertion: Insertion) -> Html {
     let name = Insertion::from_tap_index(insertion.tap_index()).short();
 
@@ -1321,24 +1174,11 @@ pub(crate) fn tap_glyph(insertion: Insertion) -> Html {
 }
 
 /// The four tap points as the rows a menu offers, with the one it is at marked.
-///
-/// **The points, not the drawing.** What a chooseable row looks like is
-/// [`crate::components::choices`]'s, shared with every other closed choice in
-/// the application; what is here is what is true of tap points — which four
-/// there are, and that each has a picture of itself.
-///
-/// Called by anything placing its own menu around them: a lane's tap point,
-/// which opens where the pointer is rather than under a button.
-/// [`crate::components::TapSelect`] does not, because `Select` already holds
-/// both halves.
 pub(crate) fn insertion_toggle(current: Insertion, on_change: Callback<Insertion>) -> Html {
     choices(&current, &insertion_choices(Insertion::ALL), on_change)
 }
 
 /// The tap points `all` names, each drawn with its own glyph.
-///
-/// Shared with [`crate::components::TapSelect`], so the four buttons in a lane's
-/// menu and the four in a form's are one list said once.
 pub(crate) fn insertion_choices(
     all: impl IntoIterator<Item = Insertion>,
 ) -> Vec<Choice<Insertion>> {
