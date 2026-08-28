@@ -50,18 +50,6 @@ use crate::{
 
 /// The most buffers, metas and data blocks one `use_buffers` message may
 /// announce for a port.
-///
-/// **A bound, not a belief.** Each of these counts is read straight off the wire
-/// and drives a loop that allocates, and this decode runs on the audio thread's
-/// own poll loop — so a peer announcing a preposterous number is an unbounded
-/// allocation on the one thread that must never allocate at all, before it is
-/// anything else.
-///
-/// The numbers are what the negotiation already fixed: livemix advertises at
-/// most thirty-two buffers of one block each in its `PARAM_BUFFERS` object.
-/// `MAX_DATAS` is a little above the one block asked for, because what is being
-/// refused is nonsense rather than generosity; `MAX_METAS` is likewise well past
-/// the handful of headers a buffer carries.
 const MAX_BUFFERS: u32 = 32;
 const MAX_METAS: u32 = 16;
 const MAX_DATAS: usize = 8;
@@ -87,12 +75,8 @@ pub struct Stream {
     connection_token: Token,
     core: CoreState,
     client: ClientState,
-    /// The proxy the registry itself lives under, which is what a bind is
-    /// addressed to.
     registry: Option<LocalId>,
-    /// The proxy of the daemon's `settings` metadata object, once bound.
     settings_metadata: Option<LocalId>,
-    /// The daemon's graph settings, as last reported by that object.
     settings: GraphSettings,
     registries: Slab<RegistryEntry>,
     id_to_registry: BTreeMap<GlobalId, usize>,
@@ -100,24 +84,13 @@ pub struct Stream {
     globals: GlobalMap,
     client_nodes: ClientNodes,
     local_id_to_kind: BTreeMap<LocalId, Kind>,
-    /// External nodes observed in the graph, keyed by their global id.
     graph_nodes: BTreeMap<GlobalId, GraphNode>,
-    /// Ports observed in the graph (external and our own), keyed by port global id.
     graph_ports: BTreeMap<GlobalId, GraphPort>,
-    /// Links observed in the graph, keyed by their own global id — every one of
-    /// them, not only the ones this client asked for. See [`GraphConnection`].
     graph_connections: BTreeMap<GlobalId, GraphConnection>,
-    /// Index from `node.name` to node global id for fast endpoint resolution.
     node_by_name: HashMap<String, GlobalId>,
-    /// Global port ids of our own client-node ports, keyed by
-    /// (node, direction, port index). Direction is part of the key because input
-    /// and output ports have independent index spaces.
     own_port_globals: HashMap<(ClientNodeId, crate::Direction, PortId), GlobalId>,
-    /// Links created by this client, keyed by their local handle.
     created_links: HashMap<GraphLinkObjectId, CreatedLink>,
-    /// Reverse index from a bound link global id to its local handle.
     link_globals: BTreeMap<GlobalId, GraphLinkObjectId>,
-    /// Counter used to allocate [`GraphLinkObjectId`]s.
     next_link_object: u32,
     has_header: bool,
     header: Header,
@@ -131,18 +104,6 @@ pub struct Stream {
     memory: Memory,
     add_interest: VecDeque<(RawFd, Token, Interest)>,
     modify_interest: VecDeque<(RawFd, Token, Interest)>,
-    /// Registrations to take back out of the poll set, **each holding its own
-    /// descriptor open until it has been**.
-    ///
-    /// The counterpart of `add_interest`, and drained in the same place. It
-    /// carries the descriptor rather than its number because a descriptor has to
-    /// leave the poll set *before* it is closed, and the two do not happen in the
-    /// same breath: the node that owns it is what closes it, and the poll set is
-    /// only reached on the next pass through `sync_interest`. Queued as a bare
-    /// number, that pass asked the kernel to take back a descriptor already
-    /// closed and got `EBADF` — which took the audio thread down the first time
-    /// anybody turned a device off. Holding it also means its number cannot be
-    /// handed to a new node before the old registration is gone.
     remove_interest: VecDeque<EventFd>,
 }
 
@@ -230,11 +191,6 @@ impl Stream {
     }
 
     /// Say where every node this client owns stands in the graph's scheduling.
-    ///
-    /// One line per node and one per peer of it; see
-    /// [`ClientNode::report_scheduling`] for what the numbers mean. Nothing is
-    /// read unless the caller asks, because the answer is a dozen loads per
-    /// node from memory another process is writing.
     pub fn report_scheduling(&mut self) {
         for node in self.client_nodes.iter() {
             node.report_scheduling();
@@ -275,13 +231,6 @@ impl Stream {
     #[inline]
     /// Take one *named* node's pending process out of the set, answering
     /// whether it had one.
-    ///
-    /// The counterpart of the ordinary drain, which hands out whichever ready
-    /// node has the lowest identifier. That order is the order the nodes were
-    /// *made* in, which says nothing about how audio flows between them — so a
-    /// client running several nodes that feed each other within one cycle has to
-    /// be able to ask for the one it wants next rather than take what it is
-    /// given. See `AudioBackend::run_stream`.
     pub fn take_process(&mut self, node: ClientNodeId) -> bool {
         let raw = node.into_u32();
 
@@ -609,15 +558,6 @@ impl Stream {
     }
 
     /// Put every interest this stream has changed into the poll set.
-    ///
-    /// Separate from [`Stream::run`] because a caller that polls again before
-    /// coming back — one gathering everything a cycle signalled before it
-    /// processes any of it — has to be able to apply an interest without also
-    /// draining the events behind it. An interest left unapplied is a poll that
-    /// keeps answering with what has already been served: the connection's
-    /// write interest is level-triggered and is dropped by the flush that
-    /// emptied the buffer, so a poll made before that reaches the kernel says
-    /// the socket is writable and there is nothing left to write.
     pub fn sync_interest(&mut self, poll: &Poll) -> Result<()> {
         // Before the additions, so a token freed by a destroyed node and handed
         // straight back out cannot be registered and then unregistered in one
@@ -754,13 +694,6 @@ impl Stream {
     }
 
     /// Ask the server for an object, answering what it is.
-    ///
-    /// **The identifier is this side's and is known at once**, which is why this
-    /// answers one rather than leaving the caller to recognise its object in the
-    /// [`StreamEvent::ObjectCreated`] that follows. Only the server's *binding*
-    /// of it is asynchronous (see [`Stream::node_global`]); a caller making more
-    /// than one object would otherwise have to match them up by the order they
-    /// were asked for, which is a rule nothing enforces.
     #[tracing::instrument(skip_all, ret(level = Level::TRACE))]
     pub fn create_object(&mut self, kind: &str, props: &Properties) -> Result<ObjectKind> {
         let Some(entry) = self
@@ -843,11 +776,6 @@ impl Stream {
 
     /// Whether this client is the one that asked for the link with this global
     /// id.
-    ///
-    /// The question a caller reading [`Stream::graph_connections`] has to ask
-    /// of each of them: its own links are already accounted for by the handles
-    /// it holds, and are the one part of the graph it must not treat as
-    /// somebody else's wiring.
     #[inline]
     pub fn is_own_graph_link(&self, id: GlobalId) -> bool {
         self.link_globals.contains_key(&id)
@@ -855,12 +783,6 @@ impl Stream {
 
     /// Resolve an external endpoint by its `node.name` and `port.name` to the
     /// global ids of every matching (owning node, port) pair.
-    ///
-    /// `node.name` is not guaranteed unique, since several nodes may share it
-    /// (e.g. two identical devices), so this returns *all* current matches
-    /// rather than one, letting the caller fan a single desired link out to
-    /// each of them.
-    /// Results are ordered by port global id (`graph_ports` is a `BTreeMap`).
     pub fn resolve_external_ports(
         &self,
         node_name: &str,
@@ -904,11 +826,6 @@ impl Stream {
     }
 
     /// The daemon's graph settings, as last reported.
-    ///
-    /// Every field is unknown until the `settings` metadata object has been
-    /// bound, which happens on its own shortly after connecting;
-    /// [`StreamEvent::GraphSettingsChanged`] says when there is something new to
-    /// read.
     #[inline]
     pub fn graph_settings(&self) -> &GraphSettings {
         &self.settings
@@ -923,15 +840,6 @@ impl Stream {
 
     /// Ask the daemon to force every driver to `quantum` frames per cycle, or
     /// `None` to stop forcing one.
-    ///
-    /// This is the graph's setting, not livemix's: it moves every node in it,
-    /// which is the point: a mixer at 256 frames behind a device running 1024
-    /// has the device's latency and none of the benefit. Nothing is applied
-    /// locally here. The write comes back as a property event like any other, so
-    /// there is one path by which the forced quantum becomes known whether it was
-    /// us or `pw-metadata` that changed it.
-    ///
-    /// Returns `false` if there is no settings object to write to yet.
     pub fn force_graph_quantum(&mut self, quantum: Option<u32>) -> Result<bool> {
         let Some(id) = self.settings_metadata else {
             return Ok(false);
@@ -956,15 +864,6 @@ impl Stream {
 
     /// Ask the daemon to force every driver to `rate` Hz, or `None` to stop
     /// forcing one.
-    ///
-    /// [`Stream::force_graph_quantum`]'s other half, and the same setting in
-    /// every respect that matters: the graph's rather than livemix's, written
-    /// through the same metadata object, read back through the same property
-    /// event whether it was us or `pw-metadata` that changed it, and spelled with
-    /// a zero rather than a missing key so a client reading the settings sees the
-    /// shape `pw-metadata` leaves behind.
-    ///
-    /// Returns `false` if there is no settings object to write to yet.
     pub fn force_graph_rate(&mut self, rate: Option<u32>) -> Result<bool> {
         let Some(id) = self.settings_metadata else {
             return Ok(false);
@@ -985,10 +884,6 @@ impl Stream {
     }
 
     /// Create a PipeWire link between two ports identified by their global ids.
-    ///
-    /// The link flows from the output side (`out_node`/`out_port`) to the input
-    /// side (`in_node`/`in_port`). Returns a local handle that is correlated
-    /// with the subsequent [`StreamEvent::GraphLinkCreated`] once bound.
     pub fn create_graph_link(
         &mut self,
         out_node: GlobalId,
@@ -1060,18 +955,6 @@ impl Stream {
 
     /// Take a client node previously made with [`Stream::create_object`] back
     /// out of the graph.
-    ///
-    /// **Everything this side holds is given up here, eagerly**, rather than
-    /// waiting for the registry global to go and letting `remove_registry` do
-    /// it. Both would work for the bookkeeping, but not for the descriptors: the
-    /// node owns the two eventfds the poll set is watching, and it is dropped
-    /// here — so the registrations have to be queued for removal in the same
-    /// breath, before anything can close underneath the loop.
-    ///
-    /// The tokens go back to the pool. They are what a wakeup is *named* by, so
-    /// the two maps are cleared first: a token handed straight back out to the
-    /// next node with a stale entry still standing would deliver that node's
-    /// wakeups to this one.
     pub fn destroy_node(&mut self, node_id: ClientNodeId) -> Result<()> {
         let Some(mut node) = self.client_nodes.remove(node_id) else {
             tracing::warn!(?node_id, "Tried to destroy unknown client node");
@@ -1093,13 +976,10 @@ impl Stream {
         self.tokens.unset(node.read_token.get() as u32);
         self.tokens.unset(node.write_token.get() as u32);
 
-        // **A wakeup that arrived just before the destruction is spent, not an
-        // error.** The set is keyed on the slab index, which is handed straight
-        // back out to the next node made — so a bit left standing is either a
-        // `Process` event naming a node that has gone (which the backend
-        // resolves through `Stream::node` and fails on, taking the audio thread
-        // with it) or, worse, a cycle claimed on behalf of a node that never
-        // asked for one. Toggling a strip's device switch is exactly this race.
+        // A wakeup that arrived just before the destruction is spent, not an error:
+        // the set is keyed on the slab index, which is handed back out to the next
+        // node made, so a bit left standing names a node that has gone or claims a
+        // cycle for one that never asked.
         self.process_set.unset(node_id.into_u32());
 
         // Everything the node had mapped goes back to the pool with it. These
@@ -1150,13 +1030,6 @@ impl Stream {
 
     /// Ask the daemon to take down a link this client did not create, naming it
     /// by the global id the registry announced it with.
-    ///
-    /// **Nothing is forgotten here.** The model is the registry's, so what says
-    /// the link is gone is the registry saying so
-    /// ([`StreamEvent::GraphConnectionRemoved`]) — dropping it on the way out
-    /// would be this client deciding an answer the daemon has not given, and a
-    /// refusal (a link belonging to somebody this client has no permission over)
-    /// arrives as nothing at all.
     pub fn destroy_graph_connection(&mut self, id: GlobalId) -> Result<()> {
         let Some(registry) = self.registry else {
             bail!("No registry to destroy a link through");
@@ -1393,18 +1266,10 @@ impl Stream {
     }
 
     #[tracing::instrument(skip_all)]
-    /// **An error names the proxy it is about**, and one of the proxies this
-    /// client makes is a link. A refused link is otherwise indistinguishable
-    /// from one that is on its way: `create_object` is told and answered with
-    /// nothing, so the handle sits in `created_links` waiting for a `BoundId`
-    /// that is never coming, and every later pass sees a link it believes it
-    /// already made. That is a rule that stops applying and stays stopped until
-    /// somebody makes it again.
-    ///
-    /// So the bookkeeping is given up here, exactly as [`Self::destroy_graph_link`]
-    /// gives it up, and the owner is told. `id` is `0` for the core itself and
-    /// for anything else this client has no proxy for, which is left as a log
-    /// line and nothing more.
+    /// An error names the proxy it is about, and one of them is a link. A refused
+    /// link is otherwise indistinguishable from one on its way: the handle sits in
+    /// `created_links` waiting for a `BoundId` that never comes, and every later
+    /// pass sees a link it believes it already made.
     fn core_error_event(&mut self, mut st: Struct<Slice<'_>>) -> Result<()> {
         let id = st.field()?.read_sized::<i32>()?;
         let seq = st.field()?.read_sized::<i32>()?;
@@ -1674,10 +1539,6 @@ impl Stream {
     }
 
     /// Queue a settings-changed event unless one is already waiting.
-    ///
-    /// Binding the settings object replays every key it holds, and each one is a
-    /// change as far as this client is concerned. Nobody needs telling ten times
-    /// that the graph settings moved, so a burst collapses into one event.
     fn note_graph_settings_changed(&mut self) {
         if matches!(self.ops.back(), Some(Op::GraphSettingsChanged)) {
             return;
@@ -1895,16 +1756,11 @@ impl Stream {
                     return Ok(());
                 };
 
-                // **Mapped before the old one is let go**, so the node is never
-                // momentarily without a position. This is how the driver a node
-                // says it is following is written (`active_driver_id`, see
-                // `ClientNode::update_activation_record`), and a node whose
-                // answer disagrees with the driver's id is walked straight past
-                // by `node_ready` — not scheduled, not counted. Clearing it
-                // first opened a window where the graph could read
-                // `SPA_ID_INVALID` and skip the node for a cycle, and the whole
-                // reason this message arrives at all is that the driver has just
-                // changed underneath it.
+                // Mapped before the old one is let go, so the node is never
+                // momentarily without a position: a node whose `active_driver_id`
+                // disagrees with the driver's is walked past by `node_ready`, and
+                // clearing first left a window where the graph read
+                // `SPA_ID_INVALID` and skipped a cycle.
                 let region = self
                     .memory
                     .map(mem_id, offset, size)?
@@ -1997,16 +1853,11 @@ impl Stream {
             .read::<(Direction, PortId, MixId, u32, u32)>()
             .context("reading header")?;
 
-        // **Counts off the wire are bounded before anything is allocated from
-        // them.** This decode runs on the audio thread's own poll loop, and each
-        // of these numbers drives a loop that pushes into a `Vec` — so a peer
-        // announcing four billion buffers is an unbounded allocation on the one
-        // thread that may never allocate at all, before it is a protocol error.
-        //
-        // Bounded against what the negotiation already fixed: livemix advertises
-        // at most `MAX_BUFFERS` buffers of one block each (see the
-        // `PARAM_BUFFERS` object in `audio`), so anything past these is
-        // a message that does not answer what was asked.
+        // Counts off the wire are bounded before anything is allocated from them:
+        // this decode runs on the audio thread's poll loop, so a peer announcing
+        // four billion buffers is an unbounded allocation there before it is a
+        // protocol error. Bounded against what the negotiation fixed — livemix
+        // advertises at most `MAX_BUFFERS` buffers of one block each.
         if n_buffers > MAX_BUFFERS {
             bail!("{n_buffers} buffers is past the {MAX_BUFFERS} that were offered");
         }
@@ -2315,10 +2166,6 @@ impl Stream {
 }
 
 /// A protocol value converted into the one this crate speaks in.
-///
-/// An associated function rather than a method, because every caller goes
-/// through the free [`from_protocol`] below and `from_*` naming a conversion
-/// *of* a value rather than *from* a receiver is what the name says.
 pub(crate) trait FromProtocol {
     type Output;
 
@@ -2388,16 +2235,13 @@ enum Kind {
     Registry,
     ClientNode(ClientNodeId),
     GraphLink(GraphLinkObjectId),
-    /// The daemon's `settings` metadata object.
     Metadata,
 }
 
 /// A PipeWire link object created by this client.
 #[derive(Debug)]
 struct CreatedLink {
-    /// The client-side proxy id of the link.
     local_id: LocalId,
-    /// The global id, once bound.
     global_id: Option<GlobalId>,
 }
 
@@ -2415,7 +2259,6 @@ enum NodeUpdateWhat {
 enum Op {
     CoreHello,
     GetRegistry,
-    /// Bind the daemon's `settings` metadata object, seen in the registry.
     BindSettings {
         id: GlobalId,
     },
