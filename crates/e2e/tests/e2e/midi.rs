@@ -1176,15 +1176,20 @@ pub async fn midi_ports_are_their_own_rows_and_can_be_filtered_to(
     let all = driver.find_all(By::Css(SOURCE_ROW)).await?.len();
     ensure!(all > 1, "the graph side drew {all} rows");
 
-    // Narrowed to MIDI, and there is still something there: the fixture is a
-    // bridge, so every row on this side is one of its endpoints.
-    driver.find_one_by(SIGNALS_MIDI).await?.click().await?;
+    // **Two toggles and not a three-way choice**, so both are on to begin with
+    // and narrowing is switching the *other* one off. Audio off leaves MIDI, and
+    // there is still something there: the fixture is a bridge, so every row on
+    // this side is one of its endpoints.
+    driver.find_one_by(SIGNALS_AUDIO).await?.click().await?;
     let midi = driver.find_all(By::Css(SOURCE_ROW)).await?.len();
     ensure!(midi > 0, "narrowed to MIDI the side drew nothing");
+    ensure!(midi < all, "narrowed to MIDI the side drew every row");
 
-    // And narrowed to audio it is *fewer*, which is the assertion: the filter
-    // reads the port rather than passing everything through.
+    // Audio back on and MIDI off, which is *fewer* than everything: the filter
+    // reads the port rather than passing everything through, and the two answer
+    // independently.
     driver.find_one_by(SIGNALS_AUDIO).await?.click().await?;
+    driver.find_one_by(SIGNALS_MIDI).await?.click().await?;
 
     driver
         .wait_until("the audio side to drop the MIDI rows", async || {
@@ -1193,8 +1198,8 @@ pub async fn midi_ports_are_their_own_rows_and_can_be_filtered_to(
         })
         .await?;
 
-    // Put back, so the corner control is a filter and not a one-way door.
-    driver.find_one_by(SIGNALS_ALL).await?.click().await?;
+    // Put back, so each toggle is a filter and not a one-way door.
+    driver.find_one_by(SIGNALS_MIDI).await?.click().await?;
 
     driver
         .wait_until("every row to come back", async || {
@@ -1205,9 +1210,8 @@ pub async fn midi_ports_are_their_own_rows_and_can_be_filtered_to(
     Ok(())
 }
 
-/// The corner of the matrix, which belongs to neither axis and so is where a
-/// control about the whole of one side stands.
-const SIGNALS_ALL: &str = "[data-window^='graph:in'] [data-test='graph-signals-all']";
+/// The run at the head of the rows this control narrows, which is where every
+/// matrix's filters stand now.
 const SIGNALS_AUDIO: &str = "[data-window^='graph:in'] [data-test='graph-signals-audio']";
 const SIGNALS_MIDI: &str = "[data-window^='graph:in'] [data-test='graph-signals-midi']";
 

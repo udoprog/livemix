@@ -379,7 +379,7 @@ enum Cell {
 
 pub(crate) enum Msg {
     /// Show all signals on the external side, or only one kind.
-    Signals(Signals),
+    Signals(SignalKind),
     SetL10n(L10n),
     SetOpenWindows(OpenWindows),
     /// Something this component reads moved.
@@ -467,31 +467,80 @@ pub(crate) struct Props {
 /// Not stored and not on the window's identity: it is what somebody is doing
 /// *now*, like the traffic window's narrowing, and a filter that outlived the
 /// look would be a matrix that opened half empty with no way to tell why.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum Signals {
-    #[default]
-    All,
+/// **Two independent answers, not one closed question.** It was a segmented
+/// `All / Audio / Midi`, which made this the odd control out: the routing
+/// matrix asks the same kind of question of its own axes — *which kinds am I
+/// looking at* — with a run of toggles, each either showing or not, and two
+/// matrices asking one question in two controls is one decision drawn twice.
+///
+/// So `All` is gone: it was the state where neither had been switched off,
+/// which two toggles say by both being on. Both off is an empty side, which
+/// `graph-no-ports` already covers, and the run survives emptying the view it
+/// stands over — see [`GraphLinks::signals`], which learned that once already.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Signals {
+    audio: bool,
+    midi: bool,
+}
+
+impl Default for Signals {
+    /// Everything, which is what a window nobody has narrowed is showing.
+    fn default() -> Self {
+        Self {
+            audio: true,
+            midi: true,
+        }
+    }
+}
+
+impl Signals {
+    /// Both of them, in the order the run draws them.
+    const ALL: [SignalKind; 2] = [SignalKind::Audio, SignalKind::Midi];
+
+    /// Whether a port of the graph is one this is showing.
+    fn shows(self, port: &GraphPort) -> bool {
+        if port.is_midi() { self.midi } else { self.audio }
+    }
+
+    /// Whether one kind is on show.
+    fn kind(self, which: SignalKind) -> bool {
+        match which {
+            SignalKind::Audio => self.audio,
+            SignalKind::Midi => self.midi,
+        }
+    }
+
+    /// The same, with one kind turned over.
+    fn toggled(self, which: SignalKind) -> Self {
+        match which {
+            SignalKind::Audio => Self {
+                audio: !self.audio,
+                ..self
+            },
+            SignalKind::Midi => Self {
+                midi: !self.midi,
+                ..self
+            },
+        }
+    }
+}
+
+/// One of the two kinds of signal the external side carries.
+///
+/// Its own type rather than `api::Signal`, which is what a *port* carries: this
+/// is a switch on a window, and the two happen to have the same two values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SignalKind {
     Audio,
     Midi,
 }
 
-impl Signals {
-    const ALL: [Signals; 3] = [Signals::All, Signals::Audio, Signals::Midi];
-
-    /// Whether a port of the graph is one this is showing.
-    fn shows(self, port: &GraphPort) -> bool {
+impl SignalKind {
+    /// What a browser test finds this toggle by, and what the run calls it.
+    fn test(self) -> &'static str {
         match self {
-            Signals::All => true,
-            Signals::Audio => !port.is_midi(),
-            Signals::Midi => port.is_midi(),
-        }
-    }
-
-    fn key(self) -> &'static str {
-        match self {
-            Signals::All => "graph-signals-all",
-            Signals::Audio => "graph-signals-audio",
-            Signals::Midi => "graph-signals-midi",
+            SignalKind::Audio => "graph-signals-audio",
+            SignalKind::Midi => "graph-signals-midi",
         }
     }
 }
@@ -757,12 +806,8 @@ impl Component for GraphLinks {
 
                 false
             }
-            Msg::Signals(signals) => {
-                if self.signals == signals {
-                    return false;
-                }
-
-                self.signals = signals;
+            Msg::Signals(which) => {
+                self.signals = self.signals.toggled(which);
                 true
             }
             Msg::Inspect(rule) => {
@@ -1245,27 +1290,29 @@ impl GraphLinks {
     /// the window. A filter that can empty a view has to survive emptying it.
     fn signals(&self, ctx: &Context<Self>) -> Html {
         let choices = Signals::ALL.into_iter().map(|which| {
-            let active = self.signals == which;
+            let shown = self.signals.kind(which);
 
             html! {
                 <button
                     type="button"
-                    class="btn"
-                    data-test={format!("graph-signals-{}", match which {
-                        Signals::All => "all",
-                        Signals::Audio => "audio",
-                        Signals::Midi => "midi",
-                    })}
-                    aria-pressed={active.to_string()}
-                    title={self.l10n.text(which.key())}
+                    class={classes!("form-toggle", shown.then_some("active"))}
+                    data-test={which.test()}
+                    aria-pressed={shown.to_string()}
                     onclick={ctx.link().callback(move |_: MouseEvent| Msg::Signals(which))}
                 >
-                    {self.l10n.text(which.key())}
+                    <span class={classes!("icon", if shown { "eye" } else { "eye-slash" })} />
+                    <span>{self.l10n.text(match which {
+                        // A literal in each arm because the l10n suite reads the
+                        // keys the code asks for out of the source and cannot
+                        // see one that is worked out.
+                        SignalKind::Audio => "graph-signals-audio",
+                        SignalKind::Midi => "graph-signals-midi",
+                    })}</span>
                 </button>
             }
         });
 
-        html! { <span class="segmented">{ for choices }</span> }
+        html! { <>{ for choices }</> }
     }
 
     fn matrix(
@@ -1286,7 +1333,9 @@ impl GraphLinks {
                     // none of is one of the ways to arrive here, and without
                     // this the filter would have hidden the control that undoes
                     // it -- leaving the window as the only way out of a press.
-                    {self.signals(ctx)}
+                    // There is no grid to stand on here, so it is a bar; on the
+                    // matrix it is a cell at the head of the rows it narrows.
+                    <div class="matrix-filters">{self.signals(ctx)}</div>
                 </div>
             };
         }
@@ -1376,6 +1425,18 @@ impl GraphLinks {
         let mut head = Vec::with_capacity(cols.len());
         let mut names = Vec::with_capacity(cols.len());
 
+        // **The presses that open a column out, in a band of their own between
+        // the column names and the ticks.** They stood inside the head cell, so
+        // where each was drawn was decided by how long that port's name is — the
+        // same fault the *row* openers were taken out of their name cell for
+        // (`9b3140a6`, `bd9df36b`), one axis over. A band of the grid puts every
+        // one of them on one line against the ticks, which is what a run of
+        // controls is read by.
+        //
+        // The routing matrix draws the same band from the same class; see
+        // `Routing::acts`.
+        let mut col_acts = Vec::with_capacity(cols.len());
+
         for col in cols {
             let port = col.port;
 
@@ -1452,13 +1513,38 @@ impl GraphLinks {
                         {carried}
                     </Channel>
 
-                    // The press belongs to the head wherever there is one, or a
-                    // run of channels would carry the same press over every one
-                    // of them. See `Routing::extras`, which is the same rule.
-                    if !grouped {
-                        {opener.clone()}
-                    }
                 </section>
+            });
+
+            // One cell per column of the band, and the press written into the
+            // first of a run and spanning the rest: the press belongs to the run
+            // it opens, and one per channel would be the same press drawn as
+            // many times as the port is wide. See `Routing::acts`, which is the
+            // same rule on the same band.
+            col_acts.push(match (grouped, col.channel) {
+                (true, Some(0)) => html! {
+                    <section
+                        class="matrix-cell matrix-acts matrix-acts-col matrix-shade matrix-shade-row"
+                        style={format!(
+                            "grid-column: span {}; {}",
+                            col.channels,
+                            col.style.port_style(),
+                        )}
+                        data-test="graph-column-actions"
+                    >
+                        <div class="matrix-actions">{opener.clone()}</div>
+                    </section>
+                },
+                (true, _) => html! {},
+                (false, _) => html! {
+                    <section
+                        class="matrix-cell matrix-acts matrix-acts-col matrix-shade matrix-shade-row"
+                        style={col.style.port_style()}
+                        data-test="graph-column-actions"
+                    >
+                        <div class="matrix-actions">{opener.clone()}</div>
+                    </section>
+                },
             });
 
             // One head per run, written over the first channel of it; the rest
@@ -1483,8 +1569,6 @@ impl GraphLinks {
                         >
                             <span class="name">{col.name.clone()}</span>
                         </Channel>
-
-                        {opener}
                     </section>
                 },
                 (true, _) => html! {},
@@ -1497,19 +1581,11 @@ impl GraphLinks {
         // see `add_menu`.
         head.push(self.add_ghost(ctx));
 
-        // Nothing stands over it in the row of channel names, and no row has a
-        // tick against it: the thing it stands for does not exist yet.
+        // Nothing stands over it in the row of channel names, no press opens it
+        // out, and no row has a tick against it: the thing it stands for does
+        // not exist yet.
         names.push(html! { <section class="matrix-cell" /> });
-
-        // A cell each for the columns of names, rather than one corner spanning
-        // them: an empty cell needs no telling how far to reach, and the corner
-        // is the one of them that stands beside the ticks.
-        // **The one cell belonging to neither axis**, which is what makes it the
-        // place for a control about the whole of one side rather than about any
-        // row or column of it.
-        let corner = html! {
-            <section class="matrix-cell matrix-corner">{self.signals(ctx)}</section>
-        };
+        col_acts.push(html! { <section class="matrix-cell" /> });
 
         let filler = html! { <section class="matrix-cell" /> };
 
@@ -1518,12 +1594,36 @@ impl GraphLinks {
         let name_cols = 3 + by;
         let fillers = vec![filler.clone(); name_cols];
 
-        // The same, with the one that stands beside the ticks made the corner.
-        // Outermost first, which is the order the body writes them in where the
-        // names lead; where they follow, both are reversed together.
-        let mut heads = fillers.clone();
-        heads.pop();
-        heads.push(corner);
+        let heads = fillers.clone();
+
+        // **Which signals the external side is showing, at the head of the rows
+        // it narrows.** It was in the corner — the one cell belonging to neither
+        // axis, which read as a control about the whole matrix when what it
+        // decides is which *rows* there are. It spans the block of names, which
+        // is the head of the rows, and is the same `.matrix-filters` run the
+        // routing matrix's own axes carry; see `_matrix.scss`.
+        //
+        // **On whichever side the names are.** The Outputs window reads names
+        // after ticks (`row_header_right`), and a run pinned to the first column
+        // would there be standing over the grid rather than over what it
+        // narrows.
+        let signals_col = if row_header_right {
+            format!("grid-column: {} / -1;", width - name_cols + 1)
+        } else {
+            format!("grid-column: 1 / {};", name_cols + 1)
+        };
+
+        let signals = html! {
+            <section class="matrix-row">
+                <section
+                    class="matrix-cell matrix-filters matrix-filters-side"
+                    style={signals_col}
+                    data-test="graph-filter-side"
+                >
+                    {self.signals(ctx)}
+                </section>
+            </section>
+        };
 
         // The names stand in a row of their own above the channels, and only
         // where there is a port with more than one channel to stand over.
@@ -1541,13 +1641,17 @@ impl GraphLinks {
             }
         });
 
-        let header = if row_header_right {
-            let heads = heads.into_iter().rev().collect::<Vec<_>>();
+        // The band of presses, directly above the ticks: it is read as being
+        // about the run of ticks it stands against, which is the same rule the
+        // column of presses down the side is placed by.
+        let acts_fillers = fillers.clone();
 
+        let header = if row_header_right {
             html! {
                 <>
                     {named}
                     <section class="matrix-row">{for head}{for heads}</section>
+                    <section class="matrix-row">{for col_acts}{for acts_fillers}</section>
                 </>
             }
         } else {
@@ -1555,6 +1659,7 @@ impl GraphLinks {
                 <>
                     {named}
                     <section class="matrix-row">{for heads}{for head}</section>
+                    <section class="matrix-row">{for acts_fillers}{for col_acts}</section>
                 </>
             }
         };
@@ -1899,6 +2004,7 @@ impl GraphLinks {
                 // No heading: the window this is in is titled after it, and
                 // saying it twice costs a row of the matrix's height to do so.
                 <section {class} {style}>
+                    {signals}
                     {header}
                     {for body}
                 </section>

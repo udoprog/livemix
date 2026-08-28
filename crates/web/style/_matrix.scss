@@ -54,31 +54,48 @@
     gap: $padding;
 }
 
-// The bar over the matrices saying how much of the graph is being drawn.
+// How much of the graph a matrix is drawing.
 //
-// A row of the same toggles the mixer's edit bar uses for which groups a view
+// A run of the same toggles the mixer's edit bar uses for which groups a view
 // holds: the question is the same shape — a handful of independent things, each
 // either showing or not — so it is the same control, down to the eye.
 //
-// Standing above the matrices rather than in the titlebar, because what it
-// decides is what is under it: a control in a titlebar is about the window,
-// where this is about the page.
+// **It stands on the axis it narrows, and that is a cell of the grid.** It was
+// one bar over the whole matrix, so which run decided the rows and which the
+// columns was said only by the word heading it: a legend to be read, over the
+// one drawing whose two axes are the whole of what it is read by. A filter that
+// stands at the head of the rows *is* the answer to which axis it is about, and
+// there is no way to stand over one axis from outside the grid.
+//
+// Both matrices draw it, and the run for a side is the same control in both:
+// the routing matrix's three kinds down each axis, and the patchbay's two
+// signals down its external side. What differs is what is in the run, which is
+// as it should be — the same question asked of different things.
 .matrix-filters {
-    @include toolbar;
-
-    // **Two runs, and they have to read as two.** Each side of the matrix
-    // answers on its own, so the bar is a From run and a To run; at the
-    // toolbar's own gap the six toggles read as one run of six, which is the
-    // bar the split was meant to take apart.
-    column-gap: $padding-xl;
-}
-
-// One side's run: the word for that axis, and what it is drawing.
-.matrix-filter-side {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     gap: $padding;
+    padding: $padding-sm $padding;
+}
+
+// **The run at the head of the rows is stacked, and that is not a style
+// choice.** It stands over the columns of *names*, and those are as wide as the
+// names in them; a run of toggles laid across would set that width instead, and
+// a matrix whose names have been pushed apart by its own filter bar is one the
+// filter has damaged. Down the block they cost the width of the widest single
+// toggle, which is about what a strip is named in.
+.matrix-filters-side {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-end;
+}
+
+// The run at the head of the columns has the whole width of the ticks to stand
+// across and needs no such care. Left, where the first column is: it is read as
+// belonging to the run under it and not to the window.
+.matrix-filters-col {
+    flex-wrap: wrap;
+    justify-content: flex-start;
 }
 
 // A row is a grouping and not a box: its cells are the grid's own items, which
@@ -350,6 +367,33 @@
     padding-inline-end: $padding-sm;
 }
 
+// The routing matrix has three columns of names and says so once, the way it
+// already says which column its other two stand in; see `.matrix-run` and
+// `.matrix-name` above. The patchbay writes the number on each cell instead,
+// having three or four of them, and an inline `grid-column` outranks this.
+//
+// **The band across the top is not one of them.** It stands in the run of tick
+// columns, one cell per column, and pinning it to a column of *names* would
+// stack the whole band into the third one.
+.matrix .matrix-row > .matrix-cell.matrix-acts:not(.matrix-acts-col) {
+    grid-column-start: 3;
+}
+
+// **The same band turned, which is what the column axis is.** A run of
+// destinations is opened out by the same two presses a run of sources is, and
+// they stand in the same place relative to the ticks: the column between the
+// names and the grid down the side, the row between the names and the grid
+// across the top. So the padding is off the *bottom* edge rather than the end,
+// and the presses run across rather than down.
+.matrix-acts-col {
+    padding-inline-end: 0;
+    padding-block-end: $padding-sm;
+
+    > .matrix-actions {
+        flex-direction: row;
+    }
+}
+
 // **An effect on a line of the matrix is the slot its own strip's rail draws.**
 // The same `chain-slot`, down to the power button and the pre-fader/post-fader
 // tint, because it is the same chain: the rail and the plugin editor are
@@ -504,9 +548,16 @@
     }
 }
 
-// The top-left cell, which names the matrix rather than a column. At the foot of
-// the header row like the turned bands beside it, so it reads along the top of
-// the matrix instead of floating above it.
+// The cell that names an axis rather than a column of it. At the foot of the
+// header row like the turned bands beside it, so it reads along the top of the
+// matrix instead of floating above it.
+//
+// **The routing matrix's alone now.** The patchbay's corner held the control
+// that decides which signals its rows are, which is a filter and stands at the
+// head of the rows it narrows like every other filter here; see
+// `.matrix-filters`. What is left of this is the one thing a corner is good for
+// — saying which way a cell is read — and only the routing matrix needs it
+// said, both of its axes being mixed.
 .matrix-corner {
     justify-content: flex-end;
     // Against the first column of ticks rather than adrift in the middle of a
@@ -538,6 +589,25 @@
     user-select: none;
 
     @include control-height;
+}
+
+// **The word for the column axis reads the way the column axis does.** It stood
+// horizontal in a row of turned names, which is the one thing on that axis not
+// written as the axis is written — and it stood in the column of *row* names,
+// naming the columns from inside the block that names the rows.
+//
+// The height and the width swap over with the text: a chip is as long as its
+// word either way round, and `control-height` is across the run once the writing
+// mode has turned it.
+.matrix-axis.turned {
+    @include vertical-text;
+    // Across the run rather than along it, which is what the mixin's own
+    // argument is for: the chip is as long as its word either way round, and
+    // what a control's height names here is its width.
+    @include control-height(width);
+
+    height: auto;
+    padding: $padding 0;
 }
 
 // A column head. The label is stood on its side, so a long name lengthens the
@@ -751,8 +821,9 @@
     }
 
     // The presses stand against the ticks, so on this side they are the near
-    // end of the band rather than the far one.
-    .matrix-acts {
+    // end of the band rather than the far one. The band across the top is not
+    // turned over with them: it is above the ticks either way round.
+    .matrix-acts:not(.matrix-acts-col) {
         padding-inline: $padding-sm 0;
     }
 }

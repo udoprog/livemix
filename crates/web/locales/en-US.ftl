@@ -1379,7 +1379,6 @@ graph-carried = This channel carries { $count } links
 # The external side of the patchbay, filtered. A desk with a sequencer bridge on
 # it grows a row per endpoint per device, and somebody wiring audio should not
 # have to read past a keyboard's aliases to reach an interface.
-graph-signals-all = All
 graph-signals-audio = Audio
 graph-signals-midi = MIDI
 

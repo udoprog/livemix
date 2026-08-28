@@ -278,6 +278,16 @@ impl RunKind {
 struct Opener {
     what: Opened,
     open: bool,
+    /// Whether there is anything behind it: a mono channel is already the whole
+    /// of itself, and a channel hosting no effects has none to show.
+    ///
+    /// **Drawn all the same, and greyed.** These stand in a column of their own
+    /// now (`.matrix-acts`), and a column of controls is read by running a
+    /// finger down it: a run that left one out moved its *other* press into the
+    /// missing one's place, so the one thing every run has was the one thing
+    /// standing somewhere different on each of them. That is the patchbay's own
+    /// argument, in `graph_links::open_press`, and this is the same press.
+    empty: bool,
 }
 
 /// One channel's group on one axis, and the lines it is made of.
@@ -317,11 +327,13 @@ struct Run {
     head: bool,
     /// What a press on the run narrows the window to.
     filter: Option<RoutingFilter>,
-    /// The press that opens the channel's channels out, where it has more than
-    /// one.
-    channels: Option<Opener>,
-    /// The press that shows the effects running on it, where it hosts any.
-    effects: Option<Opener>,
+    /// The press that opens the channel's channels out, and the press that
+    /// shows the effects running on it.
+    ///
+    /// **Both, always.** A run with nothing to open carries the press with
+    /// `Opener::empty` set rather than carrying no press; see there.
+    channels: Opener,
+    effects: Opener,
     lines: Vec<Line>,
 }
 
@@ -444,6 +456,12 @@ fn run_cell() -> Html {
 
 fn name_cell() -> Html {
     html! { <section class="matrix-cell matrix-name" /> }
+}
+
+/// An empty cell in the column of presses, which is the third of the three the
+/// block of names is made of; see [`Routing::acts`].
+fn acts_cell() -> Html {
+    html! { <section class="matrix-cell matrix-acts" /> }
 }
 
 /// A spacer among the heads, which are placed by the flow: a run with no head
@@ -1090,13 +1108,14 @@ impl Component for Routing {
         let destinations = self.axis(ctx, &ports, &buses, &effects, RoutingAxis::To);
 
         // **The whole window is one grid**, so its column count is settled
-        // before the first row of it is drawn: two columns of names, then one
-        // per destination line. Auto-placement in row flow never *creates* a
-        // column, so the count has to be written out.
+        // before the first row of it is drawn: two columns of names and the
+        // column of presses beside them, then one per destination line.
+        // Auto-placement in row flow never *creates* a column, so the count has
+        // to be written out.
         // **Plus one for the ghost**: the column where the next destination
         // will stand is a column of the grid like any other, which is the whole
         // of what "the add is a ghost where the line goes" means here.
-        let width = 3 + destinations
+        let width = 4 + destinations
             .iter()
             .map(|run| run.lines.len())
             .sum::<usize>();
@@ -1109,6 +1128,7 @@ impl Component for Routing {
                 <section class="matrix-row">
                     {run_cell()}
                     {name_cell()}
+                    {acts_cell()}
 
                     {for destinations.iter().map(|run| if run.head {
                         self.column_head(ctx, run)
@@ -1127,17 +1147,19 @@ impl Component for Routing {
 
         let corner = html! {
             <section class="matrix-row">
-                // Two chips, not one. This is the only matrix here whose axes
-                // are both mixed — ports, buses and effects on each — so which
-                // way a cell is read has to be said outright. Each stands at the
-                // head of what it names: `From` over the two columns of source
-                // names, `To` immediately before the row of destination names.
-                <section class="matrix-cell matrix-run matrix-corner">
-                    <span class="matrix-axis">{self.l10n.text("matrix-from")}</span>
-                </section>
+                {run_cell()}
+                {name_cell()}
 
-                <section class="matrix-cell matrix-name matrix-corner">
-                    <span class="matrix-axis">{self.l10n.text("matrix-to")}</span>
+                // **`To` reads the way its axis does.** It was a horizontal chip
+                // wedged into a row of turned names, which is the one word on
+                // that axis not written the way the axis is — and it stood in
+                // the column of *row* names, naming the columns from inside the
+                // block that names the rows. Turned, and in the band against the
+                // ticks, it stands at the head of the run of column names it
+                // belongs to. `From` is not here at all: it heads the rows, a
+                // row head is read across, and it says so over its own filters.
+                <section class="matrix-cell matrix-acts matrix-corner">
+                    <span class="matrix-axis turned">{self.l10n.text("matrix-to")}</span>
                 </section>
 
                 {for destinations.iter().map(|run| html! {
@@ -1149,6 +1171,18 @@ impl Component for Routing {
                 })}
 
                 {self.add_ghost(ctx, RoutingAxis::To)}
+            </section>
+        };
+
+        // The presses that open the destination runs out, in a row of their own
+        // between the column names and the ticks; see [`Routing::acts`].
+        let column_acts = html! {
+            <section class="matrix-row">
+                {run_cell()}
+                {name_cell()}
+                {acts_cell()}
+                {for destinations.iter().map(|run| self.acts(ctx, run, RoutingAxis::To))}
+                {spacer()}
             </section>
         };
 
@@ -1173,6 +1207,16 @@ impl Component for Routing {
                             }
 
                             {self.side_line(ctx, run, line, index)}
+
+                            // Written into the first line of the run and
+                            // spanning the rest, the way the head beside it is:
+                            // the presses are the run's, and one per line would
+                            // be the same press drawn as many times as the run
+                            // is long.
+                            if index == 0 {
+                                {self.acts(ctx, run, RoutingAxis::From)}
+                            }
+
                             {for ticks}
 
                             // Under the ghost column, where there is no
@@ -1194,7 +1238,8 @@ impl Component for Routing {
             <section class="matrix-row">
                 {run_cell()}
                 {self.add_ghost(ctx, RoutingAxis::From)}
-                {for (2..width).map(|_| spacer())}
+                {acts_cell()}
+                {for (3..width).map(|_| spacer())}
             </section>
         };
 
@@ -1208,7 +1253,6 @@ impl Component for Routing {
 
         html! {
             <div class="rows">
-                {self.filter_bar(ctx)}
 
                 // **The sentence and the grid, not one or the other.** An axis
                 // with nothing on it has no crosspoints to offer, and a
@@ -1230,8 +1274,10 @@ impl Component for Routing {
                     data-test="routing-matrix"
                     style={format!("grid-template-columns: repeat({width}, max-content);")}
                 >
+                    {self.filter_bar(ctx)}
                     {heads}
                     {corner}
+                    {column_acts}
                     {for rows}
                     {ghost_row}
                 </section>
@@ -1499,14 +1545,16 @@ impl Routing {
             // be standing on an axis with nothing saying whose it is.
             head: own_lines > 1 || !has_own,
             filter: Some(filter),
-            channels: (has_own && width > 1).then_some(Opener {
+            channels: Opener {
                 what: Opened::Channels { host },
                 open: self.opened(Opened::Channels { host }),
-            }),
-            effects: (!hosted.is_empty()).then_some(Opener {
+                empty: !(has_own && width > 1),
+            },
+            effects: Opener {
                 what: Opened::Effects { host },
                 open: showing,
-            }),
+                empty: hosted.is_empty(),
+            },
             lines,
         })
     }
@@ -1765,8 +1813,6 @@ impl Routing {
                 >
                     <span class="name">{run.name.clone()}</span>
                 </Channel>
-
-                {self.extras(ctx, run, true)}
             </section>
         }
     }
@@ -1790,8 +1836,6 @@ impl Routing {
                 >
                     {run.name.clone()}
                 </Channel>
-
-                {self.extras(ctx, run, true)}
             </section>
         }
     }
@@ -1836,7 +1880,6 @@ impl Routing {
                     </Channel>
 
                     {self.ellipsis(ctx, line)}
-                    {self.extras(ctx, run, false)}
                 }
             </section>
         }
@@ -1876,7 +1919,6 @@ impl Routing {
                     </Channel>
 
                     {self.ellipsis(ctx, line)}
-                    {self.extras(ctx, run, false)}
                 }
             </section>
         }
@@ -1891,32 +1933,58 @@ impl Routing {
         }
     }
 
-    /// The presses that open parts of a channel's group out: its channels, and
-    /// the effects running on it.
+    /// The presses that open one run out: its channels, and the effects running
+    /// on it.
     ///
-    /// They stand in the cell carrying the group's *name* — the head where there
-    /// is one, the line's own band where the channel is a group of one — which
-    /// `in_head` says. An effect line never lands here: a group holding one has
-    /// two lines or none of its own, and either way it has a head.
-    fn extras(&self, ctx: &Context<Self>, run: &Run, in_head: bool) -> Html {
-        if in_head != run.head {
-            return Html::default();
-        }
+    /// **A band of the grid, not something inside the name cell.** They stood
+    /// after the name, which meant the *ellipsis* beside them stood in one place
+    /// on a run that had openers and in another on a run that had none — so the
+    /// one press every line carries was the one press that moved. The patchbay
+    /// settled this twice (`9b3140a6`, `bd9df36b`) and this is that answer
+    /// brought over: a cell of its own, against the ticks, spanning the run it
+    /// belongs to, in the same `.matrix-acts` it uses.
+    ///
+    /// **Against the ticks on either axis**, which is the whole rule about where
+    /// these stand: a press is read as being about the thing it stands beside,
+    /// and what it opens out is the run of ticks next to it. Down the side that
+    /// is the column between the names and the grid; across the top it is the
+    /// row between the column names and the grid.
+    ///
+    /// Painted in the run's own colour and seaming to the names, so the block a
+    /// run makes is one rectangle with its presses at the end of it.
+    fn acts(&self, ctx: &Context<Self>, run: &Run, axis: RoutingAxis) -> Html {
+        let span = run.lines.len();
 
-        let presses = [run.channels, run.effects]
-            .into_iter()
-            .flatten()
-            .map(|opener| self.opener(ctx, opener))
-            .collect::<Vec<_>>();
-
-        if presses.is_empty() {
-            return Html::default();
-        }
+        let (class, seam, style) = match axis {
+            RoutingAxis::From => (
+                "matrix-acts",
+                "matrix-shade-column",
+                format!("grid-row: span {span}; {}", run.style.port_style()),
+            ),
+            RoutingAxis::To => (
+                "matrix-acts matrix-acts-col",
+                "matrix-shade-row",
+                format!("grid-column: span {span}; {}", run.style.port_style()),
+            ),
+        };
 
         html! {
-            <div class="matrix-actions">
-                {for presses}
-            </div>
+            <section
+                class={classes!("matrix-cell", class, "matrix-shade", seam)}
+                {style}
+                data-test="routing-actions"
+                data-axis={axis.test()}
+                // The kind as well, since the presses are found by the run they
+                // belong to and a bus stands on both axes: one thing is one
+                // press wherever it stands, and the axis alone cannot tell two
+                // of them apart.
+                data-kind={run.kind.test()}
+            >
+                <div class="matrix-actions">
+                    {self.opener(ctx, run.channels)}
+                    {self.opener(ctx, run.effects)}
+                </div>
+            </section>
         }
     }
 
@@ -2081,12 +2149,25 @@ impl Routing {
 
     /// One of the channel and effect presses.
     ///
-    /// Nothing is drawn where there is nothing to open — a mono channel is
-    /// already the whole of itself, a channel with no effects has none to show —
-    /// because a control that can only say what is already true is one more
-    /// thing standing in a column of names.
+    /// **Drawn where there is nothing to open, and greyed**, which is the
+    /// patchbay's answer to the same question (`graph_links::open_press`) and
+    /// now this one's: the presses stand in a band of their own, and a band of
+    /// controls is read by running a finger down it. A run that left one out
+    /// moved the other into its place.
+    ///
+    /// **It offers to open, never to close.** A run with nothing in it may
+    /// arrive here *open* — a headless run is drawn a line at a time whatever
+    /// the set says — and a greyed press wearing the close glyph reads as a way
+    /// back that has been taken away, where what is true is that there was never
+    /// anywhere to go.
+    ///
+    /// `aria-disabled` and no handler rather than `disabled`, exactly as the
+    /// patchbay does it: a `disabled` control is dropped from hit-testing, so
+    /// the sentence explaining why it is inert is the one thing a hand cannot
+    /// reach.
     fn opener(&self, ctx: &Context<Self>, opener: Opener) -> Html {
-        let Opener { what, open } = opener;
+        let Opener { what, open, empty } = opener;
+        let open = open && !empty;
         let (icon, title) = what.look(open);
 
         html! {
@@ -2095,8 +2176,11 @@ impl Routing {
                 class="matrix-open"
                 data-test={what.test()}
                 aria-pressed={open.to_string()}
-                title={self.l10n.text(title)}
-                onclick={ctx.link().callback(move |_: MouseEvent| Msg::ToggleOpen(what))}
+                aria-disabled={empty.then_some("true")}
+                title={self.l10n.text(if empty { "routing-open-none" } else { title })}
+                onclick={(!empty).then(|| {
+                    ctx.link().callback(move |_: MouseEvent| Msg::ToggleOpen(what))
+                })}
             >
                 <span class={classes!("icon", icon)} />
             </button>
@@ -2370,9 +2454,23 @@ impl Routing {
     /// not — which is the shape the mixer's own edit bar already gives to "which
     /// groups is this view holding", down to the eye.
     ///
-    /// Above the matrix rather than in the titlebar, because what it decides is
-    /// what is *under* it: a control in a titlebar is about the window, and this
-    /// is about the page.
+    /// **And each half stands on the axis it narrows**, which is the whole of
+    /// what changed. Both were one bar over the whole grid, so which of the two
+    /// runs decided the rows and which the columns was said only by the word
+    /// heading it — a legend to be read, over a matrix whose two axes are the
+    /// one thing it is read by. Now the `From` run stands at the head of the
+    /// block of row names and the `To` run above the columns, and neither of
+    /// them needs saying twice.
+    ///
+    /// **A row of the grid, and each half spans its own axis's columns.** The
+    /// `From` run spans the three columns of names, so its toggles are stacked
+    /// rather than run across: three of them side by side would set the width of
+    /// the block of names, and a matrix as wide as its filter bar is a matrix
+    /// whose names have been pushed apart by a control. The `To` run has the
+    /// whole run of ticks to stand across and needs no such care.
+    ///
+    /// In the grid rather than above it, because what a filter decides is what
+    /// is under it and there is no way to stand over one axis from outside.
     fn filter_bar(&self, ctx: &Context<Self>) -> Html {
         let kinds = ctx.props().kinds;
         let link = ctx.link();
@@ -2395,18 +2493,43 @@ impl Routing {
             }
         };
 
+        let side = |axis: RoutingAxis| {
+            let (class, style) = match axis {
+                // The three columns of names, which is the head of the rows.
+                // Headed by the word for the axis, since `From` is not written
+                // anywhere else on the grid: a row head is read across, and this
+                // is what it is read across from.
+                RoutingAxis::From => (
+                    "matrix-filters matrix-filters-side",
+                    "grid-column: 1 / 4;",
+                ),
+                // Everything from the ticks outward, which is the head of the
+                // columns. Unheaded: the turned `To` stands directly under it,
+                // at the head of the run of column names.
+                RoutingAxis::To => ("matrix-filters matrix-filters-col", "grid-column: 4 / -1;"),
+            };
+
+            html! {
+                <section
+                    class={classes!("matrix-cell", class)}
+                    {style}
+                    data-test="routing-filter-side"
+                    data-axis={axis.test()}
+                >
+                    if matches!(axis, RoutingAxis::From) {
+                        <span class="matrix-axis">{self.l10n.text("matrix-from")}</span>
+                    }
+
+                    {for RoutingKind::ALL.into_iter().map(|which| kind(axis, which))}
+                </section>
+            }
+        };
+
         html! {
-            <div class="matrix-filters">
-                {for RoutingAxis::ALL.into_iter().map(|axis| html! {
-                    // Headed by the same word the matrix's own corner uses for
-                    // that axis, since the run under it decides exactly what
-                    // stands there.
-                    <div class="matrix-filter-side" data-test="routing-filter-side">
-                        <span class="matrix-axis">{self.l10n.text(axis.key())}</span>
-                        {for RoutingKind::ALL.into_iter().map(|which| kind(axis, which))}
-                    </div>
-                })}
-            </div>
+            <section class="matrix-row">
+                {side(RoutingAxis::From)}
+                {side(RoutingAxis::To)}
+            </section>
         }
     }
 

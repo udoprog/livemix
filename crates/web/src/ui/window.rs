@@ -253,17 +253,11 @@ pub(crate) enum RoutingAxis {
 }
 
 impl RoutingAxis {
-    /// Both of them, in the order the bar names them, which is the order a route
-    /// runs in.
-    pub(crate) const ALL: [Self; 2] = [Self::From, Self::To];
-
-    /// What the run of toggles for this side is headed by. The same two words
-    /// the matrix's own corner is labelled with, since they name the same two
-    /// axes.
-    pub(crate) fn key(self) -> &'static str {
+    /// What a browser test finds one axis's cells by.
+    pub(crate) fn test(self) -> &'static str {
         match self {
-            RoutingAxis::From => "matrix-from",
-            RoutingAxis::To => "matrix-to",
+            RoutingAxis::From => "from",
+            RoutingAxis::To => "to",
         }
     }
 
