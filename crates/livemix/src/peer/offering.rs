@@ -1,33 +1,18 @@
 //! What this machine offers a peer.
 //!
-//! # An offer is one of this desk's own ports
+//! An offer is one of this desk's own ports, and everything here follows from it:
+//! a peer is a box in the far end's patchbay (see `network::remote`), so what
+//! livemix puts on one is what it has. An output port is offered as something this
+//! end sends and an input as something it accepts, so a link can be wired from
+//! either end — which is what makes it a link rather than a feed.
 //!
-//! **That is the whole rule**, and everything else here follows from it. A peer
-//! is a box in the far end's patchbay (see `network::remote`), and a box in a
-//! patchbay has ports on it — so what livemix puts on one is what it has: the
-//! MIDI ports of the desk, each offered under its own name.
+//! Nothing is wired at this end: an offer names one of our ports, so what a stream
+//! carries is settled by the offer itself. The same asymmetry a keyboard has, which
+//! publishes its ports and waits to see what is wired to them.
 //!
-//! An **output** port is offered as something this end *sends*; the far end
-//! draws it as a source and may wire it to a strip. An **input** port is offered
-//! as something this end *accepts*; the far end draws it as a destination and
-//! may send into it. Both directions, because that is what lets a link be wired
-//! from either end — which is the one thing that makes it a link rather than a
-//! feed with a sender and a receiver.
-//!
-//! # Nothing is wired at this end
-//!
-//! An offer names one of *our* ports, so what a stream carries is settled by the
-//! offer itself and there is nothing here for a rule to say. That asymmetry is
-//! deliberate and it is the same one a hardware device has: a keyboard does not
-//! ask to be patched, it publishes its ports and waits to see what somebody
-//! wires to them.
-//!
-//! # Audio is not offered
-//!
-//! Only what a link can actually carry, which is MIDI. An audio port offered
-//! here would be a port drawn in the far end's patchbay that goes silent the
-//! moment anybody wires it — worse than not being there. Phase 6 is where that
-//! changes, and it changes here.
+//! Audio is not offered — only what a link can carry, which is MIDI. An audio port
+//! here would be one drawn in the far end's patchbay that goes silent the moment
+//! anybody wires it.
 
 use std::collections::HashMap;
 
@@ -38,38 +23,18 @@ use crate::network::{Engine, LinkId, Offered, Stream};
 use crate::shared::SharedState;
 
 /// One offer, as this end holds it.
-///
-/// Owned, because `peer::Offer` borrows its name from the message it is written
-/// into and this outlives every one of those: what is here is what has to be
-/// restated when a port moves, and comparing it against the last restatement is
-/// how "nothing moved" is known without asking the far end.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Made {
-    /// Which of this desk's ports it is.
     pub(super) port: PortId,
-    /// What it carries: a sequence of events, or samples at a rate.
     pub(super) midi: bool,
-    /// The rate and the block size, or zero and zero for a sequence.
-    ///
-    /// **Read off the graph rather than off the port**, because it is the graph
-    /// that decides both: a port carries what its node is clocked at, and a
-    /// stream offered at a rate this machine is not running would be an offer
-    /// that was wrong the moment it was made.
     pub(super) rate: u32,
     pub(super) frames: u32,
-    /// Which stream carries it, in this end's numbering; see [`Offered`].
     pub(super) stream: StreamId,
-    /// What the far end will call it, which is what this end calls the port.
     pub(super) name: String,
-    /// Whether the far end may send here rather than take from here.
     pub(super) accepts: bool,
 }
 
 /// One of this desk's ports, on the way to being an offer.
-///
-/// A struct rather than a tuple because there are now six things about a port
-/// that decide what it is offered as, and a six-tuple is a shape nobody can read
-/// at the call site.
 struct Wanted {
     order: u32,
     port: PortId,
@@ -83,29 +48,8 @@ struct Wanted {
 /// What one link is being offered, and the numbering it was offered under.
 pub(super) struct Offering {
     link: LinkId,
-    /// Which stream each port is offered on.
-    ///
-    /// **Kept, so that a restatement does not renumber what has not moved.** A
-    /// port added in the middle would otherwise shift every stream after it, and
-    /// every shift is a pipe that silently starts carrying somebody else's
-    /// signal for as long as it takes the far end to redraw.
     streams: HashMap<PortId, StreamId>,
-    /// The next number to hand out, which only ever goes up.
-    ///
-    /// **A high-water mark and not "the lowest free one"**, because a number is
-    /// not reused while the link is up: one withdrawn and given to the next port
-    /// added would be the far end sending into what it thought was one port and
-    /// is now another, for as long as it took a restatement to reach it. Sixteen
-    /// bits of them (see `network::remote`), which is a port added every second
-    /// for eighteen hours on one connection.
     next: u32,
-    /// What was last said, so that a pass which changes nothing sends nothing.
-    ///
-    /// `None` is *nothing said yet*, which is a different thing from having said
-    /// "nothing": a desk with no ports on it has to send an empty list once, or
-    /// the far end never learns that it asked and was answered. The same
-    /// distinction `Sharing` makes, and for the same reason — it was missing
-    /// here, so a machine offering nothing never said so.
     last: Option<Vec<Made>>,
 }
 
@@ -120,9 +64,6 @@ impl Offering {
     }
 
     /// What to offer now, or `None` where it is what was offered last.
-    ///
-    /// Answers rather than sends, because which of a socket's two shapes it
-    /// leaves in is the socket's business; see `peer::Offering`.
     pub(super) fn restate(&mut self, shared: &SharedState<'_>, engine: &Engine) -> Option<&[Made]> {
         let made = self.made(shared);
 
@@ -195,11 +136,6 @@ impl Offering {
     }
 
     /// The numbering, over a list of ports that is already in the desk's order.
-    ///
-    /// Split from reading them so that the part with a rule in it is the part
-    /// that can be tested: which port gets which number is the whole of what
-    /// this decides, and standing a desk up to ask it would be asking a
-    /// different question.
     fn assign(&mut self, wanted: Vec<Wanted>) -> Vec<Made> {
         // **A number is not reused while the link is up.** One withdrawn and
         // given to the next port added would be the far end wiring one thing and
@@ -237,10 +173,6 @@ impl Offering {
 }
 
 /// One restatement, as it goes on the wire.
-///
-/// Borrows the names from what is held, which is why the two are different
-/// types at all: a `peer::Offer` lives exactly as long as the message it is
-/// written into, and what has to be restated outlives every one of those.
 pub(super) fn wire(made: &[Made]) -> peer::Offers<'_> {
     peer::Offers {
         offers: made
@@ -348,16 +280,6 @@ mod tests {
     }
 
     /// **A pass that changes nothing says nothing.**
-    ///
-    /// What keeps a link from chattering: the offers are restated whole on a
-    /// clock, and a link that said them again every two milliseconds would spend
-    /// the wire on a desk nobody is touching. The comparison is the only thing
-    /// stopping that, and it is one line — which is exactly the sort of line that
-    /// gets lost in an edit.
-    ///
-    /// The first pass is *not* nothing, even on a desk with no ports: a machine
-    /// offering nothing has to say so once, or the far end never learns that it
-    /// asked and was answered.
     #[test]
     fn a_pass_that_changes_nothing_says_nothing() {
         let config = crate::config::Config::new();
