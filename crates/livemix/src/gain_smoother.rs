@@ -1,23 +1,6 @@
 //! Time-based gain smoothing.
-//!
-//! Applying a gain change instantly produces an audible click (a discontinuity
-//! in the signal, a.k.a. "zipper noise"). Instead a [`GainSmoother`] holds a
-//! *current* gain that exponentially approaches a configured *target* as time
-//! is advanced.
-//!
-//! The module is deliberately decoupled from the audio backend: you configure
-//! it (set the target and, optionally, the smoothing time constant) and then
-//! advance it by a number of nanoseconds. The audio backend derives that number
-//! of nanoseconds from the driver clock (cycle `duration` and `rate`), so a
-//! single [`GainSmoother::advance`] per process cycle moves the gain by exactly
-//! the wall-clock time that cycle represents, independent of sample rate or
-//! buffer size.
 
 /// The default smoothing time constant, in nanoseconds (15 ms).
-///
-/// This is the time in which the gain closes roughly 63% (`1 - 1/e`) of the
-/// remaining distance to its target. It is short enough to feel responsive but
-/// long enough to avoid clicks.
 pub(crate) const DEFAULT_SMOOTHING_NANOS: u64 = 15_000_000;
 
 /// Distance from the target within which the gain is considered settled. At
@@ -26,20 +9,11 @@ pub(crate) const DEFAULT_SMOOTHING_NANOS: u64 = 15_000_000;
 const EPSILON: f32 = 1e-5;
 
 /// A gain value that smoothly approaches a target over time.
-///
-/// Advance it with [`GainSmoother::advance`], passing the elapsed time in
-/// nanoseconds, and read the smoothed value with [`GainSmoother::current`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct GainSmoother {
-    /// The gain at the start of the current step, i.e. its value before the
-    /// most recent [`advance`](Self::advance). Used to ramp the gain per sample
-    /// across a block instead of stepping it at block boundaries.
     prev: f32,
-    /// The current, smoothed gain.
     current: f32,
-    /// The gain we are approaching.
     target: f32,
-    /// Time constant (tau) in nanoseconds. A value of zero means "snap".
     tau_nanos: f32,
 }
 
@@ -57,9 +31,6 @@ impl GainSmoother {
     }
 
     /// Set the smoothing time constant in nanoseconds.
-    ///
-    /// A value of zero disables smoothing, so subsequent advances snap directly
-    /// to the target.
     #[inline]
     #[allow(unused)]
     pub(crate) fn set_smoothing_nanos(&mut self, tau_nanos: u64) {
@@ -73,9 +44,6 @@ impl GainSmoother {
     }
 
     /// Snap immediately to `gain`, discarding any in-flight smoothing.
-    ///
-    /// Used when a value should change without a ramp, e.g. when a port is
-    /// first configured.
     #[inline]
     pub(crate) fn reset(&mut self, gain: f32) {
         self.prev = gain;
@@ -114,11 +82,6 @@ impl GainSmoother {
 
     /// Advance the smoother by `nanos` nanoseconds, moving the current gain
     /// towards the target, and return the resulting current gain.
-    ///
-    /// The step uses an exponential curve: over a time constant `tau` the gain
-    /// closes `1 - 1/e` of the remaining distance. This is frame-rate
-    /// independent: advancing once by `2 * dt` yields the same result as
-    /// advancing twice by `dt`.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn advance(&mut self, nanos: u64) -> f32 {
         self.advance_inner(nanos, None)
