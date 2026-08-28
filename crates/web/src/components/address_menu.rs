@@ -1,19 +1,4 @@
 //! The one menu an address is picked from, wherever livemix asks for one.
-//!
-//! There are two places somebody says which address livemix should listen on —
-//! the address browsers reach it at, and the socket UDP arrives on — and until
-//! there were two, the list lived inline on the Address page as a table of
-//! interfaces. A second copy of that table under the UDP setting would have
-//! been the same list written twice and free to drift, which is the argument
-//! [`crate::components::Confirm`] makes about confirmations: one gesture that
-//! looks like two different gestures depending on where it is met.
-//!
-//! **A menu rather than a table on the page**, because the list is as long as
-//! the machine has interfaces. A laptop on a stage with a wired port, a wireless
-//! one and a couple of virtual bridges is five rows of table sitting underneath
-//! a setting whose answer is one line, and it is five rows on every page that
-//! asks. Behind a press, the setting reads as what it is — one address — and the
-//! list is there when it is wanted.
 
 use yew::prelude::*;
 
@@ -22,39 +7,17 @@ use crate::ui::ContextMenu;
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
-    /// The address stored now, which is the row drawn as picked.
     pub(crate) host: AttrValue,
-    /// What this machine actually has, as the server reports it.
-    ///
-    /// Loopback interfaces are dropped here rather than by each caller: the
-    /// first named choice already is one, and `127.0.0.1` offered twice — once
-    /// under livemix's word for it and once under the interface's — is two rows
-    /// that pick the same thing.
     pub(crate) addresses: Vec<api::ServerAddress>,
-    /// What the menu is about, as a heading, in the words of whatever asked for
-    /// it. The menu is the same in both places; the question is not.
     pub(crate) prompt: AttrValue,
-    /// The button the menu is placed against, which is the one that opened it.
     pub(crate) anchor: NodeRef,
-    /// An address was chosen. The host only — a port belongs to the setting
-    /// rather than to the address, and the two places asking have different
-    /// ones.
     pub(crate) on_pick: Callback<String>,
-    /// Put it away without choosing, which is also what pressing anywhere else
-    /// means.
     pub(crate) on_close: Callback<()>,
-    /// What a browser test names these rows by, since two of these menus can be
-    /// on one surface and `address-row` would name both.
     pub(crate) test: AttrValue,
 }
 
 /// The rows offered, as the two things each row is read across: what the choice
 /// is called, and the address picking it stores.
-///
-/// Both columns on every row, because the run is read down either one — an
-/// interface against the address it offers, and livemix's named choices against
-/// the numbers they stand for. A row saying only one of the two would be the one
-/// row in the list whose value has to be guessed at.
 fn offered(addresses: &[api::ServerAddress], l10n: &L10n) -> Vec<(String, String)> {
     let mut offered = vec![
         (
@@ -118,16 +81,11 @@ pub(crate) fn AddressMenu(props: &Props) -> Html {
         let active = !*custom && address == props.host;
 
         html! {
-            // **`.form-toggle`, not `.form-toggle-label`.** The label class is
-            // the *text* of a row whose value is a field -- stripped of its box
-            // on purpose, because the box is the `.form-toggle` around it. Worn
-            // directly, a choice had no ground, no fill and no pressed state,
-            // and as a plain grid item its two halves landed in one cell rather
-            // than in the two columns `.segmented-table` draws its divider
-            // between. That is the whole of why the menu did not read as a list.
-            //
-            // A `<button>` is what `.form-toggle` is meant to be. The custom row
-            // below is a `<div>` only because a button may not hold an `<input>`.
+            // `.form-toggle`, not `.form-toggle-label`: the label class is the text
+            // of a row whose value is a field, stripped of its box because the box
+            // is the `.form-toggle` around it. Worn directly it has no ground and
+            // its halves land in one cell. The custom row below is a `<div>` only
+            // because a button may not hold an `<input>`.
             <button
                 type="button"
                 class={classes!("form-toggle", active.then_some("active"))}
