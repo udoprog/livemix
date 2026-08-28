@@ -1,26 +1,15 @@
 //! A mixer with nowhere to send the sound.
 //!
-//! **This is not the same as running without audio.** `--without-audio` starts no
-//! audio thread: there is no clock, no cycle runs, no plugin is ever called and
-//! every meter is dead. This runs the whole desk against a clock of its own and
-//! throws the result away — so a headless livemix still processes, still meters,
-//! still records, and a machine whose audio stack livemix cannot speak to is
-//! still a mixer that can be configured and looked at.
+//! Not the same as running without audio: `--without-audio` starts no audio thread
+//! at all, where this runs the whole desk against a clock of its own and throws the
+//! result away. So a headless livemix still processes, meters and records.
 //!
-//! It is also what keeps the dispatcher honest. Because this backend is compiled
-//! on every target, `AudioBackend` always has at least one variant, so there is
-//! no "this platform has nothing" special case to write and no uninhabited enum
-//! to match on.
+//! It also keeps the dispatcher honest — compiled on every target, so
+//! `AudioBackend` always has at least one variant.
 //!
-//! # The clock is a sleep, and that is the one thing to know about it
-//!
-//! Every other backend is paced by a device: a block is due when the hardware
-//! says so, and the thread blocks until it does. There is no hardware here, so
-//! the cycle is paced against [`Instant`] and the thread sleeps to the next
-//! deadline. That makes it the one backend whose timing is only as good as the
-//! scheduler's — which is fine, because nothing is listening, and it is why the
-//! deadline is advanced by a fixed step rather than from "now": a late wake
-//! otherwise compounds into a clock that drifts slower and slower.
+//! The clock is a sleep, which makes this the one backend whose timing is only as
+//! good as the scheduler's. The deadline is advanced by a fixed step rather than
+//! from now, or a late wake compounds into a clock that drifts.
 
 use std::thread;
 use std::time::{Duration, Instant};
@@ -34,15 +23,9 @@ use crate::mixer::{
 use crate::{SharedClient, Wake};
 
 /// The rate the desk runs at with nothing to negotiate one with.
-///
-/// Every rate is arbitrary here, so this is the one most of the machine is
-/// already at.
 const RATE: u32 = 48_000;
 
 /// How many frames a cycle covers.
-///
-/// Larger than a device backend would ask for, deliberately: nothing is waiting
-/// for this audio, so the only thing latency costs is wakeups.
 const DURATION: usize = 1024;
 
 /// The mixer with no audio stack under it.
@@ -127,13 +110,6 @@ impl<'a> AudioBackend<'a> {
 }
 
 /// A transport with no ports on either side.
-///
-/// **Cycles run; nothing is carried.** Giving the desk ports it could route to
-/// would mean deciding what a strip is bound to here, and that is the control
-/// plane's job rather than a backend's — so this answers the clock honestly and
-/// answers everything else with nothing. When the control plane is shared, this
-/// is where a set of purely notional ports would go, and the desk would meter
-/// its own output with no device in sight.
 #[derive(Default)]
 struct Silence {
     cycle: u32,
