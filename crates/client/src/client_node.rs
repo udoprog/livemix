@@ -25,26 +25,15 @@ use crate::utils;
 use crate::{LocalId, Parameters, PeerActivation, PortId, Ports, Stats};
 
 /// The driver clock timing for a single processing cycle.
-///
-/// In PipeWire the graph runs at a single negotiated clock: `duration` is the
-/// number of samples in the current cycle and `rate` is the clock rate
-/// expressed as a fraction of *seconds per sample* (e.g. `1 / 48000`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Clock {
-    /// Clock rate as a fraction of seconds per sample (`num / denom`).
     pub rate: ffi::Fraction,
-    /// Duration of the current cycle, in samples.
     pub duration: u64,
-    /// Graph cycle counter, incremented each cycle. Its low bit selects the
-    /// active slot of an async buffer IO area.
     pub cycle: u32,
 }
 
 impl Clock {
     /// The wall-clock time that this cycle represents, in nanoseconds.
-    ///
-    /// This is `duration * rate` scaled to nanoseconds. Returns `None` if the
-    /// clock rate has not been configured yet (a zero denominator).
     pub fn nanos(&self) -> Option<u64> {
         if self.rate.denom == 0 {
             return None;
@@ -139,9 +128,6 @@ impl ClientNodeId {
     }
 
     /// Get the index of the client node.
-    ///
-    /// Since it was constructed from a `u32`, it can always be safely coerced
-    /// into one.
     pub fn index(self) -> usize {
         self.0 as usize
     }
@@ -164,13 +150,9 @@ impl fmt::Debug for ClientNodeId {
 /// A client node.
 #[non_exhaustive]
 pub struct ClientNode {
-    /// The unique identifier for this node.
     pub id: LocalId,
-    /// Activation record for this node.
     pub activation: Option<Region<ffi::NodeActivation>>,
-    /// Activation records for dependent nodes.
     pub peer_activations: Vec<PeerActivation>,
-    /// Ports associated with the client node.
     pub ports: Ports,
     pub params: Parameters,
     pub props: Properties,
@@ -231,12 +213,6 @@ impl ClientNode {
     // `Client::client_node_update`, which withdraw the matching claim.
 
     /// Set one of the node's properties, answering whether it moved.
-    ///
-    /// A method rather than reaching into `props`, for the reason the two above
-    /// are: what the server is told is only re-sent when the node says it has
-    /// been modified, so a property written directly is one the graph never
-    /// hears about. Answering whether it changed is what lets a caller restate
-    /// its properties on every pass and still send nothing when they agree.
     pub fn set_prop(&mut self, key: impl AsRef<Prop>, value: &str) -> bool {
         if !self.props.insert(key, value) {
             return false;
@@ -251,10 +227,6 @@ impl ClientNode {
     }
 
     /// The driver clock for the current processing cycle.
-    ///
-    /// This reads both the cycle `duration` (in samples) *and* the clock `rate`
-    /// (seconds per sample) so that the wall-clock time a process call
-    /// represents can be derived through [`Clock::nanos`].
     pub fn clock(&self) -> Option<Clock> {
         let io_position = self.io_position.as_ref()?;
         let rate = unsafe { volatile!(io_position, clock.rate).read() };
@@ -268,15 +240,6 @@ impl ClientNode {
     }
 
     /// Start processing for this node.
-    ///
-    /// Returns whether this node actually owns the cycle. A node that was not
-    /// in the `TRIGGERED` state was not woken for this cycle -- the wakeup was
-    /// spurious, or the graph moved on without us -- and the caller must skip
-    /// processing entirely rather than run a half cycle.
-    ///
-    /// Running anyway would acquire output buffers without having recycled the
-    /// previous cycle's, and [`ClientNode::end_process`] would then decline to
-    /// signal any peer, so nothing would ever hand those buffers back.
     #[must_use = "A cycle that was not triggered must not be processed"]
     pub fn start_process(&self, stats: &mut Stats) -> Result<bool> {
         self.then.set(NonZeroU64::new(utils::get_monotonic_nsec()?));
@@ -311,13 +274,6 @@ impl ClientNode {
     }
 
     /// Whether the graph schedules this node asynchronously.
-    ///
-    /// **Read out of the activation record rather than remembered from the
-    /// property that asked for it.** `node.async` is a *request*; the daemon
-    /// decides (`check_properties` in `impl-node.c` takes it away again from a
-    /// node that can drive) and writes its answer into the flags word this
-    /// record shares with it. What the flag says is what the graph is actually
-    /// scheduling against, and that is the only thing worth branching on.
     pub fn is_async(&self) -> bool {
         let Some(na) = &self.activation else {
             return false;
@@ -329,33 +285,6 @@ impl ClientNode {
     }
 
     /// End processing for this node.
-    ///
-    /// **This is `process_node` from `impl-node.c` after the node has run**, and
-    /// the two rules in it are ones a client cannot make up for itself.
-    ///
-    /// **A cycle that was not ours ends by touching nothing.** The status moves
-    /// `AWAKE -> FINISHED` and nowhere else. Storing `FINISHED` unconditionally
-    /// — which this used to do, on the theory that a node had to be left
-    /// somewhere the next trigger could move out of — is how a synchronous node
-    /// stops being scheduled at all: the driver has already reset every status
-    /// to `NOT_TRIGGERED` and re-triggered by the time a late wakeup for the
-    /// *previous* cycle is read here, so writing `FINISHED` over the fresh
-    /// `TRIGGERED` makes `trigger_target_v1`'s next
-    /// `NOT_TRIGGERED -> TRIGGERED` compare-and-swap fail. No eventfd is
-    /// written, the node never runs that cycle, and — since a sync node *is*
-    /// counted in the `pending` the driver waits on — the graph's cycle never
-    /// completes. There is nothing to put back: `node_ready` resets the status
-    /// of every active node at the head of each cycle whatever it finds there.
-    ///
-    /// **An async node does not signal its peers.** The daemon leaves an async
-    /// node out of the `required` count of everything downstream of it
-    /// (`activate_target`), so a trigger from here is a decrement of a counter
-    /// that was never raised for us: it can drop a peer's `pending` to zero
-    /// before its real dependencies have finished — waking it early — and then
-    /// the decrement that *should* have woken it lands on -1 and is lost. The
-    /// driver is what wakes an async node's peers, one cycle behind, which is
-    /// exactly the trade the flag buys. `server_version < 1` is the old
-    /// protocol, where the peers were the node's to signal after all.
     pub fn end_process(&self, stats: &mut Stats) -> Result<Option<u64>> {
         let Some(na) = &self.activation else {
             bail!("Missing activation area for node {}", self.id);
@@ -415,20 +344,6 @@ impl ClientNode {
 
     /// Everything the graph schedules this node by, read straight out of the
     /// record it shares with the daemon.
-    ///
-    /// **What a stalled graph looks like is a set of numbers that have stopped
-    /// moving**, and none of them is anywhere else: `pending`/`required` say
-    /// what a node is still waiting for, `status` says which half of the cycle
-    /// it is stuck in, and `driver_id` against `active_driver_id` says whether
-    /// the daemon is skipping the node altogether because it has not yet
-    /// acknowledged the driver it was moved to (`node_ready` in `impl-node.c`
-    /// walks straight past a node where those two disagree). Every peer is
-    /// listed with the same numbers, since the interesting case — a wakeup that
-    /// was owed to somebody and never written — is a fact about the *other*
-    /// end.
-    ///
-    /// Read with plain volatile loads and no locking: it is a snapshot of
-    /// memory another process is writing, which is exactly what is wanted here.
     pub fn report_scheduling(&self) {
         let Some(na) = &self.activation else {
             tracing::debug!(target: "livemix::schedule", node = %self.id, "No activation record");
@@ -543,17 +458,6 @@ impl ClientNode {
     }
 
     /// Take and return the modified state of the node.
-    ///
-    /// **The parameters are part of it**, because they are part of what an
-    /// update carries: `client_node_update` sends the whole param list, so a
-    /// param that moved is a node that moved. Left out, a param *restated* — a
-    /// volume followed as a fader moves — was written into the collection,
-    /// announced to nobody, and served to the next reader as whatever it said
-    /// when something else happened to mark the node dirty. It is the same trap
-    /// [`ClientNode::set_prop`] exists to close, one field along.
-    ///
-    /// Both are taken whatever the first answers, so neither flag can be left
-    /// standing to fire an update nothing asked for.
     #[inline]
     pub(super) fn take_modified(&mut self) -> bool {
         let params = self.params.take_modified();
