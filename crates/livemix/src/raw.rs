@@ -1,16 +1,4 @@
 //! What one keyed table's row actually holds.
-//!
-//! Everything livemix stores keyed is stored the same way — a `<thing>_config`
-//! table of key against JSON payload — so one answer serves all of them, and
-//! [`api::RawTarget`] is which row is being asked about.
-//!
-//! **Read off the same functions persistence reads off.** `db::port_value` and
-//! the rest resolve one field of one strip against shared state, and what they
-//! answer *is* what the next flush writes down; asking anything else here would
-//! be a second opinion about what is stored, which is the one thing this surface
-//! must not have. That is also why this is a question rather than a broadcast:
-//! every one of these rows is already on the wire as the typed events that carry
-//! the model, and nothing needs the stored form of them until somebody looks.
 
 use api::{ConfigField, ConfigKey, RawEntry, RawTarget, SessionId, Value};
 
@@ -19,9 +7,6 @@ use crate::shared::SharedState;
 
 /// Everything stored against `target`, in key order, or `None` where the thing
 /// being asked about is not there at all.
-///
-/// `session` is the session the asking client has joined, which is the only one
-/// it may read: a client names no session for the same reason a write does not.
 pub(crate) fn entries(
     state: &SharedState<'_>,
     session: Option<SessionId>,
