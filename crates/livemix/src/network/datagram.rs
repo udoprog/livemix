@@ -1,114 +1,53 @@
 //! One cycle's worth of one stream, as a datagram.
 //!
-//! # Fire and forget, and what that has to mean
-//!
-//! Nothing here is ever acknowledged, retried, or acted on except by playing it.
-//! That is not a simplification, it is the whole point: the moment a datagram
-//! can cause a retransmit it has the latency of the socket it was meant to
-//! avoid, and there would be no reason to have left that socket.
-//!
-//! So a lost datagram is a lost block. The far end notices — the sequence says
-//! so — and counts it, and carries on. A stall is the one thing this path must
+//! Nothing here is acknowledged, retried, or acted on except by playing it: the
+//! moment a datagram can cause a retransmit it has the latency of the socket it
+//! was meant to avoid. So a lost datagram is a lost block, which the far end
+//! notices from the sequence and counts. A stall is the one thing this path must
 //! never produce.
 //!
-//! # Self-describing, and no control
+//! Every datagram says what it is — which conversation, which stream, where in the
+//! run, and when — so one can be dropped without holding up what is behind it, and
+//! one that arrived out of order can still be read. No control ever travels here:
+//! anything that is not a run of signal is dropped without being parsed, since the
+//! alternative is a parser for arbitrary bytes from anybody, bound to a port.
 //!
-//! Every datagram says what it is: which conversation, which stream, where in
-//! the run, and when. That is what lets one be dropped without anything behind
-//! it being held up, and it is what lets a receiver read one that arrived out of
-//! order.
-//!
-//! **No control ever travels here.** A datagram that is not a run of signal is
-//! dropped without being parsed. The socket is on a network and takes whatever
-//! is sent to it, so the surface it presents has to be one shape and one shape
-//! only — the alternative is a parser for arbitrary bytes from anybody, bound to
-//! a port, reachable before anything has checked a credential.
-//!
-//! # The token is what was let in through the front door
-//!
-//! A datagram carries a token issued over `/peer` — the socket that has already
-//! checked a key. It is per link and it lives as long as the link does, so an
-//! unauthenticated port on the network cannot be fed by anything that has not
-//! first been let in.
-//!
-//! It is **not** a secret worth more than the key is: it travels in the clear
-//! like everything else here, and what it buys is that a stray process cannot
-//! feed a desk by guessing a port. See `api::PeerConfig` for the whole of what
-//! this credential is worth.
+//! A datagram carries a token issued over `/peer`, the socket that has already
+//! checked a key. It is per link and lives as long as the link. Not a secret worth
+//! more than the key: it travels in the clear, and what it buys is that a stray
+//! process cannot feed a desk by guessing a port. See `api::PeerConfig`.
 
 use peer::StreamId;
 
 /// What every datagram starts with, so that anything else is dropped before it
 /// is read.
-///
-/// Four bytes and a version, which is two questions: is this livemix at all, and
-/// is it a livemix that means what this build means. A port on a network takes
-/// whatever is sent to it, and the first thing a reader must be able to do is
-/// say no.
 const MAGIC: [u8; 4] = *b"LMXD";
 
 /// What this build sends and reads.
-///
-/// **A number of its own, not `peer::VERSION`.** The greeting's version is what
-/// two builds agree on; this is what a *datagram* is shaped like, and the two
-/// move for different reasons — a control endpoint added is a new minor on the
-/// wire and changes nothing here.
 const VERSION: u8 = 1;
 
 /// Bit zero of the flags: whose numbering [`Datagram::stream`] is in.
-///
-/// The same fact [`peer::Frame::mine`] carries and read exactly the same way:
-/// both ends number the streams they offer from one, so an identifier means
-/// nothing without which end offered it.
 const FLAG_MINE: u8 = 1 << 0;
 
 /// How many bytes a datagram spends before the payload.
-///
-/// Laid out by hand rather than encoded, for the reason the payload is carried
-/// whole: this is read on the path that exists to be fast, and a fixed offset is
-/// a read where a decoder would be a parse.
 pub(crate) const HEADER: usize = 36;
 
 /// The largest datagram this sends.
-///
-/// Under the smallest MTU anybody has after IPv6 and UDP headers, because a
-/// datagram that is fragmented is one that is lost whenever any fragment is —
-/// which is the opposite of what this path is for. A run longer than this is
-/// sent as more than one datagram, each with its own sequence.
 pub(crate) const MAX: usize = 1200;
 
 /// One cycle's worth of one stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Datagram<'de> {
-    /// Which conversation this belongs to, as the receiving end issued it.
-    ///
-    /// Checked before anything else is read: a datagram whose token is not one
-    /// this machine handed out is not a livemix that was let in, whatever else
-    /// it says about itself.
     pub(crate) token: u64,
-    /// Which stream, and whose numbering it is in.
     pub(crate) stream: StreamId,
     pub(crate) mine: bool,
-    /// How many runs have been sent on this stream, counting from one; read
-    /// exactly as [`peer::Frame::seq`] is.
     pub(crate) seq: u64,
-    /// The sender's cycle this was produced in.
-    ///
-    /// **Not a time and not a clock to be corrected against.** Two machines'
-    /// clocks disagree and nothing here disciplines them; what this is for is
-    /// telling two datagrams that arrived out of order apart, and saying how far
-    /// apart in the sender's own terms they were.
     pub(crate) cycle: u64,
-    /// The messages, length-prefixed and back to back, exactly as a frame's are.
     pub(crate) messages: &'de [u8],
 }
 
 impl Datagram<'_> {
     /// Write one into `out`, which is reused across sends.
-    ///
-    /// Answers whether it fit. A payload past [`MAX`] is refused rather than
-    /// truncated, because half a run is not a shorter run — it is a status byte
-    /// followed by somebody else's data.
     pub(crate) fn write(&self, out: &mut Vec<u8>) -> bool {
         if HEADER + self.messages.len() > MAX {
             return false;
@@ -136,11 +75,6 @@ impl Datagram<'_> {
     }
 
     /// Read one, or `None` for anything that is not one.
-    ///
-    /// **Everything that is not exactly this is nothing**, which is what a
-    /// socket on a network needs the answer to be: no partial reads, no
-    /// best-effort, and nothing acted on before the magic and the version have
-    /// agreed.
     pub(crate) fn read(bytes: &[u8]) -> Option<Datagram<'_>> {
         let header = bytes.get(..HEADER)?;
 
@@ -249,15 +183,6 @@ mod tests {
     }
 
     /// **Rubbish, at every length, never reads as anything.**
-    ///
-    /// This parser is bound to a port and is reachable before any credential has
-    /// been checked — it is the only code in livemix that reads what an unknown
-    /// party sent. So what it has to do with nonsense is nothing at all: not
-    /// panic, not read past what it was given, and not hand anything on.
-    ///
-    /// Every length from empty to a whole datagram, because the interesting
-    /// failures are at the boundaries: a header one byte short, a payload
-    /// claiming to be longer than what arrived.
     #[test]
     fn rubbish_never_reads_as_a_datagram() {
         let mut seeded = crate::network::seeded::Seeded::new(1);
@@ -280,11 +205,6 @@ mod tests {
     }
 
     /// **A real datagram with one byte changed is still not a crash.**
-    ///
-    /// Closer to what a network actually produces than random bytes are: a bit
-    /// flipped in flight, a build that means something slightly different, a
-    /// length that no longer matches what arrived. Every byte of the header, and
-    /// a sample of the payload.
     #[test]
     fn a_datagram_with_a_byte_changed_is_read_or_refused() {
         let mut seeded = crate::network::seeded::Seeded::new(2);
