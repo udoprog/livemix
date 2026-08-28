@@ -1,55 +1,27 @@
 //! What the server has been saying about itself, without going and finding a
 //! file.
 //!
-//! **A log nobody can reach is a log that does not answer anything.** livemix
-//! writes one per run (see `livemix::logging`), and on Windows a desktop launch
-//! has no terminal beside it at all — so reading what went wrong meant opening a
-//! file browser in a data directory whose path most people have never seen.
-//! Over the network it meant not at all: the files are on the machine the mixer
-//! is running on, and the page is somewhere else.
+//! livemix writes a log per run (see `livemix::logging`), and on Windows a
+//! desktop launch has no terminal beside it — so reading it meant a file browser
+//! in a data directory most people have never seen, and over the network it meant
+//! not at all. The last few hundred lines are kept in memory by the subscriber
+//! that writes them, and this window asks for them.
 //!
-//! So the last few hundred lines of the run in progress are kept in memory by
-//! the subscriber that writes them, and this window asks for them.
+//! It asks on a clock, once a second, carrying the sequence it already holds; see
+//! [`api::LogsRequest`] for why the log is not pushed. A poll that brings nothing
+//! redraws nothing, which is most of them. The lines it holds are the window's own
+//! and go when it closes.
 //!
-//! # It asks, and it asks on a clock
+//! The search and the follow switch are modes forgotten with the window. The level
+//! is not: it was a filter over lines already in hand, which could only hide
+//! things — asking for `debug` filtered a ring with no `debug` in it. So it is
+//! `api::ServerConfig::level`, a stored setting the server acts on, which is why
+//! it persists and updates live.
 //!
-//! Once a second, carrying the sequence it already holds; see
-//! [`api::LogsRequest`] for why the log is not pushed like everything else in
-//! the model. **A poll that brings nothing redraws nothing** — which is most
-//! of them, since a settled mixer logs nothing at all — so the window costs a
-//! request an idle second and no render.
-//!
-//! The lines it holds are the window's own and go when it closes: they are a
-//! tail of something the server already has, and a page that kept them would be
-//! keeping a copy of a file.
-//!
-//! # The level is not one of those, and used to be
-//!
-//! The search and the follow switch are modes somebody turns on to answer one
-//! question, so they live here and are forgotten with the window — the same rule
-//! the inspector's bookkeeping switch follows.
-//!
-//! **The level is not that, and treating it as that is what was wrong with it.**
-//! It was a filter over the lines already in hand, which made it a control that
-//! could only ever hide things: the server writes at `info` unless `RUST_LOG`
-//! said otherwise, so asking this window for `debug` filtered a ring that had no
-//! `debug` in it and nothing happened. The one direction anybody moves a log
-//! level in was the one direction that did nothing.
-//!
-//! So it is `api::ServerConfig::level` — a stored setting the server acts on,
-//! written through [`Global::set_config`](crate::Global::set_config) and applied
-//! by `livemix::logging::set_level` the moment it lands. Which settles the other
-//! half too: it persists because it is a setting, and it updates live in every
-//! open window because it arrives on the same topic every other setting does.
-//!
-//! **It is still a filter here as well, and both halves are wanted.** The server
-//! decides what is *written*; this decides what is *shown* of what was written.
-//! They are not the same question the moment the level moves: a ring filled at
-//! `trace` and then turned back down to `info` still holds those trace lines,
-//! and a window that went on showing them would be reporting a setting that is
-//! no longer in force. Turning it down cannot unsay what is already said, so it
-//! stops showing it — and turning it back up shows it again, out of the ring,
-//! without waiting for the server to say anything twice.
+//! It is still a filter here as well, and both halves are wanted: the server
+//! decides what is written and this decides what is shown of it. A ring filled at
+//! `trace` and turned down to `info` still holds those lines, and turning it back
+//! up shows them again without waiting for the server.
 
 use std::collections::VecDeque;
 
@@ -66,58 +38,25 @@ use crate::state::{Change, Listener};
 use crate::ui::Ticker;
 
 /// How often the tail is asked for, in milliseconds.
-///
-/// The same second the transport's own poll runs on. A log is read at reading
-/// speed, and a line arriving a moment late is a line arriving; what a faster
-/// tick would buy is a request per browser per tenth of a second for the sake of
-/// text nobody has finished reading.
 const POLL_MS: i32 = 1_000;
 
 /// How many lines this window keeps.
-///
-/// Matched to the server's own ring (`livemix::logging::KEEP_LINES`) rather than
-/// derived from it, since it is not on the wire: what it has to be is *at least*
-/// as many, or a window following a busy run would drop lines the server was
-/// still willing to hand over and there would be no way to tell that from a
-/// server that had rolled.
 const KEEP_LINES: usize = 2_000;
 
 /// How close to the bottom still counts as being at the bottom, in pixels.
-///
-/// A browser's own scroll arithmetic is fractional — a zoom, a device pixel
-/// ratio and a fractional row height between them mean `scrollTop + clientHeight`
-/// lands a hair short of `scrollHeight` at the very bottom. Read exactly, a
-/// window that had just scrolled itself down would then decide it was not
-/// following and stop.
 const AT_BOTTOM: f64 = 4.0;
 
 pub(crate) enum Msg {
     SetL10n(L10n),
-    /// The clock says ask again.
     Poll,
-    /// And the answer.
     Arrived(api::LogsResponse),
-    /// The connection is new, so anything asked for over the last one is gone.
     Reconnected,
-    /// Where the path to the files is drawn from moved.
     ServerChanged,
-    /// Write this level and everything more serious, and show it.
-    ///
-    /// Carries no answer with it: what it does is store the setting, and the
-    /// redraw comes back round through [`Msg::LevelChanged`] like anybody
-    /// else's would. One path rather than two, so a level set in this window and
-    /// one set in another arrive the same way.
     SetLevel(api::LogLevel),
-    /// The stored settings moved — this window's own write, or another
-    /// browser's.
     LevelChanged,
-    /// Only the lines holding this.
     SetSearch(String),
-    /// Follow the foot of the log, or stop.
     SetFollow(bool),
-    /// The list was scrolled, which is the other half of the same answer.
     Scrolled,
-    /// Show the folder the files are in, on the machine they are on.
     OpenFolder,
 }
 
@@ -129,26 +68,16 @@ pub(crate) struct Logs {
     _global_handle: ContextHandle<Global>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    /// Held because dropping a listener is how you stop watching.
     _connection: Listener<()>,
     _server: Listener<()>,
-    /// The settings, for the one field of them this window owns.
     _config: Listener<Change<ConfigKey>>,
-    /// The tail as it has been handed over, oldest first.
     lines: VecDeque<api::LogEntry>,
-    /// The sequence this window already holds, which is what it asks after.
     after: u64,
-    /// How many lines before the oldest one here the server no longer keeps.
     missed: u64,
     search: String,
-    /// Whether the foot of the log is where the window stays.
     follow: bool,
-    /// The scrolling box, so that following it is something that can be done.
     list: NodeRef,
-    /// Whether a scroll to the foot is owed, having drawn something new.
     scroll: bool,
-    /// The clock this window asks on, and the one-at-a-time guard that goes
-    /// with asking; see [`Ticker`].
     ticker: Ticker,
 }
 
@@ -470,9 +399,6 @@ impl Component for Logs {
 
 impl Logs {
     /// Take what the server answered with.
-    ///
-    /// Answers whether anything is drawn differently, which for a quiet second
-    /// is `false` — and a quiet second is most of them.
     fn take(&mut self, response: api::LogsResponse) -> bool {
         // **The run this window was reading is not the run answering.** A
         // restart closes the socket, so this arrives just after a reconnection,
@@ -525,12 +451,6 @@ impl Logs {
     }
 
     /// The path the files are at, and the button that opens it there.
-    ///
-    /// The same pair the settings page offers and for the same reason: the
-    /// button acts on the machine livemix is running on, which is the right
-    /// machine only when the page is open there, and the path is what makes the
-    /// other case answerable at all. Absent where the server has nowhere to
-    /// write, which is a run whose log is this window and nothing else.
     fn folder(&self, ctx: &Context<Self>) -> Html {
         let Some(path) = self.global.server().borrow().logs.clone() else {
             return Html::default();
@@ -568,9 +488,6 @@ impl Logs {
 }
 
 /// Whether one line is one of the ones on show.
-///
-/// `needle` is the search already folded, since it is the same answer for every
-/// line and the list is long.
 fn shows(line: &api::LogEntry, level: api::LogLevel, needle: &str) -> bool {
     // Ordered by severity, so "this level and above" is the comparison rather
     // than a table; see `api::LogLevel`.
@@ -589,11 +506,6 @@ fn shows(line: &api::LogEntry, level: api::LogLevel, needle: &str) -> bool {
 }
 
 /// What one level is called, as a message key.
-///
-/// A word rather than the wire's own spelling: the filter and the column beside
-/// each line say the same thing, and it is prose in both places. `data-level`
-/// carries `api::LogLevel::key` for the stylesheet and the browser suite, which
-/// are the two readers that must not depend on a language.
 fn level_key(level: api::LogLevel) -> &'static str {
     match level {
         api::LogLevel::Error => "logs-level-error",
@@ -605,14 +517,6 @@ fn level_key(level: api::LogLevel) -> &'static str {
 }
 
 /// When a line was logged, in the reader's own zone.
-///
-/// **The browser is the one end that knows what that zone is** — the server
-/// sends the instant and nothing else — so the conversion is here, through the
-/// same `Date` the page is already running on rather than through a calendar of
-/// livemix's own.
-///
-/// The time and not the date: a run's log is read within a run, and the file has
-/// the whole stamp for anything else.
 fn clock(at: u64) -> String {
     let date = js_sys::Date::new(&JsValue::from_f64(at as f64));
 
