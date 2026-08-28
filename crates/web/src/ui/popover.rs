@@ -1,8 +1,4 @@
 //! Placing a fixed-position popover against whatever opened it.
-//!
-//! Shared by every popover in the application, so a menu and a help bubble are
-//! clamped to the viewport in exactly the same way, and a change to how one is
-//! kept on-screen is a change to how all of them are.
 
 use web_sys::HtmlElement;
 
