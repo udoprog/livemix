@@ -1,33 +1,20 @@
 //! Everything livemix ships to be read: its introduction, the notes it puts up
 //! when it has grown something worth pointing at, and the manual behind them.
 //!
-//! **What is shipped to read lives here; what has been read lives in
-//! [`api::TutorialConfig`]**, which is one version and the rule for reading it.
-//! A database that has never had that row is somebody who has never been told
-//! anything, so everything owed is owed, starting with the `0.0.0` introduction.
+//! What is shipped to read lives here; what has been read lives in
+//! [`api::TutorialConfig`]. A database that has never had that row is somebody who
+//! has never been told anything, so everything owed is owed.
 //!
-//! # The pages
+//! One markdown file each in `assets/help`, embedded whole by `rust-embed` and
+//! taken apart once. Adding a page is adding a file, nothing lists them. The first
+//! lines are its metadata; see [`Page::parse`]. The filename is the order they
+//! read in, sorted as named, with gaps so a page can be inserted without renaming
+//! either neighbour — the `id` is not the filename, since links are written
+//! against it. Only [`Kind::is_owed`] pages are ever owed; a page of the manual is
+//! read when it is looked for.
 //!
-//! One markdown file each in `assets/help`, **embedded whole** by `rust-embed`
-//! and taken apart once when the page first asks for them. Adding a page to the
-//! manual is adding a file: nothing lists them, so nothing can be added and
-//! forgotten. The first lines of a file are its metadata — see [`Page::parse`].
-//!
-//! **The filename is the order they read in.** `00-introduction`, `10-running`,
-//! and so on, sorted as they are named — which is the same rule the migrations
-//! follow, and it puts the manual's table of contents in the one place a reader
-//! of the directory can see it. The gaps are what make a page insertable between
-//! two others without renaming either. The `id` is *not* the filename: a link is
-//! written against it, so renumbering must not break one.
-//!
-//! Their *versions* are a different question — what a reader is owed — and only
-//! [`Kind::is_owed`] pages are ever owed. A page of the manual is read when it is
-//! looked for and never put up.
-//!
-//! Pictures live in the same directory and are embedded with it. A document
-//! names one by its filename and nothing else, so a page cannot reach off the
-//! page for an image, and there is no second place (a directory served beside
-//! the frontend) for one to go missing from.
+//! Pictures live in the same directory and are embedded with it, named by filename
+//! and nothing else, so there is no second place for one to go missing from.
 
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -39,9 +26,6 @@ use rust_embed::RustEmbed;
 use yew::AttrValue;
 
 /// Everything under `assets/help`: the pages, and the pictures they name.
-///
-/// One directory rather than two, because a picture belongs beside the page that
-/// draws it — and telling them apart is what a `.md` suffix is for.
 #[derive(RustEmbed)]
 #[folder = "assets/help"]
 struct Assets;
@@ -50,11 +34,6 @@ struct Assets;
 const PAGE_SUFFIX: &str = ".md";
 
 /// The pages `config` has not been shown, in the order they happened.
-///
-/// **Only what is owed at all**: a page of the manual is never put up, whatever
-/// version it carries; see [`Kind::is_owed`]. Ordered by version rather than by
-/// the listing, because these are notes about what livemix grew and the order
-/// that happened in is the order they read in.
 pub(crate) fn owed(config: &TutorialConfig) -> Vec<&'static Page> {
     let mut owed = pages()
         .iter()
@@ -67,12 +46,6 @@ pub(crate) fn owed(config: &TutorialConfig) -> Vec<&'static Page> {
 }
 
 /// The same settings with everything livemix currently *owes* marked read.
-///
-/// The cutoff goes to the highest version *this build knows about* rather than
-/// to the highest one owed, so answering one section answers the one below it
-/// that had already been read. The two are the same number in every case but
-/// one — a build older than the stored cutoff — and there the older build must
-/// not quietly lower what a newer one wrote.
 pub(crate) fn read_everything(config: &TutorialConfig) -> TutorialConfig {
     let highest = pages()
         .iter()
@@ -90,27 +63,16 @@ pub(crate) fn read_everything(config: &TutorialConfig) -> TutorialConfig {
 
 /// What a page is: an introduction, a note about something new, or a page of the
 /// manual.
-///
-/// The first two are what the reader is told they are looking at, and nothing
-/// else — both are *owed*, both are shown the same way, and both are answered by
-/// the same press. The third is the difference that matters: a page of the
-/// manual is read when it is looked for and is **never put up**, because a
-/// reference somebody is shown unasked is an interruption rather than an answer.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// How livemix works, for somebody who has not seen it before.
     Tutorial,
-    /// Something livemix grew, for somebody who has.
     Hint,
-    /// A page of the manual, which is only ever gone to.
     #[default]
     Reference,
 }
 
 impl Kind {
     /// Whether a reader who has not seen this page is owed it.
-    ///
-    /// The whole of what separates the introduction from the manual behind it.
     pub(crate) fn is_owed(self) -> bool {
         matches!(self, Kind::Tutorial | Kind::Hint)
     }
@@ -159,29 +121,15 @@ pub(crate) struct ParseKindError;
 /// life of the page anyway.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Page {
-    /// What this page is called by anything naming it: the rail's selection, and
-    /// a link written from another page. Stable across a retitling *and* across
-    /// a renumbering, which is why it is stated rather than made from either.
     pub(crate) id: String,
     pub(crate) title: String,
     pub(crate) kind: Kind,
     pub(crate) version: Version,
-    /// Everything past the metadata, still markdown.
     pub(crate) body: String,
 }
 
 impl Page {
     /// Take a source file apart.
-    ///
-    /// The metadata is the lines before the first blank one, each `key: value`.
-    /// Not YAML front matter between `---` fences: a fence is two more things to
-    /// get wrong for a header that is three lines long, and `---` at the top of
-    /// a markdown file is also a perfectly good horizontal rule.
-    ///
-    /// **A file that is missing any of the three is not a section**, rather than
-    /// one shown with a blank title at a version nobody meant. Every source
-    /// livemix ships is checked by a test, so `None` here is only ever reachable
-    /// by a file nobody built.
     fn parse(source: &str) -> Option<Self> {
         let mut id = None;
         let mut title = None;
@@ -237,18 +185,6 @@ impl Page {
 }
 
 /// Every page livemix ships, taken apart once, **in filename order**.
-///
-/// That order is the manual's: an introduction, then how to run it, then what
-/// the desk is. It was version order, which was right while every page was a
-/// note about something livemix had just grown — the order those happened in is
-/// the order they read in. A manual is not a changelog, and a reference page
-/// arriving in the middle of one because of the release it was written for is a
-/// table of contents nobody could have meant.
-///
-/// A file that does not parse is **left out rather than half-shown**, which is
-/// what a missing title or an unreadable version would otherwise be. Every file
-/// livemix ships is checked by a test, so that only ever drops a file nobody
-/// built.
 pub(crate) fn pages() -> &'static [Page] {
     static PAGES: OnceLock<Vec<Page>> = OnceLock::new();
 
@@ -271,9 +207,6 @@ pub(crate) fn pages() -> &'static [Page] {
 }
 
 /// How many files in the directory are pages, whether or not they parsed.
-///
-/// What a test compares [`pages`] against: a page that fell out for a header it
-/// could not read is one that silently is not in the manual.
 #[cfg(test)]
 fn shipped() -> usize {
     Assets::iter()
@@ -282,27 +215,13 @@ fn shipped() -> usize {
 }
 
 /// One occurrence of what somebody searched for.
-///
-/// Held as *where it is* rather than as the text around it: a hit is somewhere
-/// to be sent, and the page it names is what draws it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Hit {
-    /// Which page, as an index into [`pages`].
     pub(crate) page: usize,
-    /// Which occurrence it is *on that page*, counted in the order the page
-    /// draws them — which is what [`crate::ui::markdown::Highlight`] marks by.
     pub(crate) at: usize,
 }
 
 /// Every occurrence of `needle` across the manual, in reading order.
-///
-/// **Matched over what a page draws, not over what it is written in.** A search
-/// for `mixer` means the word, and the `](mixer)` that links to the page is
-/// markup rather than prose; see [`crate::ui::markdown::runs`], which is also
-/// what makes this count and the marks on the page the same answer.
-///
-/// Case-insensitive, and empty for an empty needle: a field nobody has typed in
-/// has not found everything, it has not been asked.
 pub(crate) fn search(needle: &str) -> Vec<Hit> {
     let needle = needle.trim().to_lowercase();
 
@@ -336,19 +255,6 @@ pub(crate) fn page(id: &str) -> Option<&'static Page> {
 }
 
 /// What a picture named in a document resolves to: a `data:` URL, built once.
-///
-/// A URL and not a request. Everything a page draws is already in the binary, so
-/// fetching it would be asking the server for something this page is holding —
-/// and one that failed would be a broken picture in the one document whose whole
-/// job is to make a first impression.
-///
-/// The media type is `rust-embed`'s, taken off the filename, which is the one
-/// thing a `data:` URL needs that the bytes do not say.
-///
-/// Thread-local rather than a `OnceLock`, because an [`AttrValue`] is a pointer
-/// clone into a reference count that is not atomic — which is the whole reason
-/// it is cheap to hand out, and the reason it cannot live in a `static`. There
-/// is one thread here in any case: this is a page.
 pub(crate) fn image(name: &str) -> Option<AttrValue> {
     thread_local! {
         static URLS: OnceCell<HashMap<String, AttrValue>> = const { OnceCell::new() };
@@ -372,11 +278,6 @@ pub(crate) fn image(name: &str) -> Option<AttrValue> {
 }
 
 /// Standard base64, padded.
-///
-/// Written out rather than depended on: it is fifteen lines, it runs once per
-/// picture for the life of the page, and the browser's own `btoa` takes a
-/// string of code points below 256 — which means encoding the bytes into one
-/// first, in a language whose strings are UTF-16.
 fn base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -536,9 +437,6 @@ mod tests {
     }
 
     /// **A search runs over what a page draws, not over what it is written in.**
-    ///
-    /// The markup is not prose: a reader looking for `mixer` means the word, and
-    /// the `](mixer)` that links to the page is punctuation they never see.
     #[test]
     fn a_search_reads_the_prose_and_not_the_markup() {
         // A word that is in the manual, and the same word cased differently:
