@@ -1,12 +1,5 @@
 //! The DSP window: two charts on one set of columns, and everything else folded
 //! away until it is asked for.
-//!
-//! **These tests need a history, and a history is the one thing pressing cannot
-//! make.** Every window on the chart is written by the audio thread and a
-//! session here runs `without_audio`, so each test names `timings` and is
-//! started with an hour already measured — seeded through the very cache row the
-//! last run's history comes back in through. See `Session::timings`, which is
-//! also where the shape of what is seeded is written down.
 
 use e2e::prelude::*;
 
@@ -68,10 +61,6 @@ async fn open_dsp(driver: &TestDriver) -> Result<()> {
 /// above the other so that reading straight down a column is reading one stretch
 /// of time, and a second fold of the same history would be two charts that can
 /// disagree about which second is which.
-///
-/// And the stack is banded by *what kind* of trouble it was. The seeded history
-/// holds one fault in the mix family and one on the disk, in different windows,
-/// so both colours have to be on the chart and the third must not be.
 #[tracing::instrument(skip_all)]
 pub async fn the_health_counters_are_a_chart_beside_the_cycle_times(
     driver: &mut TestDriver,
@@ -95,10 +84,6 @@ pub async fn the_health_counters_are_a_chart_beside_the_cycle_times(
 /// **Condensed by default, and the detail is a press away.** The panel this
 /// replaced printed every counter it had, so the reading somebody came for was
 /// the fourteenth line of forty and all but one of them were zero.
-///
-/// What opening adds is a lane per counter — the same columns again, one series
-/// at a time — which is the question "which counter moved, and when" that the
-/// stack cannot answer.
 #[tracing::instrument(skip_all)]
 pub async fn the_health_chart_opens_into_a_lane_per_counter(
     driver: &mut TestDriver,
@@ -205,16 +190,6 @@ pub async fn each_device_is_a_section_with_a_chart_of_its_own(
 /// Every counter under a device says the same thing in the end — this
 /// endpoint's buffer is the wrong size — and the press beside it goes to the one
 /// page that can change that, with the device already picked.
-///
-/// It has to turn the settings window to the audio page as well as aim it: a
-/// window that opened on whichever page it was left on, holding an aim it is not
-/// showing, is a press that appeared to do nothing. That is what is held here.
-///
-/// **What the picker then reads is not asserted, and cannot be**: the audio page
-/// builds its device list out of the *graph*, and a session here has no PipeWire
-/// to publish one. So the aim's last inch — `Settings`' own `changed` adopting
-/// it — is left to the unit level, and what this covers is the part that was
-/// missing rather than merely unobservable.
 #[tracing::instrument(skip_all)]
 pub async fn a_device_leads_to_the_page_that_configures_it(
     driver: &mut TestDriver,
