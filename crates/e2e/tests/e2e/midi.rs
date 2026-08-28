@@ -1,12 +1,4 @@
 //! The window that lists what a control controller moves.
-//!
-//! **What is not here is a mapping.** Making one takes a message from a device
-//! in the Controller role, and a suite that drives a real livemix has no MIDI
-//! hardware to send one — see `livemix::audio::control::deliver_controllers`, which
-//! is where that arc is tested with both ends held at once. What the browser can
-//! be asked is everything up to the mapping: that the window opens, that it says
-//! plainly when there is nothing in it, and that a control with nothing bound to
-//! it does not pretend otherwise.
 
 use e2e::prelude::*;
 
@@ -42,10 +34,6 @@ const ADD_INPUT: &str = "[data-test='add-input']";
 
 /// **The window opens and says what it holds**, which on a desk nobody has
 /// mapped anything on is that it holds nothing.
-///
-/// The empty state is worth a test of its own here rather than being the
-/// uninteresting half of another one: it is the state every desk starts in, and
-/// it is the one place that says how to leave it.
 #[tracing::instrument(skip_all)]
 pub async fn the_mapping_window_says_when_nothing_is_mapped(
     driver: &mut TestDriver,
@@ -63,20 +51,6 @@ pub async fn the_mapping_window_says_when_nothing_is_mapped(
 
 /// **Learning, end to end: arm a control, touch a knob, and the mapping is
 /// there.**
-///
-/// The one gesture the mapping window exists to serve, and the one that could
-/// never be tested. Arming has been covered since the beginning; what happens
-/// *next* has not, because the next thing is a real message through a real
-/// transport and a session here runs `without_audio`.
-///
-/// `Session::send_midi` is what closes that: it enters where the backend enters,
-/// so the desk hears it exactly as it would hear a knob, and it arrives **after**
-/// the press that armed the control -- which is the whole reason seeding it at
-/// startup could not do this.
-///
-/// **The assertion is that the mapping exists, not that the window redrew.** A
-/// learn that armed and never wrote is the failure this guards, and it looks
-/// identical from the control that was armed: the mark comes off either way.
 #[tracing::instrument(skip_all)]
 pub async fn a_learned_control_ends_up_mapped(
     driver: &mut TestDriver,
@@ -137,17 +111,6 @@ const METER_OUT: &str = "[data-test='controller-meters'] .meter.midi.outgoing";
 
 /// **A controller carries two meters wherever it is named**, and they are two
 /// colours: what it says and what it is told.
-///
-/// A controller that is talking and one that is only being talked to look the same
-/// in every table of numbers on the desk, and the question somebody has when a
-/// fader is not moving is exactly which of those it is. So the pair is drawn
-/// beside the name, in the two windows a controller is named in.
-///
-/// **Both bands, even where a side has no ports.** The fixture's controllers are
-/// heard on one port each and told on none, so the outgoing band reads silence
-/// -- which is the honest answer and is also what keeps the pair the same shape
-/// wherever it appears: a meter that came and went would put every row after it
-/// out of step.
 #[tracing::instrument(skip_all)]
 pub async fn a_controller_carries_two_meters(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
     driver.wait_page("page-mix").await?;
@@ -184,17 +147,6 @@ const CONTROLLER_REMOVE_CONFIRM: &str = "[data-test='controller-remove-confirm']
 
 /// **A mapping whose controller can no longer hear says so, and the mark is the
 /// way to the controller that did it.**
-///
-/// A mapping is a row that looks perfectly correct whatever has happened to the
-/// controller underneath it: the control is named, the trigger is filled in, and
-/// nothing on it moves when the knob is turned because nothing is arriving at
-/// all. There is no way to tell that from a wrong number by reading.
-///
-/// **One mark with one meaning.** The controller removed, the controller joined to
-/// nothing, and the controller with no connection left in this mapping's protocol
-/// are three reasons and one answer -- *nothing will ever arrive here* -- and
-/// what somebody does about all three is the same: go to the controller. So the
-/// mark is a press that goes there.
 #[tracing::instrument(skip_all)]
 pub async fn a_mapping_that_can_never_fire_says_so(
     driver: &mut TestDriver,
@@ -277,17 +229,6 @@ pub async fn a_mapping_that_can_never_fire_says_so(
 
 /// **A mapping can be told what to listen for, without the device in your
 /// hands.**
-///
-/// Learning needs the knob: arm a control, touch it, and the desk writes down
-/// what arrived. Somebody reading a controller's manual has no knob to touch, and
-/// somebody fixing a mapping that answers to the wrong thing would have to make
-/// it again. So the three fields are on the row.
-///
-/// **This is the first test of a mapping that exists at all**, and it needed a
-/// fixture to be one: a mapping is made by a real message through a real
-/// transport, which a session running `without_audio` has none of. Until
-/// `Setup::mapped` the window could only be tested in the state where nothing
-/// is mapped.
 #[tracing::instrument(skip_all)]
 pub async fn a_mapping_is_told_what_to_listen_for(
     driver: &mut TestDriver,
@@ -329,16 +270,6 @@ pub async fn a_mapping_is_told_what_to_listen_for(
 }
 
 /// **A mapping lights up while the control it listens for is being touched.**
-///
-/// Mapping a controller by hand is reading a manual and typing numbers, and until
-/// now the only way to find out whether they were the right numbers was to try
-/// the knob and watch for something else to move. A row that answers is what
-/// lets somebody sweep a controller and map it out.
-///
-/// **Matched on the trigger rather than on the mapping firing**, which is the
-/// distinction that makes it useful while the numbers are still wrong: a mapping
-/// off by a channel is not firing, and what a person needs to see is that the
-/// desk heard the knob and *this* row is not the one that answers to it.
 #[tracing::instrument(skip_all)]
 pub async fn a_mapping_lights_up_while_its_control_moves(
     driver: &mut TestDriver,
@@ -379,10 +310,6 @@ const TRIGGER_CHANNEL: &str = "[data-test='midi-trigger-channel']";
 const TRIGGER_NUMBER: &str = "[data-test='midi-trigger-number']";
 
 /// **A control with nothing bound to it offers to learn and nothing else.**
-///
-/// The mappings row is offered by a count, so a control that answers to nothing
-/// must not draw one: a row leading to a window that would be empty of anything
-/// about *this* control is a row that answers a question it cannot answer.
 #[tracing::instrument(skip_all)]
 pub async fn a_control_with_no_mapping_offers_only_to_learn(
     driver: &mut TestDriver,
@@ -404,14 +331,6 @@ pub async fn a_control_with_no_mapping_offers_only_to_learn(
 }
 
 /// **The control being learned says so, and it is the only one that does.**
-///
-/// Arming is a mode the *server* is in — the browser asks, and an event says
-/// what is armed — so this is also the whole of that round trip: a mark that
-/// appeared without one would be the browser drawing its own hope.
-///
-/// On a strip rather than on a surface cell, which is the ordinary gesture and
-/// the one that was silent: the pulse was put on the surface cell alone, so
-/// right-clicking a mute on the mixer armed the desk and showed nothing.
 #[tracing::instrument(skip_all)]
 pub async fn the_control_being_learned_is_the_one_that_is_marked(
     driver: &mut TestDriver,
@@ -486,12 +405,6 @@ pub async fn the_traffic_window_says_when_nothing_has_been_heard(
 
 /// **Every message, grouped by the device that sent it, and where each control
 /// stands now.**
-///
-/// The whole of what the window is for, in the one arrangement that can prove
-/// it: two controllers, so a window that filed everything under one source would
-/// fail here where it would look right with one. The traffic is seeded
-/// (`harness::Setup::midi`) because a message arrives on an ear a graph backend
-/// stands up, and this suite runs without one.
 #[tracing::instrument(skip_all)]
 pub async fn traffic_is_grouped_by_the_device_that_sent_it(
     driver: &mut TestDriver,
@@ -507,14 +420,9 @@ pub async fn traffic_is_grouped_by_the_device_that_sent_it(
     // Every message is in the log, in the order it arrived.
     driver.wait_count(LINE, 6).await?;
 
-    // And the live table is the *fold* of them: six messages, three controls.
-    // The knob was swept three times and is one row, at where it ended up.
-    //
-    // **In control order and not in the order they were touched** — channel,
-    // then kind, then number — which is what keeps a table readable while
-    // somebody is playing: rows that sorted by recency would shuffle under the
-    // eye of the person reading a value off one. So the key comes before the
-    // knob here although it was turned first.
+    // And the live table is the fold of them: six messages, three controls. In
+    // control order — channel, then kind, then number — rather than by recency,
+    // which would shuffle rows under the eye of whoever is reading one.
     driver
         .wait_texts(
             "[data-test='midi-control'] .midi-control-name",
@@ -550,10 +458,6 @@ pub async fn traffic_is_grouped_by_the_device_that_sent_it(
 /// **Pressing a source narrows the log to it**, which is the other half of
 /// grouping: the table above is per device, and the list below is one stream
 /// until somebody asks it not to be.
-///
-/// One log rather than a log per source, because the question a log answers is
-/// usually about order — and two lists side by side is exactly where order
-/// between devices is invisible.
 #[tracing::instrument(skip_all)]
 pub async fn the_log_narrows_to_one_source_and_back(
     driver: &mut TestDriver,
@@ -589,18 +493,6 @@ pub async fn the_log_narrows_to_one_source_and_back(
 
 /// **The log can be thrown away, and throwing it away empties the desk rather
 /// than the window.**
-///
-/// A clear already existed and nothing offered it: the restart guard empties
-/// the ring when the desk's sequence goes backwards. So what is proved here is
-/// the press and the wire under it -- and that what comes back is the *empty*
-/// answer rather than the same six messages on the next poll, which is what a
-/// window that cleared only itself would show.
-///
-/// **And it is the log alone**, which is the change. The two halves answer
-/// different questions -- the log is the tail of what arrived, the table is
-/// where every control is *now* -- and one press used to wipe both, so somebody
-/// who wanted a controller's stale rows gone had to throw away the evidence of how
-/// they got there. Each controller has a press of its own for the other half.
 #[tracing::instrument(skip_all)]
 pub async fn the_log_can_be_cleared_and_the_desk_forgets_it(
     driver: &mut TestDriver,
@@ -647,24 +539,6 @@ pub async fn the_log_can_be_cleared_and_the_desk_forgets_it(
 
 /// **The traffic window lists what the desk can *hear on*, not only what has
 /// spoken.**
-///
-/// An empty window has several readings and no way to tell them apart: no
-/// control port at all, one whose rule names hardware that is not plugged in,
-/// one fed over a link and waiting, or one that is patched and simply silent.
-/// Only the last is a fault. The log says what has *arrived*; the list says
-/// what is *there*, and it is the second that makes the first legible.
-///
-/// **It lists control ports, where it used to list devices**, and the change is
-/// the item: what this window shows is what arrives on a control port, so what
-/// it has to list is the control ports. It leaned on the device *role* to say
-/// which rows it would never show, and there is no role — every row it drew
-/// would have read "never appears here".
-///
-/// **And there is no add press on it any more, which is the other half.** A
-/// control port is a port of the desk: it is made where ports are made, which
-/// is the routing matrix and the strip rail. An offer to conjure one from this
-/// window would be a second door onto the same thing, free to disagree with the
-/// first. The empty state says where the door is instead.
 #[tracing::instrument(skip_all)]
 pub async fn the_traffic_window_lists_the_ports_it_listens_on(
     driver: &mut TestDriver,
@@ -709,21 +583,6 @@ const RULES_WINDOW: &str = "[data-window^='rules:']";
 const RULE_INPUT: &str = "[data-test='rule-input']";
 
 /// **A MIDI device is not a node, and the menu has to say the device's name.**
-///
-/// PipeWire's ALSA sequencer bridge publishes one node — `Midi-Bridge` — and
-/// hangs every MIDI device on the machine off it as port pairs. A list built by
-/// node offered a single row called *Midi-Bridge*, which is not a device
-/// anybody has: the keyboard could not be named, and the rule that row stored
-/// named every other keyboard with it.
-///
-/// **What a press writes is a rule on a port**, which is the change since this
-/// was first written: naming a device used to store a `midi-device` row that
-/// nothing on the server read. Hardware is reached by a rule on a port of the
-/// desk, so that is what the menu writes, in the window where every other rule
-/// is written and editable by hand afterwards.
-///
-/// The graph is seeded (`harness::Setup::graph`) because a session here runs
-/// without a backend and a graph is written by nothing else.
 #[tracing::instrument(skip_all)]
 pub async fn a_bridged_keyboard_is_offered_by_its_own_name(
     driver: &mut TestDriver,
@@ -791,17 +650,6 @@ const REMOVE: &str = "[data-test='peer-remove']";
 const REMOVE_CONFIRM: &str = "[data-test='peer-remove-confirm']";
 
 /// **A setting that is not in force yet is greyed rather than gone.**
-///
-/// The port and the jitter depth used to appear only once UDP was on, which
-/// made switching it on grow rows underneath the switch: a page that rearranges
-/// itself as it is used, and two settings nobody knew were coming. So what this
-/// asserts is that they are on the page while it is off, disabled, and that the
-/// switch is what releases them.
-///
-/// The address is asserted through the menu rather than by reading the button,
-/// because the menu is the half that is shared with the Address page: a press
-/// opens it, a row picks, and the setting says what was picked. A test that only
-/// read the button would pass against a menu that never opened.
 #[tracing::instrument(skip_all)]
 pub async fn udp_settings_are_disabled_rather_than_hidden(
     driver: &mut TestDriver,
@@ -882,22 +730,6 @@ pub async fn udp_settings_are_disabled_rather_than_hidden(
 }
 
 /// **A UDP address that cannot be opened says so on the page.**
-///
-/// This is a gap the live rebind opened rather than one it inherited. The socket
-/// used to be bound once as livemix started, so a bad address cost nothing until
-/// the next restart; now that it is opened when the setting is, a machine can
-/// sit with UDP switched on and nothing listening at all. Without this banner
-/// that machine looks exactly like one that is working — the failure is silent
-/// by construction, because signal simply carries on over the control socket.
-///
-/// `192.0.2.1` is TEST-NET-1 from RFC 5737, reserved for documentation and
-/// guaranteed not to be an address this or any machine actually has. A made-up
-/// private address would work until the day the suite ran on a machine that had
-/// it.
-///
-/// The recovery half is asserted too, and it is the half that would rot: the
-/// banner going away needs the *server* to have rebound and said so, where the
-/// banner appearing only needs it to have failed.
 #[tracing::instrument(skip_all)]
 pub async fn a_udp_address_that_cannot_be_opened_says_so(
     driver: &mut TestDriver,
@@ -913,19 +745,11 @@ pub async fn a_udp_address_that_cannot_be_opened_says_so(
 
     driver.find_one_by(UDP).await?.click().await?;
 
-    // **Pin an address, then go back to every interface on the same port.**
-    //
-    // This is here because it did not work. The socket is replaced by binding
-    // the new one before letting the old one go, so that nothing in flight is
-    // lost — and two sockets cannot hold one port, with a wildcard address
-    // conflicting with a specific one on it exactly as two specifics would. So
-    // `0.0.0.0:8141` could not be bound while `127.0.0.1:8141` was still up, it
-    // failed closed, and going back to every interface after pinning one
-    // stopped datagrams instead of restoring them.
-    //
-    // It is asserted before the failure case below rather than after, because it
-    // is the case somebody reaches by *undoing* — and an undo that breaks the
-    // thing it was meant to restore is worse than the mistake it was undoing.
+    // Pin an address, then go back to every interface on the same port. The socket
+    // is replaced by binding the new one before letting the old go, and a wildcard
+    // conflicts with a specific on the same port exactly as two specifics would —
+    // so this failed closed and stopped datagrams instead of restoring them.
+    // Asserted before the failure case below, being the case reached by undoing.
     pick_host(driver, api::Bind::LOOPBACK).await?;
     driver.wait_count(UDP_UNBOUND, 0).await?;
 
@@ -963,10 +787,6 @@ pub async fn a_udp_address_that_cannot_be_opened_says_so(
 }
 
 /// Pick one of the offered addresses out of the UDP address menu.
-///
-/// By the address it stores rather than by the row's position, because the rows
-/// between the two named ones are whatever interfaces the machine running the
-/// suite happens to have.
 async fn pick_host(driver: &TestDriver, address: &str) -> Result<()> {
     driver.find_one_by(UDP_HOST).await?.click().await?;
     driver.wait_count(UDP_HOST_MENU, 1).await?;
@@ -985,15 +805,6 @@ async fn pick_host(driver: &TestDriver, address: &str) -> Result<()> {
 
 /// **A machine has a key before anybody goes looking for it**, and joining one
 /// is three fields and a press.
-///
-/// The key is the half people get wrong: it is generated by the *server* at
-/// startup, because it is what somebody copies and pastes into the other
-/// machine — a page that offered to make one would be a step nobody could be
-/// expected to guess at. So what this asserts first is that it is simply there.
-///
-/// Only this end of the link, because that is the whole of what a browser can
-/// see: whether the far end answers is the connection's business, and it has
-/// nowhere to answer from in a suite that drives one server.
 #[tracing::instrument(skip_all)]
 pub async fn a_peer_is_joined_with_an_address_and_a_key(
     driver: &mut TestDriver,
@@ -1066,18 +877,6 @@ pub async fn a_peer_is_joined_with_an_address_and_a_key(
 }
 
 /// **Two mixers join, and the link says so on both counts: up, and then gone.**
-///
-/// The whole of what this phase is for. Nothing carries signal yet, and that is
-/// the point — a link that comes up, stays up, and tells the truth about which
-/// of those it is doing is worth having before anything depends on it being
-/// fast, and it is what makes every phase after this debuggable.
-///
-/// Driven from one browser against two servers, because that is how a link is
-/// actually made: somebody reads one machine's key and types it into the other.
-/// The far end is a whole livemix rather than a stub, since what is being
-/// checked is two of them agreeing — a stub would be this suite's own idea of
-/// what livemix answers, which is the one thing a test of a protocol must not
-/// be written against.
 #[tracing::instrument(skip_all)]
 pub async fn two_mixers_join_and_say_when_one_goes(
     driver: &mut TestDriver,
@@ -1131,9 +930,6 @@ pub async fn two_mixers_join_and_say_when_one_goes(
 }
 
 /// Wait until the one configured peer reports the state named.
-///
-/// By the attribute rather than the words, which are the reader's language: what
-/// is being asserted is where the link stands, not what English calls it.
 async fn wait_peer_state(driver: &TestDriver, state: &str) -> Result<()> {
     driver
         .wait_until(format_args!("the link to report {state}"), async || {
@@ -1152,17 +948,6 @@ async fn wait_peer_state(driver: &TestDriver, state: &str) -> Result<()> {
 
 /// **A bridge's MIDI ports are each their own row, and the side can be filtered
 /// to them.**
-///
-/// Two halves of one argument. Collapsing a node's ports into the node is right
-/// for audio -- eight channels of an interface is one device said eight times,
-/// and nobody wires them one at a time. It is wrong for MIDI, because **every
-/// MIDI device on a Linux machine arrives as ports *on* a node**: the sequencer
-/// bridge publishes one `Midi-Bridge` and hangs every keyboard off it, so the
-/// node is not a device and the ports are. Collapsed, the row stands for
-/// something nobody owns.
-///
-/// And uncollapsed, the side grows a row per endpoint per device -- so the
-/// filter is what keeps it worth reading for somebody wiring audio.
 #[tracing::instrument(skip_all)]
 pub async fn midi_ports_are_their_own_rows_and_can_be_filtered_to(
     driver: &mut TestDriver,
@@ -1231,20 +1016,6 @@ const ADD_OUTPUT: &str = "[data-test='add-output']";
 const ADD_MIDI: &str = "[data-test='add-signal-midi']";
 
 /// **What one mixer offers, the other draws — and both directions cross.**
-///
-/// The whole of phase 4 as far as a browser can see it. Two real livemixes over
-/// a real socket: one says what its MIDI ports are, the other draws them as a
-/// box in its patchbay, and each of the two ends up in the window for its own
-/// direction. What this end takes in is somewhere the far end can send to, so it
-/// arrives as a *destination*; what it sends arrives as a *source*. Read the
-/// wrong way round, both would land in one window and the other would be empty,
-/// which is the one failure nothing else here would notice.
-///
-/// **Signal itself is not asserted, and cannot be**: this suite runs its servers
-/// without audio, so no cycle runs and there is nothing to put into a port. That
-/// half is held at both ends in `livemix::network::engine`, where a run put in
-/// one side comes out the other, and in `peer::offering`, where the numbering
-/// that keeps two pipes apart is decided.
 #[tracing::instrument(skip_all)]
 pub async fn a_peers_ports_are_drawn_on_both_sides(
     driver: &mut TestDriver,
@@ -1326,11 +1097,6 @@ async fn add_midi_channels(driver: &TestDriver) -> Result<()> {
 }
 
 /// The node the one row on screen names.
-///
-/// The *node* rather than the port on it, because a row collapsed is the whole
-/// device and names no one port of it — which is how the patchbay draws anything
-/// nobody has opened out. Which port is which is asserted where it is decided,
-/// in `network::remote`.
 async fn one_row(driver: &TestDriver, by: &str) -> Result<String> {
     let row = driver.find_one_by(by).await?;
     row.attr("data-node").await
