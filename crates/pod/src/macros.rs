@@ -38,8 +38,6 @@ macro_rules! __id {
             ///
             /// ```
             #[doc = concat!(" use ", stringify!($module), "::", stringify!($ty), ";")]
-            ///
-            /// let mut pod = pod::array();
             #[doc = concat!(" pod.write(", stringify!($ty), "::", stringify!($example), ")?;")]
             /// # Ok::<_, pod::Error>(())
             /// ```
@@ -73,17 +71,10 @@ macro_rules! __id {
             ///
             /// ```
             #[doc = concat!(" use ", stringify!($module), "::", stringify!($ty), ";")]
-            ///
-            /// let mut pod = pod::array();
-            ///
             #[doc = concat!(" pod.as_mut().write_sized(", stringify!($ty), "::", stringify!($example), ")?;")]
-            ///
             #[doc = concat!(" let id = pod.as_ref().read_sized::<", stringify!($ty), ">()?;")]
             #[doc = concat!(" assert_eq!(id, ", stringify!($ty), "::", stringify!($example), ");")]
-            ///
-            /// let mut pod = pod::array();
             #[doc = concat!(" pod.as_mut().write_sized(", stringify!($ty), "::", stringify!($example), ")?;")]
-            ///
             #[doc = concat!(" let id = pod.as_ref().read_sized::<", stringify!($ty), ">()?;")]
             #[doc = concat!(" assert_eq!(id, ", stringify!($ty), "::", stringify!($example), ");")]
             /// # Ok::<_, pod::Error>(())
@@ -94,10 +85,6 @@ macro_rules! __id {
             /// ```
             /// use pod::Id;
             #[doc = concat!(" use ", stringify!($module), "::", stringify!($ty), ";")]
-            ///
-            /// let mut pod = pod::array();
-            /// pod.as_mut().write(Id(u32::MAX / 2))?;
-            ///
             #[doc = concat!(" let id = pod.as_ref().read_sized::<", stringify!($ty), ">()?;")]
             /// assert!(id.is_invalid());
             /// # Ok::<_, pod::Error>(())
@@ -335,8 +322,6 @@ macro_rules! __consts {
             ///
             /// ```
             #[doc = concat!(" use ", stringify!($module), "::", stringify!($ty), ";")]
-            ///
-            /// let mut pod = pod::array();
             #[doc = concat!(" pod.write(", stringify!($ty), "::", stringify!($example), ")?;")]
             /// # Ok::<_, pod::Error>(())
             /// ```
@@ -370,17 +355,10 @@ macro_rules! __consts {
             ///
             /// ```
             #[doc = concat!(" use ", stringify!($module), "::", stringify!($ty), ";")]
-            ///
-            /// let mut pod = pod::array();
-            ///
             #[doc = concat!(" pod.as_mut().write(", stringify!($ty), "::", stringify!($example), ")?;")]
-            ///
             #[doc = concat!(" let flag = pod.as_ref().read_sized::<", stringify!($ty), ">()?;")]
             #[doc = concat!(" assert_eq!(flag, ", stringify!($ty), "::", stringify!($example), ");")]
-            ///
-            /// let mut pod = pod::array();
             #[doc = concat!(" pod.as_mut().write(", stringify!($ty), "::", stringify!($example), ")?;")]
-            ///
             #[doc = concat!(" let flag = pod.as_ref().read_sized::<", stringify!($ty), ">()?;")]
             #[doc = concat!(" assert_eq!(flag, ", stringify!($ty), "::", stringify!($example), ");")]
             /// # Ok::<_, pod::Error>(())
@@ -390,10 +368,6 @@ macro_rules! __consts {
             ///
             /// ```
             #[doc = concat!(" use ", stringify!($module), "::", stringify!($ty), ";")]
-            ///
-            /// let mut pod = pod::array();
-            /// pod.as_mut().write(u32::MAX / 2)?;
-            ///
             #[doc = concat!(" let id = pod.as_ref().read_sized::<", stringify!($ty), ">()?;")]
             /// assert!(id.is_invalid());
             /// # Ok::<_, pod::Error>(())
@@ -452,7 +426,6 @@ macro_rules! __flags {
 
                 $(
                     #[doc = concat!("Flag with value `", stringify!($value), "`.")]
-                    ///
                     $(#[doc = $field_doc])*
                     $(
                         #[doc = ""]
@@ -467,7 +440,6 @@ macro_rules! __flags {
                 ///
                 /// ```
                 #[doc = concat!(" use ", stringify!($module), "::", stringify!($ty), ";")]
-                ///
                 #[doc = concat!(" let flags = ", stringify!($ty), "::", stringify!($example0) $(," | ", stringify!($ty), "::", stringify!($example))*, ";")]
                 #[doc = concat!(" assert!(flags.contains(", stringify!($ty), "::", stringify!($example0), "));")]
                 $(#[doc = concat!(" assert!(flags.contains(", stringify!($ty), "::", stringify!($example), "));")])*
@@ -496,7 +468,6 @@ macro_rules! __flags {
                 ///
                 /// ```
                 #[doc = concat!(" use ", stringify!($module), "::", stringify!($ty), ";")]
-                ///
                 #[doc = concat!(" let flags = ", stringify!($ty), "::", stringify!($example0), ";")]
                 #[doc = concat!(" let flags = flags.without(", stringify!($ty), "::", stringify!($example0), ");")]
                 #[doc = concat!(" assert!(!flags.contains(", stringify!($ty), "::", stringify!($example0), "));")]
@@ -540,8 +511,6 @@ macro_rules! __flags {
             ///
             /// ```
             #[doc = concat!(" use ", stringify!($module), "::", stringify!($ty), ";")]
-            ///
-            /// let mut pod = pod::array();
             #[doc = concat!(" pod.write(", stringify!($ty), "::", stringify!($example0), ")?;")]
             /// # Ok::<_, pod::Error>(())
             /// ```
@@ -575,17 +544,10 @@ macro_rules! __flags {
             ///
             /// ```
             #[doc = concat!(" use ", stringify!($module), "::", stringify!($ty), ";")]
-            ///
-            /// let mut pod = pod::array();
-            ///
             #[doc = concat!(" pod.as_mut().write_sized(", stringify!($ty), "::", stringify!($example0), ")?;")]
-            ///
             #[doc = concat!(" let flags = pod.as_ref().read_sized::<", stringify!($ty), ">()?;")]
             #[doc = concat!(" assert_eq!(flags, ", stringify!($ty), "::", stringify!($example0), ");")]
-            ///
-            /// let mut pod = pod::array();
             #[doc = concat!(" pod.as_mut().write_sized(", stringify!($ty), "::", stringify!($example0), ")?;")]
-            ///
             #[doc = concat!(" let flags = pod.as_ref().read_sized::<", stringify!($ty), ">()?;")]
             #[doc = concat!(" assert_eq!(flags, ", stringify!($ty), "::", stringify!($example0), ");")]
             /// # Ok::<_, pod::Error>(())
@@ -595,10 +557,7 @@ macro_rules! __flags {
             ///
             /// ```
             #[doc = concat!(" use ", stringify!($module), "::", stringify!($ty), ";")]
-            ///
-            /// let mut pod = pod::array();
             #[doc = concat!(" pod.as_mut().write(1 | (1 as ", stringify!($repr), ").rotate_right(2))?;")]
-            ///
             #[doc = concat!(" let flags = pod.as_ref().read_sized::<", stringify!($ty), ">()?;")]
             #[doc = concat!(" assert_eq!(flags.unknown_bits(), (1 as ", stringify!($repr), ").rotate_right(2));")]
             /// # Ok::<_, pod::Error>(())
@@ -616,7 +575,6 @@ macro_rules! __flags {
             ///
             /// ```
             #[doc = concat!(" use ", stringify!($module), "::", stringify!($ty), ";")]
-            ///
             #[doc = concat!(" let flags = ", stringify!($ty), "::", stringify!($example0) $(," | ", stringify!($ty), "::", stringify!($example))*, ";")]
             #[doc = concat!(" assert!(flags.contains(", stringify!($ty), "::", stringify!($example0), "));")]
             $(#[doc = concat!(" assert!(flags.contains(", stringify!($ty), "::", stringify!($example), "));")])*
@@ -637,7 +595,6 @@ macro_rules! __flags {
             ///
             /// ```
             #[doc = concat!(" use ", stringify!($module), "::", stringify!($ty), ";")]
-            ///
             #[doc = concat!(" let flags = ", stringify!($ty), "::", stringify!($example0) $(," | ", stringify!($ty), "::", stringify!($example))*, ";")]
             #[doc = concat!(" assert!(flags & ", stringify!($ty), "::", stringify!($example0), ");")]
             $(#[doc = concat!(" assert!(flags & ", stringify!($ty), "::", stringify!($example), ");")])*
@@ -658,7 +615,6 @@ macro_rules! __flags {
             ///
             /// ```
             #[doc = concat!(" use ", stringify!($module), "::", stringify!($ty), ";")]
-            ///
             #[doc = concat!(" let mut flags = ", stringify!($ty), "::", stringify!($example0), ";")]
             #[doc = concat!(" assert!(flags.contains(", stringify!($ty), "::", stringify!($example0), "));")]
             $(
@@ -689,7 +645,6 @@ macro_rules! __flags {
             ///
             /// ```
             #[doc = concat!(" use ", stringify!($module), "::", stringify!($ty), ";")]
-            ///
             #[doc = concat!(" let mut flags = ", stringify!($ty), "::", stringify!($example0), ";")]
             #[doc = concat!(" assert!(flags.contains(", stringify!($ty), "::", stringify!($example0), "));")]
             #[doc = concat!(" flags ^= ", stringify!($ty), "::", stringify!($example0), ";")]
@@ -710,13 +665,10 @@ macro_rules! __flags {
             ///
             /// ```
             #[doc = concat!(" use ", stringify!($module), "::", stringify!($ty), ";")]
-            ///
             #[doc = concat!(" let flags = ", stringify!($ty), "::", stringify!($example0) $(, " | ", stringify!($ty), "::", stringify!($example))*, ";")]
             #[doc = concat!(" assert!(flags.contains(", stringify!($ty), "::", stringify!($example0), "));")]
             $(#[doc = concat!(" assert!(flags.contains(", stringify!($ty), "::", stringify!($example), "));")])*
             $(#[doc = concat!(" assert!(!flags.contains(", stringify!($ty), "::", stringify!($not_set), "));")])*
-            ///
-            /// let string = format!("{flags:?}");
             #[doc = concat!(" let expected = ", stringify!(concat!("{", stringify!($example0) $(, ", ", stringify!($example))*, "}")), ";")]
             /// assert_eq!(string, expected);
             /// ```
