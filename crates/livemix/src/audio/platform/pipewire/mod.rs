@@ -1,16 +1,4 @@
 //! The mixer as a PipeWire client node.
-//!
-//! Livemix is one node in the graph like any other: the daemon owns the clock,
-//! decides when this node runs, and hands it the buffers it is to read and write.
-//! So what is here is a poller and the two callbacks it dispatches to; everything
-//! that has an opinion is in a module beside it.
-//!
-//! - [`bridge`] is the control plane, the pass between cycles.
-//! - [`device`] is a strip standing in the graph as a node of its own.
-//! - [`ear`] is the port livemix listens to a controller on.
-//! - [`graph`] reconciles stored links against the links that are up.
-//! - [`format`] is what livemix says it carries, and what it accepts.
-//! - [`transport`] is one cycle, seen from the mixer's side.
 
 mod bridge;
 // The control-plane half of the network seam: which of a peer's streams feed
@@ -52,14 +40,6 @@ use self::graph::client_direction;
 use self::transport::PipeWire;
 
 /// How many descriptors one wakeup takes at a time.
-///
-/// A cycle signals every node livemix runs — the mixer and one per port standing
-/// as a node of its own — so a batch that is smaller than the desk splits a
-/// cycle's wakeups across two of them, and a device on the wrong side of that
-/// split is read a block late however carefully the run is ordered. Sized for a
-/// desk with room to spare rather than for the one node this used to be; it is
-/// an array on the stack of the audio thread, so the whole of what it costs is
-/// its own size.
 const POLL_EVENTS: usize = 16;
 
 /// How many times a wakeup will sweep for more before giving up and processing
@@ -71,16 +51,6 @@ const POLL_SWEEPS: usize = 4;
 const SCHEDULE_REPORT: Duration = Duration::from_secs(1);
 
 /// The mixer as a PipeWire client node.
-///
-/// Livemix is one node in the graph like any other: the daemon owns the clock,
-/// decides when this node runs, and hands it the buffers it is to read and
-/// write. So the loop below is a poller — over the daemon connection, and over
-/// the two doorbells the runtime rings — rather than anything that keeps time of
-/// its own.
-///
-/// See [`super::super`] for what every backend owes the mixer, and
-/// [`Bridge`] for the other half of this one: the pass between cycles that
-/// reconciles shared state into the graph and into [`Processor`].
 pub struct AudioBackend<'a> {
     inner: Processor,
     bridge: Bridge,
@@ -155,16 +125,10 @@ impl<'a> AudioBackend<'a> {
         // so its normal cycle-local handle list never grows the system heap.
         let mut alloc = bumpalo::Bump::with_capacity(PROCESS_ARENA_BYTES);
 
-        // **A stalled graph is silent, and a diagnostic that waits for a wakeup
-        // would stall with it.** So switching this on is also what bounds the
-        // wait below: run with `RUST_LOG=livemix::schedule=debug` and every node
-        // livemix owns says once a second where it stands — its status, what it
-        // is still waiting for, and the same for every peer it is expected to
-        // wake. A graph that has stopped is a set of numbers that have stopped
-        // with it, and the node whose `pending` never reaches zero is the one
-        // holding the cycle.
-        //
-        // Asked once: a filter is a fact about how the process was started.
+        // A stalled graph is silent, so switching this on also bounds the wait below:
+        // under `RUST_LOG=livemix::schedule=debug` every node says once a second
+        // where it stands, and the one whose `pending` never reaches zero is
+        // holding the cycle. Asked once, a filter being fixed at startup.
         let diagnose = tracing::enabled!(target: "livemix::schedule", tracing::Level::DEBUG);
         let mut report_at = Instant::now();
 
@@ -179,15 +143,10 @@ impl<'a> AudioBackend<'a> {
             // device when nothing has moved.
             self.bridge.sync_device_props(&mut self.stream)?;
 
-            // **What a controller said, acted on here rather than in the
-            // cycle that heard it.** Moving a mapped control needs the model —
-            // which mappings answer to the message, what the control is worth
-            // now, whether a learn is armed — and the cycle may not take a lock
-            // to find out. So the cycle copies and this drains, one wakeup
-            // later, on this thread, beside every other control-plane pass.
-            //
-            // Unconditional and cheap: a desk with no controller has no
-            // ears, and the walk is over an empty vector.
+            // What a controller said, acted on here rather than in the cycle that
+            // heard it: moving a mapped control needs the model, and the cycle may
+            // not take a lock. Unconditional and cheap — a desk with no controller
+            // walks an empty vector.
             {
                 let shared = self.client.shared();
                 let feedback = &mut self.bridge.feedback;
@@ -199,15 +158,9 @@ impl<'a> AudioBackend<'a> {
                 control::deliver_feedback(feedback, &mut self.inner, &shared);
             }
 
-            // **And the doorbell, once for everything the cycle put in.** A link
-            // that waited on a clock instead would add up to that clock's period
-            // to every run, and on the fast path that delay is the whole of what
-            // the fast path was for.
-            //
-            // Here rather than in the cycle, because ringing takes a lock: the
-            // cycle sets a flag per tap and this reads them, which is a walk of a
-            // very short vector on a desk with links and an empty one on a desk
-            // without. See `Engine::ring`.
+            // And the doorbell, once for everything the cycle put in: waiting on a
+            // clock would add its period to every run. Here rather than in the cycle
+            // because ringing takes a lock. See `Engine::ring`.
             let mut rang = false;
 
             for (_, tap) in self.bridge.taps.iter_mut() {
@@ -242,35 +195,18 @@ impl<'a> AudioBackend<'a> {
                 return Ok(());
             }
 
-            // **Notice everything a cycle has already signalled before any of it
-            // is processed**, so the run of nodes handed to `run_stream` is the
-            // whole of what is ready rather than however much of it fitted in
-            // one `epoll_wait`. The order within that run is then ours to pick,
-            // which is what puts an input device ahead of the mixer; a device
-            // whose wakeup arrived in the *next* batch would have missed the
-            // reordering entirely and been read a block late.
+            // Notice everything a cycle has already signalled before any of it is
+            // processed, so the run handed to `run_stream` is the whole of what is
+            // ready rather than what fitted in one `epoll_wait`. The order is then
+            // ours to pick, which puts an input device ahead of the mixer.
             //
-            // **Sweeping is not waiting, and the difference is the whole of why
-            // this is safe.** Each pass takes what is readable *now* and returns
-            // at once when there is nothing, so the thread never blocks on a
-            // node that has not been signalled. It must not: an input device is
-            // signalled when the application feeding it has produced, and an
-            // application that is late is exactly the case livemix's own node is
-            // asynchronous in order to survive. Waiting for one would trade a
-            // block of delay on a single channel for the mixer missing its own
-            // deadline — every channel, and an xrun rather than a lag.
-            //
-            // Bounded because it is on the audio thread. `handle_read` drains
-            // the eventfd it was woken for, so a sweep converges on its own;
-            // the bound is there so that a descriptor which somehow stayed
-            // readable would cost a few syscalls rather than the cycle.
-            //
-            // The interests each pass changed are applied before the next one,
-            // which is what makes that convergence true of the connection as
-            // well: its write interest is level-triggered and is dropped by the
-            // very flush that emptied the buffer, so a sweep that polled before
-            // applying it would be told the socket is writable for as long as
-            // the bound allowed.
+            // Sweeping is not waiting: each pass takes what is readable now and
+            // returns at once, so the thread never blocks on a node that has not
+            // been signalled — waiting for a late application would trade a block of
+            // delay on one channel for the mixer missing its deadline on all of
+            // them. Bounded because it is on the audio thread. The interests each
+            // pass changed are applied before the next, since the connection's write
+            // interest is level-triggered and dropped by the flush that emptied it.
             for _ in 0..POLL_SWEEPS {
                 self.stream.sync_interest(&self.poll)?;
                 self.n = self.poll.poll(&mut self.events, 0)?;
@@ -334,30 +270,6 @@ impl<'a> AudioBackend<'a> {
     }
 
     /// One cycle of a port standing as a node of its own.
-    ///
-    /// **This is the whole of what a device does**: one pass carrying each
-    /// channel from the side the desktop reaches to the side livemix is linked
-    /// to, or back. No fader, no meter, no chain — everything a strip *is*
-    /// happens on the mixer's own cycle, where it always did, against exactly
-    /// the same slot.
-    ///
-    /// Which way the copy goes is the direction, and it reads backwards until it
-    /// is said out loud: a livemix **input** is an `Audio/Sink`, so applications
-    /// play into its input ports and this hands what arrived on to the auxiliary
-    /// outputs the mixer is linked to; an **output** is an `Audio/Source`, and
-    /// this carries what the mixer left on the auxiliary inputs out to the ports
-    /// the desktop captures from.
-    ///
-    /// **A cycle that was claimed is settled whatever happens in it, and that is
-    /// not a nicety.** A device node is *not* async, so the driver counts it in
-    /// the `pending` it waits on and everything linked to it counts it in
-    /// `required` — a claimed cycle that returns without `end_process` is a
-    /// counter that never reaches zero and a graph that never completes. So
-    /// every early return below is after the claim and goes through it.
-    ///
-    /// The mirror rule is that a cycle we were *not* triggered for is not ours
-    /// to end either; see [`ClientNode::end_process`], which is where both
-    /// halves are written down.
     fn process_device(&mut self, node_id: ClientNodeId) -> Result<()> {
         // **A wakeup that outlived its node is spent, not fatal.** The wakeup is
         // noticed on one pass and processed on the next, so a device switched
@@ -393,14 +305,10 @@ impl<'a> AudioBackend<'a> {
         let cycle = node.clock().map_or(0, |clock| clock.cycle);
         let duration = node.clock().map_or(0, |clock| clock.duration as usize);
 
-        // **A device's cycle is counted like the mixer's.** Everything below can
-        // fail the way a cycle of the mix can — no free buffer to write into,
-        // nothing ready to read, a block that is not a whole cycle long — and
-        // every one of those is heard rather than seen. Left uncounted (which
-        // they were) a device could drop or repeat a block on every cycle while
-        // the DSP panel, the status badge and the tray all read clean, because
-        // all three are fed from `Processor::window` and nothing outside the
-        // mixer's own callback was writing to it.
+        // A device's cycle is counted like the mixer's: everything below can fail the
+        // way a cycle of the mix can, and all of it is heard rather than seen.
+        // Uncounted, a device could drop a block every cycle while the DSP panel,
+        // the badge and the tray all read clean.
         //
         // The counters are the mixer's, deliberately: what happens here *is* an
         // output xrun and an input xrun, and giving a device its own vocabulary
