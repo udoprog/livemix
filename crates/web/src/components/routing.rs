@@ -1990,20 +1990,25 @@ impl Routing {
 
     /// The ellipsis one line of an axis carries.
     ///
-    /// **On every line, and disabled where it has nothing to hold**, which is
-    /// the user's rule for this matrix stated about context menus: *"if you add
-    /// a context menu on one, add it to all of them ... if you can't come up
-    /// with something that should be on the context menu ... then it should be
-    /// disabled."*
+    /// **On every line**, which is the user's rule for this matrix stated about
+    /// context menus: *"if you add a context menu on one, add it to all of
+    /// them ... if you can't come up with something that should be on the
+    /// context menu ... then it should be disabled."*
     ///
     /// **Absent would break the alignment, which is what a matrix is read by.**
     /// A row where some cells carry a control and others do not is a row whose
     /// columns no longer line up, and the eye running along a line lands on the
     /// wrong thing. That is the same argument the patchbay's own opener makes
-    /// (`graph_links::open_press`), and it is deliberately *not* extended to
-    /// the channel and effect openers beside this one — those are not context
-    /// menus, the rule was stated about these, and `routing::actions` says in
-    /// writing why it draws them only where they do something.
+    /// (`graph_links::open_press`) — and it is no longer an argument this press
+    /// makes alone: the channel and effect openers were the exception to it,
+    /// drawn only where they did something, and they are now drawn always and
+    /// greyed for exactly this reason. See [`Routing::acts`], which stands them
+    /// in a band of their own where the same rule about lining up applies down
+    /// a column rather than along a row.
+    ///
+    /// The *disabled* half of the rule is what this press no longer needs. It
+    /// had one case — an effect's line — and what that case wanted was not a
+    /// greyed press but a thing to hold; see below.
     ///
     /// **An effect's line holds the effect.** It used to hold nothing: an output
     /// and a detector are parts of a plugin, a plugin is unmade where it was
