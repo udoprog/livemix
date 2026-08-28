@@ -1,20 +1,5 @@
 //! The window where a link is written: the rule that says what one channel of
 //! one livemix port connects to, and the ports it currently reaches.
-//!
-//! A link is a rule rather than a pair of names, so it names things that are
-//! not there yet (an interface that is unplugged, a stream that has not
-//! started), and that is exactly what makes it hard to write. Nothing about a
-//! rule says whether it is *right*; only the graph can answer that, and only
-//! right now. So the answer is beside the question: what the rule matches at
-//! this moment is listed under it and re-evaluated on every keystroke, against
-//! the same model and by the same [`Rule::is_match`] the server uses to decide
-//! what to connect.
-//!
-//! The text is parsed on each keystroke and *sent* only when it is committed, on
-//! blur or Enter. A rule that does not parse is not a rule, and a half-typed one
-//! is the ordinary state of a field being typed into: sending it would be
-//! writing `node.name ~ "^al` to the database and asking the audio backend what
-//! it matches.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -32,27 +17,12 @@ use crate::state::{Change, GraphLink, Listener};
 use crate::ui::{GraphFilter, Help, OpenWindows, RulesFilter, WindowKind};
 
 /// What one rule in this window *is*.
-///
-/// A graph link, which is now the only thing a rule is written on. It used to
-/// be one of two, the other being a MIDI device row beside the desk; a controller
-/// is a controller joined to ports now, so its rules are the ports' and go
-/// through the same store as every other. The enum is kept over a bare
-/// [`GraphLinkId`] because it names the *question* — what a draft or an edit is
-/// about — rather than the row that happens to answer it today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum RuleId {
     Link(GraphLinkId),
 }
 
 /// What one *section* of this window is about.
-///
-/// A channel of a port. Separate from [`RuleId`] because the two answer
-/// different questions: what a section holds, versus what a draft or an edit
-/// names.
-///
-/// **There is no control target any more.** A controller used to have rules of its
-/// own, on a device row beside the desk; a controller is a controller joined to
-/// ports now, and a rule belongs to the port it is written on like every other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RuleTarget {
     Channel(PortId, u32),
@@ -61,35 +31,20 @@ pub(crate) enum RuleTarget {
 pub(crate) enum Msg {
     SetL10n(L10n),
     SetOpenWindows(OpenWindows),
-    /// Narrow this window to one livemix port.
     Filter(RuleTarget),
-    /// A property was pressed in the inline inspector under one rule: narrow
-    /// that rule by it.
     AddCondition(RuleId, String, String),
-    /// Something this component reads moved.
     Changed,
-    /// A keystroke in one rule's field. Held as a draft until it is committed,
-    /// so that a re-broadcast cannot rewrite a field mid-word.
     Edit(RuleId, String),
-    /// Commit whatever a field holds, on blur or on Enter. A rule that does not
-    /// parse is left alone: the field goes on showing it and saying why.
     Commit(RuleId),
-    /// Give up on a draft and go back to what the rule actually says.
     Revert(RuleId),
     SetEnabled(GraphLinkId, bool),
-    /// Wire this rule again, whatever livemix believes it already wired.
     Reapply(GraphLinkId),
     Remove(RuleId),
-    /// Add a rule to one channel of one port. It starts matching nothing, which
-    /// is the only honest thing an empty rule can do.
     Add(RuleTarget),
 }
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    /// Which rules to show: all of them, one port's, or the one rule a press on
-    /// a patchbay cell named. What the window is showing rather than a setting
-    /// on it; see [`RulesFilter`].
     #[prop_or_default]
     pub(crate) filter: RulesFilter,
 }
@@ -97,16 +52,12 @@ pub(crate) struct Props {
 pub(crate) struct Rules {
     global: Global,
     _global_handle: ContextHandle<Global>,
-    /// What this component watches. Held because dropping a listener is how you
-    /// stop watching. The graph as well as the ports: the match list under every
-    /// rule is a reading of the graph, so a device appearing has to redraw it.
     _ports: Listener<Change<PortId>>,
     _graph: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
     open_windows: OpenWindows,
     _open_windows_handle: ContextHandle<OpenWindows>,
-    /// What is being typed, per rule. Absent once the model is showing it back.
     drafts: BTreeMap<RuleId, String>,
 }
 
@@ -264,14 +215,10 @@ impl Component for Rules {
 
                         self.global.remove_graph_link(id);
                     }
-                    // **Retired, not deleted, and this is the second entry point
-                    // that decision has to survive.** A mapping names its device
-                    // by the identifier its row is keyed by, so dropping the row
-                    // orphans every mapping learned against it — which is what
-                    // used to happen, and what "remove it and add it back" cost
-                    // the user. A rules view that deleted would undo that from
-                    // somewhere nobody would think to look, which is exactly why
-                    // marking lives behind one call rather than at each caller.
+                    // Retired, not deleted: a mapping names its device by the
+                    // identifier its row is keyed by, so dropping the row orphans
+                    // every mapping learned against it. Marking lives behind one call
+                    // rather than at each caller.
                 }
 
                 true
@@ -299,15 +246,10 @@ impl Component for Rules {
         let ports = self.global.ports().borrow();
         let graph_links = self.global.graph_links().borrow();
 
-        // Where the window is showing one rule, which channel of which port that
-        // is. Asked of the model rather than carried in the filter, because a
-        // rule *is* on a channel of a port: two places saying so is one of them
-        // saying it wrongly the moment a link is rewritten.
-        //
-        // A rule deleted from this very window widens it to the port that rule
-        // was on (see `Msg::Remove`), so what is left here is one deleted from
-        // somewhere else: it says what an empty window says, and the titlebar's
-        // own button is what widens it.
+        // Which channel of which port a single-rule window is showing. Asked of the
+        // model rather than carried in the filter, a rule being on a channel of a
+        // port. A rule deleted from this window widens it (see `Msg::Remove`), so
+        // what is left here was deleted from somewhere else.
         let only = match filter {
             RulesFilter::Link(id) => match graph_links.get(&id) {
                 Some(gl) => Some((id, gl.port, gl.channel)),
@@ -335,15 +277,9 @@ impl Component for Rules {
                 RulesFilter::Link(_) => only.is_some_and(|(_, port, _)| p.id == port),
             })
             .flat_map(|p| {
-                // **Past the port's own width, as far as its rules reach.**
-                //
-                // A rule names a port and a channel, and narrowing a port keeps
-                // the rules for the channels it lost — which is what makes
-                // changing a topology and changing it back non-destructive. Left
-                // at the current width, those rules were drawn nowhere at all:
-                // still stored, still about to take effect the moment the port
-                // widened again, and invisible in the one window that is about
-                // rules.
+                // Past the port's own width, as far as its rules reach: narrowing a
+                // port keeps the rules for the channels it lost, and at the current
+                // width those would be drawn nowhere while still stored.
                 let present = p.channels().len();
 
                 let named = graph_links
@@ -409,9 +345,6 @@ impl Component for Rules {
 impl Rules {
     /// What a link's rule is *now*: the draft where one is being typed and
     /// parses, and what the link says otherwise.
-    ///
-    /// The draft first, because the matches shown under it are the draft's and a
-    /// condition is added to the rule somebody is looking at.
     fn current_rule(&self, id: RuleId) -> Option<Rule> {
         if let Some(draft) = self.drafts.get(&id)
             && let Ok(rule) = Rule::parse(draft)
@@ -437,14 +370,6 @@ impl Rules {
     }
 
     /// The rules on one channel of one port, and the button that adds another.
-    ///
-    /// `only` is the one rule the window is narrowed to, which is the whole of
-    /// what such a window shows: the section is still drawn, since a rule is
-    /// read against the channel it is on, but the rules beside it are not what
-    /// was asked for. Adding goes with them, and not because it would be
-    /// difficult: a rule added here would be one the filter immediately hides,
-    /// which is a button that appears to do nothing. Widening the window is one
-    /// press away, in the titlebar where every filter is cleared.
     // Every argument is one axis of the grid or one thing drawn against it.
     // A struct would be the same list named twice, on a function with one
     // caller.
@@ -486,15 +411,10 @@ impl Rules {
                 .collect::<Vec<_>>(),
         );
 
-        // The channel is drawn as the strip draws it (its own colours, in the
-        // element the whole application uses for a port), because which strip a
-        // rule is on is the first thing to know about it, and colour is how a
-        // strip is picked out everywhere else.
-        //
-        // The arrow is the links window's own for that side, and the direction
-        // is said in words beside it: a rule on an input reaches graph
-        // *outputs*, and getting that backwards is the mistake this window
-        // exists to prevent.
+        // The channel is drawn as the strip draws it, which strip a rule is on being
+        // the first thing to know. The arrow is the links window's own for that
+        // side, with the direction in words beside it: a rule on an input reaches
+        // graph outputs.
         let arrow = WindowKind::Graph(GraphFilter::side(direction)).icon();
 
         html! {
@@ -573,9 +493,6 @@ impl Rules {
 
     /// One rule: the text of it, what is wrong with it if anything, and what it
     /// reaches right now.
-    ///
-    /// `enabled` is the link's switch — nothing is wired while it is off — and
-    /// it comes with a press that asks the daemon to wire the link again.
     fn rule_row(
         &self,
         ctx: &Context<Self>,
@@ -657,11 +574,8 @@ impl Rules {
 
                     {switch}
 
-                    // **Ask for the links again**, which is a press worth having
-                    // because a link the daemon refused looks exactly like one
-                    // that was made: livemix asks, hears nothing back, and goes
-                    // on believing it is wired. Deleting the rule and writing it
-                    // out again was the only way to say otherwise.
+                    // Ask for the links again: a link the daemon refused looks exactly
+                    // like one that was made, livemix hearing nothing back either way.
                     //
                     // Beside the switch rather than behind a menu: it is the
                     // press to reach for when the match list below says a rule
@@ -694,13 +608,6 @@ impl Rules {
     }
 
     /// What is wrong with the text, under the part of it that is wrong.
-    ///
-    /// The marker line is the source with everything but the span blanked out,
-    /// in the same monospaced font at the same size as the field above it, so
-    /// the `~` sit under the characters they are about. Tabs and wide
-    /// characters would put it out; a rule holding either is not something to
-    /// pay a per-keystroke measurement for, and the message alone still says
-    /// what is wrong.
     fn problem(&self, text: &str, error: Option<&ParseRuleError>) -> Html {
         let Some(error) = error else {
             return Html::default();
@@ -723,10 +630,6 @@ impl Rules {
     }
 
     /// What the rule reaches in the graph as it stands.
-    ///
-    /// The same question the server asks, asked here against the same model, so
-    /// a rule that lists nothing here is a rule that will connect nothing,
-    /// which is the whole reason to show it while it is being written.
     fn matches(
         &self,
         ctx: &Context<Self>,
