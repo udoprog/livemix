@@ -1,19 +1,4 @@
 //! Getting takes back out of livemix.
-//!
-//! A track is exported as **one continuous WAV of its whole timeline**: takes
-//! where they sit, silence in the gaps. That is the file that sounds like the
-//! lane, which is what somebody dragging it into an editor is asking for —
-//! handing over the raw takes instead would lose every position and every cut,
-//! leaving a folder of fragments and the filename timestamps as the only clue to
-//! how they went together.
-//!
-//! Rendering rather than copying also settles what a cut *is* on the way out: a
-//! snippet plays a stretch of a file, so what is exported is that stretch, and
-//! the recording it came from is never touched.
-//!
-//! Several tracks come down as a zip, stored rather than deflated: the payload
-//! is already uncompressed float audio, so deflate would spend the time and save
-//! almost nothing.
 
 use std::io::{Seek, Write};
 use std::path::Path;
@@ -27,16 +12,11 @@ use super::file;
 
 /// One track, rendered.
 pub(crate) struct Rendered {
-    /// What the file is called when it is saved.
     pub(crate) name: String,
     pub(crate) bytes: Vec<u8>,
 }
 
 /// Render one track's whole timeline into a WAV.
-///
-/// `None` for a track that has recorded nothing: an empty lane has no file, and
-/// a zero-length WAV would be a download that opens to nothing rather than an
-/// answer.
 pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Rendered>> {
     let state = shared.shared();
     let files = state.track_files();
@@ -178,20 +158,6 @@ pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Render
 }
 
 /// One take, as the stretch of the recording it plays.
-///
-/// A lane is *rendered* because a lane is takes and the silence between them, and
-/// only a rendering sounds like it. A take is not: it is a run of frames that
-/// already exists on the disk, so what comes out is those frames and nothing
-/// added — no leading silence for where it happens to sit, because where it sits
-/// is a fact about the lane rather than about the take.
-///
-/// **Its own stretch**, which is what makes this more than a file copy: after a
-/// cut two takes name one recording at different offsets, and handing over the
-/// whole file would be exporting audio the take does not play.
-///
-/// `None` for a take still being written, one whose file has gone, and one that
-/// plays nothing — all three are "there is no file to hand over" rather than
-/// errors, exactly as an empty lane is.
 pub(crate) fn take(shared: &Shared, snippet_id: SnippetId) -> Result<Option<Rendered>> {
     let state = shared.shared();
     let files = state.track_files();
@@ -259,23 +225,6 @@ pub(crate) fn take(shared: &Shared, snippet_id: SnippetId) -> Result<Option<Rend
 }
 
 /// Bundle several rendered tracks into a stored zip.
-///
-/// Written out rather than pulled in: a stored entry is a local header, the
-/// bytes, and a central directory entry, and the payload here is already
-/// uncompressed audio that deflate would spend time on to save almost nothing.
-///
-/// **Consuming, and each rendered take is dropped as it is copied in.** An
-/// export is the largest thing livemix ever holds in memory — an hour of eight
-/// stereo lanes renders to about eight gigabytes — and taking the takes by
-/// reference meant every one of them being alive at once *beside* the finished
-/// zip, which is that figure twice. Handed over, what is held at any moment is
-/// the part already zipped plus the part not yet zipped, which is the total and
-/// not double it.
-///
-/// It is still the total, and that is a real limit rather than a comfortable
-/// one: bounding it properly means streaming the response instead of answering
-/// it, which is a zip written with data descriptors and an axum body that is a
-/// stream. Worth doing, and not the same change as this.
 pub(crate) fn zip(files: Vec<Rendered>) -> Result<Vec<u8>> {
     let mut out = std::io::Cursor::new(Vec::new());
     let mut directory = Vec::new();
@@ -363,11 +312,6 @@ fn crc32(bytes: &[u8]) -> u32 {
 }
 
 /// A track's name, as a filename.
-///
-/// Everything a filesystem or a zip reader could take badly is replaced rather
-/// than removed, so two tracks whose names differ only in punctuation still
-/// produce two different files. An empty result falls back to a word, because a
-/// track may be named nothing at all.
 fn sanitize(name: &str) -> String {
     let out: String = name
         .chars()
@@ -388,10 +332,6 @@ fn sanitize(name: &str) -> String {
 
 /// Whether `path` is inside `directory`, which is what stops a stored filename
 /// from naming something outside the tracks directory.
-///
-/// Not reachable today — a filename is written by livemix and never by a client
-/// — but this is the one place a stored string becomes a path, so it is checked
-/// here rather than assumed everywhere it is used.
 #[allow(dead_code)]
 pub(crate) fn within(directory: &Path, path: &Path) -> bool {
     path.starts_with(directory)
