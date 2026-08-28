@@ -44,21 +44,15 @@ pod::macros::flags! {
         /// function. This is assumed when RT_PROCESS is unset but can also be
         /// the case when the process() function does a trigger_process() that
         /// will then dequeue/queue a buffer from another process() function.
-        ///
-        /// Since `0.3.73`.
         #[constant = pipewire_sys::pw_stream_flags_PW_STREAM_FLAG_ASYNC]
         ASYNC = 1 << 10;
         /// Call process as soon as there is a buffer to dequeue. This is only
         /// relevant for playback and when not using RT_PROCESS. It can be used
         /// to keep the maximum number of buffers queued.
-        ///
-        /// Since `0.3.81`.
         #[constant = pipewire_sys::pw_stream_flags_PW_STREAM_FLAG_EARLY_PROCESS]
         EARLY_PROCESS = 1 << 11;
         /// Call trigger_done from the realtime thread. You MUST use RT safe
         /// functions in the trigger_done callback.
-        ///
-        /// Since `1.1.0`.
         #[constant = pipewire_sys::pw_stream_flags_PW_STREAM_FLAG_RT_TRIGGER_DONE]
         RT_TRIGGER_DONE = 1 << 12;
     }
@@ -294,8 +288,6 @@ pod::macros::flags! {
     }
 
     /// Describes `SPA_STATUS_*`.
-    ///
-    /// See [`crate::ffi::IoBuffers`] for what these mean.
     #[examples = [NEED_DATA]]
     #[not_set = [HAVE_DATA]]
     #[module = protocol::flags]
@@ -343,8 +335,6 @@ pod::macros::flags! {
     }
 
     /// See [`crate::ffi::Chunk`].
-    ///
-    /// Describes `SPA_CHUNK_FLAG_*`.
     #[examples = [CORRUPTED]]
     #[not_set = [EMPTY]]
     #[module = protocol::flags]
