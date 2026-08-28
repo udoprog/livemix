@@ -60,11 +60,6 @@ use super::stream::{Described, Granted};
 
 /// Every speaker position WASAPI can name, in the order a channel mask assigns
 /// them, paired with what PipeWire calls the same position.
-///
-/// Order is the whole contract: a mask says *which* positions are present, and
-/// the channels of the stream fill them from the lowest bit up. Walking this
-/// table in order and taking the set bits is what turns "channel 3 of 6" into
-/// `FC`.
 const POSITIONS: &[(u32, &str)] = &[
     (SPEAKER_FRONT_LEFT, "FL"),
     (SPEAKER_FRONT_RIGHT, "FR"),
@@ -80,20 +75,9 @@ const POSITIONS: &[(u32, &str)] = &[
 ];
 
 /// Which channel of its endpoint a port carries, as an index into the stream.
-///
-/// livemix's own key, like [`api::graph::BACKEND`]: no audio server publishes
-/// it, and it is here because the position in `audio.channel` is what a rule
-/// matches on while the *index* is what a transport is keyed on.
 pub(super) const CHANNEL: &str = "livemix.channel";
 
 /// What to call each channel of a stream with `channels` channels and this mask.
-///
-/// The mask is authoritative where it is present and agrees with the count.
-/// Where it is absent, or names a different number of positions than there are
-/// channels, the count decides instead: one channel is `MONO`, two are `FL`/`FR`,
-/// and anything else falls back to `AUX0`, `AUX1`, … rather than guessing at a
-/// layout. A wrong position is worse than an unnamed one — it is what silently
-/// swaps somebody's surround channels.
 pub(super) fn channels(channels: u16, mask: u32) -> Vec<String> {
     let channels = usize::from(channels);
 
@@ -115,11 +99,6 @@ pub(super) fn channels(channels: u16, mask: u32) -> Vec<String> {
 }
 
 /// Publish one endpoint as a node and its ports, and answer what was published.
-///
-/// The identifiers are livemix's own rather than anything Windows hands out:
-/// WASAPI has no graph and so no global ids to borrow, and what a link is
-/// actually written against is `node.name`, which is the endpoint's stable
-/// Windows identifier. See [`Ids`].
 fn describe(
     endpoint: &Described,
     loopback: bool,
@@ -230,18 +209,6 @@ fn describe(
 }
 
 /// A source of graph identifiers, and a memory of which object got which.
-///
-/// **These are livemix's, not Windows'.** PipeWire hands every object in its
-/// graph a number and the patchbay borrows it; WASAPI has no such thing, so one
-/// is made up here.
-///
-/// **They have to be stable across a republish, which is the whole reason this
-/// is a map and not a counter.** Endpoints are published again whenever the set
-/// of them changes, and a counter would hand the same speakers a different
-/// number each time — so every node in the patchbay would be removed and
-/// re-added on every device event, taking whatever was selected or scrolled to
-/// with it. Keyed on the endpoint's own Windows identifier instead, a device that
-/// did not change keeps the id it had.
 #[derive(Default)]
 pub(super) struct Ids {
     next: u32,
@@ -267,15 +234,9 @@ impl Ids {
 
 /// What has been put into shared state, so the next pass can take back what is
 /// no longer there.
-///
-/// Held across passes rather than rebuilt: withdrawing is a diff against what was
-/// published last time, and there is nothing else that knows which nodes in the
-/// patchbay came from WASAPI rather than from anywhere else.
 #[derive(Default)]
 pub(super) struct Publisher {
     ids: Ids,
-    /// Kept whole rather than as identifiers, because the binding pass matches
-    /// wiring rules against exactly these — see `super::control`.
     nodes: BTreeMap<api::GlobalId, api::GraphNode>,
     ports: BTreeMap<api::GlobalId, api::GraphPort>,
 }
@@ -293,21 +254,6 @@ impl Publisher {
 
     /// Say what each endpoint livemix has open was actually granted, and take
     /// the reading off every endpoint it has not.
-    ///
-    /// **A device's own row is where this belongs**, beside the four numbers
-    /// saying what it *will* take. The settings page reads both off the node it
-    /// is drawing, which is what lets it answer "what is this device doing"
-    /// about any device rather than only about the one the cycle is paced by.
-    ///
-    /// Called from the binding pass rather than from [`Publisher::publish`],
-    /// because it is the only moment the answer exists: `publish` walks the
-    /// machine and asks every endpoint what it would do, while this is what
-    /// happened when some of them were opened.
-    ///
-    /// Absent means nothing is open on it, which is why the ones not named here
-    /// have the property removed rather than left standing: a period held over
-    /// from the last binding is a page saying a device is running when it was
-    /// closed.
     pub(super) fn set_running<'a>(
         &mut self,
         client: &SharedClient,
@@ -333,14 +279,6 @@ impl Publisher {
 
 /// Put what a stream was granted on `node`, or take the readings off it,
 /// answering whether that changed anything.
-///
-/// **Both numbers or neither.** They are one stream's answer and they come and
-/// go with it, so a device left holding a buffer size after its period had been
-/// taken off would be a page reporting half of a stream that is not there.
-///
-/// Split out so the rule can be checked without a desk, which is the only way it
-/// *can* be checked: everything around it wants a live audio thread and a machine
-/// with endpoints on it.
 fn stamp_running(node: &mut api::GraphNode, granted: Option<Granted>) -> bool {
     let was = (node.running_period(), node.buffer_frames());
     let now = (granted.map(|g| g.period), granted.map(|g| g.buffer));
@@ -366,24 +304,8 @@ fn stamp_running(node: &mut api::GraphNode, granted: Option<Granted>) -> bool {
 }
 
 /// Publish every active endpoint into shared state, so the patchbay can see them.
-///
-/// Endpoints that will not answer are skipped with a warning rather than failing
-/// the pass: one device in a bad state should cost its own row in the patchbay
-/// and nothing else.
 impl Publisher {
     /// Publish every active endpoint, and withdraw whatever is no longer there.
-    ///
-    /// Idempotent, and meant to be called again on every device event: an
-    /// endpoint that did not change is upserted to the same id with the same
-    /// properties, which shared state compares before notifying, so a republish
-    /// that changed nothing is silent.
-    ///
-    /// Takes what the endpoints said rather than the enumerator, because asking
-    /// them is a round of activations and RPCs per endpoint and is done off the
-    /// audio thread; see `Stream::describe_all` and `opener`. Publishing is the
-    /// half that touches shared state, and stays here.
-    ///
-    /// Answers whether anything in the patchbay is different for it.
     pub(super) fn publish(&mut self, client: &SharedClient, endpoints: &[Described]) -> bool {
         let shared = client.shared();
 
@@ -592,11 +514,6 @@ mod tests {
 
     /// **The same object asked for twice gets the same id, and two objects never
     /// share one.**
-    ///
-    /// This is the whole reason [`Ids`] is a map rather than a counter. Endpoints
-    /// are published again on every device event; if a republish renumbered them,
-    /// every node in the patchbay would be withdrawn and re-added each time a
-    /// headset was plugged in, taking whatever the user had selected with it.
     #[test]
     fn an_object_keeps_its_id_across_a_republish() {
         use super::Ids;
@@ -624,13 +541,6 @@ mod tests {
 
     /// **Every endpoint on this machine, described the way the patchbay will read
     /// it.**
-    ///
-    /// What this is really guarding is the inversion: a render endpoint has to
-    /// come out as a sink with *input* ports, because that is what "somewhere to
-    /// send audio" means in the graph model, and getting it backwards would draw
-    /// every speaker in the patchbay as something to record from.
-    ///
-    /// Skipped rather than failed on a machine with no endpoints at all.
     #[test]
     fn every_endpoint_is_described_the_way_a_link_expects() {
         use super::super::com::{Apartment, Threading};
