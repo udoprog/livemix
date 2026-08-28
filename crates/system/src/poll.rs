@@ -29,9 +29,7 @@ impl Token {
 #[derive(Debug)]
 #[must_use = "Not applying an interest update might lead to the process being stalled"]
 pub enum ChangeInterest {
-    /// The interest has changed.
     Changed(Interest),
-    /// The interest has not changed.
     Unchanged,
 }
 
@@ -90,8 +88,6 @@ impl Interest {
     }
 
     /// Set the specified interest.
-    ///
-    /// Returns `true` if the interest was modified.
     #[inline]
     pub fn set(&mut self, interest: Interest) -> ChangeInterest {
         if self.0 & interest.0 != 0 {
@@ -103,8 +99,6 @@ impl Interest {
     }
 
     /// Unset the specified interest.
-    ///
-    /// Returns `true` if the interest was modified.
     #[inline]
     pub fn unset(&mut self, interest: Interest) -> ChangeInterest {
         if self.0 & interest.0 == 0 {
@@ -164,9 +158,6 @@ impl Interest {
     }
 
     /// As raw underlying u32.
-    ///
-    /// Note that since this is all based on constrained constant values we know
-    /// that this is a valid conversion.
     #[inline]
     const fn as_u32(&self) -> u32 {
         self.0
