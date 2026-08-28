@@ -337,7 +337,16 @@ impl SharedState<'_> {
     /// mouth when their rules happened to match, which could not express a
     /// surface heard on two ports and told on one — and was an inference where
     /// a connection is a statement.
-    pub(crate) fn controller_mouths(&self, controller: ControllerId) -> Vec<PortId> {
+    /// **The protocol comes with the port**, because it is what decides how a
+    /// message is *encoded* on the way out: a surface told through an MCU
+    /// connection is moved by fourteen bits of pitch bend, and the same surface
+    /// told through a raw one is moved by a controller message. A list of bare
+    /// ports would leave that to be looked up again, once per message, from the
+    /// row this already has open.
+    pub(crate) fn controller_mouths(
+        &self,
+        controller: ControllerId,
+    ) -> Vec<(PortId, MidiProtocol)> {
         let Some((_, held)) = self
             .controllers()
             .into_iter()
@@ -350,8 +359,8 @@ impl SharedState<'_> {
 
         held.connections
             .iter()
-            .map(|c| c.port)
-            .filter(|port| outputs.contains(port))
+            .map(|c| (c.port, c.protocol))
+            .filter(|(port, _)| outputs.contains(port))
             .collect()
     }
 

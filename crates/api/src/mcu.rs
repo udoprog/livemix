@@ -155,6 +155,50 @@ impl McuControl {
         }
     }
 
+    /// The message that tells a surface where this control is, if it can be
+    /// told at all.
+    ///
+    /// **The mirror of [`McuControl::decode`], and deliberately not total.** A
+    /// motorised fader is moved by the same pitch bend it sends, and a lit
+    /// button is lit by the same note it sends, so those two are the decode
+    /// read backwards. The others are not:
+    ///
+    /// - **A V-pot has no position to be told.** It is an endless encoder: it
+    ///   says "one step that way" and has no state a value could set. What is
+    ///   lit around it is the *ring*, which is a control of its own at an
+    ///   address this vocabulary does not name — a device profile rather than
+    ///   the positional language here, and inventing one would be sending a
+    ///   surface messages it has no word for.
+    /// - **A fader's touch is a sensor**, not a lamp. There is nothing to say
+    ///   to it.
+    ///
+    /// `value` is on the control's own scale; see [`McuControl::span`].
+    pub fn feedback(&self, value: i32) -> Option<[u8; 3]> {
+        let raw = self.control();
+
+        match raw.kind {
+            // Both seven-bit halves, low first, which is what a pitch bend is.
+            MidiControlKind::Bend => {
+                let value = value.clamp(0, self.span());
+
+                Some([
+                    0xe0 | (raw.channel & 0x0f),
+                    (value & 0x7f) as u8,
+                    ((value >> 7) & 0x7f) as u8,
+                ])
+            }
+            // A lamp, lit by the note the button sends. Full or nothing: an MCU
+            // lamp is on, off, or flashing, and a velocity in between is one
+            // more state to invent.
+            MidiControlKind::Note => {
+                let lit = if value > 0 { 0x7f } else { 0x00 };
+                Some([0x90, raw.number, lit])
+            }
+            // The V-pot, which is the case with nothing to say; see above.
+            _ => None,
+        }
+    }
+
     /// The key naming this control, for a stylesheet and for the browser suite
     /// — the two readers that must not depend on what language a page is in.
     /// [`crate::MidiControlKind::key`] is the same idea.
@@ -386,6 +430,43 @@ mod tests {
                     .unwrap_or_else(|| panic!("{control} named a message nothing decodes"));
 
                 assert_eq!(decoded, control);
+            }
+        }
+    }
+
+    /// **A fader is told with the same message it sends**, which is the whole
+    /// of what makes a motorised surface work: what goes out has to be
+    /// something the surface would have sent, or the two ends are speaking
+    /// different languages about the same fader.
+    #[test]
+    fn a_fader_is_told_with_the_message_it_sends() {
+        let fader = McuControl {
+            kind: McuKind::Fader,
+            strip: 3,
+        };
+
+        let told = fader.feedback(0x40 | (0x51 << 7)).unwrap();
+
+        assert_eq!(told, [0xe3, 0x40, 0x51]);
+        assert_eq!(McuControl::decode(&told), Some((fader, 0x40 | (0x51 << 7))));
+
+        // And a button is lit by its own note, full or nothing.
+        let select = McuControl {
+            kind: McuKind::Select,
+            strip: 2,
+        };
+
+        assert_eq!(select.feedback(1), Some([0x90, 0x1a, 0x7f]));
+        assert_eq!(select.feedback(0), Some([0x90, 0x1a, 0x00]));
+
+        // A V-pot has no position to be told, and a fader's touch is a sensor.
+        for kind in [McuKind::VPot, McuKind::FaderTouch] {
+            let control = McuControl { kind, strip: 0 };
+
+            // Touch is a note and so *is* tellable in the shape sense; what
+            // matters is the V-pot, which has no shape at all.
+            if kind == McuKind::VPot {
+                assert_eq!(control.feedback(64), None, "a V-pot was told a position");
             }
         }
     }

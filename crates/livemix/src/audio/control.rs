@@ -805,7 +805,11 @@ pub(crate) struct Feedback {
     /// surface each is for. Reused across passes so that a link nobody is
     /// driving costs no allocation.
     pub(crate) told_here: Vec<(api::ControllerId, Vec<u8>)>,
-    told: HashMap<api::MidiBindingId, u8>,
+    /// On the *control's* own scale rather than seven bits, which is what makes
+    /// the comparison honest for an MCU fader: two positions a fourteen-bit
+    /// message can tell apart must not fold into one number here, or the second
+    /// of them is never sent and the surface sits an inch behind the mix.
+    told: HashMap<api::MidiBindingId, i32>,
 }
 
 /// Tell every control surface with motors where the controls it drives are.
@@ -846,7 +850,11 @@ pub(crate) fn deliver_feedback(
     shared.take_told(&mut feedback.told_here);
 
     for (controller, message) in feedback.told_here.drain(..) {
-        for mouth in shared.controller_mouths(controller) {
+        // Passed on as it arrived, on every port the surface is told through:
+        // it is the driving machine's bytes about its own surface, already
+        // encoded over there, and re-encoding it here would be this desk
+        // second-guessing a message it did not compose.
+        for (mouth, _) in shared.controller_mouths(controller) {
             mixer.tell(mouth, &message);
         }
     }
@@ -872,7 +880,7 @@ pub(crate) fn deliver_feedback(
                     continue;
                 };
 
-                seven_bit(position, min, max)
+                scaled(position, min, max, full(&mapping.trigger))
             }
             // See above: an encoder has no position to be told about.
             api::MidiMode::RelativeTwos
@@ -886,14 +894,39 @@ pub(crate) fn deliver_feedback(
             continue;
         }
 
-        let message = message(&mapping.trigger, value);
+        let Some(message) = message(&mapping.trigger, value) else {
+            // Nothing to say about this control on this protocol -- an MCU
+            // V-pot, which is an endless encoder with no position and a ring
+            // that is a control of its own. Left out of `live` above as well
+            // would be wrong: the mapping is fine, there is simply nothing to
+            // send, and forgetting it would make every pass reconsider it.
+            continue;
+        };
 
-        // **Told on every feedback port the surface has**, and `tell` answering
-        // false on all of them is what stops this remembering a message that
-        // never went: a surface with no feedback port has nothing to move.
+        // **Told on every feedback port the surface has that speaks the
+        // message's own protocol**, and `tell` answering false on all of them
+        // is what stops this remembering a message that never went: a surface
+        // with no feedback port has nothing to move.
+        //
+        // **The protocol has to match**, and that is the item's whole point:
+        // the encoding belongs to the connection rather than to the delivery
+        // path. An MCU fader's pitch bend sent down a raw connection is three
+        // bytes a raw surface reads as its pitch wheel, and a raw controller
+        // message sent to an MCU surface is one it has no word for. A surface
+        // joined on both is told on the connection the mapping was learned
+        // over, which is the one that can act on it.
+        let wanted = match mapping.trigger.mcu.is_some() {
+            true => api::MidiProtocol::Mcu,
+            false => api::MidiProtocol::Raw,
+        };
+
         let mut sent = false;
 
-        for &mouth in mouths.get(&mapping.controller).into_iter().flatten() {
+        for &(mouth, protocol) in mouths.get(&mapping.controller).into_iter().flatten() {
+            if protocol != wanted {
+                continue;
+            }
+
             sent |= mixer.tell(mouth, &message);
         }
 
@@ -930,13 +963,24 @@ pub(crate) fn deliver_feedback(
 pub(crate) fn note_heard(feedback: &mut Feedback, shared: &SharedState<'_>, data: &[u8]) {
     for (id, mapping) in shared.midi_mappings() {
         if let Some(value) = mapping.trigger.matches(data) {
-            feedback.told.insert(id, value.clamp(0, 127) as u8);
+            feedback
+                .told
+                .insert(id, value.clamp(0, full(&mapping.trigger)));
         }
     }
 }
 
-/// One control's position as the seven bits a controller message carries.
-fn seven_bit(position: i32, min: i32, max: i32) -> u8 {
+/// How wide the message telling this control is, which is seven bits for
+/// everything but an MCU fader; see [`api::McuControl::span`].
+fn full(trigger: &api::Trigger) -> i32 {
+    trigger
+        .mcu
+        .map(|mcu| mcu.span())
+        .unwrap_or(api::midi_binding::MIDI_MAX)
+}
+
+/// One control's position on the scale the message telling it carries.
+fn scaled(position: i32, min: i32, max: i32, full: i32) -> i32 {
     let span = max.saturating_sub(min);
 
     if span <= 0 {
@@ -944,15 +988,28 @@ fn seven_bit(position: i32, min: i32, max: i32) -> u8 {
     }
 
     let offset = position.saturating_sub(min).clamp(0, span) as i64;
-    ((offset * 127) / span as i64) as u8
+    ((offset * i64::from(full)) / span as i64) as i32
 }
 
 /// The message that says where one control is, in the shape the mapping is
-/// listening for: a pad is told with the note it sends, and a knob with the
-/// controller it sends.
-fn message(trigger: &api::Trigger, value: u8) -> [u8; 3] {
+/// listening for: a pad is told with the note it sends, a knob with the
+/// controller it sends, and a named MCU control with its own message.
+///
+/// `None` is a control there is nothing to say to; see
+/// [`api::McuControl::feedback`], which is the one case there is.
+fn message(trigger: &api::Trigger, value: i32) -> Option<[u8; 3]> {
+    if let Some(mcu) = trigger.mcu {
+        return mcu.feedback(value);
+    }
+
     let status = if trigger.note { 0x90 } else { 0xb0 };
-    [status | (trigger.channel & 0x0f), trigger.controller, value]
+    let value = value.clamp(0, api::midi_binding::MIDI_MAX) as u8;
+
+    Some([
+        status | (trigger.channel & 0x0f),
+        trigger.controller,
+        value,
+    ])
 }
 
 /// Everything that has to be true again once a pass has finished changing things.
@@ -1676,6 +1733,105 @@ mod tests {
         state.remove_port(mouth_id);
         state.apply_control(control, 0);
         assert_eq!(settle(&mut rig), None, "it spoke with nothing to speak on");
+    }
+
+    /// **A fader moved on screen reaches an MCU surface as a fader**, which is
+    /// the done-criterion of the item that put the encoding on the connection.
+    ///
+    /// Three things are being asserted and each of them was a different bug:
+    ///
+    /// - the path runs *through the controller* -- the mapping names a surface,
+    ///   the surface names its feedback connections, and nothing anywhere
+    ///   matches a rule to work out where to speak;
+    /// - what goes out is the fader's own message, fourteen bits of pitch bend
+    ///   on the strip's channel, rather than the seven-bit controller message
+    ///   the delivery path used to write for everything;
+    /// - and it is still said only once, because the comparison is kept on the
+    ///   *control's* scale: folded to seven bits, two positions a fourteen-bit
+    ///   message tells apart become one number and the second is never sent.
+    #[test]
+    fn an_mcu_fader_is_told_as_a_fader() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let ear = api::PortId::new(1);
+        let mouth = api::PortId::new(0x1000 + 1);
+
+        state.add_port_with_id(ear, api::Direction::Input, api::Signal::Midi);
+        state.add_port_with_id(mouth, api::Direction::Output, api::Signal::Midi);
+
+        // **Both connections MCU**, which is what says how the surface is read
+        // and how it is told. Nothing else on the desk says so.
+        let _device = crate::shared::midi_testing::join(
+            &state,
+            &[
+                (ear, api::MidiProtocol::Mcu),
+                (mouth, api::MidiProtocol::Mcu),
+            ],
+        );
+
+        let port = state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
+
+        let control = api::ControlAddress::Strip {
+            strip: api::ControlStrip::Port {
+                direction: api::Direction::Input,
+                port,
+            },
+            control: api::StripControl::Gain,
+        };
+
+        // Learned by moving strip 3's fader, which is what makes the mapping
+        // name a fader rather than a channel and a number.
+        state.arm_midi_learn(control);
+        state.on_midi_message(ear, &[0xe3, 0x00, 0x40]);
+
+        let mut rig = Rig::builder()
+            .duration(64)
+            .control_input()
+            .feedback_output()
+            .build();
+
+        let mut feedback = super::Feedback::default();
+
+        let mut settle = |rig: &mut Rig| {
+            super::deliver_feedback(&mut feedback, &mut rig.mixer, &state);
+            rig.cycle().expect("cycle");
+
+            let said = rig.published_midi(0).to_vec();
+            (!said.is_empty()).then_some(said)
+        };
+
+        // The fader ships at unity, and the whole of a fourteen-bit fader's top
+        // is both halves full.
+        assert_eq!(
+            settle(&mut rig),
+            Some(vec![(0, vec![0xe3, 0x7f, 0x7f])]),
+            "the surface was not told where its fader was, as a fader"
+        );
+
+        assert_eq!(settle(&mut rig), None, "it repeated itself");
+
+        // **A step no seven-bit message could carry.** The control's travel is
+        // 0..=1000 and the message is 0..=16383, so one step of the control is
+        // sixteen of the message and well under one of a controller's 127 --
+        // which is exactly the move a folded comparison would swallow.
+        state.apply_control(control, 999);
+
+        let said = settle(&mut rig).expect("a step of the control said nothing");
+
+        let [(_, message)] = &said[..] else {
+            panic!("expected one message, got {said:?}");
+        };
+
+        assert_eq!(message[0], 0xe3, "it was not told as strip 3's fader");
+
+        let value = i32::from(message[1]) | (i32::from(message[2]) << 7);
+
+        assert!(
+            (16000..16383).contains(&value),
+            "a fader one step off the top read {value}"
+        );
     }
 
     /// **A knob turned on the surface is not answered with what it just said.**
