@@ -38,10 +38,6 @@ const SYSTEM: u8 = 0xf0;
 
 /// What tells a status byte from a data byte. Every data byte in MIDI 1.0 is
 /// `0x00..=0x7f`; anything at or above this is a message starting.
-///
-/// The same number as [`NOTE_OFF`], which is the lowest status there is, and
-/// named separately because the two are asked different questions: one is
-/// "which message is this", the other "is this a message at all".
 const SYSTEM_MIN: u8 = 0x80;
 
 /// What a pitch bend reads as when it is centred, which is what its two
@@ -49,20 +45,11 @@ const SYSTEM_MIN: u8 = 0x80;
 pub const BEND_CENTRE: i32 = 8192;
 
 /// One control on a controller, as the thing a value belongs to.
-///
-/// **What makes two messages the same control**, which is the whole of what the
-/// live half of a monitor is folded on: turn a knob and the second message
-/// replaces the first, press another pad and it is a row of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub struct MidiControl {
-    /// The MIDI channel, 0-15. Counted from one wherever a person reads it,
-    /// which every controller's manual does.
     pub channel: u8,
     pub kind: MidiControlKind,
-    /// Which controller or which note. Zero for the kinds that are one control
-    /// per channel — a bend, a program, a channel pressure — since there is
-    /// nothing to number.
     pub number: u8,
 }
 
@@ -70,17 +57,11 @@ pub struct MidiControl {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum MidiControlKind {
-    /// A key or a pad, numbered by note.
     Note,
-    /// A knob, a fader or a switch, numbered by controller.
     Controller,
-    /// How hard one key is being held, after it was struck.
     Aftertouch,
-    /// How hard the whole channel is being held.
     Pressure,
-    /// The wheel.
     Bend,
-    /// Which sound is selected.
     Program,
 }
 
@@ -103,35 +84,17 @@ impl MidiControlKind {
 /// One MIDI 1.0 message, read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MidiMessage {
-    /// A voice message: something on a channel moved, and this is where it is
-    /// now.
     Voice {
         control: MidiControl,
-        /// Where the control is. `0..=127` for everything but a bend, which is
-        /// `0..=16383` around [`BEND_CENTRE`].
         value: i32,
-        /// Whether the control is *down*. Only a note is ever held: a knob has
-        /// a position and nothing else, so this is what tells a chord being
-        /// played from one that has been let go.
         held: bool,
     },
-    /// A system message: a clock tick, a start, a sysex dump. Carried as the
-    /// status byte it announced itself with, since nothing here acts on one and
-    /// a monitor prints the bytes beside it anyway.
     System { status: u8 },
-    /// Bytes this build cannot read as MIDI 1.0 at all — a UMP packet, or a
-    /// message cut short.
     Unknown,
 }
 
 impl MidiMessage {
     /// Read one message.
-    ///
-    /// **A running status is not resolved here.** A message that arrives with
-    /// no status byte belongs to whatever came before it, and what came before
-    /// is the *port's* business rather than this function's — livemix is handed
-    /// whole messages by the graph, one event each, so there is nothing to
-    /// carry between them.
     pub fn read(data: &[u8]) -> MidiMessage {
         let Some(&status) = data.first() else {
             return MidiMessage::Unknown;
@@ -329,18 +292,6 @@ mod tests {
     }
     /// **A seeded generator, because the bytes a controller sends are not the
     /// bytes a parser has to survive.**
-    ///
-    /// Every message this reads comes off a wire that anything can be plugged
-    /// into, and the graph hands over whatever arrived — a UMP packet from a
-    /// newer bridge, a run cut in half by a full buffer, a device sending
-    /// something its own manual does not document. The four tests above cover
-    /// what a controller sends when it is working. This covers the rest, which is
-    /// the half that reaches a parser as a crash rather than as a message.
-    ///
-    /// Not a dependency and not a fuzzer: sixteen thousand cases from an
-    /// xorshift seeded by a constant, so a failure is reproducible from the
-    /// test name alone and the whole thing runs in the time an ordinary test
-    /// takes.
     #[test]
     fn arbitrary_bytes_are_read_without_panicking_or_lying() {
         // xorshift64*, so the sequence is fixed and a failure repeats.
@@ -410,11 +361,6 @@ mod tests {
 
     /// **A message cut short is not guessed at.** The same rule the datagram
     /// framing keeps: what is missing is not invented from whatever follows.
-    ///
-    /// Every voice status, truncated at every boundary below its full length.
-    /// The two that carry one data byte are the reason this is a table rather
-    /// than a loop over a constant: `PROGRAM` and `PRESSURE` are *complete* at
-    /// two bytes, so asserting three would be asserting a bug.
     #[test]
     fn a_message_cut_short_reads_as_unknown() {
         for (status, full) in [
