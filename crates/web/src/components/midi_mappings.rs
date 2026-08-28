@@ -42,48 +42,21 @@ use crate::ui::{OpenWindows, Ticker, WindowKind};
 
 /// How long after a message a mapping still reads as *being touched*, in
 /// milliseconds.
-///
-/// The traffic window's own answer, deliberately the same number: the two
-/// windows are showing one fact, and a row that stopped glowing while the same
-/// control was still marked as moving next door would be the desk disagreeing
-/// with itself about what is happening right now.
 const MOVING_MS: u64 = 400;
 
 /// How often this window asks what the controllers are doing.
-///
-/// The traffic window's own rate, and for its reason: a knob being turned is
-/// something somebody is doing now, and a row that lit a second late would read
-/// as one that does not light. Nobody has this window open while not looking at
-/// it, so the cost is paid exactly when it is wanted.
 const POLL_MS: i32 = 100;
 
 pub(crate) enum Msg {
-    /// A setting moved, which may or may not be one of these.
     Changed,
     SetMode(api::MidiBindingId, api::MidiMode),
     SetTakeover(api::MidiBindingId, api::Takeover),
-    /// What one mapping listens for, set by hand rather than learned.
-    ///
-    /// **Learning needs the device in your hands and a control to arm on.**
-    /// Somebody reading a controller's manual, or fixing a mapping that listens
-    /// for the wrong thing, has neither — and until now the only way to change
-    /// what a mapping answers to was to make it again.
     SetTrigger(api::MidiBindingId, api::Trigger),
-    /// Put the question up against the press that asked it, or take it down.
     ArmClear(Option<api::MidiBindingId>),
     Clear(api::MidiBindingId),
-    /// Point every mapping naming a removed control port at one that exists.
-    ///
-    /// The whole group at once, because they were one port: re-attaching them
-    /// one at a time would be the same answer given N times, and a half-moved
-    /// group is a state nobody asked for.
     Reattach(api::ControllerId, api::ControllerId),
-    /// Go to the controller a mapping names, which is where whatever is wrong with
-    /// it is put right.
     ShowController,
-    /// The clock says ask what the controllers are doing.
     Poll,
-    /// And the answer.
     Arrived(api::MidiMonitorResponse),
     SetGlobal(Global),
     SetL10n(L10n),
@@ -95,35 +68,16 @@ pub(crate) struct MidiMappings {
     _global_handle: ContextHandle<Global>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    /// Where the mark on a dead row goes: the page a controller is joined on,
-    /// which is where every reason a row is dead is put right.
     open_windows: OpenWindows,
     _open_windows_handle: ContextHandle<OpenWindows>,
     _configs: Listener<Change<api::ConfigKey>>,
-    /// Redrawn when a *port* moves as well, because a row is headed by the name
-    /// of the control it drives and that name is the strip's.
     _ports: Listener<Change<api::PortId>>,
     _buses: Listener<Change<api::BusId>>,
     _dcas: Listener<Change<api::DcaId>>,
-    /// Every source and what it is doing, as the desk last folded it.
-    ///
-    /// **So a row can light up while the control it listens for is being
-    /// touched.** Mapping a controller by hand means reading a manual and typing
-    /// numbers, and the only way to find out whether the number was right was to
-    /// try the knob and watch something else move. This is the same reading the
-    /// traffic window draws, brought to the row that is being filled in.
     sources: Vec<api::MidiSource>,
-    /// The newest stamp any source carries, which is what "just now" is measured
-    /// against. The *server's* clock: the two machines are as often as not
-    /// different ones, and a browser an hour ahead would light nothing.
     now: u64,
-    /// The clock this window asks on, and the one-at-a-time guard with it.
     ticker: Ticker,
-    /// Which row has its removal question up, if any.
     confirm_clear: Option<api::MidiBindingId>,
-    /// The press the question is placed against, so the row being forgotten is
-    /// still on screen beside it. One `NodeRef` and not one per row: only one
-    /// question is up at a time, and the ref is taken by whichever row armed it.
     clear_anchor: NodeRef,
 }
 
@@ -635,11 +589,6 @@ impl Component for MidiMappings {
 
 impl MidiMappings {
     /// Every mapping this desk holds, in a stable order.
-    ///
-    /// By identifier, which is random — so the order means nothing, and that is
-    /// the point: it does not move under somebody reading it when an unrelated
-    /// mapping is added. Sorting by control would, since a control's name is a
-    /// strip's and a strip can be renamed.
     fn mappings(&self) -> Vec<(api::MidiBindingId, api::MidiMapping)> {
         let mut mappings = self
             .global
@@ -660,18 +609,6 @@ impl MidiMappings {
     }
 
     /// Why this mapping can never receive anything, or `None` where it can.
-    ///
-    /// **Three reasons and one answer.** A controller that has been removed, one
-    /// joined to nothing on the way in, and one whose remaining controls
-    /// connections all speak a protocol this mapping is not written in are the
-    /// same fact from the row's point of view: nothing will ever arrive here.
-    /// The reason is carried only for the hover, since what somebody does about
-    /// it is the same in all three cases.
-    ///
-    /// **A controller fed over a link is not deaf**, and that is the case worth
-    /// stating: it is joined to no port of this desk *by construction*, because
-    /// what feeds it arrives from the machine sharing it. Reading it as broken
-    /// would put a warning on every mapping of every borrowed controller.
     fn deaf(&self, mapping: &api::MidiMapping) -> Option<&'static str> {
         let Some(held) = controllers::controllers(&self.global)
             .into_iter()
@@ -712,11 +649,6 @@ impl MidiMappings {
     }
 
     /// Every controller on this desk, with what it is called.
-    ///
-    /// What a mapping can name, and so what an orphaned one can be re-attached
-    /// to. A controller joined to nothing is in here all the same: that is one
-    /// somebody has made and not yet wired, which is a state rather than an
-    /// absence — and its mappings work the moment a port is joined to it.
     fn control_ports(&self) -> Vec<(api::ControllerId, String)> {
         controllers::controllers(&self.global)
             .into_iter()
@@ -726,15 +658,6 @@ impl MidiMappings {
 
     /// The removed control ports mappings still name, each with how many name
     /// it.
-    ///
-    /// **A live list, not a historical one.** A control port is a port of the
-    /// desk and removing one removes it — there is no marked-gone state to fall
-    /// back on, the way a device row had — so every mapping that named it is
-    /// left pointing at nothing the moment the strip goes.
-    ///
-    /// The desk cannot work out which controller that was: what named the hardware
-    /// was the port's own rule and it went with the port. It can only ask,
-    /// which is what the offer beside them does.
     fn orphans(&self) -> Vec<(api::ControllerId, usize)> {
         let ports = self.control_ports();
 
@@ -780,12 +703,6 @@ impl MidiMappings {
     }
 
     /// What the control this drives is called.
-    ///
-    /// The same name the right-click menu heads itself with, read through the
-    /// same resolver, so the window and the menu cannot come to call one control
-    /// two things. A control that is gone has no name and is drawn as its
-    /// address — which is what a mapping outliving its strip looks like, and
-    /// says plainly that the row is still there to be cleared.
     fn control_name(&self, address: ControlAddress) -> AttrValue {
         let Some(reading) = address.read(&self.global) else {
             return AttrValue::from(address.to_string());
@@ -808,24 +725,6 @@ impl MidiMappings {
     /// The message this mapping answers, as a person would read it off a
     /// controller's manual: the device, then what it sent.
     /// Whether the control this mapping listens for is being touched right now.
-    ///
-    /// **What makes a mapping typed by hand checkable.** Reading a controller's
-    /// manual gives you a channel and a number; the only way to find out whether
-    /// they were the right ones was to try the knob and watch for something else
-    /// to move. Now the row itself answers, so a controller can be mapped out by
-    /// sweeping it.
-    ///
-    /// Matched on the *trigger* rather than on the mapping having fired, which
-    /// is the distinction that makes it useful while the numbers are still
-    /// wrong: a mapping whose channel is off by one is not firing, and what
-    /// somebody needs to see is that the desk heard the knob and this row is not
-    /// the one that answers to it.
-    ///
-    /// **Silent for a MIDI channel that is not a control port**, along with
-    /// everything else in the traffic window: that path never reaches
-    /// `on_midi_message`. A mapping against one will not light however hard the
-    /// key is struck, which is worth knowing before reading a dark row as a
-    /// wrong number.
     fn touched(&self, mapping: &api::MidiMapping) -> bool {
         // **What the trigger looks like in the monitor.** The traffic window
         // folds what arrived into a `MidiControl` and keeps no bytes, so a
@@ -872,10 +771,6 @@ impl MidiMappings {
     }
 
     /// What one named MCU control is called, in words.
-    ///
-    /// The kind and the strip, counted from one as every controller's manual
-    /// counts them — and the ninth fader is the master, which has no strip
-    /// number to give.
     fn mcu_name(&self, mcu: api::McuControl) -> String {
         let kind = self.l10n.text(mcu_kind_key(mcu.kind));
 
