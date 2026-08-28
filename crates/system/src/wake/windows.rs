@@ -7,20 +7,6 @@ use windows_sys::Win32::System::Threading::{
 };
 
 /// A manual-reset event object.
-///
-/// **Manual reset rather than automatic**, which is the whole of the design
-/// here. An automatic event is cleared by whatever wait it satisfies, and the
-/// backend's wait is a `WaitForMultipleObjects` over the audio stack's handles
-/// *and* this one — so an automatic event would be taken by that wait, leaving
-/// [`Wake::take`] with nothing to report and no way to tell the ring from the
-/// silence. Clearing it here instead keeps the two halves of the contract in one
-/// place.
-///
-/// The order [`Wake::take`] clears in is not incidental either: it reports a
-/// ring only after clearing it, so a signal that lands mid-take costs an extra
-/// wakeup rather than a lost one. Everything that rings this doorbell has
-/// already queued what it is ringing about, so the pass that follows sees the
-/// work whichever side of the clear the signal fell on.
 pub struct Wake {
     event: HANDLE,
 }
