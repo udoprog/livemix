@@ -59,8 +59,6 @@ pub mod com;
 /// Indicates if an I/O operation would block.
 #[non_exhaustive]
 pub enum WouldBlock {
-    /// The operation would block.
     Yes,
-    /// The operation would not block.
     No,
 }
