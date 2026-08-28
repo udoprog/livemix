@@ -61,6 +61,21 @@ pub(crate) fn controllers_of(
         .collect()
 }
 
+/// Whether a surface is fed from another machine rather than from a port of
+/// this desk.
+///
+/// **The one thing that makes an empty surface not a broken one.** A controller
+/// with no connections is usually one somebody has made and not yet wired; one
+/// that is *subscribed* has nothing local to be wired to, because what feeds it
+/// arrives over a link. Anything that reads "joined to nothing" as a fault has
+/// to ask this first.
+pub(crate) fn is_subscribed(global: &Global, controller: ControllerId) -> bool {
+    global.configs().borrow().iter().any(|(key, value)| {
+        api::Subscription::id_of(key).is_some()
+            && api::Subscription::decode(value).is_some_and(|held| held.local == controller)
+    })
+}
+
 /// Whether any surface is joined to this port, which is the whole of what makes
 /// it a control or feedback port.
 pub(crate) fn is_connected(global: &Global, port: PortId) -> bool {

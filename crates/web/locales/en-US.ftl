@@ -1291,6 +1291,11 @@ routing-hide-fx = Hide the effects on this channel
 # case; the other two are the two the model refuses outright.
 routing-void = No route joins these. An input feeds a bus, an output or a detector; a bus and an effect's output reach an output port.
 routing-void-signal = One of these carries audio and the other carries MIDI. There is nothing that turns a note into a block of samples, so they do not join.
+# One mark with one meaning: nothing will ever arrive on this mapping. The
+# three reasons differ; what to do about them does not.
+midi-deaf-gone = The surface this listens to has been removed, so nothing will ever arrive here. Open the surfaces to make one, then re-attach these below.
+midi-deaf-unjoined = This surface is joined to no MIDI input, so nothing will ever arrive here. Open the surfaces to join one.
+midi-deaf-protocol = This surface has no connection left that speaks the protocol this mapping is written in, so nothing will ever arrive here. Open the surfaces to join one.
 midi-listens-mcu = { $device }, { $control }
 # The Mackie Control vocabulary, named for a person. A kind and a strip, which
 # is what the protocol is: one row of eight of nearly everything.

@@ -117,6 +117,85 @@ pub async fn a_learned_control_ends_up_mapped(
     Ok(())
 }
 
+/// The mark on a mapping nothing can ever arrive on, and the surfaces page it
+/// opens.
+const DEAF: &str = "[data-test='midi-deaf']";
+const CONTROLLERS_WINDOW: &str = "[data-window='controllers']";
+const CONTROLLER_ROW: &str = "[data-test='controller']";
+const CONTROLLER_REMOVE: &str = "[data-test='controller-remove']";
+
+/// **A mapping whose surface can no longer hear says so, and the mark is the
+/// way to the surface that did it.**
+///
+/// A mapping is a row that looks perfectly correct whatever has happened to the
+/// surface underneath it: the control is named, the trigger is filled in, and
+/// nothing on it moves when the knob is turned because nothing is arriving at
+/// all. There is no way to tell that from a wrong number by reading.
+///
+/// **One mark with one meaning.** The surface removed, the surface joined to
+/// nothing, and the surface with no connection left in this mapping's protocol
+/// are three reasons and one answer -- *nothing will ever arrive here* -- and
+/// what somebody does about all three is the same: go to the surface. So the
+/// mark is a press that goes there.
+#[tracing::instrument(skip_all)]
+pub async fn a_mapping_that_can_never_fire_says_so(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.find_one_by(PORT_MUTE).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.find_one_by(CONTROL_LEARN).await?.click().await?;
+    driver.wait_count(LEARNING, 1).await?;
+
+    session.send_midi(Session::KEYS, &[0xb0, 7, 64]).await?;
+    driver.wait_count(LEARNING, 0).await?;
+
+    driver.open_window(MIDI_ENTRY).await?;
+    driver.wait_count(MIDI_WINDOW, 1).await?;
+    driver.wait_count(TRIGGER_CHANNEL, 1).await?;
+
+    // **Unmarked while the surface can still hear it**, which is what makes the
+    // count below mean something: a mark that were always there would say
+    // nothing at all.
+    driver.wait_count(DEAF, 0).await?;
+
+    // **The surface taken away**, which is the strongest of the three reasons
+    // and the one this session can drive. The fixture's surface names the two
+    // ports `Session::send_midi` speaks on, and those are not ports of the desk
+    // -- so it has no connection chips to press, and removing the row is how it
+    // stops being able to hear.
+    driver.open_window("toolbar-controllers").await?;
+    driver.wait_count(CONTROLLERS_WINDOW, 1).await?;
+
+    let rows = driver.find_all(By::Css(CONTROLLER_ROW)).await?.len();
+    ensure!(rows > 0, "no surface was seeded to remove");
+
+    driver.press_nth(CONTROLLER_REMOVE, 0).await?;
+    driver.wait_count(CONTROLLER_ROW, rows - 1).await?;
+
+    // And the row says so. Back through the toolbar, since the surfaces window
+    // is docked over it.
+    driver.open_window(MIDI_ENTRY).await?;
+    driver.wait_count(MIDI_WINDOW, 1).await?;
+    driver.wait_count(DEAF, 1).await?;
+
+    driver.snapshot("midi-deaf").await?;
+
+    // Pressing the mark goes to the surface, which is where every reason a row
+    // is dead is put right.
+    driver.press_nth(DEAF, 0).await?;
+    driver.wait_count(CONTROLLERS_WINDOW, 1).await?;
+
+    Ok(())
+}
+
 /// **A mapping can be told what to listen for, without the device in your
 /// hands.**
 ///

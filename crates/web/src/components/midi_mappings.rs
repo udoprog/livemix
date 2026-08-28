@@ -37,7 +37,7 @@ use crate::components::{
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::ui::Ticker;
+use crate::ui::{OpenWindows, Ticker, WindowKind};
 
 /// How long after a message a mapping still reads as *being touched*, in
 /// milliseconds.
@@ -75,12 +75,16 @@ pub(crate) enum Msg {
     /// one at a time would be the same answer given N times, and a half-moved
     /// group is a state nobody asked for.
     Reattach(api::ControllerId, api::ControllerId),
+    /// Go to the surface a mapping names, which is where whatever is wrong with
+    /// it is put right.
+    ShowController,
     /// The clock says ask what the surfaces are doing.
     Poll,
     /// And the answer.
     Arrived(api::MidiMonitorResponse),
     SetGlobal(Global),
     SetL10n(L10n),
+    SetOpenWindows(OpenWindows),
 }
 
 pub(crate) struct MidiMappings {
@@ -88,6 +92,10 @@ pub(crate) struct MidiMappings {
     _global_handle: ContextHandle<Global>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
+    /// Where the mark on a dead row goes: the page a surface is joined on,
+    /// which is where every reason a row is dead is put right.
+    open_windows: OpenWindows,
+    _open_windows_handle: ContextHandle<OpenWindows>,
     _configs: Listener<Change<api::ConfigKey>>,
     /// Redrawn when a *port* moves as well, because a row is headed by the name
     /// of the control it drives and that name is the strip's.
@@ -125,6 +133,10 @@ impl Component for MidiMappings {
             .context::<L10n>(link.callback(Msg::SetL10n))
             .expect("missing l10n");
 
+        let (open_windows, _open_windows_handle) = link
+            .context::<OpenWindows>(link.callback(Msg::SetOpenWindows))
+            .expect("missing open windows");
+
         let _configs = global.on_config(link.callback(|_| Msg::Changed));
         let _ports = global.on_ports(link.callback(|_| Msg::Changed));
         let _buses = global.on_buses(link.callback(|_| Msg::Changed));
@@ -142,6 +154,8 @@ impl Component for MidiMappings {
             _global_handle,
             l10n,
             _l10n_handle,
+            open_windows,
+            _open_windows_handle,
             _configs,
             _ports,
             _buses,
@@ -159,6 +173,14 @@ impl Component for MidiMappings {
     fn update(&mut self, ctx: &Context<Self>, msg: Msg) -> bool {
         match msg {
             Msg::Changed => true,
+            Msg::SetOpenWindows(open_windows) => {
+                self.open_windows = open_windows;
+                false
+            }
+            Msg::ShowController => {
+                self.open_windows.show(WindowKind::Controllers);
+                false
+            }
             Msg::Poll => {
                 if !self.ticker.claim() {
                     return false;
@@ -330,6 +352,26 @@ impl Component for MidiMappings {
                 >
                     <div class="data-key" data-test="midi-control">{control}</div>
                     <div class="data-value midi-mapping">
+                        // **One mark with one meaning: this will never receive
+                        // anything.** The reasons differ -- the surface is
+                        // gone, it is joined to nothing on the way in, or it
+                        // has no connection left speaking this mapping's own
+                        // protocol -- and a state per reason would be three
+                        // marks to learn for one answer somebody can act on.
+                        // What they have in common is that the row is dead and
+                        // the surface is where it is brought back.
+                        if let Some(why) = self.deaf(&mapping) {
+                            <button
+                                type="button"
+                                class="btn btn-bare"
+                                data-test="midi-deaf"
+                                title={self.l10n.text(why)}
+                                onclick={link.callback(|_: MouseEvent| Msg::ShowController)}
+                            >
+                                <span class="icon exclamation-triangle danger" />
+                            </button>
+                        }
+
                         <span class="midi-listens" data-test="midi-listens">
                             {self.listens(&mapping)}
                         </span>
@@ -557,6 +599,71 @@ impl MidiMappings {
         mappings.sort_by_key(|&(id, _)| id);
 
         mappings
+    }
+
+    /// Why this mapping can never receive anything, or `None` where it can.
+    ///
+    /// **Three reasons and one answer.** A surface that has been removed, one
+    /// joined to nothing on the way in, and one whose remaining controls
+    /// connections all speak a protocol this mapping is not written in are the
+    /// same fact from the row's point of view: nothing will ever arrive here.
+    /// The reason is carried only for the hover, since what somebody does about
+    /// it is the same in all three cases.
+    ///
+    /// **A surface fed over a link is not deaf**, and that is the case worth
+    /// stating: it is joined to no port of this desk *by construction*, because
+    /// what feeds it arrives from the machine sharing it. Reading it as broken
+    /// would put a warning on every mapping of every borrowed surface.
+    fn deaf(&self, mapping: &api::MidiMapping) -> Option<&'static str> {
+        let Some(held) = controllers::controllers(&self.global)
+            .into_iter()
+            .find(|&(id, _)| id == mapping.controller)
+            .map(|(_, held)| held)
+        else {
+            // The surface has been removed. Offered re-attachment further up
+            // as well, which is the group answer; the mark is the row's own.
+            return Some("midi-deaf-gone");
+        };
+
+        // Nothing local to be joined to, and nothing wrong with that.
+        if controllers::is_subscribed(&self.global, mapping.controller) {
+            return None;
+        }
+
+        let ports = self.global.ports();
+        let ports = ports.borrow();
+
+        // **Only a port that is *there* and faces the wrong way is discounted.**
+        // A connection naming a port this window has no row for is left
+        // counting: the port table is the browser's own reading and a surface
+        // must not be called broken on the strength of a table this window does
+        // not own -- a session that has not loaded the ports yet would otherwise
+        // mark every mapping on the desk. What a *removed* port leaves behind is
+        // the connection going with it, which this sees as an absence.
+        let heard = held
+            .connections
+            .iter()
+            .filter(|c| {
+                ports
+                    .get(&c.port)
+                    .is_none_or(|port| port.direction == api::Direction::Input)
+            })
+            .collect::<Vec<_>>();
+
+        if heard.is_empty() {
+            return Some("midi-deaf-unjoined");
+        }
+
+        let wanted = match mapping.trigger.mcu.is_some() {
+            true => api::MidiProtocol::Mcu,
+            false => api::MidiProtocol::Raw,
+        };
+
+        if !heard.iter().any(|c| c.protocol == wanted) {
+            return Some("midi-deaf-protocol");
+        }
+
+        None
     }
 
     /// Every surface on this desk, with what it is called.
