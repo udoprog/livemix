@@ -10,60 +10,26 @@ use api::{
 use crate::shared;
 
 /// The in-memory configuration model.
-///
-/// This is produced when loading from the database ([`crate::Db::load`]) and
-/// consumed to build the shared state at startup. Runtime changes are persisted
-/// incrementally to the database as events arrive, so this value is not mutated
-/// after the shared state has been constructed.
 #[derive(Debug)]
 pub(crate) struct Config {
-    /// Application-level JSON configuration values.
     pub(crate) config: BTreeMap<ConfigKey, Value>,
-    /// The saved ways of looking at the mixer. Always holds at least
-    /// [`SessionId::DEFAULT`].
     pub(crate) sessions: BTreeMap<SessionId, Session>,
-    /// The application-level JSON configuration each session keeps to itself,
-    /// keyed the same way [`Config::config`] is.
     pub(crate) session_config: BTreeMap<SessionId, BTreeMap<ConfigKey, Value>>,
-    /// Ports.
     pub(crate) ports: Vec<Port>,
-    /// Buses.
     pub(crate) buses: BTreeMap<BusId, Bus>,
-    /// DCAs.
     pub(crate) dcas: BTreeMap<DcaId, Dca>,
-    /// Control groups.
-    /// Persistent links to external PipeWire ports.
     pub(crate) graph_links: Vec<GraphLink>,
-    /// Plugin chains, keyed by what they are attached to. Each host's plugins
-    /// are in chain order, pre-fader chain and post-fader chain interleaved;
-    /// the insertion point on each is what separates them.
     pub(crate) plugins: BTreeMap<ChainHost, Vec<Plugin>>,
-    /// Recording tracks, each holding the takes on it.
     pub(crate) tracks: BTreeMap<TrackId, Track>,
-    /// The recordings the takes play stretches of.
-    ///
-    /// Beside the tracks rather than inside them, because a recording belongs to
-    /// no lane in particular: after a cut two takes name one, and after a copy
-    /// those two may be on different lanes.
     pub(crate) recordings: BTreeMap<RecordingId, Recording>,
 }
 
 /// How many channels a fresh livemix ships with.
-///
-/// Their colours are not stated here any more: they come from
-/// [`Style::seeded`], the one rule everything on this desk that has a colour is
-/// given one by, so the four a desk arrives with are the same kind of thing as
-/// the fifth somebody adds. Four well-separated hues is what the rule's golden
-/// step gives for a run of four, which is what these were picked by hand to be.
 const CHANNELS: u64 = 4;
 
 impl Config {
     /// The least a configuration can be: the session that always exists, and the
     /// `main` bus everything is eventually mixed into.
-    ///
-    /// What a livemix that has just been initialised actually comes up with is
-    /// [`Config::default_desk`]; this is the same configuration with nothing
-    /// arranged on it, which is what the browser suite starts each test from.
     pub(crate) fn new() -> Self {
         let mut config = Self {
             config: BTreeMap::new(),
@@ -121,16 +87,6 @@ impl Config {
     /// The desk a freshly initialised livemix comes up with: four mono input
     /// channels, each in a colour of its own, summed into the `main` bus and
     /// delivered from there to a stereo `main` output.
-    ///
-    /// **A mixer with nothing in it cannot be learned from.** What somebody
-    /// opening livemix for the first time needs to see is signal arriving
-    /// somewhere and leaving somewhere else — and a send, a bus and an output
-    /// are each a thing they would otherwise have to know the name of before
-    /// they could make it.
-    ///
-    /// Written whole by [`crate::Db::persist_initial`], so anything added here
-    /// has to be something that path states; the routing on either side of the
-    /// bus is why it states bus links at all.
     pub(crate) fn default_desk() -> Self {
         let mut config = Self::new();
 
@@ -248,10 +204,6 @@ impl Config {
 }
 
 /// One saved way of looking at the mixer, as it was stored.
-///
-/// A session owns no audio state at all: what it is called and how it is drawn
-/// live here, and what it is *showing* lives in [`Config::session_config`],
-/// keyed exactly as the machine's own settings are.
 #[derive(Debug, Clone)]
 pub(crate) struct Session {
     pub(crate) id: SessionId,
@@ -299,71 +251,32 @@ impl Session {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Port {
-    /// The direction of the port.
     pub(crate) direction: Direction,
-    /// The port identifier.
     pub(crate) id: PortId,
-    /// Explicit ordering of the port.
-    ///
-    /// If two order values are equal, the ports are ordered by their id.
     pub(crate) order: u32,
-    /// The channel the port is assigned to.
     pub(crate) channel: Channel,
-    /// The channel layout of the port.
     pub(crate) kind: Kind,
-    /// What the port carries. A column beside the direction rather than a keyed
-    /// field, and fixed for the port's life; see [`api::Signal`].
     pub(crate) signal: Signal,
-    /// The colours the port is drawn with.
     pub(crate) style: Style,
-    /// The name of the output port.
     pub(crate) name: String,
-    /// The volume of the port.
     pub(crate) gain: f32,
-    /// The input trim of the port, as a linear gain. Only meaningful for an
-    /// input port; an output port leaves it at unity.
     pub(crate) trim: f32,
-    /// Which of the port's channels are inverted. Only meaningful for an input
-    /// port, where it sits at the head of the strip beside the trim.
     pub(crate) polarity: Polarity,
-    /// How the port's signal sits between its channels, from -1 (fully left)
-    /// through 0 (centred) to +1 (fully right). Only meaningful for a stereo
-    /// port; a mono port leaves it centred.
     pub(crate) balance: f32,
-    /// If the port is muted.
     pub(crate) mute: bool,
-    /// If the port is soloed.
     pub(crate) solo: bool,
-    /// Whether the port is exempt from an in-place solo, and in the cue whenever
-    /// anything is soloed.
     pub(crate) solo_safe: bool,
-    /// Whether frequency-domain analysis is enabled for the port.
     pub(crate) analyze: bool,
-    /// Where the port's meter (and analyzer) taps its signal.
     pub(crate) meter: Insertion,
-    /// Whether this port is somewhere the solo cue is heard. Only meaningful for
-    /// an output port; an input port leaves it off.
     pub(crate) monitor: bool,
-    /// Whether the desktop offers this strip as a volume control.
     pub(crate) desktop: bool,
-    /// Whether this port stands in the graph as a node of its own. See
-    /// [`api::ConfigField::Device`].
     pub(crate) device: bool,
-    /// Whether this strip draws a MIDI meter beside its audio one. See
-    /// [`api::MidiMeter`].
     pub(crate) midi: MidiMeter,
-    /// The output ports this one is delivered to directly, with no bus in
-    /// between, each with the channel assignment and the tap that are what such
-    /// a link is. Only meaningful for an input port.
     pub(crate) outputs: BTreeMap<PortId, shared::PortOutput>,
 }
 
 impl Port {
     /// Apply one stored configuration value.
-    ///
-    /// A key this build has no field for, or a value of the wrong shape for the
-    /// field it names, leaves the default standing, so a database written by a
-    /// newer build stays readable.
     pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) {
         let Some(field) = ConfigField::from_key(&key) else {
             return;
@@ -538,12 +451,8 @@ pub(crate) struct Dca {
     pub(crate) gain: f32,
     pub(crate) mute: bool,
     pub(crate) solo: bool,
-    /// Whether the DCA is solo safe, which exempts every strip under it.
     pub(crate) solo_safe: bool,
-    /// Whether the desktop offers this strip as a volume control.
     pub(crate) desktop: bool,
-    /// The strips under it. A set rather than a list: a strip is either under a
-    /// DCA or it is not, and being under it twice would double its gain.
     pub(crate) targets: BTreeSet<DcaTarget>,
 }
 
@@ -624,38 +533,20 @@ impl Dca {
 /// One source feeding a bus: a fader with a channel assignment onto the bus.
 #[derive(Clone, Debug)]
 pub(crate) struct BusInput {
-    /// Whether the link is enabled or not. Enabled is whether or not it's
-    /// checked in the matrix and determines whether the link is in use.
     pub(crate) enabled: bool,
-    /// The volume of the port.
     pub(crate) gain: f32,
-    /// How the source sits between the bus channels it is delivered into, from
-    /// -1 (fully left) through 0 (centred) to +1 (fully right).
     pub(crate) balance: f32,
-    /// If the port is muted.
     pub(crate) mute: bool,
-    /// If the port is soloed.
     pub(crate) solo: bool,
-    /// Whether the send is exempt from an in-place solo, and in the cue whenever
-    /// anything is soloed.
     pub(crate) solo_safe: bool,
-    /// Whether frequency-domain analysis is enabled for this link.
     pub(crate) analyze: bool,
-    /// Where the link's meter (and analyzer) taps its signal.
     pub(crate) meter: Insertion,
-    /// Where this route reads the source signal, relative to the source fader.
     pub(crate) insertion: Insertion,
-    /// Which source channels feed which channels of the bus.
     pub(crate) channels: ChannelMap,
 }
 
 impl Default for BusInput {
     /// A link nobody has written anything about: there, and carrying nothing.
-    ///
-    /// **`enabled` is the one that matters.** A `bus_input_links` row with no
-    /// keyed rows beside it is a send that exists and is not in use, which is
-    /// what an unticked cell in the matrix is; the rest are the defaults every
-    /// fader has.
     #[inline]
     fn default() -> Self {
         Self {
@@ -761,12 +652,8 @@ impl BusInput {
 }
 
 /// One destination the bus mix is delivered to.
-///
-/// Everything a bus does to its signal has already happened by the time it gets
-/// here, so a destination is nothing but a channel assignment.
 #[derive(Default, Clone, Debug)]
 pub(crate) struct BusOutput {
-    /// Which bus channels feed which channels of the destination.
     pub(crate) channels: ChannelMap,
 }
 
@@ -781,46 +668,22 @@ impl BusOutput {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Bus {
-    /// The unique id of the bus.
     pub(crate) id: BusId,
-    /// The name of the bus.
     pub(crate) name: String,
-    /// The colours the bus is drawn with.
     pub(crate) style: Style,
-    /// Explicit ordering of the bus.
     pub(crate) order: u32,
-    /// The channel layout of the bus: how wide its mix is, and the default
-    /// routing the links on either side of it take. A link with an explicit
-    /// channel map overrides it.
     pub(crate) kind: Kind,
-    /// What the bus carries. A column beside the identifier rather than a keyed
-    /// field, and fixed for its life; see [`api::Signal`].
     pub(crate) signal: Signal,
-    /// Gain on the bus.
     pub(crate) gain: f32,
-    /// How the finished mix sits between the bus's channels, from -1 (fully
-    /// left) through 0 (centred) to +1 (fully right). Only meaningful for a
-    /// stereo bus; a mono bus leaves it centred.
     pub(crate) balance: f32,
-    /// If the bus is muted.
     pub(crate) mute: bool,
-    /// If the bus is soloed.
     pub(crate) solo: bool,
-    /// Whether the bus is exempt from an in-place solo, and in the cue whenever
-    /// anything is soloed. A reverb return is a bus.
     pub(crate) solo_safe: bool,
-    /// Where the bus's meter (and analyzer) taps its signal.
     pub(crate) meter: Insertion,
-    /// Whether frequency-domain analysis is enabled for the bus's links.
     pub(crate) analyze: bool,
-    /// Whether the desktop offers this strip as a volume control.
     pub(crate) desktop: bool,
-    /// Whether this strip draws a MIDI meter beside its audio one. See
-    /// [`api::MidiMeter`].
     pub(crate) midi: MidiMeter,
-    /// The sources feeding the bus, keyed by input port.
     pub(crate) inputs: BTreeMap<PortId, BusInput>,
-    /// The destinations the bus mix is delivered to, keyed by output port.
     pub(crate) outputs: BTreeMap<PortId, BusOutput>,
 }
 
@@ -906,10 +769,6 @@ impl Bus {
     }
 
     /// This bus as the running model holds it, without its links.
-    ///
-    /// The links are added by whoever has the ports to hand — they name one, and
-    /// a bus knows nothing about which of them survived the load. See
-    /// [`shared::Shared::from_config`], which is the one caller that has both.
     pub(crate) fn to_shared(&self) -> shared::Bus {
         let mut bus = shared::Bus::from_state(
             self.id,
@@ -938,30 +797,15 @@ impl Bus {
 /// One instantiated plugin as it was stored.
 #[derive(Debug, Clone)]
 pub(crate) struct Plugin {
-    /// The plugin identifier, unique within its host's own table.
     pub(crate) id: PluginId,
-    /// Which builtin plugin this is.
     pub(crate) kind: PluginKind,
-    /// Which of the host's two chains it sits in.
     pub(crate) insertion: Insertion,
-    /// Its position within that chain.
     pub(crate) order: u32,
-    /// Whether it processes, as opposed to being bypassed in place.
     pub(crate) enabled: bool,
-    /// Every setting stored for it. A parameter that has never been written is
-    /// simply absent, and falls back to its descriptor's default.
     pub(crate) settings: BTreeMap<ConfigKey, Value>,
-    /// Where its detector reads instead of its own input, or
-    /// [`Sidechain::NONE`] for the ordinary case.
     pub(crate) sidechain: Sidechain,
-    /// Which of its outputs carries on down the chain. `0`, the main output, is
-    /// the ordinary case.
     pub(crate) output: u8,
-    /// Whether the chain carries on with what it produced at all. True is what
-    /// a plugin in a chain means; false is an effect whose result leaves only
-    /// where it is tapped.
     pub(crate) in_chain: bool,
-    /// Every output of it that is delivered to a port. Usually empty.
     pub(crate) taps: Vec<PluginTap>,
 }
 
@@ -984,44 +828,22 @@ impl Plugin {
 }
 
 /// A recording track as it was stored, and the takes on it.
-///
-/// The takes are held here rather than in a list of their own on [`Config`] for
-/// the reason a bus's routes are held on the bus: nothing ever wants a snippet
-/// without wanting to know which lane it is in, and a flat list would be joined
-/// back up at every reader.
 #[derive(Clone, Debug)]
 pub(crate) struct Track {
     pub(crate) id: TrackId,
     pub(crate) name: String,
     pub(crate) style: Style,
     pub(crate) order: u32,
-    /// The strip it taps, or `None` for a detached lane; see
-    /// `shared::Track::target`.
     pub(crate) target: Option<TrackTarget>,
-    /// Where on that strip.
     pub(crate) insertion: Insertion,
-    /// Which of the strip's channels reach which of the track's.
     pub(crate) channels: ChannelMap,
-    /// Where it plays back, or `None` for its own tap; see `api::TrackFeed`.
     pub(crate) feed: Option<api::TrackFeed>,
-    /// What it does with a take that does not fit where it feeds.
     pub(crate) fold: api::Fold,
-    /// Whether this track is armed, which is the whole of what decides whether
-    /// a take is captured.
     pub(crate) armed: bool,
-    /// A trim on playback, and the only level a lane carries.
     pub(crate) gain: f32,
-    /// Whether this lane's playback is silenced, and whether it is the lane
-    /// being listened to. The lane's own, not the tapped strip's; see
-    /// `api::SetTrackStateRequest`.
     pub(crate) muted: bool,
     pub(crate) soloed: bool,
-    /// How tall the lane is drawn, in pixels. Zero is "never set".
     pub(crate) height: u32,
-    /// The takes on it, in identifier order. Which comes *first on the
-    /// timeline* is `at`, and is not this order: a take recorded later can be
-    /// dragged in front of an earlier one, so the two orders are different
-    /// questions and only one of them is stored.
     pub(crate) snippets: BTreeMap<SnippetId, Snippet>,
 }
 
@@ -1140,16 +962,11 @@ impl Track {
 #[derive(Clone, Debug)]
 pub(crate) struct Snippet {
     pub(crate) id: SnippetId,
-    /// The recording it plays a stretch of; see the `snippets` table.
     pub(crate) recording_id: RecordingId,
-    /// Where it begins on the transport, in frames.
     pub(crate) at: u64,
-    /// The stretch of the recording it plays, in frames.
     pub(crate) offset: u64,
     pub(crate) len: u64,
-    /// Where it sits in its lane's stack; see the `snippets` table.
     pub(crate) ord: u32,
-    /// Whether it is silenced; see the `snippets` table.
     pub(crate) muted: bool,
 }
 
@@ -1157,29 +974,16 @@ pub(crate) struct Snippet {
 #[derive(Clone, Debug)]
 pub(crate) struct Recording {
     pub(crate) id: RecordingId,
-    /// The name within the tracks directory. Never a path: see the `recordings`
-    /// table.
     pub(crate) file: String,
-    /// What the file holds, so a take can be placed, drawn and refused without
-    /// opening it.
     pub(crate) rate: u32,
     pub(crate) channels: u8,
-    /// What its samples are; see [`api::SampleFormat`]. Float for everything
-    /// livemix recorded itself, which before imports existed was all of them.
     pub(crate) format: api::SampleFormat,
-    /// How long it is, in frames. What a resize is bounded by.
     pub(crate) frames: u64,
-    /// When it began, in milliseconds since the epoch.
     pub(crate) started: u64,
 }
 
 impl Recording {
     /// Apply one stored configuration value. See [`Port::set_config`].
-    ///
-    /// A negative number is a row written by something other than livemix and
-    /// reads as zero rather than wrapping round the unsigned end of the model.
-    /// An absent `file` leaves the empty name the load drops the recording for,
-    /// which is what an unreadable row has always been given.
     pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) {
         let Some(field) = ConfigField::from_key(&key) else {
             return;
@@ -1236,12 +1040,6 @@ impl Recording {
 
 impl Snippet {
     /// Apply one stored configuration value. See [`Port::set_config`].
-    ///
-    /// **Everything here has a safe default**, which is what let it out of the
-    /// row in the first place: a value of the wrong shape leaves a take at
-    /// nothing, of no length, at the bottom of the stack, playing. A negative
-    /// one is a row written by something other than livemix and reads as zero
-    /// rather than wrapping round the unsigned end of the model.
     pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) {
         let Some(field) = ConfigField::from_key(&key) else {
             return;
@@ -1299,18 +1097,11 @@ impl Snippet {
 /// A persistent link between a livemix port and an external PipeWire port.
 #[derive(Clone, Debug)]
 pub(crate) struct GraphLink {
-    /// The unique id of the graph link.
     pub(crate) id: GraphLinkId,
-    /// The livemix port this link is attached to.
     pub(crate) port: PortId,
-    /// Which channel of that port the link is attached to; `0` for a mono port.
     pub(crate) channel: u32,
-    /// The direction of the livemix port.
     pub(crate) direction: Direction,
-    /// What this link is looking for, over the properties of a graph port and
-    /// the node that owns it.
     pub(crate) rule: Rule,
-    /// Whether the link is active.
     pub(crate) enabled: bool,
 }
 
