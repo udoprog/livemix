@@ -1,48 +1,29 @@
 //! Putting livemix into a freedesktop desktop's own menu, and taking it out
 //! again.
 //!
-//! Three files under the user's data directory: a desktop entry so the launcher
-//! lists livemix, the icon that entry names, and a D-Bus service file so the bus
-//! can *start* livemix when something asks for it. Per-user rather than
-//! system-wide, because this is a command the user runs as themselves: writing
-//! into `/usr/share` would need privileges livemix has no business asking for,
-//! and would install it for everyone on the machine on one person's say-so.
+//! Three files under the user's data directory: a desktop entry, the icon it
+//! names, and a D-Bus service file so the bus can start livemix when something
+//! asks for it. Per-user, since writing into `/usr/share` would need privileges
+//! livemix has no business asking for.
 //!
-//! # Why the entry is named after the bus
+//! The entry is `se.tedro.Livemix.desktop` rather than `livemix.desktop` because
+//! the Desktop Entry specification makes a `DBusActivatable` application's bus
+//! name its desktop file name without the suffix, which is why [`APP_ID`] names
+//! the pair. What it buys is that a launcher or `gapplication launch` reaches the
+//! mixer whether or not it is running, and a second press does not start a second
+//! one; see the `instance` crate.
 //!
-//! The entry is `se.tedro.Livemix.desktop` rather than `livemix.desktop`, and
-//! that is not decoration: the Desktop Entry specification says a
-//! `DBusActivatable` application's bus name *is* its desktop file name without
-//! the suffix. Rename one and the other has to move with it, which is why
-//! [`APP_ID`] names the pair and every file derived from it is derived rather
-//! than spelled twice.
+//! Not autostart, which is the `autostart` crate: that entry says "launch this
+//! with the session", this one says "this program exists". Same file format,
+//! which is why the escaping for both comes from [`autostart::desktop`].
 //!
-//! What it buys is the thing `--install` is for. A launcher, a keyboard shortcut
-//! or `gapplication launch se.tedro.Livemix` all reach the mixer whether or not
-//! it is running: the bus reads the service file, starts livemix if it has to,
-//! waits for the name, and calls `Activate`, which opens the web UI. A second
-//! press does not start a second mixer, because the copy already running is the
-//! one holding the name. See the `instance` crate for the other half.
-//!
-//! This is *not* autostart, which is the `autostart` crate: that entry says
-//! "launch this with the session" and lives in `autostart/`; this one says "this
-//! program exists" and lives in `applications/`. They are the same file format,
-//! which is why the escaping for both comes from [`autostart::desktop`]; see
-//! there for why a second copy of those rules would be a bug waiting to happen.
-//!
-//! There is a third thing under the same directory, and it is livemix's tray
-//! rather than livemix's entry: the GNOME Shell extension, because stock GNOME
-//! hosts no StatusNotifierItem and so draws nothing for the icon `systray`
-//! publishes. It is installed here rather than behind a flag of its own for the
-//! reason `--install` exists at all: this is the command which puts livemix
-//! into the desktop, and on GNOME the extension *is* how it gets there. A
-//! machine not running GNOME is left with a directory nothing reads.
+//! The GNOME Shell extension goes in the same directory, stock GNOME hosting no
+//! StatusNotifierItem: on GNOME the extension is how livemix gets into the
+//! desktop, so it belongs to `--install` rather than a flag of its own.
 //!
 //! Everything written is embedded rather than read from the source tree, so an
-//! installed binary can be copied anywhere and still install a working entry.
-//! The icon is the same drawing as the frontend's favicon, and the extension's
-//! icons the same drawing again, one per level; all of them written by `cargo
-//! run -p tools -- icons`. See `crates/tools/src/icon.rs`.
+//! installed binary can be copied anywhere. The icons are drawn by `cargo run -p
+//! tools -- icons`; see `crates/tools/src/icon.rs`.
 
 use std::env;
 use std::fs;
@@ -57,10 +38,6 @@ use crate::install::{APP_ID, Report};
 
 /// What the icon is called. The icon is named without a path in the entry, so
 /// the icon theme finds it by this name in any size it has.
-///
-/// Deliberately not [`APP_ID`]: an icon name is a theme lookup rather than a bus
-/// name, `livemix` is what the frontend and the tray already call it, and a
-/// reverse-DNS icon would be the one file here nobody could guess the name of.
 const ID: &str = "livemix";
 
 const NAME: &str = "livemix";
@@ -85,11 +62,6 @@ const SCHEMA: &str = "org.gnome.shell";
 const KEY: &str = "enabled-extensions";
 
 /// The extension, as the files it is made of.
-///
-/// Listed rather than walked. `include_str!` needs the names at compile time
-/// anyway, and a list is the only thing that makes a file added to the directory
-/// and forgotten here into something other than a file which silently does not
-/// ship.
 const EXTENSION: &[(&str, &str)] = &[
     (
         "metadata.json",
@@ -123,11 +95,6 @@ const EXTENSION: &[(&str, &str)] = &[
 
 /// Install the desktop entry, its icon and the GNOME extension, reporting what
 /// was written.
-///
-/// Asynchronous for one call and it is the one that makes the rest of this
-/// useful: the session bus has to be told that a service file appeared, or
-/// livemix is installed, correct, and not activatable until the next login. See
-/// [`instance::reload_services`].
 pub(crate) async fn install() -> Result<Report> {
     let data = data_home()?;
     let entry = entry_path(&data);
@@ -182,27 +149,12 @@ pub(crate) async fn install() -> Result<Report> {
 }
 
 /// The icon's theme name, if it is actually installed.
-///
-/// What an entry needs is the *name*, which a theme resolves; but naming one
-/// that was never installed is worse than naming none at all, since a desktop
-/// then draws the broken-image placeholder rather than its generic icon. So the
-/// question is asked of the file system, at the moment an entry is about to be
-/// written rather than once at startup: `livemix --install` may well have been
-/// run since, and this is a file anything outside the process can remove.
-///
-/// Only this module can answer it: the name and the location are its.
 pub(crate) fn installed_icon() -> Option<String> {
     let installed = data_home().is_ok_and(|data| icon_path(&data).is_file());
     installed.then(|| ID.to_owned())
 }
 
 /// Remove everything [`install`] wrote, reporting what was actually there.
-///
-/// A file that is already gone is not an error: `--uninstall` is a statement
-/// about the end state, and running it twice should not be a failure the second
-/// time. Disabling the extension is the same statement, so a shell which cannot
-/// be asked is not one either: the directory goes regardless, and an extension
-/// whose files are gone is not an extension.
 pub(crate) async fn uninstall() -> Result<Report> {
     let data = data_home()?;
     let mut paths = Vec::new();
@@ -247,10 +199,6 @@ pub(crate) async fn uninstall() -> Result<Report> {
 
 /// Tell the session bus about what was just written or removed, answering with
 /// what is left for the user to do about it.
-///
-/// `None` covers both the ordinary case and the one that only looks like a
-/// failure: a machine with no session bus has nothing to be told, and an install
-/// over SSH is not a broken install.
 async fn reloaded() -> Option<String> {
     match instance::reload_services().await {
         instance::Reload::Done | instance::Reload::NoBus => None,
@@ -263,23 +211,6 @@ async fn reloaded() -> Option<String> {
 
 /// Ask GNOME to enable or disable the extension, answering with what to tell the
 /// user when it could not be done.
-///
-/// An extension which is installed but not enabled draws nothing, which is
-/// precisely the silence this whole thing exists to end, so `--install` does
-/// both. Whether it is enabled is the shell's own setting rather than a file of
-/// ours, which is why it is written through `gsettings`.
-///
-/// The setting rather than `gnome-extensions enable`, which is the obvious tool
-/// and the wrong one: it asks the *running* shell to enable an extension, and a
-/// shell only learns a directory holds an extension when it starts. On a first
-/// install the directory was written moments ago, so the tool refuses every
-/// time, which is the one case that matters most. The setting has no such
-/// opinion. A shell already holding the extension acts on the change
-/// immediately, one which has never seen it enables it at next startup, and a
-/// machine with no shell running at all still ends up configured.
-///
-/// Never an error. Failing the install over this would take the desktop entry
-/// down with it, and the entry is the half that works on every desktop.
 fn set_enabled(enabled: bool) -> Enabling {
     let current = match gsettings(&["get", SCHEMA, KEY]) {
         Ran::Ok(text) => text,
@@ -309,10 +240,6 @@ fn set_enabled(enabled: bool) -> Enabling {
 }
 
 /// The list to write, or `None` when it already says what it should.
-///
-/// Answering `None` rather than the unchanged list keeps `--install` from
-/// writing a value equal to the one already there, which the shell would react
-/// to by reloading every extension named in it.
 fn with_extension(mut list: Vec<String>, enabled: bool) -> Option<Vec<String>> {
     if list.iter().any(|uuid| uuid == EXTENSION_UUID) == enabled {
         return None;
@@ -328,14 +255,6 @@ fn with_extension(mut list: Vec<String>, enabled: bool) -> Option<Vec<String>> {
 }
 
 /// The UUIDs in what `gsettings get` answered for a list-of-strings key.
-///
-/// Scanned for quoted runs rather than split on commas: the answer is GVariant's
-/// textual form (`@as []` for an empty list, `['a', 'b']` otherwise), and the
-/// quoting is the only part of that this needs to understand. Everything outside
-/// a quoted run is punctuation, including the type annotation.
-///
-/// Anything unparseable reads as the UUIDs found so far, because the alternative
-/// is dropping a list the user's other extensions are named in.
 fn parse_list(text: &str) -> Vec<String> {
     let mut list = Vec::new();
     let mut chars = text.chars();
@@ -428,16 +347,11 @@ fn entry_path(data: &Path) -> PathBuf {
 }
 
 /// Where livemix's entry used to go, before it was named after its bus.
-///
-/// Kept only to be removed. See [`install`].
 fn legacy_entry_path(data: &Path) -> PathBuf {
     data.join("applications").join(format!("{ID}.desktop"))
 }
 
 /// Where the bus looks for what to start when somebody asks for [`APP_ID`].
-///
-/// The file name has to be the bus name exactly, like the entry's: the bus does
-/// not read these to find out what they are called, it looks one up by name.
 fn service_path(data: &Path) -> PathBuf {
     data.join("dbus-1")
         .join("services")
@@ -445,11 +359,6 @@ fn service_path(data: &Path) -> PathBuf {
 }
 
 /// Where the icon goes.
-///
-/// `hicolor` is the fallback theme every other theme inherits from, so an icon
-/// here is found whichever theme the user has chosen. `scalable` rather than a
-/// pixel size because this is SVG: one file answers every size the desktop asks
-/// for.
 fn icon_path(data: &Path) -> PathBuf {
     data.join("icons")
         .join("hicolor")
@@ -467,10 +376,6 @@ fn extension_path(data: &Path) -> PathBuf {
 }
 
 /// The binary to launch, which is this one.
-///
-/// An entry written from a build directory points *at that build directory*,
-/// which is the honest answer: it is the binary that was asked to install
-/// itself.
 fn current_exe() -> Result<String> {
     let exe = env::current_exe().context("Resolving the executable to launch")?;
 
@@ -482,18 +387,6 @@ fn current_exe() -> Result<String> {
 }
 
 /// The entry itself.
-///
-/// `DBusActivatable=true` is what turns a launcher press into a request for
-/// *the* mixer rather than for another one: the desktop asks the bus for
-/// [`APP_ID`] instead of running `Exec`, and the bus either starts livemix or
-/// hands the request to the copy already holding the name.
-///
-/// `Exec` is still written, because it is what happens on a desktop that does
-/// not do that, and on GIO it is also the fallback when activation fails. It
-/// carries `--open` so that the two routes agree: an activation opens the web UI
-/// by calling `Activate`, and this has to open it too, or pressing the same icon
-/// would do different things on different desktops. Nothing else is passed: how
-/// the mixer runs is its own defaults, and what it is set to is in its database.
 fn desktop_entry(exe: &str) -> String {
     format!(
         "[Desktop Entry]\n\
@@ -515,16 +408,6 @@ fn desktop_entry(exe: &str) -> String {
 }
 
 /// What the bus starts when somebody asks for [`APP_ID`] and nothing owns it.
-///
-/// No `--open`: whatever asked for the name is about to call `Activate`, and
-/// that is what opens the UI. Opening one here as well would put two browsers up
-/// for one press.
-///
-/// The quoting is [`service_exec`] rather than [`desktop::exec`], for the reason
-/// that one exists at all: these are two file formats that merely look alike. A
-/// service file's `Exec` is parsed as a shell word list and a desktop entry's is
-/// not, so the desktop entry's `%%` doubling and its second layer of backslashes
-/// would arrive here as part of the path.
 fn service_file(exe: &str) -> String {
     format!(
         "[D-BUS Service]\n\
@@ -557,11 +440,6 @@ fn service_exec(arg: &str) -> String {
 }
 
 /// The data directory, per the XDG Base Directory specification.
-///
-/// A relative `XDG_DATA_HOME` is ignored rather than resolved, for the same
-/// reason the autostart backend ignores a relative `XDG_CONFIG_HOME`: the
-/// specification says such a value is invalid, and resolving it against the
-/// working directory would put the entry somewhere no launcher reads.
 fn data_home() -> Result<PathBuf> {
     if let Some(dir) = env::var_os("XDG_DATA_HOME") {
         let dir = PathBuf::from(dir);
