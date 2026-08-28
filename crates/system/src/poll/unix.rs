@@ -10,10 +10,6 @@ use libc::{
 use crate::poll::{Interest, PollEvent, Token};
 
 /// The most events one [`Poll::poll`] will take from the kernel.
-///
-/// The scratch it reads into is on the stack, so this is what a call costs
-/// whether or not anything is ready; a caller's own array is what actually
-/// decides how many it gets.
 pub const MAX_EVENTS: usize = 16;
 
 /// A poll structure.
@@ -98,17 +94,6 @@ impl Poll {
     }
 
     /// Take a file descriptor back out of the poll set.
-    ///
-    /// **A descriptor has to leave before it is closed.** Closing one that is
-    /// still registered is not an error, but the registration only goes with it
-    /// if this is the last handle on the open file description — and a
-    /// descriptor duplicated anywhere leaves the set holding a stale entry that
-    /// wakes the loop for nothing it can name.
-    ///
-    /// No token and no interest, unlike [`Poll::add`] and [`Poll::modify`]:
-    /// `EPOLL_CTL_DEL` ignores the event, so asking for them would be asking the
-    /// caller to reconstruct something nothing reads. `&self` for the same
-    /// reason those two take it — the set is the kernel's.
     pub fn remove(&self, fd: RawFd) -> io::Result<()> {
         // SAFETY: We're just using c-apis as intended. The event is ignored for
         // a delete, but Linux before 2.6.9 faulted on a null one and the kernel
@@ -125,12 +110,6 @@ impl Poll {
     }
 
     /// Poll for the next events.
-    ///
-    /// At most [`MAX_EVENTS`] are taken from the kernel per call, and never more
-    /// than `out` can hold — a caller that wants a whole wakeup at once has to
-    /// pass an array as long as it expects, since a batch cut short here leaves
-    /// the rest to the *next* call, which for anything ordering its work within
-    /// one wakeup is a different thing entirely.
     pub fn poll(&self, out: &mut [PollEvent], timeout: i32) -> io::Result<usize> {
         // SAFETY: We're ensuring safety through type invariants.
         unsafe {
