@@ -1,24 +1,4 @@
 //! What the mixers are showing, and which of them may be rearranged.
-//!
-//! None of this belongs to the model: it is how one browser is looking at the
-//! model right now. It lives above the surface all the same, because it is
-//! persisted like a setting, so the surface comes back the way it was left, and
-//! because the mixer is not the only thing that has ever needed to read it.
-//!
-//! There is more than one mixer. Each is a *view* (a name, a colour, which
-//! groups of strips it shows, and which individual strips it hides), so a
-//! session can carry a tab for tracking and a tab for the broadcast feed, each
-//! holding exactly the strips that job needs. Each is stored under `mix[<id>]`,
-//! keyed by an identifier of its own, so hiding a strip in one mixer writes
-//! that mixer and nothing else.
-//!
-//! **A mixer outlives the window it is drawn in**, exactly as a surface does:
-//! it is arranged rather than configured, and closing the box it was drawn in
-//! is not a decision to throw the arrangement away. The windows menu is where a
-//! closed one is opened again and where one is unmade for good. The single
-//! exception is a view given over to a strip's routes ([`Feeding`]), which is a
-//! panel a press put up rather than a mixer somebody made and still goes with
-//! its window; see [`MixView::listed`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -35,21 +15,6 @@ use crate::l10n::L10n;
 use crate::stored::is_default;
 
 /// Stored under the database's `mix` config key.
-///
-/// Version 2 was the move from one mixer to several; version 3 is every key in
-/// the payload becoming kebab-case, which renames every multi-word field and
-/// takes the version 1 shape with it: a single flat view read out of the same
-/// names. Neither can be read now, and read as-is either would come back as a
-/// mixer showing everything, claiming to be the arrangement that was stored.
-///
-/// `pages` was added without a bump, which is the same reading `solo` was
-/// renamed under: it is a *new* optional key rather than a renamed one, so a
-/// payload from before it has every group at its first page, which is where a
-/// group nobody has turned stands anyway. Nothing else in the payload is read
-/// differently, so there is nothing here that would come back claiming to be
-/// what was stored while being the shipped arrangement, and bumping would throw
-/// away every session's mixers to add a setting that defaults to what they were
-/// already doing.
 const MIX_VERSION: u32 = 3;
 
 /// The page sizes offered, in the order they are offered. [`PAGE_ALL`] first,
@@ -65,16 +30,6 @@ pub(crate) type MixViewId = MixId;
 
 /// The id the mixer a fresh workspace ships with gets, and the one a stored
 /// window falls back to when its identifier will not parse.
-///
-/// The one mixer identifier that is *not* drawn at random, and it has to be:
-/// the shipped arrangement is worked out from nothing, by every browser that
-/// joins a session before anything has been stored, and two of them inventing a
-/// number each would be two mixers where the arrangement says one.
-///
-/// It is not special in any other way. Every mixer can be closed, including this
-/// one: the toolbar is where another is opened from, so there is always a
-/// way back even from an empty workspace, and a first mixer that could not be
-/// closed was a tab you had to keep whether or not it was the one you wanted.
 pub(crate) const FIRST_VIEW: MixViewId = MixViewId::new(1);
 
 /// The run of strips a [`StripKey`] is ordered within. Only strips sharing one
@@ -88,14 +43,6 @@ pub(crate) enum Group {
 
 impl Group {
     /// The icon this run of strips is known by, wherever it is named.
-    ///
-    /// One answer rather than one per surface, for the same reason
-    /// [`WindowKind::icon`] is one: a run of strips and the window that shows the
-    /// same thing wearing different pictures is two names for one idea.
-    ///
-    /// A port's is asked of the links window rather than repeated here, so that
-    /// what the mixer calls its inputs and what the patchbay calls the same side
-    /// of the graph cannot drift apart.
     pub(crate) fn icon(self) -> &'static str {
         match self {
             Group::Ports(direction) => WindowKind::Graph(GraphFilter::side(direction)).icon(),
@@ -160,20 +107,9 @@ impl Group {
 }
 
 /// What one mixer's inputs section has been given over to, when it has been.
-///
-/// Every one of these is the same gesture — a strip asking "what is on the other
-/// end of me?" and getting the answer where the inputs were — and they differ
-/// only in what the button on each strip beside the answer does when pressed.
-///
-/// **A DCA is its own variant and not a route**, because it is not one: a DCA
-/// carries no signal, so nothing flows either way through it, and the strips
-/// under it are an assignment rather than a wiring. It has one reading where
-/// every other strip has two.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Feeding {
-    /// The strips a DCA rides.
     Dca(DcaId),
-    /// What feeds a strip, or what it feeds. The [`Flow`] says which.
     Routes(StripKey, Flow),
 }
 
@@ -191,10 +127,6 @@ impl Feeding {
     /// names one of them: the section is showing what feeds *that* strip, or
     /// what rides *that* DCA, and a second spelling of a bus id in one payload
     /// is a second thing to keep in step.
-    ///
-    /// A route is that token behind an arrow saying which way it is being read.
-    /// A DCA carries none, which is also what tells the two apart on the way
-    /// back in.
     fn to_token(self) -> String {
         match self {
             Feeding::Dca(id) => StripKey::Dca(id).to_token(),
@@ -233,12 +165,6 @@ impl Feeding {
 }
 
 /// Where a dragged strip would land, and so what a release would mean.
-///
-/// A strip is a place to land *beside*; a page is a place to land at the *end*
-/// of. One value rather than one per kind of target, because a drag is over
-/// exactly one thing and two of them would have to be kept from both being
-/// set, which is precisely what would happen with the strips answering for
-/// themselves and the page column answering for itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Landing {
     Strip(StripKey),
@@ -259,35 +185,14 @@ impl Landing {
 }
 
 /// A strip being dragged across the surface, and where it would land.
-///
-/// Both halves together, unlike [`crate::ui::Carry`], which deliberately keeps
-/// what an effect is *over* out of the shared value: a chain gap is redrawn by
-/// the one rail under the pointer, and that rail is the component the pointer
-/// is in. The strip a drag is over is a *sibling* of the strip being dragged,
-/// so neither of them can hold it alone.
-///
-/// It moves when the drag reaches a different place, not on every `dragover`
-/// (see [`MixView::drag_over`]), so what this costs is a render per place
-/// aimed at rather than one per pointer event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Drag {
-    /// The strip that was picked up.
     pub(crate) source: StripKey,
-    /// Where it would land if it were let go now.
     pub(crate) landing: Option<Landing>,
 }
 
 /// One strip, named in a way that survives being written to the database and
 /// read back by another browser.
-///
-/// This is the one name a strip has on the surface: what a view stores to hide
-/// it, what a drag carries, and what a run is paged by. They were two identical
-/// enums for a while, one per job, which meant every strip on the surface built
-/// itself both of them from the same two fields.
-///
-/// The raw `u64` rather than the base64 an id prints as: this is a storage
-/// format, and one that reads back as a number is one that can be checked by
-/// eye against the tables the strips came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum StripKey {
     Port(Direction, PortId),
@@ -342,10 +247,6 @@ impl StripKey {
     }
 
     /// Move this strip within its own run, both here and on the server.
-    ///
-    /// One place rather than one per kind of drop: a strip dropped on another
-    /// and a strip dropped on a page differ in the distance they are given, not
-    /// in what is done with it.
     pub(crate) fn reorder(self, global: &Global, delta: i32) {
         match self {
             StripKey::Port(direction, port_id) => global.reorder_port(direction, port_id, delta),
@@ -355,12 +256,6 @@ impl StripKey {
     }
 
     /// Take this strip off the mixer entirely.
-    ///
-    /// A send is not named here and never can be: its key is the key of the
-    /// input port feeding it, so removing one in the sends section removes the
-    /// same port the inputs column would. That is the point of a send strip
-    /// carrying its source's key rather than one of its own; see
-    /// [`crate::components::StripTarget`].
     pub(crate) fn remove(self, global: &Global) {
         match self {
             StripKey::Port(direction, port_id) => global.remove_port(direction, port_id),
@@ -411,21 +306,12 @@ fn is_shown(value: &bool) -> bool {
 }
 
 /// JSON envelope for one view.
-///
-/// Kebab-case, like the layout beside it and every other key livemix stores.
-/// Declared on the type so a field added later is spelled the same as the ones
-/// around it without anybody having to remember.
 #[derive(Debug, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 struct StoredView {
     version: u32,
     #[musli(default, skip_encoding_if = is_default)]
     name: String,
-    /// Added without a version bump, for the reason `pages` above was: a payload
-    /// written before it existed has none, reads as [`api::Color::EMPTY`], and
-    /// that is exactly the mixer [`auto_color`] answers for. There is nothing an
-    /// older build could read wrongly either — it did not read this field and
-    /// drew no colour at all, which is the state it is already in.
     #[musli(default, skip_encoding_if = is_default)]
     color: api::Color,
     #[musli(default = shown, skip_encoding_if = is_shown)]
@@ -440,68 +326,25 @@ struct StoredView {
     page_size: usize,
     #[musli(default, skip_encoding_if = is_default)]
     hidden: Vec<String>,
-    /// Which strip this view's inputs section has been given over to, as the
-    /// token in [`Feeding::to_token`]. Absent is the section showing its inputs,
-    /// which is also what a build that has never written this reads.
     #[musli(default, skip_encoding_if = is_default)]
     feeding: Option<String>,
-    /// Which page each run of strips is turned to, by [`Group::to_token`]. A
-    /// group on its first page is simply absent, which is what a build that has
-    /// never written this reads and what turning back to the first page writes.
     #[musli(default, skip_encoding_if = is_default)]
     pages: BTreeMap<String, usize>,
 }
 
 /// Which groups of strips one mixer is showing, which of them it hides, and how
 /// many of each at a time.
-///
-/// Every group is independent, so a view can be narrowed to exactly the strips
-/// being worked on rather than to one preset arrangement of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MixConfig {
-    /// What the tab is called. Empty means it has never been named, and the
-    /// surface falls back to numbering it.
     pub(crate) name: String,
-    /// What this mixer is drawn in wherever it is *named* — the rows of the
-    /// windows menu and the glyph on its own tab.
-    ///
-    /// [`api::Color::EMPTY`] is the never-chosen sentinel every other colour in
-    /// livemix uses, and here it does more than mean "unstyled": it means the
-    /// colour is [`auto_color`]'s, worked out from the identifier. So a mixer
-    /// has a colour from the moment it exists, which is what makes a run of
-    /// unnamed ones tellable apart at all — the same complaint a surface's
-    /// colour answers, and now the same menu it is answered in.
     pub(crate) color: api::Color,
     pub(crate) show_inputs: bool,
     pub(crate) show_outputs: bool,
     pub(crate) show_buses: bool,
     pub(crate) show_dcas: bool,
-    /// How many strips one group shows at a time, or [`PAGE_ALL`] for all of
-    /// them.
     pub(crate) page_size: usize,
-    /// The strips this view does not show.
-    ///
-    /// Hidden rather than removed: the strip is still on the mixer everyone
-    /// shares, and every other view still shows it. While the surface is
-    /// unlocked they are all drawn anyway, marked, because a strip you cannot
-    /// see is one you cannot un-hide.
     pub(crate) hidden: BTreeSet<StripKey>,
-    /// What this view's inputs section has been given over to, when it has been.
-    ///
-    /// Stored with the rest of what the view shows rather than kept as
-    /// interaction state beside the lock and the drag, because it is not a
-    /// gesture: a mixer given over to a bus's sends is being *used* that way for
-    /// as long as that bus is being worked on, and a surface that came back
-    /// showing its inputs instead is a surface that forgot what it was set to.
-    /// The lock is the opposite case: a mode that outlives the session it was
-    /// needed in is a mode nobody remembers turning on.
     pub(crate) feeding: Option<Feeding>,
-    /// Which page each run of strips is turned to. Absent is the first page.
-    ///
-    /// Stored with the rest of what the view shows, for the reason `feeding` is:
-    /// a session is one arrangement looked at from however many screens are on
-    /// it, and a page turned on one of them is part of that arrangement rather
-    /// than a fact about the browser it was turned in.
     pub(crate) pages: BTreeMap<Group, usize>,
 }
 
@@ -527,14 +370,6 @@ impl Default for MixConfig {
 
 impl MixConfig {
     /// A mixer given over to one bus's or DCA's sends, and to nothing else.
-    ///
-    /// This is what pressing a bus's sources button now opens, in place of
-    /// giving *this* mixer's inputs section over to it: the sends are then a
-    /// panel beside the surface rather than a section that displaced the inputs
-    /// the hand was already on, and closing them puts nothing back because
-    /// nothing was taken away. Every other group is off, since a mixer holding
-    /// one bus's sends and the whole of the desk beside them is the surface
-    /// again with an extra section.
     pub(crate) fn sends(feeding: Feeding) -> Self {
         Self {
             feeding: Some(feeding),
@@ -566,22 +401,12 @@ impl MixConfig {
     }
 
     /// Which page one run of strips is turned to.
-    ///
-    /// Clamped by the caller rather than here: strips come and go without
-    /// anybody turning a page, and where the run has shrunk past where this
-    /// points, what the surface should show is its last page rather than
-    /// nothing, which is a question about how many strips there are now, and
-    /// this does not know.
     #[inline]
     pub(crate) fn page(&self, group: Group) -> usize {
         self.pages.get(&group).copied().unwrap_or(0)
     }
 
     /// The same view with one run turned to `page`.
-    ///
-    /// The first page is stored as *nothing*, since that is what a run nobody
-    /// has turned already reads as. Two spellings of the same page would be two
-    /// payloads for one arrangement.
     pub(crate) fn with_page(&self, group: Group, page: usize) -> Self {
         let mut next = self.clone();
 
@@ -595,12 +420,6 @@ impl MixConfig {
     }
 
     /// The same view aimed at another strip's routes.
-    ///
-    /// Only the aim moves: the pages are turned back, since a run of one strip's
-    /// routes and a run of another's are different runs and page three of the
-    /// first says nothing about the second — the same reason `with_page_size`
-    /// clears them. What the view *shows* and what it hides is kept, because it
-    /// is the same panel being read.
     pub(crate) fn with_feeding(&self, feeding: Feeding) -> Self {
         Self {
             feeding: Some(feeding),
@@ -620,11 +439,6 @@ impl MixConfig {
 
     /// The same view showing `page_size` strips at a time, back at the top of
     /// every run.
-    ///
-    /// Every group starts again from the first page: the strip that was in front
-    /// of you is on a different page now, and there is no sensible page to be on
-    /// if it is not that one. Hiding a group is not this (the strips have not
-    /// moved, only the groups around them), so it leaves the pages alone.
     pub(crate) fn with_page_size(&self, page_size: usize) -> Self {
         Self {
             page_size,
@@ -660,8 +474,6 @@ impl MixConfig {
     /// and the end is what the page actually holds rather than what it has room
     /// for: a page is named after the strips on it, and a last page reading
     /// `9-12` when there are ten of them names two that are not there.
-    ///
-    /// `None` for a page past the end, which holds nothing to name.
     pub(crate) fn page_label(&self, page: usize, total: usize) -> Option<(usize, usize)> {
         let (start, end) = self.page_range(page, total);
 
@@ -717,14 +529,6 @@ impl MixConfig {
 }
 
 /// Every mixer view this session has stored.
-///
-/// Empty is a perfectly ordinary set, and it is what a session that has never
-/// arranged anything holds: which mixers are *on screen* is what the windows
-/// say, and this only holds what each of them is showing; an unstored one
-/// reads its defaults through [`Self::get`]. It used to invent the first view
-/// so that a counter had somewhere to count from, and that is gone with the
-/// counter; inventing one now would be a row written for a mixer nobody made,
-/// which the windows menu would then offer and ask before removing.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct MixConfigs {
     views: BTreeMap<MixViewId, MixConfig>,
@@ -753,23 +557,6 @@ impl MixConfigs {
     }
 
     /// The view given over to routes, if there is one.
-    ///
-    /// **One view, whatever it is aimed at.** A press naming a strip's routes is
-    /// a press naming what to *look at*, and the answer is the same panel with
-    /// something else in it — exactly what `WindowKind::same_window` says for the
-    /// routing, rules and links windows, and it arrives here for free because a
-    /// mixer window is named after its view. One per (strip, direction) is a
-    /// stored `mix[0x…]` row and a `window[0x…]` row for every strip a hand has
-    /// ever pressed, each with a page size and a set of hidden strips nobody
-    /// chose, and a column of tabs that grows for as long as the desk is worked
-    /// on.
-    ///
-    /// **Found rather than remembered**, which is the same rule
-    /// `ui::window::WindowManager::find` keeps for windows: the view *is* the one
-    /// showing routes, so there is nowhere else for "which mixer is that" to be
-    /// written and nothing that can come to disagree with it. The lowest id wins
-    /// where somehow there are two, so the answer does not depend on the order a
-    /// map happens to iterate in.
     pub(crate) fn sends(&self) -> Option<MixViewId> {
         self.views
             .iter()
@@ -779,17 +566,6 @@ impl MixConfigs {
     }
 
     /// The id a new view takes.
-    ///
-    /// Drawn at random rather than counted up from the highest, exactly as a
-    /// window's is and for the same reason; see [`crate::ui::random_u64`]. What
-    /// counting cost here was worse than a clash between two screens, because a
-    /// mixer's settings are keyed by this: closing the second tab and opening
-    /// another handed the new one `mix[2]` again, so it came up wearing the
-    /// hidden strips and the page size of the mixer that was closed.
-    ///
-    /// Neither the empty identifier nor one already in use is handed out, for
-    /// the reason the window draw refuses them: `0x0` means nothing everywhere
-    /// else, and a repeat would be the very inheritance this is here to stop.
     pub(crate) fn new_id(&self) -> MixViewId {
         loop {
             let id = MixId::new(crate::ui::random_u64());
@@ -816,13 +592,6 @@ impl MixConfigs {
 
     /// Read one view's settings back, or `None` if the payload is not a version
     /// this build understands.
-    ///
-    /// One view rather than all of them: each is stored under `mix[<id>]`, so a
-    /// page turned or a strip hidden in one mixer writes that mixer's row and
-    /// announces that mixer. Held together, every one of those restated the
-    /// arrangement of every tab the session had and handed all of it to every
-    /// other screen; and a mixer this build could not read cost the session all
-    /// of its mixers rather than the one.
     pub(crate) fn decode(value: &api::Value) -> Option<MixConfig> {
         let stored: StoredView = value.decode()?;
 
@@ -852,27 +621,10 @@ impl MixConfigs {
 /// (which includes what each is showing where its inputs go), which of them
 /// are unlocked, what a drag is carrying, and the ways of changing any of
 /// them.
-///
-/// Everything here that is not a stored setting is *transient interaction
-/// state*, and it is here rather than inside the mixer because the strips are
-/// what read it. A strip is told only which fader it is; what section it has
-/// been drawn into, whether the surface is unlocked and whether a drag is over
-/// it are all questions it asks of this. That is what lets a strip be handed a
-/// target and nothing else; see [`crate::components::StripTarget`].
 #[derive(Clone, PartialEq)]
 pub(crate) struct MixView {
     configs: Rc<MixConfigs>,
-    /// The views that are unlocked, by id. A set rather than one flag, because
-    /// the lock belongs to the mixer whose pencil was pressed: what it guards is
-    /// that mixer's own arrangement, and two mixers can be on screen at once:
-    /// one unlocked to be rearranged beside another being mixed on.
     editing: Rc<BTreeSet<MixViewId>>,
-    /// The strip being dragged, and where it would land.
-    ///
-    /// One of them for every mixer rather than one each, because there is one
-    /// hand. It also means a strip can be dragged from one mixer onto another:
-    /// the run a strip is ordered within is the model's and not the view's, so a
-    /// drop across two windows is the same move it would have been in either.
     drag: Option<Drag>,
     set_configs: Callback<MixConfigs>,
     set_editing: Callback<(MixViewId, bool)>,
@@ -905,14 +657,6 @@ impl MixView {
     }
 
     /// What one view is called, which is simply "the mixer" until it is named.
-    ///
-    /// It used to be numbered by its place in the set once there was more than
-    /// one, and that place is no longer anything to name a tab after: an
-    /// identifier is *drawn* rather than counted, so the order the set falls in
-    /// says nothing about when a mixer was made, and opening a third renumbered
-    /// the two already on screen. A tab that renames itself because a different
-    /// tab was opened is worse than two tabs alike; and naming one is a press
-    /// away, which is the answer to telling them apart.
     pub(crate) fn name_of(&self, id: MixViewId, l10n: &L10n) -> AttrValue {
         let config = self.configs.get(id);
 
@@ -926,10 +670,6 @@ impl MixView {
     /// **What tells two unnamed mixers apart**, which is the whole reason a
     /// mixer has a colour: [`Self::name_of`] answers *Mixer* for every one of
     /// them, so a menu offering three of them offered the same row three times.
-    ///
-    /// The stored colour, or the one the identifier gives it. Resolved here and
-    /// nowhere else, so a swatch in the windows menu and the glyph on the
-    /// mixer's own tab cannot come to disagree.
     pub(crate) fn color_of(&self, id: MixViewId) -> api::Color {
         let stored = self.configs.get(id).color;
 
@@ -955,17 +695,6 @@ impl MixView {
     /// **Write this mixer's row if it has none**, so that every mixer on screen
     /// is one the windows menu can offer and one `WindowManager::prune` can tell
     /// from a mixer that was unmade.
-    ///
-    /// There is exactly one mixer this is ever true of: [`FIRST_VIEW`], the one
-    /// the shipped arrangement puts up, which is drawn from `DecodedLayout`'s
-    /// default rather than made by a press and so has never been written down.
-    /// [`MixView::set_config`] cannot close that gap — it compares against
-    /// [`MixConfigs::get`], which answers the defaults for a row that is not
-    /// there, so writing the defaults is exactly the write it drops.
-    ///
-    /// Called from `Mix::create`, which is where a mixer is first *drawn*: a
-    /// mixer on screen exists, and that is the whole of the claim. Idempotent,
-    /// so two browsers on one session write the same row once each and agree.
     pub(crate) fn ensure(&self, id: MixViewId) {
         if self.exists(id) {
             return;
@@ -976,24 +705,12 @@ impl MixView {
     }
 
     /// Whether there is a mixer by this name at all.
-    ///
-    /// Asked of the *stored* set rather than of what is on screen: a mixer that
-    /// is not open is still a mixer, which is the whole of what closing one now
-    /// means. See [`crate::components::SurfaceView::exists`], which this is a
-    /// copy of because the two are the same kind of thing.
     pub(crate) fn exists(&self, id: MixViewId) -> bool {
         self.configs.ids().contains(&id)
     }
 
     /// Every mixer the windows menu offers, which is every mixer *somebody
     /// made*.
-    ///
-    /// A view given over to a strip's routes is left out: it is a panel put up
-    /// by pressing a strip's Feeds button rather than a mixer, there is one of
-    /// it however many strips have been looked at, and it is named after
-    /// whatever it is aimed at right now. Listing it would offer a row that
-    /// renames itself, beside a bin that unmakes a panel the same press would
-    /// put back. See [`MixConfigs::sends`], which is the one that finds it.
     pub(crate) fn listed(&self) -> Vec<MixViewId> {
         self.configs
             .ids()
@@ -1004,11 +721,6 @@ impl MixView {
 
     /// One view's arrangement as it is stored, which is what is handed to
     /// another session.
-    ///
-    /// The stored form and not the model: a session this client is not in is
-    /// one it cannot write a model into, so what crosses is the payload the row
-    /// already holds — see `Global::send_to_session`. `None` for a mixer with no
-    /// row, which is a mixer nothing lists.
     #[inline]
     pub(crate) fn encode(&self, id: MixViewId) -> Option<api::Value> {
         self.configs.encode(id)
@@ -1016,12 +728,6 @@ impl MixView {
 
     /// Whether one view may be rearranged: strips added, removed, hidden and
     /// dragged into place.
-    ///
-    /// Off by default, because every one of those actions is a mistake waiting
-    /// to happen on a surface that is otherwise only ever mixed on. Asked per
-    /// view for the same reason it is off by default: a mixer nobody unlocked is
-    /// a mixer nobody can disarrange, and one pencil unlocking every tab is the
-    /// mistake waiting to happen on all the ones that were not being looked at.
     #[inline]
     pub(crate) fn editing(&self, id: MixViewId) -> bool {
         self.editing.contains(&id)
@@ -1049,10 +755,6 @@ impl MixView {
     }
 
     /// Turn one run of strips to a page, in one view.
-    ///
-    /// The same edit as writing the config back, said where it is made: like
-    /// [`Self::set_shown`], and unlike the page *size* beside it, which is set
-    /// from the edit bar along with everything else the view holds.
     #[inline]
     pub(crate) fn set_page(&self, id: MixViewId, group: Group, page: usize) {
         self.set_config(id, self.configs.get(id).with_page(group, page));
@@ -1066,22 +768,6 @@ impl MixView {
 
     /// The mixer given over to routes, aimed at `feeding` and made if there is
     /// none. The window that shows it is opened by the caller.
-    ///
-    /// **One window, re-aimed rather than one per strip.** A press naming a
-    /// strip's routes navigates the panel that is already there, which is the
-    /// same answer `Press::Retarget` gives the routing and rules windows; here it
-    /// falls out of the view being found rather than counted, since a mixer
-    /// window is named after its view. Everything about *where* that panel is —
-    /// its dock, its place in the column, its size — is therefore kept across
-    /// the press, which is the whole point: the run changed, not the panel.
-    ///
-    /// It writes as it answers, which is the only way round it can be: a view is
-    /// a *stored* setting, and the window that will show it is named after the
-    /// id this hands back, so a caller that opened the window first would be
-    /// naming a mixer nothing had written yet. The write goes through
-    /// `set_config` like every other change to a view, so it is applied here,
-    /// announced here and sent, and the browser that pressed the button does not
-    /// wait for the round trip to draw what it asked for.
     pub(crate) fn sends_view(&self, feeding: Feeding) -> MixViewId {
         if let Some(id) = self.sends() {
             let config = self.configs.get(id);
@@ -1124,12 +810,6 @@ impl MixView {
     }
 
     /// Offer a place to a drag in progress.
-    ///
-    /// A place the carried strip cannot land in clears the aim rather than
-    /// keeping the last one lit: the pointer has left, and a target it is no
-    /// longer over is a drop that would not happen. Nothing is emitted while
-    /// the aim is unchanged, which is what keeps a `dragover` firing several
-    /// times a second from being several renders a second.
     pub(crate) fn drag_over(&self, landing: Landing) {
         let Some(drag) = self.drag else {
             return;
@@ -1143,9 +823,6 @@ impl MixView {
     }
 
     /// Take the aim off one place, if that is still where it points.
-    ///
-    /// Only if it is still this one: the pointer leaves a place by entering the
-    /// next, and the two events arrive in that order.
     pub(crate) fn drag_leave(&self, landing: Landing) {
         let Some(drag) = self.drag else {
             return;
@@ -1169,11 +846,6 @@ impl MixView {
     }
 
     /// Let go over one place, answering the strip that was carried there.
-    ///
-    /// The drag ends either way, which is why this is what a `drop` calls and
-    /// not something it asks first: a release is the end of the gesture whether
-    /// or not it moved anything. `None` means the drop was refused, and the
-    /// caller has nothing to do.
     pub(crate) fn drop_on(&self, landing: Landing) -> Option<StripKey> {
         let drag = self.drag?;
         self.set_drag.emit(None);
@@ -1191,13 +863,6 @@ impl MixView {
 
     /// Forget a mixer's arrangement. The window is closed by whoever owns the
     /// layout; this is only the settings going with it.
-    ///
-    /// What the section was given over to goes with the rest of the view, since
-    /// it is part of it. The lock has to be said separately, being the one thing
-    /// about a mixer that is not stored: an id is never handed out twice, so a
-    /// left behind one could not be inherited by the next mixer opened; but it
-    /// says something about a mixer, and one naming a mixer that is not there is
-    /// a statement about nothing.
     pub(crate) fn remove_view(&self, id: MixViewId) {
         self.set_configs.emit(self.configs.without(id));
         self.set_editing(id, false);
@@ -1513,10 +1178,6 @@ mod tests {
     /// Nothing is invented to fill a set out: not the first view, not a view
     /// whose row has not arrived. A mixer that was unmade is gone, and a set
     /// built without it must not put it back on the next join.
-    ///
-    /// What stops the *next* mixer inheriting an unmade one's arrangement is no
-    /// longer anything here: [`MixConfigs::new_id`] draws, so there is no
-    /// counter to be tested for reuse.
     #[test]
     fn nothing_is_invented_to_stand_in_for_a_view_that_is_not_stored() {
         assert!(MixConfigs::default().ids().is_empty());
@@ -1568,14 +1229,6 @@ mod tests {
     }
 
     /// **A mixer given over to a strip's routes is not one the menu offers.**
-    ///
-    /// There is one of it however many strips have been looked at, it is named
-    /// after whatever it is aimed at right now, and it goes with its window —
-    /// so a row for it would rename itself, beside a bin that unmakes a panel
-    /// the next Feeds press would put straight back.
-    ///
-    /// Asserted on the set rather than on [`MixView::listed`], which needs the
-    /// context a browser provides; the filter is the same one.
     #[test]
     fn a_routes_panel_is_not_offered_as_a_mixer() {
         let routes = MixId::new(0x20);
