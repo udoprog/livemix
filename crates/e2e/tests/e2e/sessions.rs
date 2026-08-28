@@ -1,17 +1,4 @@
 //! Joining a session shows that session, and nothing of the last one.
-//!
-//! A session is a saved *view*: which windows are open, which strips are on
-//! show. Everything it holds is announced behind the join, which means a setting
-//! the new session never stored is announced by nothing at all, so joining is
-//! what has to put the surface back to what livemix ships, and whatever the new
-//! session does have lands on top of that a moment later.
-//!
-//! What broke it was one layer up. `SessionJoined` moved the session the app is
-//! in, and the app declined to render on its own account, so the window manager
-//! was never told it had changed session and went on showing the previous one's
-//! windows. It was invisible for as long as a meter frame came along and
-//! rendered the app for unrelated reasons, which is every desk with audio
-//! running and no browser test.
 
 use e2e::prelude::*;
 
@@ -30,10 +17,6 @@ const SESSION_ADD: &str = "[data-test='session-add']";
 const SESSION_WINDOW: &str = "[data-window='session']";
 
 /// The one mixer a session that has never been arranged comes up with.
-///
-/// Named by prefix rather than in full: a mixer's identifier is drawn rather
-/// than counted, so what a window is showing is not something a test can spell,
-/// and what is being asserted is that a mixer is up, not which one.
 const MIX_WINDOW: &str = "[data-window^='mix:']";
 
 /// The name field in the session window, the button joined to it that gives the
@@ -124,11 +107,6 @@ pub async fn joining_a_session_puts_the_surface_back(
 /// Livemix names a session, so the browser that asks for one has nothing to put
 /// in its model until it is told, which is the one case a report of a change
 /// comes back to whoever caused it (`SharedState::notify_created`).
-///
-/// Sessions were the one creation still reported attributed, so the requester
-/// dropped it like any other change of its own: the picker went on offering the
-/// sessions it already knew, and the window that opens to name the new one had
-/// no session to draw and came up blank.
 #[tracing::instrument(skip_all)]
 pub async fn a_new_session_can_be_named_by_whoever_made_it(
     driver: &mut TestDriver,
@@ -167,14 +145,6 @@ pub async fn a_new_session_can_be_named_by_whoever_made_it(
 
 /// **A name is given up by the button joined to the field**, not by selecting
 /// what is in it and deleting it.
-///
-/// Every field with a default to fall back to carries one
-/// (`components::TextInput`), and a session is where it is cheapest to ask:
-/// what an unnamed one is called shows in the picker, so the way back is
-/// legible from outside the window it was pressed in. The reset writes a draft
-/// as well as a request, which is the half a test on the model alone would
-/// miss: without it the field goes on showing the name that has just been
-/// given up.
 #[tracing::instrument(skip_all)]
 pub async fn a_name_is_given_up_by_the_button_beside_it(
     driver: &mut TestDriver,
@@ -224,23 +194,6 @@ pub async fn a_name_is_given_up_by_the_button_beside_it(
 
 /// The session already being looked through, pressed again in the picker,
 /// leaves the surface exactly as it is.
-///
-/// Two rules hold that up and this asks for both together, because losing
-/// either one alone is not what the surface does about it: it simply comes
-/// back to what livemix ships, with whatever was being worked on gone.
-/// `Msg::JoinSession` does not ask for a join it is already in, and
-/// `SessionJoined` treats one that does not move the session as a
-/// *confirmation* rather than a change. The second is what a connect and every
-/// reconnect land on: a join is what makes the surface appear at all, it is
-/// answered some way behind the first render, and throwing the view away there
-/// threw away whatever had been done in between. It did, and the mixer's own
-/// suite is what found it: pressing the pencil the instant the surface was up
-/// unpressed it a moment later, in a different subset of tests every run.
-///
-/// The port is what makes the last look here worth taking. It is named by the
-/// server, so its arrival is a full round trip *sent after* the press, and the
-/// socket is ordered: anything the press provoked has landed by the time the
-/// strip is on screen.
 #[tracing::instrument(skip_all)]
 pub async fn rejoining_the_session_already_joined_leaves_the_surface_alone(
     driver: &mut TestDriver,
@@ -445,19 +398,6 @@ pub async fn the_surface_a_join_puts_up_can_still_be_worked(
 }
 
 /// Coming *back* to the default session, and then leaving it again.
-///
-/// The default is a session like any other, and it is the switch worth asking
-/// about: every browser starts in it, so it is the one with an arrangement to
-/// lose, and it is the only one that is joined without ever having been made.
-///
-/// Both sides are arranged here, which is what the tests above do not do: the
-/// session being left has rows of its own, so what is written on the way out and
-/// what is read on the way in are both in play, in both directions.
-///
-/// One panel each, and they are different panels. Two would say less than it
-/// looks: a window opens as a *tab* of the box already in its dock, so a second
-/// panel in the same dock hides the first and `data-window` names only the one
-/// in front.
 #[tracing::instrument(skip_all)]
 pub async fn a_session_is_left_and_come_back_to_in_both_directions(
     driver: &mut TestDriver,
@@ -513,24 +453,6 @@ pub async fn a_session_is_left_and_come_back_to_in_both_directions(
 /// [`a_session_comes_back_to_the_arrangement_it_was_left_in`] and was answered
 /// wrongly for as long as nothing on the surface was drawn from a stored row
 /// that arrangement could not also name.
-///
-/// Joining puts the surface back to what livemix ships and lays the session's
-/// own rows over it, so the manager publishes what is open twice in one pass:
-/// the shipped arrangement, then the real one. The second publication was
-/// compared against the context the app had last handed *down* — a round trip
-/// behind, and by then already the real one — found equal to it and dropped,
-/// which left the app holding the *first*. Handed back, that read as every
-/// window the session has having just been closed, and the surface went blank
-/// and stayed blank: the closes are re-applied over every later load, and
-/// written out behind them.
-///
-/// Every part of the fixture is load-bearing, and the bug hides if any of it is
-/// left out. The mixer is asked for from the toolbar, so it is numbered at
-/// random and the shipped arrangement cannot name it; the one livemix ships
-/// with is closed, so the two sets have nothing in common at all — sharing one
-/// window is enough to make the second publication differ from the stale value
-/// and go out; and the inspector is a panel in a dock of its own, so it can be
-/// counted apart from the mixer.
 #[tracing::instrument(skip_all)]
 pub async fn a_join_does_not_close_what_the_shipped_arrangement_cannot_name(
     driver: &mut TestDriver,
@@ -575,10 +497,6 @@ pub async fn a_join_does_not_close_what_the_shipped_arrangement_cannot_name(
 
 /// Name the mixer the shipped arrangement puts up, and leave a second session
 /// beside this one to send it to.
-///
-/// The name is what the assertions read: every session comes up with a mixer and
-/// every unnamed mixer is called *Mixer*, so a copy that landed would be
-/// indistinguishable from the one that was already there.
 async fn a_named_mixer_and_somewhere_to_send_it(driver: &mut TestDriver) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
@@ -635,17 +553,6 @@ async fn join_the_other_session(driver: &mut TestDriver) -> Result<()> {
 
 /// **A mixer copied into another session is in both**, and the one it was
 /// copied from is untouched.
-///
-/// A mixer belongs to the session it was made in — its arrangement is a
-/// `mix[0x…]` row of `session_config`, which reaches only the clients looking
-/// through that session — so this is the one way one gets anywhere else.
-///
-/// What it also asks is the identifier: every session that has drawn its shipped
-/// mixer has written `mix[0x1]`, so the commonest copy of all is one whose name
-/// is taken at the other end. Landing under that name would write over the
-/// mixer already there, which is why the *server* settles it
-/// (`SharedState::send_to_session`) — and why the session receiving one ends up
-/// with two rows rather than one changed one.
 #[tracing::instrument(skip_all)]
 pub async fn a_mixer_is_copied_into_another_session(
     driver: &mut TestDriver,
@@ -692,11 +599,6 @@ pub async fn a_mixer_is_copied_into_another_session(
 
 /// **A mixer moved into another session is no longer in this one**, and the
 /// window drawing it goes with it.
-///
-/// A move is the copy and then the ordinary unmaking, in that order and only if
-/// the copy landed: a session removed between the press and the write would
-/// otherwise take the arrangement with it. What the unmaking is is the same
-/// `unmake` the bin uses, which is why the window closes here as it does there.
 #[tracing::instrument(skip_all)]
 pub async fn a_mixer_is_moved_out_of_the_session_it_was_made_in(
     driver: &mut TestDriver,
