@@ -48,11 +48,6 @@ use crate::error::ErrorSink;
 use crate::state::{Entry, Fader, Global, GlobalSamples, Port};
 
 /// What a page may ask for, by the name it writes in the fence.
-///
-/// A closed list rather than anything a page can name: a demo is a component
-/// somebody wired up, so the page and the build have to agree about which — and
-/// a name this does not answer for is drawn as the block it was written as; see
-/// [`crate::ui::markdown::Links::demo`].
 pub(crate) fn demo(name: &str) -> Option<Html> {
     match name {
         "routing" => Some(html! { <RoutingDemo /> }),
@@ -73,18 +68,6 @@ struct Device {
 
 /// The graph the demos are played against: a handful of nodes of the kinds a
 /// desktop actually has, with the ports they would carry.
-///
-/// **These are the objects the manual's own examples name.** A page that says
-/// `application.name ~ "^(Firefox|Chromium)$"` and a demo where writing that
-/// matches nothing are a page teaching something that does not work; so the
-/// devices, the streams and the property values here are the ones written a few
-/// paragraphs above, and every example on that page can be typed into the rule
-/// under it and seen to match.
-///
-/// A source's ports face *out* and a sink's face *in*, as they do in PipeWire —
-/// which is what makes a rule on a livemix input list the microphones and one on
-/// an output list the speakers, since a rule looks for the opposite of its own
-/// end.
 fn graph(global: &Global) {
     const DEVICES: &[Device] = &[
         Device {
@@ -225,9 +208,6 @@ fn graph(global: &Global) {
 
 /// The desk every demo is played on: a few channels and somewhere for them to
 /// go, which is the smallest thing a matrix can be read against.
-///
-/// Named for what they are rather than after anything real, so nothing here
-/// reads as a claim about the machine the manual is being read on.
 fn desk() -> Global {
     // The sink is a callback nobody hears: a demo has no server to fail to reach
     // and nothing here is an error worth putting on the page a reader is in the
@@ -293,25 +273,9 @@ fn desk() -> Global {
 }
 
 /// The routing matrix, on the desk above.
-///
-/// How often a demo states a meter frame.
-///
-/// Half the rate the real one arrives at, which is still smooth for a meter with
-/// ballistics on it — a meter's motion is drawn *between* frames, so what the
-/// rate decides is how often the target moves rather than how often the bar
-/// does. This is a panel somebody is reading, and a manual doing sixty frames a
-/// second of arithmetic behind the paragraph being read is a manual that costs
-/// more than the desk.
 const FRAME_MS: i32 = 33;
 
 /// A level for one strip at one frame, as a linear gain.
-///
-/// **Programme material rather than a test tone.** Two slow waves whose periods
-/// do not divide into each other, so the loud moments land somewhere new each
-/// time round and nothing reads as a two-second loop; `seed` moves each strip
-/// along its own, so a desk does not pump in unison. No clock and no randomness:
-/// the frame number is the whole of the state, which is what makes a demo draw
-/// the same thing in the same place twice.
 fn programme(frame: u64, seed: f32) -> f32 {
     let t = frame as f32 * (FRAME_MS as f32 / 1000.0);
 
@@ -329,15 +293,6 @@ fn programme(frame: u64, seed: f32) -> f32 {
 
 /// A desk with something going through it: the demo's model, and a meter frame
 /// stated over it on a timer.
-///
-/// **A meter with nothing arriving reads as a mixer that is not working**, which
-/// is the wrong thing for a manual to be showing beside the paragraph explaining
-/// what a meter is. Everything else about a demo is the real component on a
-/// model that happens to be made up; this is that said about the one part of the
-/// model that is not stored anywhere, and arrives.
-///
-/// It provides *both* contexts, so a demo is one element and the three of them
-/// cannot come to disagree about what they are played on.
 #[derive(Properties, PartialEq)]
 struct BenchProps {
     children: Html,
@@ -446,11 +401,6 @@ fn RoutingDemo() -> Html {
 
 /// The rules window, on the same desk: a rule written against a graph that is
 /// not there to be broken.
-///
-/// Rules can be *added* here, which is the whole of what makes it a place to
-/// practise: the button under each channel writes a rule matching nothing, and
-/// what a reader types into it is matched against the graph above exactly as the
-/// server would match it — the same `Rule::is_match`, the same properties.
 #[function_component]
 fn RulesDemo() -> Html {
     html! { <Bench><Rules /></Bench> }
@@ -458,14 +408,6 @@ fn RulesDemo() -> Html {
 
 /// The patchbay, on the same desk: what the graph is wired to livemix's inputs,
 /// and the one window a rule's answer actually shows up in.
-///
-/// **The page that teaches rules had no picture of what a rule makes.** It shows
-/// the properties a rule is written against (the inspector) and the place it is
-/// written (the rules window), and stopped there — where what a rule *is* is a
-/// link on this matrix, made and unmade as the graph moves.
-///
-/// The input side, because that is the direction the page's own examples are
-/// written in: a rule naming Firefox is a rule about something feeding livemix.
 #[function_component]
 fn PatchbayDemo() -> Html {
     html! {
@@ -480,11 +422,6 @@ fn PatchbayDemo() -> Html {
 
 /// Every node on the demo graph, with the properties each carries — which is
 /// where the names in a rule come from.
-///
-/// The window itself, so what is opened here is read exactly as it is read of a
-/// real machine. Nothing is remembered: the toggles are the list's own for as
-/// long as the page is up, which is right for something a reader is opening to
-/// look inside rather than arranging.
 #[function_component]
 fn InspectorDemo() -> Html {
     html! { <Bench><Inspector /></Bench> }
