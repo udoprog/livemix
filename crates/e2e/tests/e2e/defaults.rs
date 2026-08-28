@@ -1,11 +1,4 @@
 //! What a livemix that has never been run before comes up with.
-//!
-//! Every other test in the suite starts from the bare default — one session, one
-//! bus — because a test asks what livemix is holding and four channels it did
-//! not make are four strips every selector has to be written around. This module
-//! is the one that asks for the shipped desk (`desk` in the `harness!` list), and
-//! it is the only place the fixture in `Config::default_desk` is read back
-//! through the browser rather than out of the database.
 
 use std::collections::BTreeSet;
 
@@ -45,17 +38,6 @@ const ROUTE_NAMES: &str = "//*[@data-window][.//*[@data-test='sends-title']]\
 /// just been initialised comes up as a desk: four stereo channels, each in a
 /// colour of its own, summed into `main` and delivered from there to a stereo
 /// `main` output.
-///
-/// Stereo the whole way through, because nothing on a desktop is mono by
-/// default — a browser, a player, a game are two channels each — and a channel
-/// that arrives summed is a fold nobody asked for. Narrowing one is a press on
-/// its own layout; widening it after the fact is a thing you first have to know
-/// is possible.
-///
-/// The routing is asserted with the surface **locked**, which is what makes it
-/// worth asserting: locked, a route run holds what is actually wired, where
-/// unlocked it holds everything that could be. A send drawn here is a send that
-/// exists.
 #[tracing::instrument(skip_all)]
 pub async fn a_fresh_livemix_comes_up_as_a_desk(
     driver: &mut TestDriver,
