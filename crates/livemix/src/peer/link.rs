@@ -1,33 +1,19 @@
 //! Going and knocking on another livemix's door, and keeping the link up.
 //!
-//! # One task per configured peer, and a pass that starts and stops them
+//! One task per configured peer, and a pass that starts and stops them. A peer is
+//! a row somebody typed, so the supervisor compares rows rather than reacting to
+//! which one moved: an event cannot say whether the address or only the name
+//! changed without reading the row anyway. A task is restarted when its row
+//! changes at all, which is blunter than it needs to be and the honest version of
+//! a list of which fields are worth reconnecting for.
 //!
-//! A peer is a row somebody typed, so the set of them changes while livemix
-//! runs. The supervisor watches the rows and keeps exactly one task per row —
-//! and it compares rather than reacting to which row moved, for the reason the
-//! ears do: an event saying "this peer changed" cannot say whether the address
-//! moved or only the name without reading the row anyway, and three peers added
-//! in one edit should be one pass.
-//!
-//! A task is restarted when the row it was started from changes at all. That is
-//! blunter than it needs to be — renaming a peer takes its link down and puts it
-//! back — and it is the honest version of the alternative, which is a list of
-//! which fields are worth reconnecting for that would be wrong the first time
-//! one was added.
-//!
-//! # Reconnection is not this file's
-//!
-//! [`ws::Service`] reconnects with backoff on its own. What is here is what that
-//! cannot know: whether the far end *welcomed* us, and what to tell the rest of
+//! Reconnection is [`ws::Service`]'s, with backoff. What is here is what that
+//! cannot know: whether the far end welcomed us, and what to tell the rest of
 //! livemix about where the link stands.
 //!
-//! # A refusal ends the task
-//!
-//! [`peer::Refusal`] is permanent by construction: a version mismatch or a bad
-//! key will not come right by trying again, so retrying is a machine knocking on
-//! a door it has been told about, forever. The task stops, the state says
-//! `Refused`, and the thing that starts it again is somebody editing the row —
-//! which is exactly the person the refusal was for.
+//! A refusal ends the task. [`peer::Refusal`] is permanent by construction — a
+//! version mismatch or a bad key will not come right by trying again — so the
+//! state says `Refused` and what starts it again is somebody editing the row.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -45,9 +31,6 @@ use super::offering::Offering;
 use super::sharing::Sharing;
 
 /// Keep one link per configured peer, for as long as this runs.
-///
-/// Woken by the client queue, which is how every other pass in livemix hears
-/// that a setting moved.
 pub(crate) async fn supervise(
     shared: Shared,
     engine: Arc<crate::network::Engine>,
@@ -76,21 +59,11 @@ pub(crate) async fn supervise(
 /// The tasks, and the row each was started from.
 struct Links {
     live: HashMap<PeerId, Link>,
-    /// What every link carries, shared with the sockets this machine *answers*
-    /// as well: one table per machine, keyed by link rather than by peer.
     engine: Arc<crate::network::Engine>,
-    /// Which port to offer a far end, and where a link hears that it has moved.
-    ///
-    /// Handed to each link rather than read from the stored row, because the row
-    /// says what somebody *asked* for and this says what is actually bound. A
-    /// link that offered the row would send a far end at a port nothing is
-    /// listening on every time a bind failed. See [`crate::network::taking`].
     offered: crate::network::Offer,
 }
 
 struct Link {
-    /// What it was started from, so a row that has moved can be told from one
-    /// that has not.
     peer: Peer,
     task: JoinHandle<()>,
 }
@@ -151,9 +124,6 @@ impl Links {
 }
 
 /// Hold one link up, from the first knock until the row it was made from goes.
-///
-/// Returns only on a refusal or on the service going away; everything else is a
-/// reconnection, which [`ws::Service`] does under this loop.
 pub(super) async fn dial(
     shared: &Shared,
     engine: &Arc<crate::network::Engine>,
@@ -166,16 +136,10 @@ pub(super) async fn dial(
     // certificate for. See `api::PeerConfig`.
     let url = format!("ws://{}/peer", peer.address);
 
-    // **Where a failure is noticed**, and it has to be here rather than in the
-    // loop below: the service reconnects on its own, so a loop waiting for the
-    // socket to open waits through every failed attempt without ever being told
-    // one happened. A desk pointed at a machine that is not switched on yet
-    // would have sat on `Connecting` forever, which is the one state that says
-    // "wait a moment" — and it would have been saying it for the rest of the
-    // night.
-    //
-    // At debug in the log, because that same case fails on a clock and must not
-    // fill it; the *state* is what says so, which is what a person reads.
+    // Where a failure is noticed, and it has to be here: the service reconnects on
+    // its own, so a loop waiting for the socket waits through every failed attempt
+    // without being told. At debug in the log, since that case fails on a clock;
+    // the state is what a person reads.
     let on_error = {
         let shared = shared.clone();
 
@@ -214,17 +178,10 @@ pub(super) async fn dial(
             return Ok(());
         }
 
-        // **Before the greeting, and that is not a detail.** A broadcast reaches
-        // nobody who is not already listening, and the far end restates
-        // everything it has the moment it has welcomed this one — so a listener
-        // registered after the greeting misses the first statement of what the
-        // far end offers and shares, and the next one only comes when something
-        // over there moves. Which may be never.
-        //
-        // Registered per connection rather than once, because `link` is what a
-        // stream is keyed by and a reconnection is a new one: a listener kept
-        // across the gap would file the new socket's runs under the old
-        // conversation.
+        // Before the greeting: a broadcast reaches nobody who is not already
+        // listening, and the far end restates everything the moment it has welcomed
+        // this one. Per connection rather than once, since `link` is what a stream
+        // is keyed by and a reconnection is a new one.
         let carried = handle.on_broadcast::<peer::Carried>();
         let offered = handle.on_broadcast::<peer::Offered>();
         let advertised = handle.on_broadcast::<peer::Shared>();
@@ -286,19 +243,12 @@ pub(super) async fn dial(
             }
         };
 
-        // **What the far end sends, which arrives the other way round.** A
-        // request travels dialling→answering and a broadcast travels back, and
-        // that difference is a fact about websockets rather than about links —
-        // both ends hand the engine the same frame, and nothing under this point
-        // can tell which of the two it came from. See `peer::Carried`.
-        // **Where each end takes datagrams, settled in one exchange.** Asked
-        // here rather than in the loop because it is a question, and the end
-        // that answers a websocket cannot ask one — so this end asks, and the
-        // answer settles both directions. See `peer::Datagrams`.
-        //
-        // A link whose far end takes none, or whose ask went nowhere, simply
-        // carries on over the control socket: this mode is an optimisation and a
-        // link that could not have it is not a link that failed.
+        // What the far end sends, which arrives the other way round: a request
+        // travels dialling→answering and a broadcast travels back, which is a fact
+        // about websockets rather than links. See `peer::Carried`. Where each end
+        // takes datagrams is settled in one exchange, asked here because the end
+        // answering a websocket cannot ask one; see `peer::Datagrams`. A link whose
+        // far end takes none carries on over the control socket.
         let fast = {
             // **What is bound, not what is stored.** The two differ for as long
             // as a move is being made and for good after one that failed, and
@@ -380,9 +330,6 @@ pub(super) async fn dial(
 }
 
 /// A task that is stopped when the thing that started it goes.
-///
-/// The service outlives nothing: a link whose row was edited is a link whose
-/// socket must not still be reconnecting when its replacement dials.
 struct AbortOnDrop(JoinHandle<()>);
 
 impl Drop for AbortOnDrop {
@@ -392,56 +339,19 @@ impl Drop for AbortOnDrop {
 }
 
 /// How long a link waits before looking anyway.
-///
-/// **A backstop, not the thing that makes it prompt.** What makes it prompt is
-/// the doorbell — a cycle knows exactly when it has put something in, and
-/// `Engine::ring` says so once per wakeup. This is what catches a ring that
-/// landed while nobody was listening, which is possible by construction and
-/// costs one turn of this rather than a link that stops sending.
-///
-/// It used to be the only mechanism, at two milliseconds, and that is what a run
-/// waited: the fast path measured exactly as slow as the reliable one, because a
-/// poll on top of a datagram is what a desk is waiting on either way. Longer now
-/// than it was, because being late is no longer how this path works.
 pub(super) const SEND_INTERVAL: Duration = Duration::from_millis(5);
 
 /// One conversation, for as long as the socket under it lasts.
-///
-/// **Everything here is per connection**, which is the whole reason it is a
-/// struct: a stream is keyed by link and a reconnection is a new link, so a
-/// listener or a numbering kept across the gap would file the new socket's runs
-/// under the old conversation.
 struct Live<'a> {
     shared: &'a Shared,
-    /// Which configured peer this link is for, so that what it is doing can be
-    /// said on the face of it.
     peer: PeerId,
     engine: &'a Arc<crate::network::Engine>,
     link: crate::network::LinkId,
-    /// What the far end calls itself, which is what its box in the patchbay is
-    /// drawn as.
     far: String,
-    /// Where this link dialled, which is where its datagrams are sent.
-    ///
-    /// The address this end was configured with rather than anything the far end
-    /// says about itself, for the reason [`crate::network::FastSending::open`]
-    /// gives: an address a machine states about *itself* is the one thing on a
-    /// network most likely to be wrong. Kept because the sender has to be opened
-    /// again when the far end moves, and by then the row is out of reach.
     host: String,
     offering: Offering,
-    /// Where this link's datagrams go, or `None` for one carrying over the
-    /// control socket; see `network::fast`.
     sending: Option<crate::network::FastSending>,
-    /// Which port this end is taking datagrams on, and where it hears that the
-    /// answer has changed.
-    ///
-    /// A link offers this to its far end and offers it again whenever it moves,
-    /// which is what makes the setting one that comes into force now rather than
-    /// at the next start. See [`crate::network::taking`].
     taking: crate::network::Offer,
-    /// What this end shares and what it wants of what the far end shares, keyed
-    /// by the machine the greeting named.
     sharing: Sharing,
     carried: ws::Listener<peer::Carried>,
     offered: ws::Listener<peer::Offered>,
@@ -449,12 +359,6 @@ struct Live<'a> {
     subscribed: ws::Listener<peer::Subscribes>,
     said: ws::Listener<peer::Said>,
     told: ws::Listener<peer::Told>,
-    /// Word that the far end moved where *it* takes datagrams.
-    ///
-    /// The mirror of [`Live::taking`], which is this end's own move. Two
-    /// mechanisms for one thing because a websocket's ends are not the same
-    /// shape: this end pushes by asking again, and the far end cannot ask, so it
-    /// says that it moved and this end asks for it. See [`peer::Rebound`].
     rebound: ws::Listener<peer::Rebound>,
 }
 
