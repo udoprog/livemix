@@ -4,9 +4,7 @@ use protocol::consts;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Direction {
-    /// The input direction.
     Input,
-    /// The output direction.
     Output,
 }
 
