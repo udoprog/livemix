@@ -1,20 +1,4 @@
 //! What MIDI hardware this machine is offering, and the press that names one.
-//!
-//! **One reading of the graph, rendered wherever hardware is named.** The
-//! traffic window asks whether a control port's rules reach anything plugged
-//! in; the rules window offers the machine's hardware as a press rather than a
-//! rule to be typed. Both are asking the same question — *what is the graph
-//! offering* — and both were about to answer it separately.
-//!
-//! So the answer is one function over the graph, and the actions are plain
-//! functions over [`Global`]. A window renders them in its own shape and none
-//! of them owns the answer.
-//!
-//! There is nothing stored here any more. Naming a device used to write a
-//! `midi-device[…]` row that the server never read, which is the fault the
-//! controllers page was written to end: hardware is reached by a rule on a port
-//! of the desk, and a port is joined to a controller. So the press below writes
-//! a rule on a port, which is the thing that actually connects.
 
 use std::rc::Rc;
 
@@ -27,10 +11,6 @@ use crate::l10n::L10n;
 use crate::ui::ContextMenu;
 
 /// Which offers no rule already names.
-///
-/// What is already patched is not offered again: pressing it would write the
-/// same rule on the same port twice, and a port with one wire drawn twice is a
-/// list that reads as two connections.
 pub(crate) fn unclaimed<'a>(offers: &'a [MidiOffer], rules: &[api::Rule]) -> Vec<&'a MidiOffer> {
     offers
         .iter()
@@ -39,10 +19,6 @@ pub(crate) fn unclaimed<'a>(offers: &'a [MidiOffer], rules: &[api::Rule]) -> Vec
 }
 
 /// Every MIDI device the graph is offering, over the two maps a window holds.
-///
-/// [`offers`] is the whole of it; this is that over [`Global`], so the answer
-/// can be tested against the shape of a graph without anything being plugged
-/// in.
 pub(crate) fn offers_of(global: &Global) -> Vec<MidiOffer> {
     let nodes = global.graph_nodes().borrow();
     let ports = global.graph_ports().borrow();
@@ -51,65 +27,20 @@ pub(crate) fn offers_of(global: &Global) -> Vec<MidiOffer> {
 
 /// One MIDI device the graph is offering, as a window lists it.
 pub(crate) struct MidiOffer {
-    /// What to call it.
     pub(crate) label: String,
-    /// The rule that names it, which is what the Add press stores. `None` for
-    /// something the graph gives nothing stable to write a rule against, which
-    /// is offered unpressable rather than left out: what is on the machine is
-    /// what the list is for.
     pub(crate) rule: Option<api::Rule>,
-    /// Each port this offer stands for, as its own properties over its node's —
-    /// which is what a rule is matched against, here and in the backend that
-    /// resolves one (`audio::control::matching_ports`).
     ports: Vec<api::Props>,
-    /// The device this is one endpoint *of*, for an offer that is a single port
-    /// rather than a whole device. `None` is the whole device.
-    ///
-    /// **Because a device is not always one thing you want all of.** A bridge
-    /// hangs several protocols off one node, and naming the lot binds a rule
-    /// that matches every one of them — so a keyboard and the controller
-    /// beside it arrive on the same ear and their messages mix. Being able to
-    /// name one endpoint is what stops that, and the device name is what makes
-    /// a list of endpoints readable rather than a column of near-identical
-    /// aliases.
     pub(crate) device: Option<String>,
 }
 
 impl MidiOffer {
     /// Whether a stored device's rule names this one.
-    ///
-    /// Any port of it, because a rule is written against a *port* and a device
-    /// is several: one naming what a controller listens on has still named the
-    /// device, and one naming the node has named all of them.
     pub(crate) fn matched(&self, rule: &api::Rule) -> bool {
         self.ports.iter().any(|props| rule.is_match(props))
     }
 }
 
 /// Every MIDI device the graph is offering.
-///
-/// **A node is a device, unless the node is a bridge carrying several.** That
-/// exception is not exotic: it is how every ALSA MIDI device on a Linux machine
-/// arrives. PipeWire's sequencer bridge publishes *one* node, `Midi-Bridge`,
-/// and puts every keyboard, every controller and the MIDI socket on the
-/// audio interface on it as port pairs — so a list built by node offered a
-/// single row called `Midi-Bridge`, standing for all of them at once, and no
-/// device on the machine could be named. A rule stored from that row matches
-/// every keyboard plugged in, which is not what anybody pressing it meant.
-///
-/// What says which ports are one device is `port.group`, which is PipeWire's
-/// own answer to exactly that question — one value per sequencer client — and
-/// a node whose MIDI ports carry one group (or none) is the ordinary case and
-/// is still offered whole. A device is split out only where the graph has said
-/// there is more than one.
-///
-/// **The group is what it is grouped by and not what it is named by.** A
-/// group is `client_28`, an ALSA sequencer client number that is drawn again on
-/// the next plug, so a rule holding one names a different device after a
-/// reboot. `port.alias` is what survives, so that is what the rule enumerates —
-/// one alias per endpoint the device presents, both directions of each, since a
-/// capture port and the playback port beside it carry the same alias and a
-/// controller with motors on it is reached through the second.
 pub(crate) fn offers<'a>(
     nodes: impl Iterator<Item = &'a api::GraphNode>,
     ports: impl Iterator<Item = &'a api::GraphPort>,
@@ -267,20 +198,6 @@ pub(crate) fn offers<'a>(
 
 /// The endpoint half of a bridged alias: what follows the colon in
 /// `<client>:<port>`, with the client's own name taken off the front of it.
-///
-/// The opposite half from [`device_label`], and for the opposite reason. That
-/// one answers "which device is this", which every endpoint of a device agrees
-/// on; this answers "which endpoint", which is the only thing they differ by.
-///
-/// **The prefix has to go or the answer is the question repeated.** The
-/// sequencer bridge writes `Minilab3:Minilab3 MCU/HUI`, so the endpoint half
-/// still carries the client name — and a list under a heading reading
-/// `Minilab3` would say `Minilab3 MIDI` and `Minilab3 MCU/HUI` beneath it,
-/// which is the device named three times and the endpoint hidden in the middle
-/// of it.
-///
-/// Only where it is a whole word: a device called `Mini` must not turn its
-/// `Minilab3 MIDI` endpoint into `lab3 MIDI`.
 fn endpoint_label(alias: &str, device: Option<&str>) -> Option<String> {
     let (client, endpoint) = alias.split_once(':')?;
     let endpoint = endpoint.trim();
@@ -297,13 +214,6 @@ fn endpoint_label(alias: &str, device: Option<&str>) -> Option<String> {
 
 /// What a bridged device is called: the half of `port.alias` before the colon,
 /// where every alias of the device agrees on it.
-///
-/// That form is the sequencer bridge's own (`<client>:<port>`, so
-/// `Minilab3:Minilab3 MIDI`), and the client half is the only place the name of
-/// a bridged device is written down at all — the node is called `Midi-Bridge`
-/// and the port name has the endpoint and the direction on it. Where the
-/// aliases disagree, or carry no colon, this answers nothing rather than
-/// guessing, and the caller falls back to what a port calls itself.
 fn device_label(aliases: &[&str]) -> Option<String> {
     let mut named: Option<&str> = None;
 
@@ -369,12 +279,6 @@ mod tests {
     }
 
     /// **Every ALSA MIDI device on a Linux machine arrives on one node.**
-    ///
-    /// This is `pw-dump` on the machine this was written against, cut down: a
-    /// `Midi-Bridge` carrying a keyboard, an audio interface's MIDI socket and
-    /// the kernel's own through-port, each a client of the bridge with a port
-    /// each way. Listed by node it was one row called *Midi-Bridge*, which is
-    /// not a device anybody has, and the rule it stored named all three at once.
     #[test]
     fn a_bridge_offers_each_device_on_it_and_not_itself() {
         let nodes = [named(51, "Midi-Bridge")];
@@ -570,36 +474,13 @@ mod tests {
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct AddDeviceProps {
-    /// The port the rule is written on, and the channel of it. What the press
-    /// does: a rule naming hardware is a rule on a port, which is the only
-    /// place a rule lives.
     pub(crate) port: api::PortId,
     pub(crate) channel: u32,
-    /// The rules the port already carries, so what is patched is not offered
-    /// again. Passed in rather than read here: the caller has them in hand,
-    /// having just drawn them.
     pub(crate) rules: Rc<Vec<api::Rule>>,
-    /// What a browser test finds this by. The button is `<test>`, the menu
-    /// `<test>-menu`, and each row in it `<test>-row`, which is the naming the
-    /// address menu already uses: a menu named the same as the press that opens
-    /// it would be a second element answering one selector.
     pub(crate) test: AttrValue,
 }
 
 /// **Naming hardware, as one control drawn the same wherever it appears.**
-///
-/// A rule is the only thing that reaches a MIDI device, and a rule is text.
-/// Somebody who knows what their keyboard is called can write one; everybody
-/// else is looking at a blank field with no way to find out. So the machine's
-/// own list is a press: pick the hardware, and the rule that names it is
-/// written on the port.
-///
-/// It is a menu rather than a run of rows with a button on each. The list is as
-/// long as the machine has hardware, which is the case a popover exists for,
-/// and a form of near-identical lines has no way in.
-///
-/// What it writes is an ordinary rule on an ordinary port, editable in the field
-/// beside it afterwards. Nothing here is a second kind of connection.
 #[function_component]
 pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
     let global = use_context::<Global>().expect_throw("missing global");
