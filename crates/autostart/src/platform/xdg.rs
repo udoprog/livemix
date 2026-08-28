@@ -1,17 +1,4 @@
 //! The XDG backend: a desktop entry in `$XDG_CONFIG_HOME/autostart`.
-//!
-//! Every desktop worth the name reads this directory (KDE's Autostart page,
-//! GNOME through gnome-session, XFCE's Session and Startup), so an entry written
-//! here is one the user can also see and untick where they would expect to. That
-//! is the deciding property: a mechanism livemix can *read* is the only kind
-//! that can answer [`status`].
-//!
-//! `org.freedesktop.portal.Background` is the D-Bus route to the same thing and
-//! is what a sandboxed build would have to use, but `RequestBackground` only
-//! ever *asks* for autostart: there is no call which reads back whether it is
-//! on. It therefore belongs beside this backend for the Flatpak case rather than
-//! instead of it, which is why livemix, shipped as an ordinary binary, writes the
-//! entry directly.
 
 use std::env;
 use std::fmt::Write;
@@ -93,11 +80,6 @@ fn path(autostart: &Autostart) -> Result<PathBuf> {
 }
 
 /// The configuration directory, per the XDG Base Directory specification.
-///
-/// A relative `XDG_CONFIG_HOME` is ignored rather than resolved: the
-/// specification says such a value is invalid, and resolving it against whatever
-/// the process happens to have as a working directory would write the entry
-/// somewhere no desktop is going to read it.
 fn config_home() -> Result<PathBuf> {
     if let Some(dir) = env::var_os("XDG_CONFIG_HOME") {
         let dir = PathBuf::from(dir);
@@ -146,10 +128,6 @@ fn entry(autostart: &Autostart) -> Result<String> {
 }
 
 /// Whether an installed entry is actually live.
-///
-/// A file being present is not enough: both of the ways a desktop turns an entry
-/// off leave it in place. KDE and the specification use `Hidden`; GNOME uses a
-/// key of its own. Either one counts.
 fn is_enabled(contents: &str) -> bool {
     let mut in_entry = false;
 
