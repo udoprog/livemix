@@ -1,18 +1,4 @@
 //! What a tray is handed to draw with.
-//!
-//! Nothing here draws. What livemix's icon looks like is livemix's business and
-//! `tools`' to render, so what arrives is a finished picture, which also means
-//! the favicon and the tray icon can be the same drawing without this crate
-//! knowing anything about the frontend.
-//!
-//! What this crate does own is the *format*. A host wants ARGB32 and an icon is
-//! committed as a PNG, so [`Pixmap::from_png`] is here rather than in each
-//! caller: the byte order is a fact about StatusNotifierItem, and a caller which
-//! had to know it would be knowing it twice.
-//!
-//! There is one set per [`Level`], because the icon carries how the DSP is doing
-//! as well as the identity, and several sizes within a set, because a host
-//! picking the size it wants beats a host scaling the one size it was given.
 
 use anyhow::{Context, Result};
 use image::ImageFormat;
@@ -25,20 +11,11 @@ use crate::status::Level;
 pub struct Pixmap {
     pub width: i32,
     pub height: i32,
-    /// `width * height * 4` bytes, four per pixel in the order A, R, G, B.
     pub data: Vec<u8>,
 }
 
 impl Pixmap {
     /// Decode a PNG.
-    ///
-    /// The size is read out of the image rather than taken on the caller's word,
-    /// so an icon and the dimensions it is published under cannot disagree.
-    ///
-    /// RGBA8 and ARGB32-in-network-order are the same four bytes in a different
-    /// order, so the conversion rotates each pixel rather than converting
-    /// anything. Everything else (palettes, 16-bit channels, greyscale, no
-    /// alpha) `into_rgba8` has already normalized away.
     pub fn from_png(bytes: &[u8]) -> Result<Self> {
         let image = image::load_from_memory_with_format(bytes, ImageFormat::Png)
             .context("Decoding tray icon")?
@@ -60,15 +37,8 @@ impl Pixmap {
 }
 
 /// The pixmaps a tray draws with, keyed by the [`Level`] each stands for.
-///
-/// A level with nothing configured has no icon rather than a wrong one. That is
-/// the same bargain the rest of the crate makes (a tray is a nicety), and it
-/// keeps a caller which only cares about one band from having to invent three
-/// more.
 #[derive(Debug, Default, Clone)]
 pub struct Icons {
-    /// Indexed by `Level::index` rather than searched, so that answering a host
-    /// costs nothing and adding a level is a compile error there.
     levels: [Vec<Pixmap>; Level::ALL.len()],
 }
 
