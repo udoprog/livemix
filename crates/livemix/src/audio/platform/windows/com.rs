@@ -1,17 +1,4 @@
 //! The COM plumbing the rest of this backend is written on top of.
-//!
-//! **`windows-sys` has every WASAPI constant, GUID and struct, and not one of
-//! its interfaces.** Interfaces live in the `windows` crate, whose whole job is
-//! to wrap them; taking that on to reach eight vtables would be trading a
-//! hand-written page for a dependency that generates a few hundred thousand
-//! lines. So the vtables are declared here, which is the same choice — and the
-//! same trade — that `protocol` already makes against PipeWire's wire format.
-//!
-//! What is hand-written is only the *shape*: the layouts below are the ones
-//! `mmdeviceapi.h` and `audioclient.h` publish, and getting a slot's position or
-//! a parameter's width wrong is an immediate crash rather than a subtle fault, so
-//! they are ordered exactly as those headers declare them and commented where a
-//! slot would otherwise be a mystery.
 
 use std::ffi::c_void;
 use std::ptr;
@@ -51,10 +38,6 @@ pub(super) unsafe trait Vtbl: Sized + 'static {
 }
 
 /// One reference to a COM object, released when it goes.
-///
-/// Not `Clone`: everything this backend holds is held once, and a reference
-/// count that is only ever one is one fewer thing to be wrong about. Anything
-/// that genuinely wants a second reference can call `add_ref` and say so.
 pub(super) struct Ptr<V: Vtbl> {
     raw: NonNull<Object<V>>,
 }
@@ -118,10 +101,6 @@ impl<V: Vtbl> Drop for Ptr<V> {
 }
 
 /// Declare one interface's vtable.
-///
-/// Slots must be given in the order the header declares them and at the widths
-/// it declares them with — that ordering *is* the ABI, and nothing checks it.
-/// Every table implicitly begins with [`IUnknown_Vtbl`].
 macro_rules! interface {
     (
         $(#[$meta:meta])*
@@ -155,7 +134,6 @@ macro_rules! interface {
 }
 
 interface! {
-    /// The way in: every other object here is reached from one of these.
     IMMDeviceEnumerator(0xa95664d2_9614_4f35_a746_de8db63617e6) {
         enum_audio_endpoints(EDataFlow, u32, *mut *mut c_void) -> HRESULT,
         get_default_audio_endpoint(EDataFlow, ERole, *mut *mut c_void) -> HRESULT,
@@ -196,8 +174,6 @@ interface! {
 }
 
 interface! {
-    /// One endpoint's stream: what it will carry, how much of it the device
-    /// holds, and when the next block is due.
     IAudioClient(0x1cb9ad4c_dbfa_4c32_b178_c2f568a703b2) {
         init(AUDCLNT_SHAREMODE, u32, i64, i64, *const WAVEFORMATEX, *const GUID) -> HRESULT,
         get_buffer_size(*mut u32) -> HRESULT,
@@ -221,25 +197,6 @@ interface! {
 }
 
 interface! {
-    /// The same stream, told what kind of stream it is before it is opened.
-    ///
-    /// **The whole reason this is here is `set_client_properties`**, and there
-    /// are two things livemix says through it: which signal-processing mode the
-    /// endpoint should put this stream through, and whether the engine may run
-    /// at the format being asked for rather than converting to its own. Both
-    /// have to be said *before* `get_shared_mode_engine_period` — the periods an
-    /// endpoint will take are per mode, and raw's are usually the driver's
-    /// smallest — which is why this is not simply folded into the newer
-    /// interface below.
-    ///
-    /// Present since Windows 8. Older machines answer `E_NOINTERFACE` and run
-    /// the stream through whatever the endpoint's default mode is.
-    ///
-    /// Everything above `is_offload_capable` is inherited from `IAudioClient`
-    /// and is declared only because the slots after it would move if it were
-    /// not. `is_offload_capable` and `get_buffer_size_limits` are typed loosely
-    /// for the same reason: they are never called, and their argument types
-    /// would drag in offload structures nothing here has any use for.
     IAudioClient2(0x726778cd_f60a_4eda_82de_e47610cd78aa) {
         init(AUDCLNT_SHAREMODE, u32, i64, i64, *const WAVEFORMATEX, *const GUID) -> HRESULT,
         get_buffer_size(*mut u32) -> HRESULT,
@@ -268,25 +225,6 @@ interface! {
 }
 
 interface! {
-    /// The same stream, asked for a period of livemix's choosing.
-    ///
-    /// **The whole reason this is here is `initialize_shared_audio_stream`.**
-    /// `IAudioClient::init` takes the engine's own period and nothing else — in
-    /// shared, event-driven mode naming any other duration is
-    /// `AUDCLNT_E_BUFDURATION_PERIOD_NOT_EQUAL` — so on that interface alone the
-    /// quantum is whatever the device happens to want. This one takes a period in
-    /// *frames*, within the range `get_shared_mode_engine_period` answers with,
-    /// which is what a wanted quantum means on Windows.
-    ///
-    /// Present since Windows 10 1703. Older machines answer `E_NOINTERFACE` and
-    /// go on running at the engine's period, which is what they have always done.
-    ///
-    /// Everything above `get_shared_mode_engine_period` is inherited — twelve
-    /// slots from `IAudioClient` and three from `IAudioClient2` — and is declared
-    /// only because the slots after it would move if it were not. The three
-    /// inherited from `IAudioClient2` are typed loosely for the same reason: they
-    /// are never called, and their argument types would drag in offload
-    /// structures nothing here has any use for.
     IAudioClient3(0x7ed4ee07_8e67_4cd4_8c1a_2b7a5987ad42) {
         init(AUDCLNT_SHAREMODE, u32, i64, i64, *const WAVEFORMATEX, *const GUID) -> HRESULT,
         get_buffer_size(*mut u32) -> HRESULT,
@@ -387,15 +325,6 @@ pub(super) fn activate<V: Vtbl>(device: &Ptr<IMMDevice>, context: CLSCTX) -> Res
 }
 
 /// Ask one object for another of its interfaces.
-///
-/// **The same object, reached a second way**, so what comes back is a reference
-/// of its own and the caller ends up holding two. Which is exactly what is
-/// wanted where a newer interface only adds slots to an older one: initializing
-/// through the newer pointer initializes the object the older one names.
-///
-/// An interface the object does not implement answers `E_NOINTERFACE`, which is
-/// an ordinary answer rather than a fault — it is how "this machine is older
-/// than that call" is asked.
 pub(super) fn cast<W: Vtbl, V: Vtbl>(object: &Ptr<V>) -> Result<Ptr<W>> {
     let mut raw = ptr::null_mut();
 
@@ -432,20 +361,6 @@ pub(super) fn service<V: Vtbl>(client: &Ptr<IAudioClient>) -> Result<Ptr<V>> {
 }
 
 /// Whether an error is the endpoint saying it is not there any more.
-///
-/// `AUDCLNT_E_DEVICE_INVALIDATED` is what every call on a stream answers once
-/// the device behind it has been unplugged, disabled, or had its format changed
-/// out from under it. It is not a fault in the caller, and it is fatal to that
-/// one stream and to nothing else — which is the whole reason it is asked about
-/// rather than propagated: an interface being unplugged used to take every other
-/// endpoint down with it and the desk came back only through the backoff around
-/// the audio thread.
-///
-/// Asked of an [`anyhow::Error`] because that is what a caller is holding by the
-/// time it can do anything about it. The code is carried whole through whatever
-/// context was added on the way up — see [`system::com::Error`], which is kept
-/// as the raw `HRESULT` for exactly this — and the chain is walked because the
-/// context is what is on the outside.
 pub(super) fn invalidated(error: &anyhow::Error) -> bool {
     error
         .chain()
@@ -454,9 +369,6 @@ pub(super) fn invalidated(error: &anyhow::Error) -> bool {
 }
 
 /// Whether two interface identifiers are the same one.
-///
-/// Written out because `windows-sys` derives nothing on [`GUID`] but `Copy` and
-/// `Default`, and a sub-format is compared by identity in exactly one place.
 #[inline]
 pub(super) fn same_guid(a: &GUID, b: &GUID) -> bool {
     a.data1 == b.data1 && a.data2 == b.data2 && a.data3 == b.data3 && a.data4 == b.data4
