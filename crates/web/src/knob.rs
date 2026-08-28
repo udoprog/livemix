@@ -1,23 +1,8 @@
 //! Client-side ownership of a control's position.
 
 /// A control position this client owns until the server has caught up with it.
-///
-/// Every change is echoed back, and the echo is coalesced: a drag returns a
-/// stream of positions the pointer has already left behind. Adopting one of
-/// those drags the control out from under the hand working it, so the position
-/// sent last is held as authoritative and echoes are dropped until one matches
-/// it. Only then does the control follow the server again, so a change made
-/// anywhere else still lands.
-///
-/// Positions are held in the integer units the DOM range element works in
-/// rather than as the value on the wire. Those units survive the round trip
-/// exactly, including the server clamping a value at the end of its range, so
-/// an echo of what was sent compares equal to it.
 pub(crate) struct Knob<T> {
-    /// What the control shows: the position sent last while the server has yet
-    /// to acknowledge it, and the server's position otherwise.
     value: T,
-    /// Whether [`Self::value`] is a position of ours the server has not echoed.
     pending: bool,
 }
 
@@ -40,10 +25,6 @@ where
     }
 
     /// Take a position the user just set, reporting whether it needs sending.
-    ///
-    /// A position the control already shows is not sent, and so must not be
-    /// waited on either: the server would find nothing to change and echo
-    /// nothing back, leaving the knob owned forever.
     pub(crate) fn set(&mut self, value: T) -> bool {
         if self.value == value {
             return false;
