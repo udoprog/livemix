@@ -1,25 +1,16 @@
 //! Every analyzer setting there is, as ordinary settings rows.
 //!
-//! **Drawn in two places and written once.** The settings window has an
-//! Analyzer page, and the analyzer itself has a section behind an
-//! [`Expander`](crate::components::Expander) — because the one thing a settings
-//! page cannot show you is the effect of the setting, and every answer here is a
-//! decision about a *picture*. Choosing how far down a plot reads from a page
-//! that is not showing the plot is choosing by memory.
-//!
-//! Two surfaces drawing the same settings is how they come to disagree about
-//! what a setting is called or looks like, so this is a component and the rows
-//! it draws are `form::chooser` — the same rows every other setting in the
-//! application is drawn as.
-//!
-//! # What is a setting, and what is a view
+//! Drawn in two places and written once: the settings window has an Analyzer page,
+//! and the analyzer itself has a section behind an
+//! [`Expander`](crate::components::Expander), because every answer here is a
+//! decision about a picture and a settings page cannot show you the effect. Two
+//! surfaces drawing the same settings is how they come to disagree, so this is a
+//! component and its rows are `form::chooser`.
 //!
 //! Not everything on an analyzer is here. The range, the colours and the two
-//! ballistics say how a plot is *read*, and are settings. Which readings are on
-//! screen ([`RtaView`](crate::components::RtaView)), where the seam between them
-//! stands, and which sources this panel is drawing are what one panel is
-//! *showing* — the same kind of answer the routing matrix's own filters are, and
-//! they stay on the panel with the plot they are about.
+//! ballistics say how a plot is read and are settings; which readings are on
+//! screen, where the seam between them stands and which sources are drawn are what
+//! one panel is showing, and stay on the panel.
 
 use yew::prelude::*;
 
@@ -31,14 +22,9 @@ use crate::l10n::L10n;
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
-    /// The range and the colours, as stored. Global, so that one plot can be
-    /// read against another; see [`AnalyzerConfig`].
     pub(crate) analyzer: AnalyzerConfig,
     pub(crate) onrange: Callback<AnalyzerRange>,
     pub(crate) onscheme: Callback<AnalyzerScheme>,
-    /// How the bars rise and fall. The window's own rather than the surface's,
-    /// which is why they arrive as values instead of being read out of
-    /// `analyzer` above — an embedded analyzer keeps its own.
     pub(crate) attack: Attack,
     pub(crate) release: Release,
     pub(crate) onattack: Callback<Attack>,
