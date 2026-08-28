@@ -19,8 +19,6 @@ use crate::{
 };
 
 /// A value inside of a [`Pod`].
-///
-/// This is a wrapper that can be used for encoding and decoding data.
 pub struct Value<B> {
     buf: B,
     size: usize,
