@@ -1,14 +1,4 @@
 //! Allocation-free exchange of spectrum frames from the sampler to each client.
-//!
-//! A [`SpectraFrame`] is shaped like the wire payload, a list of `(target,
-//! magnitudes)`, but is always filled by *reusing* its existing allocations, so
-//! steady-state publishing never touches the allocator even as the set of
-//! analyzed targets changes.
-//!
-//! Each client owns a [`SpectraExchange`]: a double-buffered, single-producer /
-//! single-consumer hand-off. The producer fills a private buffer and publishes
-//! it with an O(1) pointer swap; the consumer swaps the latest frame out into
-//! its own buffer. The lock is only ever held for the swap, never for a copy.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -22,30 +12,17 @@ use super::shared::AtomicSpectrum;
 /// buffer.
 #[derive(Clone, Copy)]
 pub(crate) struct SpectraHeader {
-    /// The target these magnitudes belong to.
     pub(crate) target: SampleTarget,
-    /// Where on that target the analyzer tapped. A target analysed at more than
-    /// one point contributes an entry each, and this is what tells them apart.
     pub(crate) insertion: Insertion,
-    /// Start of this target's magnitudes within the frame's data buffer.
     offset: usize,
-    /// Number of values, spread evenly across `channels`.
     len: usize,
-    /// How many channels those values cover. A stereo target publishes one
-    /// spectrum per channel, concatenated.
     channels: usize,
-    /// Number of native logarithmic bands in each channel block.
     bands: usize,
 }
 
 /// A reusable frame of per-target spectrum magnitudes, stored as two flat
 /// arrays rather than a nested list: a `headers` list of [`SpectraHeader`] and a
 /// single contiguous `data` buffer that each header indexes into.
-///
-/// This layout makes publishing a pair of linear copies, one over `headers` and
-/// one over `data`, with no nested allocations to chase. Clearing keeps both
-/// buffers' capacity, so once a frame has reached its high-water size, steady
-/// state neither allocates nor frees.
 #[derive(Default)]
 pub(crate) struct SpectraFrame {
     headers: Vec<SpectraHeader>,
@@ -117,22 +94,10 @@ impl SpectraFrame {
 
 /// A double-buffered, single-producer / single-consumer exchange of the latest
 /// [`SpectraFrame`] for one client.
-///
-/// The producer (the spectrum sampler) fills its private `back` buffer without
-/// touching the slot the consumer reads, then publishes by swapping `back` with
-/// the `front` slot under a lock held only for the O(1) pointer swap, never for
-/// the copy. The consumer likewise swaps `front` into its own buffer under the
-/// same lock and reads outside it. Both buffers are pre-allocated and reused, so
-/// after warmup neither side allocates.
 pub(crate) struct SpectraExchange {
-    /// Producer-only staging buffer, filled with the latest frame before it is
-    /// swapped into `front`.
     back: Mutex<SpectraFrame>,
-    /// The most recently published frame, handed to the consumer by swap.
     front: Mutex<SpectraFrame>,
-    /// Set when `front` holds a frame the consumer has not taken yet.
     fresh: AtomicBool,
-    /// Wakes the consumer when a fresh frame is published.
     notify: Notify,
 }
 
@@ -150,9 +115,6 @@ impl Default for SpectraExchange {
 
 impl SpectraExchange {
     /// Publish `source` as the latest frame for the consumer.
-    ///
-    /// The copy into the private `back` buffer holds no consumer-visible lock;
-    /// the `front` lock is taken only for the pointer swap.
     pub(crate) fn publish(&self, source: &SpectraFrame) {
         let mut back = self.back.lock();
         back.copy_from(source);
@@ -175,9 +137,6 @@ impl SpectraExchange {
 
     /// Take the latest published frame into `out`, returning whether a fresh
     /// frame was available.
-    ///
-    /// On success `out` holds the frame and its previous buffers are recycled
-    /// into the exchange for the producer to reuse.
     pub(crate) fn take(&self, out: &mut SpectraFrame) -> bool {
         if !self.fresh.swap(false, Ordering::Acquire) {
             return false;
