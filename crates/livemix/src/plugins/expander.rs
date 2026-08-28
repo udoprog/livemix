@@ -1,7 +1,4 @@
 //! A downward expander, which at high ratios is a noise gate.
-//!
-//! Shares everything but its curve and its hold time with the compressor; see
-//! [`super::dynamics`].
 
 use std::collections::BTreeMap;
 
