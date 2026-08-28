@@ -1,8 +1,4 @@
 //! Turning the text of a rule into tokens.
-//!
-//! Every token carries the [`Span`] it was read from, and every error names one:
-//! the surface that reports a bad rule is a text box being typed into, so the
-//! only useful thing to say about a mistake is where it is.
 
 use super::{ParseRuleError, RuleErrorKind, Span};
 
@@ -14,16 +10,9 @@ pub(super) struct Token {
 }
 
 /// What a token is.
-///
-/// A word is resolved here rather than in the parser: the keywords are a closed
-/// set, so anything that is not one of them is a property, and nothing after
-/// this stage looks at the text of a word again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum TokenKind {
-    /// A bare word that is not a keyword, or a quoted string in the position a
-    /// property is named in.
     Property(String),
-    /// A quoted string, unescaped.
     String(String),
     And,
     Or,
@@ -33,13 +22,9 @@ pub(super) enum TokenKind {
     Unset,
     True,
     False,
-    /// `=` or `==`.
     Equals,
-    /// `!=`.
     NotEquals,
-    /// `~`.
     Matches,
-    /// `!~`.
     NotMatches,
     Open,
     Close,
@@ -60,29 +45,18 @@ static KEYWORDS: [(&str, TokenKind); 8] = [
 ];
 
 /// Whether a character can begin a bare property.
-///
-/// A digit cannot, so nothing in the language has to look past the first
-/// character to tell a word from anything else.
 #[inline]
 fn is_property_start(c: char) -> bool {
     c.is_ascii_alphabetic() || c == '_'
 }
 
 /// Whether a byte can continue a bare property.
-///
-/// PipeWire keys are dotted paths (`node.name`, `port.alias`, `format.dsp`) and
-/// occasionally carry a `-`, `_` or `:`, so all of those are part of the word
-/// rather than operators; there is nothing they could otherwise be.
 #[inline]
 fn is_property_continue(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-' | b':')
 }
 
 /// Whether a property key can be written without quotes.
-///
-/// This is what [`super::write_property`] asks before writing a key bare, so the
-/// lexer decides both directions and the two cannot come to disagree about which
-/// keys need quoting.
 pub(super) fn is_bare_property(property: &str) -> bool {
     let mut chars = property.chars();
 
@@ -213,10 +187,6 @@ impl<'a> Lexer<'a> {
     }
 
     /// Read a quoted string, resolving escapes.
-    ///
-    /// Both quotes are accepted and mean the same thing, so a value holding one
-    /// of them can be written without escaping anything. What is *written back*
-    /// is always double quoted (see [`super::write_string`]).
     fn string(&mut self, quote: char) -> Result<String, ParseRuleError> {
         let open = self.at;
         self.at += quote.len_utf8();
