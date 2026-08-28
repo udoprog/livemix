@@ -11,7 +11,9 @@ use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Channel, Note, PluginOutsWatch, SampleSource, TapSelect, Toggle};
+use crate::components::{
+    Channel, ConfigTarget, Note, PluginOutsWatch, SampleSource, TapSelect, Toggle,
+};
 use crate::l10n::{L10n, args};
 use crate::state::{Bus, ById, Change, Listener, Port};
 use crate::ui::{
@@ -182,7 +184,7 @@ fn toggled(
 /// things, which is why they are two variants rather than one carrying a
 /// direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum End {
+pub(crate) enum End {
     Port(PortId),
     Bus(BusId),
     /// One of an effect's outputs, which is a source.
@@ -552,6 +554,22 @@ pub(crate) enum Msg {
     /// rather than kept here: how much of the graph a window is drawing is the
     /// window's, so it survives being closed and comes back with it.
     ToggleKind(RoutingAxis, RoutingKind),
+    /// Open the ellipsis on one line of an axis, or put it away.
+    ///
+    /// **On every line, and on the same line whichever axis it is on.** The
+    /// user's rule for this matrix: *"UI on matrices prefers to be aligned, so
+    /// if you add a context menu on one, add it to all of them. If you can't
+    /// come up with something that should be on the context menu ... then it
+    /// should be disabled."* A row where some cells carry a control and others
+    /// do not is a row whose columns no longer line up, and a matrix is read by
+    /// running the eye along a line.
+    LineMenu(Option<(f64, f64, End)>),
+    /// Take one end off the desk, from that menu.
+    ///
+    /// **Here as well as on the strip rail**, which is the other half of the
+    /// press that adds one: a matrix that can make a port and not unmake one
+    /// sends somebody to another window to finish what they started.
+    RemoveEnd(End),
     /// Add a port to one side of the matrix.
     ///
     /// **The matrix adds ports, which the strip rail also does.** Not two doors
@@ -646,6 +664,9 @@ pub(crate) struct Routing {
     /// menu is: a matrix is scrolled, so a row's *layout* box can be a long way
     /// off screen.
     menu: Option<(ChainHost, PluginId, f64, f64)>,
+    /// The line whose ellipsis is up, and where the pointer was. Placed at the
+    /// pointer for the reason the effect menu beside it is.
+    line_at: Option<(f64, f64, End)>,
 }
 
 impl Component for Routing {
@@ -683,6 +704,7 @@ impl Component for Routing {
             _l10n_handle,
             open_windows,
             _open_windows_handle,
+            line_at: None,
             presses: RefCell::new(HashMap::new()),
             open: (*ctx.props().open).clone(),
             menu: None,
@@ -737,6 +759,31 @@ impl Component for Routing {
                 false
             }
             Msg::Changed => true,
+            Msg::LineMenu(at) => {
+                self.line_at = at;
+                true
+            }
+            Msg::RemoveEnd(end) => {
+                match end {
+                    End::Port(id) => {
+                        let direction = self.global.ports().borrow().get(&id).map(|p| p.direction);
+
+                        if let Some(direction) = direction {
+                            self.global.remove_port(direction, id);
+                        }
+                    }
+                    End::Bus(id) => self.global.remove_bus(id),
+                    // Neither is a thing on the desk to remove: an effect's
+                    // output and its detector are parts of a plugin, and the
+                    // plugin is unmade where it was made. The menu on those
+                    // lines is drawn disabled, so this is unreachable rather
+                    // than merely unlikely.
+                    End::Out(..) | End::Key(..) => {}
+                }
+
+                self.line_at = None;
+                true
+            }
             Msg::AddPort(direction, signal) => {
                 self.global.add_port(direction, api::Kind::Mono, signal);
                 true
@@ -1148,6 +1195,7 @@ impl Component for Routing {
                     })}
 
                 {self.effect_menu(ctx)}
+                {self.line_menu(ctx)}
             </div>
         }
     }
@@ -1702,6 +1750,10 @@ impl Routing {
             >
                 if let Some(slot) = line.slot {
                     {self.slot(ctx, slot, &line.label, true)}
+                    // **Drawn on an effect's line too, and inert there.** Every
+                    // cell of a kind carries it or the columns stop lining up;
+                    // see `Routing::ellipsis`.
+                    {self.ellipsis(ctx, line)}
                 } else {
                     <Channel
                         vertical=true
@@ -1718,6 +1770,7 @@ impl Routing {
                         <span class="name">{line.label.clone()}</span>
                     </Channel>
 
+                    {self.ellipsis(ctx, line)}
                     {self.extras(ctx, run, false)}
                 }
             </section>
@@ -1743,6 +1796,7 @@ impl Routing {
             >
                 if let Some(slot) = line.slot {
                     {self.slot(ctx, slot, &line.label, false)}
+                    {self.ellipsis(ctx, line)}
                 } else {
                     <Channel
                         onclick={(!run.head).then(|| self.narrow(ctx, run)).flatten()}
@@ -1755,6 +1809,7 @@ impl Routing {
                         {line.label.clone()}
                     </Channel>
 
+                    {self.ellipsis(ctx, line)}
                     {self.extras(ctx, run, false)}
                 }
             </section>
@@ -1799,7 +1854,114 @@ impl Routing {
         }
     }
 
-    /// One of those presses.
+    /// The ellipsis one line of an axis carries.
+    ///
+    /// **On every line, and disabled where it has nothing to hold**, which is
+    /// the user's rule for this matrix stated about context menus: *"if you add
+    /// a context menu on one, add it to all of them ... if you can't come up
+    /// with something that should be on the context menu ... then it should be
+    /// disabled."*
+    ///
+    /// **Absent would break the alignment, which is what a matrix is read by.**
+    /// A row where some cells carry a control and others do not is a row whose
+    /// columns no longer line up, and the eye running along a line lands on the
+    /// wrong thing. That is the same argument the patchbay's own opener makes
+    /// (`graph_links::open_press`), and it is deliberately *not* extended to
+    /// the channel and effect openers beside this one — those are not context
+    /// menus, the rule was stated about these, and `routing::actions` says in
+    /// writing why it draws them only where they do something.
+    ///
+    /// An effect's output and its detector are the disabled case: neither is a
+    /// thing on the desk to configure or remove, since both are parts of a
+    /// plugin and a plugin is unmade where it was made.
+    fn ellipsis(&self, ctx: &Context<Self>, line: &Line) -> Html {
+        let end = line.end;
+        let live = matches!(end, End::Port(_) | End::Bus(_));
+
+        let onclick = live.then(|| {
+            ctx.link().callback(move |e: MouseEvent| {
+                e.stop_propagation();
+                Msg::LineMenu(Some((e.client_x() as f64, e.client_y() as f64, end)))
+            })
+        });
+
+        html! {
+            <button
+                type="button"
+                class="matrix-open"
+                data-test="routing-line-menu"
+                data-live={live.to_string()}
+                disabled={!live}
+                title={self.l10n.text(match live {
+                    true => "routing-line-menu",
+                    false => "routing-line-menu-none",
+                })}
+                onclick={onclick.unwrap_or_default()}
+            >
+                <span class="icon ellipsis-horizontal" />
+            </button>
+        }
+    }
+
+    /// What that ellipsis opens: the settings of the thing the line is an end
+    /// of, and the press that takes it off the desk.
+    fn line_menu(&self, ctx: &Context<Self>) -> Html {
+        let Some((x, y, end)) = self.line_at else {
+            return Html::default();
+        };
+
+        let link = ctx.link();
+
+        let target = match end {
+            End::Port(id) => ConfigTarget::Port(id),
+            End::Bus(id) => ConfigTarget::Bus(id),
+            // Not reachable: the press is disabled on those lines.
+            End::Out(..) | End::Key(..) => return Html::default(),
+        };
+
+        let open_windows = self.open_windows.clone();
+
+        html! {
+            <ContextMenu
+                icon="ellipsis-horizontal"
+                prompt={self.l10n.text("routing-line-menu")}
+                at={(x, y)}
+                on_close={link.callback(|()| Msg::LineMenu(None))}
+            >
+                <div class="menu-list">
+                    // **Everything a strip is, reached from where it is
+                    // patched.** The MIDI settings among them, which is what
+                    // the user asked this menu for -- and the same dialog the
+                    // strip's own cog opens, rather than a second copy of those
+                    // fields that could drift from the first.
+                    <button
+                        type="button"
+                        class="menu-option"
+                        data-test="routing-line-config"
+                        onclick={link.batch_callback(move |_: MouseEvent| {
+                            open_windows.edit(target);
+                            vec![Msg::LineMenu(None)]
+                        })}
+                    >
+                        <span class="icon cog-6-tooth" aria-hidden="true" />
+                        <span>{self.l10n.text("routing-line-config")}</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        class="menu-option"
+                        data-test="routing-line-remove"
+                        onclick={link.callback(move |_: MouseEvent| Msg::RemoveEnd(end))}
+                    >
+                        <span class="icon trash" aria-hidden="true" />
+                        <span>{self.l10n.text("routing-line-remove")}</span>
+                    </button>
+                </div>
+            </ContextMenu>
+        }
+    }
+
+    /// One of the channel and effect presses.
     ///
     /// Nothing is drawn where there is nothing to open — a mono channel is
     /// already the whole of itself, a channel with no effects has none to show —

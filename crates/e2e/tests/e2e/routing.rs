@@ -1098,3 +1098,69 @@ pub async fn a_control_port_leaves_the_channels_for_a_run_of_its_own(
 
     Ok(())
 }
+
+/// Every line of the matrix, on either axis.
+const LINE: &str = "[data-test='routing-line']";
+/// The ellipsis one line of the matrix carries.
+const LINE_MENU: &str = "[data-test='routing-line-menu']";
+/// The press on that menu that takes the line's end off the desk.
+const LINE_REMOVE: &str = "[data-test='routing-line-remove']";
+/// The ellipsis on a source *port*'s line, which is the one whose removal takes
+/// exactly one line with it. A bus stands on both axes, so removing one takes
+/// two -- correct, and not what this is counting.
+const PORT_LINE_MENU: &str =
+    "[data-axis='from'][data-kind='port'] [data-test='routing-line-menu']";
+/// The ones that have something to hold, told apart from the ones drawn inert.
+const LINE_MENU_LIVE: &str = "[data-test='routing-line-menu'][data-live='true']";
+
+/// **The ellipsis is on every line of the matrix**, which is the user's rule
+/// for it: *"if you add a context menu on one, add it to all of them"*.
+///
+/// A row where some cells carry a control and others do not is a row whose
+/// columns stop lining up, and a matrix is read by running the eye along a
+/// line. So the count of presses is the count of lines, and the test is a
+/// count rather than a look at one row.
+///
+/// **And it removes**, which is the other half of the press that adds: a matrix
+/// that can make a port and not unmake one sends somebody to another window to
+/// finish what they started.
+#[tracing::instrument(skip_all)]
+pub async fn every_line_of_the_matrix_carries_an_ellipsis(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // Two on each side, so a removal below leaves a matrix rather than an empty
+    // axis -- an axis with nothing on it draws a sentence instead of a grid,
+    // and this would then be counting the wrong absence.
+    add_ports(driver, 2, 2).await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    // One press per line, and every one of them live: a port and a bus both
+    // have settings and both can be taken off the desk.
+    let lines = driver.find_all(By::Css(LINE)).await?.len();
+    ensure!(lines > 0, "the matrix drew no lines at all");
+
+    let menus = driver.find_all(By::Css(LINE_MENU)).await?.len();
+    let live = driver.find_all(By::Css(LINE_MENU_LIVE)).await?.len();
+
+    ensure!(
+        menus == lines && live == lines,
+        "{lines} lines drew {menus} presses, {live} of them live"
+    );
+
+    // **Removing from the menu takes the line with it**, and it is a source
+    // port that is removed rather than whatever happens to be drawn first: a
+    // bus stands on both axes, so removing one takes two lines. That is right
+    // and it is not what this counts.
+    driver.press_nth(PORT_LINE_MENU, 0).await?;
+    driver.wait_count(LINE_REMOVE, 1).await?;
+    driver.find_one_by(LINE_REMOVE).await?.click().await?;
+
+    driver.wait_count(LINE_MENU, lines - 1).await?;
+
+    Ok(())
+}
