@@ -1,16 +1,5 @@
 //! How soloing listens: where a soloed strip is tapped, where the result is
 //! heard, and what happens to everything that was not soloed.
-//!
-//! Defined here rather than in the web crate for the same reason [`crate::GraphConfig`]
-//! is: the server acts on it. The audio backend reads this out of the `solo`
-//! config row and taps every soloed strip at the point it names, so the setting
-//! is not a preference about how something is drawn.
-//!
-//! One setting for the whole machine rather than one per strip. Solo is a way of
-//! listening to the mixer, and a cue that meant pre-fader on one strip and
-//! post-fader on the next would be answering a different question each time it
-//! was pressed. The one part of solo that *is* per-strip is solo safe, which is
-//! a statement about a particular channel rather than about how solo works.
 
 use std::str::FromStr;
 
@@ -23,29 +12,11 @@ use crate::{ConfigField, ConfigKey, ConfigScope, Insertion, Value, ValueExt, is_
 const VERSION: u32 = 1;
 
 /// Where the result of a solo is heard.
-///
-/// Two answers to one question ("where do I hear it"), and deliberately not
-/// both at once: a cue that also silenced the mix would leave nowhere to hear
-/// the mix from, and a mixer that did both would be answering a question nobody
-/// asked twice over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SoloMode {
-    /// Cue where there is somewhere to hear a cue, in place otherwise.
-    ///
-    /// The default, because it is the only one that works on either setup
-    /// without being told. It has one surprise (flagging an output as a monitor
-    /// changes what solo does), so anything offering this should say which of
-    /// the two is actually in force.
     #[default]
     Auto,
-    /// The cue bus: soloed strips are summed and every monitor carries that
-    /// instead of its own mix. The mix itself is untouched, which is what makes
-    /// solo safe to press on a running mixer, and what makes it silent when
-    /// there is no monitor to carry it.
     Cue,
-    /// Solo in place: everything that was not soloed drops away, in the mix
-    /// itself. The answer for a desk with one pair of speakers and nowhere to
-    /// put a monitor, at the cost of being heard by everyone the mix reaches.
     InPlace,
 }
 
@@ -65,11 +36,6 @@ impl SoloMode {
 
     /// Which of the two things this mode actually does, given whether there is
     /// anywhere to hear a cue.
-    ///
-    /// Only [`SoloMode::Auto`] consults the argument. Answering with a
-    /// [`SoloRouting`] rather than with another [`SoloMode`] is what stops
-    /// anything downstream having to wonder whether `Auto` has been resolved
-    /// yet: the audio thread is handed a decision, not a question.
     #[inline]
     pub fn resolve(self, has_monitor: bool) -> SoloRouting {
         match self {
@@ -97,16 +63,10 @@ impl FromStr for SoloMode {
 
 /// What a solo does, once [`SoloMode::Auto`] has been settled against the
 /// machine it is running on.
-///
-/// A type of its own rather than a `SoloMode` that promises not to be `Auto`:
-/// the promise would have to be restated at every point that reads it, and the
-/// one place it mattered would be the one that forgot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SoloRouting {
-    /// Monitors carry the cue; the mix is untouched.
     #[default]
     Cue,
-    /// Un-soloed strips drop away in the mix itself.
     InPlace,
 }
 
@@ -119,32 +79,12 @@ impl SoloRouting {
 }
 
 /// JSON envelope for [`SoloConfig`].
-///
-/// The insertion point and the mode are stored as the same short strings they
-/// are written as everywhere else (`pre`, `pre-fx`, `post`, `post-fx`; `auto`,
-/// `cue`, `in-place`) rather than as integers: a config payload is read by
-/// people, and a `4` in it says nothing.
-///
-/// Every optional field is absent from a payload written before it existed, and
-/// reads back as the behaviour livemix already had rather than as `false` or
-/// `0.0`; see the tests at the bottom of this file, one per field.
-///
-/// Kebab-case, like every other key livemix stores, and declared on the type so
-/// that a field added later is spelled like the ones beside it. This is the one
-/// envelope where renaming keys did *not* come with a version bump: the version
-/// is what says a payload cannot be read at all, and these three fields already
-/// read as livemix's own behaviour when they are absent, so an older payload
-/// gives up its dim, its cue trim and its mute rule and keeps everything else,
-/// which is the same thing a payload from before they existed does.
 #[derive(Debug, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 struct Stored {
     version: u32,
     #[musli(default, skip_encoding_if = is_default)]
     insertion: Option<String>,
-    /// Absent in a payload written before the setting existed, which reads as
-    /// the default rather than as `false`: the behaviour it turns off is the one
-    /// livemix had when nothing could say otherwise.
     #[musli(default, skip_encoding_if = is_default)]
     ignores_mute: Option<bool>,
     #[musli(default, skip_encoding_if = is_default)]
@@ -160,51 +100,11 @@ struct Stored {
 /// How soloing listens.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SoloConfig {
-    /// Which of the four points on a soloed strip the monitor hears.
-    ///
-    /// Pre-fader is the classic PFL: the strip is heard as it arrived,
-    /// regardless of where its fader happens to be sitting, which is what makes
-    /// solo a way of finding a signal. Post-fader is AFL: the strip is heard as
-    /// it is being mixed.
     pub insertion: Insertion,
-    /// Where the result of a solo is heard: on a monitor, or in the mix itself.
     pub mode: SoloMode,
-    /// Whether the cue is heard even when the strip it comes from is muted.
-    ///
-    /// On by default, because muting a channel and then soloing it to hear what
-    /// is on it is the ordinary way to identify one, and a cue that went silent
-    /// exactly when it was reached for would have failed at its one job.
-    ///
-    /// A setting rather than a rule, because consoles genuinely disagree: some
-    /// treat mute as final and let it silence the cue too, which is the reading
-    /// that a muted channel should be inaudible *everywhere*. Turning this off
-    /// is asking for that.
-    ///
-    /// Only a post-fader tap is affected either way. Mute rides in the fader, so
-    /// a pre-fader cue never followed one to begin with.
     pub ignores_mute: bool,
-    /// How far the material that was *not* soloed drops, in decibels.
-    ///
-    /// One setting serving both modes, because it is one question: how far down
-    /// does everything you did not solo go. In cue mode that is the monitor's
-    /// own mix, dropping under the cue it has been handed; in place it is every
-    /// strip that is neither soloed nor safe. [`SoloConfig::MIN_DIM_DB`] is all
-    /// the way, and is the default because that is what both did before there
-    /// was a setting.
     pub dim_db: f32,
-    /// Whether pressing solo on one strip clears it everywhere else.
-    ///
-    /// Off by default: additive is what livemix has always done, and it is the
-    /// reading that lets two channels be compared against each other. Turning
-    /// this on is asking for the one-at-a-time behaviour, which is quicker for
-    /// walking a desk looking for something.
     pub exclusive: bool,
-    /// Cue trim, in decibels: how loud the cue is handed to a monitor.
-    ///
-    /// Nothing to do with [`SoloConfig::dim_db`], which is about everything
-    /// else. A cue summed from several soloed strips can sit well above one
-    /// summed from a single quiet one, and this is the knob for that; it does
-    /// not exist in place, where a strip is heard at the level it is mixed at.
     pub level_db: f32,
 }
 
@@ -239,13 +139,6 @@ impl SoloConfig {
 
     /// The quietest the un-soloed material can be dimmed to: all the way down,
     /// which is what a bare solo has always done.
-    ///
-    /// **The fader's floor, named rather than restated.** It is the same
-    /// question — where a level stops being one — and it was written out here as
-    /// its own `-120.0`, which is how it came to disagree with the fader's own
-    /// bottom the moment that moved. `dsp::from_db` yields exactly zero here and
-    /// `dsp` asserts as much at compile time, so a dim that promised silence
-    /// cannot come to leave an inaudible trickle behind.
     pub const MIN_DIM_DB: f32 = crate::fader::FADER_SILENCE_DB;
 
     /// The loudest the un-soloed material can be left at, which is not dimming
@@ -304,12 +197,6 @@ impl SoloConfig {
     }
 
     /// A setting that is livemix's own is left out rather than written.
-    ///
-    /// Every field here already reads as that default when it is absent (that
-    /// is what the whole of `decode` above is), so writing one that has not been
-    /// moved says the same thing twice, and a row of six of them is a row
-    /// nothing in it was chosen. What is stored is then exactly what somebody
-    /// changed, which is what makes the raw settings page readable.
     pub fn encode(&self) -> Option<Value> {
         let defaults = Self::default();
 
