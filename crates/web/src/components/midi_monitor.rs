@@ -51,22 +51,9 @@ use crate::state::{Change, Listener};
 use crate::ui::Ticker;
 
 /// How often the traffic is asked for, in milliseconds.
-///
-/// **A tenth of the log's second**, because the two are read at different
-/// speeds: a log is read at reading speed, and this is watched while somebody
-/// wiggles a knob to find out whether it does anything. Ten a second is under
-/// what a fader sweep sends anyway, so what a poll costs is one request and one
-/// render of whatever arrived in between — and a poll that brings nothing
-/// redraws nothing, which is every poll on a desk nobody is touching.
 const POLL_MS: i32 = 100;
 
 /// How many messages this window keeps.
-///
-/// Matched to the server's own ring (`livemix`'s `shared::monitor::KEEP_EVENTS`)
-/// rather than derived from it, since it is not on the wire: what it has to be
-/// is *at least* as many, or a window following a busy controller would drop
-/// messages the server was still willing to hand over and there would be no way
-/// to tell that from a server that had rolled.
 const KEEP_EVENTS: usize = 2_000;
 
 /// How close to the bottom still counts as being at the bottom, in pixels. The
@@ -75,42 +62,20 @@ const KEEP_EVENTS: usize = 2_000;
 const AT_BOTTOM: f64 = 4.0;
 
 /// How long after a message a control still reads as *moving*, in milliseconds.
-///
-/// What this marks is "somebody is doing this right now", which is the whole of
-/// the top half's job — so it is about as long as the gap between two messages
-/// of a gesture rather than about how long a person looks at the screen. A
-/// sweep, a held key and a wheel all keep sending; a knob let go stops.
 const MOVING_MS: u64 = 400;
 
 pub(crate) enum Msg {
     SetL10n(L10n),
-    /// The clock says ask again.
     Poll,
-    /// And the answer.
     Arrived(api::MidiMonitorResponse),
-    /// The connection is new, so anything asked for over the last one is gone.
     Reconnected,
-    /// Show only this controller's messages, or all of them again.
     Only(Option<api::ControllerId>),
-    /// Throw away the log, and only the log.
-    ///
-    /// **Where the controls are is a different question**, and one press used
-    /// to answer both: somebody who wanted a controller's stale rows gone had to
-    /// throw away the evidence of how they got there. See [`Msg::ClearState`].
     Clear,
-    /// And it has, with the numbering to go on from.
     Cleared(api::ClearMidiMonitorResponse),
-    /// Forget where one controller's controls are, leaving its messages in the
-    /// log.
     ClearState(api::ControllerId),
-    /// Follow the foot of the log, or stop.
     SetFollow(bool),
-    /// The list was scrolled, which is the other half of the same answer.
     Scrolled,
-    /// Something the device list reads has moved: the graph, or a stored row.
     Changed,
-    /// A config row moved that this window does not read. A message rather than
-    /// a filtered listener because a [`Callback`] has to answer with one.
     Ignore,
 }
 
@@ -122,37 +87,19 @@ pub(crate) struct MidiMonitor {
     _global_handle: ContextHandle<Global>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    /// Held because dropping a listener is how you stop watching.
     _connection: Listener<()>,
-    /// The device list is a reading of the graph and of the stored rows, so it
-    /// has to redraw when either moves. Ports and graph for what is *there*,
-    /// config for what has been *named*.
     _ports: Listener<Change<api::PortId>>,
     _graph: Listener<()>,
     _config: Listener<Change<api::ConfigKey>>,
-    /// The traffic as it has been handed over, oldest first.
     events: VecDeque<api::MidiEvent>,
-    /// Every source and what it is doing, as the server last folded it.
     sources: Vec<api::MidiSource>,
-    /// The sequence this window already holds, which is what it asks after.
     after: u64,
-    /// How many messages before the oldest one here the server no longer keeps.
     missed: u64,
-    /// The desk's clock as of the last answer, which is what every `at` is read
-    /// against. **Not the newest stamp in view**: that only advances when a
-    /// message arrives, so a control swept once and let go went on reading as
-    /// moving until something else moved.
     now: u64,
-    /// Which source the log is narrowed to, if any.
     only: Option<api::ControllerId>,
-    /// Whether the foot of the log is where the window stays.
     follow: bool,
-    /// The scrolling box, so that following it is something that can be done.
     list: NodeRef,
-    /// Whether a scroll to the foot is owed, having drawn something new.
     scroll: bool,
-    /// The clock this window asks on, and the one-at-a-time guard that goes with
-    /// asking; see [`Ticker`].
     ticker: Ticker,
 }
 
@@ -497,10 +444,6 @@ impl Component for MidiMonitor {
 
 impl MidiMonitor {
     /// Take what the server answered with.
-    ///
-    /// Answers whether anything is drawn differently, which for a quiet tenth of
-    /// a second is `false` — and on a desk nobody is touching that is every one
-    /// of them.
     fn take(&mut self, response: api::MidiMonitorResponse) -> bool {
         // **The run this window was reading is not the run answering.** A
         // restart closes the socket, and both runs count their sequences from
@@ -661,21 +604,6 @@ impl MidiMonitor {
     }
 
     /// Every control port on the desk, and what each of them is doing.
-    ///
-    /// **An empty traffic window has several readings and the page could not
-    /// tell them apart.** No control port at all, one whose rule names hardware
-    /// that is not plugged in, one fed from a link and waiting, or one that is
-    /// patched and simply silent -- only the last is a fault, and until this
-    /// list existed they all drew the same blank. The window says what has
-    /// *arrived*; this says what is *there*, which is the half that makes the
-    /// blank legible.
-    ///
-    /// **It lists control ports rather than devices, and that is the change.**
-    /// It used to list named devices and lean on the role to say which of them
-    /// this window would never show. There is no role: what this window shows
-    /// is what arrives on a control port, so what it has to list is the control
-    /// ports. An ordinary MIDI channel never appears here however well it is
-    /// working, and its traffic is read off its own strip's MIDI meter.
     fn device_list(&self, ctx: &Context<Self>) -> Html {
         let _ = ctx;
 
@@ -883,10 +811,6 @@ impl MidiMonitor {
     }
 
     /// What to call one controller on a log line.
-    ///
-    /// Read off the fold rather than out of the desk's own controllers, so a line
-    /// and the row above it never disagree about a name — and a controller that
-    /// has since been removed keeps whatever the fold last called it.
     fn label(&self, controller: api::ControllerId) -> String {
         self.sources
             .iter()
@@ -897,10 +821,6 @@ impl MidiMonitor {
 
     /// What to call the port one line came in on, or nothing where it came over
     /// a link and has none.
-    ///
-    /// **On the line as well as the controller**, which is what answers *why is
-    /// nothing arriving* on a controller heard on two ports: the row says which
-    /// controller, and this says which of its ears spoke.
     fn ear(&self, port: api::PortId) -> Option<String> {
         if port.is_empty() {
             return None;
@@ -928,11 +848,6 @@ impl MidiMonitor {
 }
 
 /// What one control reads as.
-///
-/// A bend is signed about its centre, because that is what a wheel *is*: the
-/// number on the wire counts from zero and rest is the middle of it, so a
-/// reading of 8192 for a wheel nobody is touching is a reading that has to be
-/// worked out before it can be used.
 fn value_of(state: &api::MidiState) -> String {
     match state.control.kind {
         api::MidiControlKind::Bend => {
@@ -944,10 +859,6 @@ fn value_of(state: &api::MidiState) -> String {
 }
 
 /// How far along the bar the value sits, as the style that draws it.
-///
-/// Written as a percentage rather than measured, so it costs no layout read and
-/// follows the row's own width; a bend is measured from its centre for the
-/// reason [`value_of`] states.
 fn fill_of(state: &api::MidiState) -> String {
     let full = match state.control.kind {
         api::MidiControlKind::Bend => f64::from(api::BEND_CENTRE * 2 - 1),
@@ -959,11 +870,6 @@ fn fill_of(state: &api::MidiState) -> String {
 }
 
 /// The message as it arrived, and how much of it there was.
-///
-/// Everything a controller sends is three bytes, so the length only ever shows on a
-/// sysex — where the head is what somebody compares against a manual and the
-/// rest is a dump. A message that was cut says so rather than reading as a short
-/// one; see [`api::MIDI_EVENT_BYTES`].
 fn bytes(event: &api::MidiEvent) -> String {
     let mut out = String::new();
 
@@ -983,11 +889,6 @@ fn bytes(event: &api::MidiEvent) -> String {
 }
 
 /// When a message arrived, in the reader's own zone.
-///
-/// The browser is the one end that knows what that zone is, exactly as it is for
-/// a log line — and to the millisecond, because what is being read here is
-/// *order and spacing*: two messages a millisecond apart are one gesture, and
-/// two a second apart are two.
 fn clock(at: u64) -> String {
     let date = js_sys::Date::new(&JsValue::from_f64(at as f64));
 
