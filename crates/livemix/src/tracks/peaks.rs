@@ -1,22 +1,4 @@
 //! Where a take's waveform comes from, and the only place it is read.
-//!
-//! **One door, so there is one place the filesystem is touched.** Answering a
-//! lane's request is three things stitched together — read a summary, pick the
-//! level the zoom asked for, slice it to the stretch this take plays — and the
-//! first of those is a file open, a decode, and sometimes a whole WAV read to
-//! rebuild a sidecar that is missing. Spread across the websocket handler, that
-//! was disk work in the middle of the code that answers a socket, and no place
-//! to put a cache even if one were wanted.
-//!
-//! **And a cache is wanted.** A lane redraws whenever it is zoomed, scrolled or
-//! resized, and every one of those is the same file read again — a take's
-//! summary does not change, because nothing here ever rewrites a recording. The
-//! cache is therefore *only* a cache in the sense the rest of livemix uses the
-//! word: losing it costs a read, and holding it can never be wrong.
-//!
-//! It is bounded by **bytes** rather than by entries, because a summary is as
-//! long as the take: an hour of stereo is tens of megabytes and eight of them
-//! would be a cache larger than everything else the server holds put together.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -30,20 +12,12 @@ use crate::storage::Storage;
 use super::file::{self, Peaks};
 
 /// How much of the disk's waveforms is worth keeping in memory.
-///
-/// Sixty-four megabytes is about forty minutes of stereo at the finest level,
-/// which covers the takes a lane is being worked on and gives the rest up. Small
-/// against what an export holds and large against a redraw, which is the trade
-/// this is here to make.
 const CAPACITY: usize = 64 * 1024 * 1024;
 
 /// A take's waveform, at the resolution and over the window that was asked for.
 pub(crate) struct Window {
-    /// How many frames each pair covers, which is the level that answered.
     pub(crate) bucket: u32,
     pub(crate) channels: u8,
-    /// Which frame *of the recording* the first bucket begins at; see
-    /// [`api::SnippetPeaksResponse::origin`].
     pub(crate) origin: u64,
     pub(crate) min: Vec<f32>,
     pub(crate) max: Vec<f32>,
@@ -52,9 +26,6 @@ pub(crate) struct Window {
 /// Every summary read from the disk lately, newest last.
 #[derive(Default)]
 struct Held {
-    /// Keyed by the recording's file name, which is what a summary belongs to: a
-    /// cut leaves two takes over one file, and both are drawn from this one
-    /// entry.
     entries: VecDeque<(String, Arc<Peaks>)>,
     bytes: usize,
 }
@@ -62,8 +33,6 @@ struct Held {
 /// The disk side of a waveform, and what has been read from it lately.
 pub(crate) struct Cache {
     held: Mutex<Held>,
-    /// How many bytes of summary are worth holding; see [`CAPACITY`], which is
-    /// what every one of these is built with outside a test.
     capacity: usize,
 }
 
@@ -79,15 +48,6 @@ impl Default for Cache {
 
 impl Cache {
     /// The stretch of a take's waveform a lane asked for.
-    ///
-    /// `want` is the coarsest bucket the asker can draw with, and `from`/`to`
-    /// are the window it wants counted in buckets of the level that answers;
-    /// see [`api::SnippetPeaksRequest`].
-    ///
-    /// `None` for a recording with no file, one that cannot be read, and a
-    /// server with nowhere to keep recordings — all three are "there is no
-    /// waveform" rather than errors, and a lane draws a take with none as a flat
-    /// block rather than refusing to draw it.
     pub(crate) async fn window(
         &self,
         storage: Arc<dyn Storage>,
@@ -151,15 +111,6 @@ impl Cache {
 
     /// One recording's summary, from memory if it is there and from the disk if
     /// it is not.
-    ///
-    /// **Read on a blocking thread**, like every other file livemix opens: a
-    /// summary that has to be rebuilt reads the whole take, and doing that on
-    /// the runtime would stall every other socket while a lane drew itself.
-    ///
-    /// Two asks for the same missing file both read it, which is a read done
-    /// twice and never a wrong answer — a recording is never rewritten, so the
-    /// two reads are the same read. Holding a lock across the disk work to avoid
-    /// that would be the one thing this side may not do.
     async fn load(
         &self,
         storage: Arc<dyn Storage>,
@@ -231,10 +182,6 @@ impl Cache {
 }
 
 /// About how much memory one summary is holding.
-///
-/// The samples and nothing else — the two runs per level are all of it that is
-/// not a handful of words, and a byte count that tried to be exact would be a
-/// number nobody can check against a `Vec`'s own capacity anyway.
 fn weight(peaks: &Peaks) -> usize {
     peaks
         .levels
