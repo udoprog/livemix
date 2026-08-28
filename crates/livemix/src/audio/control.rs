@@ -1639,15 +1639,23 @@ mod tests {
         let mut feedback = super::Feedback::default();
 
         // What was said this cycle, or `None` for a cycle that said nothing —
-        // which is the distinction the whole mechanism turns on, and not one
-        // `published_events` can draw on its own: it holds the last publish
-        // until the next, and a port nobody wrote to is not written to at all.
+        // which is the distinction the whole mechanism turns on.
+        //
+        // **Read off the events rather than off a count of publishes**, and
+        // that is a consequence of the feedback port being a strip. It used to
+        // be a port of its own that was acquired only when it had something to
+        // carry, so "was it published to" answered this exactly. A strip is
+        // acquired and published every cycle whether or not it carries
+        // anything — so the count now answers *yes* forever, and what says
+        // whether the desk spoke is whether this cycle's publish held a message.
+        // `published_events` holds the last publish until the next, so after a
+        // cycle it is this cycle's.
         let mut settle = |rig: &mut Rig| {
-            let before = rig.publishes_on(0);
             super::deliver_feedback(&mut feedback, &mut rig.mixer, &state);
             rig.cycle().expect("cycle");
 
-            (rig.publishes_on(0) > before).then(|| rig.published_midi(0).to_vec())
+            let said = rig.published_midi(0).to_vec();
+            (!said.is_empty()).then_some(said)
         };
 
         // The first pass tells it where things are, whatever they are: a surface
@@ -1715,16 +1723,19 @@ mod tests {
         super::deliver_feedback(&mut feedback, &mut rig.mixer, &state);
         rig.cycle().expect("cycle");
 
+        // Whether the desk said anything back, which is what this test is
+        // about. Read off the events for the reason the test above reads them:
+        // a feedback port is a strip, so it is published to every cycle and the
+        // count cannot tell a message from a silence.
         let mut turn = |rig: &mut Rig, value: u8| {
             rig.feed_midi(0, &[(0, &[0xb0, 7, value])]);
             rig.cycle().expect("cycle");
 
-            let before = rig.publishes_on(0);
             super::deliver_surfaces(&mut feedback, &mut rig.mixer, &state);
             super::deliver_feedback(&mut feedback, &mut rig.mixer, &state);
             rig.cycle().expect("cycle");
 
-            rig.publishes_on(0) > before
+            !rig.published_midi(0).is_empty()
         };
 
         // Touched, which under pickup moves nothing: the first message after a

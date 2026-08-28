@@ -303,7 +303,7 @@ e2e::harness! {
         udp_settings_are_disabled_rather_than_hidden,
         a_udp_address_that_cannot_be_opened_says_so,
         the_traffic_window_says_when_nothing_has_been_heard,
-        the_traffic_window_lists_devices_that_have_said_nothing(graph),
+        the_traffic_window_lists_the_ports_it_listens_on(graph),
         traffic_is_grouped_by_the_device_that_sent_it(midi),
         the_log_narrows_to_one_source_and_back(midi),
         the_log_can_be_cleared_and_the_desk_forgets_it(midi),

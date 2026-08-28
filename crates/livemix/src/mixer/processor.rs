@@ -20,8 +20,8 @@ use crate::shared::{Health, Running, Transport as SharedTransport};
 use crate::spectrum::{SpectrumConfig, SpectrumEngine};
 
 use super::{
-    Acquire, Acquired, Analysis, BusData, BusId, Captures, ChannelIndex, Delivery, Ear, Format,
-    InputPort, Notes, OutputPort, Playbacks, PortChannel, PortIndex, Sidechains, SoloBus,
+    Acquire, Acquired, Analysis, BusData, BusId, Captures, ChannelIndex, Delivery, Ear, Events,
+    Format, InputPort, Notes, OutputPort, Playbacks, PortChannel, PortIndex, Sidechains, SoloBus,
     Taps, Transport, carries_events, entry, event_velocity, panic_into,
 };
 
@@ -156,6 +156,21 @@ pub(crate) struct Processor {
     /// is free. Nearly always empty: it holds something only between a channel
     /// being deleted and the next cycle.
     pub(crate) midi_pending: Vec<(usize, Notes)>,
+    /// What is waiting to go out to each feedback port, filled between cycles
+    /// and drained into that port's channel by the cycle.
+    ///
+    /// **A buffer of its own, because an output channel's events do not
+    /// survive the start of a cycle.** `PortChannel::begin` calls
+    /// `Events::begin` on every acquired channel, which is right — what a
+    /// channel publishes is what this cycle put there — and it means anything
+    /// pushed straight into it from the control plane is wiped before it is
+    /// published. That is a silence with no error in it: the port is acquired,
+    /// the publish succeeds, and it carries nothing.
+    ///
+    /// So what `tell` writes is held here and merged in *after* the begin. A
+    /// `Vec` walked linearly for the reason `ears` is: a desk has a surface or
+    /// two.
+    pub(crate) told: Vec<(ApiPortId, Events)>,
     /// What each control port has heard this cycle; see [`Ear`].
     ///
     /// A `Vec` walked linearly rather than a map, because a desk has a control
@@ -486,6 +501,7 @@ impl Processor {
             midi_panic: false,
             midi_pending: Vec::new(),
             ears: Vec::new(),
+            told: Vec::new(),
             inputs: Vec::new(),
             outputs: Vec::new(),
             buses: Vec::new(),
@@ -1751,34 +1767,42 @@ impl Processor {
     /// its own bookkeeping against: a value it believes it has sent and has not
     /// would be a fader that never gets told again.
     ///
-    /// **Straight into the port's own accumulator**, which is where the mouth's
-    /// separate buffer went. A feedback port is a MIDI output strip, so the
-    /// ordinary output pass acquires it and publishes what is waiting; a buffer
-    /// of its own beside that would be a second queue on one port, published by
-    /// two paths, that could disagree about what had gone out.
-    ///
-    /// Safe to push between cycles for the reason the ear is safe to drain
-    /// there: an output channel's events are committed as they are published
-    /// and never begun afresh, so what is queued now leads the next cycle.
+    /// **Held until the cycle has begun, not pushed straight at the channel.**
+    /// A feedback port is a MIDI output strip, so the ordinary output pass
+    /// acquires it and publishes what its channel holds — but that pass calls
+    /// `PortChannel::begin` first, which empties the channel's events. A
+    /// message written into the channel from here would be wiped before it went
+    /// anywhere, and nothing would say so: the port is acquired, the publish
+    /// succeeds and it carries nothing. See [`Processor::told`].
     #[cfg_attr(
         not(any(unix, test, feature = "bench")),
         allow(dead_code, reason = "only a graph has a port to speak on")
     )]
     pub(crate) fn tell(&mut self, port: ApiPortId, data: &[u8]) -> bool {
-        let Some(out) = self
+        // Only where there is something to say it on, which is what the caller
+        // compares its own bookkeeping against: a value it believes it has sent
+        // and has not would be a fader that never gets told again.
+        let carries = self
             .outputs
-            .iter_mut()
+            .iter()
             .find(|d| d.id == port)
-            .and_then(|d| d.channels.first_mut())
-        else {
-            return false;
-        };
+            .and_then(|d| d.channels.first())
+            .is_some_and(|c| carries_events(c.format));
 
-        if !carries_events(out.format) {
+        if !carries {
             return false;
         }
 
-        out.events.push(super::ear::told(data));
+        let events = match self.told.iter_mut().find(|(held, _)| *held == port) {
+            Some((_, events)) => events,
+            None => {
+                self.told.push((port, Events::default()));
+                let (_, events) = self.told.last_mut().expect("just pushed");
+                events
+            }
+        };
+
+        events.push(super::ear::told(data));
         true
     }
 
@@ -2000,6 +2024,7 @@ impl Processor {
         let Processor {
             outputs,
             output_channels,
+            told,
             window,
             ..
         } = self;
@@ -2103,6 +2128,29 @@ impl Processor {
         // provably silent: nothing routed in, nothing to publish to.
         for d in outputs.iter_mut() {
             d.ready = d.fed || d.channels.iter().any(|c| c.active);
+
+            // **What the control plane queued for a feedback port, merged in
+            // after every channel has begun** — which is the whole reason it
+            // was queued rather than written straight at the channel. A
+            // `begin` empties the events, so anything put there between cycles
+            // would go out as a publish carrying nothing.
+            //
+            // Taken whether or not the port is ready, and only *given* to a
+            // ready one: a message to a surface nothing can reach is stale by
+            // the next pass anyway, and holding it would be a queue that grows
+            // for as long as the cable is out.
+            if let Some((_, queued)) = told.iter_mut().find(|(port, _)| *port == d.id) {
+                if d.ready
+                    && let Some(c) = d.channels.first_mut()
+                    && carries_events(c.format)
+                {
+                    for event in queued.iter() {
+                        c.events.push(event);
+                    }
+                }
+
+                queued.begin();
+            }
 
             if !d.ready {
                 continue;

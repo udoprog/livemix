@@ -470,21 +470,28 @@ pub async fn the_log_can_be_cleared_and_the_desk_forgets_it(
 /// The MIDI tab of the settings window: what the graph is offering, the press
 /// that names one of them, and the rows of what has been named.
 const MIDI_TAB: &str = "[data-test='settings-tab-midi']";
-/// **The traffic window lists what the desk can *see*, not only what has
+/// **The traffic window lists what the desk can *hear on*, not only what has
 /// spoken.**
 ///
-/// An empty window used to have four readings and no way to tell them apart:
-/// nothing connected, the wrong role, named but unplugged, or a surface that is
-/// named and silent. Only the last is a fault. The log says what has *arrived*;
-/// the list says what is *there*, and it is the second that makes the first
-/// legible.
+/// An empty window has several readings and no way to tell them apart: no
+/// control port at all, one whose rule names hardware that is not plugged in,
+/// one fed over a link and waiting, or one that is patched and simply silent.
+/// Only the last is a fault. The log says what has *arrived*; the list says
+/// what is *there*, and it is the second that makes the first legible.
 ///
-/// The connect press is the point of the item rather than a convenience: the
-/// shortest path from "I plugged something in" to "livemix is hearing it" ran
-/// through the settings page, which is not where somebody looking at an empty
-/// traffic window is.
+/// **It lists control ports, where it used to list devices**, and the change is
+/// the item: what this window shows is what arrives on a control port, so what
+/// it has to list is the control ports. It leaned on the device *role* to say
+/// which rows it would never show, and there is no role — every row it drew
+/// would have read "never appears here".
+///
+/// **And there is no add press on it any more, which is the other half.** A
+/// control port is a port of the desk: it is made where ports are made, which
+/// is the routing matrix and the strip rail. An offer to conjure one from this
+/// window would be a second door onto the same thing, free to disagree with the
+/// first. The empty state says where the door is instead.
 #[tracing::instrument(skip_all)]
-pub async fn the_traffic_window_lists_devices_that_have_said_nothing(
+pub async fn the_traffic_window_lists_the_ports_it_listens_on(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -495,32 +502,25 @@ pub async fn the_traffic_window_lists_devices_that_have_said_nothing(
     // window, and it is the blank this list exists to explain.
     driver.find_one_by(SILENT).await?;
 
-    // Nothing named yet, which is what makes the count after the press mean
-    // something.
+    // And the list half says *why*: this desk has no control port, so there is
+    // nothing for a surface to be patched into. A row here would be the window
+    // claiming to listen on something.
     driver.wait_count(TRAFFIC_ROW, 0).await?;
+    driver.wait_count(TRAFFIC_NONE, 1).await?;
 
-    // The hardware is there and the window now says so, through the same
-    // control the settings page uses.
-    driver.find_one_by(TRAFFIC_ADD).await?.click().await?;
-    driver
-        .wait_texts(TRAFFIC_OFFER, [Session::THROUGH, Session::KEYBOARD])
-        .await?;
-
-    // The keyboard is the second offer, as on the settings page.
-    driver.press_nth(TRAFFIC_OFFER, 1).await?;
-
-    // Named from here, and gone from the offers: one device, not two, which is
-    // what a second list writing its own answer would have got wrong.
-    driver.wait_texts(TRAFFIC_ROW, [Session::KEYBOARD]).await?;
-    driver.find_one_by(TRAFFIC_ADD).await?.click().await?;
-    driver.wait_texts(TRAFFIC_OFFER, [Session::THROUGH]).await?;
+    // No press to make one from here, which is the point: it is made where
+    // ports are made.
+    driver.wait_count(TRAFFIC_ADD, 0).await?;
 
     Ok(())
 }
 
 const TRAFFIC_ROW: &str = "[data-test='midi-devices-row'] .form-label";
+/// What stands where the rows would, on a desk with no control port on it.
+const TRAFFIC_NONE: &str = "[data-test='midi-devices-none']";
+/// The press that used to name a device from this window. Asserted *absent*
+/// now; see the test above.
 const TRAFFIC_ADD: &str = "[data-test='midi-devices-add']";
-const TRAFFIC_OFFER: &str = "[data-test='midi-devices-add-row']";
 
 /// Naming a device is a press that opens a menu now, in both windows, so a test
 /// that used to read a row and press the button on it opens the menu, reads the
