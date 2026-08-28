@@ -28,7 +28,7 @@ use musli::{Decode, Encode};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Flow, auto_color};
+use crate::components::{Flow, auto_color, controllers};
 use crate::ui::{GraphFilter, WindowKind};
 
 use crate::l10n::L10n;
@@ -137,14 +137,22 @@ impl Group {
 
     /// How long the run this group is ordered within is, counted over exactly
     /// what [`StripKey::index`] counts positions in.
+    ///
+    /// **Which is the run the mixer draws, not every port of that side.** A
+    /// controller's ports are not strips (see `Mix::view`), and a length that
+    /// counted them would put the last place on a page past the end of it.
     pub(crate) fn run_len(self, global: &Global) -> usize {
         match self {
-            Group::Ports(direction) => global
-                .ports()
-                .borrow()
-                .values()
-                .filter(|p| p.direction == direction)
-                .count(),
+            Group::Ports(direction) => {
+                let owned = controllers::owned_ports(global);
+
+                global
+                    .ports()
+                    .borrow()
+                    .values()
+                    .filter(|p| p.direction == direction && !owned.contains(&p.id))
+                    .count()
+            }
             Group::Buses => global.buses().borrow().values().count(),
             Group::Dcas => global.dcas().borrow().values().count(),
         }
@@ -301,14 +309,22 @@ impl StripKey {
 
     /// Where this strip stands within its own run, counting only the strips it
     /// is ordered against.
+    ///
+    /// **A controller's ports are not among them**, and this has to agree with
+    /// [`Group::run_len`] and with the predicate `Global::reorder_port` moves a
+    /// port within, or a drag past one of them lands a place out.
     pub(crate) fn index(self, global: &Global) -> Option<usize> {
         match self {
-            StripKey::Port(direction, port_id) => global
-                .ports()
-                .borrow()
-                .values()
-                .filter(|p| p.direction == direction)
-                .position(|p| p.id == port_id),
+            StripKey::Port(direction, port_id) => {
+                let owned = controllers::owned_ports(global);
+
+                global
+                    .ports()
+                    .borrow()
+                    .values()
+                    .filter(|p| p.direction == direction && !owned.contains(&p.id))
+                    .position(|p| p.id == port_id)
+            }
             StripKey::Bus(bus_id) => global
                 .buses()
                 .borrow()

@@ -1728,8 +1728,10 @@ mod tests {
         // The feedback port removed: there is nothing to say it on, and what
         // would have been said is dropped rather than queued against a port
         // that is not there. Removing it is what switching the motors off *is*
-        // now — there is no flag for it, only the port.
-        state.remove_port(mouth_id);
+        // now — there is no flag for it, only the port. Retired rather than
+        // removed, which is the *desk's* call and the only one a controller's
+        // port answers to; see `SharedState::remove_port`.
+        state.retire_port(mouth_id);
         state.apply_control(control, 0);
         assert_eq!(settle(&mut rig), None, "it spoke with nothing to speak on");
     }

@@ -738,6 +738,25 @@ impl<'a> SharedState<'a> {
 
     /// Set one application-level JSON configuration value.
     pub(crate) fn set_config(&self, key: ConfigKey, value: Value) {
+        self.set_config_inner(key, value, self.origin);
+    }
+
+    /// Store a row the *desk* decided on, and tell everybody.
+    ///
+    /// **The counterpart of [`SharedState::retire_port`], for the same reason.**
+    /// An ordinary write is reported to everyone *but* the client that asked,
+    /// which is right for a row that client wrote and wrong for one the desk
+    /// wrote back at it: a browser that presses "make a controller" sends a row
+    /// with no ports on it, and the identifiers the desk draws come back on that
+    /// same key. Excluded from its own answer, the browser that pressed is the
+    /// one place a controller goes on looking portless — so it draws its ports
+    /// as anonymous strips and its patchbay column under the wrong name, until
+    /// something else makes it reload.
+    pub(crate) fn restate_config(&self, key: ConfigKey, value: Value) {
+        self.set_config_inner(key, value, ChannelId::NONE);
+    }
+
+    fn set_config_inner(&self, key: ConfigKey, value: Value, origin: ChannelId) {
         {
             let mut config = self.inner.config.lock();
 
@@ -787,7 +806,7 @@ impl<'a> SharedState<'a> {
             config.insert(key, value);
         }
 
-        self.notify(ClientEvent::ConfigChanged(key));
+        self.inner.notify(origin, ClientEvent::ConfigChanged(key));
     }
 
     /// Forget one application-level configuration value.
@@ -1693,6 +1712,24 @@ impl<'a> SharedState<'a> {
 
     /// Store one of a port's configuration values.
     pub(crate) fn set_port_config(&self, port_id: PortId, key: ConfigKey, value: Value) {
+        self.set_port_config_inner(port_id, key, value, self.origin);
+    }
+
+    /// Store one the *desk* decided on, and tell everybody; see
+    /// [`SharedState::restate_config`], which this is the port-shaped half of.
+    /// A controller's ports are named after it, and the browser that renamed the
+    /// controller must not be the one place the name does not land.
+    pub(crate) fn restate_port_config(&self, port_id: PortId, key: ConfigKey, value: Value) {
+        self.set_port_config_inner(port_id, key, value, ChannelId::NONE);
+    }
+
+    fn set_port_config_inner(
+        &self,
+        port_id: PortId,
+        key: ConfigKey,
+        value: Value,
+        origin: ChannelId,
+    ) {
         {
             let mut ports = self.inner.ports.lock();
 
@@ -1705,7 +1742,8 @@ impl<'a> SharedState<'a> {
             }
         }
 
-        self.notify(ClientEvent::PortConfigChanged(port_id, key));
+        self.inner
+            .notify(origin, ClientEvent::PortConfigChanged(port_id, key));
     }
 
     /// Set a port's channel layout.
@@ -1726,10 +1764,21 @@ impl<'a> SharedState<'a> {
 
     /// Remove the given port, on behalf of the client that asked.
     ///
-    /// The removal is reported to every *other* client, because the one that
+    /// **A controller's port is not a client's to remove.** It was never made by
+    /// hand and nothing names it but the controller, so a removal here is not a
+    /// port going away: `reconcile_controller_ports` draws another under a fresh
+    /// identifier on the next pass, and what the press actually did was renumber
+    /// something invisible. Refused rather than merely un-offered, because the
+    /// press is one of several and the answer is the same for all of them.
+    ///
+    /// Anything else is reported to every *other* client, because the one that
     /// asked has taken the strip off its own model already; see
     /// [`SharedState::notify`].
     pub(crate) fn remove_port(&self, port_id: PortId) {
+        if !self.controllers_of(port_id).is_empty() {
+            return;
+        }
+
         self.remove_port_inner(port_id, self.origin);
     }
 
@@ -2095,10 +2144,20 @@ impl<'a> SharedState<'a> {
     }
 
     /// Reorder the given port.
+    ///
+    /// **A controller's ports are not in the run.** They are not strips, so
+    /// nothing can drag one and nothing can be dragged past one — and the delta
+    /// arriving here was measured by the browser over the run it draws, which
+    /// leaves them out. Counting them would move a port one place per controller
+    /// standing between the two ends of the drag.
     pub(crate) fn reorder_port(&self, port_id: PortId, delta: i32) {
         let Ok(delta) = isize::try_from(delta) else {
             return;
         };
+
+        // Read before the ports are locked, since it takes the config lock and
+        // that is the order every other pass takes the two in.
+        let owned = self.controller_ports();
 
         let mut ports = self.inner.ports.lock();
 
@@ -2108,7 +2167,7 @@ impl<'a> SharedState<'a> {
 
         let mut sort = ports
             .values()
-            .filter(|p| p.direction == direction)
+            .filter(|p| p.direction == direction && !owned.contains(&p.id))
             .map(|p| (p.order, p.id))
             .collect::<Vec<_>>();
 

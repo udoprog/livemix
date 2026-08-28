@@ -18,6 +18,7 @@ use crate::l10n::{L10n, args};
 use crate::state::{Bus, ById, Change, Listener, Port};
 use crate::ui::{
     ContextMenu, OpenWindows, Opened, RoutingAxis, RoutingFilter, RoutingKind, RoutingKinds,
+    WindowKind,
 };
 
 /// One tick of the matrix: the two ends it joins, and which channel of each, or
@@ -1978,6 +1979,14 @@ impl Routing {
 
         let link = ctx.link();
 
+        // **A controller's line is the controller's, not its port's.** The port
+        // was drawn by the desk and is named, coloured and unmade by the
+        // controller alone, so a dialog offering to rename it and a press
+        // offering to remove it are both about a thing nobody made: the removal
+        // is refused by the server and the next reconcile pass would draw
+        // another anyway.
+        let owned = matches!(end, End::Port(id) if controllers::is_connected(&self.global, id));
+
         // **Where the thing on this line is set up.** A port and a bus have a
         // settings dialog of their own, which is the same one their strip's cog
         // opens; a controller is set up on the controllers page, which is that page
@@ -1985,6 +1994,10 @@ impl Routing {
         let open_windows = self.open_windows.clone();
 
         let settings: Callback<MouseEvent> = match end {
+            End::Port(_) if owned => link.batch_callback(move |_: MouseEvent| {
+                open_windows.show(WindowKind::Controllers);
+                vec![Msg::LineMenu(None)]
+            }),
             End::Port(id) => {
                 let target = ConfigTarget::Port(id);
                 link.batch_callback(move |_: MouseEvent| {
@@ -2026,15 +2039,17 @@ impl Routing {
                         <span>{self.l10n.text("routing-line-config")}</span>
                     </button>
 
-                    <button
-                        type="button"
-                        class="menu-option"
-                        data-test="routing-line-remove"
-                        onclick={link.callback(move |_: MouseEvent| Msg::RemoveEnd(end))}
-                    >
-                        <span class="icon trash" aria-hidden="true" />
-                        <span>{self.l10n.text("routing-line-remove")}</span>
-                    </button>
+                    if !owned {
+                        <button
+                            type="button"
+                            class="menu-option"
+                            data-test="routing-line-remove"
+                            onclick={link.callback(move |_: MouseEvent| Msg::RemoveEnd(end))}
+                        >
+                            <span class="icon trash" aria-hidden="true" />
+                            <span>{self.l10n.text("routing-line-remove")}</span>
+                        </button>
+                    }
                 </div>
             </ContextMenu>
         }

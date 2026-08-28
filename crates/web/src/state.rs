@@ -4581,12 +4581,19 @@ impl Global {
     /// Move a port by a signed number of places within its own group.
     #[inline]
     pub(crate) fn reorder_port(&self, direction: Direction, port_id: PortId, delta: i32) {
+        // **The run is the mixer's, so a controller's ports are not in it.**
+        // They have no strip to drag and no place to be dragged past, and the
+        // delta arriving here was measured over the run that *is* drawn
+        // (`StripKey::index`) -- so counting them would move a port one place
+        // per controller sitting between the two ends of the drag. The server
+        // leaves them out of the same run for the same reason.
+        let owned = crate::components::controllers::owned_ports(self);
+
         // Applied here as it goes; see `set_port_analyze`. A strip only orders
         // against its own side, which is what the server sorts too.
-        let changed = self
-            .ports()
-            .borrow_mut()
-            .reorder(port_id, delta, |port| port.direction == direction);
+        let changed = self.ports().borrow_mut().reorder(port_id, delta, |port| {
+            port.direction == direction && !owned.contains(&port.id)
+        });
 
         if changed {
             self.order_changed();

@@ -88,16 +88,13 @@ pub async fn a_learned_control_ends_up_mapped(
 
     driver.find_one_by(EDIT).await?.click().await?;
     driver.find_one_by(ADD_INPUT).await?.click().await?;
-    // **A delta, not a total.** This session asked for controllers, and a
-    // controller owns a MIDI input: the desk already has theirs before this
-    // adds one of its own.
+    // **A delta, not a total.** What a fresh desk ships with is not this test's
+    // to state, and the one strip that matters here is the one added above.
     driver.wait_count(PORT_STRIP, before_strips + 1).await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
-    // **The strip this test made, not the first one on the desk.** This session
-    // asked for controllers, and a controller owns a MIDI input: there are
-    // strips here that belong to them, and the one being mapped is the one
-    // added above.
+    // **The strip this test made, not the first one on the desk**, which is the
+    // one at the end of the run the desk already had.
     let mutes = driver.find_all(By::Css(PORT_MUTE)).await?;
 
     mutes
@@ -209,16 +206,13 @@ pub async fn a_mapping_that_can_never_fire_says_so(
 
     driver.find_one_by(EDIT).await?.click().await?;
     driver.find_one_by(ADD_INPUT).await?.click().await?;
-    // **A delta, not a total.** This session asked for controllers, and a
-    // controller owns a MIDI input: the desk already has theirs before this
-    // adds one of its own.
+    // **A delta, not a total.** What a fresh desk ships with is not this test's
+    // to state, and the one strip that matters here is the one added above.
     driver.wait_count(PORT_STRIP, before_strips + 1).await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
-    // **The strip this test made, not the first one on the desk.** This session
-    // asked for controllers, and a controller owns a MIDI input: there are
-    // strips here that belong to them, and the one being mapped is the one
-    // added above.
+    // **The strip this test made, not the first one on the desk**, which is the
+    // one at the end of the run the desk already had.
     let mutes = driver.find_all(By::Css(PORT_MUTE)).await?;
 
     mutes

@@ -83,8 +83,14 @@
         color: $primary-color;
     }
 
+    // **A height, or there is no plus.** `.icon` is `height: 100%` and sized
+    // entirely by what holds it (`_icons.scss`), and a flex item's percentage
+    // height against an auto-height line resolves to nothing — so a ghost that
+    // only set the colour drew a dashed strip with an invisible glyph in it.
+    // The same 1em `.matrix-ghost` gives its own.
     .icon {
         --icon-color: currentColor;
+        height: 1em;
     }
 }
 

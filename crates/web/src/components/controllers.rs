@@ -6,13 +6,20 @@
 //! three were about to work it out separately, which is how one decision stops
 //! being one — the same fault `midi_devices` was written to end.
 //!
-//! # A port is a control port because a connection says so
+//! # A port is a control port because a controller owns it
 //!
-//! There is no flag to read. A MIDI port named by some controller's connection
-//! is that controller's; one named by none is an ordinary MIDI channel. Which side
-//! it is on is the port's own direction, so nothing here stores a copy of it.
+//! There is no flag to read and no join to walk. A controller *is* an input
+//! port, and an output one too when it asks for feedback; a MIDI port no
+//! controller owns is an ordinary MIDI channel. Which side a port is on is the
+//! controller's own answer ([`side`]), so nothing here stores a copy of it.
+//!
+//! **Which is why it is not a strip.** A controller carries nothing that is
+//! mixed, so it has no fader, no place in the mixer's run and no press that
+//! takes it off the desk: it is drawn where it is *patched* (the patchbay, the
+//! matrix) and set up on its own page. The desk names its ports after it, so
+//! everything reading `port.name` says the controller without knowing the word.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use api::{Controller, ControllerId, Direction, MidiProtocol, PortId, Style};
@@ -82,6 +89,19 @@ pub(crate) fn is_subscribed(global: &Global, controller: ControllerId) -> bool {
 /// control or feedback port.
 pub(crate) fn is_connected(global: &Global, port: PortId) -> bool {
     owner(global, port).is_some()
+}
+
+/// Every port every controller owns, as one set.
+///
+/// **Asked once where [`is_connected`] would be asked per port.** The mixer
+/// walks its ports four times over in a render and orders them a fifth, and each
+/// of those has to leave a controller's ports out; asking one port at a time
+/// decodes every controller row again for each of them.
+pub(crate) fn owned_ports(global: &Global) -> HashSet<PortId> {
+    controllers(global)
+        .into_iter()
+        .flat_map(|(_, held)| held.ports().collect::<Vec<_>>())
+        .collect()
 }
 
 /// Which controller owns one port, if any does.
@@ -714,7 +734,18 @@ impl Controllers {
                         class={classes!("btn", held.feedback.then_some("btn-primary"))}
                         data-test="controller-feedback"
                         aria-pressed={held.feedback.to_string()}
-                        title={self.l10n.text("controllers-feedback-hint")}
+                        // **What is true now, not what the press is about.**
+                        // The only wording this toggle has is its tooltip, and a
+                        // glyph that reads the same either way leaves "whether
+                        // it is told" as the answer to "is it?".
+                        //
+                        // A literal in each arm because the l10n suite reads the
+                        // keys the code asks for out of the source, and cannot
+                        // see one that is worked out.
+                        title={match held.feedback {
+                            true => self.l10n.text("controllers-feedback-on"),
+                            false => self.l10n.text("controllers-feedback-off"),
+                        }}
                         onclick={link.callback(move |_: MouseEvent| {
                             Msg::SetFeedback(id, !feedback)
                         })}

@@ -8,7 +8,7 @@ use crate::Global;
 use crate::components::mix_view::{PAGE_ALL, PAGE_SIZES};
 use crate::components::{
     ColorInput, Feeding, Flow, Group, Landing, MixConfig, MixView, MixViewId, Strip, StripKey,
-    StripTarget, TextInput,
+    StripTarget, TextInput, controllers,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener, Port};
@@ -369,13 +369,22 @@ impl Component for Mix {
             let ports = self.global.ports().borrow();
             let group = Group::Ports(direction);
 
+            // **A controller is not a channel of the desk.** It owns its ports
+            // and carries nothing that is mixed, so a fader, a mute and a place
+            // in the run are all answers to questions it does not raise -- and
+            // the strip drew it anonymously anyway, being named after the side
+            // it is on. Where it *is* drawn is the patchbay it is patched on and
+            // the page it is made on. Left out of every run below for the same
+            // reason, so paging and dragging count what is on screen.
+            let owned = controllers::owned_ports(&self.global);
+
             // A hidden strip is drawn while the surface is unlocked, marked, and
             // gone once it is locked again. Filtering before paging so that a
             // locked page holds the strips it shows rather than gaps where the
             // hidden ones were.
             let of_direction = ports
                 .values()
-                .filter(|p| p.direction == direction)
+                .filter(|p| p.direction == direction && !owned.contains(&p.id))
                 .filter(|p| editing || config.shows(StripKey::Port(direction, p.id)))
                 .collect::<Vec<_>>();
 
@@ -633,10 +642,11 @@ impl Mix {
     fn send_strips(&self, ctx: &Context<Self>, bus: &crate::state::Bus) -> Vec<Html> {
         let editing = self.view.editing(ctx.props().view);
         let ports = self.global.ports().borrow();
+        let owned = controllers::owned_ports(&self.global);
 
         let mut sending = ports
             .values()
-            .filter(|p| p.direction == Direction::Input)
+            .filter(|p| p.direction == Direction::Input && !owned.contains(&p.id))
             .filter(|p| editing || bus.inputs.get(&p.id).is_some_and(|input| input.enabled))
             .collect::<Vec<_>>();
 
@@ -845,10 +855,11 @@ impl Mix {
     ) -> Vec<PortId> {
         let editing = self.view.editing(ctx.props().view);
         let ports = self.global.ports().borrow();
+        let owned = controllers::owned_ports(&self.global);
 
         let mut of_direction = ports
             .values()
-            .filter(|p| p.direction == direction)
+            .filter(|p| p.direction == direction && !owned.contains(&p.id))
             .filter(|p| editing || wired(p))
             .map(|p| (p.order, p.id))
             .collect::<Vec<_>>();
@@ -872,10 +883,11 @@ impl Mix {
     fn ride_strips(&self, ctx: &Context<Self>, dca: &crate::state::Dca) -> Vec<Html> {
         let editing = self.view.editing(ctx.props().view);
         let ports = self.global.ports().borrow();
+        let owned = controllers::owned_ports(&self.global);
 
         let mut ridden = ports
             .values()
-            .filter(|p| p.direction == Direction::Input)
+            .filter(|p| p.direction == Direction::Input && !owned.contains(&p.id))
             .filter(|p| editing || dca.targets.contains(&api::DcaTarget::Port { id: p.id }))
             .collect::<Vec<_>>();
 

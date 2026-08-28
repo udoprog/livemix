@@ -1048,16 +1048,31 @@ const CONTROLLERS_CLOSE: &str =
     "//*[@data-window='controllers']//*[@data-test='window-close']";
 const CONTROLLER_REMOVE_CONFIRM: &str = "[data-test='controller-remove-confirm']";
 
-/// **A controller is made empty and given its ports afterwards**, which is the
-/// gesture the page is built around: a controller can be named before its
-/// hardware is plugged in, because it is named rather than found.
+/// A source line of the matrix, which is where an input port stands. The
+/// destination half is `TO_LINE`, above.
+const FROM_LINE: &str = "[data-test='routing-line'][data-axis='from']";
+
+/// What the controller made below is called, which is what its ports are drawn
+/// under once it owns them.
+const CONTROLLER_NAMED: &str = "Minilab";
+
+/// **A controller is not a strip, and its ports are named after it.**
 ///
-/// The two sides are joined independently and each connection carries its own
-/// protocol, so this joins one port as plain MIDI and reads the mark back.
+/// A controller owns a MIDI input and, with feedback on, an output — but it is
+/// not a channel of the desk: nothing it carries is mixed, so a fader, a mute
+/// and a place in the run are answers to questions it does not raise. It stood
+/// in the mixer all the same, twice over for a motorised one, under the name the
+/// side gave it ("Input 3") and in a colour nobody chose.
 ///
-/// **And detaching leaves the port on the desk**, which is the half that is
-/// easy to get wrong in the obvious direction: a page that removed the port
-/// with the connection would pass a test that only counted the connections.
+/// So the count of strips must not move as a controller is made, given motors
+/// and taken away. **Which is the assertion that is easy to pass by accident**,
+/// a desk that made no ports at all passing it just as well — so the other half
+/// is where the ports actually are: a patchbay column apiece, drawn under the
+/// controller's own name, appearing and going with the switch that owns them.
+///
+/// The window is closed to look and opened again to press, because the
+/// controllers window docks over the mixer and only the front window of a box is
+/// drawn. That is what a hand does too.
 #[tracing::instrument(skip_all)]
 pub async fn a_controller_is_made_empty_and_given_its_ports(
     driver: &mut TestDriver,
@@ -1065,11 +1080,6 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    // **Counted as strips, with the window put away between times.** A port a
-    // controller owns is a port of the desk, so the mixer is where it shows —
-    // and the controllers window docks over the mixer, where only the front
-    // window of a box is drawn. So the window is closed to look and opened
-    // again to press, which is what a hand does too.
     let before_strips = driver.find_all(By::Css(PORT_STRIPS)).await?.len();
 
     driver.open_window("toolbar-controllers").await?;
@@ -1082,24 +1092,48 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
     // goes after everything already there.
     let mine = before;
 
-    // It has a name field, drawn by its identifier until somebody types one.
+    // Named, because the name is what its ports are drawn under and an unnamed
+    // controller is drawn by an identifier that would tell this nothing.
     driver.wait_count(CONTROLLER_NAME, before + 1).await?;
+
+    driver
+        .find_all(By::Css(CONTROLLER_NAME))
+        .await?
+        .get(mine)
+        .context("the controller just made had no name field")?
+        .send_keys("Minilab\u{e007}")
+        .await?;
 
     // Feedback switched on gives it an output too, which is what makes a
     // controller an output port as well as an input one.
     driver.press_nth(CONTROLLER_FEEDBACK, mine).await?;
 
-    // **And it has both its ports**, which is the whole of what owning them
-    // means: nobody made either and nobody joined them.
     driver
         .find_one_by(By::XPath(CONTROLLERS_CLOSE))
         .await?
         .click()
         .await?;
     driver.wait_page("page-mix").await?;
-    driver.wait_count(PORT_STRIPS, before_strips + 2).await?;
 
-    // And switched off again, the feedback port goes with it. There is no flag
+    // **Two ports made, and not one strip.** Waited on rather than read once, so
+    // this is not measuring a redraw that has not happened yet.
+    driver
+        .wait_until("the mixer to settle with no strip for the controller", async || {
+            Ok(driver.find_all(By::Css(PORT_STRIPS)).await?.len() == before_strips)
+        })
+        .await?;
+
+    // And they are on the matrix, one line on each axis, **under the
+    // controller's own name rather than the port's** -- which is the other half
+    // of this: the desk draws the port, so the desk names it, and a line reading
+    // "Input 5" is a controller nobody can find.
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    named(driver, FROM_LINE, 1, "made").await?;
+    named(driver, TO_LINE, 1, "given motors").await?;
+
+    // Switched off again, the feedback port goes with it. There is no flag
     // anywhere else that could disagree about whether it has motors.
     driver.open_window("toolbar-controllers").await?;
     driver.press_nth(CONTROLLER_FEEDBACK, mine).await?;
@@ -1109,8 +1143,10 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
         .await?
         .click()
         .await?;
-    driver.wait_page("page-mix").await?;
-    driver.wait_count(PORT_STRIPS, before_strips + 1).await?;
+
+    driver.open_window("toolbar-routing").await?;
+    named(driver, TO_LINE, 0, "had its motors switched off").await?;
+    named(driver, FROM_LINE, 1, "kept the ear it hears on").await?;
 
     // **Removing it takes its ports with it**, which is the other half: they
     // were made for it and nothing else ever read them, so a port left behind
@@ -1132,9 +1168,30 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
         .await?
         .click()
         .await?;
-    driver.wait_page("page-mix").await?;
-    driver.wait_count(PORT_STRIPS, before_strips).await?;
+
+    driver.open_window("toolbar-routing").await?;
+    named(driver, FROM_LINE, 0, "was removed").await?;
 
     Ok(())
+}
+
+/// How many lines of one axis are named after the controller, waited for rather
+/// than read: every one of these follows a press that has to reach the desk and
+/// come back.
+async fn named(driver: &TestDriver, line: &str, want: usize, after: &str) -> Result<()> {
+    driver
+        .wait_until(
+            &format!("{want} lines named after the controller, once it {after}"),
+            async || {
+                let names = driver.find_all_texts(By::Css(line)).await?;
+                let named = names
+                    .iter()
+                    .filter(|name| name.contains(CONTROLLER_NAMED))
+                    .count();
+
+                Ok(named == want)
+            },
+        )
+        .await
 }
 

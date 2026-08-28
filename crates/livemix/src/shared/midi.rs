@@ -21,11 +21,13 @@
 //! right-clicked, and a controller with a clock on it is never quiet for
 //! long. So arming is a thing that lapses; see [`LEARN_TIMEOUT`].
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use api::{
-    ControlAddress, Controller, ControllerId, Direction, MachineId, McuControl, MidiBindingId,
-    MidiMapping, MidiMode, MidiProtocol, PortId, Signal, Subscription, Takeover, Trigger,
+    ConfigField, ControlAddress, Controller, ControllerId, Direction, MachineId, McuControl,
+    MidiBindingId, MidiMapping, MidiMode, MidiProtocol, PortId, Signal, Subscription, Takeover,
+    Trigger,
 };
 
 use super::{ClientEvent, SharedState};
@@ -303,47 +305,138 @@ impl SharedState<'_> {
     /// at the moment it goes, because that is the only moment anything knows
     /// which ports were its: ownership is written on the controller, so a sweep
     /// afterwards would be looking for a fact that left with the row.
+    ///
+    /// **And it names them, which is the whole of what "a controller *is* a
+    /// port" means to everything that draws one.** The identifiers were the
+    /// desk's from the start and the name was nobody's, so a controller stood on
+    /// the matrix and in a settings dialog as "Input 3" in a colour it had never
+    /// been given. Restated here rather than substituted where it is drawn: the
+    /// patchbay already looks its column's owner up, and asking every other
+    /// reader of `port.name` to learn the word "controller" is the same decision
+    /// made again once per window and once more for the CLI.
     pub(crate) fn reconcile_controller_ports(&self) {
+        let subscribed = self.subscribed_controllers();
+
         for (id, held) in self.controllers() {
             let mut moved = held.clone();
 
-            if !self.has_midi_port(held.control, Direction::Input) {
-                moved.control = Some(self.add_port(Direction::Input, api::Kind::Mono, Signal::Midi));
-            }
-
-            match held.feedback {
-                // Asked for and missing, or asked for and pointing at a port
-                // that is not there any more.
-                true if !self.has_midi_port(held.mouth, Direction::Output) => {
-                    moved.mouth =
-                        Some(self.add_port(Direction::Output, api::Kind::Mono, Signal::Midi));
+            // **A controller another machine is sharing has no ports and wants
+            // none**: what feeds it arrives over the link, so a port made for it
+            // here is one nothing writes to and nothing reads. Retired rather
+            // than merely not made, because a controller can be local first and
+            // taken up afterwards.
+            if subscribed.contains(&id) {
+                for port in held.ports() {
+                    self.retire_port(port);
                 }
-                // Switched off: the port goes, which is what switching the
-                // motors off *is*. There is no flag anywhere else to keep in
-                // step with this one.
-                false => {
-                    if let Some(mouth) = held.mouth {
-                        // **Retired rather than removed**, because this is the
-                        // desk's own decision rather than the asking client's:
-                        // a plain removal is reported to everyone *but* the
-                        // client that asked, and that client is the one holding
-                        // a strip that has to go. See `retire_port`.
-                        self.retire_port(mouth);
+
+                moved.control = None;
+                moved.mouth = None;
+            } else {
+                if !self.has_midi_port(held.control, Direction::Input) {
+                    moved.control =
+                        Some(self.add_port(Direction::Input, api::Kind::Mono, Signal::Midi));
+                }
+
+                match held.feedback {
+                    // Asked for and missing, or asked for and pointing at a port
+                    // that is not there any more.
+                    true if !self.has_midi_port(held.mouth, Direction::Output) => {
+                        moved.mouth =
+                            Some(self.add_port(Direction::Output, api::Kind::Mono, Signal::Midi));
                     }
+                    // Switched off: the port goes, which is what switching the
+                    // motors off *is*. There is no flag anywhere else to keep in
+                    // step with this one.
+                    false => {
+                        if let Some(mouth) = held.mouth {
+                            // **Retired rather than removed**, because this is
+                            // the desk's own decision rather than the asking
+                            // client's: a plain removal is reported to everyone
+                            // *but* the client that asked, and that client is
+                            // the one holding a strip that has to go. See
+                            // `retire_port`.
+                            self.retire_port(mouth);
+                        }
 
-                    moved.mouth = None;
+                        moved.mouth = None;
+                    }
+                    _ => {}
                 }
-                _ => {}
+
+                self.name_controller_ports(id, &moved);
             }
 
             // Written back only where something moved, so a pass over a settled
             // desk is a read and not a broadcast to every screen watching.
+            // **Restated, not set**, so the browser that pressed hears the
+            // answer too: the row it sent had no ports on it, and these
+            // identifiers are the desk's reply to it. See `restate_config`.
             if moved != held
                 && let Some(payload) = moved.encode()
             {
-                self.set_config(Controller::key(id), payload);
+                self.restate_config(Controller::key(id), payload);
             }
         }
+    }
+
+    /// Say on a controller's ports what the controller is called and what colour
+    /// it is drawn in.
+    ///
+    /// [`SharedState::restate_port_config`] is a no-op where nothing moved, so a
+    /// pass over a settled desk writes nothing here either -- which is what lets
+    /// this sit in a restatement rather than hanging off a rename event. It is
+    /// the *restating* half for the reason the row itself is: the browser that
+    /// renamed the controller must not be the one place the name does not land.
+    fn name_controller_ports(&self, id: ControllerId, held: &Controller) {
+        let name = api::Value::from(held.label(id));
+        let style = held.style();
+
+        for port in held.ports() {
+            self.restate_port_config(port, ConfigField::Name.key(), name.clone());
+
+            for field in [ConfigField::Color, ConfigField::TextColor] {
+                let Some(value) = style.config(field) else {
+                    continue;
+                };
+
+                self.restate_port_config(port, field.key(), api::Value::from(value));
+            }
+        }
+    }
+
+    /// Every port some controller names, whichever side it is on and whether or
+    /// not the desk has drawn it yet.
+    ///
+    /// **Off the controllers alone, so it can be asked before the ports are
+    /// locked.** [`SharedState::owned_ports`] answers about one side and checks
+    /// the port is really there, which costs it the ports lock; a caller that is
+    /// about to take that lock itself needs the question answered first.
+    pub(crate) fn controller_ports(&self) -> HashSet<PortId> {
+        self.controllers()
+            .into_iter()
+            .flat_map(|(_, held)| held.ports().collect::<Vec<_>>())
+            .collect()
+    }
+
+    /// Every controller of this desk that stands for one another machine is
+    /// sharing.
+    ///
+    /// Read off the subscriptions rather than off a flag on the controller, for
+    /// the reason the browser's `controllers::is_subscribed` gives: a controller
+    /// is remote *because* a subscription points at it, and a second place
+    /// saying so could only disagree with the first. Folded across every machine
+    /// where [`SharedState::subscriptions`] answers about one, since what this
+    /// asks is whether anybody at all feeds it.
+    fn subscribed_controllers(&self) -> HashSet<ControllerId> {
+        self.config()
+            .lock()
+            .iter()
+            .filter_map(|(key, value)| {
+                Subscription::id_of(key)?;
+                Some(Subscription::decode(value)?.local)
+            })
+            .collect()
     }
 
     /// Take a controller's ports off the desk, because the controller is going.
@@ -1141,6 +1234,176 @@ mod tests {
         assert_eq!(ports, 2, "one controller with feedback left {ports} ports on the desk");
     }
 
+    /// **A controller's ports are named and coloured after it, and follow a
+    /// rename.**
+    ///
+    /// The identifiers were always the desk's; the *name* was nobody's, so a
+    /// controller stood on the matrix and in a settings dialog as "Input 1" in a
+    /// colour it had never been given. Said on the port rather than substituted
+    /// where it is drawn, so one answer reaches every window and the CLI.
+    #[test]
+    fn a_controllers_ports_are_named_after_it() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let id = ControllerId::new(0x66);
+
+        let held = Controller {
+            name: Some("Minilab".to_owned()),
+            feedback: true,
+            color: api::Color::new(0x11, 0x22, 0x33, 0xff),
+            text_color: api::Color::new(0x44, 0x55, 0x66, 0xff),
+            ..Controller::default()
+        };
+
+        state.set_config(Controller::key(id), held.encode().unwrap());
+        state.reconcile_controller_ports();
+
+        let ports = state.control_ports();
+        let ports = ports.into_iter().chain(state.feedback_ports());
+
+        for port in ports.clone() {
+            let ports = state.ports().lock();
+            let port = ports.get(&port).unwrap();
+
+            assert_eq!(port.name, "Minilab", "a controller's port kept a name of its own");
+            assert_eq!(port.style, held.style(), "and a colour of its own");
+        }
+
+        // **A rename reaches them**, which is what makes this a restatement
+        // rather than a name written once when the port was drawn.
+        let mut moved = state
+            .controllers()
+            .into_iter()
+            .find(|&(held, _)| held == id)
+            .map(|(_, held)| held)
+            .unwrap();
+
+        moved.name = Some("Launchkey".to_owned());
+        state.set_config(Controller::key(id), moved.encode().unwrap());
+        state.reconcile_controller_ports();
+
+        for port in ports {
+            let ports = state.ports().lock();
+            assert_eq!(ports.get(&port).unwrap().name, "Launchkey");
+        }
+
+        // And a controller nobody named is drawn by its identifier, which is
+        // what `Controller::label` answers everywhere else.
+        let bare = ControllerId::new(0x67);
+        state.set_config(Controller::key(bare), Controller::default().encode().unwrap());
+        state.reconcile_controller_ports();
+
+        let named = state
+            .controllers()
+            .into_iter()
+            .find(|&(held, _)| held == bare)
+            .and_then(|(_, held)| held.control)
+            .unwrap();
+
+        assert_eq!(state.ports().lock().get(&named).unwrap().name, bare.to_string());
+    }
+
+    /// **A controller's port is not a client's to remove.**
+    ///
+    /// It was never made by hand and nothing names it but the controller, so a
+    /// removal is not a port going away: the next reconcile pass draws another
+    /// under a fresh identifier, and what the press did was renumber something
+    /// invisible. The desk's own removal has to go on working, since that is how
+    /// a controller takes its ports with it.
+    #[test]
+    fn a_controllers_port_is_not_a_clients_to_remove() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let id = ControllerId::new(0x68);
+
+        let held = Controller {
+            feedback: true,
+            ..Controller::default()
+        };
+
+        state.set_config(Controller::key(id), held.encode().unwrap());
+        state.reconcile_controller_ports();
+
+        let [ear] = state.control_ports()[..] else {
+            panic!("the controller was not made an ear");
+        };
+
+        let [mouth] = state.feedback_ports()[..] else {
+            panic!("the motors were not given a port");
+        };
+
+        state.remove_port(ear);
+        state.remove_port(mouth);
+
+        assert_eq!(state.control_ports(), [ear], "a press took a controller's ear");
+        assert_eq!(state.feedback_ports(), [mouth], "a press took its mouth");
+
+        // An ordinary MIDI channel beside them is still a client's to remove:
+        // what is refused is ownership, not the signal.
+        let plain = state.add_port(Direction::Input, api::Kind::Mono, Signal::Midi);
+        state.remove_port(plain);
+        assert!(!state.ports().lock().contains_key(&plain));
+
+        // And the desk's own removal still takes them, which is what
+        // `retire_controller_ports` is.
+        state.retire_controller_ports(id);
+        assert!(state.control_ports().is_empty());
+        assert!(state.feedback_ports().is_empty());
+    }
+
+    /// **A controller another machine is sharing has no ports of this desk.**
+    ///
+    /// What feeds it arrives over the link, so a port made for it here is one
+    /// nothing writes to and nothing reads — and it turned up in the mixer as a
+    /// channel of the desk. Its own docs said it had none; the pass had never
+    /// been told.
+    #[test]
+    fn a_subscribed_controller_gets_no_local_ports() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        // Local first, so this also covers the harder half: a controller can be
+        // taken up after it has already been given ports.
+        let id = ControllerId::new(0x69);
+        state.set_config(Controller::key(id), Controller::default().encode().unwrap());
+        state.reconcile_controller_ports();
+        assert_eq!(state.control_ports().len(), 1);
+
+        let machine = MachineId::new(7);
+
+        let subscription = Subscription {
+            local: id,
+            driving: false,
+        };
+
+        state.set_config(
+            Subscription::key(machine, ControllerId::new(0x99)),
+            subscription.encode().unwrap(),
+        );
+
+        state.reconcile_controller_ports();
+
+        assert!(
+            state.control_ports().is_empty(),
+            "a controller fed over a link was given a port of this desk"
+        );
+
+        assert!(
+            state.ports().lock().is_empty(),
+            "the port it had was left behind when it was taken up"
+        );
+
+        // Settled: the pass makes nothing on the next turn either, or every one
+        // of them would be a port made and retired.
+        state.reconcile_controller_ports();
+        assert!(state.ports().lock().is_empty());
+    }
+
     /// **A controller whose ear was removed underneath it is made another.**
     ///
     /// A port can go without the controller going — a database from a build that
@@ -1148,6 +1411,11 @@ mod tests {
     /// not the row. What must not happen is a controller sitting deaf for ever
     /// holding the identifier of something that is not there, so "missing" and
     /// "removed underneath it" are deliberately the same case.
+    ///
+    /// **Retired rather than removed**, because `remove_port` is the *client's*
+    /// press and refuses a controller's port outright; what this stands for is
+    /// the desk losing one, which is the other call. See
+    /// `a_controllers_port_is_not_a_clients_to_remove`.
     #[test]
     fn a_controller_that_lost_its_ear_is_made_another() {
         let config = crate::config::Config::new();
@@ -1162,7 +1430,7 @@ mod tests {
             panic!("the controller was not made an ear");
         };
 
-        state.remove_port(ear);
+        state.retire_port(ear);
         assert!(state.control_ports().is_empty());
 
         state.reconcile_controller_ports();
@@ -1410,7 +1678,11 @@ mod tests {
 
         assert_eq!(ports, both, "a joined port was not listened to");
 
-        state.remove_port(going);
+        // **The desk's removal, because a controller's port has no other.** A
+        // client's `remove_port` refuses one outright, so this is `retire_port`
+        // the way `retire_controller_ports` reaches it; see
+        // `a_controllers_port_is_not_a_clients_to_remove`.
+        state.retire_port(going);
 
         assert_eq!(
             state.control_ports(),

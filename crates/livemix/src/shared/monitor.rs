@@ -732,7 +732,10 @@ mod tests {
 
         assert_eq!(state.midi_monitor(0).sources.len(), 2);
 
-        state.remove_port(going);
+        // The desk's own removal, which is the only one a controller's port
+        // has: a client's `remove_port` refuses one. See
+        // `SharedState::remove_port`.
+        state.retire_port(going);
 
         let answer = state.midi_monitor(0);
 
@@ -775,7 +778,7 @@ mod tests {
         state.on_midi_message(named, &[0xb0, 7, 10]);
         state.on_midi_message(unknown, &[0xb0, 7, 20]);
 
-        state.remove_port(named);
+        state.retire_port(named);
 
         let answer = state.midi_monitor(0);
 
@@ -808,7 +811,7 @@ mod tests {
         state.on_midi_message(going, &[0xb0, 7, 10]);
         state.on_midi_message(staying, &[0xb0, 7, 20]);
 
-        state.remove_port(going);
+        state.retire_port(going);
 
         let answer = state.midi_monitor(0);
 
