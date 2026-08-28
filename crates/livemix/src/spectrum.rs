@@ -1,29 +1,4 @@
 //! Native logarithmic spectrum analysis for mixer channels.
-//!
-//! A conventional FFT produces equally spaced frequencies and has to reuse
-//! low bins when a logarithmic display asks for more resolution than it
-//! contains. This analyzer instead runs a configurable fractional-octave
-//! filter bank. Every published value is measured by its own band-pass filter
-//! (with a DC-blocked 20 Hz low-pass for the first band), so adjacent
-//! logarithmic bars never alias the same linear bin.
-//!
-//! The first band is the odd one out and is worth knowing about when reading
-//! it. It is a low-pass rather than a band-pass, because a 0-20 Hz range has no
-//! centre frequency to build one around, and that has two consequences. It
-//! needs its own DC blocker, since a low-pass passes a constant offset where a
-//! band-pass has an exact zero at DC. And its skirt falls at 12 dB/octave,
-//! where a narrow band-pass's is effectively far steeper, so it reports some of
-//! the bass above it: 80 Hz is only 24 dB down. It is also about 20 Hz wide
-//! where the band above it is under 2 Hz wide, so on any broadband signal it
-//! collects roughly ten times the energy of its neighbour. That last part is
-//! inherent to bucketing everything below hearing together, not a defect: it
-//! reads high because it is wide.
-//!
-//! Filter state lives with each analyzed signal and is advanced only while that
-//! target's persistent analyzer is enabled or a rendered view temporarily
-//! requests it. Coefficients and state use fixed-capacity arrays, so changing
-//! the active band count or processing audio never allocates on the realtime
-//! thread.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -41,40 +16,17 @@ const HOP: usize = 1024;
 
 /// The magnitude below which a band is indistinguishable from silence:
 /// [`dsp::SILENCE_DB`], as a gain.
-///
-/// **The same floor everything else calls silence**, in the unit the filters
-/// report. It was `1e-6` beside a comment naming -120 dB, which is how it stayed
-/// at -120 once that floor moved. See `crate::meter::SILENCE`, which is the same
-/// conversion of the same number and is held to it by the same kind of test.
 const SILENCE: f32 = 6.309_573e-8;
 
 /// [`SILENCE`] expressed in the mean-square domain the filters accumulate.
-///
-/// A filter's reported magnitude is `sqrt(2 * power)`, so comparing its power
-/// against this value is equivalent to comparing that magnitude against
-/// [`SILENCE`], without taking a square root for every band.
 const SILENCE_POWER: f32 = SILENCE * SILENCE * 0.5;
 
 /// Corner frequency of the DC blocker ahead of the first band, in hertz.
-///
-/// Well below the 20 Hz the band covers, so genuine content in it passes
-/// essentially untouched (about -0.2 dB at 10 Hz), while a constant offset,
-/// which is not audio at any level, is removed outright.
 const DC_CORNER_HZ: f32 = 2.0;
 
 /// A one-pole DC blocker: a zero at DC and a pole just inside it.
-///
-/// Only the first band needs one, and it needs it badly. Every other band is a
-/// band-pass with an exact transmission zero at DC; the first is a low-pass, so
-/// it passes a constant offset at full amplitude. A capture device with even a
-/// small offset would light the 0-20 Hz bucket permanently, and it would never
-/// decay, because a constant never does. It would also read about 3 dB high on
-/// top of that, since [`magnitude`] converts mean-square to peak
-/// assuming a sinusoid, which a DC component is not.
 #[derive(Clone, Copy, Default)]
 struct DcBlocker {
-    /// Pole radius, `exp(-2*pi*corner/rate)`. Zero until configured, which
-    /// makes the blocker a plain differencer rather than anything unstable.
     r: f32,
     x1: f32,
     y1: f32,
@@ -100,9 +52,6 @@ impl DcBlocker {
 }
 
 /// SIMD implementation selected once when the analyzer engine is constructed.
-///
-/// Keeping the choice in [`SpectrumConfig`] avoids consulting Rust's runtime
-/// feature cache for every sample of every analyzed signal.
 #[derive(Clone, Copy)]
 enum SpectrumKernel {
     Scalar,
@@ -110,9 +59,6 @@ enum SpectrumKernel {
     Sse2,
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     Avx2,
-    /// AVX2 with contracted multiply-adds. Separate from [`SpectrumKernel::Avx2`]
-    /// because FMA is its own CPUID bit, and because contraction changes the
-    /// results. See [`FilterState::process_rest_avx2_fma`].
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     Avx2Fma,
     #[cfg(target_arch = "aarch64")]
@@ -227,12 +173,6 @@ fn envelope_coefficient(bandwidth: f32, rate: f32) -> f32 {
 }
 
 /// Every filter coefficient laid out one field at a time.
-///
-/// A sample is run through all bands before the next sample arrives. Keeping a
-/// coefficient's value for adjacent bands adjacent in memory lets LLVM load a
-/// vector of `b0`s, `b1`s, and so on for that inner loop. The previous
-/// array-of-structures layout interleaved nine unrelated values per band and
-/// forced each SIMD lane to gather them from a different stride.
 #[derive(Clone)]
 struct CoeffBank {
     b0: [f32; BINS],
@@ -282,9 +222,6 @@ impl CoeffBank {
 }
 
 /// Running state for every band, in structure-of-arrays form.
-///
-/// Immutable coefficients are shared by every ring through [`SpectrumConfig`];
-/// only these three history arrays belong to an individual signal.
 #[derive(Clone)]
 struct FilterState {
     z1: [f32; BINS],
@@ -322,10 +259,6 @@ impl FilterState {
     }
 
     /// Process every ordinary band with the same input sample.
-    ///
-    /// Each field is sliced to the same range before the loop. That gives the
-    /// optimizer one common trip count, lets it eliminate the per-array bounds
-    /// checks, and exposes independent adjacent iterations for SIMD.
     #[cfg(test)]
     #[inline]
     fn process_rest(&mut self, coeffs: &CoeffBank, sample: f32, bands: usize) {
@@ -453,16 +386,6 @@ impl FilterState {
     }
 
     /// As [`FilterState::process_rest_avx2`], with the multiply-adds contracted.
-    ///
-    /// Thirteen floating-point operations per band group become eight. The loop
-    /// walks independent bands rather than successive samples, so it is bound by
-    /// throughput rather than by the recurrence, which is exactly the case
-    /// where removing operations pays.
-    ///
-    /// Contraction drops an intermediate rounding, so this does *not* agree
-    /// bit-for-bit with the other kernels. That is acceptable here because the
-    /// bank drives a display rather than the audio; the tests compare it within
-    /// a tolerance rather than exactly.
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     #[inline]
     #[target_feature(enable = "avx2,fma")]
@@ -612,8 +535,6 @@ pub(crate) struct SpectrumRing {
     // Allocated on the control plane only for targets whose analyzer is enabled
     // or requested. Padding cells in the sparse routing matrices stay tiny.
     filters: Option<Box<FilterState>>,
-    /// Removes any constant offset ahead of the first band, which is the only
-    /// one that would otherwise pass it. See [`DcBlocker`].
     dc: DcBlocker,
     rate: u32,
     bands: usize,
@@ -794,11 +715,6 @@ impl SpectrumRing {
     }
 
     /// Advance the filter bank over `len` samples of silence.
-    ///
-    /// Zero input still rings the filters, so this is the natural continuation
-    /// of a signal that stopped rather than a reset: every band falls to the
-    /// floor over the same time constant it always decays with, instead of
-    /// cutting to nothing in one frame.
     #[inline]
     pub(crate) fn push_silence(&mut self, len: usize, config: &SpectrumConfig) {
         self.configure(config);
@@ -965,7 +881,6 @@ impl SpectrumRing {
 #[derive(Default)]
 struct SpectrumView {
     target: Option<SampleTarget>,
-    /// Where on that target this view reads. See [`shared::AnalyzerView`].
     insertion: Insertion,
     settings: BTreeMap<ConfigKey, Value>,
 }
@@ -974,7 +889,6 @@ pub(crate) struct SpectrumEngine {
     mags: Box<[f32; MAX_CHANNELS * BINS]>,
     views: BTreeMap<(usize, u32), SpectrumView>,
     bands: usize,
-    /// One immutable coefficient bank shared by every analyzed target.
     coeffs: Arc<CoeffBank>,
     coeff_rate: u32,
     coeff_bands: usize,
@@ -1074,10 +988,6 @@ impl SpectrumEngine {
     /// independently of its persistent RTA toggle.
     #[inline]
     /// Which points anything currently wants this target analysed at.
-    ///
-    /// A set rather than a flag, because a target can be wanted at more than one
-    /// at once: the strip's own analyzer where its meter reads, and a plugin's
-    /// where that plugin sits.
     pub(crate) fn requests(&self, target: SampleTarget) -> [bool; Insertion::TAPS] {
         let mut wanted = [false; Insertion::TAPS];
 
@@ -1091,11 +1001,6 @@ impl SpectrumEngine {
     }
 
     /// Whether anything currently wants this target analysed at all.
-    ///
-    /// The whole question for a target with one tap point, which is what a
-    /// plugin is: there is nowhere else on it to read, so *where* never comes
-    /// up. Asked instead of [`SpectrumEngine::requests`] rather than beside it,
-    /// so a plugin never touches the four-slot array a strip is keyed by.
     #[inline]
     pub(crate) fn wants(&self, target: SampleTarget) -> bool {
         self.views.values().any(|view| view.target == Some(target))
