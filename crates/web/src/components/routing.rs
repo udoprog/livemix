@@ -12,7 +12,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Channel, ConfigTarget, Note, PluginOutsWatch, SampleSource, TapSelect, Toggle,
+    Channel, ConfigTarget, Note, PluginOutsWatch, SampleSource, TapSelect, Toggle, controllers,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Bus, ById, Change, Listener, Port};
@@ -577,9 +577,6 @@ pub(crate) enum Msg {
     /// is where the *patched* kinds belong — a control port is worked on here
     /// and merely appears on the rail.
     AddPort(Direction, api::Signal),
-    /// And the one that is a setting rather than a signal: a control port on
-    /// the way in, a feedback port on the way out.
-    AddControlPort(Direction),
     /// Open one thing on an axis out into its channels, or put them back.
     ///
     /// Reported up exactly like the kinds beside it, and for the same reason:
@@ -786,10 +783,6 @@ impl Component for Routing {
             }
             Msg::AddPort(direction, signal) => {
                 self.global.add_port(direction, api::Kind::Mono, signal);
-                true
-            }
-            Msg::AddControlPort(direction) => {
-                self.global.add_control_port(direction);
                 true
             }
             Msg::ShowRoutes(filter) => {
@@ -1244,12 +1237,15 @@ impl Routing {
         let port_run = |port: &Port, direction: Direction| {
             let host = ChainHost::Port { id: port.id };
 
-            // **Which switch on the bar answers for it.** A control port is not
-            // a channel of the desk — nothing it carries is mixed and every
-            // crosspoint on its row is voided — so it is narrowed to and away
-            // from on its own, rather than appearing and disappearing with the
-            // channels it has nothing to do with.
-            let kind = match port.control_port {
+            // **Which switch on the bar answers for it.** A port some surface is
+            // joined to is not a channel of the desk — nothing it carries is
+            // mixed and every crosspoint on its row is voided — so it is
+            // narrowed to and away from on its own, rather than appearing and
+            // disappearing with the channels it has nothing to do with.
+            //
+            // Derived rather than stored: a port is a surface's because a
+            // connection names it, and a flag beside that could only disagree.
+            let kind = match controllers::is_connected(&self.global, port.id) {
                 true => RoutingKind::Control,
                 false => RoutingKind::Ports,
             };
@@ -1266,7 +1262,7 @@ impl Routing {
                         &port.name,
                         port.kind.channels(),
                         port.signal,
-                        port.control_port,
+                        controllers::is_connected(&self.global, port.id),
                         |channel| port.channel_side(channel),
                         SampleSource::Port(port.id),
                     )
@@ -2313,18 +2309,6 @@ impl Routing {
                         "routing-add-midi",
                         "routing-add-midi",
                         |direction| Msg::AddPort(direction, api::Signal::Midi),
-                    )}
-                    // **One option, and the side decides which half.** A control
-                    // port on the way in and a feedback port on the way out are
-                    // two halves of one conversation, so asking which is a
-                    // question the axis has already answered.
-                    {press(
-                        match direction {
-                            Direction::Input => "routing-add-control",
-                            Direction::Output => "routing-add-feedback",
-                        },
-                        "routing-add-control",
-                        Msg::AddControlPort,
                     )}
                 </span>
             }

@@ -33,7 +33,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Choice, ControlAddress, ControlAddressExt, Note, NumberField, Select, named,
+    Choice, ControlAddress, ControlAddressExt, Note, NumberField, Select, controllers, named,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -74,7 +74,7 @@ pub(crate) enum Msg {
     /// The whole group at once, because they were one port: re-attaching them
     /// one at a time would be the same answer given N times, and a half-moved
     /// group is a state nobody asked for.
-    Reattach(api::PortId, api::PortId),
+    Reattach(api::ControllerId, api::ControllerId),
     /// The clock says ask what the surfaces are doing.
     Poll,
     /// And the answer.
@@ -245,12 +245,12 @@ impl Component for MidiMappings {
                 let orphans = self
                     .mappings()
                     .into_iter()
-                    .filter(|(_, mapping)| mapping.port == dead)
+                    .filter(|(_, mapping)| mapping.controller == dead)
                     .map(|(id, _)| id)
                     .collect::<Vec<_>>();
 
                 for id in orphans {
-                    self.write(id, |mapping| mapping.port = to);
+                    self.write(id, |mapping| mapping.controller = to);
                 }
 
                 true
@@ -436,7 +436,7 @@ impl Component for MidiMappings {
                             // answer here — that is the whole problem being
                             // repaired — and pre-selecting a device would be the
                             // desk guessing, which is the one thing it cannot do.
-                            <Select<api::PortId>
+                            <Select<api::ControllerId>
                                 current={dead}
                                 options={options}
                                 prompt={self.l10n.text("midi-reattach")}
@@ -504,25 +504,17 @@ impl MidiMappings {
         mappings
     }
 
-    /// Every control port on this desk, with what it is called.
+    /// Every surface on this desk, with what it is called.
     ///
     /// What a mapping can name, and so what an orphaned one can be re-attached
-    /// to. A control port whose rule currently matches nothing is in here all
-    /// the same: that is a surface which is unplugged, which is a state and not
-    /// an absence — the port is still on the desk and its mappings still work
-    /// the moment the cable goes back in.
-    fn control_ports(&self) -> Vec<(api::PortId, String)> {
-        let mut ports = self
-            .global
-            .ports()
-            .borrow()
-            .values()
-            .filter(|port| port.control_port && port.direction == api::Direction::Input)
-            .map(|port| (port.id, port.name.clone()))
-            .collect::<Vec<_>>();
-
-        ports.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-        ports
+    /// to. A surface joined to nothing is in here all the same: that is one
+    /// somebody has made and not yet wired, which is a state rather than an
+    /// absence — and its mappings work the moment a port is joined to it.
+    fn control_ports(&self) -> Vec<(api::ControllerId, String)> {
+        controllers::controllers(&self.global)
+            .into_iter()
+            .map(|(id, held)| (id, controllers::label(id, &held)))
+            .collect()
     }
 
     /// The removed control ports mappings still name, each with how many name
@@ -536,18 +528,18 @@ impl MidiMappings {
     /// The desk cannot work out which surface that was: what named the hardware
     /// was the port's own rule and it went with the port. It can only ask,
     /// which is what the offer beside them does.
-    fn orphans(&self) -> Vec<(api::PortId, usize)> {
+    fn orphans(&self) -> Vec<(api::ControllerId, usize)> {
         let ports = self.control_ports();
 
         let mut dead = self
             .mappings()
             .into_iter()
-            .map(|(_, mapping)| mapping.port)
-            .filter(|port| !ports.iter().any(|(id, _)| id == port))
+            .map(|(_, mapping)| mapping.controller)
+            .filter(|held| !ports.iter().any(|(id, _)| id == held))
             .fold(
-                std::collections::BTreeMap::<api::PortId, usize>::new(),
-                |mut counts, port| {
-                    *counts.entry(port).or_default() += 1;
+                std::collections::BTreeMap::<api::ControllerId, usize>::new(),
+                |mut counts, held| {
+                    *counts.entry(held).or_default() += 1;
                     counts
                 },
             )
@@ -628,38 +620,43 @@ impl MidiMappings {
     /// key is struck, which is worth knowing before reading a dark row as a
     /// wrong number.
     fn touched(&self, mapping: &api::MidiMapping) -> bool {
-        let Some(source) = self
-            .sources
-            .iter()
-            .find(|source| source.port == mapping.port)
-        else {
-            return false;
-        };
+        // **Any port the surface is joined to**, because the traffic window is
+        // still keyed by the port a message arrived on where a mapping names
+        // the surface that read it. A surface heard on two ports is lit by
+        // either of them, which is the honest reading of "has this moved".
+        let ports = controllers::controllers(&self.global)
+            .into_iter()
+            .find(|&(id, _)| id == mapping.controller)
+            .map(|(_, held)| held.connections.iter().map(|c| c.port).collect::<Vec<_>>())
+            .unwrap_or_default();
 
         let wanted = match mapping.trigger.note {
             true => api::MidiControlKind::Note,
             false => api::MidiControlKind::Controller,
         };
 
-        source.state.iter().any(|state| {
-            state.control.kind == wanted
-                && state.control.channel == mapping.trigger.channel
-                && state.control.number == mapping.trigger.controller
-                && self.now.saturating_sub(state.at) <= MOVING_MS
-        })
+        self.sources
+            .iter()
+            .filter(|source| ports.contains(&source.port))
+            .any(|source| {
+                source.state.iter().any(|state| {
+                    state.control.kind == wanted
+                        && state.control.channel == mapping.trigger.channel
+                        && state.control.number == mapping.trigger.controller
+                        && self.now.saturating_sub(state.at) <= MOVING_MS
+                })
+            })
     }
 
     fn listens(&self, mapping: &api::MidiMapping) -> String {
-        let device = self
-            .global
-            .ports()
-            .borrow()
-            .get(&mapping.port)
-            .map(|port| port.name.clone())
-            // Nothing at all is a mapping whose control port has been removed —
-            // the orphans, which are offered re-attachment above. The identifier
-            // is what they have left, and it is what groups them.
-            .unwrap_or_else(|| mapping.port.to_string());
+        let device = controllers::controllers(&self.global)
+            .into_iter()
+            .find(|&(id, _)| id == mapping.controller)
+            .map(|(id, held)| controllers::label(id, &held))
+            // Nothing at all is a mapping whose surface has been removed — the
+            // orphans, which are offered re-attachment above. The identifier is
+            // what they have left, and it is what groups them.
+            .unwrap_or_else(|| mapping.controller.to_string());
 
         // Channels are counted from one for a person and from zero on the wire,
         // which is the one place this window has to translate: every surface's

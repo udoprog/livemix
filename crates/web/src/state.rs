@@ -709,10 +709,6 @@ pub(crate) struct Port {
     /// Whether this strip draws a MIDI meter beside its audio one. See
     /// [`api::MidiMeter`].
     pub(crate) midi: MidiMeter,
-    /// Whether this MIDI input port is a control port: what a surface is
-    /// patched into, and what its messages are read as. See
-    /// [`api::ConfigField::Control`].
-    pub(crate) control_port: bool,
     /// The output ports this one is delivered to directly, with no bus in
     /// between, keyed by destination. Only an input port has any.
     ///
@@ -771,7 +767,6 @@ impl Port {
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set(&mut self.desktop, value.as_bool()),
             ConfigField::Device => set(&mut self.device, value.as_bool()),
-            ConfigField::Control => set(&mut self.control_port, value.as_bool()),
             ConfigField::Midi => set(&mut self.midi, value.as_i64().map(MidiMeter::from_stored)),
             _ => false,
         }
@@ -3527,25 +3522,6 @@ impl Global {
                 direction,
                 kind,
                 signal,
-                control: false,
-            },
-        );
-    }
-
-    /// Add a control port on the way in, or a feedback port on the way out.
-    ///
-    /// **One request rather than an add and a setting**, because a port's
-    /// identifier is the server's to draw: marking it afterwards would mean
-    /// waiting for the identifier to come back, and in between there would be a
-    /// plain MIDI channel on the desk. See [`api::AddPortRequest::control`].
-    pub(crate) fn add_control_port(&self, direction: Direction) {
-        self.send(
-            Message::UpdatingMix,
-            api::AddPortRequest {
-                direction,
-                kind: Kind::Mono,
-                signal: Signal::Midi,
-                control: true,
             },
         );
     }
@@ -5676,7 +5652,6 @@ mod tests {
                 desktop: false,
                 device: false,
                 midi: MidiMeter::Auto,
-                control_port: false,
                 fader: Fader::default(),
                 outputs: HashMap::new(),
             }),

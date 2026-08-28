@@ -392,46 +392,20 @@ impl Machine {
     /// port it is heard on — which is what the far end takes up and what every
     /// mapping over there names.
     ///
-    /// **Three things, because a shared surface is three things now.** A
-    /// control port to hear it on, named so the far end has something to draw;
-    /// a feedback port paired to it by the same rule, which is what "it has
-    /// motors" means and so what makes driving it something to offer; and the
-    /// share flag on the control port, which is what puts it on the wire.
-    pub(crate) fn share_surface(&self, name: &str) -> api::PortId {
+    /// **A controller, and the two ports it is joined to.** A surface is a
+    /// controller: the ports are how it is heard and told, the connections are
+    /// what make them its, and the share flag on the controller is what puts it
+    /// on the wire. A feedback connection is what "it has motors" means, and so
+    /// what makes driving it something to offer at all.
+    pub(crate) fn share_surface(&self, name: &str) -> api::ControllerId {
+        use crate::shared::midi_testing;
+
         let state = self.shared.shared();
-        let rule = api::Rule::parse(&format!("node.name = {name:?}")).expect("a rule");
+        let (id, _, _) = midi_testing::surface(&state, api::MidiProtocol::Raw);
 
-        let ear = state.add_control_port(api::Direction::Input);
-        let mouth = state.add_control_port(api::Direction::Output);
-
-        for (port, direction) in [
-            (ear, api::Direction::Input),
-            (mouth, api::Direction::Output),
-        ] {
-            state.graph_links().lock().insert(
-                api::GraphLinkId::random(),
-                crate::shared::GraphLink {
-                    port,
-                    channel: 0,
-                    direction,
-                    rule: rule.clone(),
-                    enabled: true,
-                },
-            );
-        }
-
-        // Named on the ear alone: what the far end is offered is the port it
-        // will listen on, and the feedback port is reached through it rather
-        // than drawn beside it.
-        state.set_port_config(
-            ear,
-            api::ConfigField::Name.key(),
-            api::Value::from(name.to_owned()),
-        );
-
-        state.set_port_config(ear, api::ConfigField::Advertise.key(), api::Value::i64(1));
-
-        ear
+        midi_testing::name(&state, id, name);
+        midi_testing::share(&state, id);
+        id
     }
 
     /// What one machine another one is sharing looks like from here.
@@ -452,11 +426,8 @@ impl Machine {
     /// asks for.** This used to draw a random identifier, which was safe while
     /// what it named was a device; everything downstream names a port, and a
     /// port is something on the desk.
-    pub(crate) fn take_up(&self, device: &api::SharedDevice) -> api::PortId {
-        let local = self
-            .shared
-            .shared()
-            .add_control_port(api::Direction::Input);
+    pub(crate) fn take_up(&self, device: &api::SharedDevice) -> api::ControllerId {
+        let local = crate::shared::midi_testing::join(&self.shared.shared(), &[]);
 
         let payload = api::Subscription {
             local,
@@ -467,13 +438,13 @@ impl Machine {
 
         self.shared
             .shared()
-            .set_config(api::Subscription::key(device.machine, device.port), payload);
+            .set_config(api::Subscription::key(device.machine, device.controller), payload);
 
         local
     }
 
     /// Ask to drive one this desk has taken up.
-    pub(crate) fn drive(&self, device: &api::SharedDevice, local: api::PortId) {
+    pub(crate) fn drive(&self, device: &api::SharedDevice, local: api::ControllerId) {
         let payload = api::Subscription {
             local,
             driving: true,
@@ -483,7 +454,7 @@ impl Machine {
 
         self.shared
             .shared()
-            .set_config(api::Subscription::key(device.machine, device.port), payload);
+            .set_config(api::Subscription::key(device.machine, device.controller), payload);
     }
 
     /// What this machine is, as the machines it is joined to know it.
@@ -1250,7 +1221,7 @@ mod tests {
                 .answering
                 .shared
                 .shared()
-                .on_midi_message(device, &[0xb0, 7, value]);
+                .on_surface_message(device, &[0xb0, 7, value]);
         };
 
         // **Turned until it lands, because nothing here is acknowledged.**
@@ -1269,7 +1240,7 @@ mod tests {
 
         // **Under the name this desk knows it by**, not the sharing machine's:
         // two machines number their devices separately.
-        assert_eq!(mappings[0].1.port, local);
+        assert_eq!(mappings[0].1.controller, local);
 
         // Put the fader somewhere that is not where it ships, so what is
         // asserted below is a move and not the default.

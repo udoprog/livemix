@@ -353,14 +353,20 @@ fn now_ms() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use api::{Direction, MidiControlKind, PortId};
+    use api::{MidiControlKind, PortId};
 
     use crate::shared::Shared;
 
     /// Put a control port on the desk, so that removing it again is a removal
     /// rather than the absence a source that never had a port already has.
+    ///
+    /// A port and a controller joined to it, because that is what makes a port
+    /// one: the monitor is fed by `on_midi_message`, which hands a message to
+    /// every surface the port belongs to, and a port belonging to none is never
+    /// read as control at all.
     fn control_port(state: &crate::shared::SharedState<'_>) -> PortId {
-        state.add_control_port(Direction::Input)
+        let (_, port) = crate::shared::midi_testing::deaf_surface(state, api::MidiProtocol::Raw);
+        port
     }
 
     /// A desk with nothing on it, since everything here is about what arrives

@@ -1822,6 +1822,13 @@ impl Session {
     pub const KEYS: api::PortId = api::PortId::new(0x11);
     pub const PADS: api::PortId = api::PortId::new(0x22);
 
+    /// The surface [`Session::mappings`] binds against.
+    ///
+    /// Bare for the reason the ports are: this fixture seeds a mapping and no
+    /// controller, which is exactly the orphaned state the mapping window
+    /// offers to repair — and what a surface removed mid-run leaves behind.
+    pub const SURFACE: api::ControllerId = api::ControllerId::new(0x33);
+
     /// What two surfaces would have sent, in the order they sent it.
     ///
     /// A knob swept, a key struck and let go, and one message from a second
@@ -1855,12 +1862,12 @@ impl Session {
     /// a port that does not exist yet. `MidiPanic` is a control the desk always
     /// has and nothing has to create, which is what makes it nameable from here.
     ///
-    /// **The mapping's own port is under the same wall and on the other side of
-    /// it.** A mapping names the control port it listens to, and this fixture
+    /// **The mapping's own surface is under the same wall and on the other side
+    /// of it.** A mapping names the controller it listens to, and this fixture
     /// names one the desk does not have — which is deliberate here, since what
     /// these tests read is the mapping window's handling of a mapping whose
-    /// port is not on the desk. A test that wants a live one makes the port in
-    /// the browser first and reads its identifier back.
+    /// surface is not on the desk. A test that wants a live one makes the
+    /// controller in the browser first and reads its identifier back.
     ///
     /// Listens for controller 7 on channel 1, which is the sweep `Self::midi`
     /// sends — so the two fixtures together are a mapping and the traffic that
@@ -1869,7 +1876,7 @@ impl Session {
         vec![(
             api::MidiBindingId::new(0x51),
             api::MidiMapping {
-                port: Self::KEYS,
+                controller: Self::SURFACE,
                 control: api::ControlAddress::Global {
                     control: api::GlobalControl::MidiPanic,
                 },

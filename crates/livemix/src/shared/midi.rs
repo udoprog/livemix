@@ -24,8 +24,8 @@
 use std::time::{Duration, Instant};
 
 use api::{
-    ControlAddress, Direction, MachineId, MidiBindingId, MidiMapping,
-    MidiMode, PortId, Rule, Subscription, Takeover, Trigger,
+    ControlAddress, Controller, ControllerId, Direction, MachineId, MidiBindingId, MidiMapping,
+    MidiMode, MidiProtocol, PortId, Subscription, Takeover, Trigger,
 };
 
 use super::{ClientEvent, SharedState};
@@ -88,33 +88,50 @@ impl SharedState<'_> {
 
     /// One raw MIDI 1.0 message, and the control port it arrived on.
     ///
-    /// Everything a surface sends comes through here, which on a busy desk is a
-    /// great many messages that no mapping wants — so the cheap questions are
-    /// asked first: is anything learning, and does any mapping listen for this.
+    /// **What arrives on a port is read by every surface joined to it**, each
+    /// in its own protocol — so this is the port half of the path and
+    /// [`SharedState::on_surface_message`] is the surface half. A port joined
+    /// to two controllers hands the message to both, which is the arrangement
+    /// the protocol living on the connection is for.
     ///
-    /// **The port is the attribution, and it is free.** A message used to
-    /// arrive naming a device, which the layer below had to work out; it
-    /// arrives on a port, which is simply where it came in.
+    /// The monitor is written here rather than there, once per message: what it
+    /// is asked is what *arrived*, and a message noted once per surface would
+    /// count a shared port twice.
     pub(crate) fn on_midi_message(&self, port: PortId, data: &[u8]) {
-        // Written down before it is acted on, for the reason it is passed on
-        // before it is acted on: what the monitor is asked is what *arrived*,
-        // and a message that matched no mapping — or that arrived while the
-        // desk was learning, and was deliberately not applied — is exactly the
-        // one somebody has the window open to find. See `super::monitor`.
+        // Written down before it is acted on: a message that matched no mapping
+        // — or that arrived while the desk was learning, and was deliberately
+        // not applied — is exactly the one somebody has the window open to
+        // find. See `super::monitor`.
         self.note_midi(port, data);
 
+        for (controller, _) in self.controllers_of(port) {
+            self.on_surface_message(controller, data);
+        }
+    }
+
+    /// One raw MIDI 1.0 message, and the surface that read it.
+    ///
+    /// **The entry point a message reaches whether it came off a port or off a
+    /// link.** A surface shared from another machine has no local port at all,
+    /// so a path that could only be entered with one had nowhere to put it;
+    /// what everything below names is the controller.
+    ///
+    /// On a busy desk this is a great many messages that no mapping wants, so
+    /// the cheap questions are asked first: is anything learning, and does any
+    /// mapping listen for this.
+    pub(crate) fn on_surface_message(&self, controller: ControllerId, data: &[u8]) {
         // Passed on before it is acted on, and passed on whatever this desk
         // makes of it: what a subscriber wants is what the *surface* said, and
         // a message this desk has no mapping for is one the machine over there
         // may well have.
-        self.heard(port, data);
+        self.heard(controller, data);
 
         if let Some(control) = self.midi_learning() {
             // Only something a mapping could act on. A clock tick, an
             // active-sensing byte and a note-off all reach here, and binding a
             // control to one of those is a control that never moves again.
             if let Some(trigger) = learnable(data) {
-                self.write_mapping(port, control, trigger);
+                self.write_mapping(controller, control, trigger);
                 self.disarm_midi_learn();
             }
 
@@ -125,7 +142,7 @@ impl SharedState<'_> {
             return;
         }
 
-        self.apply_midi_message(port, data);
+        self.apply_midi_message(controller, data);
     }
 
     /// Move every control listening for this message.
@@ -133,9 +150,9 @@ impl SharedState<'_> {
     /// **Every** one, rather than the first: two mappings onto one knob is a
     /// thing somebody may well want — a fader riding two channels — and picking
     /// one of them would make which is a fact about iteration order.
-    fn apply_midi_message(&self, port: PortId, data: &[u8]) {
+    fn apply_midi_message(&self, controller: ControllerId, data: &[u8]) {
         for (id, mapping) in self.midi_mappings() {
-            if mapping.port != port {
+            if mapping.controller != controller {
                 continue;
             }
 
@@ -179,9 +196,9 @@ impl SharedState<'_> {
     }
 
     /// Write down a mapping, and tell everybody.
-    fn write_mapping(&self, port: PortId, control: ControlAddress, trigger: Trigger) {
+    fn write_mapping(&self, controller: ControllerId, control: ControlAddress, trigger: Trigger) {
         let mapping = MidiMapping {
-            port,
+            controller,
             control,
             trigger,
             // **What was learned decides the mode**, as far as one message can:
@@ -213,99 +230,106 @@ impl SharedState<'_> {
             .collect()
     }
 
-    /// Every control port on this desk: what a surface is patched into, and
-    /// what a mapping names.
+    /// Every controller this desk holds.
     ///
-    /// **Read off the ports rather than off a list of devices**, which is the
-    /// whole of what replaced the ear. A port is made, named and removed like
-    /// any other on the desk, its rule finds its hardware the way every port's
-    /// rule does, and a surface that is currently unplugged is a control port
-    /// whose rule matches nothing — a state, not an absence to prune.
+    /// Decoded on the way out rather than kept: the list moves when a person
+    /// edits it, which is rarely, and everything below is a reading of it.
+    pub(crate) fn controllers(&self) -> Vec<(ControllerId, Controller)> {
+        self.config()
+            .lock()
+            .iter()
+            .filter_map(|(key, value)| Some((Controller::id_of(key)?, Controller::decode(value)?)))
+            .collect()
+    }
+
+    /// Every control port on this desk: what a surface is heard on, and what a
+    /// message is attributed by.
+    ///
+    /// **A port is one because a connection says so.** There is no flag: the
+    /// ports table is asked only for the *direction*, which is what decides
+    /// which side of a surface a connection is on. A port no controller names
+    /// is an ordinary MIDI channel.
     pub(crate) fn control_ports(&self) -> Vec<PortId> {
-        self.ports()
-            .lock()
-            .iter()
-            .filter(|(_, port)| {
-                port.control_port && port.direction == Direction::Input && port.signal.is_midi()
-            })
-            .map(|(id, _)| *id)
-            .collect()
+        self.connected_ports(Direction::Input)
     }
 
-    /// Every control port a machine on the far end of a link may listen to.
-    ///
-    /// **Where the pairing of the two flags is enforced.** `advertise` is
-    /// stored on its own — two keyed rows are applied in whatever order they
-    /// come back, so a load-time guard reading `control_port` would answer
-    /// differently depending on which row was read first. Reading them
-    /// together here cannot: both are settled by the time anything asks.
-    pub(crate) fn advertised_ports(&self) -> Vec<PortId> {
-        self.ports()
-            .lock()
-            .iter()
-            .filter(|(_, port)| {
-                port.control_port
-                    && port.advertise
-                    && port.direction == Direction::Input
-                    && port.signal.is_midi()
-            })
-            .map(|(id, _)| *id)
-            .collect()
+    /// And every feedback port: what a motorised surface is told on.
+    pub(crate) fn feedback_ports(&self) -> Vec<PortId> {
+        self.connected_ports(Direction::Output)
     }
 
-    /// The **feedback port** that answers for one control port, if there is
-    /// one: where a motorised surface is told where its controls are.
+    /// Every port some controller is joined to, on one side of the desk.
     ///
-    /// **Paired by naming the same hardware, and by nothing else.** Neither
-    /// port owns the other and there is no third row saying they belong
-    /// together — what makes them one surface is that their rules look for the
-    /// same thing, which is what the graph itself already says: a `port.alias`
-    /// covers both directions of an endpoint, so one rule written for a
-    /// keyboard reaches its ear and its mouth alike.
-    ///
-    /// So a desk with feedback is one where somebody made the feedback port and
-    /// gave it the control port's rule, and a desk without one has a surface
-    /// that is only listened to. **That is also the whole of "has it got
-    /// motors"**: there is no flag for it, because a port somebody made and
-    /// pointed at the hardware is a better answer than a flag somebody set.
-    pub(crate) fn control_mouth(&self, ear: PortId) -> Option<PortId> {
-        let rules = self.port_rules(ear);
-
-        if rules.is_empty() {
-            return None;
-        }
-
-        // The candidates first and the rules after, so the two locks are never
-        // held at once: `port_rules` takes the graph links, and taking those
-        // under the ports is an order nothing else here uses and the one a
-        // deadlock would need.
-        let mouths = self
-            .ports()
-            .lock()
-            .iter()
-            .filter(|(_, port)| {
-                port.control_port && port.direction == Direction::Output && port.signal.is_midi()
-            })
-            .map(|(id, _)| *id)
+    /// The two locks are taken one after the other rather than together: the
+    /// connections come out of the configuration and the directions out of the
+    /// ports, and holding both at once would be an order nothing else here
+    /// uses — which is the only thing a deadlock needs.
+    fn connected_ports(&self, direction: Direction) -> Vec<PortId> {
+        let mut ports = self
+            .controllers()
+            .into_iter()
+            .flat_map(|(_, held)| held.connections)
+            .map(|c| c.port)
             .collect::<Vec<_>>();
 
-        mouths
-            .into_iter()
-            .find(|&id| self.port_rules(id).iter().any(|rule| rules.contains(rule)))
+        ports.sort();
+        ports.dedup();
+
+        let held = self.ports().lock();
+
+        ports.retain(|id| {
+            held.get(id)
+                .is_some_and(|port| port.direction == direction && port.signal.is_midi())
+        });
+
+        ports
     }
 
-    /// What one port's links are looking for, which is how it finds its
-    /// hardware.
+    /// Which controllers read what arrives on one port, and how each reads it.
     ///
-    /// Only the enabled ones: a link somebody switched off is not a way this
-    /// port reaches anything, and pairing a mouth to an ear through one would
-    /// be feedback going to a cable that is deliberately not connected.
-    fn port_rules(&self, port: PortId) -> Vec<Rule> {
-        self.graph_links()
-            .lock()
-            .values()
-            .filter(|link| link.port == port && link.enabled)
-            .map(|link| link.rule.clone())
+    /// **Every one of them, because a port may be joined to several and each
+    /// reads it its own way.** One movement can satisfy a mapping on each,
+    /// which is the arrangement the protocol living on the connection is for.
+    pub(crate) fn controllers_of(&self, port: PortId) -> Vec<(ControllerId, MidiProtocol)> {
+        self.controllers()
+            .into_iter()
+            .filter_map(|(id, held)| Some((id, held.protocol_of(port)?)))
+            .collect()
+    }
+
+    /// The feedback ports one controller is told on.
+    ///
+    /// **Said outright rather than inferred.** This used to pair an ear to a
+    /// mouth when their rules happened to match, which could not express a
+    /// surface heard on two ports and told on one — and was an inference where
+    /// a connection is a statement.
+    pub(crate) fn controller_mouths(&self, controller: ControllerId) -> Vec<PortId> {
+        let Some((_, held)) = self
+            .controllers()
+            .into_iter()
+            .find(|&(id, _)| id == controller)
+        else {
+            return Vec::new();
+        };
+
+        let outputs = self.feedback_ports();
+
+        held.connections
+            .iter()
+            .map(|c| c.port)
+            .filter(|port| outputs.contains(port))
+            .collect()
+    }
+
+    /// Every controller a machine on the far end of a link may listen to.
+    ///
+    /// **A surface, not a port**: one heard on two ports is shared once, and
+    /// what a subscriber takes up is the thing with a name on it.
+    pub(crate) fn advertised_controllers(&self) -> Vec<ControllerId> {
+        self.controllers()
+            .into_iter()
+            .filter(|(_, held)| held.advertise)
+            .map(|(id, _)| id)
             .collect()
     }
 
@@ -313,13 +337,13 @@ impl SharedState<'_> {
     ///
     /// Decoded on the way out for the reason the devices above are: the list
     /// moves when a person edits it, which is rarely.
-    pub(crate) fn subscriptions(&self, machine: MachineId) -> Vec<(PortId, Subscription)> {
+    pub(crate) fn subscriptions(&self, machine: MachineId) -> Vec<(ControllerId, Subscription)> {
         self.config()
             .lock()
             .iter()
             .filter_map(|(key, value)| {
-                let (held, port) = Subscription::id_of(key)?;
-                (held == machine).then_some((port, Subscription::decode(value)?))
+                let (held, controller) = Subscription::id_of(key)?;
+                (held == machine).then_some((controller, Subscription::decode(value)?))
             })
             .collect()
     }
@@ -331,7 +355,7 @@ impl SharedState<'_> {
     /// downstream names a surface by; see [`Subscription::local`]. What decides
     /// it is what the sharing end said, not what this one asked for — a claim is
     /// the sharing machine's to grant.
-    pub(crate) fn driven_here(&self) -> Vec<PortId> {
+    pub(crate) fn driven_here(&self) -> Vec<ControllerId> {
         let Some(mine) = self.peer_config().machine else {
             return Vec::new();
         };
@@ -344,7 +368,7 @@ impl SharedState<'_> {
                 continue;
             }
 
-            let key = Subscription::key(shared.machine, shared.port);
+            let key = Subscription::key(shared.machine, shared.controller);
 
             if let Some(subscription) = self
                 .config()
@@ -365,8 +389,8 @@ impl SharedState<'_> {
     /// **The sharing end's answer, and the only one.** Every subscriber is told
     /// it in what this machine shares, so all of them draw the same thing rather
     /// than each believing it won the claim.
-    pub(crate) fn driver_of(&self, port: PortId) -> Option<MachineId> {
-        self.inner_driving().lock().get(&port).copied()
+    pub(crate) fn driver_of(&self, controller: ControllerId) -> Option<MachineId> {
+        self.inner_driving().lock().get(&controller).copied()
     }
 
     /// Settle what one machine is asking to drive.
@@ -377,17 +401,17 @@ impl SharedState<'_> {
     /// releases it without anybody pressing anything, and so does one whose link
     /// went away (`peer::sharing::Sharing::gone` asks for nothing).
     ///
-    /// Only a control port this desk actually shares **and has a feedback port
-    /// for** can be claimed. The first stops a claim outliving the flag that
-    /// made it possible; the second is what used to be the device's `feedback`
-    /// flag and is now a better answer than a flag — driving a surface means
-    /// writing to its feedback port, so a surface without one is a surface
-    /// there is nothing to grant.
-    pub(crate) fn set_driving(&self, machine: MachineId, wanted: &[PortId]) {
+    /// Only a surface this desk actually shares **and has a feedback port for**
+    /// can be claimed. The first stops a claim outliving the flag that made it
+    /// possible; the second is what used to be a device's `feedback` flag and
+    /// is a better answer than a flag — driving a surface means writing to its
+    /// feedback port, so one without any is a surface there is nothing to
+    /// grant.
+    pub(crate) fn set_driving(&self, machine: MachineId, wanted: &[ControllerId]) {
         let shared = self
-            .advertised_ports()
+            .advertised_controllers()
             .into_iter()
-            .filter(|&port| self.control_mouth(port).is_some())
+            .filter(|&id| !self.controller_mouths(id).is_empty())
             .collect::<Vec<_>>();
 
         {
@@ -395,12 +419,12 @@ impl SharedState<'_> {
             let before = driving.clone();
 
             // What this machine holds and no longer wants.
-            driving.retain(|port, held| *held != machine || wanted.contains(port));
+            driving.retain(|id, held| *held != machine || wanted.contains(id));
 
             // And what it wants and nobody else holds.
-            for &port in wanted {
-                if shared.contains(&port) {
-                    driving.entry(port).or_insert(machine);
+            for &id in wanted {
+                if shared.contains(&id) {
+                    driving.entry(id).or_insert(machine);
                 }
             }
 
@@ -451,58 +475,87 @@ fn learnable(data: &[u8]) -> Option<Trigger> {
 
 #[cfg(test)]
 pub(crate) mod testing {
-    use api::{Direction, PortId, Rule};
+    use api::{Connection, Controller, ControllerId, Direction, MidiProtocol, PortId, Signal};
 
-    use crate::shared::{GraphLink, SharedState};
+    use crate::shared::SharedState;
 
-    /// Stand up a surface the way a desk actually holds one: a control port to
-    /// hear it on, a feedback port to tell it on, and one rule naming the same
-    /// hardware from both.
+    /// Stand up a surface the way a desk actually holds one: a controller, a
+    /// MIDI input joined to it to be heard on, and a MIDI output joined to it
+    /// to be told on.
     ///
-    /// **The rule on both is what pairs them**, and it is the whole of what
-    /// used to be a device row's `feedback` flag: a surface has motors when
-    /// somebody made a feedback port and pointed it at the same thing. See
-    /// `SharedState::control_mouth`.
-    pub(crate) fn surface(state: &SharedState<'_>, rule: &str) -> (PortId, PortId) {
-        let rule = Rule::parse(rule).expect("a rule the test wrote");
-
-        let ear = state.add_control_port(Direction::Input);
-        let mouth = state.add_control_port(Direction::Output);
-
-        for (port, direction) in [(ear, Direction::Input), (mouth, Direction::Output)] {
-            state.graph_links().lock().insert(
-                api::GraphLinkId::random(),
-                GraphLink {
-                    port,
-                    channel: 0,
-                    direction,
-                    rule: rule.clone(),
-                    enabled: true,
-                },
-            );
-        }
-
-        (ear, mouth)
+    /// **The connections are what make it a surface.** There is no flag on
+    /// either port: a port is a control port because a controller names it, and
+    /// which side it is on is its own direction.
+    pub(crate) fn surface(
+        state: &SharedState<'_>,
+        protocol: MidiProtocol,
+    ) -> (ControllerId, PortId, PortId) {
+        let ear = state.add_port(Direction::Input, api::Kind::Mono, Signal::Midi);
+        let mouth = state.add_port(Direction::Output, api::Kind::Mono, Signal::Midi);
+        let id = join(state, &[(ear, protocol), (mouth, protocol)]);
+        (id, ear, mouth)
     }
 
-    /// A control port with nothing to tell it on: a surface that is listened to
-    /// and has no motors.
-    pub(crate) fn deaf_surface(state: &SharedState<'_>, rule: &str) -> PortId {
-        let rule = Rule::parse(rule).expect("a rule the test wrote");
-        let ear = state.add_control_port(Direction::Input);
+    /// A surface with nothing to tell it on: one that is listened to and has no
+    /// motors, which is most of them.
+    pub(crate) fn deaf_surface(
+        state: &SharedState<'_>,
+        protocol: MidiProtocol,
+    ) -> (ControllerId, PortId) {
+        let ear = state.add_port(Direction::Input, api::Kind::Mono, Signal::Midi);
+        let id = join(state, &[(ear, protocol)]);
+        (id, ear)
+    }
 
-        state.graph_links().lock().insert(
-            api::GraphLinkId::random(),
-            GraphLink {
-                port: ear,
-                channel: 0,
-                direction: Direction::Input,
-                rule,
-                enabled: true,
-            },
-        );
+    /// Make a controller joined to these ports, and answer what it is called.
+    pub(crate) fn join(state: &SharedState<'_>, ports: &[(PortId, MidiProtocol)]) -> ControllerId {
+        let id = ControllerId::random();
 
-        ear
+        let held = Controller {
+            connections: ports
+                .iter()
+                .map(|&(port, protocol)| Connection { port, protocol })
+                .collect(),
+            ..Controller::default()
+        };
+
+        if let Some(payload) = held.encode() {
+            state.set_config(Controller::key(id), payload);
+        }
+
+        id
+    }
+
+    /// Say that a surface may be listened to from another machine.
+    pub(crate) fn share(state: &SharedState<'_>, id: ControllerId) {
+        let mut held = state
+            .controllers()
+            .into_iter()
+            .find(|&(held, _)| held == id)
+            .map(|(_, held)| held)
+            .unwrap_or_default();
+
+        held.advertise = true;
+
+        if let Some(payload) = held.encode() {
+            state.set_config(Controller::key(id), payload);
+        }
+    }
+
+    /// And what it is called, for a test that reads a name back.
+    pub(crate) fn name(state: &SharedState<'_>, id: ControllerId, name: &str) {
+        let mut held = state
+            .controllers()
+            .into_iter()
+            .find(|&(held, _)| held == id)
+            .map(|(_, held)| held)
+            .unwrap_or_default();
+
+        held.name = Some(name.to_owned());
+
+        if let Some(payload) = held.encode() {
+            state.set_config(Controller::key(id), payload);
+        }
     }
 }
 
@@ -512,7 +565,7 @@ mod tests {
 
     use anyhow::Result;
 
-    use super::testing::{deaf_surface, surface};
+    use super::testing::{deaf_surface, share, surface};
     use super::*;
 
     /// **Learning answers to a gesture and to nothing else.**
@@ -574,13 +627,13 @@ mod tests {
 
         // The control port the knob arrives on, which is what the mapping is
         // keyed by: a message is attributed by where it came in.
-        let device = state.add_control_port(Direction::Input);
+        let device = deaf_surface(&state, api::MidiProtocol::Raw).0;
 
         state.arm_midi_learn(control);
         assert_eq!(state.midi_learning(), Some(control));
 
         // A clock tick is not a gesture, so it neither binds nor disarms.
-        state.on_midi_message(device, &[0xf8]);
+        state.on_surface_message(device, &[0xf8]);
         assert_eq!(
             state.midi_learning(),
             Some(control),
@@ -589,7 +642,7 @@ mod tests {
         assert!(state.midi_mappings().is_empty());
 
         // A knob is.
-        state.on_midi_message(device, &[0xb2, 7, 64]);
+        state.on_surface_message(device, &[0xb2, 7, 64]);
 
         assert_eq!(state.midi_learning(), None, "it stayed armed");
 
@@ -598,7 +651,7 @@ mod tests {
 
         let (_, mapping) = &mappings[0];
         assert_eq!(mapping.control, control);
-        assert_eq!(mapping.port, device);
+        assert_eq!(mapping.controller, device);
         assert_eq!(mapping.trigger.channel, 2);
         assert_eq!(mapping.trigger.controller, 7);
         assert_eq!(mapping.mode, api::MidiMode::Absolute);
@@ -615,8 +668,8 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        let (ear, _) = surface(&state, "node.name = \"keys\"");
-        state.set_port_config(ear, api::ConfigField::Advertise.key(), api::Value::i64(1));
+        let (ear, _, _) = surface(&state, api::MidiProtocol::Raw);
+        share(&state, ear);
 
         let one = MachineId::new(1);
         let two = MachineId::new(2);
@@ -646,7 +699,7 @@ mod tests {
 
         // It has motors — a feedback port answers for it — and it is not
         // shared.
-        let (ear, _) = surface(&state, "node.name = \"keys\"");
+        let (ear, _, _) = surface(&state, api::MidiProtocol::Raw);
 
         state.set_driving(MachineId::new(1), &[ear]);
         assert_eq!(state.driver_of(ear), None);
@@ -666,8 +719,8 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        let ear = deaf_surface(&state, "node.name = \"keys\"");
-        state.set_port_config(ear, api::ConfigField::Advertise.key(), api::Value::i64(1));
+        let (ear, _) = deaf_surface(&state, api::MidiProtocol::Raw);
+        share(&state, ear);
 
         state.set_driving(MachineId::new(1), &[ear]);
         assert_eq!(state.driver_of(ear), None);
@@ -697,7 +750,7 @@ mod tests {
             control: api::StripControl::Gain,
         });
 
-        state.on_midi_message(state.add_control_port(Direction::Input), &[0xb0, 7, 0]);
+        state.on_surface_message(deaf_surface(&state, api::MidiProtocol::Raw).0, &[0xb0, 7, 0]);
 
         assert_eq!(
             state.ports().lock()[&port].state.gain,
@@ -725,7 +778,7 @@ mod tests {
         let port = *state.ports().lock().keys().next().unwrap();
         // The control port the knob arrives on, which is what the mapping is
         // keyed by: a message is attributed by where it came in.
-        let device = state.add_control_port(Direction::Input);
+        let device = deaf_surface(&state, api::MidiProtocol::Raw).0;
 
         state.arm_midi_learn(ControlAddress::Strip {
             strip: api::ControlStrip::Port {
@@ -737,7 +790,7 @@ mod tests {
 
         // The message that made the mapping is not also the first thing it acts
         // on, so the fader is still where it shipped.
-        state.on_midi_message(device, &[0xb0, 7, 100]);
+        state.on_surface_message(device, &[0xb0, 7, 100]);
         assert_eq!(
             state.ports().lock()[&port].state.gain,
             1.0,
@@ -747,7 +800,7 @@ mod tests {
         // The fader ships at unity and the knob is at the bottom: they disagree
         // by the whole travel, and the fader follows anyway rather than waiting
         // to be crossed.
-        state.on_midi_message(device, &[0xb0, 7, 0]);
+        state.on_surface_message(device, &[0xb0, 7, 0]);
         assert_eq!(
             state.ports().lock()[&port].state.gain,
             0.0,
@@ -755,7 +808,7 @@ mod tests {
         );
 
         // And it goes on driving from wherever it is asked to.
-        state.on_midi_message(device, &[0xb0, 7, 127]);
+        state.on_surface_message(device, &[0xb0, 7, 127]);
         assert_eq!(state.ports().lock()[&port].state.gain, 1.0);
     }
     /// **Only a control port is listened to**, which is the whole of what the
@@ -772,7 +825,7 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        let control = state.add_control_port(Direction::Input);
+        let (_, control) = deaf_surface(&state, api::MidiProtocol::Raw);
 
         // A MIDI channel beside it, and an audio port: neither is listened to,
         // and they are different reasons. One carries messages that are the
@@ -785,23 +838,19 @@ mod tests {
         assert!(!ports.contains(&channel));
     }
 
-    /// **A feedback port is not something to listen to either**, which is the
-    /// one way the two halves could have been confused: they carry the same
-    /// flag and are told apart by their direction alone.
+    /// **A feedback port is not something to listen to**, which is the one way
+    /// the two sides of a surface could have been confused: a controller names
+    /// both, and which is which is the port's own direction.
     #[test]
     fn a_feedback_port_is_not_listened_to() {
         let config = crate::config::Config::new();
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        let ear = state.add_control_port(Direction::Input);
-        let mouth = state.add_control_port(Direction::Output);
+        let (_, ear, mouth) = surface(&state, api::MidiProtocol::Raw);
 
-        assert_eq!(state.control_ports(), vec![ear]);
-
-        // And it is a control port in the stored sense all the same — the flag
-        // is on it — which is what `control_mouth` finds it by.
-        assert!(state.ports().lock()[&mouth].control_port);
+        assert_eq!(state.control_ports(), vec![ear], "the ear is heard on");
+        assert_eq!(state.feedback_ports(), vec![mouth], "the mouth is told on");
     }
 
     /// **Removing a control port stops the desk listening on it**, and that is
@@ -828,26 +877,24 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        // One with a rule that names something, and one with no rule at all —
-        // which is what an unplugged surface and a surface fed from a link look
-        // like respectively. Neither is a reason to stop listening.
-        let plugged = deaf_surface(&state, "node.name = \"keys\"");
-        let bare = state.add_control_port(Direction::Input);
+        // Two surfaces, each heard on a port of its own.
+        let (_, going) = deaf_surface(&state, api::MidiProtocol::Raw);
+        let (_, staying) = deaf_surface(&state, api::MidiProtocol::Raw);
 
         let mut ports = state.control_ports();
         ports.sort();
 
-        let mut both = vec![plugged, bare];
+        let mut both = vec![going, staying];
         both.sort();
 
-        assert_eq!(ports, both, "a control port with no rule was not listened to");
+        assert_eq!(ports, both, "a joined port was not listened to");
 
-        state.remove_port(plugged);
+        state.remove_port(going);
 
         assert_eq!(
             state.control_ports(),
-            vec![bare],
-            "a removed control port was still listened to"
+            vec![staying],
+            "a removed port was still listened to"
         );
     }
 
@@ -909,20 +956,19 @@ mod tests {
                 control: api::StripControl::Gain,
             };
 
-            // The control port the surface is patched into, which is what the
-            // mapping will name.
-            let device = state.add_control_port(Direction::Input);
+            // The surface the mapping will name, and the port it is heard on.
+            let (device, ear) = deaf_surface(&state, api::MidiProtocol::Raw);
 
             // Learned rather than written: the mapping under test is the one a
             // person actually makes, and `write_mapping` is reached the way
             // `on_midi_message` reaches it.
             state.arm_midi_learn(control);
-            state.on_midi_message(device, &[0xb2, 7, 64]);
+            state.on_midi_message(ear, &[0xb2, 7, 64]);
             assert_eq!(state.midi_learning(), None, "the knob did not bind");
 
             let mappings = state.midi_mappings();
             assert_eq!(mappings.len(), 1, "nothing was learned to begin with");
-            assert_eq!(mappings[0].1.port, device);
+            assert_eq!(mappings[0].1.controller, device);
 
             assert!(db.drain(&client), "the batch owed nothing");
             db.flush(&client).await?;
@@ -943,8 +989,8 @@ mod tests {
         let mapping = &mappings[0].1;
 
         assert_eq!(
-            mapping.port, device,
-            "the mapping came back naming a different control port"
+            mapping.controller, device,
+            "the mapping came back naming a different surface"
         );
 
         assert_eq!(
@@ -957,8 +1003,8 @@ mod tests {
         // and it is indistinguishable from this side unless both are checked —
         // which is exactly the shape the orphaned-mapping bug takes.
         assert!(
-            state.control_ports().contains(&device),
-            "the mapping outlived the control port it names"
+            state.controllers().iter().any(|&(id, _)| id == device),
+            "the mapping outlived the surface it names"
         );
 
         assert!(

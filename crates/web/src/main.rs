@@ -1059,8 +1059,7 @@ impl Component for App {
                                     desktop: false,
                                     device: false,
                                     midi: api::MidiMeter::Auto,
-                                    control_port: false,
-                                    outputs: HashMap::new(),
+                                                    outputs: HashMap::new(),
                                 });
 
                                 // Inserting sorts, having just put one in.

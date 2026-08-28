@@ -1043,20 +1043,6 @@ pub struct AddPortRequest {
     /// exactly what [`Signal::Audio`] is spelled as.
     #[musli(default)]
     pub signal: Signal,
-    /// Whether the port being made is a **control port** (on an input) or a
-    /// **feedback port** (on an output). See [`ConfigField::Control`].
-    ///
-    /// **Asked for here rather than set afterwards**, and that is not a
-    /// convenience. A port's identifier is livemix's to draw, so a browser that
-    /// added a port and then marked it would have to wait for the identifier to
-    /// come back before it could — and in between there is a plain MIDI channel
-    /// on the desk that the mixer reads as one. Saying it here makes the port
-    /// what it is from the moment it exists.
-    ///
-    /// `default` for the reason [`AddPortRequest::signal`] is: a client built
-    /// before control ports says nothing, which is exactly what *no* is.
-    #[musli(default)]
-    pub control: bool,
 }
 
 /// One of a port's configuration values, as the server now holds it.
@@ -3480,11 +3466,10 @@ pub struct ForeignLinksEvent {
 #[musli(Text, name_all = "kebab-case")]
 pub struct SharedDevice {
     /// Which machine is sharing it, and that machine's own name for it — the
-    /// control port the surface is patched into over there. The pair, because
-    /// that number is the sharing machine's own and two machines number theirs
-    /// separately.
+    /// controller over there. The pair, because that number is the sharing
+    /// machine's own and two machines number theirs separately.
     pub machine: MachineId,
-    pub port: PortId,
+    pub controller: ControllerId,
     /// What that machine calls it, which is what this one draws.
     pub name: String,
     /// Whether it has anything to be told, and so whether driving it is

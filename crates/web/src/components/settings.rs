@@ -52,6 +52,7 @@ use crate::Global;
 use crate::components::ballistics::{Attack, PeakHold, Release};
 use crate::components::clock::{BufferSizes, frames, hz, latency_ms, limits};
 use crate::components::meter::{Headroom, MeterConfig, Silence};
+use crate::components::controllers;
 use crate::components::midi_devices::{self, MidiOffer};
 use crate::components::mix_view::MixView;
 use crate::components::{
@@ -273,9 +274,9 @@ pub(crate) enum Msg {
     /// How many runs out of order an arriving stream will wait through.
     SetJitter(u32),
     /// Whether this desk listens to one device on another machine.
-    Subscribe(api::MachineId, api::PortId, Option<api::PortId>),
+    Subscribe(api::MachineId, api::ControllerId, Option<api::ControllerId>),
     /// And whether it is asking to drive it as well as hear it.
-    Drive(api::MachineId, api::PortId, bool),
+    Drive(api::MachineId, api::ControllerId, bool),
     /// One field of the peer being typed in.
     SetPeerDraft(PeerField, String),
     /// Write the peer being typed in, and clear the fields.
@@ -3078,7 +3079,7 @@ impl Settings {
     fn edit_subscription(
         &self,
         machine: api::MachineId,
-        device: api::PortId,
+        device: api::ControllerId,
         edit: impl FnOnce(&mut api::Subscription) -> bool,
     ) -> bool {
         let key = api::Subscription::key(machine, device);
@@ -3157,7 +3158,7 @@ impl Settings {
     /// what it was told rather than what it asked for.
     fn shared_device(&self, ctx: &Context<Self>, device: &api::SharedDevice) -> Html {
         let link = ctx.link();
-        let key = api::Subscription::key(device.machine, device.port);
+        let key = api::Subscription::key(device.machine, device.controller);
 
         let subscription = self
             .global
@@ -3167,7 +3168,7 @@ impl Settings {
             .and_then(api::Subscription::decode);
 
         let machine = device.machine;
-        let id = device.port;
+        let id = device.controller;
 
         let listening = subscription.is_some();
         let listen = link.callback(move |local| Msg::Subscribe(machine, id, local));
@@ -3180,8 +3181,8 @@ impl Settings {
         let mut options = self
             .control_port_choices()
             .into_iter()
-            .map(|(port, name)| {
-                Choice::new(Some(port), AttrValue::from(name)).key(port.to_string())
+            .map(|(held, name)| {
+                Choice::new(Some(held), AttrValue::from(name)).key(held.to_string())
             })
             .collect::<Vec<_>>();
 
@@ -3213,7 +3214,7 @@ impl Settings {
                 // Wrapping for the reason the device row above wraps: two
                 // switches and nothing joined.
                 <span class="form-value chips">
-                    <Select<Option<api::PortId>>
+                    <Select<Option<api::ControllerId>>
                         current={landed}
                         options={options}
                         prompt={self.l10n.text("midi-shared-listen")}
@@ -3276,24 +3277,17 @@ impl Settings {
         midi_devices::devices(&self.global)
     }
 
-    /// Every control port on this desk, by name, as somewhere a shared surface
-    /// can be told to arrive.
+    /// Every surface on this desk, by name, as somewhere a shared one can be
+    /// told to arrive.
     ///
-    /// In name order for the reason every other offered list here is: a map's
-    /// own order is a hash's, and a list that reshuffles between redraws is one
-    /// nobody can point at.
-    fn control_port_choices(&self) -> Vec<(api::PortId, String)> {
-        let mut ports = self
-            .global
-            .ports()
-            .borrow()
-            .values()
-            .filter(|port| port.control_port && port.direction == api::Direction::Input)
-            .map(|port| (port.id, port.name.clone()))
-            .collect::<Vec<_>>();
-
-        ports.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-        ports
+    /// In the user's own order, which is what `controllers::controllers`
+    /// answers in: a list that reshuffled between redraws is one nobody can
+    /// point at.
+    fn control_port_choices(&self) -> Vec<(api::ControllerId, String)> {
+        controllers::controllers(&self.global)
+            .into_iter()
+            .map(|(id, held)| (id, controllers::label(id, &held)))
+            .collect()
     }
 
     /// Every MIDI device the graph is offering, labelled as a person would

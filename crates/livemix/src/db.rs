@@ -2844,8 +2844,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
             desktop: false,
             device: false,
             midi: MidiMeter::Auto,
-            control_port: false,
-            advertise: false,
             // Filled in from `port_output_links` below, which is a table of its
             // own rather than a keyed row: a direct out names two ports, and a
             // row that names two things is a row.

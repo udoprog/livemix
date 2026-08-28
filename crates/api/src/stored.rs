@@ -98,7 +98,7 @@ mod tests {
         survives_a_column(
             "MidiMapping",
             MidiMapping {
-                port: PortId::new(0x1f),
+                controller: ControllerId::new(0x1f),
                 control: ControlAddress::Strip {
                     strip: ControlStrip::Port {
                         direction: Direction::Input,
@@ -221,7 +221,7 @@ mod tests {
         survives_a_column(
             "Subscription",
             Subscription {
-                local: PortId::new(0x2f),
+                local: ControllerId::new(0x2f),
                 driving: true,
             },
             Subscription::encode,
@@ -288,7 +288,7 @@ mod tests {
         survives_a_column(
             "MidiMapping (polarity)",
             MidiMapping {
-                port: PortId::new(0x1f),
+                controller: ControllerId::new(0x1f),
                 control: ControlAddress::Strip {
                     strip: ControlStrip::Port {
                         direction: Direction::Input,

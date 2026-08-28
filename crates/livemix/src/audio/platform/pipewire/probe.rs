@@ -120,7 +120,9 @@ fn a_message_sent_to_midi_through_reaches_the_ear() -> Result<()> {
     //
     // No feedback port beside it: Midi Through has no motors, and livemix
     // writing back into it would be this test hearing its own echo.
-    let device = state.add_control_port(api::Direction::Input);
+    let device = state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Midi);
+
+    crate::shared::midi_testing::join(&state, &[(device, api::MidiProtocol::Raw)]);
 
     state.graph_links().lock().insert(
         api::GraphLinkId::random(),

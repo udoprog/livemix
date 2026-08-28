@@ -44,7 +44,7 @@ use web_sys::{Element, MouseEvent};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::Note;
+use crate::components::{Note, controllers};
 use crate::components::midi_devices::{self};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -617,7 +617,10 @@ impl MidiMonitor {
             .ports()
             .borrow()
             .values()
-            .filter(|port| port.control_port && port.direction == api::Direction::Input)
+            .filter(|port| {
+                port.direction == api::Direction::Input
+                    && controllers::is_connected(&self.global, port.id)
+            })
             .map(|port| (port.id, port.name.clone()))
             .collect::<Vec<_>>();
 

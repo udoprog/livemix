@@ -33,7 +33,7 @@
 
 use std::collections::HashMap;
 
-use api::{MachineId, PortId};
+use api::{ControllerId, MachineId};
 
 use crate::network::{Arriving, Sending};
 use crate::shared::SharedState;
@@ -45,7 +45,7 @@ use crate::shared::SharedState;
 /// what has to be restated outlives every one of those.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Made {
-    pub(super) device: PortId,
+    pub(super) device: ControllerId,
     pub(super) name: String,
     pub(super) feedback: bool,
     pub(super) driven_by: Option<MachineId>,
@@ -79,7 +79,7 @@ pub(super) struct Sharing {
     asked: Wanted,
     /// What this desk drives on the far end, by the name it knows each one by;
     /// see [`Sharing::rebuild_driven`].
-    driven: HashMap<PortId, PortId>,
+    driven: HashMap<ControllerId, ControllerId>,
     /// How many runs have gone out for each device, and what has arrived for
     /// each, counted exactly as a stream's are: what a gap says is *that*
     /// something was lost.
@@ -93,11 +93,11 @@ pub(super) struct Sharing {
     ///
     /// Then two ends of each: what goes out and what comes back. Every one of
     /// the four is the other side of exactly one of the far end's.
-    sending: HashMap<PortId, Sending>,
-    telling: HashMap<PortId, Sending>,
+    sending: HashMap<ControllerId, Sending>,
+    telling: HashMap<ControllerId, Sending>,
     /// What has arrived about devices the *far end* shares, by its names for
     /// them — the other side of its [`Sharing::sending`].
-    said: HashMap<PortId, Arriving>,
+    said: HashMap<ControllerId, Arriving>,
     /// What has arrived driving devices *this end* shares, by this desk's names
     /// for them — the other side of its [`Sharing::telling`].
     ///
@@ -107,14 +107,14 @@ pub(super) struct Sharing {
     /// count one device's runs against another's the moment a number appeared
     /// in each. Random identifiers make that unlikely rather than impossible,
     /// and "unlikely" is not what the sending side settled for.
-    told: HashMap<PortId, Arriving>,
+    told: HashMap<ControllerId, Arriving>,
 }
 
 /// What this end wants of what the far end shares.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct Wanted {
-    pub(super) devices: Vec<PortId>,
-    pub(super) driving: Vec<PortId>,
+    pub(super) devices: Vec<ControllerId>,
+    pub(super) driving: Vec<ControllerId>,
 }
 
 impl Sharing {
@@ -181,7 +181,7 @@ impl Sharing {
             .iter()
             .map(|advert| api::SharedDevice {
                 machine,
-                port: PortId::new(advert.device.get()),
+                controller: ControllerId::new(advert.device.get()),
                 name: advert.name.to_owned(),
                 feedback: advert.feedback,
                 driven_by: advert.driven_by.map(super::machine_of),
@@ -210,12 +210,12 @@ impl Sharing {
             devices: subscribed
                 .devices
                 .iter()
-                .map(|device| PortId::new(device.get()))
+                .map(|device| ControllerId::new(device.get()))
                 .collect(),
             driving: subscribed
                 .driving
                 .iter()
-                .map(|device| PortId::new(device.get()))
+                .map(|device| ControllerId::new(device.get()))
                 .collect(),
         };
 
@@ -226,7 +226,7 @@ impl Sharing {
     ///
     /// Answered rather than sent, because which of a socket's two shapes it
     /// leaves in is the socket's business; see `peer::Carry`.
-    pub(super) fn says(&mut self, device: PortId) -> Option<u64> {
+    pub(super) fn says(&mut self, device: ControllerId) -> Option<u64> {
         if !self.asked.devices.contains(&device) {
             return None;
         }
@@ -243,7 +243,7 @@ impl Sharing {
     /// Count one run driving a device this desk shares, and answer whether it
     /// is one to act on; see [`Sharing::arriving`].
     #[inline]
-    pub(super) fn telling_arrived(&mut self, device: PortId, seq: u64) -> bool {
+    pub(super) fn telling_arrived(&mut self, device: ControllerId, seq: u64) -> bool {
         Self::arriving(&mut self.told, device, seq)
     }
 
@@ -264,8 +264,8 @@ impl Sharing {
     /// accident would stop being enough. See `network::stream::Arriving`.
     #[inline]
     fn arriving(
-        held: &mut HashMap<PortId, Arriving>,
-        device: PortId,
+        held: &mut HashMap<ControllerId, Arriving>,
+        device: ControllerId,
         seq: u64,
     ) -> bool {
         held.entry(device).or_default().take(seq)
@@ -281,9 +281,9 @@ impl Sharing {
     pub(super) fn said(
         &mut self,
         shared: &SharedState<'_>,
-        device: PortId,
+        device: ControllerId,
         seq: u64,
-    ) -> Option<PortId> {
+    ) -> Option<ControllerId> {
         let machine = self.machine?;
 
         let local = shared
@@ -323,7 +323,7 @@ impl Sharing {
     /// sharing machine's to grant, so a desk that sent what it was not holding
     /// would be two mixers fighting over one set of faders — which is exactly
     /// what the claim exists to stop.
-    pub(super) fn driving(&self, shared: &SharedState<'_>) -> Vec<(PortId, PortId)> {
+    pub(super) fn driving(&self, shared: &SharedState<'_>) -> Vec<(ControllerId, ControllerId)> {
         let Some(machine) = self.machine else {
             return Vec::new();
         };
@@ -340,7 +340,7 @@ impl Sharing {
             .filter(|(device, _)| {
                 held.iter().any(|shared| {
                     shared.machine == machine
-                        && shared.port == *device
+                        && shared.controller == *device
                         && shared.driven_by == Some(mine)
                 })
             })
@@ -357,8 +357,8 @@ impl Sharing {
     pub(super) fn tells(
         &mut self,
         shared: &SharedState<'_>,
-        local: PortId,
-    ) -> Option<(PortId, u64)> {
+        local: ControllerId,
+    ) -> Option<(ControllerId, u64)> {
         let remote = *self.driven.get(&local)?;
         let _ = shared;
 
@@ -386,27 +386,27 @@ impl Sharing {
 /// In the order the rows come back sorted by identifier, so two restatements of
 /// an unmoved desk are the same list rather than two shuffles of one.
 fn made(shared: &SharedState<'_>) -> Vec<Made> {
-    // **Only an advertised control port.** An instrument crossing a link is
-    // what wiring is for, and one shared this way would arrive with an identity
-    // and nowhere to be. See `api::Subscription`.
+    // **A surface, not a port.** One heard on two ports is shared once, and
+    // what a subscriber takes up is the thing with a name on it. An instrument
+    // crossing a link is what wiring is for, and one shared this way would
+    // arrive with an identity and nowhere to be. See `api::Subscription`.
     let names = shared
-        .ports()
-        .lock()
-        .iter()
-        .map(|(&id, port)| (id, port.name.clone()))
+        .controllers()
+        .into_iter()
+        .map(|(id, held)| (id, held.name.unwrap_or_else(|| id.to_string())))
         .collect::<HashMap<_, _>>();
 
     let mut made = shared
-        .advertised_ports()
+        .advertised_controllers()
         .into_iter()
         .map(|id| Made {
             device: id,
-            // What this desk calls the port, which is what somebody named it:
-            // sending nothing would be a row with no label on the far end.
+            // What this desk calls it, which is what somebody named it: sending
+            // nothing would be a row with no label on the far end.
             name: names.get(&id).cloned().unwrap_or_else(|| id.to_string()),
             // Nothing to drive is nothing to claim, and a surface with no
-            // control output port must not offer a press that would do nothing.
-            feedback: shared.control_mouth(id).is_some(),
+            // feedback port must not offer a press that would do nothing.
+            feedback: !shared.controller_mouths(id).is_empty(),
             driven_by: shared.driver_of(id),
         })
         .collect::<Vec<_>>();
@@ -473,14 +473,14 @@ pub(super) fn wanted_wire(wanted: &Wanted) -> peer::Subscribed {
 /// One function for both ends of the link, because which of a websocket's two
 /// shapes it arrived in is a fact about websockets and not about a device.
 pub(super) fn said(shared: &SharedState<'_>, sharing: &mut Sharing, says: &peer::Says<'_>) {
-    let device = PortId::new(says.device.get());
+    let device = ControllerId::new(says.device.get());
 
     let Some(local) = sharing.said(shared, device, says.seq) else {
         return;
     };
 
     for message in crate::network::messages(says.messages) {
-        shared.on_midi_message(local, message);
+        shared.on_surface_message(local, message);
     }
 }
 
@@ -491,7 +491,7 @@ pub(super) fn said(shared: &SharedState<'_>, sharing: &mut Sharing, says: &peer:
 /// the thing the claim exists to stop, and a check only on the asking side would
 /// be a check the asking side could be wrong about.
 pub(super) fn told(shared: &SharedState<'_>, sharing: &mut Sharing, tells: &peer::Tells<'_>) {
-    let device = PortId::new(tells.device.get());
+    let device = ControllerId::new(tells.device.get());
 
     let Some(machine) = sharing.machine() else {
         return;
@@ -526,9 +526,9 @@ pub(crate) fn frame(out: &mut Vec<u8>, message: &[u8]) {
 
 #[cfg(test)]
 mod tests {
-    use api::{MachineId, PortId, Subscription};
+    use api::{ControllerId, MachineId, Subscription};
 
-    use crate::shared::midi_testing::{deaf_surface, surface};
+    use crate::shared::midi_testing::{deaf_surface, name, share, surface};
 
     use super::{Made, Sharing, Wanted, frame, said, told};
 
@@ -550,8 +550,8 @@ mod tests {
         let state = shared.shared();
 
         // Taken up here, which is what gives it a name this desk can use.
-        let local = PortId::new(0x2c);
-        let there = PortId::new(7);
+        let local = ControllerId::new(0x2c);
+        let there = ControllerId::new(7);
 
         let payload = Subscription {
             local,
@@ -594,7 +594,7 @@ mod tests {
         // **Under the name this desk knows it by**, not the sharing machine's:
         // two machines number their devices separately, so a mapping keyed by
         // the far one would answer to whichever collided first.
-        assert_eq!(mappings[0].1.port, local);
+        assert_eq!(mappings[0].1.controller, local);
     }
 
     /// **The whole arc, with both machines held at once.** A surface plugged
@@ -616,15 +616,9 @@ mod tests {
         let there = there.shared();
         let theirs = MachineId::new(0x1f);
 
-        let device = deaf_surface(&there, "node.name = \"keys\"");
-
-        there.set_port_config(
-            device,
-            api::ConfigField::Name.key(),
-            api::Value::from("Keys".to_owned()),
-        );
-
-        there.set_port_config(device, api::ConfigField::Advertise.key(), api::Value::i64(1));
+        let (device, _) = deaf_surface(&there, api::MidiProtocol::Raw);
+        name(&there, device, "Keys");
+        share(&there, device);
 
         // And the desk that wants it.
         let here = crate::shared::Shared::from_config(&config).unwrap();
@@ -643,7 +637,7 @@ mod tests {
         assert_eq!(shown[0].name, "Keys");
 
         // Taken up, which is what gives it a name this desk can use.
-        let local = PortId::new(0x33);
+        let local = ControllerId::new(0x33);
 
         let payload = Subscription {
             local,
@@ -750,15 +744,9 @@ mod tests {
         assert!(sharing.restate_wanted(&state).is_none());
 
         // A surface to share moves one of them and not the other.
-        let (device, _) = surface(&state, "node.name = \"keys\"");
-
-        state.set_port_config(
-            device,
-            api::ConfigField::Name.key(),
-            api::Value::from("Keys".to_owned()),
-        );
-
-        state.set_port_config(device, api::ConfigField::Advertise.key(), api::Value::i64(1));
+        let (device, _, _) = surface(&state, api::MidiProtocol::Raw);
+        name(&state, device, "Keys");
+        share(&state, device);
 
         assert_eq!(
             sharing
@@ -776,13 +764,13 @@ mod tests {
 
         // And taking one up moves the other and not the first.
         let payload = Subscription {
-            local: PortId::new(0x2c),
+            local: ControllerId::new(0x2c),
             driving: false,
         }
         .encode()
         .unwrap();
 
-        state.set_config(Subscription::key(machine, PortId::new(9)), payload);
+        state.set_config(Subscription::key(machine, ControllerId::new(9)), payload);
 
         assert_eq!(
             sharing
@@ -850,8 +838,8 @@ mod tests {
         let (shared, machine) = linked();
         let state = shared.shared();
 
-        let local = PortId::new(0x2c);
-        let there = PortId::new(7);
+        let local = ControllerId::new(0x2c);
+        let there = ControllerId::new(7);
 
         let payload = Subscription {
             local,
@@ -939,8 +927,8 @@ mod tests {
         // One number standing for two devices: the far end shares one under it,
         // and this desk shares one of its own under the same. Nothing stops
         // that — two machines number theirs separately.
-        let same = PortId::new(7);
-        let local = PortId::new(0x2c);
+        let same = ControllerId::new(7);
+        let local = ControllerId::new(0x2c);
 
         // The far end's, taken up here under a name of this desk's own.
         let payload = Subscription {
@@ -955,27 +943,26 @@ mod tests {
         // And this desk's, which that machine holds the claim on. Made under
         // the identifier the subscription above named, since the whole point of
         // this test is the two colliding.
-        state.add_port_with_id(same, api::Direction::Input, api::Signal::Midi);
-        state.set_port_config(same, api::ConfigField::Control.key(), api::Value::i64(1));
-        state.set_port_config(same, api::ConfigField::Advertise.key(), api::Value::i64(1));
+        let ear = state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Midi);
+        let mouth = state.add_port(api::Direction::Output, api::Kind::Mono, api::Signal::Midi);
 
-        let mouth = state.add_control_port(api::Direction::Output);
-        let rule = api::Rule::parse("node.name = \"keys\"").unwrap();
-
-        for (port, direction) in [
-            (same, api::Direction::Input),
-            (mouth, api::Direction::Output),
-        ] {
-            state.graph_links().lock().insert(
-                api::GraphLinkId::random(),
-                crate::shared::GraphLink {
-                    port,
-                    channel: 0,
-                    direction,
-                    rule: rule.clone(),
-                    enabled: true,
+        let held = api::Controller {
+            advertise: true,
+            connections: vec![
+                api::Connection {
+                    port: ear,
+                    protocol: api::MidiProtocol::Raw,
                 },
-            );
+                api::Connection {
+                    port: mouth,
+                    protocol: api::MidiProtocol::Raw,
+                },
+            ],
+            ..api::Controller::default()
+        };
+
+        if let Some(payload) = held.encode() {
+            state.set_config(api::Controller::key(same), payload);
         }
 
         state.set_driving(machine, &[same]);
@@ -1030,8 +1017,8 @@ mod tests {
         let (shared, machine) = linked();
         let state = shared.shared();
 
-        let (device, _) = surface(&state, "node.name = \"keys\"");
-        state.set_port_config(device, api::ConfigField::Advertise.key(), api::Value::i64(1));
+        let (device, _, _) = surface(&state, api::MidiProtocol::Raw);
+        share(&state, device);
 
         let mut sharing = Sharing::new(Some(machine));
         let mut run = Vec::new();

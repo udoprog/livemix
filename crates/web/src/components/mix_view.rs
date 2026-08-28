@@ -84,15 +84,6 @@ pub(crate) enum Group {
     Ports(Direction),
     Buses,
     Dcas,
-    /// The control ports and the feedback ports, both sides in one run.
-    ///
-    /// **One group for two directions, where a channel gets one each.** The
-    /// reason is what the run is *for*: an input and an output of the desk are
-    /// two ends of the signal path and are read at opposite ends of the
-    /// surface, where a control port and a feedback port are two halves of one
-    /// conversation with one surface. Splitting them would put the ear and the
-    /// mouth of one keyboard in different sections.
-    Control,
 }
 
 impl Group {
@@ -114,9 +105,6 @@ impl Group {
             // A set of strips ridden together. Not a fader: a DCA carries no
             // signal, only the strips under it.
             Group::Dcas => "rectangle-group",
-            // The same picture the strip dialog's control toggle wears, since
-            // it is the same thing being named.
-            Group::Control => "adjustments-horizontal",
         }
     }
 
@@ -130,7 +118,6 @@ impl Group {
             Group::Ports(Direction::Output) => "po",
             Group::Buses => "b",
             Group::Dcas => "d",
-            Group::Control => "c",
         }
     }
 
@@ -144,7 +131,6 @@ impl Group {
             "po" => Group::Ports(Direction::Output),
             "b" => Group::Buses,
             "d" => Group::Dcas,
-            "c" => Group::Control,
             _ => return None,
         })
     }
@@ -153,23 +139,14 @@ impl Group {
     /// what [`StripKey::index`] counts positions in.
     pub(crate) fn run_len(self, global: &Global) -> usize {
         match self {
-            // **The control ports are not counted here**, and that is what
-            // keeps a strip in one run: they are their own group, so a port
-            // that is one is in that run and in no other.
             Group::Ports(direction) => global
                 .ports()
                 .borrow()
                 .values()
-                .filter(|p| p.direction == direction && !p.control_port)
+                .filter(|p| p.direction == direction)
                 .count(),
             Group::Buses => global.buses().borrow().values().count(),
             Group::Dcas => global.dcas().borrow().values().count(),
-            Group::Control => global
-                .ports()
-                .borrow()
-                .values()
-                .filter(|p| p.control_port)
-                .count(),
         }
     }
 }
@@ -443,17 +420,6 @@ struct StoredView {
     show_buses: bool,
     #[musli(default = shown, skip_encoding_if = is_shown)]
     show_dcas: bool,
-    /// **Off unless somebody says otherwise**, unlike every group beside it,
-    /// and `is_default` rather than `is_shown` for the same reason: what an
-    /// arrangement written before this existed meant is a mixer *not* showing
-    /// control ports, because it had none to show.
-    ///
-    /// A control port is patched rather than mixed, so the surface is not where
-    /// it is worked on — the routing matrix is. This section is where it can be
-    /// looked at, which is a thing to unfold when it is wanted rather than a
-    /// run of strips standing among the channels with nothing on them to move.
-    #[musli(default, skip_encoding_if = is_default)]
-    show_control: bool,
     #[musli(default, skip_encoding_if = is_default)]
     page_size: usize,
     #[musli(default, skip_encoding_if = is_default)]
@@ -494,9 +460,6 @@ pub(crate) struct MixConfig {
     pub(crate) show_outputs: bool,
     pub(crate) show_buses: bool,
     pub(crate) show_dcas: bool,
-    /// Whether the control and feedback ports are unfolded; see the stored
-    /// field of the same name. Off by default, which is the whole point of it.
-    pub(crate) show_control: bool,
     /// How many strips one group shows at a time, or [`PAGE_ALL`] for all of
     /// them.
     pub(crate) page_size: usize,
@@ -538,10 +501,6 @@ impl Default for MixConfig {
             show_outputs: true,
             show_buses: true,
             show_dcas: true,
-            // Folded away: what a control port carries is no part of the mix,
-            // so it is not part of the signal path somebody reads across this
-            // surface.
-            show_control: false,
             page_size: PAGE_ALL,
             hidden: BTreeSet::new(),
             feeding: None,
@@ -567,7 +526,6 @@ impl MixConfig {
             show_outputs: false,
             show_buses: false,
             show_dcas: false,
-            show_control: false,
             ..Self::default()
         }
     }
@@ -707,7 +665,6 @@ impl MixConfig {
             show_outputs: self.show_outputs,
             show_buses: self.show_buses,
             show_dcas: self.show_dcas,
-            show_control: self.show_control,
             page_size: self.page_size,
             hidden: self.hidden.iter().map(|k| k.to_token()).collect(),
             feeding: self.feeding.map(|feeding| feeding.to_token()),
@@ -727,7 +684,6 @@ impl MixConfig {
             show_outputs: stored.show_outputs,
             show_buses: stored.show_buses,
             show_dcas: stored.show_dcas,
-            show_control: stored.show_control,
             page_size: stored.page_size,
             hidden: stored
                 .hidden

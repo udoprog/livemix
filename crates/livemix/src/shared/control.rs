@@ -565,7 +565,7 @@ mod tests {
         // The control port every message below arrives on, which is what a
         // mapping names. A port rather than an identifier picked out of the
         // air: a message is attributed by where it came in.
-        let device = state.add_control_port(api::Direction::Input);
+        let device = crate::shared::midi_testing::deaf_surface(&state, api::MidiProtocol::Raw).0;
 
         // **Polarity is missing from this list on purpose.** Its read side is
         // fixed with the rest and is covered by the test below, but a polarity
@@ -590,14 +590,14 @@ mod tests {
             // Learned from a note, which is what makes the mapping a Toggle;
             // see `write_mapping`. The learning message does not also move it.
             state.arm_midi_learn(ControlAddress::Strip { strip, control });
-            state.on_midi_message(device, &[0x90, note, 96]);
+            state.on_surface_message(device, &[0x90, note, 96]);
 
             assert!(
                 !reads(&state, port, control),
                 "{control:?} did not start off, so nothing below means anything"
             );
 
-            state.on_midi_message(device, &[0x90, note, 96]);
+            state.on_surface_message(device, &[0x90, note, 96]);
             assert!(
                 reads(&state, port, control),
                 "{control:?} did not switch on"
@@ -606,7 +606,7 @@ mod tests {
             // The press the user could not make work. Before the read side told
             // the truth this stayed on, because `current` was pinned at zero and
             // every press computed `Some(1)`.
-            state.on_midi_message(device, &[0x90, note, 96]);
+            state.on_surface_message(device, &[0x90, note, 96]);
             assert!(
                 !reads(&state, port, control),
                 "{control:?} never switched back off"

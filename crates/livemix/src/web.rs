@@ -1931,18 +1931,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                // **One gesture, so the port is what it is from the moment it
-                // exists.** Marking it afterwards would leave a plain MIDI
-                // channel on the desk in between, which the mixer reads as one.
-                match request.control && request.signal.is_midi() {
-                    true => {
-                        shared.add_control_port(request.direction);
-                    }
-                    false => {
-                        shared.add_port(request.direction, request.kind, request.signal);
-                    }
-                }
-
+                shared.add_port(request.direction, request.kind, request.signal);
                 outgoing.write(api::Empty);
             }
             api::Request::SetPortConfig => {

@@ -86,49 +86,14 @@ fields! {
     // routing matrix, so nothing that is *routed* can answer the question.
     Midi = "midi",
 
-    // Whether this MIDI port is a **control port**: what a surface is patched
-    // into, and what its messages are read as. See [`ConfigField::Midi`] above
-    // for the other MIDI-shaped setting, which is about a meter and unrelated.
-    //
-    // The user's words: *"when a midi port is marked as a control device, it
-    // should be connected to a special port called Control which is used for
-    // midi mappings"*, and *"the special control midi port should be visible in
-    // input routing"*. A port rather than a variant standing in for one, which
-    // is the decision `d739bfd3` got backwards.
-    //
-    // **Either direction, and the two are different things with different
-    // names.** On an input this is a *control port*: where a surface is heard.
-    // On an output it is a **feedback port**: where a motorised surface is told
-    // where its controls are, which is what `EarPort::mouth` used to be before
-    // feedback became a port somebody can see and patch.
-    //
-    // Two names rather than "the control port's other direction", because to a
-    // reader they are not one thing said twice: one is listened to and one is
-    // spoken on, and calling both "control" made the difference sound
-    // incidental. The two are paired by naming the same hardware — see
-    // `shared::SharedState::control_mouth`.
-    Control = "control",
-
     // One control surface: its name, its colour, its place in the user's own
     // order, whether it is shared, and every port joined to it. See
     // [`Controller`](crate::Controller).
+    //
+    // **A port carries no mark of its own.** A MIDI port is a surface's because
+    // a controller's connection names it, which is one fact in one place — a
+    // flag beside the connection could only disagree with it.
     Controller = "controller",
-
-    // Whether any machine on the far end of any link may listen to this control
-    // port.
-    //
-    // **Not a wire, and the difference is the whole reason both exist.** Wiring
-    // a MIDI port to a peer is a push to one named destination, and what
-    // arrives is a *signal* — the events, and nothing about where they came
-    // from. This says instead that whoever wants it may subscribe, and what
-    // arrives is a *surface*: the events with the identity still on them, which
-    // is the only form a mapping can be learned against. See
-    // [`Subscription`](crate::Subscription).
-    //
-    // Only a control port has anything to offer this way, for that reason: an
-    // instrument crossing a link is what a wire is for, and one shared this way
-    // would arrive with an identity and nowhere to be.
-    Advertise = "advertise",
 
     // **Everything else a strip is, which used to be a column each.**
     //
@@ -434,7 +399,7 @@ impl ConfigField {
     /// and solo are stored keyed and travel on the coalescing state flag
     /// instead: a config event per fader move is exactly the traffic that flag
     /// exists to avoid.
-    pub const PORT: [ConfigField; 9] = [
+    pub const PORT: [ConfigField; 7] = [
         ConfigField::Name,
         ConfigField::Channel,
         ConfigField::Color,
@@ -442,8 +407,6 @@ impl ConfigField {
         ConfigField::Desktop,
         ConfigField::Device,
         ConfigField::Midi,
-        ConfigField::Control,
-        ConfigField::Advertise,
     ];
 
     /// Everything one port keeps in `port_config`, which is everything about it
@@ -454,7 +417,7 @@ impl ConfigField {
     /// failed to load would become an input by accident, and an input is not
     /// merely a differently-configured output — it is on the other side of the
     /// machine.
-    pub const PORT_ROW: [ConfigField; 21] = [
+    pub const PORT_ROW: [ConfigField; 19] = [
         ConfigField::Ord,
         ConfigField::Kind,
         ConfigField::Name,
@@ -464,8 +427,6 @@ impl ConfigField {
         ConfigField::Desktop,
         ConfigField::Device,
         ConfigField::Midi,
-        ConfigField::Control,
-        ConfigField::Advertise,
         ConfigField::Trim,
         ConfigField::Polarity,
         ConfigField::Gain,
