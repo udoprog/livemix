@@ -1,42 +1,23 @@
 //! The control surface: a grid of live references to controls living elsewhere.
 //!
-//! What is drawn here is not a copy of anything. Each cell is a
-//! [`crate::components::Control`] reading the model through its own address, so
-//! a fader on a surface and the fader on the strip it was taken from are one
-//! fader — move either and the other follows, because there is only one of them.
+//! Nothing here is a copy: each cell is a [`crate::components::Control`] reading
+//! the model through its own address, so a fader on a surface and the fader on
+//! its strip are one fader. Controls arrive by being right-clicked wherever they
+//! live, deliberately without a picker — a list of every control there is would be
+//! a second statement of what the mixer contains.
 //!
-//! Controls arrive by being right-clicked wherever they live; there is no picker
-//! listing every control there is, deliberately. A list like that is a second
-//! statement of what the mixer contains, and it would go stale the first time
-//! anything was added to the model without somebody remembering it.
+//! The lock: every cell is a working control, so a pointer landing on one is
+//! either working it or moving it. The pencil in the titlebar tells them apart by
+//! rendering every cell inert, which is the mechanism rather than decoration.
 //!
-//! # The lock
+//! The grid is so many columns by so many rows, both a bound on what can be
+//! dropped where. A row is how tall one square is, and a fader wants two or three
+//! where a knob wants one.
 //!
-//! Every cell is a working control, so a pointer landing on one is either
-//! working it or moving it and cannot be both. The pencil in the titlebar is
-//! what tells them apart: unlocked, every cell is rendered inert and the grid
-//! answers the pointer instead. That inertness is not decoration — it is the
-//! whole mechanism by which the gesture is unambiguous.
-//!
-//! # The grid
-//!
-//! So many columns by so many rows, both stated in the bar above and both a
-//! bound on what can be dropped where. The rows are the half that used to be
-//! derived from the cells, and they are a choice for the reason the columns
-//! are: a row is how tall one square is, and a square is what one control has
-//! to live in. A fader wants two or three of them where a knob wants one, so
-//! the row count and a cell dragged taller are the same question asked from
-//! two ends — how much room this control gets.
-//!
-//! # The drag
-//!
-//! Pointer events rather than HTML5 drag-and-drop, following
-//! [`crate::components::eq`]'s handles: a shield over the grid captures the
-//! move, and nothing on the surface changes until the pointer comes up. Beyond
-//! the reason the window manager gives for that (a surface that reflows under a
-//! gesture aimed at it cannot be aimed at), here it also means **one config
-//! write per gesture** rather than one per pointer event — and a config write is
-//! a row sent to the server.
+//! The drag uses pointer events rather than HTML5 drag-and-drop, following
+//! [`crate::components::eq`]'s handles: a shield over the grid captures the move
+//! and nothing changes until the pointer comes up, which is also one config write
+//! per gesture rather than one per pointer event.
 
 use web_sys::HtmlElement;
 use yew::prelude::*;
@@ -55,43 +36,19 @@ const DRAG_THRESHOLD: f64 = 3.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
     Move,
-    /// Resize from the right, the bottom, or the corner of the two.
-    ///
-    /// Only those three: they keep the cell's origin fixed, which halves the
-    /// arithmetic and removes the question of what happens when an edge is
-    /// dragged past its opposite. A cell is *moved* to change where it starts.
-    ///
-    /// Both axes, a square at a time, which is what makes a fader on a surface
-    /// possible at all: it wants two or three squares of height where the knobs
-    /// beside it want one, and how tall a square is in the first place is the
-    /// row count in the bar above (`Msg::SetRows`).
     Resize,
 }
 
 /// A gesture in progress.
-///
-/// Local to this component rather than shared, unlike a strip drag: the parent
-/// draws both the cell being carried and the place it would land, and knows the
-/// geometry of the grid between them, so there is no sibling that needs telling.
 #[derive(Debug, Clone, Copy)]
 struct Drag {
     index: usize,
     mode: Mode,
-    /// Which pointer, so a second one landing on the grid is ignored rather than
-    /// fighting the first for it.
     pointer: i32,
     origin_x: f64,
     origin_y: f64,
-    /// The cell as it was when the gesture began. Everything is computed against
-    /// this rather than against the last frame, so a drag cannot accumulate
-    /// rounding as it goes.
     from: Cell,
-    /// How wide and tall one square is, measured once when the gesture began:
-    /// the grid is laid out from the cells, so measuring it again mid-drag would
-    /// be measuring a layout the drag itself had moved.
     square: (f64, f64),
-    /// Where the cell would land, or `None` while the pointer has not moved far
-    /// enough to count or is over somewhere it cannot go.
     landing: Option<Cell>,
     moved: bool,
 }
@@ -122,16 +79,9 @@ const COLUMN_CHOICES: [usize; 5] = [4, 6, 8, 12, 16];
 const ROW_CHOICES: [usize; 5] = [2, 3, 4, 6, 8];
 
 /// What a number typed rather than picked is held to.
-///
-/// The model's own bound, not a second one: [`SurfaceConfig::with_rows`] clamps
-/// to [`MAX_SPAN`], so a field that accepted more would take a number, store
-/// another, and show the second — which reads as a control that ignores what is
-/// typed into it. The floor is one for the same reason it is one there: a grid
-/// of no squares is not a smaller grid.
 
 #[derive(Properties, PartialEq)]
 pub(crate) struct Props {
-    /// Which surface this is. Everything else is read from [`SurfaceView`].
     pub(crate) id: SurfaceId,
     #[prop_or_default]
     pub(crate) disabled: bool,
@@ -144,10 +94,6 @@ pub(crate) struct Surface {
     _l10n_handle: ContextHandle<L10n>,
     grid: NodeRef,
     drag: Option<Drag>,
-    /// Keeps a press on a handle from also being a press on the cell under it.
-    ///
-    /// Built once, in `create`, like every other press here: it closes over
-    /// nothing, since what it answers is the same wherever it is put.
     stop: Callback<PointerEvent>,
 }
 
@@ -194,16 +140,10 @@ impl Component for Surface {
                     return false;
                 }
 
-                // Only the primary button carries a cell. A right-click is how a
-                // control is *addressed* — it is what puts one on a surface and
-                // the only way to change what one is drawn as — and answering it
-                // here took that away on the one surface it is aimed at most: the
-                // gesture began a drag, the shield went up over the grid before
-                // the context menu press was dispatched, and `closest` then
-                // walked up from the shield and found no control under the
-                // pointer. The browser's own menu appeared instead of ours, so a
-                // cell on an unlocked surface could not be turned into anything
-                // else.
+                // Only the primary button carries a cell: a right-click is how a
+                // control is addressed, and answering it here began a drag whose
+                // shield went up before the menu press was dispatched, leaving
+                // `closest` to walk up from the shield and find nothing.
                 if event.button() != 0 {
                     return false;
                 }
@@ -572,10 +512,6 @@ impl Component for Surface {
 
 impl Surface {
     /// How wide and tall one square of the grid is right now.
-    ///
-    /// Measured off the grid element rather than computed from a stylesheet, and
-    /// measured *once* per gesture: the tracks are fractions of whatever room
-    /// the window has, which nothing here knows in advance.
     fn square(&self, config: &SurfaceConfig) -> Option<(f64, f64)> {
         let rect = self.grid.cast::<HtmlElement>()?.get_bounding_client_rect();
         let cols = config.columns.max(1) as f64;
@@ -586,10 +522,6 @@ impl Surface {
 }
 
 /// Where one cell sits, as CSS grid says it.
-///
-/// The model counts from zero and CSS grid counts from one. That conversion
-/// lives here and nowhere else, so the off-by-one exists once and is wrong or
-/// right in one place.
 fn placement(cell: &Cell) -> String {
     format!(
         "grid-column: {} / span {}; grid-row: {} / span {};",
