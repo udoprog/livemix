@@ -1,24 +1,16 @@
 //! Starting with the session on Windows.
 //!
-//! **The `Run` key, and not the alternatives.** Windows offers three ways to
-//! launch something at login and only one of them suits a mixer:
+//! The `Run` key, and not the alternatives:
+//! `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` is a value per program,
+//! written with two calls and needing no privilege or COM, and it runs after the
+//! user signs in — which is when a desk that draws a window and opens the sound
+//! card wants to run. A shortcut in the Startup folder is a `.lnk`, so
+//! `IShellLink` and COM; a scheduled task can start before login, which livemix
+//! has no use for, and costs an administrator prompt.
 //!
-//! - `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` is a value per program,
-//!   written and read with two calls, needing no privilege and no COM. It runs
-//!   after the user signs in, which is exactly when a desk that draws a window and
-//!   opens the sound card wants to run.
-//! - A shortcut in the Startup folder does the same thing with a file instead of a
-//!   value, but the file is a `.lnk`, which means `IShellLink`, COM, and a format
-//!   this would have to build rather than write.
-//! - A scheduled task is the only one that can start *before* login, which livemix
-//!   has no use for, and it costs an administrator prompt to install.
-//!
-//! # The value is the command, quoted
-//!
-//! What is stored is a command line rather than a path plus arguments, so the
-//! executable has to carry its own quotes: a machine where livemix lives under
-//! `C:\Program Files\...` is the ordinary case, not the awkward one, and an
-//! unquoted path there launches `C:\Program`.
+//! The value is a command line rather than a path plus arguments, so the
+//! executable carries its own quotes: `C:\Program Files\...` is the ordinary
+//! case, and unquoted it launches `C:\Program`.
 
 use std::io;
 
