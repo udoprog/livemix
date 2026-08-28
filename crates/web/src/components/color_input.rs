@@ -6,25 +6,10 @@ use crate::l10n::L10n;
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    /// The colour as it is currently stored. [`Color::EMPTY`] means none has
-    /// been chosen.
     pub(crate) value: Color,
-    /// Fired with the picked colour, or with [`Color::EMPTY`] when cleared.
     pub(crate) onchange: Callback<Color>,
-    /// Tooltip on the swatch. The clear button carries its own.
     #[prop_or_default]
     pub(crate) title: Option<AttrValue>,
-    /// **What the caller draws when nothing has been chosen**, where it draws
-    /// something: a surface has a colour worked out from its own identifier, so
-    /// "none chosen" there is a colour on screen rather than the absence of one.
-    ///
-    /// Left [`Color::EMPTY`] by a caller that really does draw nothing — a port,
-    /// a bus — which is every caller but the surface, and is why it defaults to
-    /// that rather than to a colour of this component's own.
-    ///
-    /// It changes two things and no more: the swatch opens on it, and picking it
-    /// out of the picker is a *chosen* colour like any other. What it does not
-    /// change is what clearing means; see the button below.
     #[prop_or(Color::EMPTY)]
     pub(crate) auto: Color,
 }
@@ -35,10 +20,6 @@ pub(crate) struct Props {
 const UNCHOSEN: Color = Color::new(0, 0, 0, 0xff);
 
 /// A colour swatch with a button that puts it back to [`Color::EMPTY`].
-///
-/// The native picker has no way to say "none": it always hands back an opaque
-/// `#rrggbb`, and black is a colour someone may have chosen on purpose. So
-/// clearing is a button of its own rather than a value the picker can reach.
 #[function_component]
 pub(crate) fn ColorInput(props: &Props) -> Html {
     let l10n = use_context::<L10n>().expect("missing l10n");
@@ -58,16 +39,11 @@ pub(crate) fn ColorInput(props: &Props) -> Html {
 
     let empty = props.value == Color::EMPTY;
 
-    // Opening the picker on an unchosen colour *is* choosing the black it opens
-    // on. `change` only fires on a value that differs from the one the element
-    // already holds, so from "none" (where the element is showing black
-    // because it must show something), picking black is the one colour the
-    // picker can never report, and the swatch stayed empty however many times
-    // it was chosen. Committing it here is what makes it reachable; the button
-    // beside this one is the way back out, one press away, and it is the button
-    // that means "none" in the first place.
-    // What it opens on: the chosen colour, the caller's `auto` where there is
-    // one, and black where there is not.
+    // Opening the picker on an unchosen colour is choosing the black it opens on:
+    // `change` only fires on a value that differs from what the element holds, so
+    // from "none" black is the one colour the picker can never report. Committing
+    // it here makes it reachable, and the button beside this is the way back.
+    // What it opens on: the chosen colour, the caller's `auto`, or black.
     let shown = match (empty, props.auto) {
         (true, Color::EMPTY) => UNCHOSEN,
         (true, auto) => auto,
