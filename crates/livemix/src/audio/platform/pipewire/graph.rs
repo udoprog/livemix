@@ -1,11 +1,4 @@
 //! Persistent links, reconciled against the graph that is actually up.
-//!
-//! **A link livemix stores is a wish, not a fact.** The two endpoints it names
-//! may not exist yet, may exist under different global ids than last time, or may
-//! be refused by the daemon; and the graph carries links livemix never asked for,
-//! which are somebody else's and must survive untouched. So what is kept here is
-//! both halves — what was asked for and what is standing — and reconciling is the
-//! difference between them.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -24,42 +17,23 @@ use super::Bridge;
 /// Desired persistent graph link, mirrored from client events.
 #[derive(Clone)]
 pub(super) struct DesiredLink {
-    /// The livemix port to link.
     pub(super) port: ApiPortId,
-    /// Which channel of that port to link; `0` for a mono port.
     pub(super) channel: u32,
-    /// The direction of the livemix port (determines link orientation).
     pub(super) direction: api::Direction,
-    /// What the far end is, as a rule over what a graph port and its node say
-    /// about themselves.
     pub(super) rule: api::Rule,
-    /// Whether the link should be active.
     pub(super) enabled: bool,
 }
 
 /// Where one end of a rule's link attaches, or why it does not.
-///
-/// **Not there and not yet are different answers**, and the whole of why this
-/// is three variants rather than an `Option`: a channel a rule names that the
-/// port no longer has is a settled answer and its links come down, where an id
-/// the registry has not yet handed over is no answer at all and the links must
-/// be left exactly as they are until it has. Read as one, a rule reconciled a
-/// moment too early takes its own links down and never puts them back.
 pub(super) enum Endpoint {
-    /// Both globals resolved: the node, and the port on it.
     At(GlobalId, GlobalId),
-    /// The channel this names is not on the port. See
-    /// `Bridge::strip_endpoint`.
     Absent,
-    /// The graph has not answered with the ids yet.
     Pending,
 }
 
 /// A graph link this backend has created (or is waiting to bind).
 pub(super) struct LiveLink {
-    /// The local handle returned by the stream.
     pub(super) object: GraphLinkObjectId,
-    /// The global id, once the link has bound.
     pub(super) global: Option<GlobalId>,
 }
 
@@ -68,21 +42,11 @@ pub(super) struct LiveLink {
 /// recreating them when an endpoint disappears and later returns.
 #[derive(Default)]
 pub(super) struct GraphLinkReconciler {
-    /// Desired links, mirrored from `ClientEvents`.
     pub(super) desired: HashMap<GraphLinkId, DesiredLink>,
-    /// Live PipeWire links we have created. Because `node.name` is not unique,
-    /// a single desired link may fan out to several external ports, so each is
-    /// tracked per external-port global id.
     pub(super) created: HashMap<GraphLinkId, HashMap<GlobalId, LiveLink>>,
-    /// Reverse index from a created link's local handle to (desired link,
-    /// external port global) so bind/removal events can be applied.
     pub(super) by_object: HashMap<GraphLinkObjectId, (GraphLinkId, GlobalId)>,
-    /// Last graph snapshot pushed to shared state, which is what a reconcile
-    /// pass diffs against so an unmoved graph produces no events at all.
     pub(super) nodes_seen: BTreeMap<api::GlobalId, api::GraphNode>,
     pub(super) ports_seen: BTreeMap<api::GlobalId, api::GraphPort>,
-    /// Set when the desired set or the graph model changed; drives a coalesced
-    /// reconcile pass.
     pub(super) dirty: bool,
 }
 
@@ -105,14 +69,6 @@ impl Bridge {
 
     /// Record that a link we created has gone, so it is made again as soon as
     /// both of its ends are there to name.
-    ///
-    /// **A link livemix made is livemix's to keep.** The server tears one down
-    /// when an endpoint disappears, and `pw-link -d` or a patchbay tears one
-    /// down because somebody asked it to — and neither of those is a change to
-    /// what livemix was told to wire, which is the rule (or the device switch)
-    /// that asked for the link in the first place. Forgetting the handle here is
-    /// the whole of the repair: the next reconciliation finds the slot empty and
-    /// asks for the link again.
     pub(super) fn note_graph_link_removed(&mut self, object: GraphLinkObjectId) {
         if let Some((glid, ext_port)) = self.graph.by_object.remove(&object) {
             if let Some(m) = self.graph.created.get_mut(&glid) {
@@ -148,21 +104,6 @@ impl Bridge {
 
     /// Record that a link we asked for was refused, so the next pass asks for
     /// it again rather than believing it already made one.
-    ///
-    /// **A refused link is a link that never was**, and nothing else will ever
-    /// say so: `GraphLinkRemoved` reaches this bridge through the registry, and
-    /// a link that never bound has no global for the registry to lose. So the
-    /// slot stayed occupied for the life of the process, every later pass saw a
-    /// link it believed it had already made, and the rule behind it stayed
-    /// unapplied until somebody deleted and remade it — which is the one gesture
-    /// that clears `created` (see `ClientEvent::GraphLinkRemoved`). That is
-    /// exactly the shape of "the rule does nothing, even after a restart".
-    ///
-    /// **The reconciler is deliberately *not* dirtied.** The pass that asks
-    /// again is scheduled by the world moving — a node appearing, a port
-    /// changing width, a rule being edited, or the reapply button — because a
-    /// link the daemon will refuse whatever happens would otherwise be asked
-    /// for, refused, forgotten and asked for again as fast as the loop turns.
     pub(super) fn note_graph_link_failed(&mut self, object: GraphLinkObjectId, error: &str) {
         let Some((glid, ext_port)) = self.graph.by_object.remove(&object) else {
             return;
@@ -224,16 +165,6 @@ impl Bridge {
     }
 
     /// Every graph port a rule currently matches, as `(node, port)` globals.
-    ///
-    /// Answered from the snapshot rather than from the live graph, so what a
-    /// link connects and what the rules window lists as matching are the same
-    /// set by construction, including both filters, since a rule that named a
-    /// MIDI port would otherwise link one that no browser ever showed.
-    ///
-    /// `direction` is the *livemix* port's, and what is looked for is the other
-    /// way round. Not something the rule is left to say: a rule broad enough to
-    /// name a whole node names both sides of it, and a link from an input to an
-    /// input is not a link at all.
     pub(super) fn matching_ports(
         &self,
         rule: &api::Rule,
@@ -255,13 +186,6 @@ impl Bridge {
 
     /// Every strip channel that has a port out in the graph, by the global id of
     /// that port.
-    ///
-    /// [`Bridge::strip_endpoint`] read backwards, and built by calling it rather
-    /// than by walking the mappings a second way: a rule's own end and the end a
-    /// foreign link is found to land on are then the same answer by
-    /// construction, device nodes and all. A channel still waiting on the
-    /// registry simply is not in here, which is the same "nothing to say yet"
-    /// its forward answer is.
     fn strip_endpoints(
         &self,
         node_id: ClientNodeId,
@@ -286,17 +210,6 @@ impl Bridge {
     }
 
     /// Tell shared state which links onto livemix's ports are somebody else's.
-    ///
-    /// **A link is foreign when livemix did not ask for it.** Its own — a rule's
-    /// links and a device's internal wiring alike — are known by their globals
-    /// (`Stream::is_own_graph_link`), and reporting one here would draw a cell
-    /// livemix had already ticked as something unadopted standing beside it.
-    ///
-    /// A link with a livemix port at *both* ends is livemix's own wiring by
-    /// definition and is skipped whoever made it: the far end has to be a port
-    /// the patchbay actually draws a row for, which is what `ports_seen`
-    /// answers, so a link to a node this build filtered out of the graph cannot
-    /// produce a tick with nowhere to sit.
     pub(super) fn publish_foreign_links(
         &mut self,
         client: &SharedClient,
@@ -342,10 +255,6 @@ impl Bridge {
 
     /// The foreign links joining one strip channel to one graph port, by the
     /// global id each of them is taken down by.
-    ///
-    /// Answered from the stream rather than from what was last published,
-    /// because the two are asked at different moments: this runs inside the
-    /// reconcile pass, before anything has been published for it.
     fn foreign_links_joining(
         &self,
         stream: &Stream,
@@ -360,17 +269,6 @@ impl Bridge {
     }
 
     /// Create/destroy PipeWire links so the graph matches the desired set.
-    ///
-    /// A link names a rule rather than one endpoint, so it fans out to *every*
-    /// port currently matching it, which is what makes one link able to say
-    /// "both capture channels of that interface", and what always had to happen
-    /// anyway, since `node.name` is not unique and two identical devices share
-    /// one.
-    ///
-    /// Matched against the snapshot `publish_graph` just took rather than
-    /// against the live graph, which is what makes the ports this connects
-    /// exactly the ports the browser listed as matching: one filter, one
-    /// conversion, one answer.
     pub(super) fn reconcile_graph_links(
         &mut self,
         node_id: ClientNodeId,
@@ -526,13 +424,6 @@ impl Bridge {
     /// Push what livemix can see of the graph into shared state, so that every
     /// browser has the same model of it. Diffs against the last snapshot so a
     /// graph that has not moved produces nothing.
-    ///
-    /// Two filters, and they are the only two. Our own node is left out (its
-    /// ports are livemix's own strips, and offering them here would be offering
-    /// to link livemix to itself), and so is anything that is not audio, since
-    /// a MIDI port shown in a patchbay is one that can be named in a rule and
-    /// then never linked. Everything that survives both is reported *whole*:
-    /// which properties matter is the rule's business, not this pass's.
     pub(super) fn publish_graph(
         &mut self,
         client: &SharedClient,
@@ -645,10 +536,6 @@ pub(super) fn props(props: &Properties) -> api::Props {
 }
 
 /// The same, plus the one key livemix owns rather than observes.
-///
-/// Only nodes get it. A port is reached through the node that owns it, so
-/// stamping both would be the same fact stored twice and one more place for the
-/// two to disagree.
 fn stamped(props: &Properties) -> api::Props {
     let mut props = self::props(props);
     props.insert(api::graph::BACKEND, AudioBackendKind::PipeWire.name());
@@ -675,13 +562,6 @@ mod tests {
     }
 
     /// **A link livemix made is livemix's to keep.**
-    ///
-    /// `pw-link -d`, a patchbay, or the server tearing a link down because an
-    /// endpoint blinked are all the same event from here, and none of them is a
-    /// change to what livemix was *asked* to wire. The repair is to forget the
-    /// handle and let the next reconciliation ask for the link again — which
-    /// only happens if the removal is recognised, and a device's links are kept
-    /// on the device rather than in `by_object`, so they were not.
     #[test]
     fn a_link_removed_from_under_us_is_made_again() {
         let mut bridge = bridge();
@@ -755,11 +635,6 @@ mod tests {
     /// unapplied for the life of the process — through restarts, since the rule
     /// is stored and the belief is rebuilt the same way each time. Deleting the
     /// rule and writing it out again was the only gesture that cleared it.
-    ///
-    /// The pass is deliberately **not** scheduled by this: a link that will be
-    /// refused whatever happens would otherwise be asked for, refused, forgotten
-    /// and asked for again as fast as the loop turns. What asks again is the
-    /// world moving, or the reapply button.
     #[test]
     fn a_refused_link_is_not_remembered_as_one_that_was_made() {
         let mut bridge = bridge();
