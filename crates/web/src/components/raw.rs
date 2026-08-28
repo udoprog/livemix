@@ -1,27 +1,5 @@
 //! Every setting of one thing exactly as it is stored: the key it is keyed by,
 //! and the payload kept against it.
-//!
-//! **One window for every keyed table.** Everything livemix stores keyed is
-//! stored the same way — `<thing>_config`, key against JSON payload — so a
-//! surface that can read one of them can read all of them, and what tells them
-//! apart is only which row it is aimed at ([`api::RawTarget`]). This was the
-//! settings window's last page, which could only ever show the two
-//! application-level scopes; a page cannot be aimed at a strip, and a strip is
-//! the thing whose stored form is most often worth looking at.
-//!
-//! **What is shown comes from the server and what is written goes through the
-//! ordinary doors.** The rows are *asked for* rather than derived from the model
-//! this browser holds, because the whole point of the window is to answer what
-//! livemix has written down rather than what it is doing — the two disagreeing
-//! is exactly the case somebody opens this for. A save, though, is the same
-//! request the control that owns the setting sends: gain goes through
-//! `update_state` and not through a second door that would skip the
-//! exclusive-solo rule and the lock-free mirror the audio thread reads.
-//!
-//! So a save is followed by an ask, and the row then shows what the server made
-//! of it. That is a feature rather than a round trip nobody wanted: a payload of
-//! the wrong shape leaves the stored value standing, and the row says so by
-//! going back to it.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -50,56 +28,25 @@ fn area_rows(value: &str) -> usize {
 }
 
 /// A stored payload part-way through being typed.
-///
-/// It carries what it was started *from* as well as what is in the field, which
-/// is the whole of how a conflict is noticed: this is the one surface where two
-/// browsers edit the same text, and everywhere else in livemix an edit is a
-/// control whose last mover wins. Here the last mover would silently throw away
-/// a payload somebody was part-way through writing, so the two answers are put
-/// side by side and somebody says which wins.
 struct Draft {
-    /// What is in the field.
     text: String,
-    /// What was stored when the first character was typed. A payload that no
-    /// longer matches this is one somebody else wrote in the meantime.
     base: String,
 }
 
 pub(crate) enum Msg {
     SetL10n(L10n),
-    /// Something that could have moved this row moved. Nothing is read from the
-    /// model here: it is the *ask* that answers, and this only says one is owed.
     Stale,
-    /// What the server holds, or `None` where the thing being asked about is not
-    /// there at all.
     Entries(Option<Vec<api::RawEntry>>),
-    /// A stored payload is being typed. Held as a draft rather than written, so
-    /// that the states a payload passes through on the way to being valid JSON
-    /// are not each sent and dropped.
     Edit(ConfigKey, String),
-    /// Write the draft. Asked for by a press and by nothing else; see
-    /// [`Raw::row`].
     Save(ConfigKey),
-    /// Give the draft up and show what is stored. Also how a conflict is
-    /// resolved in favour of the other browser: what it wrote is what the row
-    /// goes back to showing.
     Revert(ConfigKey),
-    /// Resolve a conflict the other way: keep what is being typed, against the
-    /// value that arrived under it. Nothing is written; the draft is simply no
-    /// longer in conflict, so it can be saved.
     Override(ConfigKey),
-    /// Show a payload as a pretty-printed block rather than as one line, or put
-    /// it back.
     Expand(ConfigKey),
-    /// Forget the setting entirely, which only the two application-level scopes
-    /// have a meaning for.
     Remove(ConfigKey),
 }
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    /// Which row is being read. The window's identity rather than a setting
-    /// inside it, so a press naming another thing is this window navigating.
     pub(crate) target: api::RawTarget,
 }
 
@@ -108,10 +55,6 @@ pub(crate) struct Raw {
     _global_handle: ContextHandle<Global>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    /// Everything this window watches. It watches all of it rather than the part
-    /// its target belongs to, because the target is a prop and the listeners are
-    /// made once: which of them matters is decided when one fires, by
-    /// [`Raw::concerns`].
     _ports: Listener<Change<api::PortId>>,
     _buses: Listener<Change<api::BusId>>,
     _dcas: Listener<Change<api::DcaId>>,
@@ -120,33 +63,12 @@ pub(crate) struct Raw {
     _config: Listener<Change<ConfigKey>>,
     _sessions: Listener<()>,
     _connection: Listener<()>,
-    /// What the server last answered, and whether the thing is there at all.
     entries: Vec<api::RawEntry>,
     present: bool,
-    /// Whether the first answer has arrived. An empty table and a table that has
-    /// not been asked for yet are not the same thing to draw.
     asked: bool,
-    /// Whether an ask is in flight, and whether another is owed.
-    ///
-    /// A fader drag moves the model as fast as the pointer, and every one of
-    /// those is a row of this window: without this, a drag with the window open
-    /// is one request per frame. Coalesced, it is one in flight and one more
-    /// when it lands.
     waiting: bool,
     owed: bool,
-    /// Stored payloads part-way through being typed, by key.
-    ///
-    /// Transient, like `Rules::drafts` and for the same reason: this is what is
-    /// being typed rather than what is set, and a half-written payload that
-    /// outlived the window it was typed in would come back looking like a
-    /// setting.
     drafts: BTreeMap<ConfigKey, Draft>,
-    /// The rows showing their payload as a pretty-printed block.
-    ///
-    /// Kept here rather than in the row, because a row is a function of what was
-    /// answered and this is a fact about how it is being *looked at*, and
-    /// because a stored payload is a single line of JSON that is nearly always
-    /// wider than the field it is in.
     expanded: BTreeSet<ConfigKey>,
 }
 
@@ -397,11 +319,6 @@ impl Raw {
     }
 
     /// What is stored under one key right now, whatever is being typed over it.
-    ///
-    /// As its JSON rather than as the value, because that is what the row draws
-    /// and what a draft is compared against — and because two values are never
-    /// compared for equality: what a payload *says* is the question here, and
-    /// JSON is the one written form both ends agree on.
     fn stored(&self, key: ConfigKey) -> Option<String> {
         self.entries
             .iter()
@@ -411,29 +328,12 @@ impl Raw {
     }
 
     /// Whether what is stored has moved since this draft was started.
-    ///
-    /// The comparison is against the payload the draft *began* from rather than
-    /// against the draft itself: what matters is not that the two texts differ
-    /// (of course they do, somebody is typing) but that the value being typed
-    /// over is no longer the one that was on screen when they started.
     fn conflict(&self, key: ConfigKey, draft: &Draft) -> bool {
         self.stored(key).unwrap_or_default() != draft.base
     }
 
     /// One stored setting: what it is keyed by, what is kept against it, and
     /// what can be done about it.
-    ///
-    /// What is in the field is the *draft* where one is being typed and the
-    /// stored payload otherwise. Typing does not write: a payload is edited a
-    /// character at a time and most of the intermediate states are not JSON at
-    /// all, so a write per keystroke would be a stream of values the server
-    /// drops, ending in one it keeps.
-    ///
-    /// **Saving is a press, and nothing else is.** A payload is read and thought
-    /// about before it is stored, and a field you can lose an arrangement out of
-    /// by tabbing past it is one nobody can use to look at what is there. The
-    /// two marks beside the field are the two reasons the press does nothing,
-    /// said where the press is rather than after it.
     fn row(&self, ctx: &Context<Self>, entry: &api::RawEntry) -> Html {
         let target = ctx.props().target;
         let key = entry.key;
@@ -622,10 +522,6 @@ impl Raw {
     }
 
     /// Whether this window has a door onto one setting.
-    ///
-    /// Asked by trying it: [`Raw::write`] answers whether it wrote, so drawing
-    /// the row and saving it cannot come to disagree about what is editable.
-    /// Nothing is sent by asking — the probe is the value that is already there.
     fn settable(&self, target: api::RawTarget, key: ConfigKey) -> bool {
         self.dispatch(target, key, None)
     }
@@ -636,17 +532,6 @@ impl Raw {
     }
 
     /// The one place a stored key is turned back into the request that owns it.
-    ///
-    /// **Every write here is the same request the control makes.** A gain goes
-    /// through `update_state` because that is what carries the exclusive-solo
-    /// rule and writes the lock-free mirror the audio thread reads; a channel
-    /// layout goes through `set_port_kind` because how wide a port is decides
-    /// how much of the graph it occupies. A second door into either would be one
-    /// that skips what the first one does.
-    ///
-    /// `value` is `None` for the question "is there a door", which is what the
-    /// row asks to decide whether to draw a field or a reading. Both are the one
-    /// match, so the two answers cannot drift.
     fn dispatch(&self, target: api::RawTarget, key: ConfigKey, value: Option<api::Value>) -> bool {
         // A rule is a whole `api::GraphLinkConfig` under `graph-link[0x1f]`, and
         // it is written by the request that owns each of its parts.
@@ -1068,11 +953,6 @@ impl Raw {
 
     /// The descriptor's own name for one of a plugin's parameters, when the key
     /// names one.
-    ///
-    /// A `&'static str` because that is what the request takes and what the
-    /// descriptor holds; a key read back off the wire is a runtime path, and the
-    /// two are matched by parsing rather than by text, so `band[0].gain` and
-    /// `band [ 0 ] . gain` are the one parameter.
     fn parameter(
         &self,
         host: api::ChainHost,
@@ -1187,11 +1067,6 @@ impl Raw {
 
     /// One of the three values a fader carries, sent as the three the request
     /// takes.
-    ///
-    /// The other two are read out of the model rather than out of what the
-    /// server answered, and they have to be: a knob-rate change is never
-    /// reported back to the browser that made it, so the local copy is the only
-    /// record of where the fader was left.
     fn fader(
         &self,
         target: api::ControlTarget,
@@ -1237,11 +1112,6 @@ fn map_of(value: api::Value) -> Option<ChannelMap> {
 }
 
 /// What the window says about the rows it is showing.
-///
-/// One sentence per kind of row rather than one for all of them, because who a
-/// change reaches is the thing a reader has to know before typing into one: a
-/// machine setting reaches everybody connected, a session setting only the
-/// browsers looking through this session, and a strip's is the desk itself.
 fn hint_of(target: api::RawTarget) -> &'static str {
     match target {
         api::RawTarget::Global => "raw-global-hint",
