@@ -1,10 +1,4 @@
 //! The analyzer, and the one press that puts it on screen.
-//!
-//! **The analyzer is the one window nothing opens.** It has no row in the
-//! toolbar's menu: it is on screen exactly while something is being analyzed, which
-//! is decided by the button on a strip. That makes the button and the window one
-//! gesture, and a gesture with two halves is a gesture that can come apart —
-//! which is what this is here to catch.
 
 use e2e::prelude::*;
 
@@ -19,12 +13,6 @@ const PORT_ANALYZE: &str = "strip[data-target-type='port'] [data-test='analyze']
 const BUS_ANALYZE: &str = "strip[data-target-type='bus'] [data-test='analyze']";
 
 /// The analyzer's own window, and the panel inside it.
-///
-/// The panel and not the plot: the suite runs livemix `without_audio`, so no
-/// spectrum ever arrives and the analyzer stands at "waiting for audio" for the
-/// whole of a test. That is the analyzer being *on screen*, which is the
-/// question here — what it draws once frames arrive is not something a browser
-/// with no soundcard can be asked.
 const RTA_WINDOW: &str = "[data-window='rta']";
 const RTA_PANEL: &str = "[data-window='rta'] .rta";
 
@@ -33,16 +21,6 @@ const RTA_PANEL: &str = "[data-window='rta'] .rta";
 const RTA_CLOSE: &str = "//*[@data-window='rta']//*[@data-test='window-close']";
 
 /// **Pressing the analyzer on a strip opens the analyzer.**
-///
-/// Not two things that happen to agree: the window has no other way in — no row
-/// in the toolbar's menu, no press of its own — so a button that turned the
-/// analysis on without bringing the panel up is a button that reads as doing
-/// nothing at all. That is exactly what it did: presence is derived from
-/// `rta_open`, and `present_windows` can only show a window there is a *record*
-/// of, which nothing was making.
-///
-/// Both kinds of strip that carry the toggle, and twice over, because the record
-/// exists the second time and the placement path is the half that differs.
 #[tracing::instrument(skip_all)]
 pub async fn the_analyzer_opens_when_a_strip_is_analyzed(
     driver: &mut TestDriver,
@@ -97,13 +75,6 @@ const RTA_SOURCE_REMOVE: &str = "[data-window='rta'] [data-test='rta-source-remo
 const RTA_WAITING: &str = "[data-window='rta'] .rta-empty";
 
 /// **What is being analyzed is listed whether or not anything is arriving.**
-///
-/// The panel used to answer "waiting for audio" as its *whole* self, which took
-/// the list of sources with it — so somebody who had turned three analyzers on
-/// and was looking at a mixer with no signal in it could neither see which
-/// three nor turn one back off, and the one way out was to go and find each
-/// strip again. Every assertion here is made with the plot still waiting, which
-/// is the whole point of it and also the only state this suite can produce.
 #[tracing::instrument(skip_all)]
 pub async fn the_analyzer_lists_its_sources_while_the_plot_waits(
     driver: &mut TestDriver,
@@ -162,16 +133,6 @@ const RTA_SOURCE_FILTERED: &str =
 const RTA_FILTERED_NAME: &str = "[data-window='rta'] .rta-source-hidden .rta-source-name";
 
 /// **Filtering a source out of the plot is not turning its analyzer off.**
-///
-/// Two questions that look like one until you have three traces over each
-/// other: whether the mixer is *measuring* a signal belongs to the strip, and
-/// whether this panel is *drawing* it belongs to the window. Taking a pair off
-/// the plot to read the trace underneath must not spend the setting on
-/// somebody's channel — which is the only thing the panel could do about it
-/// before, and it is the one press that cannot be undone from here.
-///
-/// It is the window's, so it is stored with the window, and the reload is what
-/// asks that: everything on screen before one is the browser's own copy.
 #[tracing::instrument(skip_all)]
 pub async fn a_source_is_filtered_out_of_the_plot_without_being_turned_off(
     driver: &mut TestDriver,
@@ -230,14 +191,6 @@ const RTA_VIEW_BARS: &str = "[data-window='rta'] [data-test='rta-view-bars']";
 const RTA_VIEW_SPECTROGRAM: &str = "[data-window='rta'] [data-test='rta-view-spectrogram']";
 
 /// **Which readings are showing is the window's, and it is remembered.**
-///
-/// Bars and a waterfall are two readings of one signal and neither is the
-/// absence of the other, so each is a switch of its own and both can be up at
-/// once — with no third button standing for the pair, which would be the run
-/// restating what two of its own members already say. They belong to the window
-/// for the same reason the ballistics do — they are about the drawing, not about
-/// the mixer — and the reload is what asks that, since everything on screen
-/// before one is the browser's own copy.
 #[tracing::instrument(skip_all)]
 pub async fn the_analyzer_remembers_which_reading_is_showing(
     driver: &mut TestDriver,
@@ -348,14 +301,6 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
 }
 
 /// The run of ranges beside the plot: how far down this analyzer reads.
-///
-/// Named by the variant rather than by the label, exactly as the readings above
-/// are — a label is read off the page in whatever language the surface is in,
-/// and these happen to be numbers only because a decibel is a number in every
-/// language.
-/// The settings section under the plot, the press that opens it, and the range
-/// row inside it — which is the very row the settings page draws, since it is
-/// the same component.
 const SETTINGS_TOGGLE: &str = "[data-window='rta'] [data-test='rta-settings-toggle']";
 const RANGE_ROW: &str = "[data-window='rta'] [data-test='setting-analyzer-range']";
 
@@ -371,17 +316,6 @@ const RTA_TITLE: &str = "RTA";
 
 /// **The analyzer's settings are set from the analyzer, and they are the same
 /// settings the page holds.**
-///
-/// The one thing a settings page cannot show you is the effect of the setting,
-/// and every answer here is a decision about a *picture* — so choosing how far
-/// down a plot reads from a page that is not showing the plot is choosing by
-/// memory. The section under the plot is that page's rows, drawn where the
-/// result of pressing them is visible.
-///
-/// So the two have to be one answer and not two. This window used to hold a
-/// range of its *own* over the setting, for exactly the reason above; that is
-/// gone with the reason for it, and what this asserts is the consequence — a
-/// range set from either surface is the range on both.
 #[tracing::instrument(skip_all)]
 pub async fn the_analyzer_is_configured_from_the_analyzer(
     driver: &mut TestDriver,
