@@ -18,10 +18,6 @@ fn error(input: &str) -> ParseRuleError {
 }
 
 /// Everything a rule can say, written the way it is canonically written back.
-///
-/// A rule that survives being written out and read back is the whole contract
-/// between the stored tree and the language, so the corpus is checked both ways
-/// by [`the_language_and_the_tree_are_inverses`].
 const CANONICAL: &[&str] = &[
     r#"true"#,
     r#"false"#,
@@ -160,12 +156,6 @@ fn several_expressions_join_into_one_rule() {
 /// Narrowing a rule by one more condition, which is how a surface offering a
 /// button beside a property does it: build the tree and write it out, never
 /// append ` and …` to the text.
-///
-/// Everything that makes the text right falls out of that: quoting a value with
-/// a quote in it, bracketing a disjunction so the new condition does not bind to
-/// its last branch alone, keeping a run of `and` flat however many times the
-/// button is pressed. An append has to get each of those right separately, and
-/// gets the second one wrong on the very first press.
 #[test]
 fn a_rule_is_narrowed_by_building_it_rather_than_by_appending_to_it() {
     let narrow = |text: &str, key: &str, value: &str| {
