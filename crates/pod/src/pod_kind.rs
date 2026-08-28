@@ -66,8 +66,6 @@ where
 }
 
 /// A padded pod.
-///
-/// This is the default.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct PaddedPod;
