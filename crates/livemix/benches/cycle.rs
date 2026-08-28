@@ -1,14 +1,5 @@
 //! Whole-cycle benchmarks: `Processor::process` driven over the synthetic
 //! transport, with no PipeWire graph involved.
-//!
-//! This is the number that decides whether an optimization stays. The kernel
-//! microbenchmarks explain a result; this one measures the thing the mixer
-//! actually does per quantum.
-//!
-//! Build with the same profile as the binary. The workspace sets
-//! `lto = "thin"` and `codegen-units = 1` precisely so the livemix/dsp/api
-//! kernels inline together, and a bench built any other way measures a
-//! different program.
 
 use api::{Insertion, Kind, PluginKind};
 use livemix::bench::{Rig, Target};
@@ -20,14 +11,9 @@ fn main() {
 /// What, beyond the mix itself, each target carries.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Load {
-    /// Just the mix: faders, routing, meters.
     Bare,
-    /// Every target's filter bank running, as an open analyzer view does.
     Analyzers,
-    /// A transparent plugin either side of every fader, so the chains are
-    /// active and the signals around them are materialized.
     Plugins,
-    /// Both.
     Both,
 }
 
@@ -109,12 +95,6 @@ fn build(inputs: usize, buses: usize, outputs: usize, duration: usize, load: Loa
 }
 
 /// Cycles to run before measuring.
-///
-/// The first cycle through a fresh rig is not representative: it designs every
-/// plugin's filters, builds the analyzer's coefficient bank and clears its
-/// state, and grows each channel accumulator to the quantum. All of that is
-/// once-per-configuration work the control plane pays, and measuring it instead
-/// of the steady state overstates a loaded cycle by an order of magnitude.
 const WARM: usize = 8;
 
 fn warm(mut rig: Rig) -> Rig {
@@ -152,10 +132,6 @@ fn buses(bencher: divan::Bencher, buses: usize) {
 
 /// A wide but sparsely routed rig: many sources, each feeding one bus rather
 /// than all of them.
-///
-/// This is the shape a real desk tends to have, and the one that exposes work
-/// proportional to the *size* of the routing matrix rather than to the number of
-/// routes actually carrying signal.
 #[divan::bench(args = [8, 16, 32, 64])]
 fn sparse(bencher: divan::Bencher, inputs: usize) {
     bencher
@@ -195,10 +171,6 @@ fn sparse(bencher: divan::Bencher, inputs: usize) {
 }
 
 /// What a channel strip costs once its equalizer is actually filtering.
-///
-/// The `plugins` case above measures the chain machinery with a transparent
-/// plugin; this measures the biquad cascade itself, which is what a loaded desk
-/// really pays. The argument is engaged bands per equalizer.
 #[divan::bench(args = [1, 2, 4, 8])]
 fn eq(bencher: divan::Bencher, bands: usize) {
     bencher
@@ -244,9 +216,6 @@ fn eq(bencher: divan::Bencher, bands: usize) {
 }
 
 /// What a builtin plugin costs on every one of eight inputs.
-///
-/// Their defaults all engage on the benchmark signal, so this measures each
-/// plugin's real work rather than a bypassed slot.
 #[divan::bench(args = [
     PluginKind::Compressor,
     PluginKind::Expander,
@@ -308,9 +277,6 @@ fn minimal(bencher: divan::Bencher) {
 }
 
 /// What the analyzers and the plugin chains each cost on top of the bare mix.
-///
-/// The bare figure is the floor; anything the optimization work does to the
-/// filter bank or to a chain shows up as the gap between these.
 #[divan::bench(args = [Load::Bare, Load::Analyzers, Load::Plugins, Load::Both])]
 fn load(bencher: divan::Bencher, load: Load) {
     bencher
