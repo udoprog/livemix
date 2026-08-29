@@ -198,8 +198,19 @@ const TAKE_FORMAT: &str = "[data-test='take-format']";
 const LANE_FORMAT: &str = "[data-test='lane-format']";
 const FORMAT_FIELD: &str = ".format-field";
 
-/// Make a lane, and bring a 16-bit mono WAV onto it.
+/// Make a lane, and bring a second of 16-bit mono WAV onto it.
 async fn import_take(driver: &mut e2e::TestDriver, session: &e2e::Session) -> Result<()> {
+    import_take_of(driver, session, 44_100).await
+}
+
+/// The same, for a test that needs the take to be worth aiming at: a second of
+/// audio is a fiftieth of the closest the timeline zooms, which is not something
+/// a press can be aimed inside of.
+async fn import_take_of(
+    driver: &mut e2e::TestDriver,
+    session: &e2e::Session,
+    frames: u32,
+) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
     // A channel, and the arm that makes a lane for it.
@@ -212,7 +223,7 @@ async fn import_take(driver: &mut e2e::TestDriver, session: &e2e::Session) -> Re
     driver.open_window(TRACKS_ENTRY).await?;
     driver.wait_count(LANE_HEAD, 1).await?;
 
-    let wav = session.write_wav("import.wav", 44_100, 44_100)?;
+    let wav = session.write_wav("import.wav", 44_100, frames)?;
 
     driver.find_one_by(LANE_HEAD).await?.context_click().await?;
     driver.find_one_by(LANE_MENU_IMPORT).await?.click().await?;
@@ -906,9 +917,15 @@ pub async fn one_tool_is_lit_and_the_two_stand_together(
     Ok(())
 }
 
-/// The zoom reading, and the fit behind it.
+/// The zoom reading, the fit behind it, and the ruler the playhead is placed on.
 const SPAN: &str = "[data-test='tracks-span']";
 const ZOOM_FIT: &str = "[data-test='zoom-fit']";
+const RULER: &str = "[data-test='tracks-ruler']";
+
+/// Ten seconds of audio, which at 44.1 kHz against a graph running at 48 is
+/// 9.1875 on the clock. Long enough that a fit puts it under the middle of the
+/// window, which is where a press lands.
+const TEN_SECONDS: u32 = 441_000;
 
 /// Where each take sits and how wide it is, in pixels, in the order they stand.
 async fn take_boxes(driver: &e2e::TestDriver) -> Result<Vec<(f64, f64)>> {
@@ -933,11 +950,12 @@ pub async fn the_cut_tool_splits_a_take_and_leaves_the_playhead_in_the_cut(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    import_take(driver, session).await?;
+    import_take_of(driver, session, TEN_SECONDS).await?;
 
-    // Fitted first, so the take is most of the window rather than the one and a
-    // half percent of a minute it is at the span livemix comes up with. A press
-    // aimed at the middle of sixteen pixels is a press aimed at a rounding.
+    // Fitted first, so the take is most of the window rather than a sliver of a
+    // minute at the span livemix comes up with. A press is aimed at the middle of
+    // what it is pressing, so what is being cut has to be big enough to have a
+    // middle.
     driver.find_one_by(SPAN).await?.context_click().await?;
     driver.find_one_by(ZOOM_FIT).await?.click().await?;
 
@@ -994,18 +1012,30 @@ pub async fn the_cut_tool_splits_a_take_and_leaves_the_playhead_in_the_cut(
         .wait_until("the playhead to be standing in the cut", async || {
             let readings = driver.find_all_texts(CLOCK).await?;
 
-            Ok(readings.iter().all(|reading| {
-                reading.as_str() > "0:00:00.000" && reading.as_str() < "0:00:00.919"
-            }) && !readings.is_empty())
+            Ok(!readings.is_empty()
+                && readings.iter().all(|reading| {
+                    reading.as_str() > "0:00:00.000" && reading.as_str() < "0:00:09.187"
+                }))
         })
         .await?;
 
-    // With the hand back, a press is a selection again rather than a second cut:
-    // the tool is a mode in both directions.
+    // **And the ruler is not the one strip of the window where the razor is a
+    // scrub.** The middle of the ruler is past the middle of the take, so this
+    // lands in the far half and cuts that into two.
+    driver.find_one_by(RULER).await?.click().await?;
+    driver.wait_count(TAKE, 3).await?;
+
+    // With the hand back the ruler is a scrub again, and a press on a take is a
+    // selection: the tool is a mode in both directions. The count is asserted
+    // after the press that follows rather than straight after the ruler, so a
+    // ruler that had gone on cutting is caught by it rather than by a count read
+    // before the cut could arrive.
     driver.find_one_by(TOOL_HAND).await?.click().await?;
+    driver.find_one_by(RULER).await?.click().await?;
+
     driver.press_nth(TAKE, 0).await?;
-    driver.wait_count(TAKE, 2).await?;
     driver.wait_count(&format!("{TAKE}.selected"), 1).await?;
+    driver.wait_count(TAKE, 3).await?;
 
     Ok(())
 }

@@ -87,6 +87,7 @@
 // not going to keep.
 .tracks-lanes.cutting {
     &,
+    .tracks-ruler,
     .tracks-take,
     .tracks-edge {
         cursor: crosshair;

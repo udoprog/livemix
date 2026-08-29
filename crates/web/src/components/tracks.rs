@@ -3177,9 +3177,19 @@ impl Tracks {
         // `Global::hold_playhead`.
         let onpointerdown = {
             let ruler = ruler.clone();
+            let tool = self.tool;
 
             link.batch_callback(move |e: PointerEvent| {
                 e.stop_propagation();
+
+                // The razor means the same thing over the ruler as over the lanes,
+                // rather than the ruler being the one strip of the window where it
+                // is a scrub. It cuts on the press and is over, so no capture is
+                // taken and `grabbing` stays clear: the moves that follow only move
+                // the ghost, and the release finds nothing to seek.
+                if matches!(tool, Tool::Cut) {
+                    return Some(Msg::CutAt(fraction_of(&ruler, &e)?));
+                }
 
                 // Captured on the ruler, not on what was pressed: a tick or the
                 // playhead's mark is redrawn as the view moves, taking the capture
@@ -3273,6 +3283,7 @@ impl Tracks {
             <section
                 ref={self.ruler.clone()}
                 class="tracks-ruler"
+                data-test="tracks-ruler"
                 {onpointerdown}
                 {onpointermove}
                 {onpointerup}
