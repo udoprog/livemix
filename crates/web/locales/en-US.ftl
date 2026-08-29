@@ -24,9 +24,14 @@ toolbar-rules = Rules: what each channel of each port asks the machine for, whic
 windows-open = Open a window
 windows-prompt = Windows
 windows-hint = Everything livemix shows is a window. A strip opens its own effects and its own routes, and the analyzer follows what is being analyzed; these are the ones with nowhere else to be asked for.
-windows-working = Worked on
+# The five headings. Each one says what its rows have in common, which is the
+# job a heading does: the run of them used to be a heading over the desk, a
+# heading over a single row, and a heading over everything else there was.
+windows-desk = The desk
 windows-routing = Routing
-windows-about = About livemix
+windows-control = Control surfaces
+windows-underneath = Underneath
+windows-about = livemix
 # **Neither of these opens a window.** A mixer and a controller are things somebody
 # made and that outlive the windows they are drawn in, so each row leads into the
 # run of them — show one, recolour it, unmake it, or make another — where every

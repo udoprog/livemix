@@ -2998,7 +2998,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
             l10n.text("windows-hint"),
             html! {
                 <>
-                    <menu-label>{l10n.text("windows-working")}</menu-label>
+                    <menu-label>{l10n.text("windows-desk")}</menu-label>
                     <menu-group>
                         {run_row(
                             WindowKind::Mix(FIRST_VIEW).icon(),
@@ -3028,22 +3028,13 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                             "toolbar-rules",
                         )}
                     </menu-group>
-                    <menu-label>{l10n.text("windows-about")}</menu-label>
+                    <menu-label>{l10n.text("windows-control")}</menu-label>
                     <menu-group>
                         {window_entry(
-                            WindowKind::Inspector,
-                            "window-inspector",
-                            "toolbar-inspector",
+                            WindowKind::Controllers,
+                            "window-controllers",
+                            "toolbar-controllers",
                         )}
-                        {window_entry(WindowKind::Settings, "window-settings", "toolbar-settings")}
-
-                        {window_entry(
-                            WindowKind::Raw(api::RawTarget::Global),
-                            "window-raw",
-                            "toolbar-raw",
-                        )}
-
-                        {window_entry(WindowKind::Logs, "window-logs", "toolbar-logs")}
 
                         {window_entry(WindowKind::Midi, "window-midi", "toolbar-midi")}
 
@@ -3052,12 +3043,26 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                             "window-midi-monitor",
                             "toolbar-midi-monitor",
                         )}
+                    </menu-group>
+                    <menu-label>{l10n.text("windows-underneath")}</menu-label>
+                    <menu-group>
+                        {window_entry(
+                            WindowKind::Inspector,
+                            "window-inspector",
+                            "toolbar-inspector",
+                        )}
 
                         {window_entry(
-                            WindowKind::Controllers,
-                            "window-controllers",
-                            "toolbar-controllers",
+                            WindowKind::Raw(api::RawTarget::Global),
+                            "window-raw",
+                            "toolbar-raw",
                         )}
+
+                        {window_entry(WindowKind::Logs, "window-logs", "toolbar-logs")}
+                    </menu-group>
+                    <menu-label>{l10n.text("windows-about")}</menu-label>
+                    <menu-group>
+                        {window_entry(WindowKind::Settings, "window-settings", "toolbar-settings")}
 
                         {window_row(
                             "book-open",
