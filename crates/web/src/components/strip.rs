@@ -1669,20 +1669,24 @@ impl Component for Strip {
         // strip, so they are drawn together. Both carry their name, the menu having
         // room the strip's one-control-wide rail has not. Each wears the icon of
         // the window it opens.
-        let config = named(
-            Block::new("config", "config", self.l10n.text("strip-config"))
-                .icon("adjustments-vertical")
-                .onclick(presses.config.clone()),
+        let config = MenuRow::new(
+            "config",
+            "adjustments-vertical",
+            self.l10n.text("strip-config"),
             self.l10n.text("strip-config-name"),
-        );
+            presses.config.clone(),
+        )
+        .render();
 
         let routes = target.routes().map(|window| {
-            named(
-                Block::new("routes", "routes", self.l10n.text("strip-routes"))
-                    .icon(window.icon())
-                    .onclick(presses.routes.clone()),
+            MenuRow::new(
+                "routes",
+                window.icon(),
+                self.l10n.text("strip-routes"),
                 self.l10n.text("strip-routes-name"),
+                presses.routes.clone(),
             )
+            .render()
         });
 
         // And the rules behind those links, under the button that shows the links:
@@ -1690,12 +1694,14 @@ impl Component for Strip {
         // outlives the device it names, so the case that most wants this is the one
         // where the matrix has nothing to show.
         let rules = target.rules().map(|window| {
-            named(
-                Block::new("rules", "rules", self.l10n.text("strip-rules"))
-                    .icon(window.icon())
-                    .onclick(presses.rules.clone()),
+            MenuRow::new(
+                "rules",
+                window.icon(),
+                self.l10n.text("strip-rules"),
                 self.l10n.text("strip-rules-name"),
+                presses.rules.clone(),
             )
+            .render()
         });
 
         // And what livemix has written down about it: the rows the three above are
@@ -1703,12 +1709,14 @@ impl Component for Strip {
         let raw = {
             let window = WindowKind::Raw(target.raw());
 
-            named(
-                Block::new("raw", "raw", self.l10n.text("strip-raw"))
-                    .icon(window.icon())
-                    .onclick(presses.raw.clone()),
+            MenuRow::new(
+                "raw",
+                window.icon(),
+                self.l10n.text("strip-raw"),
                 self.l10n.text("strip-raw-name"),
+                presses.raw.clone(),
             )
+            .render()
         };
 
         // What is on the other end of this strip, either way: the same press twice,
@@ -1728,13 +1736,15 @@ impl Component for Strip {
                 _ => "strip-receives-name",
             });
 
-            named(
-                Block::new("receives", "receives", title)
-                    .icon("arrow-right-end-on-rectangle")
-                    .unavailable(!enabled)
-                    .onclick(presses.receives.clone()),
+            MenuRow::new(
+                "receives",
+                "arrow-right-end-on-rectangle",
+                title,
                 name,
+                presses.receives.clone(),
             )
+            .disabled(!enabled)
+            .render()
         });
 
         let sends = look.sends.map(|enabled| {
@@ -1744,13 +1754,15 @@ impl Component for Strip {
                 (_, false) => "strip-sends-none",
             });
 
-            named(
-                Block::new("sends", "sends", title)
-                    .icon("arrow-right-start-on-rectangle")
-                    .unavailable(!enabled)
-                    .onclick(presses.sends.clone()),
+            MenuRow::new(
+                "sends",
+                "arrow-right-start-on-rectangle",
+                title,
                 self.l10n.text("strip-sends-name"),
+                presses.sends.clone(),
             )
+            .disabled(!enabled)
+            .render()
         });
 
         // A fader with no chain host has no inserts to open, and nor has a MIDI
@@ -2388,12 +2400,12 @@ impl Component for Strip {
                     // by telling two sections apart; the first one has nothing
                     // above it to be told apart from.
                     <menu-group>
-                        {row([config])}
-                        {row(routes)}
-                        {row(rules)}
-                        {row(receives)}
-                        {row(sends)}
-                        {row([raw])}
+                        {config}
+                        {for routes}
+                        {for rules}
+                        {for receives}
+                        {for sends}
+                        {raw}
                     </menu-group>
 
                     // **Two sections, because they are two kinds of control.**
@@ -2620,4 +2632,71 @@ fn named(block: Block, name: AttrValue) -> Block {
     block
         .body(html! { <span class="fill">{name}</span> })
         .fill()
+}
+
+/// **One row of a menu that opens something.**
+///
+/// A `Block` is the rail's widget: it brings the rail's ground, its own fill
+/// and a glyph sized for a column one control wide, so a run of them inside a
+/// menu reads as a strip of toolbar pasted into it. A menu row is a row - an
+/// icon, a name, and the width of the menu to press on - and `.menu-item` is
+/// what every other menu in the application is already built out of.
+struct MenuRow {
+    test: &'static str,
+    icon: &'static str,
+    title: AttrValue,
+    label: AttrValue,
+    onclick: Callback<MouseEvent>,
+    disabled: bool,
+}
+
+impl MenuRow {
+    fn new(
+        test: &'static str,
+        icon: &'static str,
+        title: AttrValue,
+        label: AttrValue,
+        onclick: Callback<MouseEvent>,
+    ) -> Self {
+        Self {
+            test,
+            icon,
+            title,
+            label,
+            onclick,
+            disabled: false,
+        }
+    }
+
+    /// A side with no answer is drawn and dimmed rather than left out, so the
+    /// menu is the same shape on a strip that has one; see [`Look::receives`].
+    fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    fn render(self) -> Html {
+        let Self {
+            test,
+            icon,
+            title,
+            label,
+            onclick,
+            disabled,
+        } = self;
+
+        html! {
+            <button
+                type="button"
+                class="menu-item"
+                data-test={test}
+                disabled={disabled}
+                {title}
+                onclick={(!disabled).then_some(onclick)}
+            >
+                <span class={classes!("icon", icon)} aria-hidden="true" />
+                <span>{label}</span>
+            </button>
+        }
+    }
 }

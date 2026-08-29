@@ -263,26 +263,17 @@ menu block.fill {
 // What each block *is*, one line per purpose, and the shape they share is
 // `block`'s above.
 //
-// What the strip is and where it is wired are a pair of neighbouring buttons
-// that both open a window about this strip, so they are tinted the same and told
-// apart by their icons, each of which is the icon of the window it opens.
-// The menu that holds both of them now stands where they did and opens the same
-// kind of thing — something to read about this strip rather than something that
-// changes what it sounds like — so it is tinted with them.
+// The press that opens the strip's menu, and the one that opens its effects.
+// Both stand on the rail and open something to read about this strip rather
+// than changing what it sounds like, so both are tinted alike and told apart by
+// their icons.
 //
-// **And the pair that says what is on the other end**, which shipped with no
-// variant at all: a purpose with none is a `block` with no ground, no hover and
-// no lit state, and in a menu — where a block carries its name — that reads as a
-// line of text among the buttons rather than as two of them. They are here
-// rather than tinted as routing, because what they open is a *window about this
-// strip*, which is exactly what the two above it in that menu open.
-block.config,
-block.routes,
-block.rules,
-block.raw,
+// Six purposes stood here until the strip's menu stopped drawing its openers as
+// blocks: what the strip is, where it is wired, the rules behind that, what is
+// stored, and the pair saying what is on the other end. They are `.menu-item`
+// rows now, like every other menu row in the application, so a rule tinting a
+// block for them had nothing left to match. See `strip::MenuRow`.
 block.menu,
-block.receives,
-block.sends,
 block.plugins {
     @include block-plain;
 }
