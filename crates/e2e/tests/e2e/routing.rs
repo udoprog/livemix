@@ -389,8 +389,12 @@ pub async fn pressing_a_name_narrows_the_window_to_it(
     let rows = driver.find_all_texts(FROM_LINE).await?.len();
     ensure!(rows > 1, "{rows} rows, so narrowing to one proves nothing");
 
-    // The name of the first source, pressed where it is drawn.
-    driver.press_nth(&format!("{FROM_LINE} channel"), 0).await?;
+    // A *port*, pressed where its name is drawn. Not whatever is first: a
+    // device leads the rows and carries no filter, since there is no window
+    // narrowed to one device.
+    driver
+        .press_nth(&format!("{FROM_LINE}[data-kind='port'] channel"), 0)
+        .await?;
 
     // One row left, and still one window: a second matrix would mean the press
     // opened a window rather than narrowing this one.

@@ -230,12 +230,21 @@ pub async fn every_combination_of_the_row_switches(
         [false, false, true],
         [false, false, false],
     ] {
-        for (index, press) in [FROM_AUDIO, FROM_INPUTS, FROM_BUSES]
-            .into_iter()
-            .enumerate()
+        // Devices take both signals, not one: the fixture publishes MIDI, so
+        // audio alone leaves every device standing.
+        for (index, presses) in [
+            [FROM_AUDIO, FROM_MIDI].as_slice(),
+            [FROM_INPUTS].as_slice(),
+            [FROM_BUSES].as_slice(),
+        ]
+        .into_iter()
+        .enumerate()
         {
             if state[index] != wanted[index] {
-                driver.press_nth(press, 0).await?;
+                for press in presses {
+                    driver.press_nth(*press, 0).await?;
+                }
+
                 state[index] = wanted[index];
             }
         }

@@ -1469,7 +1469,17 @@ impl Routing {
         // side.** A device is what a port meets on the axis it does not route
         // from, so a port stands there for the devices or not at all; see
         // `port_run`.
-        let mut devices = self.device_runs(graphs, axis);
+        // **Narrowed to one thing means one thing.** A port filter hid the other
+        // ports and left the buses and the machine standing beside it, so a
+        // window narrowed to `input1` still drew most of a matrix and read as
+        // not having filtered at all.
+        let only = !props.filter(axis).is_empty() || props.filter_bus.is_some();
+
+        let mut devices = match only {
+            true => Vec::new(),
+            false => self.device_runs(graphs, axis),
+        };
+
         let met = !devices.is_empty();
 
         // Which side of the graph a port stands on: livemix's inputs are
@@ -1511,28 +1521,32 @@ impl Routing {
             // since nothing else on this desk meets a port from that side.
             let shown = showing(props.kinds, axis, kind) && (own_side || met);
 
-            let lines = (shown && (filter.is_empty() || port.id == filter)).then(|| {
-                self.channel_lines(
-                    host,
-                    &port.name,
-                    port.kind.channels(),
-                    port.signal,
-                    controllers::is_connected(&self.global, port.id),
-                    |channel| port.channel_side(channel),
-                    SampleSource::Port(port.id),
-                    Some(direction),
-                    // **Counted only where the port meets the machine.** On the
-                    // side it routes from, the same number would be a count of
-                    // links made somewhere else on the grid, which is a true
-                    // number in the wrong place.
-                    |channel| match own_side {
-                        true => 0,
-                        false => span(channel, port.kind.channels())
-                            .map(|channel| graph::carried(graphs.links, port.id, channel as u32))
-                            .sum(),
-                    },
-                )
-            });
+            let lines =
+                (shown && props.filter_bus.is_none() && (filter.is_empty() || port.id == filter))
+                    .then(|| {
+                        self.channel_lines(
+                            host,
+                            &port.name,
+                            port.kind.channels(),
+                            port.signal,
+                            controllers::is_connected(&self.global, port.id),
+                            |channel| port.channel_side(channel),
+                            SampleSource::Port(port.id),
+                            Some(direction),
+                            // **Counted only where the port meets the machine.** On the
+                            // side it routes from, the same number would be a count of
+                            // links made somewhere else on the grid, which is a true
+                            // number in the wrong place.
+                            |channel| match own_side {
+                                true => 0,
+                                false => span(channel, port.kind.channels())
+                                    .map(|channel| {
+                                        graph::carried(graphs.links, port.id, channel as u32)
+                                    })
+                                    .sum(),
+                            },
+                        )
+                    });
 
             self.group(
                 RunKind::Port,
@@ -1570,6 +1584,7 @@ impl Routing {
             // one effect, which is the one filter a bus has no end in.
             let lines = (showing(props.kinds, axis, RoutingKind::Buses)
                 && props.filter_effect.is_none()
+                && props.filter(axis).is_empty()
                 && !props.filter_bus.is_some_and(|only| bus.id != only))
             .then(|| {
                 self.channel_lines(
