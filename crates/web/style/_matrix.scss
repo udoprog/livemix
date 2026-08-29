@@ -148,47 +148,41 @@
     @include port-colour;
 }
 
-// The glyph marking what a row or a column is, at the end it is read from: the
-// left of a row, the top of a turned column. The same glyph the switch for that
-// kind wears, so the bar teaches the grid.
+// **The glyph marking what a row or a column is, and it belongs to the cell.**
+//
+// It lived inside `<channel>` and so existed only where a channel was drawn: an
+// effect's line holds a `chain-slot` instead, and a head that drew its name
+// another way had none at all. It is the *matrix* that knows what a run is, so
+// the cell carries the mark and whatever the cell holds is left alone.
 .icon.matrix-kind {
-    // Never shrunk and never dropped. It is the smallest thing in the band and
-    // the first to be squeezed out when a name is long, which is exactly when a
-    // reader is looking for it.
+    // Never shrunk. It is the smallest thing in a band and so the first to be
+    // squeezed out by a long name, which is when it is being looked for.
     flex: 0 0 auto;
     min-width: 1em;
     height: 1em;
     opacity: 0.75;
-
-    // Pushed to the edge the axis is read from, so a run of them lines up
-    // however long the names are. On a row that is the left, and the row's
-    // channel is a `row` flex, so the inline axis is the one to push along.
-    margin-inline-end: auto;
 }
 
-// **A column's glyph goes to the top, and centred across the column.**
-//
-// Not the same property as a row's, which is what got this wrong: a vertical
-// channel is `flex-direction: column` and only its `.name` is turned, so the
-// channel's *inline* axis is still horizontal. `margin-inline-end: auto` pushed
-// the glyph to the left of the column rather than to the top of it.
-//
-// The block axis is the one that runs down here, and `align-self` is what
-// centres across it.
-// **Flush with the edge of the band, not inset by the channel's padding.** A
-// channel pads itself by `$padding-lg` so a name does not sit against the
-// colour's edge; a glyph marking what the run *is* wants that edge, and the
-// negative margin is what reaches it without changing the padding the name
-// still needs.
-.matrix-cell > channel:not(.vertical) > .icon.matrix-kind {
-    margin-inline-start: -$padding-sm;
+// A row reads left to right, so the cell lays out that way and the glyph leads.
+// `.matrix-cell` is a column by default, which would have stacked the mark on
+// top of the name.
+.matrix-cell.matrix-name:has(> .icon.matrix-kind),
+.matrix-cell.matrix-run:has(> .icon.matrix-kind) {
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    gap: $padding-sm;
 }
 
-channel.vertical > .icon.matrix-kind {
-    margin-inline-end: 0;
-    margin-block-end: auto;
-    align-self: center;
+// A column is read from the top, so the cell keeps its column flow and the mark
+// stands over the name, centred across the width the column happens to be.
+.matrix-cell.matrix-col:has(> .icon.matrix-kind) {
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: $padding-sm;
 }
+
 
 // **A name that does not fit is read from its start, not from its middle.**
 // Centred, a name too long for its cell is cut at *both* ends, which takes the

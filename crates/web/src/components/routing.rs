@@ -2223,13 +2223,13 @@ impl Routing {
                 data-axis="to"
                 data-kind={run.kind.test()}
             >
+                {self.head_icon(run)}
                 <Channel
                     vertical=true
                     onclick={self.narrow(ctx, run)}
                     style={run.style}
                     title={run.name.clone()}
                 >
-                    {self.head_icon(run)}
                     <span class="name">{run.name.clone()}</span>
                 </Channel>
             </section>
@@ -2248,6 +2248,7 @@ impl Routing {
                 data-axis="from"
                 data-kind={run.kind.test()}
             >
+                {self.head_icon(run)}
                 <Channel
                     // **A device's name is the one head here that runs to
                     // several lines**, and `graph-node` is what caps it to the
@@ -2263,7 +2264,6 @@ impl Routing {
                     style={run.style}
                     title={run.name.clone()}
                 >
-                    {self.head_icon(run)}
                     <span>{run.name.clone()}</span>
                 </Channel>
             </section>
@@ -2288,6 +2288,10 @@ impl Routing {
                 data-side={line.side.map(side_name)}
                 data-node={self.node_name(run)}
             >
+                if !run.head {
+                    {self.line_icon(run, line)}
+                }
+
                 if let Some(slot) = line.slot {
                     {self.slot(ctx, slot, &line.label, true)}
                     // **Drawn on an effect's line too, and inert there.** Every
@@ -2308,12 +2312,6 @@ impl Routing {
                         midi={line.signal.is_midi()}
                         title={line.label.clone()}
                     >
-                        if !run.head {
-                            <span
-                                class={classes!("icon", self.kind_icon(run, line), "matrix-kind")}
-                                aria-hidden="true"
-                            />
-                        }
                         <span class="name">{line.label.clone()}</span>
                         {self.carried(line)}
                     </Channel>
@@ -2343,6 +2341,10 @@ impl Routing {
                 data-side={line.side.map(side_name)}
                 data-node={self.node_name(run)}
             >
+                if !run.head {
+                    {self.line_icon(run, line)}
+                }
+
                 if let Some(slot) = line.slot {
                     {self.slot(ctx, slot, &line.label, false)}
                     {self.ellipsis(ctx, run, line, index)}
@@ -2356,12 +2358,6 @@ impl Routing {
                         midi={line.signal.is_midi()}
                         title={line.label.clone()}
                     >
-                        if !run.head {
-                            <span
-                                class={classes!("icon", self.kind_icon(run, line), "matrix-kind")}
-                                aria-hidden="true"
-                            />
-                        }
                         {line.label.clone()}
                         {self.carried(line)}
                     </Channel>
@@ -2502,6 +2498,12 @@ impl Routing {
             },
         };
 
+        html! { <span class={classes!("icon", icon, "matrix-kind")} aria-hidden="true" /> }
+    }
+
+    /// The glyph a line carries where its run has no head to carry one.
+    fn line_icon(&self, run: &Run, line: &Line) -> Html {
+        let icon = self.kind_icon(run, line);
         html! { <span class={classes!("icon", icon, "matrix-kind")} aria-hidden="true" /> }
     }
 
