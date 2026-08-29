@@ -157,6 +157,19 @@
     opacity: 0.75;
 }
 
+// **A name that does not fit is read from its start, not from its middle.**
+// Centred, a name too long for its cell is cut at *both* ends, which takes the
+// beginning of the word as well as the end. Safe alignment centres what fits and
+// falls back to the start for what does not.
+//
+// Here rather than on `channel` itself: a device head wraps to several lines and
+// is set against the far edge of its column, and safe alignment on the base rule
+// pulled it back to the near one.
+.matrix-cell.matrix-name > channel:not(.graph-node),
+.matrix-cell.matrix-col > channel:not(.graph-node) {
+    justify-content: safe center;
+}
+
 // The switches of one group, held together. A run of them loose in the row
 // reads as one long run of equals; boxed, the reader is told there are two
 // questions here before reading either.

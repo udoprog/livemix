@@ -2449,6 +2449,15 @@ impl Routing {
 
     /// The glyph a run's head carries, which is what the whole run is.
     fn head_icon(&self, run: &Run) -> Html {
+        // **Not on a device.** A device head wraps its name and is set against
+        // the far edge of its column, which `.graph-node` does by filling the
+        // cell; a glyph in front of the name joins that flex and pulls the name
+        // off the edge. A device is the one head that needs no telling apart
+        // anyway, being the only one whose name is the machine's.
+        if matches!(run.kind, RunKind::Device) {
+            return Html::default();
+        }
+
         let icon = match run.kind {
             RunKind::Device => RoutingKind::Devices.icon(),
             RunKind::Bus => RoutingKind::Buses.icon(),

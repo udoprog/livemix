@@ -287,6 +287,7 @@ const FROM_INPUTS: &str = "[data-test='routing-from-inputs']";
 const FROM_OUTPUTS: &str = "[data-test='routing-from-outputs']";
 const FROM_BUSES: &str = "[data-test='routing-from-buses']";
 const FROM_CONTROL: &str = "[data-test='routing-from-control']";
+const FROM_FEEDBACK: &str = "[data-test='routing-from-feedback']";
 const TO_INPUTS: &str = "[data-test='routing-to-inputs']";
 const TO_OUTPUTS: &str = "[data-test='routing-to-outputs']";
 const TO_BUSES: &str = "[data-test='routing-to-buses']";
@@ -1173,6 +1174,7 @@ pub async fn a_narrowed_matrix_offers_the_way_back_in_its_filter_run(
 const LINE: &str = "[data-test='routing-line']";
 /// The ellipsis one line of the matrix carries.
 const LINE_MENU: &str = "[data-test='routing-line-menu']";
+const LINE_REMOVE_CONFIRM: &str = "[data-test='routing-line-remove-confirm']";
 /// The press on that menu that takes the line's end off the desk.
 const LINE_REMOVE: &str = "[data-test='routing-line-remove']";
 /// The ellipsis on a source *port*'s line, which is the one whose removal takes
@@ -1224,6 +1226,15 @@ pub async fn every_line_of_the_matrix_carries_an_ellipsis(
     driver.press_nth(PORT_LINE_MENU, 0).await?;
     driver.wait_count(LINE_REMOVE, 1).await?;
     driver.find_one_by(LINE_REMOVE).await?.click().await?;
+
+    // Which arms the question rather than answering it: a line is unmade for
+    // good, so the press asks first.
+    driver.wait_count(LINE_REMOVE_CONFIRM, 1).await?;
+    driver
+        .find_one_by(LINE_REMOVE_CONFIRM)
+        .await?
+        .click()
+        .await?;
 
     driver.wait_count(LINE_MENU, lines - 1).await?;
 
@@ -1493,6 +1504,7 @@ pub async fn a_column_switch_says_when_the_rows_can_no_longer_reach_it(
     driver.press_nth(FROM_OUTPUTS, 0).await?;
     driver.press_nth(FROM_BUSES, 0).await?;
     driver.press_nth(FROM_CONTROL, 0).await?;
+    driver.press_nth(FROM_FEEDBACK, 0).await?;
 
     // What a device can meet, and the whole of it: a livemix port standing on
     // the side it shows the machine.
@@ -1529,11 +1541,11 @@ pub async fn a_column_switch_says_when_the_rows_can_no_longer_reach_it(
     );
 
     // A bus delivers into an output and into nothing else on this desk, so the
-    // switch beside it is still standing over voids.
-    ensure!(
-        !driver.find_one_by(TO_BUSES).await?.enabled().await?,
-        "a column the rows still cannot reach came back live"
-    );
+    // switch beside it is still standing over voids. Said in the attribute, as
+    // above: nothing here is refused a press.
+    driver
+        .wait_count(format!("{TO_BUSES}[data-unreachable='true']").as_str(), 1)
+        .await?;
 
     Ok(())
 }

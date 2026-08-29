@@ -18,11 +18,7 @@ channel {
     position: relative;
     align-items: center;
 
-    // `safe` because a centred name that does not fit is cut at *both* ends,
-    // which takes the start of the word as well as the end and leaves the
-    // middle: unreadable. Safe alignment centres what fits and falls back to
-    // the start for what does not, so a long name is read from its beginning.
-    justify-content: safe center;
+    justify-content: center;
     text-align: center;
     height: $input-height;
     gap: $text-gap-sm;
