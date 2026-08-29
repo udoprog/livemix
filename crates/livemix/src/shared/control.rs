@@ -168,6 +168,26 @@ impl SharedState<'_> {
         })
     }
 
+    /// What one target is reading, for a surface with a meter to show it on.
+    ///
+    /// A DCA has none: it is a level applied to other strips rather than a
+    /// signal path of its own, so there is nothing passing through it to read.
+    pub(crate) fn control_meter(&self, target: ControlTarget) -> Option<api::MeterLevels> {
+        Some(match target {
+            ControlTarget::Port { id } => self.ports().lock().get(&id)?.meter.load(),
+            ControlTarget::Bus { id } => self.buses().lock().get(&id)?.meter.load(),
+            ControlTarget::BusInput { bus, port } => self
+                .buses()
+                .lock()
+                .get(&bus)?
+                .inputs
+                .get(&port)?
+                .meter
+                .load(),
+            ControlTarget::Dca { .. } => return None,
+        })
+    }
+
     /// The fader state one target rides, or `None` where there is no such
     /// target.
     fn fader_of(&self, target: ControlTarget) -> Option<super::State> {

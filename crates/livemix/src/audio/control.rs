@@ -657,6 +657,7 @@ pub(crate) struct Feedback {
     pub(crate) told_here: Vec<(api::ControllerId, Vec<u8>)>,
     told: HashMap<api::MidiBindingId, i32>,
     scribbled: HashMap<(api::ControllerId, u8), String>,
+    metered: HashMap<(api::ControllerId, u8), u8>,
     scratch: Vec<u8>,
 }
 
@@ -704,7 +705,7 @@ pub(crate) fn deliver_feedback(
     }
 
     let mut live = HashSet::new();
-    let mut named = HashMap::new();
+    let mut strips = HashMap::new();
 
     for (id, mapping) in shared.midi_mappings() {
         let value = match mapping.mode {
@@ -735,9 +736,8 @@ pub(crate) fn deliver_feedback(
             && mcu.kind == api::McuKind::Fader
             && mcu.strip < api::mcu::STRIPS
             && let api::ControlAddress::Strip { strip, .. } = mapping.control
-            && let Some(name) = shared.control_name(strip.target())
         {
-            named.insert((mapping.controller, mcu.strip), name);
+            strips.insert((mapping.controller, mcu.strip), strip.target());
         }
 
         if feedback.told.get(&id) == Some(&value) {
@@ -792,20 +792,22 @@ pub(crate) fn deliver_feedback(
     // where things are rather than compared against what the last one said.
     feedback.told.retain(|id, _| live.contains(id));
 
-    scribble(feedback, mixer, &mouths, named);
+    displays(feedback, mixer, shared, &mouths, strips);
 }
 
-/// Write each strip's name on the surfaces that have somewhere to put it.
+/// Write what each strip is, and what it is reading, on the surfaces that can
+/// show it.
 ///
 /// **A strip whose mapping has gone is blanked rather than left standing.** The
 /// display holds what it was last told, so a name that is not written over is a
 /// surface still claiming to drive something it no longer does -- which is worse
 /// than an empty strip, because it reads as a working one.
-fn scribble(
+fn displays(
     feedback: &mut Feedback,
     mixer: &mut Processor,
+    shared: &SharedState<'_>,
     mouths: &HashMap<api::ControllerId, Vec<(ApiPortId, api::MidiProtocol)>>,
-    named: HashMap<(api::ControllerId, u8), String>,
+    strips: HashMap<(api::ControllerId, u8), api::ControlTarget>,
 ) {
     // Every strip of every surface that has one, so a strip nothing maps to is
     // reached and cleared instead of being skipped for having no mapping.
@@ -819,38 +821,51 @@ fn scribble(
 
         for strip in 0..api::mcu::STRIPS {
             let key = (controller, strip);
+            let target = strips.get(&key).copied();
 
-            let name = named.get(&key).map(String::as_str).unwrap_or("");
+            let name = target
+                .and_then(|target| shared.control_name(target))
+                .unwrap_or_default();
 
-            if feedback.scribbled.get(&key).map(String::as_str) == Some(name) {
+            if feedback.scribbled.get(&key).map(String::as_str) != Some(name.as_str()) {
+                feedback.scratch.clear();
+
+                // The unit's own id would be the controller's to say; until a
+                // surface carries one, this is the id a device calling itself an
+                // MCU answers to.
+                api::mcu_display::scribble(
+                    &mut feedback.scratch,
+                    api::mcu_display::McuDevice::MACKIE_CONTROL,
+                    strip,
+                    api::mcu_display::Row::Top,
+                    &name,
+                );
+
+                if tell_all(mixer, ports, &feedback.scratch) {
+                    feedback.scribbled.insert(key, name);
+                }
+            }
+
+            let lit = target
+                .and_then(|target| shared.control_meter(target))
+                .map(|levels| segment(levels.left.max(levels.right)))
+                .unwrap_or(0);
+
+            // **Only when the lit height moves**, which is what makes a meter
+            // affordable here at all: a level changes every cycle where a
+            // segment does not, so sending the reading rather than the height
+            // would be eight messages a cycle for ever.
+            if feedback.metered.get(&key) == Some(&lit) {
                 continue;
             }
 
-            feedback.scratch.clear();
+            let Some(message) = api::mcu_display::meter(strip, api::mcu_display::Meter::Level(lit))
+            else {
+                continue;
+            };
 
-            // The unit's own id would be the controller's to say; until a
-            // surface carries one, this is the id a device calling itself an
-            // MCU answers to.
-            api::mcu_display::scribble(
-                &mut feedback.scratch,
-                api::mcu_display::McuDevice::MACKIE_CONTROL,
-                strip,
-                api::mcu_display::Row::Top,
-                name,
-            );
-
-            let mut sent = false;
-
-            for &(mouth, protocol) in ports {
-                if protocol != api::MidiProtocol::Mcu {
-                    continue;
-                }
-
-                sent |= mixer.tell(mouth, &feedback.scratch);
-            }
-
-            if sent {
-                feedback.scribbled.insert(key, name.to_owned());
+            if tell_all(mixer, ports, &message) {
+                feedback.metered.insert(key, lit);
             }
         }
     }
@@ -861,6 +876,51 @@ fn scribble(
     feedback
         .scribbled
         .retain(|(controller, _), _| mouths.contains_key(controller));
+    feedback
+        .metered
+        .retain(|(controller, _), _| mouths.contains_key(controller));
+}
+
+/// Say one thing on every MCU connection a surface is told through, answering
+/// whether any of them took it.
+fn tell_all(
+    mixer: &mut Processor,
+    ports: &[(ApiPortId, api::MidiProtocol)],
+    message: &[u8],
+) -> bool {
+    let mut sent = false;
+
+    for &(mouth, protocol) in ports {
+        if protocol != api::MidiProtocol::Mcu {
+            continue;
+        }
+
+        sent |= mixer.tell(mouth, message);
+    }
+
+    sent
+}
+
+/// Which segment of a twelve-segment ladder a linear level lights.
+///
+/// **Its own scale rather than the one on screen.** Headroom and silence are
+/// settings the *browser* holds, and twelve segments could not express them
+/// anyway -- so this is a fixed sixty decibels, five to a segment, and one
+/// surface agrees with another rather than with whatever a window is set to.
+fn segment(level: f32) -> u8 {
+    /// Where the ladder bottoms out.
+    const FLOOR_DB: f32 = -60.0;
+
+    let db = dsp::to_db(level);
+
+    if db <= FLOOR_DB {
+        return 0;
+    }
+
+    let of_full = (db - FLOOR_DB) / -FLOOR_DB;
+    let lit = (of_full * f32::from(api::mcu_display::Meter::SEGMENTS)).round();
+
+    lit.clamp(0.0, f32::from(api::mcu_display::Meter::SEGMENTS)) as u8
 }
 
 /// What was said to a controller, so the next pass knows whether to say it again.
@@ -1547,6 +1607,33 @@ mod tests {
         assert_eq!(settle(&mut rig), None, "it spoke with nothing to speak on");
     }
 
+    /// **Silence is dark rather than one lit segment**, and full scale is the
+    /// whole ladder. Between them it is decibels and not amplitude, or every
+    /// reading below the top would sit in the bottom segment.
+    #[test]
+    fn a_level_lights_a_segment_of_the_ladder() {
+        let top = api::mcu_display::Meter::SEGMENTS;
+
+        assert_eq!(super::segment(0.0), 0, "silence lit a segment");
+        assert_eq!(super::segment(1.0), top, "full scale did not fill it");
+
+        // The floor, and under it. A reading quieter than the ladder shows is
+        // dark rather than pinned to its first rung.
+        assert_eq!(super::segment(dsp::from_db(-60.0)), 0);
+        assert_eq!(super::segment(dsp::from_db(-70.0)), 0);
+
+        // Half the range in decibels is half the ladder, which is what says
+        // this is a dB scale rather than a linear one.
+        assert_eq!(super::segment(dsp::from_db(-30.0)), top / 2);
+    }
+
+    /// Whether a message is one of the displays rather than one of the
+    /// controls: sysex is a scribble row and channel pressure is a meter, and
+    /// neither is a control being told where it is.
+    fn is_display(message: &[u8]) -> bool {
+        matches!(message.first(), Some(0xf0 | 0xd0))
+    }
+
     /// **A surface is told what its strips are called**, which is the half of
     /// MCU support that drove the faders and left the screen blank.
     ///
@@ -1701,14 +1788,14 @@ mod tests {
             super::deliver_feedback(&mut feedback, &mut rig.mixer, &state);
             rig.cycle().expect("cycle");
 
-            // The scribble strips share this port and are not what this is
-            // about: a surface is told its strip names once and then only when
-            // they change, where this follows one fader over many passes. Their
-            // own claims are in `a_surface_is_told_what_its_strips_are_called`.
+            // The displays share this port and are not what this is about: a
+            // surface is told its strip names and meter heights on their own
+            // schedule, where this follows one fader over many passes. Their own
+            // claims are in `a_surface_is_told_what_its_strips_are_called`.
             let said = rig
                 .published_midi(0)
                 .iter()
-                .filter(|(_, message)| message.first() != Some(&0xf0))
+                .filter(|(_, message)| !is_display(message))
                 .cloned()
                 .collect::<Vec<_>>();
 
