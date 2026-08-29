@@ -1159,8 +1159,13 @@ pub async fn every_line_of_the_matrix_carries_an_ellipsis(
     driver.open_window("toolbar-routing").await?;
     driver.wait_count(MATRIX, 1).await?;
 
-    // One press per line, and every one of them live: a port and a bus both
-    // have settings and both can be taken off the desk.
+    // One press per line here, and every one of them live: a port and a bus
+    // both have settings and both can be taken off the desk.
+    //
+    // Per *line* only because nothing in this fixture is opened out. A menu is
+    // drawn once per distinct end, so an opened stereo port is two lines and one
+    // menu. Open something here and this count is the first thing to fix, not
+    // the ellipsis.
     let lines = driver.find_all(By::Css(LINE)).await?.len();
     ensure!(lines > 0, "the matrix drew no lines at all");
 
