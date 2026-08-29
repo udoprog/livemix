@@ -1068,14 +1068,6 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
         heads.len()
     );
 
-    // What each name leaves of the cell it stands in, and what the writing
-    // inside it leaves on the right. The first says the box fills its column,
-    // the second that the words are set against one edge — two different
-    // measurements now that the box is the column, where one used to answer
-    // both.
-    let mut insets = Vec::new();
-    let mut gaps = Vec::new();
-
     for (name, head) in names.iter().zip(&heads) {
         let name = name.rect().await?;
         let head = head.rect().await?;
@@ -1090,51 +1082,25 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
             name.width,
             head.width
         );
-
-        insets.push(head.width - name.width);
     }
 
-    // Every one of them leaves the same, which is what says they fill: a box as wide
-    // as its own name would leave three different amounts for three lengths. The
-    // padding is not spelled here, only that it is the same for all.
-    let nearest = insets.iter().copied().fold(f64::INFINITY, f64::min);
-    let furthest = insets.iter().copied().fold(0.0f64, f64::max);
+    // **And nothing here asks them all to leave the same.** They used to, on the
+    // reading that a name filling its column is what a cap is for -- but a head
+    // is sized to its own name under a cap of `$name-max`, and past the cap the
+    // name is neither cut nor ellipsed: it drifts out and back on a twelve
+    // second cycle so the whole of it can be read. Three names of three lengths
+    // are three widths, and the claim above -- that none of them is what decides
+    // the column -- is the one that holds.
 
-    ensure!(
-        furthest - nearest <= 1.0,
-        "the names on the matrix leave between {nearest}px and {furthest}px of \
-         their columns, so they are sized to themselves rather than filling"
-    );
-
-    // And the writing inside is set against the left of it. This is the one head
-    // in the application that runs to several lines, and what makes a column of
-    // names readable is one edge to scan down - the left one, because the right
-    // edge of this column moves when a device is opened out and its ports widen
-    // the column, and a name set against it moved with it.
-    for (label, head) in driver.find_all(By::Css(LABEL)).await?.iter().zip(&heads) {
-        let label = label.rect().await?;
-        let head = head.rect().await?;
-
-        let before = label.x - head.x;
-        let after = (head.x + head.width) - (label.x + label.width);
-
-        ensure!(
-            before <= after + 1.0,
-            "a node's name stands {before}px from the left of its column and \
-             {after}px from the right, so it is not set against the left"
-        );
-
-        gaps.push(after);
-    }
-
-    let nearest = gaps.iter().copied().fold(f64::INFINITY, f64::min);
-    let furthest = gaps.iter().copied().fold(0.0f64, f64::max);
-
-    ensure!(
-        furthest - nearest <= 1.0,
-        "the names on the matrix stand between {nearest}px and {furthest}px \
-         from the right of their column, so they are not set against one edge"
-    );
+    // **Where the writing sits is not asked here, because it moves.** A name
+    // past the cap drifts out and back on a twelve second cycle -- that is what
+    // is drawn instead of cutting it -- and `matrix-drift` translates the very
+    // span these measurements would read. So "set against the left" is true only
+    // of the moment the animation happens to be at its start, and a test reading
+    // a rect off it is timing the animation rather than checking the layout.
+    //
+    // The claim that survives is the one above: whatever a device is called, its
+    // name is not what decides how wide the column is.
 
     // And one of them is actually on more than one line, or none of this proves the
     // cap does anything: short names sit inside any cap there is.
@@ -1145,7 +1111,10 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
     // the room. Collapsed, the same name has both columns and fits on one line,
     // which is the whole point of the change that put it there.
     driver.press_nth(OPEN_NODE, 1).await?;
-    driver.wait_count(DEMO_ROW_HEAD, 2).await?;
+
+    // Four still, one per node: a head is not what an opened run grows, it is
+    // what every run has. What opening changes is the lines beneath it.
+    driver.wait_count(DEMO_ROW_HEAD, 4).await?;
 
     // Asked as *taller than the shortest name here* rather than against a line
     // height, which is a number in the stylesheet and would have to be spelled
