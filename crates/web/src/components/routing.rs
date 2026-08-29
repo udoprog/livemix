@@ -409,6 +409,91 @@ impl Crossing {
     }
 }
 
+/// **What a kind of thing looks like to [`Crossing::of`], on one axis.**
+///
+/// A kind is not one line. A port stands on both sides of the desk, so `Ports`
+/// is its own line *and* the one it shows the machine — the pair `port_run`
+/// draws — and a crossing either of them can make is a crossing that switch can
+/// produce. Only the fields a crossing is decided by are set here; everything
+/// else is the emptiest value that will stand, which is what keeps these probes
+/// from growing into a second model of the matrix.
+fn probes(kind: RoutingKind, axis: RoutingAxis) -> Vec<Line> {
+    let line = |end, side, control| Line {
+        end,
+        side,
+        carried: 0,
+        channel: None,
+        width: 1,
+        signal: Signal::Audio,
+        control,
+        label: String::new(),
+        source: SampleSource::None,
+        controller: None,
+        slot: None,
+    };
+
+    // Distinct ids throughout. The self-crossings `Crossing::of` voids — a
+    // detector keyed off the port it is placed in, a tap back into the port it
+    // runs on — are about one port being the *same* port, and a probe that
+    // reused an id would be answering for those instead of for the kinds.
+    let own = PortId::new(1);
+    let far = PortId::new(2);
+
+    match kind {
+        RoutingKind::Devices => vec![line(
+            End::Graph(Endpoints::Node(GlobalId::new(1))),
+            None,
+            false,
+        )],
+        RoutingKind::Buses => vec![line(End::Bus(BusId::new(1)), None, false)],
+        RoutingKind::Ports => vec![
+            line(End::Port(own), Some(axis.desk()), false),
+            line(End::Port(far), Some(axis.machine()), false),
+        ],
+        // A controller's port is a port in every respect except the one the
+        // crossing reads first.
+        RoutingKind::Control => vec![
+            line(End::Port(own), Some(axis.desk()), true),
+            line(End::Port(far), Some(axis.machine()), true),
+        ],
+    }
+}
+
+/// Whether anything of one kind on the rows routes to anything of another on
+/// the columns, **asked of [`Crossing::of`] rather than derived a second time**.
+///
+/// The effect lines are left out because they cannot change the answer: an
+/// `End::Out` or an `End::Key` is drawn under a run that is already a port or a
+/// bus, so every crossing one takes part in is one this pairing has counted
+/// under that run's own kind.
+fn reaches(from: RoutingKind, to: RoutingKind) -> bool {
+    let rows = probes(from, RoutingAxis::From);
+    let columns = probes(to, RoutingAxis::To);
+
+    rows.iter().any(|row| {
+        columns
+            .iter()
+            .any(|column| matches!(Crossing::of(row, column), Crossing::Route(..)))
+    })
+}
+
+/// **Whether a `To` switch can produce a column that is not wholly void**, given
+/// what the rows are narrowed to.
+///
+/// The signal narrowing is no part of this and does not need to be: the signal
+/// rule compares the two ends against each other rather than against the bar,
+/// and both axes carry both signals, so which kinds can meet is the same
+/// question whichever signals are shown.
+#[allow(
+    dead_code,
+    reason = "the switches that read it land with the bar rework"
+)]
+fn reachable(kinds: RoutingKinds, to: RoutingKind) -> bool {
+    RoutingKind::ALL
+        .into_iter()
+        .any(|from| kinds.shows(RoutingAxis::From, from) && reaches(from, to))
+}
+
 /// What one of the machine's ports carries. A graph port says only whether it
 /// is MIDI, where a line of the matrix is drawn and voided by a [`Signal`].
 fn signal_of(port: &GraphPort) -> Signal {
@@ -3024,8 +3109,28 @@ impl Routing {
 mod tests {
     use api::{BusId, Direction, GlobalId, PortId, Signal};
 
-    use super::{Cell, Crossing, End, Line, SampleSource};
+    use super::{Cell, Crossing, End, Line, SampleSource, reachable, reaches};
     use crate::components::graph::Endpoints;
+    use crate::ui::{RoutingAxis, RoutingKind, RoutingKinds};
+
+    /// A bar with these kinds shown on the rows and the rest turned off. Every
+    /// switch starts on, so the narrowing is written as what was pressed away.
+    fn rows(shown: &[RoutingKind]) -> RoutingKinds {
+        RoutingKind::ALL
+            .into_iter()
+            .filter(|kind| !shown.contains(kind))
+            .fold(RoutingKinds::default(), |kinds, kind| {
+                kinds.toggled(RoutingAxis::From, kind)
+            })
+    }
+
+    /// The kinds a `To` switch could be, in the order the bar names them.
+    fn columns(kinds: RoutingKinds) -> Vec<RoutingKind> {
+        RoutingKind::ALL
+            .into_iter()
+            .filter(|&to| reachable(kinds, to))
+            .collect()
+    }
 
     /// One line of an axis, with only the fields a crossing is decided by.
     fn line(end: End, side: Option<Direction>) -> Line {
@@ -3145,5 +3250,69 @@ mod tests {
             why(&port(1, Direction::Input), &port(2, Direction::Output)),
             Ok(Cell::Direct { .. })
         ));
+    }
+
+    /// **The rows narrowed to the machine leave one column standing**, which is
+    /// a livemix port on the side it meets the machine on. A device against a
+    /// bus, against a detector or against another device is voided outright, so
+    /// a bar offering those columns is offering an empty rectangle.
+    #[test]
+    fn devices_on_the_rows_reach_a_port_and_nothing_else() {
+        assert_eq!(columns(rows(&[RoutingKind::Devices])), [RoutingKind::Ports]);
+    }
+
+    /// A bus delivers into an output port and into nothing else on the far
+    /// axis: it is inside the desk, and the machine is not.
+    #[test]
+    fn buses_on_the_rows_reach_a_port_and_nothing_else() {
+        assert_eq!(columns(rows(&[RoutingKind::Buses])), [RoutingKind::Ports]);
+    }
+
+    /// **A port reaches the whole desk and the machine besides**, because it is
+    /// the one kind standing on both sides of the flow: its own line feeds a bus
+    /// or another port, and the line it shows the machine feeds a device.
+    #[test]
+    fn ports_on_the_rows_reach_everything_but_the_controllers() {
+        assert_eq!(
+            columns(rows(&[RoutingKind::Ports])),
+            [RoutingKind::Devices, RoutingKind::Ports, RoutingKind::Buses]
+        );
+    }
+
+    /// **The finding this derivation was written to settle.** A controller voids
+    /// its crossing before any pairing is read, on either end, so no selection
+    /// of rows makes a `Control` column reachable and a `Control` row reaches no
+    /// column at all. A `To` bar derived faithfully drops the controllers.
+    #[test]
+    fn a_controller_reaches_nothing_and_is_reached_by_nothing() {
+        for kind in RoutingKind::ALL {
+            assert!(
+                !reaches(RoutingKind::Control, kind),
+                "{kind:?} from control"
+            );
+            assert!(!reaches(kind, RoutingKind::Control), "{kind:?} to control");
+        }
+
+        assert_eq!(
+            columns(rows(&RoutingKind::ALL)),
+            [RoutingKind::Devices, RoutingKind::Ports, RoutingKind::Buses]
+        );
+    }
+
+    /// One switch per row kind, so the columns are the union of what each
+    /// reaches rather than what the last one does.
+    #[test]
+    fn the_columns_are_the_union_of_what_the_rows_reach() {
+        assert_eq!(
+            columns(rows(&[RoutingKind::Devices, RoutingKind::Buses])),
+            [RoutingKind::Ports]
+        );
+    }
+
+    /// Rows narrowed to nothing reach nothing, which is a bar of disabled
+    /// switches rather than a bar that has gone.
+    #[test]
+    fn empty_rows_reach_nothing() {
+        assert!(columns(rows(&[])).is_empty());
     }
 }
