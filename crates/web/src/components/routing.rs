@@ -189,6 +189,13 @@ struct Line {
     /// axis answered it — a port on `From` was an input because nothing else
     /// was put there.
     side: Option<Direction>,
+    /// **How many links the machine has written on what this line covers.**
+    ///
+    /// Only ever counted on the line where a port *meets* the machine — its far
+    /// side — because that is where the links it counts are made; on the side a
+    /// port routes from, the same number would be a fact about somewhere else.
+    /// Zero everywhere else, which is what keeps the badge off every other line.
+    carried: usize,
     channel: Option<usize>,
     width: usize,
     signal: Signal,
@@ -1355,6 +1362,16 @@ impl Routing {
                     |channel| port.channel_side(channel),
                     SampleSource::Port(port.id),
                     Some(direction),
+                    // **Counted only where the port meets the machine.** On the
+                    // side it routes from, the same number would be a count of
+                    // links made somewhere else on the grid, which is a true
+                    // number in the wrong place.
+                    |channel| match own_side {
+                        true => 0,
+                        false => span(channel, port.kind.channels())
+                            .map(|channel| graph::carried(graphs.links, port.id, channel as u32))
+                            .sum(),
+                    },
                 )
             });
 
@@ -1408,6 +1425,9 @@ impl Routing {
                     SampleSource::Bus(bus.id),
                     // A bus is inside the desk and stands on neither side of it.
                     None,
+                    // And nothing out in the machine is written on one: a graph
+                    // link names a port.
+                    |_| 0,
                 )
             });
 
@@ -1522,6 +1542,7 @@ impl Routing {
             let line = |end: End, label: String, signal: Signal| Line {
                 end,
                 side: None,
+                carried: 0,
                 controller: None,
                 channel: None,
                 width: 1,
@@ -1618,6 +1639,7 @@ impl Routing {
         named: impl Fn(usize) -> String,
         source: SampleSource,
         side: Option<Direction>,
+        carried: impl Fn(Option<usize>) -> usize,
     ) -> Vec<Line> {
         let end = match host {
             ChainHost::Port { id } => End::Port(id),
@@ -1628,6 +1650,7 @@ impl Routing {
             return vec![Line {
                 end,
                 side,
+                carried: carried(None),
                 controller: None,
                 channel: None,
                 width,
@@ -1643,6 +1666,7 @@ impl Routing {
             .map(|channel| Line {
                 end,
                 side,
+                carried: carried(Some(channel)),
                 controller: None,
                 channel: Some(channel),
                 width,
@@ -1755,6 +1779,7 @@ impl Routing {
                     .map(|channel| Line {
                         end: End::Key(effect.host, effect.id),
                         side: None,
+                        carried: 0,
                         controller: None,
                         channel: opened.then_some(channel),
                         width: effect.width,
@@ -1796,6 +1821,7 @@ impl Routing {
                         Line {
                             end: End::Out(effect.host, effect.id, output),
                             side: None,
+                            carried: 0,
                             controller: None,
 
                             channel: opened.then_some(channel),
@@ -2080,6 +2106,7 @@ impl Routing {
                         title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
                     >
                         <span class="name">{line.label.clone()}</span>
+                        {self.carried(line)}
                     </Channel>
 
                     {self.ellipsis(ctx, line)}
@@ -2120,6 +2147,7 @@ impl Routing {
                         title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
                     >
                         {line.label.clone()}
+                        {self.carried(line)}
                     </Channel>
 
                     {self.ellipsis(ctx, line)}
@@ -2176,6 +2204,32 @@ impl Routing {
                     {self.second(ctx, &run.second)}
                 </div>
             </section>
+        }
+    }
+
+    /// **What a channel already carries, said on the channel itself.**
+    ///
+    /// Nothing else on the matrix says it: a strip that picked up five links
+    /// because five patching attempts each left one behind looks exactly like
+    /// one that was meant to have them. Only past one, since one link on a
+    /// channel is the ordinary case and a badge on every line would say nothing.
+    ///
+    /// Summed over the channels the line covers, because that is what it is
+    /// drawn for: a collapsed stereo port carrying one link on each side has
+    /// picked up two things, and this is the only place that is said.
+    fn carried(&self, line: &Line) -> Html {
+        if line.carried < 2 {
+            return Html::default();
+        }
+
+        html! {
+            <span
+                class="matrix-carried"
+                data-test="routing-carried"
+                title={self.l10n.msg("graph-carried", &args([("count", line.carried)]))}
+            >
+                {line.carried.to_string()}
+            </span>
         }
     }
 
@@ -2921,6 +2975,7 @@ mod tests {
         Line {
             end,
             side,
+            carried: 0,
             channel: None,
             width: 1,
             signal: Signal::Audio,

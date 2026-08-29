@@ -1483,6 +1483,11 @@ graph-signals-midi = MIDI
 graph-signals-audio-short = Aud
 graph-signals-midi-short = MIDI
 
+# Said on the channel itself, and only past one link: one is the ordinary case,
+# and a badge on every line would say nothing. Past one it is the only place
+# anything says so -- a channel that picked up five links because five patching
+# attempts each left one behind looks exactly like one meant to have them.
+graph-carried = This channel carries { $count } links
 graph-inspect = What this device publishes, and a rule that names it
 graph-inspect-none = Nothing to inspect: this device publishes no name, so there is nothing a rule could be written against
 

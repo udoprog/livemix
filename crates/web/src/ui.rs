@@ -43,6 +43,6 @@ pub(crate) use self::carry::{Carried, Carry, Over};
 
 mod window;
 pub(crate) use self::window::{
-    Inspecting, OpenWindows, Opened, Press, RoutingAxis, RoutingFilter, RoutingKind,
-    RoutingKinds, RoutingSignal, RulesFilter, WindowKind, WindowManager, direction_icon,
+    Inspecting, OpenWindows, Opened, Press, RoutingAxis, RoutingFilter, RoutingKind, RoutingKinds,
+    RoutingSignal, RulesFilter, WindowKind, WindowManager, direction_icon,
 };

@@ -29,8 +29,8 @@ use crate::l10n::{L10n, Locale, args};
 use crate::state::{Change, Entry, GlobalTimings, Listener, use_changes};
 use crate::theme::ThemeConfig;
 use crate::ui::{
-    Carried, Carry, ContextMenu, ErrorBox, LanguageSelector, OpenWindows, PortalHost,
-    Press, RoutingFilter, SessionSelector, Ticker, WindowKind, WindowManager,
+    Carried, Carry, ContextMenu, ErrorBox, LanguageSelector, OpenWindows, PortalHost, Press,
+    RoutingFilter, SessionSelector, Ticker, WindowKind, WindowManager,
 };
 
 use self::components::{
