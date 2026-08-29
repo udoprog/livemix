@@ -829,7 +829,7 @@ server-restarting-lost = livemix is restarting. Open it again from the tray icon
 solo-title = Solo
 solo-hint = Solo answers one question, where do I hear it, in one of two ways.
 solo-hint-detail = As a cue, a soloed strip goes on feeding everything it normally feeds and a copy is heard on every output marked as a monitor; nothing else moves, which is what makes it safe to press on a running mixer. In place, everything that was not soloed drops away in the mix itself, which is the answer for a desk with one pair of speakers and nowhere to put a monitor.
-solo-mode = Heard on
+solo-mode = Where solo is heard
 solo-mode-hint = Where the result of a solo comes out. Automatic uses the cue when some output is a monitor and works in place otherwise, so solo does something whichever way the machine is set up. Never both at once: a cue that also silenced the mix would leave nowhere to hear the mix from.
 solo-mode-auto = Automatic
 solo-mode-cue = Monitors
@@ -933,8 +933,8 @@ config-text-colour-hint = What colour this { $noun }'s name is written in. Clear
 config-protocol = Protocol
 config-protocol-hint = How what arrives on this controller is read, and how what goes back out is written. A controller speaks one language, so this is asked of the controller and not of each of its ports.
 config-feedback = Feedback
-config-feedback-on = Told as well as heard
-config-feedback-off = Heard only
+config-feedback-on = Control and feedback
+config-feedback-off = Control only
 config-feedback-hint = Whether livemix tells this controller where its controls are, which is what a motorised fader or a lit button needs. Switching it on is what gives the controller an output port; the desk makes it.
 config-advertise = Sharing
 config-advertise-on = Offered to other machines
@@ -942,8 +942,10 @@ config-advertise-off = This machine only
 config-advertise-hint = Let livemix on other machines listen to this controller. They take it up themselves and it arrives with its name still on it, so it can be mapped over there exactly as it is here.
 config-controller-ports = Ports
 config-controller-ports-hint = The ports the desk drew for this controller. They are made and unmade for it, so there is nothing here to choose: what changes them is the feedback switch above, and where they are patched is the Inputs and Outputs pages.
-config-controller-heard = Heard on
-config-controller-told = Told on
+config-controller-control = Control from
+config-controller-control-hint = The device this controller's knobs, faders and buttons arrive from. It is one of livemix's input ports, and what feeds it is the hardware's MIDI output.
+config-controller-feedback = Feedback to
+config-controller-feedback-hint = The device livemix tells where its controls are, which is what a motorised fader or a lit button needs. It is one of livemix's output ports, and it feeds the hardware's MIDI input. It exists only while feedback is on.
 config-controller-no-port = None
 config-meter = Meter & analyzer
 config-meter-hint = Where the meter and spectrum tap the route, relative to its fader.
@@ -1247,7 +1249,7 @@ window-midi = MIDI mappings
 window-midi-monitor = MIDI traffic
 window-controllers = Controllers
 controllers-hint = The controllers this desk answers to.
-controllers-hint-detail = A controller owns its ports: making one gives it a MIDI input to be heard on, and switching feedback on gives it an output to be told on. Nobody makes those ports and nobody names them. Patch a controller to the hardware it stands for on the Inputs page, where it appears under its own name, and on the Outputs page once it has feedback.
+controllers-hint-detail = A controller owns its ports: making one gives it a MIDI input its controls arrive on, and switching feedback on gives it an output livemix answers through. Nobody makes those ports and nobody names them. Patch a controller to the hardware it stands for on the Inputs page, where it appears under its own name, and on the Outputs page once it has feedback.
 controllers-local = On this desk
 controllers-local-hint = Add a controller, name it, and join MIDI ports to its two sides. A controller can be set up before its hardware is plugged in, since it is named rather than found.
 controllers-remote = Shared by other machines
@@ -1259,18 +1261,19 @@ controllers-name-hint = What to call this controller. Left empty it is drawn by 
 controllers-color = The colour this controller is drawn in, wherever it is named
 controllers-share-hint = Let livemix on other machines listen to this controller. They take it up themselves and it arrives with its name still on it, so it can be mapped over there exactly as it is here.
 controllers-config-hint = Open this controller's settings, where each of them is named
-# The two presses that open the matrix where a controller is wired, one per
-# direction: a controller is joined to a device, not to this desk's own ports.
 # A controller's port exists but nothing out in the machine is joined to it,
 # which is the state a controller that is not working is usually in.
 config-controller-unjoined = Nothing joined
-controllers-wire-in = Wire what this is heard from
-controllers-wire-out = Wire what this is told through
+# The two presses that open the matrix with one of a controller's ports already
+# pinned, so the only thing left to pick is the device on the other axis. Named
+# for what the reader is setting, not for which way the desk hears it.
+controllers-set-control-device = Set control device
+controllers-set-feedback-device = Set feedback device
 controllers-remove-hint = Unmake this controller and its ports
 controllers-remove = Remove
 controllers-remove-prompt = Remove this controller?
 controllers-remove-cost = Its ports go with it, and { $mappings } mappings learned against it are left naming a controller that is not there. They are offered a new one in the mappings window.
-controllers-protocol = How this controller is read, and how it is told
+controllers-protocol = How this controller's controls are read, and how feedback is written back
 controllers-feedback-on = Feedback is enabled on this controller, giving it an output port
 controllers-feedback-off = Feedback is disabled on this controller
 controllers-from = From { $machine }
@@ -1440,6 +1443,7 @@ routing-void-playback = This is an input of livemix, so nothing leaves by it. Wh
 routing-void-side = A port is a source on one side of this matrix and a destination on the other, and this is the side it does not route from.
 routing-void-key = This detector already reads this strip: that is what it hears when nothing is keyed into it.
 routing-void-tap = An effect cannot deliver into the port it runs on, which would be a feedback path.
+routing-only-effect = Only this effect
 routing-line-config = Settings
 routing-line-remove = Remove
 # Asked before a line is unmade, which cannot be pressed again to undo.

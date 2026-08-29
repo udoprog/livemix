@@ -698,7 +698,11 @@ pub async fn a_bus_is_made_from_the_matrix(driver: &mut TestDriver, _: &mut Sess
 /// An effect on the axes of the matrix, and the two kinds of tick it brings.
 const EFFECT: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from']";
 const EFFECT_COLUMN: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='to']";
-const SLOT: &str = "[data-test='routing-line'][data-kind='effect'] chain-slot";
+/// **An effect's band, which is a band with presses on it.** It was the mixer's
+/// own `chain-slot` for a while; the matrix draws a `run-band` like every other
+/// line now, so an effect is told from a port by the `.effect` class rather than
+/// by being a different element. See `Routing::slot`.
+const SLOT: &str = "[data-test='routing-line'][data-kind='effect'] run-band.effect";
 const KEY_CELL: &str = "[data-test='routing-key-cell'] .link-toggle";
 const KEY_ON: &str = "[data-test='routing-key-cell'] .link-toggle.on";
 const TAP_CELL: &str = "[data-test='routing-tap-cell'] .link-toggle";
@@ -862,7 +866,7 @@ pub async fn an_effects_slot_carries_the_rails_own_controls(
     driver.press_nth(POWER, 0).await?;
 
     driver
-        .wait_count("[data-test='routing-line'] chain-slot.bypassed", 2)
+        .wait_count("[data-test='routing-line'] run-band.effect.bypassed", 2)
         .await?;
 
     // And all of it is the server's: a reload is the only way to ask what was
@@ -871,7 +875,7 @@ pub async fn an_effects_slot_carries_the_rails_own_controls(
     driver.reload().await?;
 
     driver
-        .wait_count("[data-test='routing-line'] chain-slot.bypassed", 2)
+        .wait_count("[data-test='routing-line'] run-band.effect.bypassed", 2)
         .await?;
 
     driver
@@ -890,7 +894,11 @@ pub async fn a_routing_window_narrows_to_one_effect(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const MENU: &str = "[data-test='routing-effect-menu']";
+    // **The line's own ellipsis**, which is the menu an effect carries now: it
+    // had a press of its own for a while, and an effect is a line of the matrix
+    // like any other, so it asks its questions where every other line does.
+    const MENU: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from'] \
+                        [data-test='routing-line-menu']";
     const ONLY: &str = "[data-test='routing-only-effect']";
     const CLEAR: &str = "[data-test='clear-filter']";
 
@@ -919,8 +927,8 @@ pub async fn a_routing_window_narrows_to_one_effect(
 
     // Which effect the first slot is about, read before narrowing: the order
     // the strips come up in is the model's business, not this test's.
-    const NAME: &str =
-        "[data-test='routing-line'][data-kind='effect'][data-axis='from'] .chain-name";
+    const NAME: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from'] \
+                        run-band.effect > .name";
 
     let first = driver
         .find_all(By::Css(NAME))
@@ -956,8 +964,9 @@ pub async fn an_effects_own_window_and_settings_are_one_press_away(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const MENU: &str = "[data-test='routing-effect-menu']";
-    const TAP: &str = "[data-test='routing-key-tap']";
+    const MENU: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from'] \
+                        [data-test='routing-line-menu']";
+    const SETTINGS: &str = "[data-test='routing-line-config']";
 
     driver.wait_page("page-mix").await?;
     add_ports(driver, 2, 0).await?;
@@ -967,26 +976,16 @@ pub async fn an_effects_own_window_and_settings_are_one_press_away(
     driver.press_nth(SHOW_FX, 0).await?;
     driver.wait_count(EFFECT, 1).await?;
 
-    // Unkeyed, so there is no point on a source strip to take a key from: the
-    // menu says only what there is to say.
+    // **The line carries a menu, as every line of the matrix does.** It was the
+    // one line drawing the room for a press and never the press, which left the
+    // plugin the only thing on the grid that could be pointed at and not asked
+    // about.
     driver.press_nth(MENU, 0).await?;
     driver.wait_count("menu", 1).await?;
-    driver.wait_count(TAP, 0).await?;
-    driver.press_key(Key::Escape).await?;
-    driver.wait_count("menu", 0).await?;
 
-    // Keyed off the other strip, and now there is.
-    driver.press_nth(KEY_CELL, 0).await?;
-    driver.wait_count(KEY_ON, 1).await?;
-
-    driver.press_nth(MENU, 0).await?;
-    driver.wait_count(TAP, 1).await?;
-    driver.press_key(Key::Escape).await?;
-    driver.wait_count("menu", 0).await?;
-
-    // And a press on the slot itself opens the effect's own window, which is
-    // where what it does is set. The same gesture the strip's rail answers to.
-    driver.press_nth(&format!("{SLOT} .chain-name"), 0).await?;
+    // And what it offers is the effect's own window, which is where what an
+    // effect *does* is set — the matrix says only where it is wired.
+    driver.press_nth(SETTINGS, 0).await?;
     driver.wait_count("[data-test='plugin-editor']", 1).await?;
 
     Ok(())
@@ -1305,16 +1304,23 @@ const CONTROLLER_REMOVE_CONFIRM: &str = "[data-test='controller-remove-confirm']
 const CONTROLLER_CONFIG: &str = "[data-test='controller-config']";
 const CONFIG_FEEDBACK: &str = "[data-test='config-feedback']";
 
-/// The two ports that window draws, told apart by the *element*: a side with a
-/// port is a `Channel` and a side with none is words, and both wear the same
-/// `data-test` because they are the same reading in its two states.
-const CONFIG_HEARD_PORT: &str = "channel[data-test='config-controller-heard']";
-const CONFIG_TOLD_PORT: &str = "channel[data-test='config-controller-told']";
-const CONFIG_TOLD_NONE: &str = "span[data-test='config-controller-told']";
+/// **The two ports that window draws, told apart by the *element***, since a
+/// side reads three ways and they wear the same `data-test`: a `Channel` where
+/// a device is joined to it, the `+` ghost where the port is there and nothing
+/// is joined yet, and words where the port itself has not been made.
+const CONFIG_CONTROL_PORT: &str = "channel[data-test='config-controller-control']";
+const CONFIG_FEEDBACK_PORT: &str = "channel[data-test='config-controller-feedback']";
+const CONFIG_FEEDBACK_NONE: &str = "span[data-test='config-controller-feedback']";
+/// The ghost each side offers where its port is joined to nothing, which is the
+/// press that goes and picks the device.
+const CONFIG_ADD_CONTROL: &str = "[data-test='config-controller-add-control']";
+const CONFIG_ADD_FEEDBACK: &str = "[data-test='config-controller-add-feedback']";
 
 /// A source line of the matrix, which is where an input port stands. The
 /// destination half is `TO_LINE`, above.
 const FROM_LINE: &str = "[data-test='routing-line'][data-axis='from']";
+/// The head over one, which is where the run's name is.
+const FROM_HEAD: &str = "[data-test='routing-head'][data-axis='from']";
 
 /// What the controller made below is called, which is what its ports are drawn
 /// under once it owns them.
@@ -1386,7 +1392,7 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
     driver.open_window("toolbar-routing").await?;
     driver.wait_count(MATRIX, 1).await?;
 
-    named(driver, FROM_LINE, 1, "made").await?;
+    named(driver, FROM_HEAD, 1, "made").await?;
 
     // Switched off again, the feedback port goes with it. There is no flag
     // anywhere else that could disagree about whether it has motors.
@@ -1410,7 +1416,7 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
         .await?;
 
     driver.open_window("toolbar-routing").await?;
-    named(driver, FROM_LINE, 1, "kept the ear it hears on").await?;
+    named(driver, FROM_HEAD, 1, "kept the ear it hears on").await?;
 
     // **Removing it takes its ports with it**, which is the other half: they
     // were made for it and nothing else ever read them, so a port left behind
@@ -1434,7 +1440,7 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
         .await?;
 
     driver.open_window("toolbar-routing").await?;
-    named(driver, FROM_LINE, 0, "was removed").await?;
+    named(driver, FROM_HEAD, 0, "was removed").await?;
 
     Ok(())
 }
@@ -1470,32 +1476,43 @@ pub async fn a_controllers_told_port_comes_and_goes_with_its_motors(
     // without the desk having said a word.
     driver.wait_count(CONFIG_FEEDBACK, 1).await?;
 
-    // Made with the ear it listens through and no mouth: the ear is made
-    // whatever the row says, and the mouth waits for the motors.
-    driver.wait_count(CONFIG_HEARD_PORT, 1).await?;
-    driver.wait_count(CONFIG_TOLD_PORT, 0).await?;
-    driver.wait_count(CONFIG_TOLD_NONE, 1).await?;
+    // **Made with the control port and no feedback port**: the control port is
+    // made whatever the row says, and the feedback one waits for the motors.
+    //
+    // Nothing out in the machine is joined to either on a bare desk, so the
+    // side that *has* a port offers the ghost that goes and finds one, and the
+    // side that has none stays words. Which is the whole of the distinction:
+    // one of them is waiting for a device, the other for a switch.
+    driver.wait_count(CONFIG_ADD_CONTROL, 1).await?;
+    driver.wait_count(CONFIG_CONTROL_PORT, 0).await?;
+    driver.wait_count(CONFIG_ADD_FEEDBACK, 0).await?;
+    driver.wait_count(CONFIG_FEEDBACK_NONE, 1).await?;
 
-    // **Switched on, the port is made and the reading becomes a band.** Both
-    // halves are counted: a band that appeared while the words stayed would be
+    // **Switched on, the port is made and the row offers to wire it.** Both
+    // halves are counted: a ghost that appeared while the words stayed would be
     // a row saying the port is there and is not.
     driver.press_nth(CONFIG_FEEDBACK, 0).await?;
-    driver.wait_count(CONFIG_TOLD_PORT, 1).await?;
-    driver.wait_count(CONFIG_TOLD_NONE, 0).await?;
+    driver.wait_count(CONFIG_ADD_FEEDBACK, 1).await?;
+    driver.wait_count(CONFIG_FEEDBACK_NONE, 0).await?;
+    driver.wait_count(CONFIG_FEEDBACK_PORT, 0).await?;
 
-    // And off again unmakes it. The ear is counted once more, because a
-    // reconcile that took both ports would pass the two counts above.
+    // And off again unmakes it. The control side is counted once more, because
+    // a reconcile that took both ports would pass the two counts above.
     driver.press_nth(CONFIG_FEEDBACK, 0).await?;
-    driver.wait_count(CONFIG_TOLD_PORT, 0).await?;
-    driver.wait_count(CONFIG_TOLD_NONE, 1).await?;
-    driver.wait_count(CONFIG_HEARD_PORT, 1).await?;
+    driver.wait_count(CONFIG_ADD_FEEDBACK, 0).await?;
+    driver.wait_count(CONFIG_FEEDBACK_NONE, 1).await?;
+    driver.wait_count(CONFIG_ADD_CONTROL, 1).await?;
 
     Ok(())
 }
 
-/// How many lines of one axis are named after the controller, waited for rather
+/// How many runs of one axis are named after the controller, waited for rather
 /// than read: every one of these follows a press that has to reach the desk and
 /// come back.
+///
+/// **Read off the heads, not the lines.** Every run has a head and the head is
+/// where the name is; a collapsed run's one line names a channel and not the
+/// thing, since the head above it has already said what the thing is.
 async fn named(driver: &TestDriver, line: &str, want: usize, after: &str) -> Result<()> {
     driver
         .wait_until(
@@ -1592,6 +1609,276 @@ pub async fn a_column_switch_says_when_the_rows_can_no_longer_reach_it(
     // above: nothing here is refused a press.
     driver
         .wait_count(format!("{TO_BUSES}[data-unreachable='true']").as_str(), 1)
+        .await?;
+
+    Ok(())
+}
+
+/// The head over a run of each kind, on each axis. A head is where a run's name
+/// is drawn and so where the press that narrows to it lives.
+const FROM_BUS_HEAD: &str =
+    "[data-test='routing-head'][data-axis='from'][data-kind='bus'] run-name";
+const TO_BUS_HEAD: &str = "[data-test='routing-head'][data-axis='to'][data-kind='bus'] run-name";
+const FROM_DEVICE_HEAD: &str =
+    "[data-test='routing-head'][data-axis='from'][data-kind='device'] run-name";
+/// A device's own lines, which are what the *other* axis leaves standing when
+/// one of them is narrowed to a port.
+const FROM_DEVICE_LINE: &str = "[data-test='routing-line'][data-axis='from'][data-kind='device']";
+const TO_DEVICE_LINE: &str = "[data-test='routing-line'][data-axis='to'][data-kind='device']";
+
+/// **A bus stands on both axes, and a press on one of its heads is about that
+/// axis alone.**
+///
+/// The narrowing was a single field for a while, so pressing a bus anywhere took
+/// both sides of the grid with it — and what a bus is *fed by* and what it
+/// *delivers to* are two questions, each with its own head to ask it from.
+#[tracing::instrument(skip_all)]
+pub async fn a_bus_head_narrows_only_the_axis_it_stands_on(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 2, 1).await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    let rows = driver.find_all_texts(FROM_LINE).await?.len();
+    let columns = driver.find_all_texts(TO_LINE).await?.len();
+
+    // The bus is on both axes before anything is pressed, which is what makes
+    // "only one of them" a claim worth making.
+    driver.wait_count(FROM_BUS, 1).await?;
+    driver.wait_count(TO_BUS, 1).await?;
+
+    // Narrowed from the row head: the rows are the bus alone and the columns
+    // have not moved.
+    driver.press_nth(FROM_BUS_HEAD, 0).await?;
+
+    driver.wait_count(FROM_BUS, 1).await?;
+    driver.wait_count(FROM_LINE, 1).await?;
+    driver.wait_count(TO_LINE, columns).await?;
+
+    driver.wait_count(FROM_CHIP, 1).await?;
+    driver.wait_count(TO_CHIP, 0).await?;
+
+    driver.press_nth(FROM_CLEAR, 0).await?;
+    driver.wait_count(FROM_LINE, rows).await?;
+
+    // And the mirror from the column head.
+    driver.press_nth(TO_BUS_HEAD, 0).await?;
+
+    driver.wait_count(TO_BUS, 1).await?;
+    driver.wait_count(TO_LINE, 1).await?;
+    driver.wait_count(FROM_LINE, rows).await?;
+
+    driver.wait_count(TO_CHIP, 1).await?;
+    driver.wait_count(FROM_CHIP, 0).await?;
+
+    Ok(())
+}
+
+/// **Each axis keeps a narrowing of its own, and they do not overwrite each
+/// other.**
+///
+/// The press composes against what the window already holds, so narrowing the
+/// columns after the rows leaves the rows where they were. A press that wrote a
+/// whole filter instead would widen the axis it was not about.
+#[tracing::instrument(skip_all)]
+pub async fn each_axis_keeps_its_own_narrowing(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 2, 1).await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    // A port down the side, then a bus across the top: two narrowings of two
+    // different kinds, so neither could be mistaken for the other's.
+    driver.press_nth(SOURCE_PORT_NAME, 0).await?;
+    driver.wait_count(SOURCE_PORT, 1).await?;
+
+    driver.press_nth(TO_BUS_HEAD, 0).await?;
+
+    // Both hold at once, and each is named in its own group of the bar.
+    driver.wait_count(SOURCE_PORT, 1).await?;
+    driver.wait_count(FROM_LINE, 1).await?;
+    driver.wait_count(TO_LINE, 1).await?;
+    driver.wait_count(TO_BUS, 1).await?;
+
+    driver.wait_count(FROM_CHIP, 1).await?;
+    driver.wait_count(TO_CHIP, 1).await?;
+
+    // **And the way back is per axis too.** Letting the columns go leaves the
+    // rows narrowed, which is the same claim from the other end.
+    driver.press_nth(TO_CLEAR, 0).await?;
+
+    driver.wait_count(TO_CHIP, 0).await?;
+    driver.wait_count(FROM_CHIP, 1).await?;
+    driver.wait_count(FROM_LINE, 1).await?;
+
+    Ok(())
+}
+
+/// **A narrowing is part of the window, so it is stored and comes back.**
+///
+/// The filter is written into the window's own row on every change to it, and a
+/// reload is the only way to ask what the desk kept rather than what this
+/// browser last drew.
+#[tracing::instrument(skip_all)]
+pub async fn a_narrowing_is_stored_and_comes_back_on_a_reload(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 2, 1).await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    let rows = driver.find_all_texts(FROM_LINE).await?.len();
+    ensure!(rows > 1, "{rows} rows, so narrowing to one proves nothing");
+
+    // A bus rather than a port, because a bus is the kind that had no home in
+    // what was stored: it was one field for both axes, and the axis it came
+    // back on was decided by nothing.
+    driver.press_nth(FROM_BUS_HEAD, 0).await?;
+    driver.wait_count(FROM_LINE, 1).await?;
+    driver.wait_count(FROM_CHIP, 1).await?;
+
+    driver.reload().await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    // Still the rows alone, and still named on the rows' own group: an axis is
+    // stored with its narrowing, so a bus does not come back on both.
+    driver.wait_count(FROM_LINE, 1).await?;
+    driver.wait_count(FROM_BUS, 1).await?;
+    driver.wait_count(FROM_CHIP, 1).await?;
+    driver.wait_count(TO_CHIP, 0).await?;
+
+    Ok(())
+}
+
+/// **A device is narrowed to like anything else with a name, on its own axis.**
+#[tracing::instrument(skip_all)]
+pub async fn a_device_head_narrows_only_its_own_axis(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 1, 1).await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    // The machine is on both axes before anything is pressed.
+    driver
+        .wait_until("the machine to stand on both axes", async || {
+            let from = driver.find_all(By::Css(FROM_DEVICE_LINE)).await?.len();
+            let to = driver.find_all(By::Css(TO_DEVICE_LINE)).await?.len();
+            Ok(from > 0 && to > 0)
+        })
+        .await?;
+
+    let columns = driver.find_all_texts(TO_LINE).await?.len();
+
+    driver.press_nth(FROM_DEVICE_HEAD, 0).await?;
+
+    // The rows are that device and the columns are untouched — the machine
+    // included, which is the half a filter answering for both axes took away.
+    driver.wait_count(TO_LINE, columns).await?;
+    driver.wait_count(FROM_CHIP, 1).await?;
+    driver.wait_count(TO_CHIP, 0).await?;
+
+    driver
+        .wait_until("the rows to be the one device", async || {
+            let rows = driver.find_all(By::Css(FROM_LINE)).await?.len();
+            let device = driver.find_all(By::Css(FROM_DEVICE_LINE)).await?.len();
+            Ok(rows > 0 && rows == device)
+        })
+        .await?;
+
+    Ok(())
+}
+
+/// The controller made below, and the two presses on its row that go and find
+/// the hardware for each half of it.
+const WIRE_CONTROL: &str = "[data-test='controller-wire-in']";
+const WIRE_FEEDBACK: &str = "[data-test='controller-wire-out']";
+
+/// **The control and feedback presses pin the controller's port and leave the
+/// devices standing to pick from.**
+///
+/// Which is the whole of what they are for, and what they could not do: a port a
+/// controller owns has a line on the axis it does *not* route from only where
+/// there is a device out there to meet — and that reading was taken from the
+/// device runs the axis had drawn, which a narrowing to a port had just emptied.
+/// So each press pinned its port on an axis that then refused to draw it, and
+/// both opened a matrix with one side blank.
+#[tracing::instrument(skip_all)]
+pub async fn the_control_and_feedback_presses_pin_the_controllers_port(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window("toolbar-controllers").await?;
+
+    let before = driver.find_all(By::Css(CONTROLLER)).await?.len();
+    driver.press_nth(CONTROLLER_ADD, 0).await?;
+    driver.wait_count(CONTROLLER, before + 1).await?;
+
+    let mine = before;
+
+    // Feedback on, so the controller owns both halves and both presses are
+    // there to make.
+    driver.press_nth(CONTROLLER_FEEDBACK, mine).await?;
+    driver
+        .wait_until("the controller to be given both of its ports", async || {
+            Ok(driver.find_all(By::Css(WIRE_FEEDBACK)).await?.len() == before + 1)
+        })
+        .await?;
+
+    // **Set control device.** The control port is one of livemix's inputs, so
+    // what feeds it is a device *output* — and those are rows. The port is
+    // pinned across the top and the machine is left down the side to choose
+    // from.
+    driver.press_nth(WIRE_CONTROL, mine).await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    driver.wait_count(TO_CHIP, 1).await?;
+    driver.wait_count(FROM_CHIP, 0).await?;
+
+    driver
+        .wait_until(
+            "the pinned port across the top, devices down the side",
+            async || {
+                let columns = driver.find_all(By::Css(TO_LINE)).await?.len();
+                let devices = driver.find_all(By::Css(FROM_DEVICE_LINE)).await?.len();
+                Ok(columns == 1 && devices > 0)
+            },
+        )
+        .await?;
+
+    // **Set feedback device**, which is the mirror: livemix's output pinned
+    // down the side, the machine's inputs across the top.
+    driver.press_nth(TO_CLEAR, 0).await?;
+    driver.open_window("toolbar-controllers").await?;
+    driver.press_nth(WIRE_FEEDBACK, mine).await?;
+
+    driver.wait_count(FROM_CHIP, 1).await?;
+    driver.wait_count(TO_CHIP, 0).await?;
+
+    driver
+        .wait_until(
+            "the pinned port down the side, devices across the top",
+            async || {
+                let rows = driver.find_all(By::Css(FROM_LINE)).await?.len();
+                let devices = driver.find_all(By::Css(TO_DEVICE_LINE)).await?.len();
+                Ok(rows == 1 && devices > 0)
+            },
+        )
         .await?;
 
     Ok(())

@@ -673,6 +673,8 @@ pub(crate) enum Msg {
     /// Let go of what one group of the bar names: its axis, and the effect,
     /// which is named in both groups because it stands on both axes.
     Widen(RoutingAxis),
+    /// Narrow to one effect, which is about both axes: see [`RoutingFilter`].
+    OnlyEffect(ChainHost, PluginId),
     Toggle(Cell),
     ToggleInChain(ChainHost, PluginId),
     TogglePluginEnabled(ChainHost, PluginId),
@@ -946,6 +948,16 @@ impl Component for Routing {
 
                 self.open_windows
                     .show_routing(filter.with_end(axis, RoutingEnd::All));
+                false
+            }
+            // **On its own, and not composed with what the axes hold.** An
+            // effect is narrowed to from the plugin's own chrome as well, and
+            // that press means the whole of one effect: an axis still narrowed
+            // to some other strip would leave the two disagreeing, with nothing
+            // drawn and both chips claiming otherwise.
+            Msg::OnlyEffect(host, plugin) => {
+                self.open_windows
+                    .show_routing(RoutingFilter::effect(host, plugin));
                 false
             }
             Msg::ShowEffect(host, plugin) => {
@@ -1499,7 +1511,18 @@ impl Routing {
             RoutingEnd::Port(_) | RoutingEnd::Bus(_) => Vec::new(),
         };
 
-        let met = !devices.is_empty();
+        // **What the machine publishes on the side this axis meets, and not
+        // what this axis is currently drawing of it.** Read off `devices`, a
+        // narrowing put the far-side lines out with the device runs it hid —
+        // and a narrowing *to* a port on the axis where that port has only a
+        // far-side line then emptied the axis outright. Which is the one press
+        // that asks for exactly that view: `Set control device` pins the
+        // control port across the top, where it stands to meet what a device
+        // publishes, and the columns went blank.
+        let met = graphs
+            .ports
+            .values()
+            .any(|port| port.direction == axis.machine() && graphs.nodes.contains_key(&port.node));
 
         // Which side of the graph a port stands on: livemix's inputs are
         // sources and its outputs are destinations.
@@ -2716,6 +2739,20 @@ impl Routing {
             }
         };
 
+        // **The one narrowing the matrix cannot reach any other way.** An
+        // effect is a line inside a run and has no head to press, so without
+        // this the window could be narrowed to an effect only from the plugin's
+        // own chrome — and the chip the bar draws for it named a state nothing
+        // on the grid could put the window into.
+        let only_effect = match end {
+            End::Out(host, plugin, _) | End::Key(host, plugin) => {
+                Some(link.batch_callback(move |_: MouseEvent| {
+                    vec![Msg::OnlyEffect(host, plugin), Msg::LineMenu(None)]
+                }))
+            }
+            End::Port(_) | End::Bus(_) | End::Graph(_) => None,
+        };
+
         html! {
             <ContextMenu
                 icon="ellipsis-horizontal"
@@ -2724,6 +2761,18 @@ impl Routing {
                 on_close={link.callback(|()| Msg::LineMenu(None))}
             >
                 <menu-group>
+                    if let Some(onclick) = only_effect {
+                        <button
+                            type="button"
+                            class="menu-item"
+                            data-test="routing-only-effect"
+                            {onclick}
+                        >
+                            <span class="icon funnel" aria-hidden="true" />
+                            <span>{self.l10n.text("routing-only-effect")}</span>
+                        </button>
+                    }
+
                     // **Everything a strip is, reached from where it is
                     // patched.** The MIDI settings among them, which is what
                     // the user asked this menu for -- and the same dialog the

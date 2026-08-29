@@ -685,24 +685,32 @@ impl Controllers {
                 // is why a row reads left to right as *what this is* and then
                 // *what can be done to it*.
                 <div class="entity-actions">
-                    // **Where this controller is wired**, one press per
-                    // direction. A controller is joined to a device and not to
-                    // this desk's ports, so each opens the matrix narrowed to
-                    // the port that side of it stands on: the ear as a column
-                    // against what the machine publishes, the mouth as a row
-                    // against what the machine listens on.
+                    // **Which device this controller is, one press per half of
+                    // it.** A controller is joined to a device rather than to
+                    // this desk's ports, so each press opens the matrix with
+                    // the controller's own port pinned and the devices to
+                    // choose from left standing on the other axis.
+                    //
+                    // **The pinned axis is the far one, every time.** A control
+                    // port is one of livemix's inputs, so what feeds it is a
+                    // device *output* — and a device's outputs are rows, which
+                    // puts the control port across the top. Feedback is the
+                    // mirror: livemix's output pinned down the side, the
+                    // machine's inputs across the top to pick from. Pinning the
+                    // port on the axis it routes from instead would leave the
+                    // reader picking a device from a list of one thing: itself.
                     <div class="segmented">
-                        if let Some(ear) = side(&held, Direction::Input) {
+                        if let Some(control) = side(&held, Direction::Input) {
                             <button
                                 type="button"
                                 class="btn"
                                 data-test="controller-wire-in"
-                                title={self.l10n.text("controllers-wire-in")}
+                                title={self.l10n.text("controllers-set-control-device")}
                                 onclick={
                                     let open_windows = self.open_windows.clone();
                                     Callback::from(move |_: MouseEvent| {
                                         open_windows.show_routing(RoutingFilter {
-                                            to: RoutingEnd::port(ear),
+                                            to: RoutingEnd::port(control),
                                             ..RoutingFilter::default()
                                         });
                                     })
@@ -712,17 +720,17 @@ impl Controllers {
                             </button>
                         }
 
-                        if let Some(mouth) = side(&held, Direction::Output) {
+                        if let Some(feedback) = side(&held, Direction::Output) {
                             <button
                                 type="button"
                                 class="btn"
                                 data-test="controller-wire-out"
-                                title={self.l10n.text("controllers-wire-out")}
+                                title={self.l10n.text("controllers-set-feedback-device")}
                                 onclick={
                                     let open_windows = self.open_windows.clone();
                                     Callback::from(move |_: MouseEvent| {
                                         open_windows.show_routing(RoutingFilter {
-                                            from: RoutingEnd::port(mouth),
+                                            from: RoutingEnd::port(feedback),
                                             ..RoutingFilter::default()
                                         });
                                     })

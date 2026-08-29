@@ -13,7 +13,7 @@ use crate::components::{
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::ui::{Help, OpenWindows};
+use crate::ui::{Help, OpenWindows, RoutingEnd, RoutingFilter};
 use crate::{Global, gain};
 
 /// What a [`Config`] configures. Reused wherever a bus link or a port is
@@ -696,34 +696,87 @@ impl Component for Config {
             // Drawn as a port is drawn everywhere else on the desk, meter and
             // all, rather than as its name in text. It stays a reading: no
             // `onclick`, so the band never wears `clickable`.
-            let port_row =
-                |label: &str, port: Option<(PortId, Vec<String>, Style)>, test: &'static str| {
-                    let joined = port.as_ref().map(|(_, joined, _)| match joined.is_empty() {
-                        true => self.l10n.text("config-controller-unjoined").to_string(),
-                        false => joined.join(", "),
-                    });
+            let port_row = |label: &str,
+                            hint: &str,
+                            port: Option<(PortId, Vec<String>, Style)>,
+                            test: &'static str,
+                            ghost: &'static str,
+                            wire: Option<Callback<MouseEvent>>| {
+                // **Joined to nothing reads the same as having no port at
+                // all**: either way the question "which device is this" has no
+                // answer yet, and either way the way to give it one is the same
+                // press. A name is drawn only where there is a device to name.
+                let joined = port
+                    .as_ref()
+                    .map(|(_, joined, _)| joined)
+                    .filter(|joined| !joined.is_empty())
+                    .map(|joined| joined.join(", "));
 
-                    html! {
-                        <div class="data-row">
-                            <span class="data-key">{self.l10n.text(label)}</span>
-                            if let (Some((id, _, style)), Some(name)) = (port, joined) {
-                                <Channel
-                                    class="data-port"
-                                    {style}
-                                    source={SampleSource::Port(id)}
-                                    title={name.clone()}
-                                    data_test={test}
-                                >{name}</Channel>
-                            } else {
-                                // A band with nothing in it reads as a port that has
-                                // no name, so the side with no port stays words.
-                                <span class="data-value" data-test={test}>
-                                    {self.l10n.text("config-controller-no-port")}
-                                </span>
-                            }
-                        </div>
-                    }
-                };
+                html! {
+                    <div class="data-row">
+                        <span class="data-key">
+                            {self.l10n.text(label)}
+                            <Help text={self.l10n.text(hint)} />
+                        </span>
+                        if let (Some((id, _, style)), Some(name)) = (port, joined) {
+                            <Channel
+                                class="data-port"
+                                {style}
+                                source={SampleSource::Port(id)}
+                                title={name.clone()}
+                                data_test={test}
+                            >{name}</Channel>
+                        } else if let Some(wire) = wire {
+                            // **A ghost where the device goes**, which is how a
+                            // thing is added everywhere else: a dashed press
+                            // standing in the room the answer will fill. It
+                            // opens the matrix with this controller's port
+                            // already pinned, so the only thing left to pick is
+                            // the device — see `components::controllers`, which
+                            // carries the same press on the row.
+                            <button
+                                type="button"
+                                class="entity-ghost"
+                                data-test={ghost}
+                                title={self.l10n.text(hint)}
+                                onclick={wire}
+                            >
+                                <span class="icon plus" />
+                            </button>
+                        } else {
+                            // A band with nothing in it reads as a port that has
+                            // no name, so the side with no port stays words.
+                            <span class="data-value" data-test={test}>
+                                {self.l10n.text("config-controller-no-port")}
+                            </span>
+                        }
+                    </div>
+                }
+            };
+
+            // **The same two presses the controllers page carries**, and the
+            // same filters: the control port is pinned across the top, where it
+            // stands to meet what a device publishes, and the feedback port
+            // down the side. See `components::controllers`.
+            let wire = |direction: Direction| {
+                let id = controllers::side(&held, direction)?;
+                let open_windows = self.open_windows.clone();
+
+                Some(Callback::from(move |_: MouseEvent| {
+                    let filter = match direction {
+                        Direction::Input => RoutingFilter {
+                            to: RoutingEnd::port(id),
+                            ..RoutingFilter::default()
+                        },
+                        Direction::Output => RoutingFilter {
+                            from: RoutingEnd::port(id),
+                            ..RoutingFilter::default()
+                        },
+                    };
+
+                    open_windows.show_routing(filter);
+                }))
+            };
 
             let ports_field = html! {
                 <div class="form-field">
@@ -733,14 +786,20 @@ impl Component for Config {
                     </label>
                     <div class="data-table">
                         {port_row(
-                            "config-controller-heard",
+                            "config-controller-control",
+                            "config-controller-control-hint",
                             side(Direction::Input),
-                            "config-controller-heard",
+                            "config-controller-control",
+                            "config-controller-add-control",
+                            wire(Direction::Input),
                         )}
                         {port_row(
-                            "config-controller-told",
+                            "config-controller-feedback",
+                            "config-controller-feedback-hint",
                             side(Direction::Output),
-                            "config-controller-told",
+                            "config-controller-feedback",
+                            "config-controller-add-feedback",
+                            wire(Direction::Output),
                         )}
                     </div>
                 </div>
