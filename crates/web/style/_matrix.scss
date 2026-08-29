@@ -1095,6 +1095,48 @@ run-name > .name {
             text-overflow: ellipsis;
         }
 
+        // **An effect's band, which is a band with presses on it.** What tells
+        // it from a plain one is its state, said in the glyphs it carries and in
+        // a wash rather than in a ground of its own: it stands in the run's
+        // colour like everything else on that run, because it is part of it.
+        &.effect {
+            gap: $padding-xs;
+
+            // **Read from the same end as the name.** A turned band runs bottom
+            // to top, so what comes last in the markup stands at the *top* of
+            // the column - which put the presses above the name they belong to.
+            // Reversed, they sit below it, where they are on a row.
+            [data-axis="to"] & {
+                flex-direction: row-reverse;
+            }
+
+            // **Sized as presses, not as glyphs.** They took their size from the
+            // font, which in a band is small, so the two controls that decide
+            // what a chain *does* were the smallest targets in the window - the
+            // same mistake `.matrix-open` beside them was already fixed for.
+            > .chain-power {
+                flex: 0 0 auto;
+                inline-size: 1.5em;
+                block-size: 1.5em;
+            }
+
+            // And the name keeps what is left, rather than being crowded out by
+            // them: it is the only part of the band that says which effect this
+            // is.
+            > .name {
+                flex: 1 1 auto;
+                min-inline-size: 0;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+
+            // Bypassed reads as quieter, not as a different colour. It was a
+            // ground of its own before, which clashed with every run it stood in.
+            &.bypassed {
+                opacity: 0.55;
+            }
+        }
+
         // **The meter is taken out of the band's flow**, so the name stays in
         // the middle of the band rather than being shouldered aside by a bar
         // beside it. Ruled along the foot, the full length of the band.
@@ -1146,6 +1188,24 @@ run-name > .name {
 // are painted over instead, by the seams below.
 .matrix-cell.matrix-shade {
     @include port-colour;
+
+    // **Everything standing on a run's colour is drawn in that run's ink**, text
+    // and glyph alike. `port-colour` says so for what inherits from the cell;
+    // these carry a colour of their own from somewhere else and would otherwise
+    // keep it: a press brings the body text colour, and an `.icon` defaults
+    // `--icon-color` on itself, which beats the value it would have inherited.
+    //
+    // A glyph that means something *by* its colour is left alone, as it is
+    // there: danger is danger whatever it is standing on.
+    run-name,
+    run-band,
+    .chain-power {
+        color: inherit;
+    }
+
+    .icon:where(:not(.primary, .success, .danger, .warning)) {
+        --icon-color: currentColor;
+    }
 }
 
 .matrix-cell.matrix-shade:has(run-band),

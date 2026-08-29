@@ -64,6 +64,11 @@ pub(crate) struct RoutingFilter {
     /// The node a window is narrowed to, which is what a device row is pressed
     /// for. Kept as the node's own id rather than as an `Endpoints`, since a
     /// device is narrowed to whole and its ports are how far it is opened out.
+    ///
+    /// Stored with the rest. It was left out on the grounds that a device may
+    /// not be plugged in next time - but a window's arrangement is written back
+    /// on every change to it, so anything not stored is lost the first time
+    /// something else about the window moves. Collapsing a run was enough.
     pub(crate) device: Option<GlobalId>,
 }
 
@@ -1502,6 +1507,8 @@ struct StoredFilter {
     bus: Option<String>,
     #[musli(default, skip_encoding_if = is_default)]
     effect: Option<StoredEffect>,
+    #[musli(default)]
+    device: Option<String>,
 }
 
 impl StoredFilter {
@@ -1511,6 +1518,7 @@ impl StoredFilter {
             to: (!filter.to.is_empty()).then(|| filter.to.to_string()),
             bus: filter.bus.map(|bus| bus.to_string()),
             effect: filter.effect.map(StoredEffect::from_target),
+            device: filter.device.map(|device| device.to_string()),
         }
     }
 
@@ -1523,10 +1531,7 @@ impl StoredFilter {
             to: self.to.and_then(|id| id.parse().ok()).unwrap_or_default(),
             bus: self.bus.and_then(|id| id.parse().ok()),
             effect: self.effect.and_then(StoredEffect::into_target),
-            // Not stored. A device is the machine's and may not be plugged in
-            // next time, so a window narrowed to one comes back showing the
-            // matrix rather than showing nothing and saying why.
-            device: None,
+            device: self.device.and_then(|id| id.parse().ok()),
         }
     }
 }

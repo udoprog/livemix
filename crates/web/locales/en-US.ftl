@@ -1489,11 +1489,7 @@ routing-empty-hint = A route is a pairing, so an axis with nothing standing on i
 # What one effect is called where it is named away from the channel it runs on,
 # which is the menu alone: on an axis the head above it already says the strip.
 routing-effect = { $kind } on { $host }
-routing-only-effect = Open a window showing only this effect's routes
 routing-in-chain = In the chain
-routing-effect-menu = Everything else about this effect
-routing-key-tap = Key taken from
-routing-key-tap-hint = Where on the source strip this detector listens
 routing-in-chain-hint = Whether the strip carries on with what this effect produced. Off, the effect still runs and its outputs still go where they are tapped, and the strip carries on with what it was carrying.
 # The way from a row of the patchbay to what the device behind it actually says
 # about itself. It opens the inspector already narrowed to that device, by a

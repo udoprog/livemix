@@ -272,7 +272,7 @@ static AUDIO_AND_SIDECHAIN: &[InputDesc] = &[
         role: SignalRole::Audio,
     },
     InputDesc {
-        name: "sidechain",
+        name: "key",
         role: SignalRole::Control,
     },
 ];

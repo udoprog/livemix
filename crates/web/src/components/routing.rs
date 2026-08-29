@@ -4,8 +4,7 @@ use std::rc::Rc;
 
 use api::{
     BusId, ChainHost, ChannelMap, ControllerId, Direction, GlobalId, GraphLinkId, GraphNode,
-    GraphPort, Insertion, Kind, PluginId, PluginKind, PluginTap, PortId, Rule, Sidechain, Signal,
-    Style,
+    GraphPort, Kind, PluginId, PluginKind, PluginTap, PortId, Rule, Sidechain, Signal, Style,
 };
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
@@ -14,8 +13,8 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::graph::{self, Action, Endpoints, Linked, backend_group};
 use crate::components::{
-    ConfigTarget, Confirm, LineMeter, Meter, Note, PluginOutsWatch, SampleSource, TapSelect,
-    Toggle, controllers, nodes,
+    ConfigTarget, Confirm, LineMeter, Meter, Note, PluginOutsWatch, SampleSource, Toggle,
+    controllers, nodes,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Bus, ById, Change, GraphLink, Listener, Port};
@@ -671,8 +670,6 @@ pub(crate) enum Msg {
     ToggleInChain(ChainHost, PluginId),
     TogglePluginEnabled(ChainHost, PluginId),
     ShowEffect(ChainHost, PluginId),
-    ToggleMenu(Option<(ChainHost, PluginId, f64, f64)>),
-    SetKeyInsertion(ChainHost, PluginId, Insertion),
     ToggleKind(RoutingAxis, RoutingKind),
     ToggleSignal(RoutingAxis, RoutingSignal),
     LineMenu(Option<(f64, f64, End)>),
@@ -740,7 +737,6 @@ pub(crate) struct Routing {
     _open_windows_handle: ContextHandle<OpenWindows>,
     presses: RefCell<HashMap<Cell, Callback<()>>>,
     open: BTreeSet<Opened>,
-    menu: Option<(ChainHost, PluginId, f64, f64)>,
     line_at: Option<(f64, f64, End)>,
     add_at: Option<(f64, f64, RoutingAxis)>,
     /// The remove press in a line's menu, and whether it has been armed. A line
@@ -797,7 +793,6 @@ impl Component for Routing {
             add_at: None,
             presses: RefCell::new(HashMap::new()),
             open: (*ctx.props().open).clone(),
-            menu: None,
         }
     }
 
@@ -929,24 +924,6 @@ impl Component for Routing {
             Msg::ShowEffect(host, plugin) => {
                 self.open_windows.open_at(host, plugin);
                 false
-            }
-            Msg::ToggleMenu(menu) => {
-                self.menu = menu;
-                true
-            }
-            Msg::SetKeyInsertion(host, plugin, insertion) => {
-                let Some(effect) = self.effect_of(host, plugin) else {
-                    return false;
-                };
-
-                // The source and the fold are the matrix's; this is the third
-                // thing a key carries and the one a cell has nowhere to say.
-                let sidechain =
-                    Sidechain::new(effect.sidechain.port, insertion, effect.sidechain.channels);
-
-                self.global.set_plugin_sidechain(host, plugin, sidechain);
-                self.menu = None;
-                true
             }
             Msg::ToggleInChain(host, plugin) => {
                 let Some(effect) = self.effect_of(host, plugin) else {
@@ -1440,7 +1417,6 @@ impl Component for Routing {
                         <PluginOutsWatch host={effect.host} plugin={effect.id} />
                     })}
 
-                {self.effect_menu(ctx)}
                 {self.line_menu(ctx)}
                 {self.add_menu(ctx)}
             </div>
@@ -1954,9 +1930,20 @@ impl Routing {
 
         match axis {
             RoutingAxis::To => {
-                if !dsp::descriptor(effect.kind).takes_sidechain() {
+                let descriptor = dsp::descriptor(effect.kind);
+
+                if !descriptor.takes_sidechain() {
                     return Vec::new();
                 }
+
+                // **Which port of the effect this is.** It read as the effect's
+                // kind alone - `CMP` against a compressor, saying which plugin
+                // and not which end of it - where what a crossing here makes is
+                // a *key*, and the descriptor has had the word for it all along.
+                let port = descriptor
+                    .inputs
+                    .get(dsp::INPUT_SIDECHAIN)
+                    .map_or("", |input| input.name);
 
                 (0..channels)
                     .map(|channel| Line {
@@ -1974,7 +1961,10 @@ impl Routing {
                         // An effect runs on a strip that is mixed, so it is
                         // never on a control port; see `Line::control`.
                         control: false,
-                        label: named(effect.kind.tag(), opened.then_some(channel)),
+                        label: named(
+                            &format!("{} {port}", effect.kind.tag()),
+                            opened.then_some(channel),
+                        ),
                         // A detector is not metered: what it hears is the strip
                         // feeding it, which has a bar of its own on that row.
                         source: SampleSource::None,
@@ -1993,13 +1983,11 @@ impl Routing {
                         (0..channels).map(move |channel| (output, out, channel))
                     })
                     .map(|(output, out, channel)| {
-                        // Which output, where there is more than one to tell
-                        // apart. A plugin with one is named by its kind alone.
-                        let label = if outs.len() > 1 {
-                            format!("{} {}", effect.kind.tag(), out.name)
-                        } else {
-                            effect.kind.tag().to_owned()
-                        };
+                        // Which output, always. It was named only where a
+                        // plugin had more than one to tell apart, so the
+                        // ordinary case said which plugin and never which end of
+                        // it - and an end is what a crossing joins.
+                        let label = format!("{} {}", effect.kind.tag(), out.name);
 
                         Line {
                             end: End::Out(effect.host, effect.id, output),
@@ -2337,9 +2325,14 @@ impl Routing {
                 data-node={self.node_name(run)}
             >
                 if let Some(slot) = line.slot {
-                    {self.slot(ctx, slot, &line.label, turned)}
-                    // An effect's line carries its own press: an effect is its
-                    // own thing, not a channel of the run it hangs off.
+                    {self.slot(ctx, slot, &line.label)}
+
+                    // **An effect's own menu, on the effect's own line.** The
+                    // room was kept here and nothing was ever drawn in it, which
+                    // left the plugin the one thing on the matrix that could be
+                    // pointed at and not asked about: a run's menu is on its
+                    // head and is about the strip, and a press on the band opens
+                    // the window outright without ever naming what it is opening.
                     {self.ellipsis(ctx, run, line, index)}
                 } else {
                     {self.band(run, line, turned)}
@@ -2412,7 +2405,12 @@ impl Routing {
                     // head it sat on the near side of the names, before the
                     // ports rather than after them; here it is in the column
                     // that already spans the run and follows them.
-                    if let Some(line) = run.lines.first() {
+                    //
+                    // The run's *own* end, and never an effect's: narrowed to
+                    // one effect a run leads with that effect's line, and the
+                    // head would then carry the plugin's menu - the same one the
+                    // line itself now draws, a column away from it.
+                    if let Some(line) = run.lines.first().filter(|line| line.slot.is_none()) {
                         {self.ellipsis(ctx, run, line, 0)}
                     }
 
@@ -2477,6 +2475,92 @@ impl Routing {
         html! { <span class={classes!("icon", icon, "matrix-kind")} aria-hidden="true" /> }
     }
 
+    /// One effect's band: what it is, the presses that bypass it and take it
+    /// out of the chain, and a press on the band itself that opens its window.
+    fn slot(&self, ctx: &Context<Self>, slot: Slot, label: &str) -> Html {
+        let Slot {
+            host,
+            plugin,
+            kind,
+            enabled,
+            in_chain,
+            post_fader,
+            controls,
+        } = slot;
+
+        let link = ctx.link();
+
+        // A press on a control inside the slot is that control's alone: without
+        // stopping it the slot beneath takes it as well and opens the effect's
+        // window under the hand. The same thing the rail's own power button
+        // does, and for the same reason.
+        let power = link.callback(move |e: MouseEvent| {
+            e.stop_propagation();
+            Msg::TogglePluginEnabled(host, plugin)
+        });
+
+        let chain = link.callback(move |e: MouseEvent| {
+            e.stop_propagation();
+            Msg::ToggleInChain(host, plugin)
+        });
+
+        let title = self.l10n.msg(
+            if enabled {
+                "strip-chain-slot-engaged"
+            } else {
+                "strip-chain-slot-bypassed"
+            },
+            &args([("effect", kind.label())]),
+        );
+
+        html! {
+            // **A band, as every other line of the matrix is.** An effect *is* a
+            // port with a couple more presses on it, and drawing it as its own
+            // kind of thing gave it a ground that fought the run's colour and an
+            // alignment that agreed with nothing beside it. The strip's
+            // `chain-slot` stays where it belongs, on the strip.
+            <run-band
+                class={classes!(
+                    "effect",
+                    if post_fader { "post-fader" } else { "pre-fader" },
+                    (!enabled).then_some("bypassed"),
+                )}
+                {title}
+                onclick={link.callback(move |_: MouseEvent| Msg::ShowEffect(host, plugin))}
+            >
+                <button
+                    type="button"
+                    class="chain-power icon power"
+                    data-test="routing-power"
+                    aria-pressed={enabled.to_string()}
+                    onclick={power}
+                />
+
+                <span class="name">{label.to_owned()}</span>
+
+                if controls {
+                    // Whether the strip carries on with what this effect produced. In
+                    // the slot rather than behind the `⋯`, being a switch thrown while
+                    // working and one fact drawn in two rooms. Not a routing: it
+                    // decides what the chain reads.
+                    <button
+                        type="button"
+                        class={classes!("chain-power", "icon", if in_chain {
+                            "link"
+                        } else {
+                            "arrow-turn-down-right"
+                        })}
+                        data-test="routing-in-chain"
+                        aria-pressed={in_chain.to_string()}
+                        title={self.l10n.text("routing-in-chain-hint")}
+                        onclick={chain}
+                    />
+
+                }
+            </run-band>
+        }
+    }
+
     /// The ellipsis one line of an axis carries.
     ///
     /// One per distinct end rather than one per line. A stereo port's channels
@@ -2512,7 +2596,6 @@ impl Routing {
         }
     }
 
-    /// What that ellipsis opens: the settings of the thing the line is an end
     /// of, and the press that takes it off the desk.
     fn line_menu(&self, ctx: &Context<Self>) -> Html {
         let Some((x, y, end)) = self.line_at else {
@@ -2544,7 +2627,16 @@ impl Routing {
         // than at the port it owns; and an effect's is its own window.
         let open_windows = self.open_windows.clone();
 
-        let name = end_name(&self.global, end).unwrap_or_default();
+        // An effect is not named by `end_name`, which knows the desk's own ends
+        // and not what hangs off them: it is named by its kind and the channel
+        // it runs on, the same words its own heading carries.
+        let name = match end {
+            End::Out(host, plugin, _) | End::Key(host, plugin) => self
+                .effect_of(host, plugin)
+                .map(|effect| self.effect_name(&effect)),
+            End::Port(_) | End::Bus(_) | End::Graph(_) => end_name(&self.global, end),
+        }
+        .unwrap_or_default();
 
         let settings: Callback<MouseEvent> = match (end, owner) {
             (End::Port(_), Some(controller)) => {
@@ -2720,105 +2812,6 @@ impl Routing {
         }
     }
 
-    /// One effect on a line of the matrix, drawn as the strip's own rail draws
-    /// it.
-    fn slot(&self, ctx: &Context<Self>, slot: Slot, label: &str, turned: bool) -> Html {
-        let Slot {
-            host,
-            plugin,
-            kind,
-            enabled,
-            in_chain,
-            post_fader,
-            controls,
-        } = slot;
-
-        let link = ctx.link();
-
-        // A press on a control inside the slot is that control's alone: without
-        // stopping it the slot beneath takes it as well and opens the effect's
-        // window under the hand. The same thing the rail's own power button
-        // does, and for the same reason.
-        let power = link.callback(move |e: MouseEvent| {
-            e.stop_propagation();
-            Msg::TogglePluginEnabled(host, plugin)
-        });
-
-        let chain = link.callback(move |e: MouseEvent| {
-            e.stop_propagation();
-            Msg::ToggleInChain(host, plugin)
-        });
-
-        let menu = link.callback(move |e: MouseEvent| {
-            e.stop_propagation();
-
-            Msg::ToggleMenu(Some((
-                host,
-                plugin,
-                f64::from(e.client_x()),
-                f64::from(e.client_y()),
-            )))
-        });
-
-        let title = self.l10n.msg(
-            if enabled {
-                "strip-chain-slot-engaged"
-            } else {
-                "strip-chain-slot-bypassed"
-            },
-            &args([("effect", kind.label())]),
-        );
-
-        html! {
-            <chain-slot
-                class={classes!(
-                    if post_fader { "post-fader" } else { "pre-fader" },
-                    (!enabled).then_some("bypassed"),
-                    turned.then_some("turned"),
-                )}
-                {title}
-                onclick={link.callback(move |_: MouseEvent| Msg::ShowEffect(host, plugin))}
-            >
-                <button
-                    type="button"
-                    class="chain-power icon power"
-                    data-test="routing-power"
-                    aria-pressed={enabled.to_string()}
-                    onclick={power}
-                />
-
-                <span class="chain-name">{label.to_owned()}</span>
-
-                if controls {
-                    // Whether the strip carries on with what this effect produced. In
-                    // the slot rather than behind the `⋯`, being a switch thrown while
-                    // working and one fact drawn in two rooms. Not a routing: it
-                    // decides what the chain reads.
-                    <button
-                        type="button"
-                        class={classes!("chain-power", "icon", if in_chain {
-                            "link"
-                        } else {
-                            "arrow-turn-down-right"
-                        })}
-                        data-test="routing-in-chain"
-                        aria-pressed={in_chain.to_string()}
-                        title={self.l10n.text("routing-in-chain-hint")}
-                        onclick={chain}
-                    />
-
-                    <button
-                        type="button"
-                        class="chain-power icon ellipsis-horizontal"
-                        data-test="routing-effect-menu"
-                        title={self.l10n.text("routing-effect-menu")}
-                        onclick={menu}
-                    />
-                }
-            </chain-slot>
-        }
-    }
-
     /// What one effect is called where it is named on its own, away from the
     /// group it belongs to: its kind, and the strip it runs on.
     fn effect_name(&self, effect: &Effect) -> String {
@@ -2884,68 +2877,6 @@ impl Routing {
     }
 
     /// Everything about one effect that is set once and left, put up where the
-    /// pointer asked for it.
-    fn effect_menu(&self, ctx: &Context<Self>) -> Html {
-        let Some((host, plugin, x, y)) = self.menu else {
-            return Html::default();
-        };
-
-        let Some(effect) = self.effect_of(host, plugin) else {
-            return Html::default();
-        };
-
-        let link = ctx.link();
-        let name = self.effect_name(&effect);
-
-        // Only where there is a key for a point to be taken on: a detector
-        // reading its own input reads it where the plugin is, which is not one
-        // of the four points on a *strip*.
-        let tap = effect.sidechain.is_keyed().then(|| {
-            html! {
-                <>
-                    <span class="form-hint">{self.l10n.text("routing-key-tap")}</span>
-                    <TapSelect
-                        current={effect.sidechain.insertion}
-                        prompt={self.l10n.text("routing-key-tap")}
-                        help={self.l10n.text("routing-key-tap-hint")}
-                        test="routing-key-tap"
-                        onchange={link.callback(move |insertion| {
-                            Msg::SetKeyInsertion(host, plugin, insertion)
-                        })} />
-                </>
-            }
-        });
-
-        html! {
-            <ContextMenu
-                icon="puzzle-piece"
-                prompt={name}
-                at={(x, y)}
-                on_close={link.callback(|()| Msg::ToggleMenu(None))}
-            >
-                {tap}
-
-                // **What it is wired to is the matrix; what it *does* is its own
-                // window** — and the way there is a press on the slot, which is
-                // what a slot does on the strip's rail too. So there is no row
-                // for it here: this menu holds what only it can hold.
-                <menu-group>
-                    <button
-                        type="button"
-                        class="menu-item"
-                        data-test="routing-only-effect"
-                        onclick={link.batch_callback(move |_: MouseEvent| vec![
-                            Msg::ShowRoutes(RoutingFilter::effect(host, plugin)),
-                            Msg::ToggleMenu(None),
-                        ])}
-                    >
-                        <span class="icon arrow-right-circle" aria-hidden="true" />
-                        <span>{self.l10n.text("routing-only-effect")}</span>
-                    </button>
-                </menu-group>
-            </ContextMenu>
-        }
-    }
 
     /// Which kinds of thing one axis of this window is drawing the routes of.
     ///
