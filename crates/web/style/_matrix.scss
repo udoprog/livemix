@@ -203,14 +203,25 @@
     }
 
     // **An act among the states, and told apart from them by being one glyph.**
-    // The patchbay's clear stands in this run because it answers the same
-    // question the kind toggles do -- what is this matrix showing -- but it is
-    // pressed once and holds nothing, so it wears no abbreviation and can never
-    // be `.active`. Square, so a run of two states and an act is not a run with
-    // one wider chip on the end of it.
+    // The clear stands in this run because it answers the same question the
+    // toggles do -- what is this matrix showing -- but it is pressed once and
+    // holds nothing, so it wears no abbreviation and can never be `.active`.
+    // Square, so a run of states and an act is not a run with one wider chip on
+    // the end of it.
+    //
+    // **Written after `.turned` and so the winner of that tie**, which is why it
+    // says the square both ways round rather than only the width: the column
+    // axis's run is turned, and a bare `padding: 0` here would take the turned
+    // press's block padding with it and leave a glyph with nothing around it.
     &.matrix-filter-act {
         width: 1.75em;
+        height: 1.75em;
         padding: 0;
+
+        > .icon {
+            width: 70%;
+            height: 70%;
+        }
     }
 }
 

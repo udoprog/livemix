@@ -19,7 +19,7 @@ use crate::l10n::{L10n, args};
 use crate::state::{Bus, ById, Change, GraphLink, Listener, Port};
 use crate::ui::{
     ContextMenu, OpenWindows, Opened, RoutingAxis, RoutingFilter, RoutingKind, RoutingKinds,
-    RulesFilter, WindowKind,
+    RoutingSignal, RulesFilter, WindowKind,
 };
 
 /// One tick of the matrix: the two ends it joins, and which channel of each, or
@@ -493,6 +493,7 @@ pub(crate) enum Msg {
     ToggleMenu(Option<(ChainHost, PluginId, f64, f64)>),
     SetKeyInsertion(ChainHost, PluginId, Insertion),
     ToggleKind(RoutingAxis, RoutingKind),
+    ToggleSignal(RoutingAxis, RoutingSignal),
     LineMenu(Option<(f64, f64, End)>),
     RemoveEnd(End),
     /// What one device publishes, opened in the inspector by a rule naming it —
@@ -749,6 +750,13 @@ impl Component for Routing {
                 self.global
                     .set_plugin_enabled(host, plugin, !effect.enabled);
                 true
+            }
+            Msg::ToggleSignal(axis, which) => {
+                ctx.props()
+                    .onkinds
+                    .emit(ctx.props().kinds.toggled_signal(axis, which));
+
+                false
             }
             Msg::ToggleKind(axis, kind) => {
                 // **Every press answers.** A side may be emptied outright: what
@@ -1372,6 +1380,24 @@ impl Routing {
         if matches!(axis, RoutingAxis::To) {
             runs.extend(self.device_runs(ctx, graphs, axis));
         }
+
+        // **And the whole axis narrowed to what it carries.** Applied to the
+        // lines rather than to the runs, because a run is not one answer: a
+        // device publishing a keyboard and a pair of audio ports is one node
+        // with lines of both kinds under it, and narrowing to MIDI there means
+        // the keyboard rather than the device.
+        //
+        // A run left with nothing goes with them. An empty run would be a name
+        // and a band of presses standing over no crosspoints at all, which reads
+        // as the matrix having lost a row rather than as a filter having been
+        // applied.
+        let signals = ctx.props().kinds;
+
+        for run in &mut runs {
+            run.lines.retain(|line| signals.carries(axis, line.signal));
+        }
+
+        runs.retain(|run| !run.lines.is_empty());
 
         runs
     }
@@ -2529,7 +2555,8 @@ impl Routing {
     /// belonging to the empty corner it floats in rather than to the axis it
     /// decides.
     fn filters(&self, ctx: &Context<Self>, axis: RoutingAxis) -> Html {
-        let kinds = ctx.props().kinds;
+        let props = ctx.props();
+        let kinds = props.kinds;
         let link = ctx.link();
 
         // Everything on the column axis is written the way that axis is read, the
@@ -2559,6 +2586,79 @@ impl Routing {
             }
         };
 
+        // **What a line carries, beside what kind of thing it is.** Two runs and
+        // not one: *which kinds am I looking at* and *what do they carry* are
+        // different questions, and folding them together would make a desk with
+        // a sequencer bridge on it unreadable — that is a line per endpoint per
+        // device, and the audio half of it stands in the way of the MIDI half.
+        //
+        // The patchbay asked this of its external side alone. Here it narrows
+        // the whole axis, which is more than it did and is right: what is on the
+        // other end of a MIDI crossing is a MIDI channel of this desk, so an
+        // axis narrowed to one signal against an axis showing both is a
+        // rectangle the signal rule has already voided most of.
+        let signal = |which: RoutingSignal| {
+            let carried = match which {
+                RoutingSignal::Audio => Signal::Audio,
+                RoutingSignal::Midi => Signal::Midi,
+            };
+
+            let shown = kinds.carries(axis, carried);
+            let onclick = link.callback(move |_: MouseEvent| Msg::ToggleSignal(axis, which));
+
+            html! {
+                <button
+                    type="button"
+                    class={classes!("matrix-filter", turned, shown.then_some("active"))}
+                    data-test={which.test(axis)}
+                    aria-pressed={shown.to_string()}
+                    title={self.l10n.text(which.key())}
+                    {onclick}
+                >
+                    <span class={classes!("icon", which.icon())} aria-hidden="true" />
+                    <span class="matrix-filter-name">{self.l10n.text(which.short_key())}</span>
+                </button>
+            }
+        };
+
+        // **The way back out of a narrowing, at the head of the axis it
+        // emptied.** A routing window is narrowed by a press on a name *in the
+        // grid* — a run's own name, or a line menu's "only this" — and the one
+        // control that undid it stood in the titlebar among the window's own
+        // buttons. It belongs with the filters, which are the other controls
+        // answering what this matrix is showing; the patchbay settled the same
+        // question in `3931ba4d`.
+        //
+        // A narrowing to a bus or to an effect is about neither axis, since both
+        // stand on both, so it is offered with the rows: a row head is what the
+        // matrix is read across from.
+        let narrowed = match axis {
+            RoutingAxis::From => {
+                !props.filter_from.is_empty()
+                    || props.filter_bus.is_some()
+                    || props.filter_effect.is_some()
+            }
+            RoutingAxis::To => !props.filter_to.is_empty(),
+        };
+
+        // A glyph and no word, where the toggles beside it wear both: those are
+        // states and say which they hold, this is an act and happens once.
+        let clear = narrowed.then(|| {
+            html! {
+                <button
+                    type="button"
+                    class={classes!("matrix-filter", "matrix-filter-act", turned)}
+                    data-test="routing-clear-filter"
+                    title={self.l10n.text("window-clear-filter")}
+                    onclick={link.callback(|_: MouseEvent| {
+                        Msg::ShowRoutes(RoutingFilter::default())
+                    })}
+                >
+                    <span class="icon backspace" aria-hidden="true" />
+                </button>
+            }
+        });
+
         // **The two of them fill the corner between them**, which is the block
         // the header rows and the columns of names cross in and the one part of
         // the grid belonging to neither axis. The row filter takes the names, in
@@ -2586,6 +2686,8 @@ impl Routing {
                 }
 
                 {for RoutingKind::ALL.into_iter().map(kind)}
+                {for RoutingSignal::ALL.into_iter().map(signal)}
+                {clear}
 
                 // `To` reads the way its axis does: turned, and standing at the
                 // end of the run against the first column it heads.

@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use api::{
     BusId, ChainHost, Direction, GlobalId, GraphLinkId, PluginId, PortId, SampleTarget, SessionId,
-    ValueExt,
+    Signal, ValueExt,
 };
 use musli::{Decode, Encode};
 use musli_web::web03::prelude::*;
@@ -178,6 +178,70 @@ impl RoutingKind {
     }
 }
 
+/// **One of the two kinds of signal a line carries**, which is a different
+/// question from what kind of *thing* it is and so a run of its own.
+///
+/// It came over from the patchbay, where it narrowed the external side alone.
+/// On the merged axis it narrows the whole of one, which is more than it did and
+/// is right: a MIDI desk being wired has no use for the audio half of either
+/// end, and the half it has no use for is most of the rectangle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RoutingSignal {
+    Audio,
+    Midi,
+}
+
+impl RoutingSignal {
+    /// Both, in the order the run draws them.
+    pub(crate) const ALL: [Self; 2] = [Self::Audio, Self::Midi];
+
+    /// Whether a line carrying this signal is one the filter is showing.
+    pub(crate) fn of(signal: Signal) -> Self {
+        match signal {
+            Signal::Midi => Self::Midi,
+            _ => Self::Audio,
+        }
+    }
+
+    /// The word on the `title`. The patchbay's own, because it is the same
+    /// question asked of the same things — two vocabularies for one filter is
+    /// the drift the merge is undoing.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            RoutingSignal::Audio => "graph-signals-audio",
+            RoutingSignal::Midi => "graph-signals-midi",
+        }
+    }
+
+    /// The word beside the glyph, cut to what fits a column of names.
+    pub(crate) fn short_key(self) -> &'static str {
+        match self {
+            RoutingSignal::Audio => "graph-signals-audio-short",
+            RoutingSignal::Midi => "graph-signals-midi-short",
+        }
+    }
+
+    /// MIDI wears the note a MIDI channel wears on the mixer, so one kind of
+    /// signal is one glyph everywhere.
+    pub(crate) fn icon(self) -> &'static str {
+        match self {
+            RoutingSignal::Audio => "speaker-wave",
+            RoutingSignal::Midi => "musical-note",
+        }
+    }
+
+    /// What a browser test finds this toggle by. Scoped by axis, since the same
+    /// signal is filtered on each side on its own.
+    pub(crate) fn test(self, axis: RoutingAxis) -> &'static str {
+        match (axis, self) {
+            (RoutingAxis::From, RoutingSignal::Audio) => "routing-from-audio",
+            (RoutingAxis::From, RoutingSignal::Midi) => "routing-from-midi",
+            (RoutingAxis::To, RoutingSignal::Audio) => "routing-to-audio",
+            (RoutingAxis::To, RoutingSignal::Midi) => "routing-to-midi",
+        }
+    }
+}
+
 /// What one side of a routing window is drawing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
@@ -195,6 +259,13 @@ pub(crate) struct RoutingSide {
     // whole window on screen.
     #[musli(default = shown)]
     pub(crate) devices: bool,
+    // Both signals, for the reason every kind above is: a filter that can empty
+    // a view has to survive emptying it, and one that comes back off after a
+    // reload would be a narrowing nobody could undo.
+    #[musli(default = shown)]
+    pub(crate) audio: bool,
+    #[musli(default = shown)]
+    pub(crate) midi: bool,
 }
 
 /// See [`RoutingSide`]: what a kind nobody has stored an answer for is.
@@ -211,6 +282,13 @@ impl RoutingSide {
             RoutingKind::Devices => &mut self.devices,
         }
     }
+
+    fn signal(&mut self, signal: RoutingSignal) -> &mut bool {
+        match signal {
+            RoutingSignal::Audio => &mut self.audio,
+            RoutingSignal::Midi => &mut self.midi,
+        }
+    }
 }
 
 impl Default for RoutingSide {
@@ -220,8 +298,21 @@ impl Default for RoutingSide {
             buses: true,
             control: true,
             devices: true,
+            audio: true,
+            midi: true,
         }
     }
+}
+
+/// [`RoutingSide`] as it was written before the patchbay was folded into the
+/// matrix, kept only so a test can produce a row of that vintage.
+#[cfg(test)]
+#[derive(Encode)]
+#[musli(Text, name_all = "kebab-case")]
+struct OldRoutingSide {
+    ports: bool,
+    buses: bool,
+    control: bool,
 }
 
 /// Which kinds of thing a routing window is showing the routes of, a side at a
@@ -260,6 +351,24 @@ impl RoutingKinds {
     pub(crate) fn shows(self, axis: RoutingAxis, kind: RoutingKind) -> bool {
         let mut side = self.side(axis);
         *side.of(kind)
+    }
+
+    /// The same set with one signal on one side turned the other way.
+    pub(crate) fn toggled_signal(mut self, axis: RoutingAxis, signal: RoutingSignal) -> Self {
+        let side = match axis {
+            RoutingAxis::From => &mut self.from,
+            RoutingAxis::To => &mut self.to,
+        };
+
+        let shown = side.signal(signal);
+        *shown = !*shown;
+        self
+    }
+
+    /// Whether a line carrying this signal is drawn on this side.
+    pub(crate) fn carries(self, axis: RoutingAxis, signal: Signal) -> bool {
+        let mut side = self.side(axis);
+        *side.signal(RoutingSignal::of(signal))
     }
 }
 
@@ -6362,11 +6471,11 @@ mod tests {
 
     use super::{
         Attack, ConfigTarget, DEFAULT_DOCK_PERCENT, DecodedLayout, DockSide, DspView, FIRST_VIEW,
-        GraphFilter, Opened, Release, ResizeEdges, RoutingFilter, RulesFilter, Section,
-        SettingsTab, SurfaceId, WINDOW_VERSION, WinUi, Window, WindowKind, bring_to_front,
-        centered, contained, decode_dock, decode_layout, decode_window, dock_insertion_index,
-        dock_window_at, encode_dock, encode_layout, encode_window, order_in_stack, resized,
-        resized_dock, resized_stack, sort_for_render, stack_shares,
+        GraphFilter, OldRoutingSide, Opened, Release, ResizeEdges, RoutingFilter, RoutingSide,
+        RulesFilter, Section, SettingsTab, SurfaceId, WINDOW_VERSION, WinUi, Window, WindowKind,
+        bring_to_front, centered, contained, decode_dock, decode_layout, decode_window,
+        dock_insertion_index, dock_window_at, encode_dock, encode_layout, encode_window,
+        order_in_stack, resized, resized_dock, resized_stack, sort_for_render, stack_shares,
     };
 
     /// A stored payload, as the column holds it. Written as JSON because that is
@@ -6608,6 +6717,47 @@ mod tests {
 
         let stored = decode_window(&payload).unwrap();
         assert_eq!(stored.ui.toggled, ui.toggled);
+    }
+
+    /// **A desk whose arrangement predates the merge comes back showing the
+    /// machine.** The patchbay was a window of its own when these rows were
+    /// written, so no stored side has an answer for `devices`, `audio` or
+    /// `midi` — and the answer they have to come back with is the one that puts
+    /// what used to be a whole window on screen.
+    ///
+    /// Got wrong, this fails silently and in the worst possible way: the
+    /// routing window opens, draws, and is simply missing every device, with no
+    /// error and nothing on screen saying a filter is in force.
+    #[test]
+    fn a_routing_side_stored_before_the_merge_still_shows_the_machine() {
+        // A side as it was written then: the three kinds that existed, and
+        // nothing else.
+        let old = api::value_of(&OldRoutingSide {
+            ports: true,
+            buses: true,
+            control: false,
+        })
+        .expect("a side of three flags is storable");
+
+        let side = old
+            .decode::<RoutingSide>()
+            .expect("a side written before the merge still decodes");
+
+        assert!(
+            side.devices,
+            "a stored arrangement came back with no devices"
+        );
+        assert!(side.audio, "a stored arrangement came back with no audio");
+        assert!(side.midi, "a stored arrangement came back with no MIDI");
+
+        // And what *was* written is still honoured, or this would be passing by
+        // ignoring the row rather than by defaulting the part of it that is new.
+        assert!(side.ports);
+        assert!(side.buses);
+        assert!(
+            !side.control,
+            "a kind switched off before the merge came back on"
+        );
     }
 
     /// How far a routing window has been unfolded, which used to be the
