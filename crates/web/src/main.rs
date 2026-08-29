@@ -2744,7 +2744,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         // A workspace with no mixer left in it is exactly the state this run has
         // to be usable from, so it says so rather than showing an empty box.
         let list = if mix_view.listed().is_empty() {
-            html! { <span class="form-hint">{l10n.text("mixers-none")}</span> }
+            html! { <menu-note>{l10n.text("mixers-none")}</menu-note> }
         } else {
             html! { <menu-group>{for rows}</menu-group> }
         };
@@ -2825,7 +2825,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         });
 
         let list = if surface_view.ids().is_empty() {
-            html! { <span class="form-hint">{l10n.text("surfaces-none")}</span> }
+            html! { <menu-note>{l10n.text("surfaces-none")}</menu-note> }
         } else {
             html! { <menu-group>{for rows}</menu-group> }
         };
@@ -2986,7 +2986,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         // box: the picker at the other end of the bar is not somewhere a hand
         // that came in this way would think to look.
         let list = if rows.is_empty() {
-            html! { <span class="form-hint">{l10n.text("send-none")}</span> }
+            html! { <menu-note>{l10n.text("send-none")}</menu-note> }
         } else {
             html! { <menu-group>{for rows}</menu-group> }
         };
@@ -2997,7 +2997,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
 
                 <separator />
 
-                <span class="form-hint">{l10n.text("send-hint")}</span>
+                <menu-note>{l10n.text("send-hint")}</menu-note>
                 {list}
             </>
         }

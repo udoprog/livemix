@@ -108,7 +108,7 @@ impl Component for GridMenu {
         // a heading, then what is under it; see `Tracks::picker`.
         let none = html! {
             <>
-                <span class="form-hint">{self.l10n.text("tracks-grid-none-hint")}</span>
+                <menu-note>{self.l10n.text("tracks-grid-none-hint")}</menu-note>
                 <menu-group>
                     // A choice rather than an absence: a timeline with no lines
                     // is an ordinary way to work, since you land on the playhead

@@ -7,10 +7,11 @@
 //! a `<menu-group>`; a row is a `<button class="menu-item">`, still a button
 //! because that is what [`ContextMenu::walk`] moves focus through and what
 //! answers Enter without a handler of its own; the name over a run is a
-//! `<menu-label>`; a division between two runs is a `<separator />`, which draws
-//! nothing where it lands first, last, or beside another, so a section that comes
-//! and goes can carry its own; a row's annotation at the far end of its line is a
-//! `<menu-hint>`. Argued out in `style/_context_menu.scss` — the list is repeated
+//! `<menu-label>`; a sentence among the rows rather than one of them — a cost, an
+//! empty state, a warning — is a `<menu-note>`; a division between two runs is a
+//! `<separator />`, which draws nothing where it lands first, last, or beside
+//! another, so a section that comes and goes can carry its own; a row's
+//! annotation at the far end of its line is a `<menu-hint>`. Argued out in `style/_context_menu.scss` — the list is repeated
 //! here so that writing a menu body does not begin with reading a stylesheet.
 
 use wasm_bindgen::JsCast;
@@ -309,11 +310,48 @@ impl ContextMenu {
             return;
         };
 
-        let Ok(rows) = menu.query_selector_all("button:not([disabled]), [tabindex]") else {
+        let Ok(found) = menu.query_selector_all("button:not([disabled]), [tabindex]") else {
             return;
         };
 
-        let count = rows.length() as i32;
+        // **A `menu-identity` is one stop, not four.** The arrows move between
+        // the menu's *answers*; what a row carries beside its answer — the
+        // colour picker, the way to send it somewhere else, the bin — is reached
+        // with Tab. That is the division every other menu on the desktop draws,
+        // and without it one press of Down in the windows menu moved a quarter
+        // of a row: four presses to pass one mixer, three of them landing on
+        // things nobody was arrowing towards.
+        //
+        // Only `menu-identity`, and that is the whole of the rule rather than a
+        // first case. Everything else in a menu that holds several focusable
+        // things holds several *answers* — a segmented control, the run of
+        // sources a sidechain can key off, the widgets a control can wear, the
+        // two halves of a session's row — and every one of those is somewhere
+        // the arrows should stop. A `menu-identity` is the one shape that is a
+        // single answer with operations attached to it.
+        let mut rows = Vec::new();
+        let mut identities: Vec<Element> = Vec::new();
+
+        for n in 0..found.length() {
+            let Some(row) = found
+                .get(n)
+                .and_then(|node| node.dyn_into::<Element>().ok())
+            else {
+                continue;
+            };
+
+            if let Ok(Some(identity)) = row.closest("menu-identity") {
+                if identities.iter().any(|seen| *seen == identity) {
+                    continue;
+                }
+
+                identities.push(identity);
+            }
+
+            rows.push(row);
+        }
+
+        let count = rows.len() as i32;
 
         if count == 0 {
             return;
@@ -321,17 +359,17 @@ impl ContextMenu {
 
         let focused = document()
             .and_then(|document| document.active_element())
-            .and_then(|active| (0..count).find(|n| rows.get(*n as u32).as_ref() == Some(&active)));
+            .and_then(|active| rows.iter().position(|row| *row == active));
 
         let to = match focused {
-            Some(at) => (at + by).rem_euclid(count),
+            Some(at) => (at as i32 + by).rem_euclid(count),
             None if by > 0 => 0,
             None => count - 1,
         };
 
         if let Some(row) = rows
-            .get(to as u32)
-            .and_then(|n| n.dyn_into::<HtmlElement>().ok())
+            .get(to as usize)
+            .and_then(|row| row.clone().dyn_into::<HtmlElement>().ok())
         {
             _ = row.focus();
         }

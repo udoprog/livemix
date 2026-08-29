@@ -8,7 +8,7 @@
 // hidden until then to avoid a first-frame flash.
 //
 // **A menu is elements, not classes.** `menu`, `menu-header`, `menu-group`,
-// `menu-label`, `separator`, `menu-hint`, `menu-form`, `menu-field`,
+// `menu-label`, `menu-note`, `separator`, `menu-hint`, `menu-form`, `menu-field`,
 // `menu-identity` — the same answer `block`, `row`, `bullet` and `data` give
 // elsewhere in this tree: a shape this application has, drawn the same wherever
 // it appears, and a class on a `div` would be a second name for one thing. What
@@ -179,6 +179,32 @@ menu-label {
     font-size: $font-size-sm;
     font-weight: 600;
     letter-spacing: 0.04em;
+}
+
+// A sentence in a menu, rather than a choice in one: a `Confirm`'s cost line,
+// the "no mixers yet" a run says instead of showing an empty box, the warning a
+// take that will not play carries.
+//
+// It was `.form-hint`, and that was the same borrowing `<menu-label>` was
+// introduced to end — a *form* class doing duty in a menu. The two are not the
+// same thing said in two places: a form's hint sits under the field it explains
+// and is read after it, and this is a line the rest of the menu is read
+// *against*. Naming it also draws the line the vocabulary was missing, between a
+// menu's rows and the prose among them; everything else in here is pressed.
+//
+// Set in the reading leading rather than the interface one, because unlike every
+// other line in a menu this one wraps: the cost of forgetting a mixer is a
+// sentence, and `menu`'s own `max-width` is what stops it becoming a menu as
+// wide as the sentence.
+//
+// Indented to the column the rows start in, so a note reads as part of the menu
+// and not as a caption stuck to its edge.
+menu-note {
+    display: block;
+    padding: $padding-xs $padding;
+    color: $hint-color;
+    font-size: $font-size-note;
+    line-height: $line-height-prose;
 }
 
 // Where a menu actually divides. Full bleed, for the reason `menu-header`'s rule

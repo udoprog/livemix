@@ -2088,6 +2088,65 @@ pub async fn a_strips_controls_can_be_reached_by_keyboard(
     Ok(())
 }
 
+/// **The arrows walk a menu by its rows, not by every button in one.**
+///
+/// A made thing's row is a name with the things done to it beside it — its
+/// colour, the way to send it to another session, the bin — and all four of
+/// those are buttons. Walking every one of them meant a press of Down moved a
+/// quarter of a row: passing three mixers took twelve presses, nine of them
+/// landing on something nobody was arrowing towards. See `menu-identity`, which
+/// is the shape that means "one answer with operations attached", and
+/// `ContextMenu::walk`, which is where the rule lives.
+#[tracing::instrument(skip_all)]
+pub async fn the_arrows_walk_a_menu_by_rows_not_by_buttons(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const MENU: &str = "menu";
+    const OPEN: &str = "mixers-open";
+    const SEND: &str = "mixers-send";
+    const FORGET: &str = "mixers-forget";
+
+    driver.wait_page("page-mix").await?;
+
+    // The run of mixers, where every row is a `menu-identity`.
+    driver.open_windows_run("toolbar-mixers").await?;
+    driver.wait_count(MENU, 1).await?;
+    driver
+        .wait_count(&format!("[data-test='{OPEN}']"), 1)
+        .await?;
+
+    // Round the whole menu more than once, so a stop that would only be reached
+    // coming back around is still caught.
+    let mut stops = Vec::new();
+
+    for _ in 0..8 {
+        driver.press_key(Key::Down).await?;
+        stops.push(driver.focused_test().await?);
+    }
+
+    // The row itself is a stop, or the arrows do not reach the mixers at all.
+    ensure!(
+        stops.iter().any(|stop| stop.as_deref() == Some(OPEN)),
+        "the arrows never reached a mixer's own row: {stops:?}"
+    );
+
+    // And what is done *to* the mixer is not a stop. Those are Tab's, which is
+    // the division every other menu on the desktop draws.
+    ensure!(
+        !stops
+            .iter()
+            .any(|stop| matches!(stop.as_deref(), Some(SEND) | Some(FORGET))),
+        "the arrows stopped on a row's trailing controls rather than passing \
+         the row: {stops:?}"
+    );
+
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(MENU, 0).await?;
+
+    Ok(())
+}
+
 /// The workspace, and the pieces of it a drop is aimed at.
 const WORKSPACE: &str = ".workspace-row";
 const WORKSPACE_CENTER: &str = ".workspace-center";

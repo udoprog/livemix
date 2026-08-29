@@ -32,7 +32,7 @@ pub(crate) fn Confirm(props: &Props) -> Html {
             anchor={props.anchor.clone()}
             on_close={props.oncancel.clone()}
         >
-            <p class="form-hint" data-test="confirm-cost">{props.cost.clone()}</p>
+            <menu-note data-test="confirm-cost">{props.cost.clone()}</menu-note>
 
             // The one button, and it carries the danger tint every irreversible
             // press in the application does. There is no *cancel* beside it: the

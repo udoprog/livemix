@@ -4086,7 +4086,7 @@ impl Tracks {
         }
 
         html! {
-            <span class="form-hint" data-test="take-rate-mismatch">
+            <menu-note data-test="take-rate-mismatch">
                 {self.l10n.msg(
                     "tracks-take-rate-mismatch",
                     &args([
@@ -4094,7 +4094,7 @@ impl Tracks {
                         ("graph", graph.to_string()),
                     ]),
                 )}
-            </span>
+            </menu-note>
         }
     }
 
@@ -4339,7 +4339,7 @@ impl Tracks {
                 // case rather than the setting: the two widths decide which way the
                 // fold goes.
                 if let Some(mismatch) = mismatch {
-                    <span class="form-hint" data-test="take-mismatch">{mismatch}</span>
+                    <menu-note data-test="take-mismatch">{mismatch}</menu-note>
                     <menu-group>
                         {menu_item(
                             "remove",
