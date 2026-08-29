@@ -1131,9 +1131,14 @@ impl Session {
                 Vec::new()
             })
             .with_graph(nodes, ports)
-            .with_midi(match setup.midi {
-                true => Self::midi(),
-                false => Vec::new(),
+            .with_midi(match (setup.midi, setup.mcu) {
+                (true, _) => Self::midi(),
+                // A surface of its own rather than more traffic on the two
+                // above: what makes this fixture different is the *protocol*
+                // its controller is read in, and a third source in the window
+                // would change what every count in the raw tests means.
+                (_, true) => Self::mcu_midi(),
+                _ => Vec::new(),
             })
             .with_midi_mappings(match setup.mapped {
                 true => Self::mappings(),
@@ -1144,10 +1149,13 @@ impl Session {
             // would silently change what a selector finds. A message is read by the
             // controller whose port it arrived on, so `Session::send_midi` needs
             // one.
-            .with_controllers(match setup.controllers || setup.midi || setup.mapped {
-                true => Self::controllers(),
-                false => Vec::new(),
-            })
+            .with_controllers(
+                match (setup.mcu, setup.controllers || setup.midi || setup.mapped) {
+                    (true, _) => Self::mcu_controllers(),
+                    (_, true) => Self::controllers(),
+                    _ => Vec::new(),
+                },
+            )
             .with_live_midi(midi_rx)
             .with_tracks_dir(TRACKS)
             .with_storage(livemix::storage::Memory::new())
@@ -1340,6 +1348,42 @@ impl Session {
 
         out.push((Self::PADS, vec![0x91, 36, 127]));
         out
+    }
+
+    /// The control port a Mackie Control surface speaks on, and the controller
+    /// that reads it.
+    pub const SURFACE: api::PortId = api::PortId::new(0x55);
+    pub const SURFACE_CONTROLLER: api::ControllerId = api::ControllerId::new(0x66);
+
+    /// **What a surface sends, in the two shapes that used to read as bytes.**
+    ///
+    /// The play key, because a transport key is what somebody opens the traffic
+    /// window about and it is not on any strip; and a fader, because a fader is
+    /// fourteen bits of pitch bend and is the one message a raw reading gets
+    /// *wrong* rather than merely unhelpfully -- read as a keyboard's wheel it
+    /// is a signed number either side of the middle, and a surface's fader has
+    /// no middle to be either side of.
+    fn mcu_midi() -> Vec<(api::PortId, Vec<u8>)> {
+        vec![
+            (Self::SURFACE, vec![0x90, 0x5e, 0x7f]),
+            // Channel 3, which is the third strip; `0x68 | (0x36 << 7)`.
+            (Self::SURFACE, vec![0xe2, 0x68, 0x36]),
+        ]
+    }
+
+    /// The one controller [`Session::mcu_midi`] arrives on, read in the surface's
+    /// own protocol. That setting is the whole of what the decoding hangs on:
+    /// nothing in the bytes says a note is the play key.
+    fn mcu_controllers() -> Vec<(api::ControllerId, api::Controller)> {
+        vec![(
+            Self::SURFACE_CONTROLLER,
+            api::Controller {
+                name: Some("Surface".to_owned()),
+                protocol: api::MidiProtocol::Mcu,
+                control: Some(Self::SURFACE),
+                ..api::Controller::default()
+            },
+        )]
     }
 
     /// The controllers the seeded traffic arrives on: one per seeded port.

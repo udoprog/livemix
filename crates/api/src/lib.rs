@@ -79,11 +79,13 @@ pub use self::control::{
     ControlAddress, ControlStrip, GlobalControl, ParseControlError, StripControl,
 };
 
-pub mod mcu;
-pub use self::mcu::{McuControl, McuKind};
-
-pub mod midi_binding;
-pub use self::midi_binding::{Grip, MidiMode, Takeover};
+// **The MIDI vocabulary lives in its own crate**, and is restated here because
+// this is where the rest of the desk reads its shared types from. What moved is
+// everything that is an argument about bytes rather than a wire type: the
+// message reader, the Mackie Control assignment, and what a mixer does with a
+// number once it has one. `midi::` is the same items by their own name.
+pub use midi::mcu::{self, McuControl, McuGroup, McuKind};
+pub use midi::{Grip, MidiMode, Takeover, binding as midi_binding};
 
 mod controller;
 pub use self::controller::{Controller, MidiProtocol};
@@ -91,8 +93,7 @@ pub use self::controller::{Controller, MidiProtocol};
 mod midi_mapping;
 pub use self::midi_mapping::{MidiMapping, Trigger};
 
-mod midi_message;
-pub use self::midi_message::{BEND_CENTRE, MidiControl, MidiControlKind, MidiMessage};
+pub use midi::{BEND_CENTRE, MidiControl, MidiControlKind, MidiMessage};
 
 mod subscription;
 pub use self::subscription::Subscription;

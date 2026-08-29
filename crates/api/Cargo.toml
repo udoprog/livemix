@@ -10,6 +10,7 @@ yew = ["dep:yew", "dep:implicit-clone"]
 
 [dependencies]
 iso639 = { path = "../iso639" }
+midi = { path = "../midi" }
 iso3166 = { path = "../iso3166" }
 locales = { path = "../locales" }
 # `storage` for the cache: the timing history is written to the database as one

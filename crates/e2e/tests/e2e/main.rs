@@ -310,6 +310,7 @@ e2e::harness! {
         the_traffic_window_says_when_nothing_has_been_heard,
         the_traffic_window_lists_the_ports_it_listens_on(graph),
         traffic_is_grouped_by_the_device_that_sent_it(midi),
+        an_mcu_surface_is_read_in_its_own_vocabulary(mcu),
         the_log_narrows_to_one_source_and_back(midi),
         the_log_can_be_cleared_and_the_desk_forgets_it(midi),
         a_peer_is_joined_with_an_address_and_a_key,

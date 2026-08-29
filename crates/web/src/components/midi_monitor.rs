@@ -24,6 +24,24 @@
 //! sends a controller and then a note is a knob whose mapping catches the wrong
 //! one of them, and two lists side by side is exactly where that is invisible.
 //!
+//! # In whose language
+//!
+//! A message is drawn as what it *is* wherever the desk knows: a connection
+//! somebody said speaks Mackie Control is read in that vocabulary, so the
+//! transport key reads as "Play" and the third fader as "Fader 3" rather than
+//! as note 94 and a bend on channel 3. That is the whole reason
+//! the protocol is a setting on the controller: a raw connection cannot be
+//! read this way, because on a raw connection the assignment is the
+//! controller's own and nothing on the wire says what it is.
+//!
+//! **The bytes are beside every line either way**, and the reading can be
+//! turned off (`midi-monitor-raw`). Both for the same reason: a monitor exists
+//! to be checked, and the case it has to answer is the one where the decoding
+//! is what is doubted -- a controller told to speak MCU that does not, or a
+//! control this vocabulary numbers differently than the hardware in somebody's
+//! hands. A window that could only show its own reading would be a window that
+//! cannot be argued with.
+//!
 //! # It asks, and it asks on a clock
 //!
 //! The log window's shape and for its first reason (see [`api::LogsRequest`]):
@@ -45,7 +63,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::midi_devices::{self};
-use crate::components::{Note, controllers};
+use crate::components::{Note, controllers, mcu};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::Ticker;
@@ -72,6 +90,7 @@ pub(crate) enum Msg {
     Only(Option<api::ControllerId>),
     Clear,
     Cleared(api::ClearMidiMonitorResponse),
+    ToggleRaw,
     ClearState(api::ControllerId),
     SetFollow(bool),
     Scrolled,
@@ -98,6 +117,7 @@ pub(crate) struct MidiMonitor {
     now: u64,
     only: Option<api::ControllerId>,
     follow: bool,
+    raw: bool,
     list: NodeRef,
     scroll: bool,
     ticker: Ticker,
@@ -159,6 +179,7 @@ impl Component for MidiMonitor {
             now: 0,
             only: None,
             follow: true,
+            raw: false,
             list: NodeRef::default(),
             scroll: false,
             ticker,
@@ -240,6 +261,10 @@ impl Component for MidiMonitor {
                 self.scroll = self.follow;
                 true
             }
+            Msg::ToggleRaw => {
+                self.raw = !self.raw;
+                true
+            }
             Msg::SetFollow(follow) => {
                 if self.follow == follow {
                     return false;
@@ -288,6 +313,19 @@ impl Component for MidiMonitor {
         // idle however hard somebody was working the controller.
         let now = self.now;
 
+        // **Which controllers are read in the surface's own vocabulary.** Looked
+        // up once for the whole draw rather than per line: the controllers are
+        // a config scan, and there is one of these for every message in the
+        // window.
+        let speaking = self.mcu_sources();
+
+        // And what the draw actually decodes with, which is nothing at all
+        // where somebody has asked for the wire.
+        let named: &[api::ControllerId] = match self.raw {
+            true => &[],
+            false => &speaking,
+        };
+
         // **The filter narrows both halves.** The whole window becomes about
         // one controller, which is why somebody narrowed it: a list of controllers
         // left standing over a log showing one of them is the window half
@@ -307,7 +345,7 @@ impl Component for MidiMonitor {
         } else {
             listed
                 .into_iter()
-                .map(|source| self.source(ctx, source, now))
+                .map(|source| self.source(ctx, source, now, named))
                 .collect()
         };
 
@@ -359,7 +397,10 @@ impl Component for MidiMonitor {
                 </p>
             }
         } else {
-            shown.into_iter().map(|event| self.line(event)).collect()
+            shown
+                .into_iter()
+                .map(|event| self.line(event, named))
+                .collect()
         };
 
         html! {
@@ -379,6 +420,30 @@ impl Component for MidiMonitor {
                 <div class="midi-monitor-bar">
                     <span class="form-hint" data-test="midi-monitor-count">{count}</span>
                     {missed}
+
+                    // **The reading, or the wire.** The window's own answer is
+                    // the reading; this is for the case where the reading is
+                    // what is doubted, which is a real one -- a controller
+                    // told to speak MCU that does not, or a control this
+                    // vocabulary numbers differently than the hardware does.
+                    // The bytes are beside every line either way, so what this
+                    // turns off is an interpretation and never a fact.
+                    //
+                    // Inert rather than absent where nothing on the desk is
+                    // read that way, which is the rule the presses beside it
+                    // keep and for their reason: a bar that reflowed would
+                    // move the other presses under the pointer.
+                    <button
+                        type="button"
+                        class={classes!("form-toggle", self.raw.then_some("active"))}
+                        data-test="midi-monitor-raw"
+                        aria-pressed={self.raw.to_string()}
+                        disabled={speaking.is_empty()}
+                        title={self.l10n.text("midi-monitor-raw-hint")}
+                        onclick={link.callback(|_: MouseEvent| Msg::ToggleRaw)}
+                    >
+                        {self.l10n.text("midi-monitor-raw")}
+                    </button>
 
                     // The narrowing is taken back here as well as by pressing
                     // the source again, because a filter whose only way off is
@@ -513,9 +578,16 @@ impl MidiMonitor {
 
     /// One source: what it is called, what it has sent, and where every control
     /// it has touched is now.
-    fn source(&self, ctx: &Context<Self>, source: &api::MidiSource, now: u64) -> Html {
+    fn source(
+        &self,
+        ctx: &Context<Self>,
+        source: &api::MidiSource,
+        now: u64,
+        named: &[api::ControllerId],
+    ) -> Html {
         let device = source.controller;
         let only = self.only == Some(device);
+        let named = named.contains(&device);
 
         // A press narrows the log to this source, and a second press takes the
         // narrowing off — the same gesture both ways, since what it means is
@@ -538,7 +610,7 @@ impl MidiMonitor {
             source
                 .state
                 .iter()
-                .map(|state| self.control(state, now))
+                .map(|state| self.control(state, now, named))
                 .collect()
         };
 
@@ -707,8 +779,18 @@ impl MidiMonitor {
     }
 
     /// One control of one source, as it stands.
-    fn control(&self, state: &api::MidiState, now: u64) -> Html {
+    fn control(&self, state: &api::MidiState, now: u64, named: bool) -> Html {
         let control = state.control;
+
+        // **The fold, read in the controller's own vocabulary.** The desk folds
+        // by the raw control because that is all a raw connection has, so what
+        // this half of the window holds for an MCU fader is a bend on channel
+        // 3; `McuControl::of_control` is the same table `decode` reads, entered
+        // from that side. Named here rather than sent named, so the two halves
+        // of the window cannot come to disagree about one control.
+        let mcu = named
+            .then(|| api::McuControl::of_control(control))
+            .flatten();
 
         // Moving, held, or neither. Two different facts and deliberately two
         // attributes: a key can be down and not moving (which is most of a held
@@ -720,12 +802,17 @@ impl MidiMonitor {
                 class="midi-control"
                 data-test="midi-control"
                 data-kind={control.kind.key()}
+                // What it is in the vocabulary it was read in, which is what a
+                // browser test and a stylesheet can ask about without knowing
+                // what language the page is in. Absent on a raw connection,
+                // where there is no such answer.
+                data-mcu={mcu.map(|mcu| AttrValue::from(mcu.to_string()))}
                 data-held={state.held.to_string()}
                 data-moving={moving.to_string()}
                 key={format!("{}:{}:{}", control.channel, control.kind.key(), control.number)}
             >
-                <span class="midi-control-name">{self.names(control)}</span>
-                <span class="midi-control-value">{value_of(state)}</span>
+                <span class="midi-control-name">{self.name_of(control, mcu)}</span>
+                <span class="midi-control-value">{value_of(state, mcu)}</span>
 
                 // What the number *is*, drawn as the position it is. A knob at
                 // 100 and a knob at 3 are two numbers to read and one picture to
@@ -736,6 +823,29 @@ impl MidiMonitor {
                 </span>
             </div>
         }
+    }
+
+    /// What one control is called, in whichever vocabulary it was read in.
+    fn name_of(&self, control: api::MidiControl, mcu: Option<api::McuControl>) -> String {
+        match mcu {
+            Some(mcu) => mcu::name(&self.l10n, mcu),
+            None => self.names(control),
+        }
+    }
+
+    /// Which controllers on this desk are read as Mackie Control.
+    ///
+    /// The controller rather than the port it arrived on: a controller reads
+    /// every port it owns in one protocol (`api::Controller::protocol_of`), and
+    /// a message is filed under the controller that read it rather than the
+    /// port it crossed, so the port would be a second lookup answering the same
+    /// question.
+    fn mcu_sources(&self) -> Vec<api::ControllerId> {
+        controllers::controllers(&self.global)
+            .into_iter()
+            .filter(|(_, held)| held.protocol == api::MidiProtocol::Mcu)
+            .map(|(id, _)| id)
+            .collect()
     }
 
     /// What one control is called: the channel a person's manual counts from
@@ -763,14 +873,32 @@ impl MidiMonitor {
     }
 
     /// One message, as it arrived.
-    fn line(&self, event: &api::MidiEvent) -> Html {
+    fn line(&self, event: &api::MidiEvent, named: &[api::ControllerId]) -> Html {
+        // **What the controller meant, where somebody has said what language it
+        // is speaking.** A message the vocabulary has not got falls through to
+        // the raw reading rather than to nothing: an MCU surface is sent a
+        // clock like any other, and "not in the vocabulary" is a worse answer
+        // than "system message f8", which is true whatever the connection is.
+        let mcu = named
+            .contains(&event.controller)
+            .then(|| api::McuControl::decode(&event.data))
+            .flatten();
+
         let message = api::MidiMessage::read(&event.data);
 
         // The reading, and then the bytes it was read from. Both, because the
         // whole point of a monitor is to be checked: a reading nobody can
         // compare against the wire is one that has to be believed.
-        let said = match message {
-            api::MidiMessage::Voice { control, value, .. } => {
+        let said = match (mcu, message) {
+            // A named control says the number it sent as the number it sent.
+            // An MCU fader runs from zero to its top and is fourteen bits of
+            // pitch bend only in how it is *spelled*, so the centring below --
+            // which is what a bend means on a keyboard -- would draw a fader at
+            // rest as being pushed to the bottom of its travel.
+            (Some((control, value)), _) => {
+                format!("{} = {}", mcu::name(&self.l10n, control), value)
+            }
+            (None, api::MidiMessage::Voice { control, value, .. }) => {
                 let name = self.names(control);
                 let shown = match control.kind {
                     api::MidiControlKind::Bend => value - api::BEND_CENTRE,
@@ -779,11 +907,13 @@ impl MidiMonitor {
 
                 format!("{name} = {shown}")
             }
-            api::MidiMessage::System { status } => self.l10n.msg(
+            (None, api::MidiMessage::System { status }) => self.l10n.msg(
                 "midi-monitor-system",
                 &args([("status", format!("{status:02x}"))]),
             ),
-            api::MidiMessage::Unknown => self.l10n.text("midi-monitor-unreadable").to_string(),
+            (None, api::MidiMessage::Unknown) => {
+                self.l10n.text("midi-monitor-unreadable").to_string()
+            }
         };
 
         html! {
@@ -791,6 +921,10 @@ impl MidiMonitor {
                 class="midi-line"
                 data-test="midi-line"
                 data-device={event.controller.to_string()}
+                // The named control this line was read as, for the reader that
+                // must not depend on what language the page is in; see the
+                // fold's own.
+                data-mcu={mcu.map(|(control, _)| AttrValue::from(control.to_string()))}
                 key={event.seq.to_string()}
             >
                 <span class="midi-at">{clock(event.at)}</span>
@@ -851,7 +985,15 @@ impl MidiMonitor {
 }
 
 /// What one control reads as.
-fn value_of(state: &api::MidiState) -> String {
+fn value_of(state: &api::MidiState, mcu: Option<api::McuControl>) -> String {
+    // **A named control says what it sent.** A bend is signed because on a
+    // keyboard it is a wheel that springs back to the middle; an MCU fader is
+    // spelled as a bend and is nothing of the sort, and drawn as one it reads
+    // as pushed all the way down when it is at rest.
+    if mcu.is_some() {
+        return state.value.to_string();
+    }
+
     match state.control.kind {
         api::MidiControlKind::Bend => {
             let value = state.value - api::BEND_CENTRE;

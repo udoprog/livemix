@@ -34,7 +34,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{
     Choice, Confirm, ControlAddress, ControlAddressExt, Note, NumberField, Select, controllers,
-    named,
+    mcu, named,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -312,20 +312,36 @@ impl Component for MidiMappings {
             // saying what the others still are.
             let trigger = mapping.trigger;
 
-            // The MCU vocabulary, offered as it is laid out. Built per row
-            // rather than once, which is what every other `Select` on this row
-            // already does: the options carry the row's own callbacks.
-            let kinds = api::McuKind::ALL
+            // **The MCU vocabulary, offered as the surface is laid out.** Sixty
+            // six controls is not a menu -- `Select` says so of itself -- so
+            // the block of the surface is asked first and the controls on that
+            // block are what the second offers. Built per row rather than
+            // once, which is what every other `Select` on this row already
+            // does: the options carry the row's own callbacks.
+            let groups = api::McuGroup::ALL
                 .into_iter()
-                .map(|kind| Choice::new(kind, self.l10n.text(mcu_kind_key(kind))))
+                .map(|group| Choice::new(group, self.l10n.text(mcu::group_key(group))))
                 .collect::<Vec<_>>();
 
-            // Nine, because the ninth fader is the master. Offered on every
-            // kind, since a controller with fewer strips than the protocol has
-            // simply never sends the ones it has not got -- where a list that
-            // guessed how many to show would be this window deciding what
-            // hardware somebody owns.
-            let strips = (0..=api::McuControl::MASTER)
+            let group = mapping.trigger.mcu.map(|mcu| mcu.kind.group());
+
+            let kinds = group
+                .into_iter()
+                .flat_map(api::McuGroup::kinds)
+                .map(|kind| Choice::new(kind, self.l10n.text(mcu::kind_key(kind))))
+                .collect::<Vec<_>>();
+
+            // **As many as the protocol has of this control**, which is nine
+            // for a fader because the ninth is the master, eight for a run
+            // across the strips, and none at all for a key that is simply a
+            // key. A controller with fewer strips than the protocol has simply
+            // never sends the ones it has not got, so this is not the window
+            // deciding what hardware somebody owns; a control that is not one
+            // of a run has no strip to be wrong about, and used to be offered
+            // eight anyway.
+            let count = mapping.trigger.mcu.map(|mcu| mcu.kind.count()).unwrap_or(0);
+
+            let strips = (0..count)
                 .map(|strip| {
                     let label = match strip == api::McuControl::MASTER {
                         true => self.l10n.text("midi-mcu-master-strip"),
@@ -386,29 +402,55 @@ impl Component for MidiMappings {
                         // get wrong -- there is a kind and a strip, and every
                         // pairing of those is a control that exists.
                         if let Some(mcu) = mapping.trigger.mcu {
+                            <Select<api::McuGroup>
+                                current={mcu.kind.group()}
+                                options={groups}
+                                prompt={self.l10n.text("midi-trigger-mcu-group")}
+                                test="midi-trigger-mcu-group"
+                                onchange={link.callback(move |group: api::McuGroup| {
+                                    // The first control of the block, because
+                                    // a block is chosen to get at what is on
+                                    // it: leaving the old control standing
+                                    // would be a press that changed nothing
+                                    // and said nothing about why.
+                                    let kind = group.kinds().next().unwrap_or(mcu.kind);
+
+                                    Msg::SetTrigger(id, api::Trigger {
+                                        mcu: Some(mcu::clamped(api::McuControl { kind, ..mcu })),
+                                        ..trigger
+                                    })
+                                })} />
+
                             <Select<api::McuKind>
                                 current={mcu.kind}
                                 options={kinds}
                                 prompt={self.l10n.text("midi-trigger-mcu-kind")}
                                 test="midi-trigger-mcu-kind"
                                 onchange={link.callback(move |kind| {
+                                    // Brought back into range, since the run
+                                    // moved to may be shorter than the one
+                                    // moved from: strip 6 of the play key is a
+                                    // mapping that answers to nothing.
                                     Msg::SetTrigger(id, api::Trigger {
-                                        mcu: Some(api::McuControl { kind, ..mcu }),
+                                        mcu: Some(mcu::clamped(api::McuControl { kind, ..mcu })),
                                         ..trigger
                                     })
                                 })} />
 
-                            <Select<u8>
-                                current={mcu.strip}
-                                options={strips}
-                                prompt={self.l10n.text("midi-trigger-mcu-strip")}
-                                test="midi-trigger-mcu-strip"
-                                onchange={link.callback(move |strip| {
-                                    Msg::SetTrigger(id, api::Trigger {
-                                        mcu: Some(api::McuControl { strip, ..mcu }),
-                                        ..trigger
-                                    })
-                                })} />
+                            // Only where there is a run to be somewhere in.
+                            if mcu.numbered() {
+                                <Select<u8>
+                                    current={mcu.strip}
+                                    options={strips}
+                                    prompt={self.l10n.text("midi-trigger-mcu-strip")}
+                                    test="midi-trigger-mcu-strip"
+                                    onchange={link.callback(move |strip| {
+                                        Msg::SetTrigger(id, api::Trigger {
+                                            mcu: Some(api::McuControl { strip, ..mcu }),
+                                            ..trigger
+                                        })
+                                    })} />
+                            }
                         } else {
                             // Note or controller first, because it decides what
                             // the number beside it *means*: the same 7 is a
@@ -770,28 +812,6 @@ impl MidiMappings {
             })
     }
 
-    /// What one named MCU control is called, in words.
-    fn mcu_name(&self, mcu: api::McuControl) -> String {
-        let kind = self.l10n.text(mcu_kind_key(mcu.kind));
-
-        if mcu.kind == api::McuKind::Fader && mcu.strip == api::McuControl::MASTER {
-            return self
-                .l10n
-                .msg("midi-mcu-master", &args([("kind", kind.to_string())]))
-                .to_string();
-        }
-
-        self.l10n
-            .msg(
-                "midi-mcu-strip",
-                &args([
-                    ("kind", kind.to_string()),
-                    ("strip", (mcu.strip + 1).to_string()),
-                ]),
-            )
-            .to_string()
-    }
-
     fn listens(&self, mapping: &api::MidiMapping) -> String {
         let device = controllers::controllers(&self.global)
             .into_iter()
@@ -810,7 +830,7 @@ impl MidiMappings {
         if let Some(mcu) = mapping.trigger.mcu {
             return self.l10n.msg(
                 "midi-listens-mcu",
-                &args([("device", device), ("control", self.mcu_name(mcu))]),
+                &args([("device", device), ("control", mcu::name(&self.l10n, mcu))]),
             );
         }
 
@@ -833,22 +853,6 @@ impl MidiMappings {
                 ("channel", channel.to_string()),
             ]),
         )
-    }
-}
-
-/// The l10n key naming one MCU control kind. A `match` rather than a formatted
-/// key, for the reason the mode's own is one: a kind added later is a compile
-/// error here rather than a string nobody notices is missing.
-fn mcu_kind_key(kind: api::McuKind) -> &'static str {
-    match kind {
-        api::McuKind::Fader => "midi-mcu-fader",
-        api::McuKind::VPot => "midi-mcu-vpot",
-        api::McuKind::VPotPress => "midi-mcu-vpot-press",
-        api::McuKind::RecArm => "midi-mcu-rec-arm",
-        api::McuKind::Solo => "midi-mcu-solo",
-        api::McuKind::Mute => "midi-mcu-mute",
-        api::McuKind::Select => "midi-mcu-select",
-        api::McuKind::FaderTouch => "midi-mcu-fader-touch",
     }
 }
 

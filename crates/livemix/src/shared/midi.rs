@@ -719,10 +719,26 @@ mod tests {
             })
         );
 
+        // **A key that is on no strip is learned as itself**, which is what the
+        // vocabulary being the protocol's whole table buys: the transport row
+        // used to be learnable on a raw connection and unlearnable on the one
+        // that actually knows what it is.
+        assert_eq!(
+            learnable(MidiProtocol::Mcu, &[0x90, 0x5e, 0x7f]),
+            Some(Trigger {
+                mcu: Some(McuControl {
+                    kind: api::McuKind::Play,
+                    strip: 0,
+                }),
+                ..Trigger::default()
+            })
+        );
+
         // A note the MCU vocabulary has no word for, which a raw connection
-        // would have learned happily.
-        assert!(learnable(MidiProtocol::Raw, &[0x90, 0x40, 0x7f]).is_some());
-        assert_eq!(learnable(MidiProtocol::Mcu, &[0x90, 0x40, 0x7f]), None);
+        // would have learned happily. `0x71` is the SMPTE lamp: a surface is
+        // told it and never sends it, so there is nothing there to bind.
+        assert!(learnable(MidiProtocol::Raw, &[0x90, 0x71, 0x7f]).is_some());
+        assert_eq!(learnable(MidiProtocol::Mcu, &[0x90, 0x71, 0x7f]), None);
     }
 
     /// **Arming, moving a knob, and finding a mapping.** The whole gesture, and

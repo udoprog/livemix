@@ -384,6 +384,76 @@ const LINE: &str = "[data-test='midi-line']";
 const SILENT: &str = "[data-test='midi-monitor-silent']";
 const ALL: &str = "[data-test='midi-monitor-all']";
 const CLEAR: &str = "[data-test='midi-monitor-clear']";
+const RAW: &str = "[data-test='midi-monitor-raw']";
+
+/// What a line and a folded control say they are, which is the reading in a
+/// word: a stable one, so this does not turn on what language the page is in.
+const LINE_NAMED: &str = "[data-test='midi-line'][data-mcu]";
+const SAID: &str = "[data-test='midi-line'] .midi-said";
+const CONTROL_NAME: &str = "[data-test='midi-control'] .midi-control-name";
+const CONTROL_VALUE: &str = "[data-test='midi-control'] .midi-control-value";
+
+/// **A surface that speaks Mackie Control is read in it**, which is the whole
+/// of what saying so on the controller buys: nothing in the bytes says a note is
+/// the play key, and until this was decoded the window answered "Ch 1, Note 94"
+/// for the one message somebody most often opens it about.
+///
+/// Both halves, because they are two readings and were two tables: the log says
+/// what arrived, and the fold above it says where each control stands now. The
+/// fold has no bytes to read at all -- the desk folds by the raw control -- so a
+/// window that only decoded the log would name one half of itself in a language
+/// the other half does not speak.
+#[tracing::instrument(skip_all)]
+pub async fn an_mcu_surface_is_read_in_its_own_vocabulary(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(TRAFFIC_ENTRY).await?;
+
+    driver.wait_count(SOURCE, 1).await?;
+    driver.wait_count(LINE, 2).await?;
+
+    // **Both lines were read as a named control**, which is the assertion that
+    // cannot be satisfied by a window that draws bytes: the attribute is only
+    // written where something decoded.
+    driver.wait_count(LINE_NAMED, 2).await?;
+
+    // The play key by name, and the fader at the number it sent. Fourteen bits
+    // of it: a reading that took the second data byte would say 54, and one
+    // that centred it the way a keyboard's wheel is centred would say -1176.
+    driver
+        .wait_texts(SAID, ["Play = 127", "Fader 3 = 7016"])
+        .await?;
+
+    // And the fold, which is the same two controls in control order: the note
+    // is on channel 1 and the bend on channel 3.
+    driver.wait_texts(CONTROL_NAME, ["Play", "Fader 3"]).await?;
+
+    driver.wait_texts(CONTROL_VALUE, ["127", "7016"]).await?;
+
+    driver.snapshot("midi-traffic-mcu").await?;
+
+    // **And the wire is still there to be read.** The case this answers is the
+    // one where the decoding is what is doubted, so what it has to show is the
+    // reading this window would give a controller nobody had said anything
+    // about -- the bytes unchanged, and named as MIDI 1.0 names them.
+    driver.find_one_by(RAW).await?.click().await?;
+
+    driver
+        .wait_texts(SAID, ["Ch 1, Note 94 = 127", "Ch 3, Bend = -1176"])
+        .await?;
+
+    driver.wait_count(LINE_NAMED, 0).await?;
+
+    // The fold goes back with it, or the two halves would disagree about one
+    // control while somebody is holding them against each other.
+    driver
+        .wait_texts(CONTROL_NAME, ["Ch 1, Note 94", "Ch 3, Bend"])
+        .await?;
+
+    Ok(())
+}
 
 /// **A desk nobody has told about a device has heard nothing**, and says so
 /// rather than drawing an empty table: the window opens on a fresh mixer and

@@ -46,6 +46,7 @@ pub struct Setup {
     pub graph: bool,
     pub controllers: bool,
     pub midi: bool,
+    pub mcu: bool,
     pub mapped: bool,
     pub peer: bool,
 }

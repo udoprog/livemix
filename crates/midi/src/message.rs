@@ -1,7 +1,7 @@
 //! What one raw MIDI 1.0 message says.
 //!
 //! livemix carries a message without reading it — routing a keyboard into a
-//! synth is bytes in and bytes out, and [`crate::Trigger`] reads only the two
+//! synth is bytes in and bytes out, and `api`'s `Trigger` reads only the two
 //! kinds a mapping can listen for. This is the third reader, and the only one
 //! that has to understand *everything*: a monitor exists to say what arrived,
 //! and a window that could only name a controller message would be a window
@@ -68,7 +68,7 @@ pub enum MidiControlKind {
 impl MidiControlKind {
     /// The key naming this kind, for a stylesheet and for the browser suite —
     /// the two readers that must not depend on what language a page is in.
-    /// [`crate::LogLevel::key`] is the same idea.
+    /// `api`'s `LogLevel::key` is the same idea.
     pub fn key(self) -> &'static str {
         match self {
             Self::Note => "note",

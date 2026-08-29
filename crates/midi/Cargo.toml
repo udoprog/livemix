@@ -1,0 +1,7 @@
+[package]
+name = "midi"
+edition = "2024"
+publish = false
+
+[dependencies]
+musli = "0.1.5"
