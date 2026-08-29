@@ -488,6 +488,39 @@ fn reachable(kinds: RoutingKinds, to: RoutingKind) -> bool {
         .any(|from| kinds.shows(RoutingAxis::From, from) && reaches(from, to))
 }
 
+/// **Whether any selection of rows could reach this kind at all**, which is a
+/// different question from whether the present one does: a switch the rows can
+/// bring back is disabled and says so, where a kind no selection could ever
+/// reach has nothing to say and no press that would change it.
+///
+/// Read off [`reaches`] rather than named, so it is the model that decides which
+/// kinds those are. A controller is the only one today — the control rule voids
+/// a crossing before any pairing is read — and if that rule ever narrows, the
+/// switch comes back on its own.
+fn ever_reachable(to: RoutingKind) -> bool {
+    RoutingKind::ALL.into_iter().any(|from| reaches(from, to))
+}
+
+/// **What the bar offers on one axis.** The columns are derived from the rows,
+/// so a kind no selection of rows could reach is left off the column bar
+/// outright; the rows are what the derivation reads and are never narrowed by
+/// it.
+fn offered(axis: RoutingAxis, kind: RoutingKind) -> bool {
+    matches!(axis, RoutingAxis::From) || ever_reachable(kind)
+}
+
+/// **Whether this axis is drawing this kind**, which is the switch and the
+/// offering together.
+///
+/// A kind the bar does not offer is not drawn either, or the stored answer for
+/// it would go on deciding a column with no control left anywhere to change it —
+/// the far-side appearance's own defect, one axis over. Forced where the axis is
+/// read and never in what is stored: a flag rewritten on load is a choice the
+/// user did not make.
+fn showing(kinds: RoutingKinds, axis: RoutingAxis, kind: RoutingKind) -> bool {
+    offered(axis, kind) && kinds.shows(axis, kind)
+}
+
 /// What one of the machine's ports carries. A graph port says only whether it
 /// is MIDI, where a line of the matrix is drawn and voided by a [`Signal`].
 fn signal_of(port: &GraphPort) -> Signal {
@@ -1433,7 +1466,7 @@ impl Routing {
             // `met` is kept, but only as the guard it was actually good at: a
             // switch on with no device to meet would draw a line of pure voids,
             // since nothing else on this desk meets a port from that side.
-            let shown = props.kinds.shows(axis, kind) && (own_side || met);
+            let shown = showing(props.kinds, axis, kind) && (own_side || met);
 
             let lines = (shown && (filter.is_empty() || port.id == filter)).then(|| {
                 self.channel_lines(
@@ -1492,7 +1525,7 @@ impl Routing {
             // A bus stands on both axes: the mix on the way in, what it delivers
             // on the way out. Left off entirely while the window is narrowed to
             // one effect, which is the one filter a bus has no end in.
-            let lines = (props.kinds.shows(axis, RoutingKind::Buses)
+            let lines = (showing(props.kinds, axis, RoutingKind::Buses)
                 && props.filter_effect.is_none()
                 && !props.filter_bus.is_some_and(|only| bus.id != only))
             .then(|| {
@@ -1565,7 +1598,7 @@ impl Routing {
     /// publishes by the natural fold. Opened, it is a line per port under a head
     /// naming the device once.
     fn device_runs(&self, ctx: &Context<Self>, graphs: &Graphs<'_>, axis: RoutingAxis) -> Vec<Run> {
-        if !ctx.props().kinds.shows(axis, RoutingKind::Devices) {
+        if !showing(ctx.props().kinds, axis, RoutingKind::Devices) {
             return Vec::new();
         }
 
@@ -2794,11 +2827,15 @@ impl Routing {
         let kind = |which: RoutingKind| {
             let shown = kinds.shows(axis, which);
 
-            // **A switch that can reach nothing says so as a switch**, rather
+            // **A switch the rows could bring back says so as a switch**, rather
             // than by going: a control that disappears when the axis beside it
             // moves is a bar that changes shape under the hand. Disabled with
             // the reason on the `title` is how the matrix already explains a
             // void, said about the control instead of about the cell.
+            //
+            // A kind no selection could *ever* reach is a different case and is
+            // not here at all; see `offered`. That absence is constant, so it is
+            // not the bar changing shape under the hand.
             //
             // Only the columns are narrowed this way. The rows are what the
             // columns are derived *from*, so there is nothing above them to
@@ -2916,7 +2953,10 @@ impl Routing {
             >
                 <span class="matrix-filter-group-name">{self.l10n.text(name)}</span>
 
-                {for RoutingKind::ALL.into_iter().map(kind)}
+                {for RoutingKind::ALL
+                    .into_iter()
+                    .filter(|&which| offered(axis, which))
+                    .map(kind)}
                 {for RoutingSignal::ALL.into_iter().map(signal)}
                 {clear}
             </div>
@@ -3126,7 +3166,10 @@ impl Routing {
 mod tests {
     use api::{BusId, Direction, GlobalId, PortId, Signal};
 
-    use super::{Cell, Crossing, End, Line, SampleSource, reachable, reaches};
+    use super::{
+        Cell, Crossing, End, Line, SampleSource, ever_reachable, offered, reachable, reaches,
+        showing,
+    };
     use crate::components::graph::Endpoints;
     use crate::ui::{RoutingAxis, RoutingKind, RoutingKinds};
 
@@ -3345,6 +3388,51 @@ mod tests {
                 RoutingKind::Ports(Direction::Output)
             ]
         );
+    }
+
+    /// **The one kind no selection of rows could ever reach**, which is what
+    /// tells a switch that is off today from one that has nothing to say: the
+    /// control rule voids a crossing before any pairing is read, on either end,
+    /// so no bar anywhere brings a controller column back.
+    #[test]
+    fn a_controller_is_the_one_kind_no_selection_could_reach() {
+        for kind in RoutingKind::ALL {
+            assert_eq!(
+                ever_reachable(kind),
+                kind != RoutingKind::Control,
+                "{kind:?}"
+            );
+        }
+    }
+
+    /// It is left off the columns and kept on the rows: the rows are what the
+    /// derivation reads, so nothing above them narrows them.
+    #[test]
+    fn a_kind_nothing_could_reach_is_offered_on_the_rows_alone() {
+        assert!(offered(RoutingAxis::From, RoutingKind::Control));
+        assert!(!offered(RoutingAxis::To, RoutingKind::Control));
+
+        for kind in RoutingKind::ALL {
+            assert!(offered(RoutingAxis::From, kind), "{kind:?} on the rows");
+        }
+    }
+
+    /// **The forcing is on the drawing and not on what is stored.** A column the
+    /// bar no longer offers is not drawn, or its stored answer would go on
+    /// deciding a column with no control left to change it — but the answer
+    /// itself is left exactly as the user set it, since a flag rewritten on load
+    /// is a choice they did not make.
+    #[test]
+    fn a_kind_the_bar_does_not_offer_is_not_drawn_and_is_not_rewritten() {
+        let kinds = RoutingKinds::default();
+
+        assert!(
+            kinds.shows(RoutingAxis::To, RoutingKind::Control),
+            "the stored answer was rewritten"
+        );
+
+        assert!(!showing(kinds, RoutingAxis::To, RoutingKind::Control));
+        assert!(showing(kinds, RoutingAxis::From, RoutingKind::Control));
     }
 
     /// Rows narrowed to nothing reach nothing, which is a bar of disabled
