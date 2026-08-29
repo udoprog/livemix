@@ -2368,16 +2368,36 @@ impl Tracks {
         // answering presses for no reason the hand can see. Beside snap and grid
         // rather than beside the edits, because all three are about what a
         // gesture does rather than being one.
-        let tools = [
-            (Tool::Hand, "tool-hand", "hand-raised", "tracks-tool-hand"),
-            (Tool::Cut, "tool-cut", "scissors", "tracks-tool-cut"),
-        ]
-        .map(|(tool, test, icon, title)| {
-            Block::new("tool", test, self.l10n.text(title))
-                .icon(icon)
-                .pressed(self.tool == tool)
-                .onclick(link.callback(move |_: MouseEvent| Msg::SetTool(tool)))
-        });
+        // A segmented run rather than two loose presses, because the two are
+        // one question: which tool the pointer is. `.form-toggle.active` is
+        // what lights the one in force, which a `Block` did not do here - it
+        // carries no styling for the `tool` purpose, so both stood unlit and
+        // the mode was named nowhere on screen.
+        let tools = html! {
+            <span class="segmented" data-test="tracks-tools">
+                {for [
+                    (Tool::Hand, "tool-hand", "hand-raised", "tracks-tool-hand"),
+                    (Tool::Cut, "tool-cut", "scissors", "tracks-tool-cut"),
+                ]
+                .into_iter()
+                .map(|(tool, test, icon, title)| {
+                    let active = self.tool == tool;
+
+                    html! {
+                        <button
+                            type="button"
+                            class={classes!("form-toggle", active.then_some("active"))}
+                            data-test={test}
+                            title={self.l10n.text(title)}
+                            aria-pressed={active.to_string()}
+                            onclick={link.callback(move |_: MouseEvent| Msg::SetTool(tool))}
+                        >
+                            <span class={classes!("icon", icon)} />
+                        </button>
+                    }
+                })}
+            </span>
+        };
 
         // Whether things stick, which is what a hand wants to know mid-drag.
         // Everything worth landing on is behind this one switch; see
@@ -2419,7 +2439,7 @@ impl Tracks {
                 <TransportBar ready={ctx.props().ready} />
                 {edits}
                 {export}
-                {row(tools)}
+                {tools}
                 {row([snap, grid])}
                 {self.snap_menu(ctx)}
                 <section class="tracks-zoom">{zoom}</section>
