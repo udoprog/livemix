@@ -30,7 +30,7 @@ use crate::state::{Change, Entry, GlobalTimings, Listener, use_changes};
 use crate::theme::ThemeConfig;
 use crate::ui::{
     Carried, Carry, ContextMenu, ErrorBox, LanguageSelector, OpenWindows, PortalHost, Press,
-    RoutingFilter, SessionSelector, Ticker, WindowKind, WindowManager,
+    RoutingFilter, RulesFilter, SessionSelector, Ticker, WindowKind, WindowManager,
 };
 
 use self::components::{
@@ -2124,36 +2124,14 @@ impl Component for App {
             <ContextProvider<Global> context={self.global.clone()}>
                 <ContextProvider<GlobalSamples> context={self.samples.clone()}>
                     <ContextProvider<MeterConfig> context={self.meters}>
-                    // Beside the meters, and read by the analyzer alone: what
-                    // it answers is how a *plot* is read, where the meters
-                    // answer how a ladder is.
                     <ContextProvider<AnalyzerConfig> context={self.analyzer}>
                     <ContextProvider<ErrorSink> context={self.errors.clone()}>
                     <ContextProvider<PortalHost> context={self.portal.clone()}>
-                    // `MixView` is outside `OpenWindows`, and that nesting is
-                    // load-bearing rather than tidy. A provider notifies its
-                    // consumers as it is handed a new value, in tree order, so
-                    // the window manager hears from the outer one first, and
-                    // the one thing it does that cannot be done again is place
-                    // a window the first time it opens. A sends mixer is a
-                    // window whose dock is a fact about the *view* it shows
-                    // (`WindowManager::dock_for`), so being told the window
-                    // opened before being told the view exists is being asked
-                    // where to put a mixer it cannot yet tell from any other.
-                    // The press writes the view and opens the window in that
-                    // order; this is what makes the manager hear them in it.
                     <ContextProvider<MixView> context={mix_view}>
-                    // Outside `OpenWindows` for the reason `MixView` is: adding
-                    // a control to a new surface writes the surface and then
-                    // opens the window showing it, and the manager places a
-                    // window exactly once.
                     <ContextProvider<SurfaceView> context={surface_view}>
                     <ContextProvider<OpenWindows> context={open_windows}>
                     <ContextProvider<Carry> context={carry}>
                     <ContextProvider<L10n> context={self.l10n.clone()}>
-                        // No router and no page: everything livemix shows is
-                        // a window, and the window manager is the whole of the
-                        // surface below the toolbar.
                         <section class="container">
                             <Toolbar
                                 connected={self.open}
@@ -2168,19 +2146,6 @@ impl Component for App {
                                 session={self.session}
                                 onsetsession={self.onjoinsession.clone()}
                             />
-
-                            // Nothing is drawn until the server has finished
-                            // stating both the machine and the session, the
-                            // first time. What arrives in between is applied
-                            // without waking anybody (see the `ready` gate in
-                            // `update`), so a surface put up before that is one
-                            // being assembled a window at a time in front of
-                            // whoever is watching: every row of a stored
-                            // arrangement rendering the whole workspace on its
-                            // way past. Afterwards the surface stays up through
-                            // a reconnect and a session change alike, and is
-                            // told it is not live rather than taken away; see
-                            // `ever_ready`.
                             if ready || self.ever_ready {
                                 <WindowManager
                                     meters={self.meters}
@@ -2200,18 +2165,7 @@ impl Component for App {
                                     <span>{self.l10n.text("loading")}</span>
                                 </div>
                             }
-                            // Draws nothing until a control is right-clicked.
-                            // Inside every provider it reads, and outside the
-                            // ready check, because a right-click is answered
-                            // wherever a control is drawn.
                             <ControlMenu />
-
-                            // And nothing until the server has said what has
-                            // been read, which is why this is *inside* the
-                            // ready check's siblings but behind its own state:
-                            // an introduction put up before the settings
-                            // arrived would be one shown for a frame to
-                            // somebody who had dismissed it a year ago.
                             if ready || self.ever_ready {
                                 <Help
                                     config={self.tutorial}
@@ -2631,20 +2585,11 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                     <Swatch color={color} label={name.clone()} />
                     <span class="fill">{name}</span>
                 </button>
-
-                // Opened on the colour it already has, so the picker starts from
-                // what is on screen; clearing goes back to the one its
-                // identifier gives it rather than to no colour at all.
                 <ColorInput
                     value={chosen}
                     auto={color}
                     title={l10n.text(words.color_title)}
                     onchange={oncolor} />
-
-                // **Somewhere else to be**, which is the one thing about a made
-                // thing that is not about this session: it leads into the run of
-                // the others rather than doing anything, because what it needs
-                // next is which one.
                 <button
                     type="button"
                     class="btn"
@@ -2655,7 +2600,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                 >
                     <span class="icon arrow-right-on-rectangle" />
                 </button>
-
                 <button
                     ref={if armed { forget_anchor.clone() } else { NodeRef::default() }}
                     type="button"
@@ -2752,13 +2696,10 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         html! {
             <>
                 <menu-group>{back_row(Pane::Root, "toolbar-windows-back")}</menu-group>
-
                 <separator />
-
                 {list}
 
                 <separator />
-
                 <menu-group>
                     {window_row(
                         "plus",
@@ -2833,13 +2774,10 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         html! {
             <>
                 <menu-group>{back_row(Pane::Root, "toolbar-windows-back")}</menu-group>
-
                 <separator />
-
                 {list}
 
                 <separator />
-
                 <menu-group>
                     {window_row(
                         "plus",
@@ -2942,15 +2880,10 @@ fn Toolbar(props: &ToolbarProps) -> Html {
 
                 html! {
                     <menu-identity key={session_id}>
-                        // A label and not a press: what is pressed on this row
-                        // is which of the two things happens, and a name that
-                        // did one of them would be a third answer to the
-                        // question the row is asking.
                         <span class="fill" style={session.style.port_style()}>
                             <Swatch color={session.style.color} label={name.clone()} />
                             <span class="fill">{name.clone()}</span>
                         </span>
-
                         <button
                             type="button"
                             class={classes!("btn", dead, landed.then_some("btn-primary"))}
@@ -2966,7 +2899,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                                 if landed { "check" } else { "document-duplicate" },
                             )} />
                         </button>
-
                         <button
                             type="button"
                             class={classes!("btn", dead)}
@@ -2994,9 +2926,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         html! {
             <>
                 <menu-group>{back_row(made.pane(), words.back_hint)}</menu-group>
-
                 <separator />
-
                 <menu-note>{l10n.text("send-hint")}</menu-note>
                 {list}
             </>
@@ -3068,17 +2998,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
             l10n.text("windows-hint"),
             html! {
                 <>
-                    // **What is worked on**, in the order a desk is built: the
-                    // mix, a surface of the controls worth reaching for, and the
-                    // tape. Each is a thing to be in front of rather than a
-                    // panel consulted beside one, which is also why all three
-                    // dock in the centre.
-                    //
-                    // The first two lead into a run rather than making one more:
-                    // a mixer and a surface are *made*, they outlive the windows
-                    // they are drawn in, and a row that only ever added another
-                    // was a menu with no way back to what had already been
-                    // built. The tape is one window and opens straight away.
                     <menu-label>{l10n.text("windows-working")}</menu-label>
                     <menu-group>
                         {run_row(
@@ -3095,17 +3014,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                         )}
                         {window_entry(WindowKind::Tracks, "window-tracks", "toolbar-tracks")}
                     </menu-group>
-
-                    // **Routing is its own section, and it is one row.** It was
-                    // three — the graph coming in, what livemix does with it,
-                    // the graph going out — read down as the path a signal takes
-                    // through the machine. That reading is not lost: it is what
-                    // the merged matrix's own axes are ordered by, which is a
-                    // better place for it than a menu, since the matrix can show
-                    // the whole path at once where the menu could only list the
-                    // three windows it was cut into. A sidechain is wiring too,
-                    // so it belongs to this question rather than beside the
-                    // settings.
                     <menu-label>{l10n.text("windows-routing")}</menu-label>
                     <menu-group>
                         {window_entry(
@@ -3113,11 +3021,13 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                             "window-routing",
                             "toolbar-routing",
                         )}
-                    </menu-group>
 
-                    // What livemix says about itself, and what it is set to.
-                    // Neither is mixed with, which is the whole of why they are
-                    // last.
+                        {window_entry(
+                            WindowKind::Rules(RulesFilter::All),
+                            "window-rules",
+                            "toolbar-rules",
+                        )}
+                    </menu-group>
                     <menu-label>{l10n.text("windows-about")}</menu-label>
                     <menu-group>
                         {window_entry(
@@ -3127,61 +3037,28 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                         )}
                         {window_entry(WindowKind::Settings, "window-settings", "toolbar-settings")}
 
-                        // The same settings said the way they are stored, which
-                        // opens on the machine's own rows and is aimed at
-                        // anything else from the thing itself: a strip's menu, an
-                        // effect's titlebar. Beside the settings because that is
-                        // where it lived as a page, and under the inspector
-                        // because the pair is the same offer — what livemix
-                        // knows, rather than what it is doing with it.
                         {window_entry(
                             WindowKind::Raw(api::RawTarget::Global),
                             "window-raw",
                             "toolbar-raw",
                         )}
 
-                        // What livemix has been *saying*, which is the third of
-                        // the same offer and the one that answers "why did it
-                        // do that" rather than "what is it holding". Here
-                        // because on a desktop launch — and on Windows always —
-                        // the file it is the tail of is somewhere nobody would
-                        // find without being told the path.
                         {window_entry(WindowKind::Logs, "window-logs", "toolbar-logs")}
 
-                        // Which knob moves which control, which is the one
-                        // question about a control surface that nothing else on
-                        // the desk can answer: learning binds a message nobody
-                        // chose and no cell shows.
                         {window_entry(WindowKind::Midi, "window-midi", "toolbar-midi")}
 
-                        // And what the surfaces are actually sending, which is
-                        // the other half of that question: the row above says
-                        // what livemix listens for, and a knob that does
-                        // nothing is answered by neither of them alone.
                         {window_entry(
                             WindowKind::MidiMonitor,
                             "window-midi-monitor",
                             "toolbar-midi-monitor",
                         )}
 
-                        // And the surfaces themselves, which is what the two
-                        // rows above are *about*: one says what livemix listens
-                        // for on them and the other what arrived, and neither
-                        // says what the thing on the end of the cable is.
                         {window_entry(
                             WindowKind::Controllers,
                             "window-controllers",
                             "toolbar-controllers",
                         )}
 
-                        // **The one row here that is not a window.** Help is
-                        // drawn over the workspace rather than docked in it, so
-                        // there is nothing to toggle and nothing to mark as
-                        // open; what the press does is ask for it, and the panel
-                        // is what says it is done.
-                        //
-                        // In this section because it is what livemix says about
-                        // itself, which is what this section is.
                         {window_row(
                             "book-open",
                             "windows-help",
@@ -3286,13 +3163,8 @@ fn Toolbar(props: &ToolbarProps) -> Html {
     html! {
         <toolbar>
             <span class={classes!("icon", icon, icon_color)} {title} />
-
-            // Said only when it is not the usual one: the format is a fact about how
-            // the page was opened, and one forgotten about is a connection quietly
-            // costing several times the bytes.
             if props.format != musli_web::api::Format::Descriptive {
                 <span class="text">{"/"}</span>
-
                 <span
                     class="chip"
                     data-test="toolbar-format"
@@ -3304,14 +3176,12 @@ fn Toolbar(props: &ToolbarProps) -> Html {
 
             if let Some(error) = &props.error {
                 <span class="text">{"/"}</span>
-
                 <span
                     ref={anchor.clone()}
                     class="icon exclamation-triangle danger clickable"
                     title={l10n.text(error.message.key())}
                     onclick={on_open}
                 />
-
                 if *open {
                     <ContextMenu
                         icon="exclamation-triangle"
@@ -3324,21 +3194,10 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                 }
             }
 
-            // The buffer size is a reading and a control at once: it is the
-            // number the DSP indicator beside it has to be read against, and
-            // the one clock setting worth changing without going looking for it.
             <ClockStatus config={props.graph} />
-
             {dsp}
 
-            // The transport, here as well as in the tracks window: arming a channel
-            // is a press on the mixer, so requiring a window between the two halves
-            // of one gesture is a navigation too many. `shortcuts` here and nowhere
-            // else, this being the always-mounted copy that answers the space bar.
             <TransportBar ready={props.ready} class="toolbar-transport" shortcuts={true} />
-
-            // The windows livemix can show that nothing else opens: a strip opens its
-            // own effects and routes, and the analyzer follows what is analyzed.
             <span
                 ref={windows_anchor.clone()}
                 class="icon clickable bars-3"
@@ -3348,7 +3207,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                 aria-expanded={(*windows_open).to_string()}
                 onclick={on_windows}
             />
-
             if *windows_open {
                 <ContextMenu
                     icon={menu_icon}
@@ -3361,9 +3219,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                 </ContextMenu>
             }
 
-            // Outside the menu, anchored back into it: written among the menu's
-            // children the prompt would be placed by the box it is asking about. The
-            // menu stays up behind it, so what is being unmade is still on screen.
             if let Some(what) = *forget {
                 <Confirm
                     prompt={l10n.text(what.words().forget_prompt)}
@@ -3376,24 +3231,12 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                 />
             }
 
-            // Pushed to the far end of the bar: which session this browser is
-            // looking through and which language it is reading are choices about
-            // this browser, not readings from the running system, so they are
-            // kept away from the indicators that are.
             <span class="toolbar-end">
-                // Only while something is soloed, and blinking while it is; see
-                // `ClearSolo`. A reading rather than a menu row, and the one here
-                // that can be answered by pressing it. At the far end and inside this
-                // group, which is flush right and so grows leftward: anywhere in the
-                // left-hand run the lamp appearing would shove every control after it
-                // sideways.
                 <ClearSolo ready={props.ready} />
-
                 <SessionSelector
                     current={props.session}
                     ready={props.ready}
                     onselect={props.onsetsession.clone()} />
-
                 <LanguageSelector current={props.lang} onselect={props.onsetlang.clone()} />
             </span>
         </toolbar>

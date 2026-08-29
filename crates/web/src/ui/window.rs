@@ -172,6 +172,15 @@ pub(crate) struct RoutingFilter {
     /// own, and it has an end on either axis - its detector across the top, its
     /// outputs down the side. So it narrows neither axis, and is named on both.
     pub(crate) effect: Option<(ChainHost, PluginId)>,
+    /// **What the press asked to see, seeded onto the window's own toggles.**
+    ///
+    /// Unlike the three above, this is not read by the matrix: it is spent when
+    /// the window opens, writing [`RoutingKinds`] rather than standing beside
+    /// them. The signal toggles are a switch a hand throws and they persist, so
+    /// a second answer to the same question read from here would be one the bar
+    /// could not turn off. It is `None` everywhere but the press that sets it,
+    /// and it is not stored — what survives a reload is what it wrote.
+    pub(crate) signal: Option<RoutingSignal>,
 }
 
 /// Which side of the routing matrix a filter is about: what runs down the left,
@@ -342,7 +351,7 @@ impl RoutingKind {
 /// livemix's own ports and buses are the desk being wired, not part of the
 /// machine being filtered, and filtering them out left the matrix showing
 /// nothing but devices.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum RoutingSignal {
     Audio,
     Midi,
@@ -544,6 +553,22 @@ impl RoutingKinds {
         let mut side = self.side(axis);
         *side.signal(RoutingSignal::of(signal))
     }
+
+    /// The same set showing one signal and not the other, on both axes.
+    ///
+    /// **Both, because a press asking for one signal is asking about the
+    /// machine and the machine stands on either side.** What it narrows is the
+    /// device runs alone (see [`RoutingSignal`]), so this cannot empty the desk
+    /// out of the window: livemix's own ports and buses are drawn either way.
+    pub(crate) fn only(mut self, signal: RoutingSignal) -> Self {
+        for side in [&mut self.from, &mut self.to] {
+            for each in RoutingSignal::ALL {
+                *side.signal(each) = each == signal;
+            }
+        }
+
+        self
+    }
 }
 
 /// Part of one channel's group in a routing window that can be opened out.
@@ -648,6 +673,18 @@ pub(crate) enum RulesFilter {
     All,
     Port(PortId),
     Link(GraphLinkId),
+    /// **Every rule that catches one device, wherever it is written.**
+    ///
+    /// The other two narrow by where a rule *lives* — a port of this desk, or
+    /// one rule on one of its channels. This narrows by what a rule *reaches*,
+    /// which is the question a device raises: a device is caught by rules
+    /// written on any number of ports, and nothing else here gathers them.
+    ///
+    /// It is not stored. A `GlobalId` is the graph's own numbering and means
+    /// nothing after a restart, so a row written with one would come back
+    /// narrowed to a device that is not there; the window keeps its box and
+    /// comes back showing everything instead.
+    Device(GlobalId),
 }
 
 impl RulesFilter {
@@ -1141,6 +1178,9 @@ impl WindowKind {
             WindowKind::Rules(RulesFilter::Link(link)) => {
                 AttrValue::from(format!("rules:link:{link}"))
             }
+            WindowKind::Rules(RulesFilter::Device(node)) => {
+                AttrValue::from(format!("rules:device:{node}"))
+            }
             WindowKind::Inspector => AttrValue::Static("inspector"),
             WindowKind::Logs => AttrValue::Static("logs"),
             WindowKind::Midi => AttrValue::Static("midi"),
@@ -1261,6 +1301,19 @@ impl WindowKind {
                 let (key, port) = match rules {
                     RulesFilter::All => return l10n.text("window-rules"),
                     RulesFilter::Port(port) => ("window-rules-port", port),
+                    // Named by the device rather than by a port, being the one
+                    // narrowing here that is not about one of this desk's.
+                    RulesFilter::Device(node) => {
+                        let nodes = global.graph_nodes().borrow();
+
+                        let Some(name) = nodes.get(&node).and_then(|node| node.name()) else {
+                            return l10n.text("window-rules");
+                        };
+
+                        return AttrValue::from(
+                            l10n.msg("window-rules-device", &args([("name", name)])),
+                        );
+                    }
                     RulesFilter::Link(link) => {
                         let links = global.graph_links().borrow();
 
@@ -1678,6 +1731,9 @@ impl StoredFilter {
             from: end(from),
             to: end(to),
             effect: effect.and_then(StoredEffect::into_target),
+            // Spent when the window opened; see `RoutingFilter::signal`. What it
+            // wrote is on this row already.
+            signal: None,
         }
     }
 }
@@ -1822,6 +1878,9 @@ impl StoredWindow {
                         port = Some(id.to_string());
                         StoredWindowKind::Rules
                     }
+                    // Written down as the unnarrowed window; see
+                    // `RulesFilter::Device`.
+                    RulesFilter::Device(_) => StoredWindowKind::Rules,
                     RulesFilter::Link(id) => {
                         link = Some(id.to_string());
                         StoredWindowKind::Rules
@@ -3334,9 +3393,7 @@ impl WindowManager {
                     {float}
                     {restore}
                 </menu-group>
-
                 <separator />
-
                 <menu-group>
                     {others}
                     {close}
@@ -3796,6 +3853,9 @@ impl WindowManager {
                 WindowKind::Rules(RulesFilter::Link(link)) => {
                     self.global.graph_links().borrow().get(&link).is_none()
                 }
+                WindowKind::Rules(RulesFilter::Device(node)) => {
+                    self.global.graph_nodes().borrow().get(&node).is_none()
+                }
                 WindowKind::Routing(filter) => [filter.from, filter.to]
                     .into_iter()
                     .filter_map(RoutingEnd::to_bus)
@@ -4066,8 +4126,6 @@ impl WindowManager {
                     filter_to={filter.to}
                     filter_effect={filter.effect}
                     kinds={ui.routing_kinds}
-                    // This window's own, not the kind's: how much of the graph
-                    // each routing window draws is its own answer.
                     onkinds={link.callback(move |kinds| Msg::SetRoutingKinds(id, kinds))}
                     open={Rc::new(ui.routing_open.clone())}
                     onopen={self.window_routing_open(ctx, id)}
@@ -4298,10 +4356,6 @@ impl WindowManager {
         });
 
         html! {
-            // `data-window` is what the browser tests read (see `crate::e2e`),
-            // so it names what the window shows rather than its identifier. The
-            // vdom key is the identifier, which is what has to be stable across
-            // renders.
             <div
                 key={id.get() as u128}
                 data-window={self.window_key(kind)}
@@ -4309,10 +4363,6 @@ impl WindowManager {
                 style={style}
                 ref={self.window_ref(id)}
             >
-                // The panel, which is what a resize handle hugs. The press that
-                // raises a box is here rather than on the box: a handler there
-                // would catch a tab's press on the way up and raise whatever was
-                // already showing.
                 <div class="window-panel" onmousedown={on_focus}>
                     <div
                         class={classes!(
@@ -4325,24 +4375,15 @@ impl WindowManager {
                         oncontextmenu={link.callback(move |e: MouseEvent| {
                             Msg::ShowWindowMenu(id, e)
                         })}
-                        // See the tab's own release handler: a press that beats
-                        // the render adding the catcher has to end somewhere,
-                        // and this is the only element it can still be over.
                         onmouseup={on_release}
                     >
                         {title}
 
-                        // The tabs are in the titlebar, not above it: a tab names
-                        // a window and so does a titlebar, so they are one row and
-                        // `title` is what fills it when there is only one.
                         {tabs}
 
                         <span
                             class="window-actions"
                             onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
-                            // And the middle button, which the bar behind these
-                            // closes on: a press aimed at a button is that
-                            // button's, whichever mouse button made it.
                             onauxclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
                         >
                             {self.window_tools(ctx, kind)}
@@ -4665,43 +4706,24 @@ impl WindowManager {
     fn window_tools(&self, ctx: &Context<Self>, id: WindowKind) -> Html {
         let link = ctx.link();
 
-        // **The matrix says what is connected; the rules window says what asked
-        // for it.** Reached from here because the matrix is where a cell held by
-        // a rule is noticed — which used to be true of the patchbay's titlebar
-        // and is now true of the one window that draws those cells.
+        // **The rules press left the titlebar for the lines it is about.** It
+        // asked its question of whatever the *window* was narrowed to, so on an
+        // unnarrowed matrix — which is how the window opens — it led to every
+        // rule on the desk and named none of them. A rule holds one crossing,
+        // and the crossing is on the grid: the press is on the line's own menu
+        // now, and says which rules it means. See `Routing::line_menu`.
         //
-        // The rules of whichever port the window is narrowed to, or all of them
-        // where it is narrowed to nothing: `RulesFilter::port` reads an empty
-        // port as everything, so the two cases are one call rather than a
-        // branch. A narrowing to a bus or an effect names no port and so asks
-        // for all, which is right — a rule is written against a port.
-        if let WindowKind::Routing(filter) = id {
-            let port = match filter.from.to_port().is_empty() {
-                true => filter.to.to_port(),
-                false => filter.from.to_port(),
-            };
-
-            let rules = WindowKind::Rules(RulesFilter::port(port));
-
-            // Kept in the titlebar as well as in the filter run, where the
-            // matrix now draws its own: this is the press every filtered window
-            // carries, and dropping it here would single this one window out
-            // of a vocabulary the whole workspace shares.
+        // Kept in the titlebar as well as in the filter run, where the matrix
+        // draws its own: the clear is the press every filtered window carries,
+        // and dropping it here would single this one window out of a vocabulary
+        // the whole workspace shares.
+        if let WindowKind::Routing(_) = id {
             let clear = id
                 .unfiltered()
                 .map(|whole| self.clear_filter(ctx, id, whole));
 
             return html! {
                 <>
-                    <span
-                        class="window-btn"
-                        title={self.l10n.text("window-rules-open")}
-                        data-test="show-rules"
-                        onclick={link.callback(move |_: MouseEvent| Msg::Press(rules, Press::Show))}
-                    >
-                        <span class={classes!("icon", rules.icon())} />
-                    </span>
-
                     {self.inspector_button(ctx)}
                     {clear}
                 </>
@@ -4743,7 +4765,6 @@ impl WindowManager {
                     >
                         <span class={classes!("icon", routes.icon())} />
                     </span>
-
                     {self.raw_button(ctx, api::RawTarget::Plugin { host, id: plugin })}
                 </>
             };
@@ -4869,7 +4890,6 @@ impl WindowManager {
                 >
                     <span class="icon pencil-square" />
                 </span>
-
             </>
         }
     }
@@ -5026,8 +5046,6 @@ impl WindowManager {
                         class="tab-close"
                         title={self.l10n.text("window-close")}
                         data-test="tab-close"
-                        // The row behind drags and raises; a press on the cross
-                        // is the cross's alone.
                         onmousedown={Callback::from(|e: MouseEvent| e.stop_propagation())}
                         onclick={ctx.link().callback(move |e: MouseEvent| {
                             e.stop_propagation();
@@ -5040,13 +5058,7 @@ impl WindowManager {
             });
 
             tabs.push(html! {
-                // A `<div>` rather than a `<button>`: a tab holds a second
-                // control, and a button inside a button is markup the browser
-                // takes apart. The role, tab stop and keys are stated by hand, as
-                // `components::Block` does.
                 <div
-                    // Keyed, so the ghost is one insertion rather than every tab
-                    // after it being patched into its neighbour's node.
                     key={id.get() as u128}
                     role="tab"
                     tabindex="0"
@@ -5057,17 +5069,10 @@ impl WindowManager {
                         (carried == Some(id)).then_some("tab-dragging"),
                     )}
                     aria-selected={(front == Some(id)).to_string()}
-                    // Under its own attribute rather than `data-window`, which
-                    // means *this is the window*: a box with two tabs would
-                    // otherwise answer to a window's name twice.
                     data-tab={self.window_key(kind)}
-                    // A row too narrow for its titles shrinks them until each tab
-                    // is its icon, so the name lives on the tab for a hover.
                     title={self.window_title(kind)}
                     onmousedown={ondrag}
                     onmouseup={onrelease}
-                    // A tab's menu is that window's: a background tab's window
-                    // has no bar on screen to right-click.
                     oncontextmenu={ctx.link().callback(move |e: MouseEvent| {
                         Msg::ShowWindowMenu(id, e)
                     })}
@@ -5415,6 +5420,29 @@ impl Component for WindowManager {
                 {
                     window.kind = to;
                     self.dirty.borrow_mut().insert(id);
+                }
+
+                // **A press asking for one signal throws the switches and is
+                // spent.** The window it named has had its kind put where it
+                // belongs by one of the two branches around this, whether it was
+                // retargeted in place or opened fresh; what is left is the seed.
+                // Applied here rather than read by the matrix so that the bar's
+                // own toggles stay the one answer to the question. See
+                // `RoutingFilter::signal`.
+                if should_persist
+                    && let Some(WindowKind::Routing(filter)) = self.open_windows.asked_for()
+                    && let Some(signal) = filter.signal
+                {
+                    let id = self.find_or_create(WindowKind::Routing(filter));
+
+                    if let Some(ui) = self.ui_mut(id) {
+                        let narrowed = ui.routing_kinds.only(signal);
+
+                        if ui.routing_kinds != narrowed {
+                            ui.routing_kinds = narrowed;
+                            self.dirty.borrow_mut().insert(id);
+                        }
+                    }
                 }
 
                 // Closed windows keep their record, so reopening puts one back
@@ -6534,8 +6562,6 @@ impl Component for WindowManager {
                                     .then_some("window-stack-seam-active"),
                             )}
                             title={self.l10n.text("window-resize-stack")}
-                            // And the same on the seam between two boxes; see
-                            // the dock's own handle.
                             onmousedown={ctx.link().callback(move |e: MouseEvent| {
                                 if e.detail() >= 2 {
                                     e.prevent_default();
@@ -6575,8 +6601,6 @@ impl Component for WindowManager {
             // absent dock can still be aimed at.
             (occupied || targeted || reserved).then(|| {
                 html! {
-                    // No ring around the dock itself: the region standing where
-                    // the window would land already says it.
                     <div class={classes!("window-dock", side.class())} style={style}>
                         { for nodes }
                     </div>
@@ -6604,9 +6628,6 @@ impl Component for WindowManager {
                                 .then_some("window-dock-seam-active"),
                         )}
                         title={self.l10n.text("window-resize-dock")}
-                        // The second press evens the dock up. Counted off the
-                        // press for the titlebar's reason: the resize catcher
-                        // takes the release, so no `dblclick` ever arrives.
                         onmousedown={ctx.link().callback(move |e: MouseEvent| {
                             if e.detail() >= 2 {
                                 e.prevent_default();
@@ -6647,10 +6668,6 @@ impl Component for WindowManager {
         html! {
             <div class="workspace-row" ref={self.row_ref.clone()}>
                 { left }
-                // Always present, occupied or not: both sides are a fixed share
-                // of the row, so without something holding the middle open the
-                // right dock would slide across exactly when the last window is
-                // dragged out of the centre.
                 <div class="workspace-center">
                     { left_seam }
                     { center }
@@ -6678,8 +6695,8 @@ mod tests {
     use super::{
         Attack, ConfigTarget, DEFAULT_DOCK_PERCENT, DecodedLayout, DockSide, DspView, FIRST_VIEW,
         OldRoutingSide, Opened, Release, ResizeEdges, RoutingAxis, RoutingEnd, RoutingFilter,
-        RoutingKind, RoutingKinds, RoutingSide, RulesFilter, Section, SettingsTab, SurfaceId,
-        WINDOW_VERSION, WinUi, Window, WindowKind, bring_to_front, centered, contained,
+        RoutingKind, RoutingKinds, RoutingSide, RoutingSignal, RulesFilter, Section, SettingsTab,
+        SurfaceId, WINDOW_VERSION, WinUi, Window, WindowKind, bring_to_front, centered, contained,
         decode_dock, decode_layout, decode_window, dock_insertion_index, dock_window_at,
         encode_dock, encode_layout, encode_window, order_in_stack, resized, resized_dock,
         resized_stack, sort_for_render, stack_shares,
@@ -6845,11 +6862,13 @@ mod tests {
                 from: RoutingEnd::Port(PortId::new(1)),
                 to: RoutingEnd::Bus(BusId::new(3)),
                 effect: None,
+                signal: None,
             }),
             WindowKind::Routing(RoutingFilter {
                 from: RoutingEnd::Device(GlobalId::new(4)),
                 to: RoutingEnd::Port(PortId::new(2)),
                 effect: None,
+                signal: None,
             }),
             // The effect a routing window can be narrowed to, which is the
             // window the sidechain grids became.
@@ -7061,6 +7080,35 @@ mod tests {
             "the columns' own side was turned off with it"
         );
         assert!(!kinds.to.facing, "the columns' far side is their inputs");
+    }
+
+    /// **A press asking for one signal narrows both axes and nothing else.**
+    ///
+    /// What the controllers page's two presses want is the machine's MIDI half
+    /// and not its audio one, on whichever side the device stands — and the
+    /// device stands on the side the pinned port does not. It must leave every
+    /// other switch alone: the seed is spent on the signals, so a window opened
+    /// this way keeps whatever the reader had already decided about ports,
+    /// buses and controls.
+    #[test]
+    fn a_signal_seed_narrows_both_axes_and_leaves_the_kinds_alone() {
+        let kinds = RoutingKinds::default()
+            .toggled(RoutingAxis::From, RoutingKind::Buses)
+            .only(RoutingSignal::Midi);
+
+        for side in [kinds.from, kinds.to] {
+            assert!(side.midi, "the signal asked for is the one shown");
+            assert!(!side.audio, "the other signal is the one put away");
+        }
+
+        assert!(!kinds.from.buses, "a seed threw a switch it was not about");
+
+        // And it is a setting, not a latch: asking for audio afterwards is the
+        // way back, which is what makes the bar's own toggles the last word.
+        let kinds = kinds.only(RoutingSignal::Audio);
+
+        assert!(kinds.from.audio && !kinds.from.midi);
+        assert!(kinds.to.audio && !kinds.to.midi);
     }
 
     /// How far a routing window has been unfolded, which used to be the

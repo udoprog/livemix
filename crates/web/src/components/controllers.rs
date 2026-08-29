@@ -21,7 +21,7 @@ use crate::components::{
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::ui::{Help, OpenWindows, RoutingEnd, RoutingFilter};
+use crate::ui::{Help, OpenWindows, RoutingEnd, RoutingFilter, RoutingSignal};
 
 /// Every controller this desk holds, in the user's own order.
 pub(crate) fn controllers(global: &Global) -> Vec<(ControllerId, Controller)> {
@@ -492,13 +492,10 @@ impl Component for Controllers {
                     text={self.l10n.text("controllers-hint")}
                     detail={self.l10n.text("controllers-hint-detail")}
                 />
-
                 <h3 class="form-heading">
                     {self.l10n.text("controllers-local")}
                     <Help text={self.l10n.text("controllers-local-hint")} />
                 </h3>
-
-                // grip, colour, meters, name, protocol, and every press last.
                 <div
                     class="entity-table form-wide"
                     style="--entity-columns: auto auto auto minmax(6em, 1fr) auto auto;"
@@ -512,11 +509,6 @@ impl Component for Controllers {
                         {for rows}
                     }
 
-                    // **A ghost where the next one goes**, which is how a thing
-                    // is added everywhere else here: `add-strip` at the end of
-                    // the mixer's run, a dashed chip where another can be
-                    // named. A press in the heading is a control that says
-                    // where a row will appear instead of standing there.
                     <button
                         type="button"
                         class="entity-ghost"
@@ -527,13 +519,10 @@ impl Component for Controllers {
                         <span class="icon plus" />
                     </button>
                 </div>
-
                 <h3 class="form-heading">
                     {self.l10n.text("controllers-remote")}
                     <Help text={self.l10n.text("controllers-remote-hint")} />
                 </h3>
-
-                // A mark, the name, which machine it is from, and the presses.
                 <div
                     class="entity-table form-wide"
                     style="--entity-columns: auto minmax(6em, 1fr) auto auto;"
@@ -629,9 +618,6 @@ impl Controllers {
                     Msg::DropOn(id)
                 })}
             >
-                // **The grip is the only part that drags**, so a name can be
-                // selected and a colour picked without the row moving under the
-                // pointer. The same arrangement an effect slot has.
                 <span
                     class="plugin-grip"
                     data-test="controller-grip"
@@ -647,17 +633,11 @@ impl Controllers {
                     })}
                     ondragend={link.callback(|_: DragEvent| Msg::Drag(None))}
                 />
-
                 <ColorInput
                     value={held.color}
                     title={self.l10n.text("controllers-color")}
                     onchange={link.callback(move |color| Msg::Recolor(id, color))} />
-
-                // What it is saying and what it is being told, beside its name
-                // and before its connections: the first question about a
-                // controller is whether anything is coming out of it.
                 <ControllerMeters controller={id} />
-
                 <input
                     class="input-text fill"
                     type="text"
@@ -667,38 +647,13 @@ impl Controllers {
                     title={self.l10n.text("controllers-name-hint")}
                     onchange={rename}
                 />
-
-                // **How it is read, which is a choice and so a menu.** One per
-                // controller: a controller speaks one language, and what it is joined
-                // to is no longer a list of things that could each be read
-                // differently.
                 <Select<MidiProtocol>
                     current={held.protocol}
                     options={protocols}
                     prompt={self.l10n.text("controllers-protocol")}
                     test="controller-protocol"
                     onchange={link.callback(move |protocol| Msg::SetProtocol(id, protocol))} />
-
-                // **Every press in the one column at the end**, which is what
-                // `.entity-actions` is for: it keeps them at the same place
-                // down a table where some rows offer more than others, and it
-                // is why a row reads left to right as *what this is* and then
-                // *what can be done to it*.
                 <div class="entity-actions">
-                    // **Which device this controller is, one press per half of
-                    // it.** A controller is joined to a device rather than to
-                    // this desk's ports, so each press opens the matrix with
-                    // the controller's own port pinned and the devices to
-                    // choose from left standing on the other axis.
-                    //
-                    // **The pinned axis is the far one, every time.** A control
-                    // port is one of livemix's inputs, so what feeds it is a
-                    // device *output* — and a device's outputs are rows, which
-                    // puts the control port across the top. Feedback is the
-                    // mirror: livemix's output pinned down the side, the
-                    // machine's inputs across the top to pick from. Pinning the
-                    // port on the axis it routes from instead would leave the
-                    // reader picking a device from a list of one thing: itself.
                     <div class="segmented">
                         if let Some(control) = side(&held, Direction::Input) {
                             <button
@@ -711,6 +666,7 @@ impl Controllers {
                                     Callback::from(move |_: MouseEvent| {
                                         open_windows.show_routing(RoutingFilter {
                                             to: RoutingEnd::port(control),
+                                            signal: Some(RoutingSignal::Midi),
                                             ..RoutingFilter::default()
                                         });
                                     })
@@ -731,6 +687,7 @@ impl Controllers {
                                     Callback::from(move |_: MouseEvent| {
                                         open_windows.show_routing(RoutingFilter {
                                             from: RoutingEnd::port(feedback),
+                                            signal: Some(RoutingSignal::Midi),
                                             ..RoutingFilter::default()
                                         });
                                     })
@@ -740,13 +697,6 @@ impl Controllers {
                             </button>
                         }
                     </div>
-
-                    // **The way through to what this controller *is*.** The
-                    // same cog a strip carries, opening the same window, so a
-                    // hand that has set a port up has already set a controller
-                    // up. What is left in the row is what a list is: the name,
-                    // the colour it is told apart by, and the two switches
-                    // somebody throws while the hardware is in front of them.
                     <button
                         type="button"
                         class="btn"
@@ -756,22 +706,12 @@ impl Controllers {
                     >
                         <span class="icon cog-6-tooth" />
                     </button>
-
-                    // Glyphs, not words. Whether it is told as well as heard,
-                    // and whether another machine may listen: two states apiece,
-                    // so two toggles rather than two menus. Grouped, because
-                    // they are the two switches somebody throws with the
-                    // hardware in front of them.
                     <div class="segmented">
                     <button
                         type="button"
                         class={classes!("btn", held.feedback.then_some("btn-primary"))}
                         data-test="controller-feedback"
                         aria-pressed={held.feedback.to_string()}
-                        // What is true now, not what the press is about: the only
-                        // wording this toggle has is its tooltip. A literal in each
-                        // arm because the l10n suite reads the keys out of the
-                        // source and cannot see one that is worked out.
                         title={match held.feedback {
                             true => self.l10n.text("controllers-feedback-on"),
                             false => self.l10n.text("controllers-feedback-off"),
@@ -782,7 +722,6 @@ impl Controllers {
                     >
                         <span class="icon arrow-uturn-left" />
                     </button>
-
                     <button
                         type="button"
                         class={classes!("btn", held.advertise.then_some("btn-primary"))}
@@ -796,7 +735,6 @@ impl Controllers {
                         <span class="icon globe-alt" />
                     </button>
                     </div>
-
                     <button
                         ref={anchor}
                         type="button"
@@ -808,7 +746,6 @@ impl Controllers {
                         <span class="icon trash" />
                     </button>
                 </div>
-
                 {confirm}
             </div>
         }
@@ -868,19 +805,13 @@ impl Controllers {
             >
                 <span class="icon globe-alt" aria-hidden="true" />
                 <span class="fill">{name}</span>
-
-                // **Which machine it is from**, which is the whole of what
-                // tells it from one of this desk's own.
                 <span class="form-hint" data-test="controller-from">
                     {self.l10n.msg(
                         "controllers-from",
                         &args([("machine", machine.to_string())]),
                     )}
                 </span>
-
                 <div class="entity-actions">
-                    // Taken up, or not: two states, so a toggle rather than a
-                    // menu. The glyph is the ear the local rows wear.
                     <button
                         type="button"
                         class={classes!("btn", local.is_some().then_some("btn-primary"))}
@@ -893,10 +824,6 @@ impl Controllers {
                     >
                         <span class="icon signal" />
                     </button>
-
-                    // Only where there is anything to drive: a controller with
-                    // no feedback side has nothing to be told, so a press on it
-                    // would do nothing whoever held it.
                     if device.feedback {
                         <button
                             type="button"
@@ -1022,10 +949,6 @@ pub(crate) fn ControllerMeters(props: &ControllerMetersProps) -> Html {
 
         match props.line {
             true => html! {
-                // **A port nothing holds, where the side has none.** Nothing
-                // publishes levels for it, so the bar reads silence -- which is
-                // the honest answer and needs no second shape for the empty
-                // case. `PortId::EMPTY` is already how "no port" is spelled.
                 <LineMeter
                     target={source.target().unwrap_or(api::SampleTarget::Port {
                         id: PortId::EMPTY,

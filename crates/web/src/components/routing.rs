@@ -13,8 +13,8 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::graph::{self, Action, Endpoints, Linked, backend_group};
 use crate::components::{
-    ConfigTarget, Confirm, LineMeter, Meter, Note, PluginOutsWatch, SampleSource, Toggle,
-    controllers, nodes,
+    ConfigTarget, Confirm, LineMeter, Meter, PluginOutsWatch, SampleSource, Toggle, controllers,
+    nodes,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Bus, ById, Change, GraphLink, Listener, Port};
@@ -189,13 +189,6 @@ struct Line {
     /// axis answered it — a port on `From` was an input because nothing else
     /// was put there.
     side: Option<Direction>,
-    /// **How many links the machine has written on what this line covers.**
-    ///
-    /// Only ever counted on the line where a port *meets* the machine — its far
-    /// side — because that is where the links it counts are made; on the side a
-    /// port routes from, the same number would be a fact about somewhere else.
-    /// Zero everywhere else, which is what keeps the badge off every other line.
-    carried: usize,
     channel: Option<usize>,
     width: usize,
     signal: Signal,
@@ -432,7 +425,6 @@ fn probes(kind: RoutingKind) -> Vec<Line> {
     let line = |end, side, control| Line {
         end,
         side,
-        carried: 0,
         channel: None,
         width: 1,
         signal: Signal::Audio,
@@ -731,6 +723,9 @@ impl Props {
             from: self.filter_from,
             to: self.filter_to,
             effect: self.filter_effect,
+            // A press inside the matrix narrows what is drawn; it does not throw
+            // the switches the bar beside it draws. See `RoutingFilter::signal`.
+            signal: None,
         }
     }
 }
@@ -1307,12 +1302,7 @@ impl Component for Routing {
                     {acts_cell()}
 
                     {for destinations.iter().map(|run| self.head(ctx, run, RoutingAxis::To))}
-
-                    // Nothing stands over the ghost: it is not a run and has no
-                    // name to be headed by. The cell is here because a row one
-                    // short lets the flow carry the next row's first cell into
-                    // it.
-                    {spacer()}
+                    {self.add_ghost(ctx, RoutingAxis::To)}
                 </section>
             }
         });
@@ -1322,12 +1312,6 @@ impl Component for Routing {
                 {run_cell()}
                 {name_cell()}
 
-                // The turned word the columns are read under, filling the corner
-                // rather than standing in a column of its own: the cell takes
-                // the column the row presses stand in and spans this row and the
-                // band under it, so the word stands against the columns it heads
-                // for the whole of their depth and ends where the ticks begin.
-                // See [`Routing::axis_word`].
                 {self.axis_word(RoutingAxis::To)}
 
                 {for destinations.iter().map(|run| html! {
@@ -1337,8 +1321,6 @@ impl Component for Routing {
                         })}
                     </>
                 })}
-
-                {self.add_ghost(ctx, RoutingAxis::To)}
             </section>
         };
 
@@ -1346,14 +1328,9 @@ impl Component for Routing {
         // between the column names and the ticks; see [`Routing::acts`].
         let column_acts = html! {
             <section class="matrix-row">
-
-                // The last band before the rows begin, so the word the rows are
-                // read under stands directly over the first of them; see
-                // [`Routing::axis_word`].
                 {self.axis_word(RoutingAxis::From)}
 
                 {for destinations.iter().map(|run| self.acts(ctx, run, RoutingAxis::To))}
-                {spacer()}
             </section>
         };
 
@@ -1375,20 +1352,12 @@ impl Component for Routing {
 
                             {self.line(ctx, run, line, index, RoutingAxis::From)}
 
-                            // Written into the first line of the run and
-                            // spanning the rest, the way the head beside it is:
-                            // the presses are the run's, and one per line would
-                            // be the same press drawn as many times as the run
-                            // is long.
                             if index == 0 {
                                 {self.acts(ctx, run, RoutingAxis::From)}
                             }
 
                             {for ticks}
 
-                            // Under the ghost column, where there is no
-                            // crosspoint: the line it stands for does not exist
-                            // yet, so there is nothing here to press.
                             {spacer()}
                         </section>
                     }
@@ -1403,36 +1372,13 @@ impl Component for Routing {
         // yet, so there is no crosspoint against it.
         let ghost_row = html! {
             <section class="matrix-row">
-                {run_cell()}
                 {self.add_ghost(ctx, RoutingAxis::From)}
-                {acts_cell()}
                 {for (3..width).map(|_| spacer())}
             </section>
         };
 
-        // A side may be empty, and what that draws is a sentence: an axis with
-        // nothing on it has no crosspoints, and a rectangle of nothing reads as a
-        // matrix that has failed. The run that emptied it is still on the grid,
-        // at the head of the axis it narrowed, which is the way back out.
-        let empty = sources.is_empty() || destinations.is_empty();
-
         html! {
             <div class="rows">
-
-                // The sentence and the grid, not one or the other: the note says why
-                // the matrix is empty, and the grid stays because the ghosts are how
-                // a line is made.
-                if empty {
-                    <Note
-                        text={self.l10n.text("routing-empty")}
-                        detail={self.empty_detail(ctx, sources.is_empty())}
-                        test="routing-empty"
-                    />
-                }
-
-                // Over the matrix and outside it: what the window is showing is
-                // asked of both axes at once, and neither axis of the grid is
-                // where that question belongs. See [`Routing::filter_bar`].
                 {self.filter_bar(ctx)}
 
                 <section
@@ -1446,11 +1392,6 @@ impl Component for Routing {
                     {for rows}
                     {ghost_row}
                 </section>
-
-                // The ask behind the meters on an effect's output lines: while they
-                // are on screen the backend renders every output, so a bar reads its
-                // output whether or not anything is routed yet. Withdrawn with the
-                // rows.
                 {for effects.iter()
                     .filter(|effect| {
                         self.showing_effects(effect.host, props.filter_effect)
@@ -1570,16 +1511,6 @@ impl Routing {
                     |channel| port.channel_side(channel),
                     SampleSource::Port(port.id),
                     Some(direction),
-                    // **Counted only where the port meets the machine.** On the
-                    // side it routes from, the same number would be a count of
-                    // links made somewhere else on the grid, which is a true
-                    // number in the wrong place.
-                    |channel| match own_side {
-                        true => 0,
-                        false => span(channel, port.kind.channels())
-                            .map(|channel| graph::carried(graphs.links, port.id, channel as u32))
-                            .sum(),
-                    },
                 )
             });
 
@@ -1632,9 +1563,6 @@ impl Routing {
                     SampleSource::Bus(bus.id),
                     // A bus is inside the desk and stands on neither side of it.
                     None,
-                    // And nothing out in the machine is written on one: a graph
-                    // link names a port.
-                    |_| 0,
                 )
             });
 
@@ -1741,7 +1669,6 @@ impl Routing {
             let line = |end: End, label: String, signal: Signal| Line {
                 end,
                 side: None,
-                carried: 0,
                 controller: None,
                 channel: None,
                 width: 1,
@@ -1835,7 +1762,6 @@ impl Routing {
         named: impl Fn(usize) -> String,
         source: SampleSource,
         side: Option<Direction>,
-        carried: impl Fn(Option<usize>) -> usize,
     ) -> Vec<Line> {
         let width = kind.channels();
         let end = match host {
@@ -1847,7 +1773,6 @@ impl Routing {
             return vec![Line {
                 end,
                 side,
-                carried: carried(None),
                 controller: None,
                 channel: None,
                 width,
@@ -1858,11 +1783,19 @@ impl Routing {
                 // twice; what a reader cannot see instead is how many channels
                 // are folded into the one band, which is what opening it out
                 // would show.
+                //
+                // **A MIDI channel says what it carries instead.** `Kind` is a
+                // count of audio channels and a MIDI port is stored as the one
+                // it has no other word for, so reading the layout off it said
+                // *Mono* about a line with no audio in it at all. What is worth
+                // knowing there is the signal, and it is the only line where the
+                // layout has nothing to add.
                 label: self
                     .l10n
-                    .text(match kind {
-                        Kind::Stereo => "kind-stereo",
-                        Kind::Mono | Kind::Unknown => "kind-mono",
+                    .text(match (signal, kind) {
+                        (Signal::Midi, _) => "kind-midi",
+                        (_, Kind::Stereo) => "kind-stereo",
+                        (_, Kind::Mono | Kind::Unknown) => "kind-mono",
                     })
                     .to_string(),
                 source,
@@ -1874,7 +1807,6 @@ impl Routing {
             .map(|channel| Line {
                 end,
                 side,
-                carried: carried(Some(channel)),
                 controller: None,
                 channel: Some(channel),
                 width,
@@ -1911,7 +1843,14 @@ impl Routing {
         let has_own = own.is_some();
         let mut lines = own.unwrap_or_default();
 
-        if showing {
+        // **An effect is drawn beside its channel, never in place of it.** The
+        // run was built out of effect lines alone where a channel had none of its
+        // own on this axis, which put the channel on a side it does not stand on:
+        // expanding the effects of an input drew a head for it across the top,
+        // where the port itself has no line unless there is a device to meet.
+        // Since the press that expands them is *on* that head, what appeared was
+        // a node that existed only because it had been asked to appear.
+        if showing && has_own {
             // **The chain's own order, pre-fader run then post-fader**, which is
             // the order the strip's rail lists them in. What is being looked at
             // is a signal path, and a matrix listing one strip's effects in a
@@ -1991,7 +1930,6 @@ impl Routing {
                     .map(|channel| Line {
                         end: End::Key(effect.host, effect.id),
                         side: None,
-                        carried: 0,
                         controller: None,
                         channel: opened.then_some(channel),
                         width: effect.width,
@@ -2034,7 +1972,6 @@ impl Routing {
                         Line {
                             end: End::Out(effect.host, effect.id, output),
                             side: None,
-                            carried: 0,
                             controller: None,
 
                             channel: opened.then_some(channel),
@@ -2106,11 +2043,6 @@ impl Routing {
                 }
             }
             Crossing::Void(why) => html! {
-                // **The reason is on the cell as well as in its tooltip.** Every
-                // void answers one selector, so a count of them cannot tell the
-                // rule that made one from the rule beside it -- and the signal
-                // rule is the one worth naming, since it voids whole rectangles
-                // rather than single squares.
                 <section
                     class="matrix-cell route matrix-void"
                     data-test="routing-void"
@@ -2268,16 +2200,6 @@ impl Routing {
             >
                 {self.head_icon(run)}
 
-                // **The matrix's own, not a `<channel>`.** A heading has no
-                // meter, no source and no channel of its own: it is a name and a
-                // press. Borrowing the mixer's band brought its padding, its
-                // centring, its flex direction and a `vertical` mode of its own
-                // for the matrix to fight, and a heading that is turned by the
-                // cell it stands in has no use for any of them.
-                //
-                // A device's name is the one heading that runs to several lines,
-                // and `graph-node` is what caps it and wraps the rest rather than
-                // cutting it.
                 <run-name
                     class={classes!(
                         matches!(run.kind, RunKind::Device).then_some("graph-node"),
@@ -2287,9 +2209,6 @@ impl Routing {
                         Callback::from(move |_: MouseEvent| narrow.emit(()))
                     })}
                 >
-                    // Its own element, because it is what drifts when the name
-                    // is longer than the heading: the heading is the window it
-                    // is read through and cannot be the thing that moves.
                     <span class="name">{run.name.clone()}</span>
                 </run-name>
             </section>
@@ -2330,8 +2249,9 @@ impl Routing {
                 style={run.style.port_style()}
                 title={line.label.clone()}
             >
-                <span class="name">{line.label.clone()}</span>
-                {self.carried(line)}
+                <run-name>
+                    <span class="name">{line.label.clone()}</span>
+                </run-name>
                 {meter}
             </run-band>
         }
@@ -2375,18 +2295,10 @@ impl Routing {
                 if let Some(slot) = line.slot {
                     {self.slot(ctx, slot, &line.label)}
 
-                    // **An effect's own menu, on the effect's own line.** The
-                    // room was kept here and nothing was ever drawn in it, which
-                    // left the plugin the one thing on the matrix that could be
-                    // pointed at and not asked about: a run's menu is on its
-                    // head and is about the strip, and a press on the band opens
-                    // the window outright without ever naming what it is opening.
                     {self.ellipsis(ctx, run, line, index)}
                 } else {
                     {self.band(run, line, turned)}
 
-                    // The room, never the press: a run's menu is on its head,
-                    // and an effect's line beside this one does carry one.
                     {ellipsis_void()}
                 }
             </section>
@@ -2438,26 +2350,10 @@ impl Routing {
                 {style}
                 data-test="routing-actions"
                 data-axis={axis.test()}
-                // Which side of the desk the run is, where it is one of this
-                // desk's ports: a port stands on both axes, so the axis alone
-                // no longer says what the run is. See `side_name`.
                 data-side={run.lines.first().and_then(|line| line.side).map(side_name)}
-                // The kind as well, since the presses are found by the run they
-                // belong to and a bus stands on both axes: one thing is one
-                // press wherever it stands, and the axis alone cannot tell two
-                // of them apart.
                 data-kind={run.kind.test()}
             >
                 <div class="matrix-actions">
-                    // **The run's menu stands with the run's presses.** On the
-                    // head it sat on the near side of the names, before the
-                    // ports rather than after them; here it is in the column
-                    // that already spans the run and follows them.
-                    //
-                    // The run's *own* end, and never an effect's: narrowed to
-                    // one effect a run leads with that effect's line, and the
-                    // head would then carry the plugin's menu - the same one the
-                    // line itself now draws, a column away from it.
                     if let Some(line) = run.lines.first().filter(|line| line.slot.is_none()) {
                         {self.ellipsis(ctx, run, line, 0)}
                     }
@@ -2466,32 +2362,6 @@ impl Routing {
                     {self.second(ctx, &run.second)}
                 </div>
             </section>
-        }
-    }
-
-    /// **What a channel already carries, said on the channel itself.**
-    ///
-    /// Nothing else on the matrix says it: a strip that picked up five links
-    /// because five patching attempts each left one behind looks exactly like
-    /// one that was meant to have them. Only past one, since one link on a
-    /// channel is the ordinary case and a badge on every line would say nothing.
-    ///
-    /// Summed over the channels the line covers, because that is what it is
-    /// drawn for: a collapsed stereo port carrying one link on each side has
-    /// picked up two things, and this is the only place that is said.
-    fn carried(&self, line: &Line) -> Html {
-        if line.carried < 2 {
-            return Html::default();
-        }
-
-        html! {
-            <span
-                class="matrix-carried"
-                data-test="routing-carried"
-                title={self.l10n.msg("graph-carried", &args([("count", line.carried)]))}
-            >
-                {line.carried.to_string()}
-            </span>
         }
     }
 
@@ -2562,11 +2432,6 @@ impl Routing {
         );
 
         html! {
-            // **A band, as every other line of the matrix is.** An effect *is* a
-            // port with a couple more presses on it, and drawing it as its own
-            // kind of thing gave it a ground that fought the run's colour and an
-            // alignment that agreed with nothing beside it. The strip's
-            // `chain-slot` stays where it belongs, on the strip.
             <run-band
                 class={classes!(
                     "effect",
@@ -2583,14 +2448,8 @@ impl Routing {
                     aria-pressed={enabled.to_string()}
                     onclick={power}
                 />
-
                 <span class="name">{label.to_owned()}</span>
-
                 if controls {
-                    // Whether the strip carries on with what this effect produced. In
-                    // the slot rather than behind the `⋯`, being a switch thrown while
-                    // working and one fact drawn in two rooms. Not a routing: it
-                    // decides what the chain reads.
                     <button
                         type="button"
                         class={classes!("chain-power", "icon", if in_chain {
@@ -2603,7 +2462,6 @@ impl Routing {
                         title={self.l10n.text("routing-in-chain-hint")}
                         onclick={chain}
                     />
-
                 }
             </run-band>
         }
@@ -2632,9 +2490,6 @@ impl Routing {
                 type="button"
                 class="matrix-open"
                 data-test="routing-line-menu"
-                // Kept, and now true of every line: what a test found the dead
-                // ones by is a claim about the press rather than about the end,
-                // and nothing here is dead any more.
                 data-live="true"
                 title={line.label.clone()}
                 {onclick}
@@ -2754,6 +2609,51 @@ impl Routing {
             End::Port(_) | End::Bus(_) | End::Graph(_) => None,
         };
 
+        // **The rules behind the line, reached from the line they hold.** A rule
+        // is what put a crossing with the machine there, and it was reachable
+        // only from a press in the window's titlebar — which asked the same
+        // question of whatever the *window* was narrowed to, so on an unnarrowed
+        // matrix it opened every rule there is and named none of them.
+        //
+        // Which rules those are is a different question on either side of a
+        // crossing. This desk's port owns the rules written on it, so its line
+        // opens the port's own; a device owns none, and what belongs to it is
+        // every rule that catches it, wherever on the desk it was written. See
+        // `RulesFilter::Device`.
+        let rules = match end {
+            End::Port(id) => Some((
+                WindowKind::Rules(RulesFilter::port(id)),
+                "routing-line-rules",
+            )),
+            End::Graph(row) => {
+                let node = match row {
+                    Endpoints::Node(id) => Some(id),
+                    Endpoints::Port(id) => {
+                        self.global.graph_ports().borrow().get(&id).map(|p| p.node)
+                    }
+                };
+
+                node.map(|node| {
+                    (
+                        WindowKind::Rules(RulesFilter::Device(node)),
+                        "routing-line-rules-device",
+                    )
+                })
+            }
+            End::Bus(_) | End::Out(..) | End::Key(..) => None,
+        };
+
+        let rules = rules.map(|(window, key)| {
+            let open_windows = self.open_windows.clone();
+
+            let onclick = link.batch_callback(move |_: MouseEvent| {
+                open_windows.show(window);
+                vec![Msg::LineMenu(None)]
+            });
+
+            (onclick, self.l10n.text(key))
+        });
+
         html! {
             <ContextMenu
                 icon="ellipsis-horizontal"
@@ -2774,11 +2674,6 @@ impl Routing {
                         </button>
                     }
 
-                    // **Everything a strip is, reached from where it is
-                    // patched.** The MIDI settings among them, which is what
-                    // the user asked this menu for -- and the same dialog the
-                    // strip's own cog opens, rather than a second copy of those
-                    // fields that could drift from the first.
                     <button
                         type="button"
                         class="menu-item"
@@ -2788,6 +2683,17 @@ impl Routing {
                         <span class="icon cog-6-tooth" aria-hidden="true" />
                         <span>{self.l10n.text("routing-line-config")}</span>
                     </button>
+                    if let Some((onclick, label)) = rules {
+                        <button
+                            type="button"
+                            class="menu-item"
+                            data-test="routing-line-rules"
+                            {onclick}
+                        >
+                            <span class="icon link" aria-hidden="true" />
+                            <span>{label}</span>
+                        </button>
+                    }
 
                     if removable {
                         <button
@@ -2802,11 +2708,6 @@ impl Routing {
                         </button>
                     }
                 </menu-group>
-
-                // **Asked before it happens.** A line is unmade for good and
-                // the press is one of two in a menu, so it is armed rather than
-                // done. What it costs is said for the kind it is: a bus stands
-                // on both axes, so unmaking one takes two lines with it.
                 if self.arm_remove {
                     <Confirm
                         prompt={self.l10n.msg(
@@ -3145,24 +3046,12 @@ impl Routing {
                 data-axis={axis.test()}
             >
                 <span class="matrix-filter-group-name">{self.l10n.text(name)}</span>
-
-                // The machine first, as it is first in the grid under this: what
-                // a device publishes is where a signal enters the desk. Set
-                // apart because it is the only run here about things the desk
-                // does not own, and the signal pair goes with it because what it
-                // narrows is what a device carries.
                 <div class="matrix-filter-set matrix-filter-set-external">
-                    // A label and not a switch. Selecting a signal without
-                    // selecting devices made no sense, and turning devices off
-                    // said the same thing as turning both signals off, so what
-                    // is left is the word for what these two narrow.
                     <span class="matrix-filter-set-name">
                         {self.l10n.text("routing-show-devices-short")}
                     </span>
                     {signals()}
                 </div>
-
-                // Then the desk's own, in the order a route runs through them.
                 <div class="matrix-filter-set matrix-filter-set-internal">
                     {for RoutingKind::ALL
                         .into_iter()
@@ -3171,7 +3060,6 @@ impl Routing {
                         })
                         .map(&kind)}
                 </div>
-
                 {narrowed_to}
                 {narrowed_effect}
                 {clear}
@@ -3245,52 +3133,6 @@ impl Routing {
         Some((effect.host_name.clone(), Style::EMPTY))
     }
 
-    /// **Why this matrix is empty, in the words of the bar that emptied it.**
-    ///
-    /// The note used to say only that a side had nothing on it, which is the
-    /// one thing already visible. What a reader needs is which side and what is
-    /// hiding it, since the answer is always a switch that is off or a narrowing
-    /// still in force, and neither announces itself once the grid is bare.
-    fn empty_detail(&self, ctx: &Context<Self>, rows: bool) -> String {
-        let props = ctx.props();
-
-        let axis = match rows {
-            true => RoutingAxis::From,
-            false => RoutingAxis::To,
-        };
-
-        let side = self.l10n.text(match axis {
-            RoutingAxis::From => "matrix-from",
-            RoutingAxis::To => "matrix-to",
-        });
-
-        let off = RoutingKind::ALL
-            .into_iter()
-            .filter(|&kind| offered(axis, kind) && !showing(props.kinds, axis, kind))
-            .map(|kind| self.l10n.text(kind.short_key(axis)).to_string())
-            .collect::<Vec<_>>();
-
-        let narrowed = !props.end(axis).is_all() || props.filter_effect.is_some();
-
-        if narrowed {
-            return self
-                .l10n
-                .msg("routing-empty-narrowed", &args([("axis", side.as_ref())]))
-                .to_string();
-        }
-
-        if off.is_empty() {
-            return self.l10n.text("routing-empty-hint").to_string();
-        }
-
-        self.l10n
-            .msg(
-                "routing-empty-off",
-                &args([("axis", side.as_ref()), ("kinds", off.join(", ").as_str())]),
-            )
-            .to_string()
-    }
-
     /// The word one axis of the grid is read by, at the head of that axis.
     ///
     /// **It stayed behind when the switches left.** A matrix is read by finding
@@ -3319,10 +3161,6 @@ impl Routing {
         };
 
         html! {
-            // Found by a test, because *where this word is* is half of what the
-            // section above was asked for and the only half no press can catch:
-            // every switch would go on answering with the whole run back in the
-            // corner of the grid, the words carried along with it.
             <section
                 class={classes!("matrix-cell", "matrix-axis-cell", class)}
                 {style}
@@ -3335,19 +3173,28 @@ impl Routing {
     }
 
     /// Where the next line on one axis will stand.
+    ///
+    /// **It takes the whole heading of its axis, not the column of names.** The
+    /// block a run is headed by is three cells wide — the run, its names and its
+    /// presses — and the ghost stood in the middle one, so the press that makes
+    /// a line was narrower than every line it would stand beside and sat out of
+    /// line with both edges of them. The turned axis is the same claim about the
+    /// three rows the columns are headed by.
     fn add_ghost(&self, ctx: &Context<Self>, axis: RoutingAxis) -> Html {
         let link = ctx.link();
 
-        let (class, test, hint) = match axis {
+        let (class, test, hint, style) = match axis {
             RoutingAxis::From => (
                 "matrix-cell matrix-name matrix-ghost",
                 "routing-add-from",
                 self.l10n.text("routing-add-input"),
+                "grid-column: 1 / 4;",
             ),
             RoutingAxis::To => (
                 "matrix-cell matrix-col matrix-ghost",
                 "routing-add-to",
                 self.l10n.text("routing-add-output"),
+                "grid-row: span 3;",
             ),
         };
 
@@ -3355,6 +3202,7 @@ impl Routing {
             <button
                 type="button"
                 class={class}
+                {style}
                 data-test={test}
                 title={hint}
                 onclick={link.callback(move |e: MouseEvent| {
@@ -3405,7 +3253,6 @@ impl Routing {
                         <span class="icon plus" aria-hidden="true" />
                         <span>{port}</span>
                     </button>
-
                     <button
                         type="button"
                         class="menu-item"
@@ -3417,13 +3264,6 @@ impl Routing {
                         <span class="icon plus" aria-hidden="true" />
                         <span>{self.l10n.text("routing-add-midi")}</span>
                     </button>
-
-                    // **A bus is one of the things that goes here.** Both axes
-                    // of this matrix are mixed — a route runs out of an input,
-                    // through a bus and into an output — so a window that can
-                    // make the two ends of a route and not the middle of it sent
-                    // anybody wanting a bus back to the mixer to make it and
-                    // back here to patch it.
                     <button
                         type="button"
                         class="menu-item"
@@ -3435,7 +3275,6 @@ impl Routing {
                         <span class="icon plus" aria-hidden="true" />
                         <span>{self.l10n.text("routing-add-bus")}</span>
                     </button>
-
                     <button
                         type="button"
                         class="menu-item"
@@ -3498,7 +3337,6 @@ mod tests {
         Line {
             end,
             side,
-            carried: 0,
             channel: None,
             width: 1,
             signal: Signal::Audio,

@@ -17,6 +17,7 @@ toolbar-mixers = Every mixer there is, open or not: show one, recolour it, unmak
 toolbar-add-mix = Make a mixer showing everything, to narrow into a tab of its own
 toolbar-settings = Settings: everything about livemix that is set rather than mixed
 toolbar-routing = Routing: how the ports and buses are wired to each other through buses
+toolbar-rules = Rules: what each channel of each port asks the machine for, which is what puts a device on the matrix
 
 # The one menu the windows above are opened from. The names here are what is
 # opened; the hints beside them (the `toolbar-*` lines) are what it is for.
@@ -488,6 +489,10 @@ rotary-hint = { $name }: { $value }. Drag to set, double-click to centre.
 
 kind-mono = Mono
 kind-stereo = Stereo
+# What a collapsed line says where the layout has nothing to add: a MIDI channel
+# carries events rather than a count of audio channels, so naming it Mono
+# answered a question nobody asked of it.
+kind-midi = MIDI
 kind-hint = Mono is one channel; stereo is two, with one fader and a meter each.
 channel-back = Back
 channel-aux = Aux:
@@ -1237,7 +1242,7 @@ window-inspector-open = Show what the graph publishes
 window-rules = Rules
 window-rules-port = Rules: { $name }
 window-rules-link = Rule: { $name }
-window-rules-open = Show the rules behind these links
+window-rules-device = Rules reaching: { $name }
 window-routing-open = Show what this effect is wired to
 window-raw = Stored settings
 window-raw-of = Stored: { $name }
@@ -1444,6 +1449,10 @@ routing-void-key = This detector already reads this strip: that is what it hears
 routing-void-tap = An effect cannot deliver into the port it runs on, which would be a feedback path.
 routing-only-effect = Only this effect
 routing-line-config = Settings
+# On this desk's own port, the rules written on it. On a device, every rule that
+# catches it, which may be written on any number of ports.
+routing-line-rules = Rules on this port
+routing-line-rules-device = Rules that reach this device
 routing-line-remove = Remove
 # Asked before a line is unmade, which cannot be pressed again to undo.
 routing-line-remove-prompt = Remove `{ $name }`?
@@ -1480,15 +1489,6 @@ routing-show-devices-short = Dev
 # since a bar that changes shape under the hand is harder to read than one with a
 # dead control on it.
 routing-unreachable = Nothing the rows are showing can reach these
-# A side may be emptied outright: the filters refuse nothing, and a window can be
-# narrowed to something that has since gone. What that draws is this, where the
-# grid would have been — the press that emptied it is still on the grid, at the
-# head of the axis it narrowed.
-routing-empty = Nothing to cross here: one side of this matrix has nothing on it.
-# Which side is empty and what is hiding it, since a bare grid says neither.
-routing-empty-off = The { $axis } side is showing nothing. These are switched off on it: { $kinds }.
-routing-empty-narrowed = The { $axis } side is narrowed to one thing, and that thing is not here. Clear the filter on the bar to bring the rest back.
-routing-empty-hint = A route is a pairing, so an axis with nothing standing on it has nothing to join. Show a kind on each side, and the crosspoints come back with it.
 # What one effect is called where it is named away from the channel it runs on,
 # which is the menu alone: on an axis the head above it already says the strip.
 routing-effect = { $kind } on { $host }
@@ -1507,11 +1507,6 @@ graph-signals-midi = MIDI
 graph-signals-audio-short = Audio
 graph-signals-midi-short = MIDI
 
-# Said on the channel itself, and only past one link: one is the ordinary case,
-# and a badge on every line would say nothing. Past one it is the only place
-# anything says so -- a channel that picked up five links because five patching
-# attempts each left one behind looks exactly like one meant to have them.
-graph-carried = This channel carries { $count } links
 graph-inspect = What this device publishes, and a rule that names it
 graph-inspect-none = Nothing to inspect: this device publishes no name, so there is nothing a rule could be written against
 

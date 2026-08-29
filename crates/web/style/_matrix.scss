@@ -208,10 +208,12 @@
     // is not ellipsed: it drifts out and back, so the whole of it can be read
     // without opening anything. See `matrix-drift`.
     > run-name {
+        --name-max: #{$name-max};
+
         display: block;
         flex: 0 0 auto;
         min-inline-size: 0;
-        max-inline-size: $name-max;
+        max-inline-size: var(--name-max);
 
         color: inherit;
         font-weight: bold;
@@ -282,11 +284,14 @@
     }
 }
 
+// The cap is the element's own, so one rule serves the heading and the band
+// under it: a head reads a node's name through ten characters and a band reads
+// one port's through seven. See `$line-name-max`.
 run-name > .name {
     display: inline-block;
     white-space: nowrap;
 
-    --drift: min(0px, calc(#{$name-max} - 100%));
+    --drift: min(0px, calc(var(--name-max) - 100%));
 
     animation: matrix-drift 12s ease-in-out infinite alternate;
 }
@@ -579,6 +584,13 @@ run-name > .name {
 .matrix-cell.matrix-ghost {
     align-items: center;
     justify-content: center;
+
+    // **A press, so it is sized as one.** It spans the whole heading of its axis
+    // now, which is as wide as the names beside it and no wider - and a matrix
+    // holding one run of one line leaves a heading barely a glyph deep. Sized
+    // like every other control on the grid, it is a target before it is a hint.
+    min-inline-size: $input-height;
+    min-block-size: $input-height;
 
     padding: $padding-xs;
     border: 0;
@@ -1078,7 +1090,17 @@ run-name > .name {
         overflow: hidden;
         text-overflow: ellipsis;
 
-        > .name {
+        // **The same window the heading reads its name through**, at a cap of
+        // its own: a band names one port where a head names the whole node. A
+        // device's port names run long enough to set the width of the column
+        // they stand in, which is a name deciding the shape of the grid.
+        > run-name {
+            --name-max: #{$line-name-max};
+
+            display: block;
+            min-inline-size: 0;
+            max-inline-size: var(--name-max);
+
             overflow: hidden;
             text-overflow: ellipsis;
         }

@@ -48,10 +48,6 @@ const DELIVER_CELL: &str = "[data-test='routing-deliver-cell'] .link-toggle";
 /// into a bus, an effect's output into a detector.
 const VOID_CELL: &str = "[data-test='routing-void']";
 
-/// What stands where the grid would be when an axis has nothing on it: a route
-/// is a pairing, so a side emptied by the bar has no crosspoints to offer.
-const EMPTY: &str = "[data-test='routing-empty']";
-
 /// The press on a run's name that opens it out into its channels. Scoped by axis
 /// and kind, since one thing is one press wherever it stands and a bus stands on
 /// both axes.
@@ -587,11 +583,10 @@ pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
 
     driver.press_nth(TO_OUTPUTS, 0).await?;
 
-    // What an axis with nothing on it draws is a sentence *and* a grid with no
-    // crosspoints in it: there are none to offer, and the press that emptied it
-    // is right above the note. The grid stays because the ghosts are in it, and
-    // an empty desk with nowhere to press would be one nobody could fill.
-    driver.wait_count(EMPTY, 1).await?;
+    // What an axis with nothing on it draws is the grid, with no crosspoints in
+    // it: there are none to offer, and the press that emptied it is still at the
+    // head of the axis it narrowed. The grid stays because the ghosts are in it,
+    // and an empty desk with nowhere to press would be one nobody could fill.
     driver.wait_count(MATRIX, 1).await?;
     driver.wait_count(DIRECT_CELL, 0).await?;
     driver.wait_count(ADD_FROM, 1).await?;
@@ -599,14 +594,14 @@ pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
 
     driver.snapshot("routing-empty").await?;
 
-    // It is the window's, like every other thing the bar decides: the note is
-    // what comes back.
+    // It is the window's, like every other thing the bar decides: the emptied
+    // side is what comes back.
     driver.reload().await?;
-    driver.wait_count(EMPTY, 1).await?;
+    driver.wait_count(MATRIX, 1).await?;
+    driver.wait_count(DIRECT_CELL, 0).await?;
 
     // And the same press fills it again, which is the whole of the way back.
     driver.press_nth(TO_OUTPUTS, 0).await?;
-    driver.wait_count(EMPTY, 0).await?;
     driver.wait_count(DIRECT_CELL, 1).await?;
 
     // Putting a kind back on a side is the other end of it, and neither side
@@ -626,11 +621,10 @@ pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
     );
 
     driver.press_nth(FROM_INPUTS, 0).await?;
-    driver.wait_count(EMPTY, 1).await?;
     driver.wait_count(MATRIX, 1).await?;
+    driver.wait_count(SEND_CELL, 0).await?;
 
     driver.press_nth(FROM_INPUTS, 0).await?;
-    driver.wait_count(EMPTY, 0).await?;
     driver.wait_count(SEND_CELL, 1).await?;
 
     // **And the way a line is made is the ghost at the end of its own axis.**
@@ -772,9 +766,11 @@ pub async fn an_effect_is_shown_on_the_channel_it_runs_on(
     driver.wait_count(KEY_CELL, 0).await?;
     driver.wait_count(TAP_CELL, 0).await?;
 
-    // And exactly one channel offers the press: the one hosting it.
-    driver.wait_count(SHOW_FX, 1).await?;
-    driver.press_nth(SHOW_FX, 0).await?;
+    // And exactly one channel offers the press on the rows: the one hosting it.
+    // Scoped by axis now that the test stands a machine up — the host has a
+    // far-side line across the top as well, so it carries the press on both.
+    driver.wait_count(SHOW_FX_FROM, 1).await?;
+    driver.press_nth(SHOW_FX_FROM, 0).await?;
 
     // One press, both sides: an output row and a detector column.
     driver.wait_count(EFFECT, 1).await?;
@@ -813,9 +809,51 @@ pub async fn an_effect_is_shown_on_the_channel_it_runs_on(
     driver.wait_count(TAP_ON, 1).await?;
 
     // Putting it away takes it off both axes again.
-    driver.press_nth(SHOW_FX, 0).await?;
+    driver.press_nth(SHOW_FX_FROM, 0).await?;
     driver.wait_count(EFFECT, 0).await?;
     driver.wait_count(EFFECT_COLUMN, 0).await?;
+
+    Ok(())
+}
+
+/// **An effect is drawn beside its channel, never in place of it.**
+///
+/// A run used to be built out of effect lines alone, which put the channel on an
+/// axis it does not stand on: with no machine to meet, an input has no line
+/// across the top at all, and expanding its effects drew it a head there — a
+/// node that existed only because it had been asked to appear. The press that
+/// expands them is on that head, so the matrix grew a column out of a press that
+/// was nowhere near it.
+///
+/// No `graph`, which is the whole point: this is the desk with nothing to meet.
+#[tracing::instrument(skip_all)]
+pub async fn an_effects_channel_is_not_drawn_where_it_does_not_stand(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 2, 1).await?;
+
+    add_plugin(driver, 0, "builtin:compressor").await?;
+
+    driver.open_window("toolbar-routing").await?;
+
+    // One press, and it is on the rows: the host stands there and nowhere else.
+    driver.wait_count(SHOW_FX, 1).await?;
+    driver.wait_count(SHOW_FX_FROM, 1).await?;
+
+    driver.press_nth(SHOW_FX_FROM, 0).await?;
+
+    // Its outputs are rows, and they are all of it. The detector belongs on the
+    // columns, where its channel has no line — so there is no run for it to be a
+    // line of, and none is conjured.
+    driver.wait_count(EFFECT, 1).await?;
+    driver.wait_count(EFFECT_COLUMN, 0).await?;
+    driver.wait_count(KEY_CELL, 0).await?;
+
+    // And the press stays the one press: revealing the effects did not grow a
+    // second one across the top for the head that used to appear with them.
+    driver.wait_count(SHOW_FX, 1).await?;
 
     Ok(())
 }

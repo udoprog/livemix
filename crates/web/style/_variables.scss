@@ -442,6 +442,12 @@ $popover-max-width: 28rem;
 // row and a height on a turned column.
 $name-max: 10em;
 
+// The same window over a band's name, which is a shorter one. A head names a
+// whole run - a device node, whose name is a sentence - where a band names one
+// port of it, and giving both the same cap set every column of the grid to the
+// width the longest node name wanted.
+$line-name-max: 7em;
+
 $band-min: 4em;
 
 $node-name-width: 12em;

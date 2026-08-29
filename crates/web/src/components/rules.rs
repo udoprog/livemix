@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use api::{Direction, GraphLinkId, ParseRuleError, PortId, Rule, Span, Style};
+use api::{Direction, GlobalId, GraphLinkId, ParseRuleError, PortId, Rule, Span, Style};
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
@@ -245,21 +245,35 @@ impl Component for Rules {
         let ports = self.global.ports().borrow();
         let graph_links = self.global.graph_links().borrow();
 
-        // Which channel of which port a single-rule window is showing. Asked of the
-        // model rather than carried in the filter, a rule being on a channel of a
-        // port. A rule deleted from this window widens it (see `Msg::Remove`), so
-        // what is left here was deleted from somewhere else.
+        // **Which rules the window is narrowed to, where it is narrowed to any.**
+        // One rule named outright, or every rule that catches one device — which
+        // is a set, since a device is reached by rules written on any number of
+        // this desk's ports. Asked of the model rather than carried in the
+        // filter: a rule lives on a channel of a port, and which channel that is
+        // is the model's answer rather than the press's. A rule deleted from
+        // this window widens it (see `Msg::Remove`), so what is left here was
+        // deleted from somewhere else.
         let only = match filter {
             RulesFilter::Link(id) => match graph_links.get(&id) {
-                Some(gl) => Some((id, gl.port, gl.channel)),
+                Some(_) => Some(BTreeSet::from([id])),
                 None => {
                     return html! {
                         <p class="config-empty">{self.l10n.text("rules-no-port")}</p>
                     };
                 }
             },
-            _ => None,
+            RulesFilter::Device(node) => Some(self.catching(node, &graph_links)),
+            RulesFilter::All | RulesFilter::Port(_) => None,
         };
+
+        // The channels those rules stand on, which is what a narrowed window
+        // draws a section for.
+        let on = only.as_ref().map(|only| {
+            only.iter()
+                .filter_map(|id| graph_links.get(id))
+                .map(|gl| (gl.port, gl.channel))
+                .collect::<BTreeSet<_>>()
+        });
 
         // One section per channel of every port in scope, whether or not it has
         // any rules: a channel with none is exactly where one is most likely to
@@ -272,8 +286,11 @@ impl Component for Rules {
                 RulesFilter::Port(port) => p.id == port,
                 // One rule is one channel of one port, so the port's other
                 // channels are no more part of what was asked for than another
-                // port's are.
-                RulesFilter::Link(_) => only.is_some_and(|(_, port, _)| p.id == port),
+                // port's are — and a device answers the same way, over as many
+                // ports as its rules were written on.
+                RulesFilter::Link(_) | RulesFilter::Device(_) => on
+                    .as_ref()
+                    .is_some_and(|on| on.iter().any(|&(port, _)| port == p.id)),
             })
             .flat_map(|p| {
                 // Past the port's own width, as far as its rules reach: narrowing a
@@ -305,7 +322,9 @@ impl Component for Rules {
                     )
                 })
             })
-            .filter(|&(_, channel, ..)| only.is_none_or(|(_, _, on)| channel == on))
+            .filter(|&(port, channel, ..)| {
+                on.as_ref().is_none_or(|on| on.contains(&(port, channel)))
+            })
             .map(|(port, channel, label, direction, style, present)| {
                 self.section(
                     ctx,
@@ -315,7 +334,7 @@ impl Component for Rules {
                     style,
                     present,
                     &graph_links,
-                    only.map(|(id, ..)| RuleId::Link(id)),
+                    only.as_ref(),
                 )
             })
             .collect::<Vec<_>>();
@@ -361,6 +380,39 @@ impl Rules {
         }
     }
 
+    /// **Every rule that catches one device as the graph stands.**
+    ///
+    /// Read rather than recorded, which is the whole of what "references it"
+    /// can mean here: a rule is a set of conditions over what a port publishes,
+    /// so nothing in one names a device except by matching it. The same reading
+    /// `Rules::matches` does for one rule, asked of every rule against one
+    /// device's ports — so a rule catching the device by its node name and one
+    /// catching it by a property nobody thought of are both found.
+    fn catching(
+        &self,
+        node: GlobalId,
+        graph_links: &BTreeMap<GraphLinkId, GraphLink>,
+    ) -> BTreeSet<GraphLinkId> {
+        let nodes = self.global.graph_nodes().borrow();
+        let ports = self.global.graph_ports().borrow();
+
+        let Some(node) = nodes.get(&node) else {
+            return BTreeSet::new();
+        };
+
+        let published = ports
+            .values()
+            .filter(|port| port.node == node.id)
+            .map(|port| port.matched(node))
+            .collect::<Vec<_>>();
+
+        graph_links
+            .iter()
+            .filter(|(_, gl)| published.iter().any(|port| gl.rule.is_match(port)))
+            .map(|(&id, _)| id)
+            .collect()
+    }
+
     /// Write a rule back.
     fn set_rule(&self, id: RuleId, rule: Rule) {
         match id {
@@ -383,14 +435,14 @@ impl Rules {
         // Whether the port still has this channel; see the caller.
         present: bool,
         graph_links: &BTreeMap<GraphLinkId, GraphLink>,
-        only: Option<RuleId>,
+        only: Option<&BTreeSet<GraphLinkId>>,
     ) -> Html {
         let RuleTarget::Channel(port, channel) = target;
 
         let rows = graph_links
             .iter()
             .filter(|(_, gl)| gl.port == port && gl.channel == channel)
-            .filter(|&(&id, _)| only.is_none_or(|only| only == RuleId::Link(id)))
+            .filter(|&(&id, _)| only.is_none_or(|only| only.contains(&id)))
             .map(|(&id, gl)| self.rule_row(ctx, RuleId::Link(id), &gl.rule, gl.enabled, direction))
             .collect::<Vec<_>>();
 
@@ -429,44 +481,25 @@ impl Rules {
                         <span class={classes!("icon", arrow)} />
                         <span>{label.to_owned()}</span>
                     </Channel>
-
                     <span class="rules-direction fill">
                         {self.l10n.text(match direction {
                             Direction::Input => "rules-direction-input",
                             Direction::Output => "rules-direction-output",
                         })}
                     </span>
-
-                    // **A channel the port no longer has.** Its rules are kept
-                    // — that is what makes narrowing a port and widening it
-                    // again non-destructive — and they take effect the moment it
-                    // comes back. Said outright, because a section that looked
-                    // like every other one would be a rule that reads as in
-                    // force and is not.
                     if !present {
                         <span class="rules-absent" data-test="rules-absent">
                             {self.l10n.text("rules-channel-absent")}
                         </span>
                     }
 
-                    // Nothing is added to a channel that is not there: the
-                    // rule would be written for a press that cannot be made
-                    // sense of yet, and the channel has to come back before
-                    // anything on it can.
                     if only.is_none() && present {
-                        // **The machine's own hardware, beside the empty
-                        // rule.** A rule is text, and somebody who does not
-                        // know what their keyboard is called has nothing to
-                        // type; this writes the rule that names it. The empty
-                        // Add stays, because a rule that names something not
-                        // plugged in yet is the whole reason rules are text.
                         <midi_devices::AddDevice
                             port={port}
                             channel={channel}
                             rules={claimed.clone()}
                             test="rule-hardware"
                         />
-
                         <button
                             class="btn btn-primary"
                             title={self.l10n.text("rules-add-hint")}
@@ -478,7 +511,6 @@ impl Rules {
                         </button>
                     }
                 </div>
-
                 if rows.is_empty() && present {
                     <span class="form-hint">{self.l10n.text("rules-none")}</span>
                 } else {
@@ -568,17 +600,8 @@ impl Rules {
                         {oninput}
                         {onblur}
                         {onkeydown} />
-
                     {switch}
 
-                    // Ask for the links again: a link the daemon refused looks exactly
-                    // like one that was made, livemix hearing nothing back either way.
-                    //
-                    // Beside the switch rather than behind a menu: it is the
-                    // press to reach for when the match list below says a rule
-                    // reaches a port and the matrix does not show the link,
-                    // and that is a thing to try immediately rather than to go
-                    // looking for.
                     {reapply}
 
                     <button
@@ -590,13 +613,9 @@ impl Rules {
                         <span class="icon trash" />
                     </button>
                 </div>
-
                 {self.problem(&text, parsed.as_ref().err())}
                 {self.matches(ctx, id, parsed.as_ref().ok(), direction)}
 
-                // Nothing is wired while the switch is off, whatever the rule
-                // says, so it is worth saying outright rather than leaving the
-                // match list to be read as connections that exist.
                 if !enabled {
                     <span class="form-hint">{self.l10n.text("rules-disabled")}</span>
                 }
@@ -680,7 +699,6 @@ impl Rules {
                     {self.l10n.msg("rules-matches", &args([("count", count)]))}
                     <Help text={self.l10n.text("rules-matches-hint")} />
                 </span>
-
                 if count == 0 {
                     <span class="form-hint" data-test="rule-no-matches">
                         {self.l10n.text("rules-matches-none")}
