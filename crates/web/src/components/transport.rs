@@ -483,7 +483,7 @@ impl TransportBar {
             "midi-panic",
             self.l10n.text("transport-panic-hint"),
         )
-        .icon("hand-raised")
+        .icon("exclamation-circle")
         .address(
             ControlAddress::Global {
                 control: api::GlobalControl::MidiPanic,
