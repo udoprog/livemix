@@ -110,6 +110,9 @@ macro_rules! impl_writable {
         /// ```
         /// let mut pod = pod::array();
         #[doc = concat!(" pod.as_mut().write_struct(|st| st.write(", tuple_values!($($var),*), "))?;")]
+        ///
+        /// let mut pod = pod.as_ref();
+        /// let mut st = pod.read_struct()?;
         #[doc = concat!(" assert_eq!(st.read::<", tuple_types!($($var),*), ">()?, ", tuple_values!($($var),*), ");")]
         /// assert!(st.is_empty());
         /// # Ok::<_, pod::Error>(())
