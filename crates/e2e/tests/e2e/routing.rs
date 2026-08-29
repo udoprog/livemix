@@ -284,9 +284,13 @@ pub async fn a_pairing_with_no_route_is_drawn_and_greyed(
 /// on, since both directions stand on both axes: the two below are each axis's
 /// own side — what the rows route from, and what the columns route into.
 const FROM_INPUTS: &str = "[data-test='routing-from-inputs']";
+const FROM_OUTPUTS: &str = "[data-test='routing-from-outputs']";
 const FROM_BUSES: &str = "[data-test='routing-from-buses']";
+const FROM_CONTROL: &str = "[data-test='routing-from-control']";
+const TO_INPUTS: &str = "[data-test='routing-to-inputs']";
 const TO_OUTPUTS: &str = "[data-test='routing-to-outputs']";
 const TO_BUSES: &str = "[data-test='routing-to-buses']";
+const TO_DEVICES: &str = "[data-test='routing-to-devices']";
 
 /// The `Filters` section over the matrix, and the two groups in it: one per
 /// axis, told apart by the axis each narrows the way every other line of the
@@ -1219,4 +1223,80 @@ async fn named(driver: &TestDriver, line: &str, want: usize, after: &str) -> Res
             },
         )
         .await
+}
+
+/// **A column switch says what the rows have left it.** The columns are derived
+/// from the rows — narrow the rows to the machine and the only crossing left is
+/// a device meeting a livemix port on its input side — so every other column
+/// switch stands over a rectangle the model has already voided.
+///
+/// What is asserted here is the *conditional* case, and deliberately only that:
+/// a switch a different selection would bring back has to say so where it
+/// stands rather than by going. Nothing here presses or reads the control
+/// switch, whose permanent case is still a question about the model rather than
+/// about the bar.
+#[tracing::instrument(skip_all)]
+pub async fn a_column_switch_says_when_the_rows_can_no_longer_reach_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 1, 1).await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(DIRECT_CELL, 1).await?;
+
+    // A bar nobody has narrowed reaches the desk's own kinds, or everything
+    // below would be passing on a bar that was dead to begin with.
+    ensure!(
+        driver.find_one_by(TO_BUSES).await?.enabled().await?,
+        "a column switch was dead before the rows were narrowed"
+    );
+
+    ensure!(
+        driver.find_one_by(TO_OUTPUTS).await?.enabled().await?,
+        "a column switch was dead before the rows were narrowed"
+    );
+
+    // The rows down to the machine alone.
+    driver.press_nth(FROM_INPUTS, 0).await?;
+    driver.press_nth(FROM_OUTPUTS, 0).await?;
+    driver.press_nth(FROM_BUSES, 0).await?;
+    driver.press_nth(FROM_CONTROL, 0).await?;
+
+    // What a device can meet, and the whole of it: a livemix port standing on
+    // the side it shows the machine.
+    ensure!(
+        driver.find_one_by(TO_INPUTS).await?.enabled().await?,
+        "the one column a device can reach was refused"
+    );
+
+    // And what it cannot. A device against a bus, against another device, or
+    // against a port on the wrong side is voided outright, so each of these
+    // stands over a column with no crossing in it.
+    for empty in [TO_BUSES, TO_OUTPUTS, TO_DEVICES] {
+        ensure!(
+            !driver.find_one_by(empty).await?.enabled().await?,
+            "a column the rows cannot reach was left live: {empty}"
+        );
+    }
+
+    // **And the way back is the press that did it.** A switch disabled by the
+    // other axis is not one that has been spent: put a kind back on the rows and
+    // the columns it reaches answer again.
+    driver.press_nth(FROM_BUSES, 0).await?;
+
+    ensure!(
+        driver.find_one_by(TO_OUTPUTS).await?.enabled().await?,
+        "a column stayed dead after the rows could reach it again"
+    );
+
+    // A bus delivers into an output and into nothing else on this desk, so the
+    // switch beside it is still standing over voids.
+    ensure!(
+        !driver.find_one_by(TO_BUSES).await?.enabled().await?,
+        "a column the rows still cannot reach came back live"
+    );
+
+    Ok(())
 }

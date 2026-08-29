@@ -176,6 +176,7 @@ e2e::harness! {
         a_midi_port_survives_a_reload,
         every_line_of_the_matrix_carries_an_ellipsis,
         a_narrowed_matrix_offers_the_way_back_in_its_filter_run,
+        a_column_switch_says_when_the_rows_can_no_longer_reach_it,
         a_controller_is_made_empty_and_given_its_ports,
     },
     rules::{
