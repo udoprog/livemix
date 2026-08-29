@@ -1,8 +1,9 @@
-use api::Color;
+use api::{Color, Style};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::l10n::L10n;
+use crate::ui::random_u64;
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
@@ -19,7 +20,8 @@ pub(crate) struct Props {
 /// what `<input type="color">` falls back to on its own.
 const UNCHOSEN: Color = Color::new(0, 0, 0, 0xff);
 
-/// A colour swatch with a button that puts it back to [`Color::EMPTY`].
+/// A colour swatch, a die that draws one, and a button that puts it back to
+/// [`Color::EMPTY`].
 #[function_component]
 pub(crate) fn ColorInput(props: &Props) -> Html {
     let l10n = use_context::<L10n>().expect("missing l10n");
@@ -60,6 +62,17 @@ pub(crate) fn ColorInput(props: &Props) -> Html {
         })
     };
 
+    // Rolled through `Style::seeded`, which is where every colour the desk picks
+    // for itself comes from, so a drawn one is one of that same run. The ink is
+    // left alone: `of_hue` picks its lightness to be read through `Style::INK`.
+    let onroll = {
+        let onchange = props.onchange.clone();
+
+        Callback::from(move |_: MouseEvent| {
+            onchange.emit(Style::seeded(random_u64()).color);
+        })
+    };
+
     let onclear = {
         let onchange = props.onchange.clone();
 
@@ -95,6 +108,17 @@ pub(crate) fn ColorInput(props: &Props) -> Html {
                 onclick={onopen}
                 {onchange}
                 title={props.title.clone()} />
+            // Beside the picker rather than after the way back, since drawing a
+            // colour and choosing one are the two ways this arrives at one and
+            // clearing is the way out of either.
+            <button
+                type="button"
+                class="btn"
+                onclick={onroll}
+                title={l10n.text("colour-random")}
+            >
+                <span class="icon dice" />
+            </button>
             // A button, because it is pressed: a `<span>` with an `onclick` is
             // a control Tab never lands on and Enter does nothing to.
             <button

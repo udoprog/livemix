@@ -989,6 +989,7 @@ config-remove-cascade = Removing a { $noun } takes its routes and its plugin cha
 config-trim-reset = Click to reset to 0 dB
 colour-none = No colour to clear
 colour-clear = Clear this colour
+colour-random = Draw a colour at random
 # The button joined to a text field that has a default (`components::TextInput`),
 # said for the fields whose default needs no explaining of its own.
 input-reset-none = Nothing to give up: this is already at its default
