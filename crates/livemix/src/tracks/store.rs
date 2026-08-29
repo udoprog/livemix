@@ -918,6 +918,17 @@ fn reap(shared: &Shared, pass: api::RetiredPass) -> Result<()> {
             name.to_owned()
         };
 
+        // **And only files livemix wrote**, which the extension does not say.
+        // The tracks directory is a setting: point it at a folder that already
+        // holds audio and every `.wav` in it is a file nothing here names,
+        // which is the whole of the test this pass applies. See
+        // `file::is_livemix_stem`.
+        let stem = wav.trim_end_matches(&wav_suffix);
+
+        if !file::is_livemix_stem(stem) {
+            continue;
+        }
+
         if named.contains(&wav) {
             continue;
         }
@@ -1796,6 +1807,39 @@ mod tests {
         assert_eq!(retired[0].file, file::wav_name(&orphan));
         assert_eq!(retired[0].reason, api::RetiredReason::Unnamed);
         assert_eq!(retired[0].pass, api::RetiredPass::AfterRecording);
+
+        Ok(())
+    }
+
+    /// **Audio livemix did not write is not the pass's to touch.**
+    ///
+    /// The tracks directory is a setting. Point it at a folder that already
+    /// holds audio and every file in it is one nothing here names, which is
+    /// precisely the test the pass applies — so the whole folder went on the
+    /// next stop of record. The extension was the only guard and it is not one:
+    /// what makes a file livemix's is the name it wrote.
+    #[tokio::test]
+    async fn audio_livemix_did_not_write_is_left_alone() -> anyhow::Result<()> {
+        let rig = Rig::new()?;
+        let state = rig.shared.shared();
+        let files = state.track_files();
+
+        // A bounce, somebody's samples, a take from another program: none of
+        // them wearing the stamp livemix names its own takes with.
+        for name in ["mixdown.wav", "kick.wav", "20260829T120000-nonsense.wav"] {
+            files.storage().write(&files.directory().join(name), b"x")?;
+        }
+
+        rig.store.reap(api::RetiredPass::Startup).await?;
+
+        let left = files.storage().list(files.directory())?;
+
+        assert_eq!(left.len(), 3, "somebody else's audio was taken: {left:?}");
+
+        assert!(
+            crate::tracks::retired::list(files.storage(), files.directory())?.is_empty(),
+            "nothing of somebody else's should have been set aside"
+        );
 
         Ok(())
     }

@@ -348,6 +348,41 @@ impl PeakWriter {
     }
 }
 
+/// **Whether a stem is one livemix wrote**, which is the shape [`stem`] makes:
+/// a sortable stamp, a dash, and the recording's own identifier.
+///
+/// **What the reaping pass is allowed to touch.** It went by extension alone,
+/// so pointing the tracks directory at a folder that already held audio — a
+/// bounce folder, somebody's samples — made every `.wav` in it something the
+/// pass would collect on the next stop of record. Nothing names those files
+/// because nothing here ever wrote them, which is exactly the test the pass was
+/// applying.
+///
+/// A file livemix wrote and then lost the row for still matches, which is the
+/// case the pass is *for*.
+pub(crate) fn is_livemix_stem(stem: &str) -> bool {
+    let Some((stamp, id)) = stem.split_once('-') else {
+        return false;
+    };
+
+    let stamp = stamp.as_bytes();
+
+    // `YYYYMMDDThhmmss`, and nothing else of that length would parse as one.
+    if stamp.len() != 15 || stamp[8] != b'T' {
+        return false;
+    }
+
+    if !stamp
+        .iter()
+        .enumerate()
+        .all(|(at, byte)| at == 8 || byte.is_ascii_digit())
+    {
+        return false;
+    }
+
+    id.parse::<RecordingId>().is_ok()
+}
+
 /// The stem a recording started at `started` is written under.
 pub(crate) fn stem(started: u64, id: RecordingId) -> String {
     // Written out rather than reached for a date library, because what is wanted
