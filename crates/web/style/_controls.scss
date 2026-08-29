@@ -226,7 +226,22 @@ menu row > .rotary {
 //
 // `row-fitted` already says this for the blocks that stand in a `row`; this says
 // it for the ones that are a row by themselves.
-menu menu-group > block {
+//
+// **The second selector is what makes the first one true, and it is not
+// redundant.** What this is actually fighting is `.fill`, which is `flex: 1` —
+// basis zero, so it overrides the block's own height on the column's main axis.
+// A single class outranks any number of type selectors, so `menu menu-group >
+// block` at (0,0,3) *loses* to `.fill` at (0,1,0); naming `.fill` here takes it
+// to (0,1,2) and wins. The rule this replaced was `.context-menu .menu-list >
+// block`, two classes, which won by accident of how it was written -- so the
+// rename to element selectors silently reintroduced the very bug the comment
+// above describes, and it came back as Import at 25px against its neighbours'
+// 32px.
+//
+// `.fill` means "take a share of the *row*". In a column it is sizing the wrong
+// axis, and a `menu-group` has to say so.
+menu menu-group > block,
+menu menu-group > block.fill {
     flex: 0 0 auto;
 }
 
