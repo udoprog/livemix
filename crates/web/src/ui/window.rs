@@ -61,6 +61,10 @@ pub(crate) struct RoutingFilter {
     pub(crate) to: PortId,
     pub(crate) bus: Option<BusId>,
     pub(crate) effect: Option<(ChainHost, PluginId)>,
+    /// The node a window is narrowed to, which is what a device row is pressed
+    /// for. Kept as the node's own id rather than as an `Endpoints`, since a
+    /// device is narrowed to whole and its ports are how far it is opened out.
+    pub(crate) device: Option<GlobalId>,
 }
 
 /// Which side of the routing matrix a filter is about: what runs down the left,
@@ -1519,6 +1523,10 @@ impl StoredFilter {
             to: self.to.and_then(|id| id.parse().ok()).unwrap_or_default(),
             bus: self.bus.and_then(|id| id.parse().ok()),
             effect: self.effect.and_then(StoredEffect::into_target),
+            // Not stored. A device is the machine's and may not be plugged in
+            // next time, so a window narrowed to one comes back showing the
+            // matrix rather than showing nothing and saying why.
+            device: None,
         }
     }
 }
@@ -3902,6 +3910,7 @@ impl WindowManager {
             WindowKind::Routing(filter) => html! {
                 <Routing
                     ready={ctx.props().ready}
+                    filter_device={filter.device}
                     filter_from={filter.from}
                     filter_to={filter.to}
                     filter_bus={filter.bus}
@@ -6683,6 +6692,7 @@ mod tests {
                 to: PortId::new(2),
                 bus: Some(BusId::new(3)),
                 effect: None,
+                device: None,
             }),
             // The effect a routing window can be narrowed to, which is the
             // window the sidechain grids became.

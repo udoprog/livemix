@@ -697,6 +697,9 @@ pub(crate) struct Props {
     pub(crate) filter_to: PortId,
     #[prop_or_default]
     pub(crate) filter_bus: Option<BusId>,
+    /// The device the window is narrowed to, if it is narrowed to one.
+    #[prop_or_default]
+    pub(crate) filter_device: Option<GlobalId>,
     #[prop_or_default]
     pub(crate) filter_effect: Option<(ChainHost, PluginId)>,
     #[prop_or_default]
@@ -808,6 +811,7 @@ impl Component for Routing {
             filter_from,
             filter_to,
             filter_bus,
+            filter_device,
             filter_effect,
             kinds,
             onkinds: _,
@@ -831,6 +835,7 @@ impl Component for Routing {
             || *filter_from != old.filter_from
             || *filter_to != old.filter_to
             || *filter_bus != old.filter_bus
+            || *filter_device != old.filter_device
             || *filter_effect != old.filter_effect
             || *kinds != old.kinds
     }
@@ -1473,11 +1478,15 @@ impl Routing {
         // ports and left the buses and the machine standing beside it, so a
         // window narrowed to `input1` still drew most of a matrix and read as
         // not having filtered at all.
-        let only = !props.filter(axis).is_empty() || props.filter_bus.is_some();
+        let only = !props.filter(axis).is_empty()
+            || props.filter_bus.is_some()
+            || props.filter_device.is_some();
 
-        let mut devices = match only {
+        // A device narrowing is the one that leaves the devices standing: it is
+        // what is being singled out rather than what is being hidden.
+        let mut devices = match only && props.filter_device.is_none() {
             true => Vec::new(),
-            false => self.device_runs(graphs, axis),
+            false => self.device_runs(ctx, graphs, axis),
         };
 
         let met = !devices.is_empty();
@@ -1648,7 +1657,9 @@ impl Routing {
     /// stands for the whole of it, and a tick against it wires every port it
     /// publishes by the natural fold. Opened, it is a line per port under a head
     /// naming the device once.
-    fn device_runs(&self, graphs: &Graphs<'_>, axis: RoutingAxis) -> Vec<Run> {
+    fn device_runs(&self, ctx: &Context<Self>, graphs: &Graphs<'_>, axis: RoutingAxis) -> Vec<Run> {
+        let narrowed = ctx.props().filter_device;
+
         // No switch of its own. What a device carries is the only question the
         // bar asks about one, and a device left with no lines is dropped with
         // the rest, so both signals off is already no devices.
@@ -1675,6 +1686,12 @@ impl Routing {
         });
 
         for (id, mut node_ports) in nodes {
+            // Narrowed to one device shows that device, as narrowing to a port
+            // shows that port.
+            if narrowed.is_some_and(|only| only != id) {
+                continue;
+            }
+
             let node = &graphs.nodes[&id];
 
             node_ports.sort_by_key(|port| port.label());
@@ -1749,10 +1766,14 @@ impl Routing {
                 // would otherwise be a bare port name belonging to nobody.
                 // Collapsed, the one line already says the device.
                 head: opened,
-                // There is no window narrowed to one device: what a device is
-                // wired to is this matrix, and narrowing to it would be the same
-                // matrix with one row.
-                filter: None,
+                // **Narrowed to like anything else with a name.** It used to
+                // be that a device could not be, so pressing one did nothing
+                // while pressing a port beside it worked, which read as the
+                // press being broken rather than as the kind being exempt.
+                filter: Some(RoutingFilter {
+                    device: Some(id),
+                    ..RoutingFilter::default()
+                }),
                 channels: Opener {
                     what: Opened::Node { id },
                     open: opened,
@@ -3070,7 +3091,9 @@ impl Routing {
         // matrix is read across from.
         let narrowed = !props.filter(axis).is_empty()
             || (matches!(axis, RoutingAxis::From)
-                && (props.filter_bus.is_some() || props.filter_effect.is_some()));
+                && (props.filter_bus.is_some()
+                    || props.filter_effect.is_some()
+                    || props.filter_device.is_some()));
 
         // **What it is narrowed to, named.** A window showing one row of a
         // matrix that usually has ten is the same window, and nothing on the bar
@@ -3208,6 +3231,18 @@ impl Routing {
             let buses = self.global.buses().borrow();
             let bus = buses.get(&bus)?;
             return Some((bus.name.clone(), bus.style));
+        }
+
+        // A device is named as the matrix names it, which is this desk's word
+        // for it rather than the one the machine publishes.
+        if let Some(id) = props.filter_device {
+            let nodes_ref = self.global.graph_nodes().borrow();
+            let node = nodes_ref.get(&id)?;
+            let published = node.name().unwrap_or_default();
+            return Some((
+                nodes::label(&self.global, published, &node.label()),
+                Style::EMPTY,
+            ));
         }
 
         // An effect is named by the channel it runs on, which is what it is
