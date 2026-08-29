@@ -1290,9 +1290,15 @@ window-resize-stack = Drag to divide the dock between these panels
 
 ## Routing and graph windows (routing.rs, graph_links.rs)
 
+# The section over the matrix holding the switches for both axes. It names what
+# the switches under it do; which axis each group of them narrows is said by the
+# group, in the same two words the grid heads its axes with.
+routing-filters = Filters
+
 # The two corners of the routing matrix, which is one rectangle holding every
 # source against every destination: what runs down the side, and what runs
-# across the top.
+# across the top. They head the axes on the grid, and name the two groups of
+# filters over it.
 matrix-from = From
 matrix-to = To
 routing-only = Open a window showing only the routes related to `{ $name }`

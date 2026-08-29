@@ -54,71 +54,73 @@
     gap: $padding;
 }
 
-// How much of the graph a matrix is drawing.
+// How much of the graph a matrix is drawing: a section of its own over the
+// matrix, holding both axes' switches.
 //
-// **It stands on the axis it narrows, snug with the first thing on it.** It was
-// one bar over the whole matrix, so which run decided the rows and which the
-// columns was said only by the word heading it: a legend to be read, over the
-// one drawing whose two axes are the whole of what it is read by. And it was as
-// far from what it decides as the header is deep — the row filter above the
-// column names, the band of presses and only then the first row. So each run is
-// a cell of the grid in the last band before its axis begins: the row filter
-// directly over the first row, the column filter beside the first column.
+// **It was fitted into the corner of the grid, and both runs paid for it.** The
+// corner is the one block belonging to neither axis, so it was the only room
+// there was — and the room decided everything about what went in it. The column
+// run stood on its side, because it stood against the turned names of the
+// columns. The row run was capped at the width of the block of names, because a
+// run wider than that widens the block every row of the matrix is read from.
+// Neither could carry the word for what it was.
 //
-// Both matrices draw it, and the run for a side is the same control in both:
-// the routing matrix's three kinds down each axis, and the patchbay's two
-// signals down its external side. What differs is what is in the run, which is
-// as it should be — the same question asked of different things.
+// Above the grid none of that applies. Both groups run across, the section can
+// say what it is, and what a group is allowed to be is decided by what is in it
+// rather than by the cell it was squeezed into.
 //
-// Laid across rather than stacked, and no padding of its own: what it stands in
-// is a cell of a grid that already spaces its cells, and a run of glyphs on one
-// line is what fits in the corner of a matrix.
-.matrix-filters {
+// Centred over the matrix, which is itself centred in whatever room the window
+// gives it: the section is read with the grid under it and a bar hard against
+// the near edge of a centred drawing belongs to the window instead.
+.matrix-filter-bar {
     display: flex;
     flex-direction: row;
     flex-wrap: wrap;
-    align-items: flex-end;
+    align-items: center;
+    justify-content: center;
+    gap: $padding $padding-lg;
+
+    width: max-content;
+    max-width: 100%;
+    margin-inline: auto;
+    margin-block-end: $padding;
+
+    // The size the grid under it is written at, so the section reads as part of
+    // the same drawing rather than as a bar the window put there.
+    font-size: $font-size-detail;
+}
+
+// What the switches under it are. An annotation and not a heading: it names a
+// run of controls, and the two words that matter in this section are the ones
+// on the groups.
+.matrix-filter-bar-name {
+    color: $heading-color;
+    font-size: $font-size-note;
+    font-weight: bold;
+    white-space: nowrap;
+    user-select: none;
+}
+
+// One axis's switches, with the word for that axis leading them. Laid across,
+// and the whole group on one line: it is read from its own word outwards, the
+// way the axis it decides is read from the word at the head of the grid.
+.matrix-filter-group {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
     gap: $padding-sm;
 }
 
-// **Said with both classes, and that is not decoration.** The run is a cell of
-// the grid, and `.matrix-cell` lays a cell's contents down a column and centres
-// them — one class, further down this file, and so the winner of every tie. A
-// run of filters written at one class is a run that quietly stacks.
-.matrix-cell.matrix-filters {
-    flex-direction: row;
-    align-items: flex-end;
-}
-
-// **The run about the rows ends where the rows do.** It spans the block of
-// names, which is as wide as the longest name in the matrix, and a run adrift in
-// the middle of that is a control belonging to nothing. Against the ticks, which
-// is the edge every row of the matrix begins at.
-.matrix-filters,
-.matrix-cell.matrix-filters-side {
-    justify-content: flex-end;
-}
-
-// And the other way round where the names follow the ticks (the Outputs
-// patchbay), since the rows there begin at the other end of the block.
-.matrix-end .matrix-cell.matrix-filters-side {
-    justify-content: flex-start;
-}
-
-// The run about the columns, in the row that names them: hard against the corner
-// so it reads as leading the names beside it rather than sitting in the middle
-// of the block of row names it happens to stand in.
-//
-// **And it runs down, because a turned run laid across is four lines of
-// writing.** Every press on this axis is turned, so the direction the run flows
-// in turns with them: side by side on screen they stood as four parallel columns
-// of text — the three kinds and the word for the axis, each its own line, in a
-// block as wide as all of them together. Stacked, they are one line read the way
-// the column names beside them are read, and the whole run is one press wide.
-.matrix-cell.matrix-filters-col {
-    flex-direction: column;
-    align-items: flex-end;
-    justify-content: flex-end;
+// The axis word at the head of a group. It is the same word as the one on the
+// grid and deliberately not the same chip: `.matrix-axis` is a head *of the
+// grid*, sized and filled to stand among the names, and a second one up here
+// would read as a third axis rather than as a label on a run of switches.
+.matrix-filter-group-name {
+    color: $hint-color;
+    font-weight: bold;
+    white-space: nowrap;
+    user-select: none;
 }
 
 // One filter: a glyph, the word for it cut short, and its state. Every one of
@@ -173,27 +175,6 @@
         opacity: 1;
     }
 
-    // **A filter on the column axis stands on its side, as everything on that
-    // axis does.** The names over the ticks are turned and so is the word for
-    // the axis at the end of this run; three horizontal chips among them read as
-    // belonging to the row block they happen to overlap rather than to the
-    // columns they decide. The writing mode turns the run inside the press as
-    // well, so the glyph stands over the word rather than beside it.
-    &.turned {
-        @include vertical-text;
-
-        width: 1.75em;
-        height: auto;
-        padding: $padding-xs 0;
-
-        // Sized across the run rather than along it, which is what a turn swaps
-        // over: what the press is measured by is now its width.
-        > .icon {
-            height: auto;
-            width: 70%;
-        }
-    }
-
     // What says the kind is on show, which is the same fill `.form-toggle.active`
     // uses: one vocabulary for a control that is switched on.
     &.active {
@@ -208,11 +189,6 @@
     // holds nothing, so it wears no abbreviation and can never be `.active`.
     // Square, so a run of states and an act is not a run with one wider chip on
     // the end of it.
-    //
-    // **Written after `.turned` and so the winner of that tie**, which is why it
-    // says the square both ways round rather than only the width: the column
-    // axis's run is turned, and a bare `padding: 0` here would take the turned
-    // press's block padding with it and leave a glyph with nothing around it.
     &.matrix-filter-act {
         width: 1.75em;
         height: 1.75em;
@@ -697,11 +673,25 @@
     }
 }
 
-// **There is no corner cell any more.** It was the one cell belonging to
-// neither axis, and what it held — the word an axis is read under — now stands
-// at the end of that axis's own run of filters, where it is against the first
-// column it heads rather than adrift in a corner as wide as the longest name in
-// the matrix. See `.matrix-filters`.
+// **The corner holds the two axis words and nothing else.** It is the one block
+// belonging to neither axis, and it was made to hold the filters as well —
+// which is what pushed each word out to the end of a run rather than letting it
+// head the axis it names. With the switches gone to the section above, each word
+// takes the cell its axis's run held: against the first row it heads, and
+// against the first column, which is where each of them says something.
+//
+// The cell is what places the word; the word itself is `.matrix-axis` below and
+// is the same chip wherever an axis is named.
+.matrix-cell.matrix-axis-cell {
+    align-items: flex-end;
+}
+
+// The word over the columns takes the depth of both header rows, so it is set at
+// the foot of them, where the ticks begin, rather than floating in the middle of
+// a block two rows deep.
+.matrix-cell.matrix-axis-col {
+    justify-content: flex-end;
+}
 
 // The word for an axis: which one a cell stands at the head of. One element for
 // it, because the

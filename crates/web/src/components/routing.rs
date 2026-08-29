@@ -1135,14 +1135,13 @@ impl Component for Routing {
                 {run_cell()}
                 {name_cell()}
 
-                // Which kinds the columns are, and the turned word they are read
-                // under, filling the corner rather than standing in a column of
-                // its own: the cell takes the column the row presses stand in and
-                // spans this row and the band under it, so the run is as deep as
-                // the columns it decides and ends where the ticks begin. A column
-                // to itself would have been the same run over a gap running the
-                // whole depth of the matrix. See [`Routing::filters`].
-                {self.filters(ctx, RoutingAxis::To)}
+                // The turned word the columns are read under, filling the corner
+                // rather than standing in a column of its own: the cell takes
+                // the column the row presses stand in and spans this row and the
+                // band under it, so the word stands against the columns it heads
+                // for the whole of their depth and ends where the ticks begin.
+                // See [`Routing::axis_word`].
+                {self.axis_word(RoutingAxis::To)}
 
                 {for destinations.iter().map(|run| html! {
                     <>
@@ -1161,10 +1160,10 @@ impl Component for Routing {
         let column_acts = html! {
             <section class="matrix-row">
 
-                // The last band before the rows begin, so which kinds the rows
-                // are is said directly over the first of them; see
-                // [`Routing::filters`].
-                {self.filters(ctx, RoutingAxis::From)}
+                // The last band before the rows begin, so the word the rows are
+                // read under stands directly over the first of them; see
+                // [`Routing::axis_word`].
+                {self.axis_word(RoutingAxis::From)}
 
                 {for destinations.iter().map(|run| self.acts(ctx, run, RoutingAxis::To))}
                 {spacer()}
@@ -1247,6 +1246,11 @@ impl Component for Routing {
                         test="routing-empty"
                     />
                 }
+
+                // Over the matrix and outside it: what the window is showing is
+                // asked of both axes at once, and neither axis of the grid is
+                // where that question belongs. See [`Routing::filter_bar`].
+                {self.filter_bar(ctx)}
 
                 <section
                     class="matrix"
@@ -2695,35 +2699,24 @@ impl Routing {
 
     /// Which kinds of thing one axis of this window is drawing the routes of.
     ///
-    /// **A cell of the grid against the run it narrows, not a bar over the
-    /// matrix.** It was one row across the whole width, above every head and
-    /// every name: a filter placed where it filters nothing, as far from the
-    /// first row it decides as the header is deep. So the row filter stands in
-    /// the last band before the rows begin and the column filter beside the
-    /// first column name, each one snug with what it narrows.
+    /// **One group of the `Filters` section over the matrix**, named by the
+    /// axis it narrows. Each axis keeps its own switches, so the two groups are
+    /// one question asked twice rather than one run of six.
     ///
     /// **And it is a run of glyphs.** Every toggle wore an eye and a word, so
     /// three of them were as wide as the names underneath and set the width of
     /// the block that names the rows; the eye said what the fill already says.
-    /// One icon apiece leaves the run about as wide as a single name, which is
-    /// what fits in the corner of a matrix.
+    /// One icon apiece and about three letters is a group read across in a
+    /// line.
     ///
-    /// **The word for the axis is in the cell, at the end of the run.** Either
-    /// axis is read from its own word outwards, and a run that stops short of it
-    /// — the column filter ended at the block of names while the turned `To`
-    /// stood a column further over, against the ticks — reads as a control
-    /// belonging to the empty corner it floats in rather than to the axis it
-    /// decides.
+    /// **Nothing in it is turned.** The `To` run stood on its side because it
+    /// stood against the columns it decided; above the matrix both groups run
+    /// across, and the only thing still written the way its axis is read is the
+    /// `To` word left behind on the grid. See [`Routing::axis_word`].
     fn filters(&self, ctx: &Context<Self>, axis: RoutingAxis) -> Html {
         let props = ctx.props();
         let kinds = props.kinds;
         let link = ctx.link();
-
-        // Everything on the column axis is written the way that axis is read, the
-        // turned `To` at the end of this very run included; a filter left
-        // horizontal among them is the one thing on that side standing the wrong
-        // way up.
-        let turned = matches!(axis, RoutingAxis::To).then_some("turned");
 
         let kind = |which: RoutingKind| {
             let shown = kinds.shows(axis, which);
@@ -2732,7 +2725,7 @@ impl Routing {
             html! {
                 <button
                     type="button"
-                    class={classes!("matrix-filter", turned, shown.then_some("active"))}
+                    class={classes!("matrix-filter", shown.then_some("active"))}
                     data-test={which.test(axis)}
                     aria-pressed={shown.to_string()}
                     title={self.l10n.text(which.key(axis))}
@@ -2769,7 +2762,7 @@ impl Routing {
             html! {
                 <button
                     type="button"
-                    class={classes!("matrix-filter", turned, shown.then_some("active"))}
+                    class={classes!("matrix-filter", shown.then_some("active"))}
                     data-test={which.test(axis)}
                     aria-pressed={shown.to_string()}
                     title={self.l10n.text(which.key())}
@@ -2807,7 +2800,7 @@ impl Routing {
             html! {
                 <button
                     type="button"
-                    class={classes!("matrix-filter", "matrix-filter-act", turned)}
+                    class="matrix-filter matrix-filter-act"
                     data-test="routing-clear-filter"
                     title={self.l10n.text("window-clear-filter")}
                     onclick={link.callback(|_: MouseEvent| {
@@ -2819,41 +2812,88 @@ impl Routing {
             }
         });
 
-        // **The two of them fill the corner between them**, which is the block
-        // the header rows and the columns of names cross in and the one part of
-        // the grid belonging to neither axis. The row filter takes the names, in
-        // the band directly above the first source row; the column filter takes
-        // the column beside them and the depth of both header rows, so it stands
-        // against the columns it decides for the whole of their depth and ends
-        // where the ticks begin.
-        let (class, style) = match axis {
-            RoutingAxis::From => ("matrix-filters-side", "grid-column: 1 / 3;"),
-            RoutingAxis::To => ("matrix-filters-col", "grid-row: span 2;"),
+        // **Named by the axis it narrows, in the word the grid heads that axis
+        // with.** The same word twice is wanted here: on the grid it says which
+        // run is which, and here it says which run this group decides. A group
+        // of switches with no name is one the reader has to press to find the
+        // meaning of.
+        let name = match axis {
+            RoutingAxis::From => "matrix-from",
+            RoutingAxis::To => "matrix-to",
         };
 
         html! {
-            <section
-                class={classes!("matrix-cell", "matrix-filters", class)}
-                {style}
-                data-test="routing-filter-side"
+            <div
+                class="matrix-filter-group"
+                data-test="routing-filters"
                 data-axis={axis.test()}
             >
-                // `From` leads its run and `To` closes it, each on the side its
-                // own axis is read from: the rows run left to right out of the
-                // word, and the columns run down out of it.
-                if matches!(axis, RoutingAxis::From) {
-                    <span class="matrix-axis">{self.l10n.text("matrix-from")}</span>
-                }
+                <span class="matrix-filter-group-name">{self.l10n.text(name)}</span>
 
                 {for RoutingKind::ALL.into_iter().map(kind)}
                 {for RoutingSignal::ALL.into_iter().map(signal)}
                 {clear}
+            </div>
+        }
+    }
 
-                // `To` reads the way its axis does: turned, and standing at the
-                // end of the run against the first column it heads.
-                if matches!(axis, RoutingAxis::To) {
-                    <span class="matrix-axis turned">{self.l10n.text("matrix-to")}</span>
-                }
+    /// **What this window is showing, on both axes, in one place over the
+    /// matrix.**
+    ///
+    /// The two runs were fitted into the corner of the grid, that being the one
+    /// block belonging to neither axis and so the only room there was for them.
+    /// Fitting them there is what each of them paid for: the column run stood on
+    /// its side, the row run was capped at the width of the block of names, and
+    /// neither could carry so much as the word for what it was. A section of its
+    /// own is answerable to nothing but what is in it, and both groups run the
+    /// same way in it.
+    ///
+    /// **The words the axes are read by did not come with them.** They stay at
+    /// the head of the grid, which is the only place they say anything; see
+    /// [`Routing::axis_word`].
+    fn filter_bar(&self, ctx: &Context<Self>) -> Html {
+        html! {
+            <section class="matrix-filter-bar" data-test="routing-filter-bar">
+                <span class="matrix-filter-bar-name">
+                    {self.l10n.text("routing-filters")}
+                </span>
+
+                {self.filters(ctx, RoutingAxis::From)}
+                {self.filters(ctx, RoutingAxis::To)}
+            </section>
+        }
+    }
+
+    /// The word one axis of the grid is read by, at the head of that axis.
+    ///
+    /// **It stayed behind when the switches left.** A matrix is read by finding
+    /// the cell two names meet at, and which of the two runs is the sources and
+    /// which the destinations is said by these two words and by nothing else on
+    /// the grid. Carried up into the section above they would name a group of
+    /// switches instead of the axis they are the only label for.
+    ///
+    /// Each takes the cell its axis's run of filters used to hold: `From` the
+    /// band of names directly over the first source row, `To` the column beside
+    /// them for the depth of both header rows, so it ends where the ticks begin.
+    fn axis_word(&self, axis: RoutingAxis) -> Html {
+        let (key, class, style, turned) = match axis {
+            RoutingAxis::From => (
+                "matrix-from",
+                "matrix-axis-side",
+                "grid-column: 1 / 3;",
+                None,
+            ),
+            RoutingAxis::To => (
+                "matrix-to",
+                "matrix-axis-col",
+                "grid-row: span 2;",
+                Some("turned"),
+            ),
+        };
+
+        html! {
+            <section class={classes!("matrix-cell", "matrix-axis-cell", class)} {style}>
+                <span class={classes!("matrix-axis", turned)}>{self.l10n.text(key)}</span>
             </section>
         }
     }
