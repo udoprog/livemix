@@ -13,6 +13,7 @@
 //! - [`binding`] is what a mixer does with the number once it has one.
 
 pub mod binding;
+pub mod display;
 pub mod mcu;
 pub mod message;
 
