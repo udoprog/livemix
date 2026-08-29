@@ -52,11 +52,6 @@ pub(crate) fn demo(name: &str) -> Option<Html> {
     match name {
         "routing" => Some(html! { <RoutingDemo /> }),
         "rules" => Some(html! { <RulesDemo /> }),
-        // **The same demo under both names.** The patchbay is the routing
-        // matrix now, so a page asking for one gets the other -- kept as a
-        // second name rather than removed because the help prose still writes
-        // the fence that way, and rewriting that prose is its own pass.
-        "patchbay" => Some(html! { <RoutingDemo /> }),
         "inspector" => Some(html! { <InspectorDemo /> }),
         _ => None,
     }
@@ -97,7 +92,7 @@ fn graph(global: &Global) {
                 // to a line — *Scarlett 2i2 USB Analog Stereo*, *Family 17h/19h
                 // HD Audio Controller Analog Stereo*. A demo whose names are all
                 // one word is one that looks nothing like the machine it is
-                // teaching, and it is the one place the patchbay's cap on how
+                // teaching, and it is the one place the matrix's cap on how
                 // wide a name may be can be seen doing anything.
                 ("node.description", "Scarlett 2i2 USB Analog Stereo"),
                 ("media.class", "Audio/Source"),
@@ -199,7 +194,7 @@ fn graph(global: &Global) {
     }
 
     // **And one pairing wired by something that is not livemix**, so the
-    // patchbay's third state is on the page that explains it. A rule is what the
+    // matrix's third state is on the page that explains it. A rule is what the
     // manual is teaching, and the case a reader most needs to recognise is the
     // one where the signal really is travelling and nothing here asked for it:
     // Firefox's left channel into the first strip, as a patchbay or `pw-link`

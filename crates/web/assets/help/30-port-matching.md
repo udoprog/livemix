@@ -48,7 +48,7 @@ rules
 ## Where the answer shows up
 
 A rule is not a setting that sits somewhere: what it *is* is a link on the
-patchbay, made when something the rule names appears and taken down when it goes.
+matrix, made when something the rule names appears and taken down when it goes.
 This is the same made-up machine, wired to livemix's inputs, which is the side the
 examples above are written in, since a rule naming Firefox is a rule about
 something feeding livemix.
@@ -64,7 +64,7 @@ strip puts FL on the left and FR on the right, and either side standing alone
 reaches the whole of the other. Open a side to be exact about it.
 
 ```livemix
-patchbay
+routing
 ```
 
 A **question mark** is a third answer, and the one worth knowing: something that
@@ -93,7 +93,7 @@ out that a pattern has a typo in it.
 A rule can be turned off without being unwritten, and removing it removes every
 link it made.
 
-The patchbay matrix is still there and still ticks one cell at a time: a press
+The matrix is still there and still ticks one cell at a time: a press
 on an empty cell writes the rule that names exactly that port
 (`node.name = "…" and port.name = "…"`), and a press on a cell it wrote takes it
 away again. A cell reached by a *broader* rule is drawn differently and does not

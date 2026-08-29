@@ -97,7 +97,7 @@ can be mapped against a wire. Sharing carries the *device*, which is the only
 form a mapping can name. It is also one-to-many: two mixers can listen to one
 surface, which is the point on a desk with a monitor engineer on it.
 
-Sharing is for surfaces. An instrument crossing a link is wired in the patchbay
+Sharing is for surfaces. An instrument crossing a link is wired in the matrix
 instead — see [Peers](peers) — because its notes are a signal and a signal has
 somewhere to arrive already.
 

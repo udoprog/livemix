@@ -621,7 +621,7 @@ pub async fn a_rule_tried_in_the_inspector_is_given_to_a_channel(
     driver.wait_count(wired, 0).await?;
 
     // And that press writes. What it wrote is a rule on a channel, which shows
-    // up in the rules window and on the patchbay and nowhere in here — so the
+    // up in the rules window and on the matrix and nowhere in here — so the
     // row it was pressed on says so, the way the windows menu's does for a mixer
     // handed to another session.
     driver.press_nth(sides, 0).await?;
@@ -635,13 +635,13 @@ pub async fn a_rule_tried_in_the_inspector_is_given_to_a_channel(
     Ok(())
 }
 
-/// **A row of the patchbay reaches what the device behind it publishes.**
+/// **A row of the matrix reaches what the device behind it publishes.**
 #[tracing::instrument(skip_all)]
-pub async fn the_patchbay_reaches_the_inspector_by_a_rule(
+pub async fn the_matrix_reaches_the_inspector_by_a_rule(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    let inspect = format!("{PATCHBAY_DEMO} [data-test='routing-inspect']");
+    let inspect = format!("{MATRIX_DEMO} [data-test='routing-inspect']");
     let filter = "[data-test='inspector-filter']";
 
     driver.wait_page("page-mix").await?;
@@ -684,15 +684,16 @@ pub async fn the_patchbay_reaches_the_inspector_by_a_rule(
     // offers to store what is in it.
     ensure!(
         written == "node.name = \"Firefox\"",
-        "the patchbay handed the inspector {written:?} rather than a rule naming \
+        "the matrix handed the inspector {written:?} rather than a rule naming \
          the device the press was on"
     );
 
     Ok(())
 }
 
-/// The patchbay demo, and the two states of a cell this test is about.
-const PATCHBAY_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay']";
+/// The matrix demo on this page, and the two states of a cell this test is
+/// about.
+const MATRIX_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='routing']";
 
 /// Its two axes, and what each of them is read by: livemix's own inputs across
 /// the top, one column apiece until a column is opened into its channels; the
@@ -704,29 +705,29 @@ const PATCHBAY_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='patch
 /// On the merged matrix the column axis carries this desk's outputs too, so a
 /// selector naming only the axis counts both and this page is about neither of
 /// them — see `side_name` in `routing.rs`.
-const DEMO_COLUMN: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+const DEMO_COLUMN: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
                            [data-test='routing-line'][data-axis='to'][data-side='input']";
-const DEMO_COLUMN_HEAD: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+const DEMO_COLUMN_HEAD: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
                                 [data-test='routing-head'][data-axis='to'][data-kind='port']";
-const DEMO_ROW: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+const DEMO_ROW: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
                         [data-test='routing-line'][data-axis='from'][data-kind='device']";
-const DEMO_ROW_HEAD: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+const DEMO_ROW_HEAD: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
                              [data-test='routing-head'][data-axis='from'][data-kind='device']";
 
 /// The press that opens one of them out. It is the same control on both axes, so
 /// what tells two of them apart is the band it stands in — the run's own axis
 /// and what kind of thing that run is.
-const OPEN_PORT: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+const OPEN_PORT: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
                          [data-test='routing-actions'][data-axis='to'][data-side='input'] \
                          [data-test='routing-open']";
-const OPEN_NODE: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+const OPEN_NODE: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
                          [data-test='routing-actions'][data-axis='from'][data-kind='device'] \
                          [data-test='routing-open']";
 
 /// And the one that has something to open, which is not every one of them: both
 /// axes draw the press on every run and grey the ones with nothing behind them,
 /// so an index taken over all of them would as often as not press an inert one.
-const OPEN_PORT_LIVE: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+const OPEN_PORT_LIVE: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
                               [data-test='routing-actions'][data-axis='to'][data-side='input'] \
                               [data-test='routing-open']:not([aria-disabled])";
 
@@ -734,20 +735,20 @@ const OPEN_PORT_LIVE: &str = "[data-test='help-body'] .help-demo[data-demo='patc
 /// crossings with the machine**, which is what this page is about: the merged
 /// matrix draws this desk's own routes in the same grid, and an unscoped
 /// `.link-toggle` would count those too and index into one of them.
-const DEMO_TICK: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+const DEMO_TICK: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
                          [data-test='routing-link-cell'] .link-toggle";
-const DEMO_ON: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+const DEMO_ON: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
                        [data-test='routing-link-cell'] .link-toggle.on";
 
 /// **A link somebody else made is a third state, and pressing it adopts it.**
 #[tracing::instrument(skip_all)]
-pub async fn the_patchbay_offers_to_adopt_a_link_somebody_else_made(
+pub async fn the_matrix_offers_to_adopt_a_link_somebody_else_made(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const UNADOPTED: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+    const UNADOPTED: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
                              [data-test='routing-link-cell'] .link-toggle.unadopted";
-    const LINKED: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+    const LINKED: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
                           [data-test='routing-link-cell'] .link-toggle.on";
 
     driver.wait_page("page-mix").await?;
@@ -768,8 +769,8 @@ pub async fn the_patchbay_offers_to_adopt_a_link_somebody_else_made(
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
     driver
-        .wait_until("the patchbay demo's cells", async || {
-            Ok(!driver.find_all(By::Css(PATCHBAY_DEMO)).await?.is_empty())
+        .wait_until("the matrix demo's cells", async || {
+            Ok(!driver.find_all(By::Css(MATRIX_DEMO)).await?.is_empty())
         })
         .await?;
 
@@ -782,7 +783,7 @@ pub async fn the_patchbay_offers_to_adopt_a_link_somebody_else_made(
         .scroll_into_view()
         .await?;
 
-    driver.snapshot("patchbay-unadopted").await?;
+    driver.snapshot("matrix-unadopted").await?;
     driver.press_nth(UNADOPTED, 0).await?;
 
     // The rule is written, so the cell is a link livemix keeps — and the
@@ -794,9 +795,9 @@ pub async fn the_patchbay_offers_to_adopt_a_link_somebody_else_made(
     Ok(())
 }
 
-/// **A port is one column of the patchbay until it is opened out.**
+/// **A port is one column of the matrix until it is opened out.**
 #[tracing::instrument(skip_all)]
-pub async fn a_port_is_one_column_of_the_patchbay_until_it_is_opened(
+pub async fn a_port_is_one_column_of_the_matrix_until_it_is_opened(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -847,7 +848,7 @@ pub async fn a_port_is_one_column_of_the_patchbay_until_it_is_opened(
     driver.wait_count(DEMO_COLUMN_HEAD, 1).await?;
     driver.wait_count(DEMO_ON, 2).await?;
 
-    driver.snapshot("patchbay-opened").await?;
+    driver.snapshot("matrix-opened").await?;
 
     // Put away again, and the same press takes both links away: a run that came
     // on as one thing goes off as one thing.
@@ -864,7 +865,7 @@ pub async fn a_port_is_one_column_of_the_patchbay_until_it_is_opened(
 /// **And a node out in the graph is one row until it is opened**, with the
 /// pairing a press on a collapsed crosspoint writes being the natural fold.
 #[tracing::instrument(skip_all)]
-pub async fn a_node_is_one_row_of_the_patchbay_until_it_is_opened(
+pub async fn a_node_is_one_row_of_the_matrix_until_it_is_opened(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -936,7 +937,7 @@ pub async fn a_node_is_one_row_of_the_patchbay_until_it_is_opened(
         .scroll_into_view()
         .await?;
 
-    driver.snapshot("patchbay-node-opened").await?;
+    driver.snapshot("matrix-node-opened").await?;
 
     // Put the node away again, and the row it comes back as is still the one
     // that carries both links.
@@ -1000,11 +1001,10 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const NODE: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] .graph-node";
-    const HEAD: &str =
-        "[data-test='help-body'] .help-demo[data-demo='patchbay'] .matrix-group-side";
+    const NODE: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] .graph-node";
+    const HEAD: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] .matrix-group-side";
     const LABEL: &str =
-        "[data-test='help-body'] .help-demo[data-demo='patchbay'] .graph-node > span";
+        "[data-test='help-body'] .help-demo[data-demo='routing'] .graph-node > span";
 
     driver.wait_page("page-mix").await?;
 
@@ -1022,7 +1022,7 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
         .await?;
 
     driver
-        .wait_until("the patchbay demo's nodes", async || {
+        .wait_until("the matrix demo's nodes", async || {
             Ok(!driver.find_all(By::Css(NODE)).await?.is_empty())
         })
         .await?;
@@ -1033,7 +1033,7 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
     driver.find_all(By::Css(NODE)).await?[0]
         .scroll_into_view()
         .await?;
-    driver.snapshot("patchbay-names").await?;
+    driver.snapshot("matrix-names").await?;
 
     let names = driver.find_all(By::Css(NODE)).await?;
     let heads = driver.find_all(By::Css(HEAD)).await?;
@@ -1079,7 +1079,7 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
 
     ensure!(
         furthest - nearest <= 1.0,
-        "the names on the patchbay leave between {nearest}px and {furthest}px of \
+        "the names on the matrix leave between {nearest}px and {furthest}px of \
          their columns, so they are sized to themselves rather than filling"
     );
 
@@ -1107,7 +1107,7 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
 
     ensure!(
         furthest - nearest <= 1.0,
-        "the names on the patchbay stand between {nearest}px and {furthest}px \
+        "the names on the matrix stand between {nearest}px and {furthest}px \
          from the right of their column, so they are not set against one edge"
     );
 
@@ -1147,7 +1147,7 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
 
     ensure!(
         tall > short + 1.0,
-        "every name on the patchbay is {short}px tall, so none of them is \
+        "every name on the matrix is {short}px tall, so none of them is \
          wrapping and the cap is not doing anything"
     );
 
@@ -1161,7 +1161,7 @@ pub async fn the_presses_that_open_a_run_stand_in_a_column_of_their_own(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const ACTS: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+    const ACTS: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
                         [data-test='graph-actions']";
 
     driver.wait_page("page-mix").await?;
@@ -1195,7 +1195,7 @@ pub async fn the_presses_that_open_a_run_stand_in_a_column_of_their_own(
     driver.find_all(By::Css(DEMO_ROW)).await?[0]
         .scroll_into_view()
         .await?;
-    driver.snapshot("patchbay-openers").await?;
+    driver.snapshot("matrix-openers").await?;
 
     let acts = driver.find_all(By::Css(ACTS)).await?;
     let names = driver.find_all(By::Css(DEMO_ROW)).await?;

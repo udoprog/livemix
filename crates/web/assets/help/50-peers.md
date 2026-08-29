@@ -4,8 +4,8 @@ kind: reference
 version: 0.0.0
 
 Two livemix instances can be joined, so that one can carry signal to the other.
-A joined machine appears in the patchbay as a box with ports on it, and you wire
-it exactly as you wire anything else out there.
+A joined machine appears in the routing matrix as a device with ports on it, and
+you wire it exactly as you wire anything else out there.
 
 ## Making one
 
@@ -60,7 +60,7 @@ A network hiccup must not quietly unpatch a desk.
 
 ## Wiring one
 
-A joined machine is a box in the **patchbay** — the same two windows an audio
+A joined machine is a device in the **routing matrix** — the same window an audio
 interface is wired from, and the same ticks. It has a port for each MIDI channel
 on the desk at the far end, named the way that desk names it.
 
