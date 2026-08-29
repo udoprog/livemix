@@ -641,7 +641,13 @@ pub async fn the_matrix_reaches_the_inspector_by_a_rule(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    let inspect = format!("{MATRIX_DEMO} [data-test='routing-inspect']");
+    // The inspector press stands in the run's own band, so it is scoped the way
+    // `OPEN_NODE` is: both axes draw one, and the four this page is about are
+    // the machine's devices down the side.
+    let inspect = format!(
+        "{MATRIX_DEMO} [data-test='routing-actions'][data-axis='from'][data-kind='device'] \
+         [data-test='routing-inspect']"
+    );
     let filter = "[data-test='inspector-filter']";
 
     driver.wait_page("page-mix").await?;
@@ -1161,8 +1167,16 @@ pub async fn the_presses_that_open_a_run_stand_in_a_column_of_their_own(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
+    // `graph-actions` on the patchbay's own grid; the merged matrix draws the
+    // same column as `routing-actions`. The name went with the window in
+    // `122e4ac6` and this selector was not carried over.
+    //
+    // Scoped by axis and kind for the reason `OPEN_NODE` above is: the patchbay
+    // was one side of one window, so counting the column was counting the
+    // nodes. The merged matrix draws a press column on both axes, so the bare
+    // name counts this side's and the other's together.
     const ACTS: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
-                        [data-test='graph-actions']";
+                        [data-test='routing-actions'][data-axis='from'][data-kind='device']";
 
     driver.wait_page("page-mix").await?;
 
