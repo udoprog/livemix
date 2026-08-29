@@ -1478,8 +1478,9 @@ impl Routing {
         // ports and left the buses and the machine standing beside it, so a
         // window narrowed to `input1` still drew most of a matrix and read as
         // not having filtered at all.
-        let only = !props.filter(axis).is_empty()
-            || props.filter_bus.is_some()
+        // A narrowing that names something gone is no narrowing; see `filter`.
+        let only = ports.get(&props.filter(axis)).is_some()
+            || props.filter_bus.is_some_and(|id| buses.get(&id).is_some())
             || props.filter_device.is_some();
 
         // A device narrowing is the one that leaves the devices standing: it is
@@ -1495,7 +1496,15 @@ impl Routing {
         // sources and its outputs are destinations.
         let own = axis.desk();
 
-        let filter = props.filter(axis);
+        // **A narrowing that names something gone is no narrowing.** A port can
+        // be removed while a window is still narrowed to it, and the axis then
+        // drew nothing at all: every port failed the match, and the buses and
+        // the machine went with them. An empty grid that no press explains is
+        // worse than the narrowing being dropped.
+        let filter = match props.filter(axis) {
+            id if id.is_empty() || ports.get(&id).is_some() => props.filter(axis),
+            _ => PortId::default(),
+        };
 
         let port_run = |port: &Port, direction: Direction| {
             let host = ChainHost::Port { id: port.id };
