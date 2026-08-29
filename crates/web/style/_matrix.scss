@@ -156,11 +156,25 @@
     height: 1em;
     opacity: 0.75;
 
-    // Pushed to the edge the axis is read from, so a run of them lines up in one
-    // column however long the names are. `margin-inline-end` serves both: a
-    // turned column's inline axis runs downwards, so the same property that puts
-    // a row's glyph at the left puts a column's at the top.
+    // Pushed to the edge the axis is read from, so a run of them lines up
+    // however long the names are. On a row that is the left, and the row's
+    // channel is a `row` flex, so the inline axis is the one to push along.
     margin-inline-end: auto;
+}
+
+// **A column's glyph goes to the top, and centred across the column.**
+//
+// Not the same property as a row's, which is what got this wrong: a vertical
+// channel is `flex-direction: column` and only its `.name` is turned, so the
+// channel's *inline* axis is still horizontal. `margin-inline-end: auto` pushed
+// the glyph to the left of the column rather than to the top of it.
+//
+// The block axis is the one that runs down here, and `align-self` is what
+// centres across it.
+channel.vertical > .icon.matrix-kind {
+    margin-inline-end: 0;
+    margin-block-end: auto;
+    align-self: center;
 }
 
 // **A name that does not fit is read from its start, not from its middle.**
