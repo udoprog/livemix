@@ -1289,6 +1289,13 @@ impl Routing {
         let props = ctx.props();
         let mut runs = Vec::new();
 
+        // **Settled before the ports, because it decides whether they have a far
+        // side.** A device is what a port meets on the axis it does not route
+        // from, so a port stands there for the devices or not at all; see
+        // `port_run`.
+        let mut devices = self.device_runs(ctx, graphs, axis);
+        let met = !devices.is_empty();
+
         // Which side of the graph a port stands on: livemix's inputs are
         // sources and its outputs are destinations.
         let own = match axis {
@@ -1326,10 +1333,16 @@ impl Routing {
             // meets a port from that side.
             let own_side = direction == own;
 
+            // **On the far side only where there is a device to meet.** The
+            // toggle being on is not enough: a desk with nothing plugged in has
+            // the devices filter on and no devices, and every port drawn on its
+            // far side would then be a line of pure voids -- which is the very
+            // thing this appearance was added to avoid, arrived at from the
+            // other direction.
             let shown = if own_side {
                 props.kinds.shows(axis, kind)
             } else {
-                props.kinds.shows(axis, RoutingKind::Devices)
+                met
             };
 
             let lines = (shown && (filter.is_empty() || port.id == filter)).then(|| {
@@ -1366,7 +1379,7 @@ impl Routing {
         // through the desk, back out to it — and every crossing the model allows
         // runs forward along it.
         if matches!(axis, RoutingAxis::From) {
-            runs.extend(self.device_runs(ctx, graphs, axis));
+            runs.append(&mut devices);
         }
 
         for port in ports.values().filter(|p| p.direction == Direction::Input) {
@@ -1417,7 +1430,7 @@ impl Routing {
         }
 
         if matches!(axis, RoutingAxis::To) {
-            runs.extend(self.device_runs(ctx, graphs, axis));
+            runs.append(&mut devices);
         }
 
         // **And the whole axis narrowed to what it carries.** Applied to the

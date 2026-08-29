@@ -877,6 +877,62 @@ pub async fn a_midi_port_survives_a_reload(driver: &mut TestDriver, _: &mut Sess
     Ok(())
 }
 
+/// The press in the filter run that widens a narrowed matrix back out. Not the
+/// titlebar's `clear-filter`, which is a different control with a different id:
+/// this one stands at the head of the axis the narrowing emptied, among the
+/// toggles that answer the same question it does.
+const CLEAR_IN_RUN: &str = "[data-test='routing-clear-filter']";
+
+/// One source line, and the press on its name that narrows the window to it.
+const SOURCE_PORT: &str = "[data-test='routing-line'][data-axis='from'][data-kind='port']";
+const SOURCE_PORT_NAME: &str =
+    "[data-test='routing-line'][data-axis='from'][data-kind='port'] channel";
+
+/// **The way out of a narrowing stands with the filters, and only while there is
+/// one to undo.**
+///
+/// A matrix is narrowed by a press on a name *in the grid*, and the only control
+/// that undid it used to be in the titlebar among the window's own buttons — so
+/// the doing and the undoing were in two different vocabularies. This is the
+/// claim `patchbay.rs` carried for the window that became this one; it is
+/// re-made here rather than deleted with that file.
+#[tracing::instrument(skip_all)]
+pub async fn a_narrowed_matrix_offers_the_way_back_in_its_filter_run(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // Two sources, so narrowing to one is a difference this can count, and a
+    // destination so the matrix is a grid rather than the note an emptied axis
+    // draws.
+    add_ports(driver, 2, 1).await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(MATRIX, 1).await?;
+    driver.wait_count(SOURCE_PORT, 2).await?;
+
+    // **Nothing to clear while the window is whole.** A press that widens a
+    // window already showing everything is a control that can say nothing, and
+    // one drawn there anyway is one more thing to read past.
+    driver.wait_count(CLEAR_IN_RUN, 0).await?;
+
+    // Narrowed by the gesture that narrows it: a press on a source's own name.
+    driver.press_nth(SOURCE_PORT_NAME, 0).await?;
+
+    driver.wait_count(SOURCE_PORT, 1).await?;
+    driver.wait_count(CLEAR_IN_RUN, 1).await?;
+
+    // And that press is the way back, which is what makes it a filter rather
+    // than a one-way door.
+    driver.press_nth(CLEAR_IN_RUN, 0).await?;
+
+    driver.wait_count(SOURCE_PORT, 2).await?;
+    driver.wait_count(CLEAR_IN_RUN, 0).await?;
+
+    Ok(())
+}
+
 /// Every line of the matrix, on either axis.
 const LINE: &str = "[data-test='routing-line']";
 /// The ellipsis one line of the matrix carries.

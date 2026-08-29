@@ -173,6 +173,7 @@ e2e::harness! {
         a_control_port_is_on_the_matrix_and_carries_no_routes(controllers),
         a_midi_port_survives_a_reload,
         every_line_of_the_matrix_carries_an_ellipsis,
+        a_narrowed_matrix_offers_the_way_back_in_its_filter_run,
         a_controller_is_made_empty_and_given_its_ports,
     },
     rules::{

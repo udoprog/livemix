@@ -1035,32 +1035,49 @@ pub async fn midi_ports_are_their_own_rows_and_can_be_filtered_to(
     ensure!(all > 1, "the machine drew {all} lines on the row axis");
 
     // **Two toggles and not a three-way choice**, so both are on to begin with
-    // and narrowing is switching the *other* one off. Audio off leaves MIDI, and
-    // there is still something there: the fixture is a bridge, so every row on
-    // this side is one of its endpoints.
+    // and narrowing is switching the *other* one off.
+    //
+    // **And the counts are the fixture's, not a guess.** `Session::graph` is one
+    // bridge whose every port is `8 bit raw midi`, so every line this counts is
+    // a MIDI line: switching audio off keeps all of them and switching MIDI off
+    // empties the axis outright. It used to assert *fewer* here, which was
+    // already wrong of the same fixture and only passed while the count also
+    // included rows this no longer counts — see `SOURCE_ROW`, which is scoped to
+    // what the machine publishes now that livemix's own ports stand on both
+    // axes too.
+    //
+    // Equal and empty are the stronger pair anyway: they say the filter reads
+    // the port rather than passing everything through, where *fewer* only says
+    // it read something.
     driver.find_one_by(SIGNALS_AUDIO).await?.click().await?;
-    let midi = driver.find_all(By::Css(SOURCE_ROW)).await?.len();
-    ensure!(midi > 0, "narrowed to MIDI the axis drew nothing");
-    ensure!(midi < all, "narrowed to MIDI the axis drew every line");
 
-    // Audio back on and MIDI off, which is *fewer* than everything: the filter
-    // reads the port rather than passing everything through, and the two answer
-    // independently.
+    driver
+        .wait_until("a MIDI bridge to survive the audio side going", async || {
+            Ok(driver.find_all(By::Css(SOURCE_ROW)).await?.len() == all)
+        })
+        .await?;
+
+    // Audio back on and MIDI off, which takes every one of them: the filter
+    // reads the port, and the two answer independently.
     driver.find_one_by(SIGNALS_AUDIO).await?.click().await?;
     driver.find_one_by(SIGNALS_MIDI).await?.click().await?;
 
     driver
-        .wait_until("the audio side to drop the MIDI rows", async || {
-            let audio = driver.find_all(By::Css(SOURCE_ROW)).await?.len();
-            Ok(audio < all)
+        .wait_until("the axis to drop every MIDI line", async || {
+            Ok(driver.find_all(By::Css(SOURCE_ROW)).await?.is_empty())
         })
         .await?;
+
+    // **And the run that emptied it is still on the grid.** A filter that can
+    // empty a view has to survive emptying it, or the control that undoes the
+    // narrowing is the one the narrowing hid.
+    driver.wait_count(SIGNALS_MIDI, 1).await?;
 
     // Put back, so each toggle is a filter and not a one-way door.
     driver.find_one_by(SIGNALS_MIDI).await?.click().await?;
 
     driver
-        .wait_until("every row to come back", async || {
+        .wait_until("every line to come back", async || {
             Ok(driver.find_all(By::Css(SOURCE_ROW)).await?.len() == all)
         })
         .await?;
