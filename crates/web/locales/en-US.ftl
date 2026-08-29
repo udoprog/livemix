@@ -1452,7 +1452,8 @@ routing-line-config = Settings
 # On this desk's own port, the rules written on it. On a device, every rule that
 # catches it, which may be written on any number of ports.
 routing-line-rules = Rules on this port
-routing-line-rules-device = Rules that reach this device
+routing-line-rules-device = Rules on device
+routing-line-inspect = Inspect device
 routing-line-remove = Remove
 # Asked before a line is unmade, which cannot be pressed again to undo.
 routing-line-remove-prompt = Remove `{ $name }`?

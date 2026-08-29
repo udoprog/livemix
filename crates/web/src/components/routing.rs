@@ -244,17 +244,9 @@ struct Opener {
 /// a device than it is on a channel of this desk.
 ///
 /// A band of two is a band of two either way, which is the point: the openers
-/// stand in one column and a finger runs down it. What the press beside them
-/// asks is what changes.
-enum Second {
-    /// The effects running on this channel, revealed on the axis they stand on.
-    Effects(Opener),
-    /// What this device publishes, and the rule naming it — `None` where the
-    /// device publishes no name, which is a device no rule could be written
-    /// against and a press drawn greyed saying so.
-    Inspect(Option<Rc<str>>),
-}
-
+/// stand in one column and a finger runs down it. A device draws only the
+/// first: what its head used to carry beside it was the inspector, which is a
+/// per-line action and sits in the line's own menu with the rest of them.
 /// One channel's group on one axis, and the lines it is made of.
 struct Run {
     kind: RunKind,
@@ -265,7 +257,7 @@ struct Run {
     /// axis. `None` on a run there is nothing to narrow to.
     narrows: Option<RoutingEnd>,
     channels: Opener,
-    second: Second,
+    second: Option<Opener>,
     lines: Vec<Line>,
 }
 
@@ -1661,13 +1653,6 @@ impl Routing {
             let style = nodes::style(&self.global, published);
             let opened = self.opened_node(&node_ports, node);
 
-            // What a rule naming this device would say, which is the press
-            // beside the opener; `None` where the device publishes no name and
-            // there is nothing a rule could be written against.
-            let rule: Option<Rc<str>> = node
-                .name()
-                .map(|name| Rule::equals("node.name", name).to_string().into());
-
             // A device carries no channels of its own: what livemix does with
             // one is decided on the *port's* side of the crossing, and a device
             // publishing two ports is two things rather than one thing twice.
@@ -1730,7 +1715,7 @@ impl Routing {
                     // or the press beside it moves into the missing one's place.
                     empty: node_ports.len() < 2,
                 },
-                second: Second::Inspect(rule),
+                second: None,
                 lines,
             });
         }
@@ -1885,7 +1870,7 @@ impl Routing {
                 open: self.opened(Opened::Channels { host }),
                 empty: !(has_own && width > 1),
             },
-            second: Second::Effects(Opener {
+            second: Some(Opener {
                 what: Opened::Effects { host, axis },
                 open: showing,
                 empty: hosted.is_empty(),
@@ -2372,7 +2357,9 @@ impl Routing {
                     }
 
                     {self.opener(ctx, run.channels)}
-                    {self.second(ctx, &run.second)}
+                    if let Some(second) = run.second {
+                        {self.opener(ctx, second)}
+                    }
                 </div>
             </section>
         }
@@ -2658,14 +2645,31 @@ impl Routing {
 
         let rules = rules.map(|(window, key)| {
             let open_windows = self.open_windows.clone();
+            let icon = window.icon();
 
             let onclick = link.batch_callback(move |_: MouseEvent| {
                 open_windows.show(window);
                 vec![Msg::LineMenu(None)]
             });
 
-            (onclick, self.l10n.text(key))
+            (onclick, self.l10n.text(key), icon)
         });
+
+        // **The inspector, reached from the device's own line.** It was a press
+        // of its own on the head, which is a per-line action standing outside
+        // the menu every other per-line action is in. Left out where the device
+        // publishes no name: there is nothing a rule could be written against,
+        // and a menu row that answers nothing is worse than no row.
+        let inspect = match end {
+            End::Graph(row) => published_name(&self.global, row).map(|name| {
+                let rule: Rc<str> = Rule::equals("node.name", &name).to_string().into();
+
+                link.batch_callback(move |_: MouseEvent| {
+                    vec![Msg::Inspect(rule.clone()), Msg::LineMenu(None)]
+                })
+            }),
+            End::Port(_) | End::Bus(_) | End::Out(..) | End::Key(..) => None,
+        };
 
         html! {
             <ContextMenu
@@ -2696,15 +2700,29 @@ impl Routing {
                         <span class="icon cog-6-tooth" aria-hidden="true" />
                         <span>{self.l10n.text("routing-line-config")}</span>
                     </button>
-                    if let Some((onclick, label)) = rules {
+                    if let Some((onclick, label, icon)) = rules {
                         <button
                             type="button"
                             class="menu-item"
                             data-test="routing-line-rules"
                             {onclick}
                         >
-                            <span class="icon link" aria-hidden="true" />
+                            <span class={classes!("icon", icon)} aria-hidden="true" />
                             <span>{label}</span>
+                        </button>
+                    }
+                    if let Some(onclick) = inspect {
+                        <button
+                            type="button"
+                            class="menu-item"
+                            data-test="routing-inspect"
+                            {onclick}
+                        >
+                            <span
+                                class={classes!("icon", WindowKind::Inspector.icon())}
+                                aria-hidden="true"
+                            />
+                            <span>{self.l10n.text("routing-line-inspect")}</span>
                         </button>
                     }
 
@@ -2739,41 +2757,6 @@ impl Routing {
                     />
                 }
             </ContextMenu>
-        }
-    }
-
-    /// The second of the two, whichever question this run's kind asks.
-    fn second(&self, ctx: &Context<Self>, second: &Second) -> Html {
-        match second {
-            Second::Effects(opener) => self.opener(ctx, *opener),
-            // Drawn whether or not there is a rule to write, as the opener
-            // beside it is: a band that leaves a control out moves its other
-            // press into the missing one's place. `aria-disabled` and no
-            // handler rather than `disabled`, which is dropped from hit-testing
-            // and would put the explaining `title` out of reach.
-            Second::Inspect(rule) => {
-                let rule = rule.clone();
-
-                html! {
-                    <button
-                        type="button"
-                        class="matrix-open"
-                        data-test="routing-inspect"
-                        aria-disabled={rule.is_none().then_some("true")}
-                        title={self.l10n.text(match rule {
-                            Some(_) => "graph-inspect",
-                            None => "graph-inspect-none",
-                        })}
-                        onclick={rule.map(|rule| {
-                            ctx.link().callback(move |_: MouseEvent| {
-                                Msg::Inspect(rule.clone())
-                            })
-                        })}
-                    >
-                        <span class={classes!("icon", WindowKind::Inspector.icon())} />
-                    </button>
-                }
-            }
         }
     }
 
