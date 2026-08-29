@@ -777,21 +777,26 @@
     align-items: flex-end;
 }
 
-// The word for the rows sits against the block of names it heads, at the left
-// edge and hard against the first row: the axis is read from its word outwards,
-// and a word centred over a block of names points at nothing in particular.
+// **`.matrix-cell` is a column flex**, so `align-items` is the horizontal axis
+// here and `justify-content` the vertical. Reading them the other way round is
+// what left both of these words floating in the middle of the corner.
+//
+// The word for the rows stands at the far left of the block of names and hard
+// against the first row under it, so it reads as a band belonging to the rows
+// rather than as a label in the corner.
 .matrix-cell.matrix-axis-side {
-    align-items: flex-end;
-    justify-content: flex-start;
-    padding-inline-start: 0;
-}
-
-// The word over the columns is turned, so the end it is read from is the top.
-// Flush right for the same reason the rows' word is flush left: each stands at
-// the outer edge of the axis it names.
-.matrix-cell.matrix-axis-col {
     align-items: flex-start;
     justify-content: flex-end;
+    padding-inline: 0;
+}
+
+// The word over the columns is turned, so it is read from the top. Against the
+// columns horizontally and at the top vertically: each word stands at the outer
+// corner of the axis it names.
+.matrix-cell.matrix-axis-col {
+    align-items: flex-end;
+    justify-content: flex-start;
+    padding-block: 0;
 }
 
 // The word for an axis: which one a cell stands at the head of. One element for
