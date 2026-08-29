@@ -3357,25 +3357,21 @@ fn a_midi_output_spills_on_the_byte_budget_it_has() {
     );
 }
 
-/// **A message larger than the whole buffer stops the run at nothing, and is
-/// carried rather than dropped — for ever.**
+/// **A message larger than the whole buffer is dropped and counted**, rather
+/// than carried for ever with everything behind it.
 ///
-/// This is the case the rig could not express before: `Fake` modelled how many
-/// messages a buffer holds and never how many bytes, which is why a transport
-/// scratch four times smaller than the mixer's own per-message ceiling went
-/// unnoticed. Written down here as what the mixer *does*, not as what it should
-/// do, because what it does is a head-of-line block that reports itself as
-/// perfect health: nothing is published, everything queued behind the stuck
-/// message waits with it, and `output_events_dropped` never moves because
-/// nothing was dropped.
+/// This was a head-of-line block that reported itself as perfect health:
+/// nothing published, everything queued behind the stuck message waiting with
+/// it, and `output_events_dropped` never moving because nothing was *dropped*.
 ///
-/// The transport half of this is fixed — `CONTROL_BUFFER_BYTES` is now sized
-/// above the mixer's ceiling, so livemix cannot do it to itself. The mixer half
-/// is not: a peer that negotiates a buffer smaller than livemix advertised
-/// reaches the same place, and the mixer has no way to tell "the head cannot fit
-/// an empty buffer" from "this cycle could not publish". Both answer zero.
+/// Both halves are fixed now. `CONTROL_BUFFER_BYTES` is sized above the mixer's
+/// own ceiling so livemix cannot do it to itself; and `publish_events` answers
+/// with `unsendable` where it used to answer with an ambiguous zero, so the
+/// mixer can tell "the head cannot fit an empty buffer" -- which no cycle will
+/// ever carry -- from "this cycle could not publish", which is transient and
+/// where carrying is right.
 #[test]
-fn a_message_larger_than_the_buffer_blocks_the_port_rather_than_being_dropped() {
+fn a_message_larger_than_the_buffer_is_dropped_rather_than_blocking_the_port() {
     let mut rig = Rig::builder()
         .duration(64)
         .midi_input()
@@ -3391,27 +3387,28 @@ fn a_message_larger_than_the_buffer_blocks_the_port_rather_than_being_dropped() 
 
     assert!(
         rig.transport.published_events(0).is_empty(),
-        "a message that cannot fit an empty buffer publishes nothing"
+        "a message that cannot fit an empty buffer still publishes nothing"
     );
     assert_eq!(
-        rig.mixer.window.output_events_dropped, 0,
-        "and it is not counted lost, because it was carried rather than dropped"
+        rig.mixer.window.output_events_dropped, 1,
+        "but the desk says it gave up on one, which is the whole difference: a \
+         message that went in and did not come out is signal lost, and the \
+         counter defined as exactly that has to move"
     );
 
-    // Every later message queues behind it and never leaves either, however many
-    // cycles pass and however small it is.
+    // And the channel is clear behind it, which is what makes this a dropped
+    // message rather than a stopped port.
     rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("cycle");
 
-    for _ in 0..8 {
-        rig.cycle().expect("cycle");
-    }
-
-    assert!(
-        rig.transport.published_events(0).is_empty(),
-        "the small message behind it is blocked too, which is what makes this a \
-         head-of-line block rather than one lost message"
+    assert_eq!(
+        rig.transport.published_events(0),
+        [(0, vec![0x90, 60, 100])],
+        "the message behind it goes out on the next cycle"
     );
-    assert_eq!(rig.mixer.window.output_events_dropped, 0);
+
+    // Counted once, not once per cycle for the rest of the process.
+    assert_eq!(rig.mixer.window.output_events_dropped, 1);
 }
 
 /// **Two sources into one destination interleave by when they happened.**

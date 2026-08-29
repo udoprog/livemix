@@ -18,8 +18,8 @@ use crate::shared::{
 
 use super::{
     Acquire, Acquired, Analysis, Balance, BusData, BusId, Clock, Deliveries, Delivery, Dynamics,
-    Event, EventSource, Events, Format, PortChannel, PortIndex, Processor, Scratch, Transport,
-    entry,
+    Event, EventSource, Events, Format, PortChannel, PortIndex, Processor, Published, Scratch,
+    Transport, entry,
 };
 
 /// `SPA_CONTROL_Midi`, which is what a rig feeds unless a test is specifically
@@ -271,13 +271,13 @@ impl Transport for Fake {
         out.stalled
     }
 
-    fn publish_events(&mut self, acquired: Acquired, events: &Events) -> (usize, u32) {
+    fn publish_events(&mut self, acquired: Acquired, events: &Events) -> Published {
         let Some(&index) = self.acquired.get(acquired.index()) else {
-            return (0, 0);
+            return Published::default();
         };
 
         let Some(out) = self.outputs.get_mut(index) else {
-            return (0, 0);
+            return Published::default();
         };
 
         out.published_events.clear();
@@ -310,7 +310,25 @@ impl Transport for Fake {
         }
 
         out.publishes += 1;
-        (out.published_events.len(), out.stalled)
+
+        // **Nothing went, and the head is larger than the whole budget.**
+        // Measured against the budget rather than inferred from the zero: a
+        // capacity of none also sends nothing, and that is a channel that is
+        // full this cycle rather than a message no cycle could carry.
+        let sent = out.published_events.len();
+
+        let unsendable = sent == 0
+            && out.event_capacity > 0
+            && events
+                .iter()
+                .next()
+                .is_some_and(|head| head.data.len() > out.event_bytes);
+
+        Published {
+            sent,
+            stalled: out.stalled,
+            unsendable,
+        }
     }
 
     fn release(&mut self, acquired: Acquired) {

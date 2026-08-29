@@ -139,6 +139,26 @@ impl Events {
         core::mem::take(&mut self.dropped)
     }
 
+    /// **Give up on the message at the head**, which is what a channel must do
+    /// with one no buffer of this port's will ever carry.
+    ///
+    /// [`Self::commit`] says what was *sent*; this says what will never be.
+    /// Without it an unsendable head is carried for ever: the port publishes an
+    /// empty sequence every cycle, every message behind it waits with it, and
+    /// because nothing is *dropped* the counter whose whole definition is that
+    /// never moves. A head-of-line block reporting itself as perfect health.
+    pub(crate) fn drop_head(&mut self) {
+        if self.is_empty() {
+            return;
+        }
+
+        // Counted first: `commit` takes the head off the front the way a
+        // publish does, and the count is the only thing that says this one did
+        // not go.
+        self.dropped = self.dropped.saturating_add(1);
+        self.commit(1);
+    }
+
     /// Every message this channel is holding, carried first and then this
     /// cycle's, in publication order.
     #[inline]

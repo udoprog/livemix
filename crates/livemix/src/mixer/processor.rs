@@ -2143,14 +2143,24 @@ impl Processor {
                 // What did not fit leads the next cycle rather than being lost;
                 // `commit` is where that is decided, and the count is the whole
                 // reason `publish_events` answers with one.
-                let (published, stalled) = transport.publish_events(acquired, &c.events);
-                c.events.commit(published);
+                let published = transport.publish_events(acquired, &c.events);
+                c.events.commit(published.sent);
+
+                // **A head no buffer of this port's will ever carry.** Carrying
+                // it is what carrying is *for* everywhere else, and here it is
+                // the one wrong answer: the port would publish an empty sequence
+                // every cycle, every message behind it would wait with it, and
+                // because nothing was dropped the counter below would never
+                // move. A head-of-line block reporting itself as perfect health.
+                if published.unsendable {
+                    c.events.drop_head();
+                }
 
                 // A message this channel gave up on: too large for any buffer, or
                 // arriving at a channel already full. Counted with the xruns, being
                 // signal that went in and did not come out.
                 window.output_events_dropped += u64::from(c.events.take_dropped());
-                stalled
+                published.stalled
             } else {
                 transport.publish(acquired, &c.buffer)
             };

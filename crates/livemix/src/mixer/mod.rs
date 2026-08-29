@@ -65,5 +65,5 @@ pub(crate) use self::strip::{
 };
 pub(crate) use self::tap::{TapRoute, Taps};
 pub(crate) use self::transport::{
-    Acquire, Acquired, Clock, Deliveries, Delivery, Format, PortIndex, Transport,
+    Acquire, Acquired, Clock, Deliveries, Delivery, Format, PortIndex, Published, Transport,
 };

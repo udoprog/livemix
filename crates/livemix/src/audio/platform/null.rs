@@ -18,7 +18,7 @@ use anyhow::Result;
 
 use crate::mixer::{
     Acquire, Acquired, Clock, Deliveries, Events, PROCESS_ARENA_BYTES, PortIndex, Processor,
-    Transport,
+    Published, Transport,
 };
 use crate::{SharedClient, Wake};
 
@@ -160,11 +160,14 @@ impl Transport for Silence {
         0
     }
 
-    fn publish_events(&mut self, _: Acquired, _: &Events) -> (usize, u32) {
+    fn publish_events(&mut self, _: Acquired, _: &Events) -> Published {
         // Nothing was taken, which is the honest answer and the one that keeps
         // the mixer's carry from silently emptying: `acquire` never gives this
         // backend a buffer, so this is unreachable in practice.
-        (0, 0)
+        //
+        // **Not `unsendable`**, for the same reason: nothing here says a message
+        // could never go, only that this backend never took one.
+        Published::default()
     }
 
     fn release(&mut self, _: Acquired) {

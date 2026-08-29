@@ -11,7 +11,7 @@ use protocol::flags::ChunkFlags;
 
 use crate::mixer::{
     Acquire, Acquired, Clock, Deliveries, Delivery, Event, EventSource, Events, PortIndex,
-    Transport,
+    Published, Transport,
 };
 
 /// [`Transport`] over a PipeWire client node, for the span of one cycle.
@@ -237,23 +237,23 @@ impl Transport for PipeWire<'_, '_> {
         ob.have_data().stalled
     }
 
-    fn publish_events(&mut self, acquired: Acquired, events: &Events) -> (usize, u32) {
+    fn publish_events(&mut self, acquired: Acquired, events: &Events) -> Published {
         let Some(slot) = self.acquired.get_mut(acquired.index()) else {
-            return (0, 0);
+            return Published::default();
         };
 
         let (ob, port) = match slot.take() {
             Some(Taken::Node(ob, port)) => (ob, port),
-            None => return (0, 0),
+            None => return Published::default(),
         };
 
         // Asked for rather than indexed; see `acquire`.
         let Some(data) = ob.buffer().datas.first() else {
-            return (0, 0);
+            return Published::default();
         };
 
         let Ok(region) = data.uninit_region().cast_array::<MaybeUninit<u8>>() else {
-            return (0, 0);
+            return Published::default();
         };
 
         // **Built beside the buffer and then copied in.** The pod crate writes
@@ -266,8 +266,23 @@ impl Transport for PipeWire<'_, '_> {
         scratch.clear();
 
         let mut published = 0usize;
+        let mut unsendable = false;
 
-        {
+        // **Built to what the region will take, not to what the scratch will
+        // hold.** The peer negotiates its own buffer, so it can be smaller than
+        // livemix advertised room for. A run that overflows it is rebuilt with
+        // the head alone — the largest prefix that is certainly a whole message
+        // — so the channel keeps moving instead of stalling on a run that will
+        // never fit whole. One message a cycle is slow; a channel that never
+        // publishes again is not slow, it is stopped.
+        //
+        // If the head alone overflows the region, no cycle will ever carry it
+        // and saying so is the point: carried silently it blocks every message
+        // behind it for the life of the process, with nothing counted.
+        for limit in [usize::MAX, 1] {
+            scratch.clear();
+            published = 0;
+
             let mut builder = pod::Builder::new(&mut *scratch);
 
             // A message that does not fit ends the run rather than being skipped
@@ -275,7 +290,7 @@ impl Transport for PipeWire<'_, '_> {
             // while holding an earlier one back would reorder the stream.
             // `Events::commit` carries exactly the tail this stops at.
             let result = builder.as_mut().write_sequence(|seq| {
-                for event in events.iter() {
+                for event in events.iter().take(limit) {
                     if seq
                         .control()
                         .offset(event.offset)
@@ -293,20 +308,37 @@ impl Transport for PipeWire<'_, '_> {
             });
 
             if result.is_err() {
-                // Not even an empty sequence fit. Nothing published, everything
-                // carried, which is what a zero says.
-                return (0, 0);
+                // Not even an empty sequence fit the scratch. Nothing published,
+                // everything carried, which is what a zero says.
+                return Published::default();
+            }
+
+            if scratch.as_bytes().len() <= region.len() {
+                break;
+            }
+
+            // The head by itself is what just overflowed, so there is no
+            // smaller run to try.
+            if limit == 1 {
+                unsendable = published > 0;
+                published = 0;
+                break;
             }
         }
 
-        let bytes = scratch.as_bytes();
-
-        if bytes.len() > region.len() {
-            // The peer negotiated a buffer smaller than what livemix advertised
-            // room for. A prefix would be half a message, so nothing goes and
-            // the mixer keeps it all rather than corrupting the stream.
-            return (0, 0);
+        if unsendable {
+            return Published {
+                sent: 0,
+                stalled: 0,
+                unsendable: true,
+            };
         }
+
+        if published == 0 {
+            return Published::default();
+        }
+
+        let bytes = scratch.as_bytes();
 
         // SAFETY: The region is at least `bytes.len()` long, and it is the
         // buffer's own memory rather than the scratch being copied out of.
@@ -345,7 +377,11 @@ impl Transport for PipeWire<'_, '_> {
             }
         }
 
-        (published, ob.have_data().stalled)
+        Published {
+            sent: published,
+            stalled: ob.have_data().stalled,
+            unsendable: false,
+        }
     }
 
     fn release(&mut self, acquired: Acquired) {

@@ -22,7 +22,9 @@ use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::System::Threading::INFINITE;
 
 use crate::audio::pacing;
-use crate::mixer::{Acquire, Acquired, Clock, Deliveries, Delivery, Events, PortIndex, Transport};
+use crate::mixer::{
+    Acquire, Acquired, Clock, Deliveries, Delivery, Events, PortIndex, Published, Transport,
+};
 
 use super::com;
 use super::stream::{Granted, Stream};
@@ -1381,11 +1383,14 @@ impl Transport for Endpoints {
         0
     }
 
-    fn publish_events(&mut self, _: Acquired, _: &Events) -> (usize, u32) {
+    fn publish_events(&mut self, _: Acquired, _: &Events) -> Published {
         // WASAPI has nowhere to put a MIDI message, so this backend never stands a
         // MIDI strip up. Unreachable rather than unimplemented, and zero loses
         // nothing if it is reached. See `api::Signal`.
-        (0, 0)
+        //
+        // **Not `unsendable`**: that would have the mixer throw a message away
+        // on a backend that simply never carries one.
+        Published::default()
     }
 
     fn release(&mut self, _: Acquired) {
