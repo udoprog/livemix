@@ -192,11 +192,83 @@ fn weight(peaks: &Peaks) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::sync::Arc;
 
     use parking_lot::Mutex;
 
     use super::{Cache, Held, Peaks, weight};
+
+    /// **A take drawn over a stretch of a recording carries audio all the way
+    /// across it**, whatever its offset.
+    ///
+    /// The drawing has no way of saying "no summary here": a column the answer
+    /// does not cover keeps the zero it starts at and is drawn at the mid-line,
+    /// which is what real silence looks like. So a hole in the middle of an
+    /// answer reaches a reader as a stretch of quiet audio, and the only place
+    /// it can be caught is here.
+    #[tokio::test]
+    async fn a_window_carries_audio_across_the_whole_take() {
+        use crate::storage::{Memory, Storage};
+        use crate::tracks::file::{self, PeakWriter};
+
+        const RATE: u64 = 44_100;
+        const DIRECTORY: &str = "/takes";
+        const STEM: &str = "20260829T120000-1f";
+
+        // A sawtooth, as the browser fixture writes: every bucket of it spans
+        // several periods, so no bucket of a summary built from it can honestly
+        // come back at zero.
+        let mut writer = PeakWriter::new(1);
+
+        for frame in 0..RATE {
+            let ramp = ((frame % 2_000) as f32 / 1_000.0) - 1.0;
+            writer.push(&[ramp]);
+        }
+
+        let peaks = writer.finish();
+
+        let memory = Memory::new();
+        let directory = Path::new(DIRECTORY);
+
+        file::store_peaks(&memory, directory, STEM, &peaks).expect("a summary");
+
+        let storage: Arc<dyn Storage> = Arc::new(memory);
+        let cache = Cache::default();
+
+        // Every offset across one bucket, since what is suspected is arithmetic
+        // that only goes wrong where a take does not begin on a boundary --
+        // which is every take that has been cut or had its near edge pulled.
+        for offset in [0u64, 1, 63, 64, 65, 1_000, 4_097] {
+            let placement = crate::shared::Placement {
+                file: file::wav_name(STEM),
+                format: api::SampleFormat::Float32,
+                offset,
+                len: RATE - offset,
+                recording: false,
+            };
+
+            let window = cache
+                .window(storage.clone(), directory, &placement, 512, 0, usize::MAX)
+                .await
+                .expect("a window");
+
+            let holes = window
+                .min
+                .iter()
+                .zip(&window.max)
+                .filter(|(min, max)| **min == 0.0 && **max == 0.0)
+                .count();
+
+            assert_eq!(
+                holes,
+                0,
+                "a take at offset {offset} is answered with {holes} silent buckets \
+                 of {}, and the drawing shows every one of them as quiet audio",
+                window.min.len()
+            );
+        }
+    }
 
     /// A cache holding `bytes` of summary. Small, so the tests are about the
     /// rule rather than about allocating tens of megabytes to watch it work.

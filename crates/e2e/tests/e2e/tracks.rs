@@ -866,25 +866,15 @@ const TAKE_END: &str = "[data-test='take-end']";
 const CUT: &str = "[data-test='cut']";
 const RULER: &str = ".tracks-ruler";
 
-/// How far into a take a drawing may start and still be said to reach its
-/// beginning. One column of a summary, generously.
-const REACHES: f64 = 2.0;
-
 /// **Wait for every take on screen to be drawing a summary across the whole of
 /// itself**, rather than the bar that stands in for one.
 ///
-/// Reaching the take's beginning is the half that matters and the half a count
-/// cannot see. A take that plays audio the summary it holds does not cover
-/// draws a polygon all the same — of the part it *can* draw — so "there is a
-/// waveform" is true of exactly the fault being looked for: a stretch of the
-/// take with nothing drawn over it. The `x` of every point is a percentage of
-/// the take's own width (see `components::waveform`), so the question is where
-/// the points begin.
-///
-/// **The far end is deliberately not asked about.** A take is summarised only
-/// as far as the lane can see — `peaks::Cache::window` clamps to the view, and
-/// a take longer than the view is drawn through a hole on purpose — so a
-/// drawing stopping short on the right is the design rather than a fault.
+/// **Asked of the audio and not of the geometry**; see [`silent_columns`]. A count
+/// of polygons says only that the component took the drawing branch, and the
+/// `rect` it draws instead is reached only when there is *no* summary at all --
+/// a take whose summary covers half of it draws the other half at the mid-line,
+/// which is what missing peaks look like and is exactly the fault being looked
+/// for.
 ///
 /// Waited for rather than read: a resize is answered by the desk and the new
 /// summary is asked for once the answer lands, so the drawing settles a round
@@ -902,11 +892,9 @@ async fn waves_drawn(driver: &e2e::TestDriver, takes: usize, after: &str) -> Res
                 }
 
                 for polygon in &drawn {
-                    let Some(first) = first_of(&polygon.attr("points").await?) else {
-                        return Ok(false);
-                    };
+                    let (columns, silent) = silent_columns(&polygon.attr("points").await?);
 
-                    if first > REACHES {
+                    if columns == 0 || !silent.is_empty() {
                         return Ok(false);
                     }
                 }
@@ -922,17 +910,18 @@ async fn waves_drawn(driver: &e2e::TestDriver, takes: usize, after: &str) -> Res
     // **A failure has to say how far short the drawing falls**, not only that it
     // does: which end is bare, and by how much, is the whole of what tells a
     // summary that has not arrived from one that is of the wrong stretch.
-    let mut spans = Vec::new();
+    let mut drawn = Vec::new();
 
     for polygon in driver.find_all(By::Css(WAVE_DRAWN)).await? {
-        spans.push(first_of(&polygon.attr("points").await?));
+        drawn.push(silent_columns(&polygon.attr("points").await?));
     }
 
     let waiting = driver.find_all(By::Css(WAVE_WAITING)).await?.len();
 
     anyhow::bail!(
-        "{takes} takes should draw their whole waveform once one {after}, and the \
-         drawings begin at {spans:?} across their takes with {waiting} still waiting"
+        "{takes} takes should draw audio in every column once one {after}, and they \
+         drew (columns, silent) {drawn:?}, with {waiting} takes drawing no summary \
+         at all"
     );
 }
 
@@ -948,6 +937,8 @@ pub async fn a_takes_waveform_is_drawn_after_either_edge_is_pulled(
     session: &mut Session,
 ) -> Result<()> {
     import_take(driver, session).await?;
+
+    fit(driver).await?;
 
     // The imported ramp, summarised. Everything below is about keeping this.
     waves_drawn(driver, 1, "was brought onto the lane").await?;
@@ -997,26 +988,92 @@ pub async fn a_takes_waveform_is_drawn_after_either_edge_is_pulled(
 
     waves_drawn(driver, 1, "was pulled back out to the left").await?;
 
+    // **And out on the far side**, which is the other expansion: the take grows
+    // into recorded audio past the end of what it was playing.
+    pull(driver, TAKE_END, 50).await?;
+    let longer = take_rect(driver).await?;
+
+    ensure!(
+        longer.1 > grown.1 + 1.0,
+        "the take is {}px against {}px, so the far edge did not grow",
+        longer.1,
+        grown.1
+    );
+
+    waves_drawn(driver, 1, "was pulled back out to the right").await?;
+
     Ok(())
 }
 
-/// The leftmost `x` of a polygon's points, as a percentage of the take's width.
-/// `None` where there are no points to read.
-fn first_of(points: &str) -> Option<f64> {
-    let mut first = f64::INFINITY;
+/// **Which columns of a drawing carry nothing**, as `(columns, silent)`.
+///
+/// The polygon runs out along the top in column order and back along the
+/// bottom, so the first half of its points is one `y` per column. A column at
+/// the mid-line carries nothing.
+///
+/// **Counted in columns and never in fractions of the width.** A take at a
+/// coarse zoom is a handful of columns -- nine, for a second of audio at the
+/// zoom these tests open at -- so a tenth of its width can hold no column at
+/// all, and an empty bin reads exactly like a bare one. That mistake cost a
+/// morning: it reported a hole in the middle of a drawing that was complete.
+fn silent_columns(points: &str) -> (usize, Vec<usize>) {
+    let read = points
+        .split_whitespace()
+        .filter_map(|point| {
+            let (x, y) = point.split_once(',')?;
+            Some((x.parse::<f64>().ok()?, y.parse::<f64>().ok()?))
+        })
+        .collect::<Vec<_>>();
 
-    for point in points.split_whitespace() {
-        let x = point.split_once(',')?.0.parse::<f64>().ok()?;
-        first = first.min(x);
-    }
+    let columns = read.len() / 2;
 
-    first.is_finite().then_some(first)
+    // **A column is its two points, not its top one.** `low` and `high` start at
+    // zero in the component, so the shape always straddles the mid-line: a
+    // bucket whose audio is entirely below it has its *top* point at exactly the
+    // middle and is carrying plenty. What says a column carries nothing is the
+    // two points meeting.
+    //
+    // The polygon runs out along the top in column order and back along the
+    // bottom, so the partner of column `at` is the same distance from the end.
+    let silent = (0..columns)
+        .filter(|&at| {
+            let top = read[at].1;
+            let bottom = read[read.len() - 1 - at].1;
+            (bottom - top).abs() < 0.05
+        })
+        .collect();
+
+    (columns, silent)
 }
 
 /// Where the first take is and how wide, which is what says a gesture landed.
 async fn take_rect(driver: &e2e::TestDriver) -> Result<(f64, f64)> {
     let rect = driver.find_one_by(TAKE).await?.rect().await?;
     Ok((rect.x, rect.width))
+}
+
+/// The zoom readout, and the press in its menu that fits the tape to the window.
+const SPAN: &str = "[data-test='tracks-span']";
+const ZOOM_FIT: &str = "[data-test='zoom-fit']";
+
+/// **Fit the tape to the window before touching anything.**
+///
+/// A lane opens at a span far longer than a second of audio, which draws the
+/// imported take about three pixels wide -- so a drag of a few tens of pixels is
+/// worth many seconds, every gesture clamps against the ends, and the drawing is
+/// a column per sub-pixel. None of that is the state somebody edits a take in,
+/// and a test measuring it is measuring the wrong thing.
+async fn fit(driver: &e2e::TestDriver) -> Result<()> {
+    driver.find_one_by(SPAN).await?.context_click().await?;
+    driver.wait_count(ZOOM_FIT, 1).await?;
+    driver.find_one_by(ZOOM_FIT).await?.click().await?;
+    driver.wait_count(ZOOM_FIT, 0).await?;
+
+    driver
+        .wait_until("the take to be wide enough to take hold of", async || {
+            Ok(driver.find_one_by(TAKE).await?.rect().await?.width > 100.0)
+        })
+        .await
 }
 
 /// Pull one of a take's edges, **and let go of it**.
@@ -1043,6 +1100,7 @@ pub async fn both_halves_of_a_cut_take_draw_their_waveforms(
     session: &mut Session,
 ) -> Result<()> {
     import_take(driver, session).await?;
+    fit(driver).await?;
     waves_drawn(driver, 1, "was brought onto the lane").await?;
 
     // Selected, since the cut is offered only for what is selected, and cut
@@ -1103,6 +1161,25 @@ pub async fn both_halves_of_a_cut_take_draw_their_waveforms(
     driver.drop_held().await?;
 
     waves_drawn(driver, 2, "was grown back to the left").await?;
+
+    // And out the other way, so both expansions are held against a take whose
+    // offset is not a whole number of buckets -- which is what a cut leaves and
+    // what nothing rounds.
+    driver.find_all(By::Css(TAKE_END)).await?[1]
+        .drag_by(30, 0)
+        .await?;
+    driver.drop_held().await?;
+
+    waves_drawn(driver, 2, "was grown out to the right").await?;
+
+    // The half that was *not* moved, pulled about in its turn: a cut leaves two
+    // takes over one recording and only one of them has been touched so far.
+    driver.find_all(By::Css(TAKE_START)).await?[0]
+        .drag_by(20, 0)
+        .await?;
+    driver.drop_held().await?;
+
+    waves_drawn(driver, 2, "had its first half trimmed too").await?;
 
     Ok(())
 }
