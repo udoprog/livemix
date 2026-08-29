@@ -714,6 +714,12 @@ const OPEN_PORT: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'
 const OPEN_NODE: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
                          [data-test='routing-open'][data-axis='node']";
 
+/// And the one that has something to open, which is not every one of them: both
+/// axes draw the press on every run and grey the ones with nothing behind them,
+/// so an index taken over all of them would as often as not press an inert one.
+const OPEN_PORT_LIVE: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+                              [data-test='routing-open'][data-axis='port']:not([aria-disabled])";
+
 /// The crosspoints, and the ones that are a link livemix keeps.
 const DEMO_TICK: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] .link-toggle";
 const DEMO_ON: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] .link-toggle.on";
@@ -801,9 +807,11 @@ pub async fn a_port_is_one_column_of_the_patchbay_until_it_is_opened(
     driver.wait_count(DEMO_COLUMN, 3).await?;
     driver.wait_count(DEMO_COLUMN_HEAD, 0).await?;
 
-    // And exactly one of them offers the press, because only one of them has
-    // anything to open.
-    driver.wait_count(OPEN_PORT, 1).await?;
+    // Every column offers the press and exactly one of them is live: a mono
+    // strip has nothing to open and says so greyed, which is what keeps the
+    // band a band -- see the same reading of the node presses below.
+    driver.wait_count(OPEN_PORT, 3).await?;
+    driver.wait_count(OPEN_PORT_LIVE, 1).await?;
 
     // A press on a collapsed column wires the whole port: one press, and the
     // row it was made on reaches both channels of that strip.
@@ -811,11 +819,11 @@ pub async fn a_port_is_one_column_of_the_patchbay_until_it_is_opened(
     driver.press_nth(DEMO_TICK, 2).await?;
     driver.wait_count(DEMO_ON, 1).await?;
 
-    driver.find_all(By::Css(OPEN_PORT)).await?[0]
+    driver.find_all(By::Css(OPEN_PORT_LIVE)).await?[0]
         .scroll_into_view()
         .await?;
 
-    driver.press_nth(OPEN_PORT, 0).await?;
+    driver.press_nth(OPEN_PORT_LIVE, 0).await?;
 
     // Opened, the port is its two channels under one head — and the one press
     // above shows as what it wrote: a link on each of them.
@@ -827,7 +835,7 @@ pub async fn a_port_is_one_column_of_the_patchbay_until_it_is_opened(
 
     // Put away again, and the same press takes both links away: a run that came
     // on as one thing goes off as one thing.
-    driver.press_nth(OPEN_PORT, 0).await?;
+    driver.press_nth(OPEN_PORT_LIVE, 0).await?;
     driver.wait_count(DEMO_COLUMN, 3).await?;
     driver.wait_count(DEMO_ON, 1).await?;
 
@@ -880,7 +888,7 @@ pub async fn a_node_is_one_row_of_the_patchbay_until_it_is_opened(
     // corners it did not make left open. A square would be the device mono'd
     // into both sides.
     driver.press_nth(OPEN_NODE, 0).await?;
-    driver.press_nth(OPEN_PORT, 0).await?;
+    driver.press_nth(OPEN_PORT_LIVE, 0).await?;
 
     driver.wait_count(DEMO_ROW_HEAD, 2).await?;
     driver.wait_count(DEMO_COLUMN, 4).await?;

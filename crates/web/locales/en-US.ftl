@@ -1398,6 +1398,10 @@ graph-signals-midi = MIDI
 # already as short as it goes, so it is written out.
 graph-signals-audio-short = Aud
 graph-signals-midi-short = MIDI
+# The way back out of a narrowing, in the run of filters rather than only in the
+# titlebar: what narrows a patchbay is a press on a name in the grid, so the
+# press that undoes it stands with the other controls saying what is on show.
+graph-clear-filter = Show every port again
 
 graph-inspect = What this device publishes, and a rule that names it
 graph-inspect-none = Nothing to inspect: this device publishes no name, so there is nothing a rule could be written against

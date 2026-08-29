@@ -201,6 +201,17 @@
         color: $dark-text-color;
         opacity: 1;
     }
+
+    // **An act among the states, and told apart from them by being one glyph.**
+    // The patchbay's clear stands in this run because it answers the same
+    // question the kind toggles do -- what is this matrix showing -- but it is
+    // pressed once and holds nothing, so it wears no abbreviation and can never
+    // be `.active`. Square, so a run of two states and an act is not a run with
+    // one wider chip on the end of it.
+    &.matrix-filter-act {
+        width: 1.75em;
+        padding: 0;
+    }
 }
 
 // A row is a grouping and not a box: its cells are the grid's own items, which

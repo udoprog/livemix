@@ -44,6 +44,7 @@ mod logs;
 mod meters;
 mod midi;
 mod mixer;
+mod patchbay;
 mod persistence;
 mod raw_settings;
 mod routing;
@@ -139,6 +140,9 @@ e2e::harness! {
         a_scrolled_mixer_keeps_its_inset(desk),
         a_strips_controls_can_be_reached_by_keyboard,
         a_box_dragged_by_its_titlebar_carries_every_tab_in_it,
+    },
+    patchbay::{
+        a_column_carries_its_settings_and_the_way_back_out(graph),
     },
     persistence::{
         an_arrangement_reaches_the_database_while_livemix_is_running,

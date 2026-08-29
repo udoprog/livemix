@@ -11,7 +11,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Channel, SampleSource, Toggle, controllers};
+use crate::components::{Channel, ConfigTarget, SampleSource, Toggle, controllers};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, GraphLink, Listener};
 use crate::ui::{ContextMenu, GraphFilter, OpenWindows, Opened, RulesFilter, WindowKind};
@@ -250,7 +250,10 @@ pub(crate) enum Msg {
         row: Endpoints,
     },
     Filter(PortId),
+    ClearFilter,
     Inspect(Rc<str>),
+    ColumnMenu(Option<(f64, f64, PortId)>),
+    RemovePort(PortId),
     ToggleOpen(Opened),
     AddMenu(Option<(f64, f64)>),
     AddPort(api::Signal),
@@ -373,6 +376,7 @@ pub(crate) struct GraphLinks {
     presses: RefCell<HashMap<(PortId, Option<u32>, Endpoints), Callback<()>>>,
     open: BTreeSet<Opened>,
     add_at: Option<(f64, f64)>,
+    column_at: Option<(f64, f64, PortId)>,
 }
 
 impl Component for GraphLinks {
@@ -412,6 +416,7 @@ impl Component for GraphLinks {
             presses: RefCell::new(HashMap::new()),
             open: (*ctx.props().open).clone(),
             add_at: None,
+            column_at: None,
         }
     }
 
@@ -593,6 +598,29 @@ impl Component for GraphLinks {
                     .show(WindowKind::Graph(GraphFilter::port(direction, port)));
 
                 false
+            }
+            // The same navigation the other way: this window showing the whole
+            // of its side again, rather than a second window beside it.
+            Msg::ClearFilter => {
+                let direction = ctx.props().direction;
+
+                self.open_windows
+                    .show(WindowKind::Graph(GraphFilter::side(direction)));
+
+                false
+            }
+            Msg::ColumnMenu(at) => {
+                self.column_at = at;
+                true
+            }
+            // **A window narrowed to the port just removed is not left
+            // stranded.** The columns empty, which draws the `graph-no-ports`
+            // note -- and that note carries the filter run, the way back out
+            // among it.
+            Msg::RemovePort(port) => {
+                self.column_at = None;
+                self.global.remove_port(ctx.props().direction, port);
+                true
             }
             Msg::Signals(which) => {
                 self.signals = self.signals.toggled(which);
@@ -777,15 +805,8 @@ impl GraphLinks {
 
     /// The press that opens one thing on an axis out, and puts it back: one of
     /// livemix's ports into its channels, one node out in the graph into the
-    /// ports it publishes.
-    fn opener(&self, ctx: &Context<Self>, what: Opened, open: bool, axis: &'static str) -> Html {
-        html! {
-            <div class="matrix-actions">{self.open_press(ctx, what, open, axis, false)}</div>
-        }
-    }
-
-    /// That press on its own, for the axis whose cell carries a second one
-    /// beside it; see [`GraphLinks::acts`].
+    /// ports it publishes. Bare, because both bands it stands in carry a second
+    /// press beside it; see [`GraphLinks::acts`].
     fn open_press(
         &self,
         ctx: &Context<Self>,
@@ -817,6 +838,105 @@ impl GraphLinks {
             >
                 <span class={classes!("icon", icon)} />
             </button>
+        }
+    }
+
+    /// **The ellipsis one column carries, which is the routing matrix's own.**
+    /// The two matrices are one drawing, and a line of routing has offered its
+    /// settings and its removal from a press like this since `Routing::ellipsis`
+    /// -- so a port reached from the patchbay instead was a port with less
+    /// about it, decided by which window happened to be open.
+    ///
+    /// **On the columns alone.** A row here is the machine's own hardware: it
+    /// was published by something else, nothing on it is this desk's to
+    /// configure and nothing is its to take away. What a row does offer is
+    /// beside it already, in [`GraphLinks::acts`].
+    fn ellipsis(&self, ctx: &Context<Self>, port: PortId) -> Html {
+        let onclick = ctx.link().callback(move |e: MouseEvent| {
+            // The band stands over the run of ticks the column names, and the
+            // press underneath it is the one that narrows to that port.
+            e.stop_propagation();
+            Msg::ColumnMenu(Some((e.client_x() as f64, e.client_y() as f64, port)))
+        });
+
+        html! {
+            <button
+                type="button"
+                class="matrix-open"
+                data-test="graph-column-menu"
+                data-axis="column"
+                title={self.l10n.text("routing-line-menu")}
+                {onclick}
+            >
+                <span class="icon ellipsis-horizontal" />
+            </button>
+        }
+    }
+
+    /// What that ellipsis opens: where the port is set up, and the press that
+    /// takes it off the desk.
+    fn column_menu(&self, ctx: &Context<Self>) -> Html {
+        let Some((x, y, port)) = self.column_at else {
+            return Html::default();
+        };
+
+        let link = ctx.link();
+
+        // **A controller's port is the controller's, not the desk's.** Nobody
+        // here made, named or coloured it, so settings aimed at the port would
+        // be a dialog over a thing the controller owns and a removal would be
+        // refused by the server -- and the next reconcile pass would draw
+        // another anyway. The same answer `Routing::line_menu` reached one
+        // matrix over: the settings are aimed at the controller, and there is
+        // nothing to remove.
+        let owner = controllers::owner(&self.global, port).map(|(id, _)| id);
+
+        let target = match owner {
+            Some(controller) => ConfigTarget::Controller(controller),
+            None => ConfigTarget::Port(port),
+        };
+
+        // The one aimed "what this thing is" window, which is what the strip's
+        // own cog opens: a second copy of those fields here is a second copy to
+        // drift from the first.
+        let open_windows = self.open_windows.clone();
+
+        let settings = link.batch_callback(move |_: MouseEvent| {
+            open_windows.edit(target);
+            vec![Msg::ColumnMenu(None)]
+        });
+
+        html! {
+            <ContextMenu
+                icon="ellipsis-horizontal"
+                prompt={self.l10n.text("routing-line-menu")}
+                at={(x, y)}
+                on_close={link.callback(|()| Msg::ColumnMenu(None))}
+            >
+                <div class="menu-list">
+                    <button
+                        type="button"
+                        class="menu-option"
+                        data-test="graph-column-config"
+                        onclick={settings}
+                    >
+                        <span class="icon cog-6-tooth" aria-hidden="true" />
+                        <span>{self.l10n.text("routing-line-config")}</span>
+                    </button>
+
+                    if owner.is_none() {
+                        <button
+                            type="button"
+                            class="menu-option"
+                            data-test="graph-column-remove"
+                            onclick={link.callback(move |_: MouseEvent| Msg::RemovePort(port))}
+                        >
+                            <span class="icon trash" aria-hidden="true" />
+                            <span>{self.l10n.text("routing-line-remove")}</span>
+                        </button>
+                    }
+                </div>
+            </ContextMenu>
         }
     }
 
@@ -996,7 +1116,35 @@ impl GraphLinks {
             }
         });
 
-        html! { <>{ for choices }</> }
+        // **The way back out of a narrowing, standing with the run that says
+        // what is on show.** A patchbay is narrowed by pressing a name *on the
+        // grid*, and the only press that undid it was in the titlebar among the
+        // window's own controls -- so the doing and the undoing were in two
+        // different vocabularies, and the one control that answers the same
+        // question as these two toggles was the one not beside them.
+        //
+        // Only while there is a narrowing to undo: a press that widens a window
+        // already showing everything is a control that can say nothing.
+        //
+        // **A glyph and no word, where the toggles beside it wear both.** Those
+        // are states and say which kind they hold; this is an act and happens
+        // once. The titlebar press stays where it is, being the one every
+        // filtered window carries rather than anything this matrix invented.
+        let clear = (!ctx.props().filter_port.is_empty()).then(|| {
+            html! {
+                <button
+                    type="button"
+                    class="matrix-filter matrix-filter-act"
+                    data-test="graph-clear-filter"
+                    title={self.l10n.text("graph-clear-filter")}
+                    onclick={ctx.link().callback(|_: MouseEvent| Msg::ClearFilter)}
+                >
+                    <span class="icon backspace" aria-hidden="true" />
+                </button>
+            }
+        });
+
+        html! { <>{for choices}{clear}</> }
     }
 
     fn matrix(
@@ -1106,21 +1254,32 @@ impl GraphLinks {
             let grouped = col.channel.is_some() && col.channels > 1;
             let onclick = ctx.link().callback(move |()| Msg::Filter(port));
 
-            // The press that opens the port out, and puts it back. Drawn only
-            // where there is something to open, for the reason the routing
-            // matrix draws none on a mono channel: a control that can only say
-            // what is already true is one more thing standing in a column of
-            // names.
-            let opener = (col.channels > 1).then(|| {
-                self.opener(
-                    ctx,
-                    Opened::Channels {
-                        host: ChainHost::Port { id: port },
-                    },
-                    self.opened(port),
-                    "port",
-                )
-            });
+            // The press that opens the port out, and puts it back -- drawn on
+            // every column now, and greyed on a mono one. Leaving it out was
+            // fine while it was the only thing in the band; with the ellipsis
+            // beside it, a mono column would move that ellipsis into the
+            // missing press's place, and a band of controls is read by running
+            // a finger down it. The rows have said this from the start; see
+            // `open_press`.
+            let opener = self.open_press(
+                ctx,
+                Opened::Channels {
+                    host: ChainHost::Port { id: port },
+                },
+                self.opened(port),
+                "port",
+                col.channels < 2,
+            );
+
+            // The band itself, the opener last so it stands against the ticks
+            // it opens out -- which is where the row band puts its own, and
+            // where the routing matrix puts both of its.
+            let acts = html! {
+                <div class="matrix-actions">
+                    {self.ellipsis(ctx, port)}
+                    {opener}
+                </div>
+            };
 
             // **What a channel already carries, said on the channel itself.**
             // Nothing else in the matrix says it: a strip that picked up five
@@ -1192,7 +1351,7 @@ impl GraphLinks {
                         )}
                         data-test="graph-column-actions"
                     >
-                        <div class="matrix-actions">{opener.clone()}</div>
+                        {acts.clone()}
                     </section>
                 },
                 (true, _) => html! {},
@@ -1202,7 +1361,7 @@ impl GraphLinks {
                         style={col.style.port_style()}
                         data-test="graph-column-actions"
                     >
-                        <div class="matrix-actions">{opener.clone()}</div>
+                        {acts.clone()}
                     </section>
                 },
             });
@@ -1670,6 +1829,7 @@ impl GraphLinks {
                 // Beside the grid and not in it: a menu placed among the cells
                 // would be a grid item, and it is placed at the pointer anyway.
                 {self.add_menu(ctx)}
+                {self.column_menu(ctx)}
             </>
         }
     }
