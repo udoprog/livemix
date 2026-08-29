@@ -25,6 +25,8 @@ use crate::components::{
     AddressMenu, AnalyzerConfig, AnalyzerRange, AnalyzerScheme, AnalyzerSettings, Choice, Confirm,
     Note, NumberField, Select, Switch, TapSelect, TextInput, form, include_current,
 };
+use wasm_bindgen::JsValue;
+
 use crate::l10n::{L10n, args};
 use crate::state::GlobalAutostart;
 use crate::state::Listener;
@@ -43,12 +45,17 @@ pub(crate) enum SettingsTab {
     Startup,
     Server,
     Tracks,
+    /// The takes the reaping pass has set aside. Its own page rather than a
+    /// block on the tracks page: it is a list that manages something, it is
+    /// read while somebody is working out where a recording went, and the
+    /// tracks page is about where takes are *written*.
+    RetiredTakes,
     Layout,
     Network,
 }
 
 impl SettingsTab {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Meters,
         // Beside the meters: both are about how a level is *read*, and the one
         // answer they share — the headroom — is on the page above.
@@ -58,6 +65,9 @@ impl SettingsTab {
         // Beside the audio page: both are about what livemix does with the
         // machine it is running on rather than with the mix.
         Self::Tracks,
+        // And directly under it, being about the same directory read from the
+        // other end: what is in it that nothing plays any more.
+        Self::RetiredTakes,
         // Beside startup rather than the clock: both are about how this server is
         // reached and run rather than what it does to audio.
         Self::Server,
@@ -80,6 +90,7 @@ impl SettingsTab {
             Self::Server => "server-title",
             Self::Network => "network-title",
             Self::Tracks => "tracks-title",
+            Self::RetiredTakes => "retired-title",
             Self::Layout => "layout-title",
         }
     }
@@ -95,6 +106,7 @@ impl SettingsTab {
             Self::Server => "server",
             Self::Network => "network",
             Self::Tracks => "tracks",
+            Self::RetiredTakes => "retired",
             Self::Layout => "layout",
         }
     }
@@ -121,6 +133,9 @@ impl SettingsTab {
             // The same picture the tracks window wears, so a tab is
             // recognizable from whatever led here.
             Self::Tracks => "film",
+            // The bin, which is the one thing on the rail that is about
+            // something already gone.
+            Self::RetiredTakes => "trash",
             Self::Layout => "rectangle-group",
         }
     }
@@ -185,6 +200,18 @@ pub(crate) enum Msg {
     SetSatellite(bool),
     OpenLogs,
     ResetLayout,
+    /// The set-aside takes came back from the server; see `retired_page`.
+    RetiredTakes(Rc<Vec<api::RetiredTake>>, Rc<str>),
+    /// Arm removing one for good, or all of them. `None` disarms.
+    ArmRemoveRetired(Option<RetiredTarget>),
+    RemoveRetired(RetiredTarget),
+}
+
+/// Which of the set-aside takes a removal is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RetiredTarget {
+    One(String),
+    All,
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -234,6 +261,13 @@ pub(crate) struct Settings {
     peer_adding: bool,
     confirm_peer: Option<api::PeerId>,
     peer_anchor: NodeRef,
+    /// The set-aside takes as the server last answered, and where it keeps
+    /// them. `None` until the page has asked, which is what tells "none of
+    /// them" from "not asked yet".
+    retired: Option<Rc<Vec<api::RetiredTake>>>,
+    retired_directory: Rc<str>,
+    confirm_retired: Option<RetiredTarget>,
+    retired_anchor: NodeRef,
 }
 
 /// Which of the three fields under the peer list moved.
@@ -339,6 +373,10 @@ impl Component for Settings {
             peer_draft: PeerDraft::default(),
             peer_adding: false,
             confirm_peer: None,
+            retired: None,
+            retired_directory: Rc::from(""),
+            confirm_retired: None,
+            retired_anchor: NodeRef::default(),
             peer_anchor: NodeRef::default(),
         }
     }
@@ -350,6 +388,13 @@ impl Component for Settings {
     /// endpoint every time anything else on the page moved. What is compared is
     /// therefore the *change*, exactly as the inspector compares its `reveal`.
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
+        // Leaving the page forgets what it read, so coming back reads the
+        // directory again rather than drawing what was true last time.
+        if ctx.props().tab != old.tab && !matches!(ctx.props().tab, SettingsTab::RetiredTakes) {
+            self.retired = None;
+            self.confirm_retired = None;
+        }
+
         if ctx.props().device != old.device
             && let Some(device) = ctx.props().device.as_deref()
         {
@@ -364,12 +409,22 @@ impl Component for Settings {
         true
     }
 
-    fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
+    fn rendered(&mut self, ctx: &Context<Self>, first: bool) {
         self.width.observe(
             &self.root,
             NARROW_BELOW,
             ctx.link().callback(Msg::SetNarrow),
         );
+
+        // **Asked for on arrival, and only on arrival.** The set-aside takes
+        // are read off the disk each time, so asking on every render would be a
+        // directory walk per redraw of a window that redraws on the clock.
+        // `self.retired` being unset is what says the page has not asked yet,
+        // and a removal clears it again by asking directly.
+        if matches!(ctx.props().tab, SettingsTab::RetiredTakes) && (first || self.retired.is_none())
+        {
+            self.ask_retired(ctx);
+        }
     }
 
     fn destroy(&mut self, _: &Context<Self>) {
@@ -833,6 +888,29 @@ impl Component for Settings {
                 props.onresetlayout.emit(());
                 false
             }
+            Msg::RetiredTakes(takes, directory) => {
+                self.retired = Some(takes);
+                self.retired_directory = directory;
+                true
+            }
+            Msg::ArmRemoveRetired(target) => {
+                self.confirm_retired = target;
+                true
+            }
+            // **Asked for again rather than struck out of what is held.** The
+            // list is read while somebody is working out where a recording
+            // went, so it answers with the directory as it now is and never
+            // with this browser's idea of it.
+            Msg::RemoveRetired(target) => {
+                match &target {
+                    RetiredTarget::One(file) => self.global.remove_retired_take(file.clone()),
+                    RetiredTarget::All => self.global.remove_retired_takes(),
+                }
+
+                self.confirm_retired = None;
+                self.ask_retired(ctx);
+                true
+            }
         }
     }
 
@@ -869,6 +947,7 @@ impl Component for Settings {
             SettingsTab::Server => self.server_page(ctx),
             SettingsTab::Network => self.network_page(ctx),
             SettingsTab::Tracks => self.tracks_page(ctx),
+            SettingsTab::RetiredTakes => self.retired_page(ctx),
             SettingsTab::Layout => self.layout_page(ctx),
         };
 
@@ -2325,6 +2404,178 @@ impl Settings {
         }
     }
 
+    /// Ask the server what it has set aside.
+    fn ask_retired(&self, ctx: &Context<Self>) {
+        let on_takes = ctx.link().callback(|response: api::RetiredTakesResponse| {
+            Msg::RetiredTakes(
+                Rc::new(response.takes),
+                Rc::from(response.directory.as_str()),
+            )
+        });
+
+        self.global.retired_takes(on_takes);
+    }
+
+    /// **Every take the reaping pass set aside, and what took it.**
+    ///
+    /// The page exists to be read rather than to tidy: recordings were going
+    /// missing and nothing anywhere said what had taken them, so what is worth
+    /// having here is the reason and the hour beside each name. Removing them
+    /// is offered because a directory that only grows is its own problem, not
+    /// because clearing it is the point.
+    fn retired_page(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+
+        let takes = self.retired.clone().unwrap_or_default();
+        let empty = takes.is_empty();
+
+        // Nothing asked for yet reads as nothing to say, not as an empty
+        // directory: the two are different answers and only one of them is
+        // worth drawing a note for.
+        let asked = self.retired.is_some();
+
+        let rows = takes.iter().map(|take| {
+            let file = take.file.clone();
+            let armed = self.confirm_retired == Some(RetiredTarget::One(file.clone()));
+
+            let confirm = armed.then(|| {
+                let file = file.clone();
+
+                html! {
+                    <Confirm
+                        prompt={self.l10n.msg(
+                            "retired-remove-prompt",
+                            &args([("name", file.as_str())]),
+                        )}
+                        cost={self.l10n.text("retired-remove-cost")}
+                        action={self.l10n.text("retired-remove-action")}
+                        anchor={self.retired_anchor.clone()}
+                        onconfirm={link.callback(move |()| {
+                            Msg::RemoveRetired(RetiredTarget::One(file.clone()))
+                        })}
+                        oncancel={link.callback(|()| Msg::ArmRemoveRetired(None))}
+                        test="retired-remove-confirm"
+                    />
+                }
+            });
+
+            let arm = {
+                let file = file.clone();
+
+                link.callback(move |_: MouseEvent| {
+                    Msg::ArmRemoveRetired(Some(RetiredTarget::One(file.clone())))
+                })
+            };
+
+            html! {
+                <div class="entity-row" data-test="retired-row">
+                    <span class="entity-name" title={take.file.clone()}>
+                        {take.file.clone()}
+                    </span>
+
+                    <span class="entity-cell" data-test="retired-reason">
+                        {self.l10n.text(match take.reason {
+                            api::RetiredReason::Unnamed => "retired-reason-unnamed",
+                        })}
+                    </span>
+
+                    <span class="entity-cell" data-test="retired-pass">
+                        {self.l10n.text(match take.pass {
+                            api::RetiredPass::Startup => "retired-pass-startup",
+                            api::RetiredPass::AfterRecording => "retired-pass-after-recording",
+                        })}
+                    </span>
+
+                    <span class="entity-cell" data-test="retired-when">
+                        {when(take.at, &self.l10n)}
+                    </span>
+
+                    <span class="entity-cell" data-test="retired-size">{size(take.bytes)}</span>
+
+                    <span class="entity-actions">
+                        <button
+                            type="button"
+                            class="entity-action"
+                            data-test="retired-remove"
+                            ref={self.retired_anchor.clone()}
+                            title={self.l10n.text("retired-remove-action")}
+                            onclick={arm}
+                        >
+                            <span class="icon trash" />
+                        </button>
+                    </span>
+
+                    {confirm}
+                </div>
+            }
+        });
+
+        let all_armed = self.confirm_retired == Some(RetiredTarget::All);
+
+        let confirm_all = all_armed.then(|| {
+            html! {
+                <Confirm
+                    prompt={self.l10n.msg(
+                        "retired-remove-all-prompt",
+                        &args([("count", takes.len())]),
+                    )}
+                    cost={self.l10n.text("retired-remove-cost")}
+                    action={self.l10n.text("retired-remove-all-action")}
+                    anchor={self.retired_anchor.clone()}
+                    onconfirm={link.callback(|()| Msg::RemoveRetired(RetiredTarget::All))}
+                    oncancel={link.callback(|()| Msg::ArmRemoveRetired(None))}
+                    test="retired-remove-all-confirm"
+                />
+            }
+        });
+
+        html! {
+            <div class="form">
+                <Note
+                    text={self.l10n.text("retired-hint")}
+                    detail={self.l10n.text("retired-hint-detail")}
+                />
+
+                if !self.retired_directory.is_empty() {
+                    {self.reading("retired-directory", self.retired_directory.to_string())}
+                }
+
+                <div
+                    class="entity-table form-wide"
+                    data-test="retired-table"
+                    // The name, then the three readings that say what happened
+                    // to it, then the size, then the one press.
+                    style="--entity-columns: minmax(0, 1fr) auto auto auto auto auto;"
+                >
+                    if empty && asked {
+                        <span class="entity-empty">{self.l10n.text("retired-none")}</span>
+                    }
+
+                    {for rows}
+                </div>
+
+                if !empty {
+                    <div class="form-actions">
+                        <button
+                            type="button"
+                            class="btn danger"
+                            data-test="retired-remove-all"
+                            ref={self.retired_anchor.clone()}
+                            onclick={link.callback(|_: MouseEvent| {
+                                Msg::ArmRemoveRetired(Some(RetiredTarget::All))
+                            })}
+                        >
+                            <span class="icon trash" />
+                            <span>{self.l10n.text("retired-remove-all-action")}</span>
+                        </button>
+
+                        {confirm_all}
+                    </div>
+                }
+            </div>
+        }
+    }
+
     fn tracks_page(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
         let stored = ctx.props().tracks.directory.clone();
@@ -3762,5 +4013,47 @@ fn peer_state_key(state: api::PeerState) -> &'static str {
         api::PeerState::Connected => "peer-connected",
         api::PeerState::Down => "peer-down",
         api::PeerState::Refused => "peer-refused",
+    }
+}
+
+/// **When a take was set aside, in the reader's own zone**, as a date and a
+/// time: what is being worked out here is which run of livemix took it, and a
+/// clock with no day on it cannot answer that.
+///
+/// Zero is a clock the server could not read rather than 1970, and says so.
+fn when(at: u64, l10n: &L10n) -> String {
+    if at == 0 {
+        return l10n.text("retired-when-unknown").to_string();
+    }
+
+    // Unix *seconds* over the wire, milliseconds in a `Date`.
+    let date = js_sys::Date::new(&JsValue::from_f64(at as f64 * 1000.0));
+
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        date.get_full_year(),
+        date.get_month() + 1,
+        date.get_date(),
+        date.get_hours(),
+        date.get_minutes(),
+    )
+}
+
+/// How much disk a set-aside take is holding, which is what somebody deciding
+/// whether to keep it is weighing.
+fn size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "kB", "MB", "GB"];
+
+    let mut value = bytes as f64;
+    let mut unit = 0;
+
+    while value >= 1000.0 && unit + 1 < UNITS.len() {
+        value /= 1000.0;
+        unit += 1;
+    }
+
+    match unit {
+        0 => format!("{bytes} B"),
+        _ => format!("{value:.1} {}", UNITS[unit]),
     }
 }

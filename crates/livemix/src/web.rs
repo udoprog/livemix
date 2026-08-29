@@ -2510,6 +2510,62 @@ impl ws::Handler for MyHandler {
                 shared.clear_controller_state(request.controller);
                 outgoing.write(api::Empty);
             }
+            // **The takes the reaping pass set aside, and the two ways to be
+            // rid of them.** Off the disk each time rather than out of a cache:
+            // the list is read while somebody is working out what happened to a
+            // recording, so what it must not do is disagree with the directory.
+            api::Request::RetiredTakes => {
+                if incoming.read::<api::RetiredTakesRequest>().is_none() {
+                    return Ok(());
+                }
+
+                let files = shared.track_files();
+                let directory = files.directory().to_owned();
+                let storage = files.storage.clone();
+
+                let takes = blocking::spawn("retired-takes", move || {
+                    crate::tracks::retired::list(&*storage, &directory)
+                })
+                .await??;
+
+                outgoing.write(api::RetiredTakesResponse {
+                    directory: files.directory().display().to_string(),
+                    takes,
+                });
+            }
+            api::Request::RemoveRetiredTake => {
+                let Some(request) = incoming.read::<api::RemoveRetiredTakeRequest>() else {
+                    return Ok(());
+                };
+
+                let files = shared.track_files();
+                let directory = files.directory().to_owned();
+                let storage = files.storage.clone();
+                let file = request.file.to_owned();
+
+                blocking::spawn("remove-retired-take", move || {
+                    crate::tracks::retired::remove(&*storage, &directory, &file)
+                })
+                .await??;
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::RemoveRetiredTakes => {
+                if incoming.read::<api::RemoveRetiredTakesRequest>().is_none() {
+                    return Ok(());
+                }
+
+                let files = shared.track_files();
+                let directory = files.directory().to_owned();
+                let storage = files.storage.clone();
+
+                blocking::spawn("remove-retired-takes", move || {
+                    crate::tracks::retired::remove_all(&*storage, &directory)
+                })
+                .await??;
+
+                outgoing.write(api::Empty);
+            }
             api::Request::AddGraphLink => {
                 let Some(request) = incoming.read::<api::AddGraphLinkRequest>() else {
                     return Ok(());

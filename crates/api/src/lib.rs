@@ -677,6 +677,28 @@ api::define! {
         impl Request for ClearControllerStateRequest;
         type Response<'de> = Empty;
     }
+
+    // The takes the reaping pass has set aside, and the two ways to be rid of
+    // them for good. Appended, for the reason spelled out above the tracks
+    // block.
+
+    pub type RetiredTakes;
+    impl Endpoint for RetiredTakes {
+        impl Request for RetiredTakesRequest;
+        type Response<'de> = RetiredTakesResponse;
+    }
+
+    pub type RemoveRetiredTake;
+    impl Endpoint for RemoveRetiredTake {
+        impl Request for RemoveRetiredTakeRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type RemoveRetiredTakes;
+    impl Endpoint for RemoveRetiredTakes {
+        impl Request for RemoveRetiredTakesRequest;
+        type Response<'de> = Empty;
+    }
 }
 
 macro_rules! id {

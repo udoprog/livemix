@@ -3680,7 +3680,9 @@ mod tests {
             "the recording came back with its file, or the load dropped it"
         );
 
-        crate::tracks::Store::new(restarted.clone()).reap().await?;
+        crate::tracks::Store::new(restarted.clone())
+            .reap(api::RetiredPass::Startup)
+            .await?;
 
         let left = state
             .track_files()

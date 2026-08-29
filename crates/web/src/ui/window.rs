@@ -6677,12 +6677,12 @@ mod tests {
 
     use super::{
         Attack, ConfigTarget, DEFAULT_DOCK_PERCENT, DecodedLayout, DockSide, DspView, FIRST_VIEW,
-        OldRoutingSide, Opened, Release, ResizeEdges, RoutingAxis, RoutingFilter, RoutingKind,
-        RoutingKinds, RoutingSide, RulesFilter, Section, SettingsTab, SurfaceId, WINDOW_VERSION,
-        WinUi, Window, WindowKind, bring_to_front, centered, contained, decode_dock, decode_layout,
-        decode_window, dock_insertion_index, dock_window_at, encode_dock, encode_layout,
-        encode_window, order_in_stack, resized, resized_dock, resized_stack, sort_for_render,
-        stack_shares,
+        OldRoutingSide, Opened, Release, ResizeEdges, RoutingAxis, RoutingEnd, RoutingFilter,
+        RoutingKind, RoutingKinds, RoutingSide, RulesFilter, Section, SettingsTab, SurfaceId,
+        WINDOW_VERSION, WinUi, Window, WindowKind, bring_to_front, centered, contained,
+        decode_dock, decode_layout, decode_window, dock_insertion_index, dock_window_at,
+        encode_dock, encode_layout, encode_window, order_in_stack, resized, resized_dock,
+        resized_stack, sort_for_render, stack_shares,
     };
 
     /// A stored payload, as the column holds it. Written as JSON because that is
@@ -6837,12 +6837,19 @@ mod tests {
             WindowKind::Rules(RulesFilter::Port(PortId::new(3))),
             // The narrower of the two, and what a row carrying both answers with.
             WindowKind::Rules(RulesFilter::Link(GraphLinkId::new(5))),
+            // **Each axis narrowed to a different kind of thing**, which is
+            // what the tokens have to keep apart: a bare id is a port and the
+            // rest carry a prefix, so a bus coming back as a port would be a
+            // window narrowed to something else entirely.
             WindowKind::Routing(RoutingFilter {
-                from: PortId::new(1),
-                to: PortId::new(2),
-                bus: Some(BusId::new(3)),
+                from: RoutingEnd::Port(PortId::new(1)),
+                to: RoutingEnd::Bus(BusId::new(3)),
                 effect: None,
-                device: None,
+            }),
+            WindowKind::Routing(RoutingFilter {
+                from: RoutingEnd::Device(GlobalId::new(4)),
+                to: RoutingEnd::Port(PortId::new(2)),
+                effect: None,
             }),
             // The effect a routing window can be narrowed to, which is the
             // window the sidechain grids became.

@@ -2095,3 +2095,70 @@ pub struct Spectrum {
     pub channels: u32,
     pub magnitudes: Vec<f32>,
 }
+
+/// **Why a take's audio was set aside**, which is the whole reason for setting
+/// it aside instead of deleting it: audio that vanishes with nothing recorded
+/// about its going is a fault nobody can chase. Every way a take can be
+/// retired is a variant here, so the ways it can happen are a list somebody can
+/// read rather than a search through the tree.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum RetiredReason {
+    /// The reaping pass found audio in the tracks directory that no take on any
+    /// lane and no step of the undo history names.
+    #[default]
+    Unnamed,
+}
+
+/// **Which pass set a take aside**, which is as diagnostic as the reason: the
+/// two run under quite different circumstances, and telling them apart is
+/// usually the whole of the answer.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum RetiredPass {
+    /// At startup, before anything has been played. A whole directory retired
+    /// at once here means the desk came up naming nothing — an empty or
+    /// unexpected database, or a tracks directory pointed somewhere new — and
+    /// not that the takes were unwanted.
+    #[default]
+    Startup,
+    /// On the falling edge of record, which is the ordinary one: what it
+    /// collects is the audio of a take that was undone or overwritten while the
+    /// desk was running.
+    AfterRecording,
+}
+
+/// Ask for every take that has been set aside and not yet removed for good.
+#[derive(Debug, Encode, Decode)]
+pub struct RetiredTakesRequest;
+
+/// One take's audio, set aside rather than deleted.
+#[derive(Debug, Encode, Decode)]
+pub struct RetiredTake {
+    /// The name the audio was kept under, which is what a snippet would have
+    /// named it by.
+    pub file: String,
+    pub reason: RetiredReason,
+    pub pass: RetiredPass,
+    /// Unix seconds. Zero where the clock could not be read, which is drawn as
+    /// unknown rather than as 1970.
+    pub at: u64,
+    pub bytes: u64,
+}
+
+/// Every one of them, newest first, and where they are being kept.
+#[derive(Debug, Encode, Decode)]
+pub struct RetiredTakesResponse {
+    pub directory: String,
+    pub takes: Vec<RetiredTake>,
+}
+
+/// Remove one set-aside take from disk, for good.
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveRetiredTakeRequest {
+    pub file: String,
+}
+
+/// Remove every set-aside take from disk, for good.
+#[derive(Debug, Encode, Decode)]
+pub struct RemoveRetiredTakesRequest;

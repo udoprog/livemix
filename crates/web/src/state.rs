@@ -4216,6 +4216,65 @@ impl Global {
         });
     }
 
+    /// **Ask for every take the reaping pass has set aside.**
+    ///
+    /// Asked for rather than pushed, and asked again after each removal: the
+    /// list is read while somebody is working out where a recording went, so
+    /// what it must not do is disagree with the directory. See
+    /// `tracks::retired` on the server, which is where the argument for keeping
+    /// them at all is written down.
+    pub(crate) fn retired_takes(&self, on_takes: Callback<api::RetiredTakesResponse>) {
+        self.when_open(move |state| {
+            let key = state.next_request.get();
+            state.next_request.set(key.wrapping_add(1));
+
+            let weak = Rc::downgrade(state);
+
+            let request = state
+                .channel
+                .borrow()
+                .request()
+                .body(api::RetiredTakesRequest)
+                .on_raw_packet(Callback::from(
+                    move |result: Result<ws::RawPacket, ws::Error>| {
+                        let Some(state) = weak.upgrade() else {
+                            return;
+                        };
+
+                        state.requests.borrow_mut().remove(&key);
+
+                        match result.and_then(|packet| packet.decode::<api::RetiredTakesResponse>())
+                        {
+                            Ok(response) => on_takes.emit(response),
+                            Err(error) => state
+                                .errors
+                                .emit(Error::new(Message::ReadingRetired, error)),
+                        }
+                    },
+                ))
+                .send();
+
+            if request.is_pending() {
+                state.requests.borrow_mut().insert(key, request);
+            }
+        });
+    }
+
+    /// Remove one set-aside take from disk for good.
+    #[inline]
+    pub(crate) fn remove_retired_take(&self, file: String) {
+        self.send(
+            Message::UpdatingConfig,
+            api::RemoveRetiredTakeRequest { file },
+        );
+    }
+
+    /// Remove every one of them.
+    #[inline]
+    pub(crate) fn remove_retired_takes(&self) {
+        self.send(Message::UpdatingConfig, api::RemoveRetiredTakesRequest);
+    }
+
     /// Ask the desk to throw away everything it has kept about MIDI traffic.
     pub(crate) fn clear_midi_monitor(&self, on_cleared: Callback<api::ClearMidiMonitorResponse>) {
         self.when_open(move |state| {

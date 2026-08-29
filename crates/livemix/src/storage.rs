@@ -44,6 +44,15 @@ pub trait Storage: Send + Sync + 'static {
     /// Remove `path`.
     fn remove(&self, path: &Path) -> io::Result<()>;
 
+    /// Move `from` to `to`, making any directories `to` needs on the way.
+    ///
+    /// **What the reaping pass does instead of removing.** A take's audio is
+    /// never unlinked by livemix: it is moved aside and a note left saying why,
+    /// so that audio going missing is a thing somebody can read about
+    /// afterwards rather than a thing they have to reproduce. See
+    /// [`crate::tracks::retired`].
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
+
     /// Read the whole of `path`.
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         let mut file = self.open(path)?;
@@ -99,6 +108,14 @@ impl Storage for Disk {
 
     fn remove(&self, path: &Path) -> io::Result<()> {
         std::fs::remove_file(path)
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        std::fs::rename(from, to)
     }
 }
 
@@ -162,6 +179,20 @@ impl Storage for Memory {
             ));
         }
 
+        Ok(())
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        let mut files = self.files.lock().unwrap_or_else(|e| e.into_inner());
+
+        let Some(bytes) = files.remove(from) else {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{} not found", from.display()),
+            ));
+        };
+
+        files.insert(to.to_owned(), bytes);
         Ok(())
     }
 }

@@ -852,3 +852,42 @@ pub async fn every_settings_page_is_read_in_a_dock(
 
     Ok(())
 }
+
+/// The page listing what the reaping pass has set aside, and the presses that
+/// remove them for good.
+const RETIRED_TAB: &str = "[data-test='settings-tab-retired']";
+const RETIRED_TABLE: &str = "[data-test='retired-table']";
+const RETIRED_ROW: &str = "[data-test='retired-row']";
+const RETIRED_EMPTY: &str = "[data-test='retired-table'] .entity-empty";
+const RETIRED_REMOVE_ALL: &str = "[data-test='retired-remove-all']";
+
+/// **A desk that has set nothing aside says so, rather than drawing nothing.**
+///
+/// The page exists to be read while somebody is working out where a recording
+/// went, so the answer "nothing has been set aside" is one of the things it has
+/// to be able to give: a blank page is indistinguishable from a page that has
+/// not loaded, and the reader is already suspicious.
+///
+/// **And there is nothing to press while there is nothing to remove.** The
+/// remove-all is drawn only where it would do something, which is the rule the
+/// clear on the routing bar follows for the same reason.
+#[tracing::instrument(skip_all)]
+pub async fn the_set_aside_takes_are_listed_and_say_so_when_there_are_none(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(SETTINGS_ENTRY).await?;
+    driver.find_one_by(RETIRED_TAB).await?.click().await?;
+
+    driver.wait_count(RETIRED_TABLE, 1).await?;
+
+    // Waited for rather than read once: the list is asked of the server when
+    // the page arrives, so a count taken straight away would be measuring the
+    // request rather than the answer.
+    driver.wait_count(RETIRED_EMPTY, 1).await?;
+    driver.wait_count(RETIRED_ROW, 0).await?;
+    driver.wait_count(RETIRED_REMOVE_ALL, 0).await?;
+
+    Ok(())
+}

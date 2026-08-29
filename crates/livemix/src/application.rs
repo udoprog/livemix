@@ -774,7 +774,12 @@ where
         // Recordings nothing names any more, from a run that ended badly enough
         // to leave some. Once, at startup, rather than on a timer: a file is
         // only orphaned by an edit, and an edit is followed by a flush.
-        if let Err(error) = tracks.reap().await {
+        //
+        // Nothing is deleted; see `tracks::retired`. A pass here that collects
+        // a whole directory at once is the desk having come up naming nothing,
+        // which is a fault rather than a tidy-up, and the takes are kept so
+        // that it can be told apart from one afterwards.
+        if let Err(error) = tracks.reap(api::RetiredPass::Startup).await {
             tracing::warn!("Could not tidy the recordings directory: {error}");
         }
 
@@ -909,7 +914,10 @@ where
 
                     // Falling edge: whatever the takes named is now what the
                     // lanes hold, so anything left over is a file nobody names.
-                    if !recording && was_recording && let Err(error) = tracks.reap().await {
+                    if !recording
+                        && was_recording
+                        && let Err(error) = tracks.reap(api::RetiredPass::AfterRecording).await
+                    {
                         tracing::warn!("Could not tidy the recordings directory: {error}");
                     }
 

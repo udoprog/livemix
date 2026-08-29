@@ -146,10 +146,12 @@ impl Store {
         .await
     }
 
-    /// Delete recordings nothing names any more.
-    pub(crate) async fn reap(&self) -> Result<()> {
+    /// Set aside recordings nothing names any more; see [`reap`]. `pass` is
+    /// which of the two callers this is, which is written into the note beside
+    /// every take the pass collects.
+    pub(crate) async fn reap(&self, pass: api::RetiredPass) -> Result<()> {
         let shared = self.shared.clone();
-        blocking::spawn("track-reap", move || reap(&shared)).await?
+        blocking::spawn("track-reap", move || reap(&shared, pass)).await?
     }
 
     /// Run `f` over the lanes on a blocking thread, and take them back.
@@ -869,8 +871,13 @@ fn play(
     Ok(())
 }
 
-/// Delete recordings nothing names any more.
-fn reap(shared: &Shared) -> Result<()> {
+/// **Set aside recordings nothing names any more.**
+///
+/// Nothing here deletes audio. What the pass collects is moved into the
+/// retired directory with a note saying it was this pass that took it, and it
+/// stays there until somebody asks for it to go — see [`super::retired`], which
+/// carries the argument for why a take going missing has to leave a record.
+fn reap(shared: &Shared, pass: api::RetiredPass) -> Result<()> {
     let state = shared.shared();
     let files = state.track_files();
 
@@ -915,8 +922,18 @@ fn reap(shared: &Shared) -> Result<()> {
             continue;
         }
 
-        if let Err(error) = files.storage().remove(&path) {
-            tracing::warn!(?path, ?error, "Could not remove an unreferenced recording");
+        if let Err(error) = super::retired::retire(
+            files.storage(),
+            files.directory(),
+            &path,
+            api::RetiredReason::Unnamed,
+            pass,
+        ) {
+            tracing::warn!(
+                ?path,
+                ?error,
+                "Could not set an unreferenced recording aside"
+            );
         }
     }
 
@@ -1757,7 +1774,7 @@ mod tests {
             "two takes, audio and summary each"
         );
 
-        rig.store.reap().await?;
+        rig.store.reap(api::RetiredPass::AfterRecording).await?;
 
         let left = files.storage().list(files.directory())?;
 
@@ -1768,6 +1785,17 @@ mod tests {
                 .all(|p| p.to_string_lossy().contains(named.as_str())),
             "what is left is the take something names: {left:?}"
         );
+
+        // **And the orphan was set aside rather than deleted.** The audio is
+        // still on the disk with a note saying which pass took it, which is the
+        // whole of what makes a recording going missing something that can be
+        // chased afterwards; see `tracks::retired`.
+        let retired = crate::tracks::retired::list(files.storage(), files.directory())?;
+
+        assert_eq!(retired.len(), 1, "the orphan is kept: {retired:?}");
+        assert_eq!(retired[0].file, file::wav_name(&orphan));
+        assert_eq!(retired[0].reason, api::RetiredReason::Unnamed);
+        assert_eq!(retired[0].pass, api::RetiredPass::AfterRecording);
 
         Ok(())
     }

@@ -14,6 +14,8 @@ pub(crate) mod import;
 
 pub(crate) mod peaks;
 
+pub(crate) mod retired;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

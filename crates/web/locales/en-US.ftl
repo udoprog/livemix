@@ -1261,9 +1261,6 @@ controllers-name-hint = What to call this controller. Left empty it is drawn by 
 controllers-color = The colour this controller is drawn in, wherever it is named
 controllers-share-hint = Let livemix on other machines listen to this controller. They take it up themselves and it arrives with its name still on it, so it can be mapped over there exactly as it is here.
 controllers-config-hint = Open this controller's settings, where each of them is named
-# A controller's port exists but nothing out in the machine is joined to it,
-# which is the state a controller that is not working is usually in.
-config-controller-unjoined = Nothing joined
 # The two presses that open the matrix with one of a controller's ports already
 # pinned, so the only thing left to pick is the device on the other axis. Named
 # for what the reader is setting, not for which way the desk hears it.
@@ -1697,6 +1694,7 @@ err-updating-session = Updating session
 err-forcing-quantum = Setting the graph quantum
 err-importing = Importing a take
 err-reading-logs = Reading the log
+err-reading-retired = Reading the set-aside takes
 err-reading-midi = Reading MIDI traffic
 tracks-snap = Land on the playhead, on takes, and on the grid
 tracks-grid = Grid
@@ -1750,3 +1748,20 @@ help-previous = The occurrence before this one
 help-forward = The next occurrence
 
 window-close-others = Close the others
+
+## Set-aside takes (settings.rs)
+
+retired-title = Removed takes
+retired-hint = Recordings livemix has set aside, and what set each one aside.
+retired-hint-detail = livemix never deletes a take's audio. When a pass finds a recording that nothing on any lane and no step of the edit history names any more, it moves the audio here and writes down what took it and when, so that a take going missing is something you can read about afterwards instead of something you have to make happen again. Nothing here is removed until you say so.
+retired-directory = Kept in
+retired-none = Nothing has been set aside.
+retired-reason-unnamed = Nothing named it
+retired-pass-startup = At startup
+retired-pass-after-recording = After recording
+retired-when-unknown = Unknown
+retired-remove-action = Remove from disk
+retired-remove-prompt = Remove `{ $name }` from disk?
+retired-remove-cost = The audio is deleted for good and cannot be brought back.
+retired-remove-all-action = Remove all from disk
+retired-remove-all-prompt = Remove all { $count } set-aside takes from disk?
