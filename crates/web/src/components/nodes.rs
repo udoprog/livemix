@@ -146,27 +146,3 @@ pub(crate) fn set_text_color(global: &Global, id: NodeId, color: Color) -> bool 
         true
     })
 }
-
-/// Give a device back the colour its own name seeds, and the name it publishes.
-///
-/// The row stays: it is what the identifier is stable across, and a device that
-/// has been reset once is likely to be tweaked again.
-pub(crate) fn reset(global: &Global, id: NodeId) -> bool {
-    edit(global, id, |held| {
-        let seeded = Node::seeded_style(&held.node);
-
-        let next = Node {
-            node: held.node.clone(),
-            name: None,
-            color: seeded.color,
-            text_color: seeded.text_color,
-        };
-
-        if *held == next {
-            return false;
-        }
-
-        *held = next;
-        true
-    })
-}
