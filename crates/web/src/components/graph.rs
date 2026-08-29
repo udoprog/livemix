@@ -59,6 +59,83 @@ pub(crate) enum Action {
     Add(Vec<(Rule, u32)>),
 }
 
+/// **What a press on one crossing between livemix and the machine means**, read
+/// off the model at the moment of the press rather than off what was drawn: a
+/// node that has published another port since the grid was laid out is a wider
+/// row, and the press is on the row.
+///
+/// Answering `None` is a press with nothing left to act on -- a row whose ports
+/// have gone, or a rectangle that folds to no writes at all.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn action(
+    graph_ports: &BTreeMap<GlobalId, GraphPort>,
+    graph_nodes: &BTreeMap<GlobalId, GraphNode>,
+    graph_links: &BTreeMap<GraphLinkId, GraphLink>,
+    foreign: &HashMap<(PortId, u32, GlobalId), GlobalId>,
+    row: Endpoints,
+    direction: Direction,
+    port: PortId,
+    channel: Option<u32>,
+    channels: usize,
+) -> Option<Action> {
+    let endpoints = endpoints(graph_ports, graph_nodes, row, direction);
+
+    if endpoints.is_empty() {
+        return None;
+    }
+
+    match cell_over(graph_links, foreign, &endpoints, port, channel, channels) {
+        // Every exact link the cell covers, since what is being unwired is the
+        // cell: a rectangle that came on with one press goes off with one.
+        Linked::Exact(_) => {
+            let mut ids = Vec::new();
+
+            for endpoint in &endpoints {
+                for channel in span(channel, channels) {
+                    if let Linked::Exact(id) =
+                        cell_at(graph_links, foreign, endpoint, port, channel)
+                    {
+                        ids.push(id);
+                    }
+                }
+            }
+
+            Some(Action::Remove(ids))
+        }
+        // Not undone here: the rule that made this connection names other ports
+        // too, and unticking one of them would be deleting or narrowing
+        // something somebody wrote. The rules window is where that is done, so
+        // that is where this goes, opened on the rule that answers for this
+        // cell.
+        Linked::ByRule(link) => Some(Action::Show(link)),
+        // Adopting is the same press as making one: the rule goes in and the
+        // server takes the hand-made link down. Nothing asks for the removal
+        // from this end, which would undo somebody's wiring on a rule the server
+        // has not accepted. The natural fold over the rectangle; see [`folds`].
+        Linked::Open | Linked::Foreign => {
+            // The rectangle is what the two ends *cover*, not how wide they are:
+            // an opened column is one channel of a stereo strip, and pairing
+            // against it is the one-to-one case rather than the stereo one.
+            let width = span(channel, channels).len();
+            let mut writes = Vec::new();
+
+            for (from, endpoint) in endpoints.iter().enumerate() {
+                let Some(rule) = endpoint.exact() else {
+                    continue;
+                };
+
+                for (to, channel) in span(channel, channels).enumerate() {
+                    if folds(from, endpoints.len(), to, width) {
+                        writes.push((rule.clone(), channel));
+                    }
+                }
+            }
+
+            (!writes.is_empty()).then_some(Action::Add(writes))
+        }
+    }
+}
+
 /// The channels one column covers: the one it names, or the whole of the port
 /// where it has not been opened out.
 pub(crate) fn span(channel: Option<u32>, channels: usize) -> std::ops::Range<u32> {

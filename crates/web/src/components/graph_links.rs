@@ -9,8 +9,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::graph::{
-    Action, Endpoint, Endpoints, Linked, backend_group, carried, cell_at, cell_over, endpoints,
-    folds, node_color, span,
+    self, Action, Endpoint, Endpoints, Linked, backend_group, carried, cell_over, node_color, span,
 };
 use crate::components::{Channel, ConfigTarget, SampleSource, Toggle, controllers};
 use crate::l10n::{L10n, args};
@@ -247,21 +246,9 @@ impl Component for GraphLinks {
                 let graph_links = self.global.graph_links().borrow();
                 let foreign = self.global.foreign_links().borrow();
 
-                // What the row covers, read now rather than carried with the
-                // press: a node that has published another port since the grid
-                // was drawn is a wider row, and the press is on the row.
-                let endpoints = endpoints(&graph_ports, &graph_nodes, row, ctx.props().direction);
-
-                // A row whose ports have gone since the grid was drawn is a
-                // press with nothing left to act on.
-                if endpoints.is_empty() {
-                    return false;
-                }
-
-                // The same again for the column, for the same reason: how wide
-                // the strip is is the model's answer at this moment, and a
-                // column drawn before it was widened is not a reason to write
-                // half its channels.
+                // How wide the strip is is the model's answer at this moment,
+                // not the grid's: a column drawn before the port was widened is
+                // not a reason to write half its channels.
                 let channels = self
                     .global
                     .ports()
@@ -269,60 +256,17 @@ impl Component for GraphLinks {
                     .get(&port)
                     .map_or(1, |port| port.kind.channels());
 
-                let acted =
-                    match cell_over(&graph_links, &foreign, &endpoints, port, channel, channels) {
-                        // Every exact link the cell covers, since what is being
-                        // unwired is the cell: a rectangle that came on with one
-                        // press goes off with one.
-                        Linked::Exact(_) => {
-                            let mut ids = Vec::new();
-
-                            for endpoint in &endpoints {
-                                for channel in span(channel, channels) {
-                                    if let Linked::Exact(id) =
-                                        cell_at(&graph_links, &foreign, endpoint, port, channel)
-                                    {
-                                        ids.push(id);
-                                    }
-                                }
-                            }
-
-                            Some(Action::Remove(ids))
-                        }
-                        // Not undone here: the rule that made this connection names
-                        // other ports too, and unticking one of them would be
-                        // deleting or narrowing something somebody wrote. The rules
-                        // window is where that is done, so that is where this goes,
-                        // opened on the rule that answers for this cell.
-                        Linked::ByRule(link) => Some(Action::Show(link)),
-                        // Adopting is the same press as making one: the rule goes in
-                        // and the server takes the hand-made link down. Nothing asks
-                        // for the removal from this end, which would undo somebody's
-                        // wiring on a rule the server has not accepted. The natural
-                        // fold over the rectangle; see [`folds`].
-                        Linked::Open | Linked::Foreign => {
-                            // The rectangle is what the two ends *cover*, not
-                            // how wide they are: an opened column is one channel
-                            // of a stereo strip, and pairing against it is the
-                            // one-to-one case rather than the stereo one.
-                            let width = span(channel, channels).len();
-                            let mut writes = Vec::new();
-
-                            for (from, endpoint) in endpoints.iter().enumerate() {
-                                let Some(rule) = endpoint.exact() else {
-                                    continue;
-                                };
-
-                                for (to, channel) in span(channel, channels).enumerate() {
-                                    if folds(from, endpoints.len(), to, width) {
-                                        writes.push((rule.clone(), channel));
-                                    }
-                                }
-                            }
-
-                            Some(Action::Add(writes))
-                        }
-                    };
+                let acted = graph::action(
+                    &graph_ports,
+                    &graph_nodes,
+                    &graph_links,
+                    &foreign,
+                    row,
+                    ctx.props().direction,
+                    port,
+                    channel,
+                    channels,
+                );
 
                 drop(graph_ports);
                 drop(graph_nodes);
@@ -342,10 +286,6 @@ impl Component for GraphLinks {
                         return false;
                     }
                     Some(Action::Add(writes)) => {
-                        if writes.is_empty() {
-                            return false;
-                        }
-
                         for (rule, channel) in writes {
                             self.global.add_graph_link(port, channel, rule);
                         }
