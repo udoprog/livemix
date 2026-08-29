@@ -65,7 +65,13 @@ const TAP: &str = "[data-test='select-option']";
 /// run down the source axis and its detector stands across the destination one.
 /// `.on` and `.off` are the toggle's own classes, which is how a made link is
 /// told from an offered one.
-const SHOW_FX: &str = "[data-test='routing-fx']";
+///
+/// **Scoped to the live ones**, as `routing.rs`'s own `SHOW_FX` and `NODE_OPEN`
+/// already are. Since `299cf926` the opener is drawn on every run and greyed
+/// where there is nothing to open, and the band above the ticks is drawn before
+/// the rows — so `press_nth(SHOW_FX, 0)` in document order lands on an inert
+/// column press and then waits for a slot that was never coming.
+const SHOW_FX: &str = "[data-test='routing-fx']:not([aria-disabled])";
 const ROUTING_EFFECT: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from']";
 const KEY_CELL: &str = "[data-test='routing-key-cell'] .link-toggle";
 const KEY_ON: &str = "[data-test='routing-key-cell'] .link-toggle.on";
