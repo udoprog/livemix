@@ -1569,19 +1569,12 @@ impl Routing {
             runs.append(&mut devices);
         }
 
-        // **And the whole axis narrowed to what it carries.** Applied to the
-        // lines rather than to the runs, because a run is not one answer: a
-        // device publishing a keyboard and a pair of audio ports is one node
-        // with lines of both kinds under it, and narrowing to MIDI there means
-        // the keyboard rather than the device.
-        //
-        // A run left with nothing goes with them. An empty run would be a name
-        // and a band of presses standing over no crosspoints at all, which reads
-        // as the matrix having lost a row rather than as a filter having been
-        // applied.
+        // Device runs only; see `RoutingSignal`. Per line, since one device can
+        // publish both audio and MIDI ports. A device left with no lines is
+        // dropped just below.
         let signals = ctx.props().kinds;
 
-        for run in &mut runs {
+        for run in runs.iter_mut().filter(|run| run.kind == RunKind::Device) {
             run.lines.retain(|line| signals.carries(axis, line.signal));
         }
 
@@ -2913,11 +2906,8 @@ impl Routing {
         // for a signal to decide, so the two switches would sit there answering
         // about nothing.
         //
-        // The cost of that was put to the user and taken: a desk running a MIDI
-        // bus beside audio ones can no longer hide the audio half without hiding
-        // its devices too, and on a desk with nothing plugged in the switches
-        // cannot be reached at all. That is the arrangement they chose with the
-        // cost in front of them, so there is no fallback here on purpose.
+        // That costs nothing now the pair only narrows devices. The desk's own
+        // ports and buses are unaffected either way.
         //
         // **Asked of `showing` and not of `shows`.** `shows` is the answer the
         // user stored; `showing` is whether the switch is on the bar at all,

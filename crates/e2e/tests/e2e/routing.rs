@@ -336,12 +336,9 @@ const FROM_MIDI_IN_GROUP: &str =
 /// devices has no line for them to decide. They are drawn beside `Dev` and only
 /// while it is on.
 ///
-/// **The cost is deliberate and is asserted here rather than worked around.**
-/// With devices hidden there is no way left to hide the audio half of a desk
-/// carrying both, and on a desk with nothing plugged in the pair cannot be
-/// reached at all. That was put to the user with the cost stated and chosen, so
-/// a later reader finding this surprising should read it as the decision it is
-/// and not as an oversight to patch.
+/// The desk's own ports and buses surviving the filter is covered by
+/// `the_signal_filter_leaves_this_desks_own_lines_alone`. This test is only
+/// about where the switches are.
 #[tracing::instrument(skip_all)]
 pub async fn the_signal_switches_ride_with_the_devices_switch(
     driver: &mut TestDriver,
@@ -384,6 +381,50 @@ pub async fn the_signal_switches_ride_with_the_devices_switch(
     driver.wait_count(FROM_AUDIO, 1).await?;
 
     driver.snapshot("routing-signal-with-devices").await?;
+
+    Ok(())
+}
+
+/// Filtering a signal leaves the desk's own lines alone.
+///
+/// The switches sit with the devices switch, so what they narrow is what a
+/// device carries. livemix's own ports and buses are the desk being wired
+/// rather than part of the machine, and they stay whichever signal is showing.
+/// They used to go with it, which left a matrix showing nothing but devices.
+#[tracing::instrument(skip_all)]
+pub async fn the_signal_filter_leaves_this_desks_own_lines_alone(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 1, 1).await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    // What the desk puts up on its own, before anything is narrowed. These are
+    // audio ports and buses, so turning audio off is what used to remove them.
+    let rows = driver.find_all_texts(FROM_LINE).await?.len();
+    let columns = driver.find_all_texts(TO_LINE).await?.len();
+
+    ensure!(
+        rows > 0 && columns > 0,
+        "the desk drew no lines of its own to filter"
+    );
+
+    driver.press_nth(FROM_AUDIO, 0).await?;
+    driver.wait_count(FROM_LINE, rows).await?;
+
+    driver.press_nth(TO_AUDIO, 0).await?;
+    driver.wait_count(TO_LINE, columns).await?;
+
+    // MIDI too, so this is about the filter and not about which switch was hit.
+    driver.press_nth(FROM_MIDI, 0).await?;
+    driver.wait_count(FROM_LINE, rows).await?;
+
+    // And back on changes nothing either, since they were never being decided.
+    driver.press_nth(FROM_AUDIO, 0).await?;
+    driver.wait_count(FROM_LINE, rows).await?;
 
     Ok(())
 }

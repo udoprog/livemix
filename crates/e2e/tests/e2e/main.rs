@@ -166,6 +166,7 @@ e2e::harness! {
         a_pairing_with_no_route_is_drawn_and_greyed,
         the_filters_stand_over_the_matrix_and_the_words_stay_on_it,
         the_signal_switches_ride_with_the_devices_switch,
+        the_signal_filter_leaves_this_desks_own_lines_alone,
         each_side_of_the_matrix_is_filtered_on_its_own,
         a_bus_is_made_from_the_matrix,
         an_effect_is_shown_on_the_channel_it_runs_on,

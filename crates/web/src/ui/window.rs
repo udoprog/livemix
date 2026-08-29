@@ -209,10 +209,15 @@ impl RoutingKind {
 /// **One of the two kinds of signal a line carries**, which is a different
 /// question from what kind of *thing* it is and so a run of its own.
 ///
-/// It came over from the patchbay, where it narrowed the external side alone.
-/// On the merged axis it narrows the whole of one, which is more than it did and
-/// is right: a MIDI desk being wired has no use for the audio half of either
-/// end, and the half it has no use for is most of the rectangle.
+/// It only narrows devices. The switches are drawn next to the devices switch
+/// and are hidden with it, so filtering anything wider would be a control
+/// acting on things it does not sit with.
+///
+/// It used to narrow the whole axis, on the argument that a MIDI desk has no
+/// use for the audio half of either end. That was wrong about which end:
+/// livemix's own ports and buses are the desk being wired, not part of the
+/// machine being filtered, and filtering them out left the matrix showing
+/// nothing but devices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RoutingSignal {
     Audio,
