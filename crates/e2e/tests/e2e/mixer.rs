@@ -1374,6 +1374,7 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
                 "Surface",
                 "Tracks",
                 "Routing",
+                "Rules",
                 "Inspector",
                 "Settings",
                 "Stored settings",

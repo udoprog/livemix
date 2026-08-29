@@ -193,7 +193,8 @@ pub(crate) struct RoutingFilter {
 /// axis while the device run leading them is an output in graph terms. `desk`
 /// and `machine` are the two halves of that rule, and everything needing it
 /// reads one of them rather than restating the mapping.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
+#[musli(Text, name_all = "kebab-case")]
 pub(crate) enum RoutingAxis {
     From,
     To,
@@ -575,9 +576,22 @@ impl RoutingKinds {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub(crate) enum Opened {
-    Channels { host: ChainHost },
-    Effects { host: ChainHost },
-    Node { id: GlobalId },
+    Channels {
+        host: ChainHost,
+    },
+    /// **Kept per axis, because the two sides are two questions.** An effect's
+    /// outputs are rows and its detector is a column, so revealing the one is
+    /// not asking for the other: with a single flag, expanding a channel's
+    /// effects down the side grew a key line across the top that nobody had
+    /// asked for. Each axis's head carries its own press, and each answers only
+    /// for the side it stands on.
+    Effects {
+        host: ChainHost,
+        axis: RoutingAxis,
+    },
+    Node {
+        id: GlobalId,
+    },
 }
 
 impl Opened {
@@ -7122,6 +7136,13 @@ mod tests {
             },
             Opened::Effects {
                 host: ChainHost::Port { id: PortId::new(9) },
+                axis: RoutingAxis::From,
+            },
+            // Both sides of one channel, since they are kept apart and a row
+            // that folded them together would lose one of them.
+            Opened::Effects {
+                host: ChainHost::Port { id: PortId::new(9) },
+                axis: RoutingAxis::To,
             },
         ]);
 

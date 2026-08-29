@@ -71,7 +71,12 @@ const TAP: &str = "[data-test='select-option']";
 /// where there is nothing to open, and the band above the ticks is drawn before
 /// the rows — so `press_nth(SHOW_FX, 0)` in document order lands on an inert
 /// column press and then waits for a slot that was never coming.
-const SHOW_FX: &str = "[data-test='routing-fx']:not([aria-disabled])";
+/// **Scoped to a side.** The press is kept per axis since `Opened::Effects`
+/// grew one — an effect's outputs are rows and its detector is a column, so
+/// revealing the one is not asking for the other. Unscoped, `press_nth` in
+/// document order lands on whichever side the heads happen to be drawn first.
+const SHOW_FX_FROM: &str = "[data-axis='from'] [data-test='routing-fx']:not([aria-disabled])";
+const SHOW_FX_TO: &str = "[data-axis='to'] [data-test='routing-fx']:not([aria-disabled])";
 const ROUTING_EFFECT: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from']";
 const KEY_CELL: &str = "[data-test='routing-key-cell'] .link-toggle";
 const KEY_ON: &str = "[data-test='routing-key-cell'] .link-toggle.on";
@@ -336,8 +341,13 @@ pub async fn the_matrix_makes_and_breaks_a_link(
     // and a row per input port — except the strip it runs on, whose row carries
     // no cell at all: a detector reading the signal it is placed in is what it
     // reads when it is not keyed.
-    driver.press_nth(SHOW_FX, 0).await?;
+    driver.press_nth(SHOW_FX_FROM, 0).await?;
     driver.wait_count(ROUTING_EFFECT, 1).await?;
+
+    // **And the columns are asked separately.** A detector is a column, so
+    // revealing an effect's outputs down the side says nothing about its key:
+    // each head carries the press for its own axis. See `Opened::Effects`.
+    driver.press_nth(SHOW_FX_TO, 0).await?;
     driver.wait_count(KEY_CELL, 1).await?;
     driver.wait_count(KEY_ON, 0).await?;
 
@@ -384,7 +394,7 @@ pub async fn the_matrix_taps_a_plugin_output_into_ports(
     driver.wait_count(EDITOR, 1).await?;
 
     driver.open_window("toolbar-routing").await?;
-    driver.press_nth(SHOW_FX, 0).await?;
+    driver.press_nth(SHOW_FX_FROM, 0).await?;
 
     // Three outputs against two destinations, and nothing routed yet.
     driver.wait_count(TAP_OFF, 6).await?;
@@ -501,7 +511,7 @@ pub async fn the_routing_window_follows_an_effects_own_switch(
     // The editor stands in a side dock and the routing window in the centre,
     // so both switches are on screen at once.
     driver.open_window("toolbar-routing").await?;
-    driver.press_nth(SHOW_FX, 0).await?;
+    driver.press_nth(SHOW_FX_FROM, 0).await?;
 
     driver
         .wait_until("the matrix to show the effect in its chain", async || {
@@ -551,7 +561,7 @@ pub async fn an_effects_window_reads_its_outputs_and_links(
     // Tap the main output into the one destination, from the window links are
     // made in. Three outputs against one port is three cells, main first.
     driver.open_window("toolbar-routing").await?;
-    driver.press_nth(SHOW_FX, 0).await?;
+    driver.press_nth(SHOW_FX_FROM, 0).await?;
     driver.wait_count(TAP_OFF, 3).await?;
     driver.press_nth(TAP_OFF, 0).await?;
     driver.wait_count(TAP_ON, 1).await?;

@@ -1394,7 +1394,12 @@ impl Component for Routing {
                 </section>
                 {for effects.iter()
                     .filter(|effect| {
-                        self.showing_effects(effect.host, props.filter_effect)
+                        self.showing_effects(effect.host, RoutingAxis::From, props.filter_effect)
+                            || self.showing_effects(
+                                effect.host,
+                                RoutingAxis::To,
+                                props.filter_effect,
+                            )
                     })
                     .map(|effect| html! {
                         <PluginOutsWatch host={effect.host} plugin={effect.id} />
@@ -1524,7 +1529,7 @@ impl Routing {
                 lines,
                 effects,
                 axis,
-                self.showing_effects(host, props.filter_effect),
+                self.showing_effects(host, axis, props.filter_effect),
             )
         };
 
@@ -1576,7 +1581,7 @@ impl Routing {
                 lines,
                 effects,
                 axis,
-                self.showing_effects(host, props.filter_effect),
+                self.showing_effects(host, axis, props.filter_effect),
             ));
         }
 
@@ -1843,14 +1848,17 @@ impl Routing {
         let has_own = own.is_some();
         let mut lines = own.unwrap_or_default();
 
-        // **An effect is drawn beside its channel, never in place of it.** The
-        // run was built out of effect lines alone where a channel had none of its
-        // own on this axis, which put the channel on a side it does not stand on:
-        // expanding the effects of an input drew a head for it across the top,
-        // where the port itself has no line unless there is a device to meet.
-        // Since the press that expands them is *on* that head, what appeared was
-        // a node that existed only because it had been asked to appear.
-        if showing && has_own {
+        // **An effect is drawn beside its channel, never in place of it** — and
+        // the press that reveals it is the one on *this* axis's head; see
+        // [`Opened::Effects`]. Expanding a channel's effects down the side used
+        // to grow a key line across the top as well, which drew a head for a
+        // port that stands on no column, out of a press nowhere near it.
+        //
+        // Guarded by the press alone and not by whether the channel has lines of
+        // its own here. It does not need to be: the press lives on the head, a
+        // head belongs to a run, and a run exists only where the channel already
+        // stands. So a side nobody can ask about is a side that grows nothing.
+        if showing {
             // **The chain's own order, pre-fader run then post-fader**, which is
             // the order the strip's rail lists them in. What is being looked at
             // is a signal path, and a matrix listing one strip's effects in a
@@ -1878,7 +1886,7 @@ impl Routing {
                 empty: !(has_own && width > 1),
             },
             second: Second::Effects(Opener {
-                what: Opened::Effects { host },
+                what: Opened::Effects { host, axis },
                 open: showing,
                 empty: hosted.is_empty(),
             }),
@@ -1991,9 +1999,14 @@ impl Routing {
     }
 
     /// Whether one channel's effects are on show.
-    fn showing_effects(&self, host: ChainHost, only: Option<(ChainHost, PluginId)>) -> bool {
+    fn showing_effects(
+        &self,
+        host: ChainHost,
+        axis: RoutingAxis,
+        only: Option<(ChainHost, PluginId)>,
+    ) -> bool {
         only.is_some_and(|(narrowed, _)| narrowed == host)
-            || self.open.contains(&Opened::Effects { host })
+            || self.open.contains(&Opened::Effects { host, axis })
     }
 
     /// One crosspoint: the route it makes, or the grey saying there is none.

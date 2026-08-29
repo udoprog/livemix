@@ -728,6 +728,10 @@ const TAP_ON: &str = "[data-test='routing-tap-cell'] .link-toggle.on";
 /// reason.
 const SHOW_FX: &str = "[data-test='routing-fx']:not([aria-disabled])";
 const SHOW_FX_FROM: &str = "[data-axis='from'] [data-test='routing-fx']:not([aria-disabled])";
+/// The same press on the other axis. Kept apart since `Opened::Effects` grew an
+/// axis: an effect's outputs are rows and its detector is a column, so each side
+/// is asked for on its own head.
+const SHOW_FX_TO: &str = "[data-axis='to'] [data-test='routing-fx']:not([aria-disabled])";
 
 /// Add `kind` to the chain of the `index`th port strip, from that strip's own
 /// effects rail.
@@ -781,8 +785,20 @@ pub async fn an_effect_is_shown_on_the_channel_it_runs_on(
     driver.wait_count(SHOW_FX_FROM, 1).await?;
     driver.press_nth(SHOW_FX_FROM, 0).await?;
 
-    // One press, both sides: an output row and a detector column.
+    // The rows, and the rows alone: revealing an effect's outputs is not asking
+    // after its detector, and each head answers for its own axis. See
+    // `Opened::Effects`.
     driver.wait_count(EFFECT, 1).await?;
+
+    let columns = driver.find_all(By::Css(EFFECT_COLUMN)).await?.len();
+
+    ensure!(
+        columns == 0,
+        "pressing the rows drew {columns} effect lines across the top as well"
+    );
+
+    // The columns are the second press, on the head that stands over them.
+    driver.press_nth(SHOW_FX_TO, 0).await?;
     driver.wait_count(EFFECT_COLUMN, 1).await?;
 
     // Drawn as the strip's own rail draws a slot, so it is recognisable as the
@@ -838,9 +854,13 @@ pub async fn an_effect_is_shown_on_the_channel_it_runs_on(
     driver.wait_count(KEY_ON, 1).await?;
     driver.wait_count(TAP_ON, 1).await?;
 
-    // Putting it away takes it off both axes again.
+    // **And each side is put away on its own**, as it was opened: the press that
+    // closes the rows leaves the columns exactly as they were.
     driver.press_nth(SHOW_FX_FROM, 0).await?;
     driver.wait_count(EFFECT, 0).await?;
+    driver.wait_count(EFFECT_COLUMN, 1).await?;
+
+    driver.press_nth(SHOW_FX_TO, 0).await?;
     driver.wait_count(EFFECT_COLUMN, 0).await?;
 
     Ok(())
@@ -902,8 +922,13 @@ pub async fn an_effects_slot_carries_the_rails_own_controls(
     add_plugin(driver, 0, "builtin:compressor").await?;
 
     driver.open_window("toolbar-routing").await?;
-    driver.press_nth(SHOW_FX, 0).await?;
+    driver.press_nth(SHOW_FX_FROM, 0).await?;
     driver.wait_count(EFFECT, 1).await?;
+
+    // Both sides, since the two presses are two questions now and the power is
+    // on each of the effect's lines.
+    driver.press_nth(SHOW_FX_TO, 0).await?;
+    driver.wait_count(EFFECT_COLUMN, 1).await?;
 
     // The controls are on the *output* line, which every effect has: a detector
     // is a column, and a column is turned and has no row to put them in.
@@ -1041,7 +1066,7 @@ pub async fn an_effects_own_window_and_settings_are_one_press_away(
     add_plugin(driver, 0, "builtin:compressor").await?;
 
     driver.open_window("toolbar-routing").await?;
-    driver.press_nth(SHOW_FX, 0).await?;
+    driver.press_nth(SHOW_FX_FROM, 0).await?;
     driver.wait_count(EFFECT, 1).await?;
 
     // **The line carries a menu, as every line of the matrix does.** It was the
