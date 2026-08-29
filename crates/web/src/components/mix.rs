@@ -328,7 +328,7 @@ impl Component for Mix {
             // and carries nothing that is mixed, so a fader, a mute and a place
             // in the run are all answers to questions it does not raise -- and
             // the strip drew it anonymously anyway, being named after the side
-            // it is on. Where it *is* drawn is the patchbay it is patched on and
+            // it is on. Where it *is* drawn is the matrix it is patched on and
             // the page it is made on. Left out of every run below for the same
             // reason, so paging and dragging count what is on screen.
             let owned = controllers::owned_ports(&self.global);
@@ -739,7 +739,7 @@ impl Mix {
             }
             // The two directions the model has no answer for: what feeds an
             // input port and what an output port feeds are both the *graph*,
-            // which the patchbay shows. The button that would ask is not drawn
+            // which the matrix shows. The button that would ask is not drawn
             // on those strips, so this is only reached from a stored view.
             _ => Vec::new(),
         }

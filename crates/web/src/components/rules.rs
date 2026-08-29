@@ -576,7 +576,7 @@ impl Rules {
                     //
                     // Beside the switch rather than behind a menu: it is the
                     // press to reach for when the match list below says a rule
-                    // reaches a port and the patchbay does not show the link,
+                    // reaches a port and the matrix does not show the link,
                     // and that is a thing to try immediately rather than to go
                     // looking for.
                     {reapply}

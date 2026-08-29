@@ -522,8 +522,7 @@ pub(crate) struct LineMeterProps {
     pub(crate) class: Classes,
 }
 
-/// The horizontal bar that sits beside a name in the routing and patchbay
-/// matrices.
+/// The horizontal bar that sits beside a name in the routing matrix.
 pub(crate) struct LineMeter {
     core: MeterCore,
     stops: AttrValue,

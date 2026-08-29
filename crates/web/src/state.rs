@@ -1383,7 +1383,7 @@ struct GlobalState {
     graph_nodes: RefCell<BTreeMap<GlobalId, api::GraphNode>>,
     graph_ports: RefCell<BTreeMap<GlobalId, api::GraphPort>>,
     // Links onto livemix's ports that livemix did not make, keyed the way a
-    // patchbay cell is so a cell is one lookup.
+    // matrix cell is so a cell is one lookup.
     foreign_links: RefCell<HashMap<(PortId, u32, GlobalId), GlobalId>>,
     plugins: RefCell<Plugins>,
     naming: Cell<Option<u64>>,

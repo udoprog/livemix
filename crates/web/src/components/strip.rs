@@ -1688,7 +1688,7 @@ impl Component for Strip {
         // And the rules behind those links, under the button that shows the links:
         // what a port is wired to now, and what it asks to be wired to. A rule
         // outlives the device it names, so the case that most wants this is the one
-        // where the patchbay has nothing to show.
+        // where the matrix has nothing to show.
         let rules = target.rules().map(|window| {
             named(
                 Block::new("rules", "rules", self.l10n.text("strip-rules"))

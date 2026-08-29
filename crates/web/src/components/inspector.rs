@@ -229,7 +229,7 @@ impl Component for Inspector {
                     return false;
                 };
 
-                // The very request the patchbay's own press sends, so a rule
+                // The very request the matrix's own press sends, so a rule
                 // written here and a link adopted there are one row on the
                 // server and one reconciler settles both.
                 self.global.add_graph_link(port, channel, rule);

@@ -2,7 +2,7 @@ use yew::prelude::*;
 
 use crate::l10n::L10n;
 
-/// An icon-based connection toggle used in the patchbay matrices in place of a
+/// An icon-based connection toggle used in the routing matrix in place of a
 /// native checkbox. A connected cell shows a link glyph in the primary colour;
 /// an empty cell shows a faint plus that brightens on hover.
 #[derive(Properties, PartialEq)]
