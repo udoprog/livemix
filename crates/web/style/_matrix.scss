@@ -902,7 +902,7 @@
     // right for a name that fills its column and wrong for one that is capped,
     // since a capped name sits at one edge of a box wider than itself and reads
     // as hanging off it. Centred, the column reads as a column whatever is in
-    // it. The patchbay's node name is the one head that overrules this; see
+    // it. A device's run head is the one head that overrules this; see
     // `.graph-node`.
     align-items: center;
     font-weight: bold;
@@ -931,9 +931,18 @@
     min-width: 100%;
 }
 
-// Icon-based connection toggle (`Toggle` component) used in the patchbay
-// matrices in place of a native checkbox. A connected cell shows a link glyph in
-// the primary colour; an empty cell shows a faint plus that brightens on hover.
+// **The tick itself**, which is what the routing matrix is read and pressed by:
+// a `Toggle` drawn as a glyph rather than as a native checkbox. A connected cell
+// shows a link glyph in the primary colour; an empty cell shows a faint plus
+// that brightens on hover.
+//
+// **The class and its two states are a contract with the suite.** A crosspoint
+// has no test id of its own — the cell carries that — so the tests reach the
+// tick through `.link-toggle` and read whether it is joined off `.on` and
+// `.off`. Around ten selectors in `crates/e2e/tests/e2e/routing.rs` are written
+// that way; `a_direct_out_is_one_tick_between_two_ports` is the shortest of
+// them. Renaming either state here breaks them, and it breaks them by finding
+// nothing rather than by failing to compile.
 .link-toggle {
     display: inline-flex;
     align-items: center;
@@ -978,12 +987,20 @@
     }
 }
 
-// The patchbay is a `.matrix` like every other, so what is left here is only
-// what belongs to this one: how a node's name is set beside its run of ports.
+// There is one `.matrix` in the application now — the routing window's, set in
+// `Routing::view` and nowhere else — so a rule down here is not being told apart
+// from the other matrices it used to share the file with. What is left is how a
+// device's name is set beside the run of ports it publishes.
 
-// The head of a node's group. An `inline-flex` rather than a `flex` so that it
+// The head of a device's run. An `inline-flex` rather than a `flex` so that it
 // is as wide as the name in it: what puts it against the ticks is the cell's
 // cross alignment, and a box filling the column has nothing to align.
+//
+// **This rule was dead once and was deliberately brought back, which is why it
+// must not be read as leftover.** The class came off with the patchbay and the
+// stylesheet kept the rule, so the treatment sat here described and unused until
+// it was put back on device run heads; `routing.rs` sets it, and `help.rs` pins
+// it. A reader tidying orphans has already been wrong about this one.
 .graph-node {
     display: inline-flex;
     align-items: center;
