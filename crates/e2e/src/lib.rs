@@ -1266,6 +1266,10 @@ impl Session {
     pub const KEYBOARD: &'static str = "Minilab3";
     pub const THROUGH: &'static str = "Midi Through";
 
+    /// A device on a node of its own, publishing one endpoint: the run with
+    /// nothing to open. See [`Session::graph`].
+    pub const SYNTH: &'static str = "Pro-800";
+
     /// A graph with a MIDI keyboard in it, as `pw-dump` reports one.
     fn graph() -> (Vec<api::GraphNode>, Vec<api::GraphPort>) {
         let node = api::GraphNode {
@@ -1273,12 +1277,29 @@ impl Session {
             props: [("node.name", Self::BRIDGE)].into_iter().collect(),
         };
 
+        // **A second node, publishing one endpoint and nothing else.**
+        //
+        // A run is drawn per node, so everything hanging off the bridge is one
+        // run however many keyboards it carries — which left the suite with no
+        // device that has *nothing to open*. That is a case worth having: a run
+        // with one line still carries its name and still carries the press,
+        // drawn and greyed rather than left out, so that the band reads the
+        // same down every run. It is also the case that caught a one-port
+        // device losing its head entirely.
+        //
+        // A synth rather than a second bridge, because that is what a one-port
+        // MIDI device is in the world.
+        let solo = api::GraphNode {
+            id: api::GlobalId::new(61),
+            props: [("node.name", Self::SYNTH)].into_iter().collect(),
+        };
+
         let mut ports = Vec::new();
 
-        let mut port = |id: u32, direction, group: &str, name: String, alias: String| {
+        let mut port = |id: u32, node: api::GlobalId, direction, group: &str, name: String, alias: String| {
             ports.push(api::GraphPort {
                 id: api::GlobalId::new(id),
-                node: node.id,
+                node,
                 direction,
                 props: [
                     ("format.dsp".to_owned(), "8 bit raw midi".to_owned()),
@@ -1295,9 +1316,12 @@ impl Session {
         // that is what lets one rule reach a controller both ways.
         let mut at = 52;
 
-        for (group, device, endpoints) in [
-            ("client_14", Self::THROUGH, &["Port-0"][..]),
-            ("client_28", Self::KEYBOARD, &["MIDI", "MCU/HUI"][..]),
+        for (host, group, device, endpoints) in [
+            (node.id, "client_14", Self::THROUGH, &["Port-0"][..]),
+            (node.id, "client_28", Self::KEYBOARD, &["MIDI", "MCU/HUI"][..]),
+            // The synth's one endpoint, on a node of its own. One run, one
+            // line, nothing to open.
+            (solo.id, "client_31", Self::SYNTH, &["MIDI"][..]),
         ] {
             for endpoint in endpoints {
                 for (direction, side) in [
@@ -1306,6 +1330,7 @@ impl Session {
                 ] {
                     port(
                         at,
+                        host,
                         direction,
                         group,
                         format!("{device}: {endpoint} ({side})"),
@@ -1317,7 +1342,7 @@ impl Session {
             }
         }
 
-        (vec![node], ports)
+        (vec![node, solo], ports)
     }
 
     /// The two control ports [`Session::midi`] speaks on.

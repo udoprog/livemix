@@ -11,13 +11,21 @@
 //!
 //! # Everything here is MIDI, and that is not incidental
 //!
-//! The `graph` fixture publishes one bridge whose every port is `8 bit raw
-//! midi`, so the ports and the bus these tests make are MIDI too. Crossed
-//! against an audio port a MIDI device answers `routing-void-signal` — the
-//! signal rule is read before the machine's own pairings — and a test wired
-//! with the default audio ports finds no link crossing at all, which is how the
-//! first draft of this file failed. Same signal on both ends, or there is
-//! nothing here to test.
+//! Every port the `graph` fixture publishes is `8 bit raw midi`, so the ports
+//! and the bus these tests make are MIDI too. Crossed against an audio port a
+//! MIDI device answers `routing-void-signal` — the signal rule is read before
+//! the machine's own pairings — and a test wired with the default audio ports
+//! finds no link crossing at all, which is how the first draft of this file
+//! failed. Same signal on both ends, or there is nothing here to test.
+//!
+//! # Two nodes, and a run is drawn per node
+//!
+//! The fixture publishes a bridge carrying two devices, and a synth on a node
+//! of its own carrying one. That is not decoration: a run is drawn per *node*,
+//! so the bridge is one run of several lines however many keyboards hang off
+//! it, and until the synth existed there was no run in the suite with **nothing
+//! to open** — which is the state the fold press has to be drawn greyed in
+//! rather than left out.
 
 use e2e::TestDriver;
 use e2e::prelude::*;
@@ -50,8 +58,16 @@ const LINK_CELL: &str = "[data-test='routing-link-cell'] .link-toggle";
 const LINK_ON: &str = "[data-test='routing-link-cell'] .link-toggle.on";
 
 /// The press that folds a device's endpoints away, on the side they are read
-/// down.
-const FROM_OPEN: &str = "[data-axis='from'][data-kind='device'] [data-test='routing-open']";
+/// down. **Only the live ones**: a device publishing a single endpoint has
+/// nothing to fold and carries the press greyed, so an index taken over all of
+/// them would as often as not press an inert one.
+const FROM_OPEN: &str =
+    "[data-axis='from'][data-kind='device'] [data-test='routing-open']:not([aria-disabled])";
+
+/// And the greyed one, which is the same press on a run with nothing in it to
+/// open.
+const FROM_OPEN_INERT: &str =
+    "[data-axis='from'][data-kind='device'] [data-test='routing-open'][aria-disabled='true']";
 
 /// **Every void answers one selector**, so each carries the reason that made it.
 /// A count of `routing-void` alone cannot tell the rule that voided a square
@@ -200,6 +216,13 @@ pub async fn the_crossings_the_machine_takes_no_part_in_say_why(
 /// Both directions of the press, which is not ceremony: the patchbay drew this
 /// press live for a while with nothing behind it, and a test that only pressed
 /// once would have passed against exactly that.
+///
+/// **And the run with nothing to open carries the press anyway, greyed.** The
+/// fixture publishes a synth on a node of its own with one endpoint, which is
+/// what that case needs — before it existed every device here hung off the one
+/// bridge, and a band that simply left the press out on such a run would read
+/// as correct while the row below it sat a column out of line. It is also the
+/// case that caught a one-port device losing its name entirely.
 #[tracing::instrument(skip_all)]
 pub async fn a_bridges_endpoints_fold_away_and_come_back(
     driver: &mut TestDriver,
@@ -215,6 +238,22 @@ pub async fn a_bridges_endpoints_fold_away_and_come_back(
         "the bridge arrived as {opened} line(s), so its endpoints are not \
          separately wirable"
     );
+
+    // **Drawn and greyed, not left out.** One press per run whatever the run
+    // holds, so the band is a column rather than a ragged edge.
+    driver.wait_count(FROM_OPEN_INERT, 1).await?;
+
+    // And the synth keeps its name: a run drawn a port at a time still says
+    // whose port it is.
+    driver
+        .wait_until(
+            "the one-endpoint device to carry its own head",
+            async || {
+                let heads = driver.find_all(By::Css(FROM_HEAD)).await?;
+                Ok(heads.len() > 1)
+            },
+        )
+        .await?;
 
     driver.press_nth(FROM_OPEN, 0).await?;
 

@@ -676,10 +676,15 @@ pub async fn a_bridged_keyboard_is_offered_by_its_own_name(
 
     driver.press_nth(ADD_DEVICE, 0).await?;
 
-    // Each device on the bridge, by the name it goes by — and the bridge
-    // itself is not one of them.
+    // Every device the machine publishes, by the name it goes by — the two on
+    // the bridge and the synth on a node of its own — and the bridge itself is
+    // not one of them. What is offered is a *device*, so a node carrying two of
+    // them offers two and a node carrying one offers one.
     driver
-        .wait_texts(OFFERED, [Session::THROUGH, Session::KEYBOARD])
+        .wait_texts(
+            OFFERED,
+            [Session::THROUGH, Session::KEYBOARD, Session::SYNTH],
+        )
         .await?;
 
     // The keyboard is the second row, and the press on it writes a rule naming
@@ -691,7 +696,9 @@ pub async fn a_bridged_keyboard_is_offered_by_its_own_name(
     // the one that was not pressed, since the rule just written claims the
     // other.
     driver.press_nth(ADD_DEVICE, 0).await?;
-    driver.wait_texts(OFFERED, [Session::THROUGH]).await?;
+    driver
+        .wait_texts(OFFERED, [Session::THROUGH, Session::SYNTH])
+        .await?;
 
     driver.snapshot("midi-devices").await?;
 
