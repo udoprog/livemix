@@ -1,7 +1,7 @@
 //! The window behind a session: what it is called, the colours the picker draws
 //! it in, who is in it, and the button that unmakes it.
 
-use api::{Color, ConfigField, SessionId};
+use api::{Color, ConfigField, SessionId, Style};
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
@@ -20,6 +20,7 @@ pub(crate) enum Msg {
     ResetName,
     SetColor(Color),
     SetTextColor(Color),
+    SetStyle(Style),
     ArmRemove(bool),
     RemoveSession,
 }
@@ -134,6 +135,13 @@ impl Component for SessionConfig {
                 self.set_config(ctx, ConfigField::TextColor, color.to_string());
                 false
             }
+            // A drawn colour is a pair: the ink is only right for the background
+            // it was drawn with, so both halves are written together.
+            Msg::SetStyle(style) => {
+                self.set_config(ctx, ConfigField::Color, style.color.to_string());
+                self.set_config(ctx, ConfigField::TextColor, style.text_color.to_string());
+                false
+            }
             Msg::ArmRemove(arm) => {
                 self.arm_remove = arm;
                 true
@@ -220,6 +228,7 @@ impl Component for SessionConfig {
                     <ColorInput
                         value={session.style.color}
                         onchange={ctx.link().callback(Msg::SetColor)}
+                        onroll={ctx.link().callback(Msg::SetStyle)}
                         title={self.l10n.text("session-colour-title")} />
                 </div>
 
@@ -231,6 +240,7 @@ impl Component for SessionConfig {
                     <ColorInput
                         value={session.style.text_color}
                         onchange={ctx.link().callback(Msg::SetTextColor)}
+                        rollable=false
                         title={self.l10n.text("session-text-colour-title")} />
                 </div>
 

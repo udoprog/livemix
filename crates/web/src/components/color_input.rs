@@ -13,6 +13,10 @@ pub(crate) struct Props {
     pub(crate) title: Option<AttrValue>,
     #[prop_or(Color::EMPTY)]
     pub(crate) auto: Color,
+    #[prop_or_default]
+    pub(crate) onroll: Option<Callback<Style>>,
+    #[prop_or(true)]
+    pub(crate) rollable: bool,
 }
 
 /// The colour the native picker opens on when nothing has been chosen and the
@@ -22,6 +26,23 @@ const UNCHOSEN: Color = Color::new(0, 0, 0, 0xff);
 
 /// A colour swatch, a die that draws one, and a button that puts it back to
 /// [`Color::EMPTY`].
+///
+/// **A roll writes both halves wherever the caller holds both.**
+/// [`Style::seeded`] picks a background *and* the ink to read it through, and
+/// [`Style::of_hue`] chose that lightness against [`Style::INK`] rather than for
+/// its own sake. Leaving the ink alone is not the same as leaving it at `INK`:
+/// an ink that was never set is `Color::EMPTY`, `PortStyle` then leaves
+/// `--port-text-color` unsaid, and `port-colour` falls back to the theme's own
+/// text: light, on the pale band a roll just made. The way to that state is one
+/// press of this control's own clear button, so a caller with a pair takes
+/// `onroll` and writes both at once. One holding a single colour (a mixer, a
+/// surface, a made thing in the menu) has no ink to disagree with and keeps the
+/// background alone.
+///
+/// `rollable` is off for a field that *is* an ink. A roll there would offer a
+/// text colour at the saturation and lightness of a *band*, which no other path
+/// on the desk would ever choose; and the one ink the desk does choose is the
+/// constant `INK`, which is not something a die says.
 #[function_component]
 pub(crate) fn ColorInput(props: &Props) -> Html {
     let l10n = use_context::<L10n>().expect("missing l10n");
@@ -62,14 +83,20 @@ pub(crate) fn ColorInput(props: &Props) -> Html {
         })
     };
 
-    // Rolled through `Style::seeded`, which is where every colour the desk picks
-    // for itself comes from, so a drawn one is one of that same run. The ink is
-    // left alone: `of_hue` picks its lightness to be read through `Style::INK`.
+    // Drawn from `Style::seeded`, which is where every colour the desk picks for
+    // itself comes from, so a rolled one is one of that same run. Both halves
+    // where the caller holds both; see this component's own note.
     let onroll = {
         let onchange = props.onchange.clone();
+        let onroll = props.onroll.clone();
 
         Callback::from(move |_: MouseEvent| {
-            onchange.emit(Style::seeded(random_u64()).color);
+            let style = Style::seeded(random_u64());
+
+            match &onroll {
+                Some(onroll) => onroll.emit(style),
+                None => onchange.emit(style.color),
+            }
         })
     };
 
@@ -111,14 +138,16 @@ pub(crate) fn ColorInput(props: &Props) -> Html {
             // Beside the picker rather than after the way back, since drawing a
             // colour and choosing one are the two ways this arrives at one and
             // clearing is the way out of either.
-            <button
-                type="button"
-                class="btn"
-                onclick={onroll}
-                title={l10n.text("colour-random")}
-            >
-                <span class="icon dice" />
-            </button>
+            if props.rollable {
+                <button
+                    type="button"
+                    class="btn"
+                    onclick={onroll}
+                    title={l10n.text("colour-random")}
+                >
+                    <span class="icon dice" />
+                </button>
+            }
             // A button, because it is pressed: a `<span>` with an `onclick` is
             // a control Tab never lands on and Enter does nothing to.
             <button

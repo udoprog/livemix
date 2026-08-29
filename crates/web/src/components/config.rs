@@ -70,6 +70,7 @@ pub(crate) enum Msg {
     SetChannel(api::Channel),
     SetColor(Color),
     SetTextColor(Color),
+    SetStyle(Style),
     SetMonitor(bool),
     SetSoloSafe(bool),
     SetDesktop(bool),
@@ -252,6 +253,14 @@ impl Component for Config {
                     self.set_config(ctx, ConfigField::TextColor, color.to_string());
                 }
 
+                false
+            }
+            // A drawn colour is a pair, and the ink is only right for the
+            // background it was drawn with. Sent back through the two arms above
+            // so which target is written stays stated in one place.
+            Msg::SetStyle(style) => {
+                ctx.link().send_message(Msg::SetColor(style.color));
+                ctx.link().send_message(Msg::SetTextColor(style.text_color));
                 false
             }
             Msg::SetMonitor(monitor) => {
@@ -513,6 +522,7 @@ impl Component for Config {
             // back to none, which is what a freshly added one starts at.
             let oncolor = ctx.link().callback(Msg::SetColor);
             let ontextcolor = ctx.link().callback(Msg::SetTextColor);
+            let onstyle = ctx.link().callback(Msg::SetStyle);
 
             let noun = self.l10n.text(id.noun);
 
@@ -526,6 +536,7 @@ impl Component for Config {
                         <ColorInput
                             value={id.style.color}
                             onchange={oncolor}
+                            onroll={onstyle}
                             title={self.l10n.msg("config-colour-title", &args([("noun", noun.as_str())]))} />
                     </div>
 
@@ -537,6 +548,7 @@ impl Component for Config {
                         <ColorInput
                             value={id.style.text_color}
                             onchange={ontextcolor}
+                            rollable=false
                             title={self.l10n.msg("config-text-colour-title", &args([("noun", noun.as_str())]))} />
                     </div>
                 </>
