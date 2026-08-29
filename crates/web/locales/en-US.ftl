@@ -1261,6 +1261,9 @@ controllers-share-hint = Let livemix on other machines listen to this controller
 controllers-config-hint = Open this controller's settings, where each of them is named
 # The two presses that open the matrix where a controller is wired, one per
 # direction: a controller is joined to a device, not to this desk's own ports.
+# A controller's port exists but nothing out in the machine is joined to it,
+# which is the state a controller that is not working is usually in.
+config-controller-unjoined = Nothing joined
 controllers-wire-in = Wire what this is heard from
 controllers-wire-out = Wire what this is told through
 controllers-remove-hint = Unmake this controller and its ports

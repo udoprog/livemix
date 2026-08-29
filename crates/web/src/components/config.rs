@@ -6,6 +6,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
+use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
     Channel, ChannelSelect, Choice, ColorInput, DcaRides, Dcas, KindSelect, MidiSelect,
     SampleSource, Select, TapSelect, choices, controllers, nodes,
@@ -680,18 +681,32 @@ impl Component for Config {
             let side = |direction: Direction| {
                 let id = controllers::side(&held, direction)?;
                 let port = ports.get(&id)?;
-                Some((id, port.name.clone(), port.style))
+
+                // **Named by what it is joined to, not by itself.** A
+                // controller's ports carry the controller's own name, so drawing
+                // one by `port.name` answered "which ports is this on" with the
+                // name of the thing being asked about. The machine's side of the
+                // link is the answer; where there is no link there is nothing to
+                // name, and the row says so.
+                let joined = self.joined_to(id, direction, port.kind.channels());
+
+                Some((id, joined, port.style))
             };
 
             // Drawn as a port is drawn everywhere else on the desk, meter and
             // all, rather than as its name in text. It stays a reading: no
             // `onclick`, so the band never wears `clickable`.
             let port_row =
-                |label: &str, port: Option<(PortId, String, Style)>, test: &'static str| {
+                |label: &str, port: Option<(PortId, Vec<String>, Style)>, test: &'static str| {
+                    let joined = port.as_ref().map(|(_, joined, _)| match joined.is_empty() {
+                        true => self.l10n.text("config-controller-unjoined").to_string(),
+                        false => joined.join(", "),
+                    });
+
                     html! {
                         <div class="data-row">
                             <span class="data-key">{self.l10n.text(label)}</span>
-                            if let Some((id, name, style)) = port {
+                            if let (Some((id, _, style)), Some(name)) = (port, joined) {
                                 <Channel
                                     class="data-port"
                                     {style}
@@ -940,6 +955,42 @@ struct PortIdentity {
 
 impl Config {
     /// The target's identity as the model currently holds it.
+    /// **What one of this desk's ports is joined to out in the machine.**
+    ///
+    /// A controller's ports are named after the controller, so a row drawn by
+    /// `port.name` answers "which ports is this on" with the name of the thing
+    /// being asked about. The device at the far end of the link is the answer,
+    /// found the way the matrix finds it: ask each node whether any of its
+    /// endpoints is linked to this port.
+    fn joined_to(&self, port: PortId, direction: Direction, channels: usize) -> Vec<String> {
+        let graph_ports = self.global.graph_ports().borrow();
+        let graph_nodes = self.global.graph_nodes().borrow();
+        let links = self.global.graph_links().borrow();
+        let foreign = self.global.foreign_links().borrow();
+
+        let mut out = Vec::new();
+
+        for (id, node) in graph_nodes.iter() {
+            let endpoints =
+                graph::endpoints(&graph_ports, &graph_nodes, Endpoints::Node(*id), direction);
+
+            if endpoints.is_empty() {
+                continue;
+            }
+
+            let linked = graph::cell_over(&links, &foreign, &endpoints, port, None, channels);
+
+            if matches!(linked, Linked::Open) {
+                continue;
+            }
+
+            let published = node.name().unwrap_or_default();
+            out.push(nodes::label(&self.global, published, &node.label()));
+        }
+
+        out
+    }
+
     fn identity(&self, ctx: &Context<Self>) -> Option<Identity> {
         match ctx.props().target {
             ConfigTarget::Port(port_id) => {
