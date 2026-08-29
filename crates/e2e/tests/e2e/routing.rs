@@ -1228,18 +1228,32 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
         )
         .await?;
 
-    // And they are on the matrix, one line on each axis, **under the
-    // controller's own name rather than the port's** -- which is the other half
-    // of this: the desk draws the port, so the desk names it, and a line reading
-    // "Input 5" is a controller nobody can find.
+    // And it is on the matrix, **under the controller's own name rather than the
+    // port's** -- which is the other half of this: the desk draws the port, so
+    // the desk names it, and a line reading "Input 5" is a controller nobody can
+    // find.
+    //
+    // **The columns half of that count was dropped deliberately**, on the user's
+    // decision of 2026-08-29 to leave a kind nothing could reach off the `To`
+    // bar and stop drawing it there: a controller voids every crossing it takes
+    // part in, so it no longer stands on the columns at all. A count there would
+    // now be asserting that absence rather than the naming, which is not what
+    // this test is for. The naming claim is carried whole by the rows.
     driver.open_window("toolbar-routing").await?;
     driver.wait_count(MATRIX, 1).await?;
 
     named(driver, FROM_LINE, 1, "made").await?;
-    named(driver, TO_LINE, 1, "given motors").await?;
 
     // Switched off again, the feedback port goes with it. There is no flag
     // anywhere else that could disagree about whether it has motors.
+    //
+    // **What that can still be held to here is the rows alone.** The feedback
+    // port is an output, and an output a controller owns now stands on neither
+    // axis — off the columns by the decision above, and off the rows' far side
+    // unless there is a device for it to meet, which this desk has none of. So
+    // what is asserted after the press is that it leaves the ear alone; that the
+    // port itself comes and goes with the switch is no longer observable from
+    // the matrix and is asserted nowhere else.
     driver.open_window("toolbar-controllers").await?;
     driver.press_nth(CONTROLLER_FEEDBACK, mine).await?;
 
@@ -1250,7 +1264,6 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
         .await?;
 
     driver.open_window("toolbar-routing").await?;
-    named(driver, TO_LINE, 0, "had its motors switched off").await?;
     named(driver, FROM_LINE, 1, "kept the ear it hears on").await?;
 
     // **Removing it takes its ports with it**, which is the other half: they
