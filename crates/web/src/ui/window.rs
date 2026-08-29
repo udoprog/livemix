@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
+use std::fmt;
 use std::rc::Rc;
 
 use api::{
@@ -54,22 +55,123 @@ pub(crate) enum WindowKind {
     Session,
 }
 
+/// **What one axis of the routing matrix is narrowed to.**
+///
+/// A row is a `From` and a column is a `To`, so the same head pressed down the
+/// side and pressed across the top ask two different questions - what this
+/// delivers, and what feeds it. A bus and a device each had one field answering
+/// for both axes, so a press meant for one narrowed the grid twice over, and
+/// the bar had nowhere to name what had happened: a chip belongs beside the
+/// switches for the axis it decides.
+///
+/// Stored with the rest of the window, a device included. It was left out once
+/// on the grounds that a device may not be plugged in next time - but a
+/// window's arrangement is written back on every change to it, so anything not
+/// stored is lost the first time something else about the window moves.
+/// Collapsing a run was enough.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum RoutingEnd {
+    /// Everything the axis's own switches allow, which is what an axis nobody
+    /// has narrowed shows.
+    #[default]
+    All,
+    Port(PortId),
+    Bus(BusId),
+    /// Kept as the node's own id rather than as an `Endpoints`, since a device
+    /// is narrowed to whole and its ports are how far it is opened out.
+    Device(GlobalId),
+}
+
+impl RoutingEnd {
+    /// One of this desk's ports, or the whole axis where the id names none: an
+    /// empty id already reads as *every* port wherever one is kept, so a
+    /// narrowing to nothing is no narrowing rather than a narrowing to a port
+    /// that cannot be found.
+    pub(crate) fn port(id: PortId) -> Self {
+        match id.is_empty() {
+            true => Self::All,
+            false => Self::Port(id),
+        }
+    }
+
+    /// Whether the axis is whole.
+    pub(crate) fn is_all(self) -> bool {
+        matches!(self, Self::All)
+    }
+
+    /// Whether a run standing for `run` is drawn on an axis narrowed this way:
+    /// everything while the axis is whole, and otherwise the one thing it names.
+    pub(crate) fn allows(self, run: Self) -> bool {
+        self.is_all() || self == run
+    }
+
+    /// Whether the chain `host` runs is drawn, which is what decides whether an
+    /// effect on it has a run to stand in.
+    pub(crate) fn allows_host(self, host: ChainHost) -> bool {
+        self.allows(match host {
+            ChainHost::Port { id } => Self::Port(id),
+            ChainHost::Bus { id } => Self::Bus(id),
+        })
+    }
+
+    /// The port this names, empty where it names anything else. Empty is what
+    /// reads as *any* port everywhere this is asked, so the two answers are one
+    /// value rather than an `Option` every caller unwraps the same way.
+    pub(crate) fn to_port(self) -> PortId {
+        match self {
+            Self::Port(id) => id,
+            _ => PortId::default(),
+        }
+    }
+
+    /// The bus this names, if it names one.
+    pub(crate) fn to_bus(self) -> Option<BusId> {
+        match self {
+            Self::Bus(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// A token back, dropping a narrowing whose id no longer parses: the rest
+    /// of the arrangement is worth more than one window's filter.
+    fn parse(token: &str) -> Self {
+        if let Some(id) = token.strip_prefix("bus:") {
+            return id.parse().ok().map(Self::Bus).unwrap_or_default();
+        }
+
+        if let Some(id) = token.strip_prefix("node:") {
+            return id.parse().ok().map(Self::Device).unwrap_or_default();
+        }
+
+        token.parse().ok().map(Self::port).unwrap_or_default()
+    }
+}
+
+impl fmt::Display for RoutingEnd {
+    /// The token a stored filter keeps and a window is keyed by. **A bare id is
+    /// a port**, which is the only thing an axis could name back when this was
+    /// two `PortId`s, so everything stored then still reads; see
+    /// [`StoredFilter`].
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::All => Ok(()),
+            Self::Port(id) => write!(f, "{id}"),
+            Self::Bus(id) => write!(f, "bus:{id}"),
+            Self::Device(id) => write!(f, "node:{id}"),
+        }
+    }
+}
+
 /// Which part of the graph the routing window is showing.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct RoutingFilter {
-    pub(crate) from: PortId,
-    pub(crate) to: PortId,
-    pub(crate) bus: Option<BusId>,
+    pub(crate) from: RoutingEnd,
+    pub(crate) to: RoutingEnd,
+    /// **Both sides of one effect**, and the one narrowing that is not a press
+    /// on a head: an effect is a line inside a run rather than a run of its
+    /// own, and it has an end on either axis - its detector across the top, its
+    /// outputs down the side. So it narrows neither axis, and is named on both.
     pub(crate) effect: Option<(ChainHost, PluginId)>,
-    /// The node a window is narrowed to, which is what a device row is pressed
-    /// for. Kept as the node's own id rather than as an `Endpoints`, since a
-    /// device is narrowed to whole and its ports are how far it is opened out.
-    ///
-    /// Stored with the rest. It was left out on the grounds that a device may
-    /// not be plugged in next time - but a window's arrangement is written back
-    /// on every change to it, so anything not stored is lost the first time
-    /// something else about the window moves. Collapsing a run was enough.
-    pub(crate) device: Option<GlobalId>,
 }
 
 /// Which side of the routing matrix a filter is about: what runs down the left,
@@ -480,23 +582,39 @@ impl Opened {
 impl RoutingFilter {
     /// Everything one port is wired to, on the side it is wired from.
     pub(crate) fn port(direction: Direction, port_id: PortId) -> Self {
+        let end = RoutingEnd::port(port_id);
+
         match direction {
             Direction::Input => Self {
-                from: port_id,
+                from: end,
                 ..Self::default()
             },
             Direction::Output => Self {
-                to: port_id,
+                to: end,
                 ..Self::default()
             },
         }
     }
 
-    /// Everything routed through one bus.
+    /// Everything routed through one bus, which is both sides of it: a bus
+    /// stands on either axis, and a press from outside the matrix asking for
+    /// one is asking what feeds it *and* where it goes. A press on the bus's
+    /// own head asks the narrower question and says which axis it means.
     pub(crate) fn bus(bus_id: BusId) -> Self {
         Self {
-            bus: Some(bus_id),
+            from: RoutingEnd::Bus(bus_id),
+            to: RoutingEnd::Bus(bus_id),
             ..Self::default()
+        }
+    }
+
+    /// The same filter with one axis narrowed differently, which is what a
+    /// press on that axis's head makes: the other axis is left exactly as it
+    /// was found.
+    pub(crate) fn with_end(self, axis: RoutingAxis, end: RoutingEnd) -> Self {
+        match axis {
+            RoutingAxis::From => Self { from: end, ..self },
+            RoutingAxis::To => Self { to: end, ..self },
         }
     }
 
@@ -1030,15 +1148,9 @@ impl WindowKind {
             WindowKind::Controllers => AttrValue::Static("controllers"),
             WindowKind::Raw(target) => AttrValue::from(format!("raw:{}", raw_token(target))),
             WindowKind::Dsp => AttrValue::Static("dsp"),
-            WindowKind::Routing(filter) => AttrValue::from(format!(
-                "routing:{}:{}:{}",
-                filter.from,
-                filter.to,
-                match filter.bus {
-                    Some(bus) => bus.to_string(),
-                    None => String::new(),
-                },
-            )),
+            WindowKind::Routing(filter) => {
+                AttrValue::from(format!("routing:{}:{}", filter.from, filter.to))
+            }
             WindowKind::Plugins(ChainHost::Port { id }) => {
                 AttrValue::from(format!("plugins:port:{id}"))
             }
@@ -1191,7 +1303,7 @@ impl WindowKind {
                     ));
                 }
 
-                if let Some(bus_id) = filter.bus {
+                if let Some(bus_id) = filter.from.to_bus().or_else(|| filter.to.to_bus()) {
                     let buses = global.buses().borrow();
                     let name = buses.get(&bus_id).map(|b| b.name.as_str()).unwrap_or("?");
 
@@ -1201,8 +1313,8 @@ impl WindowKind {
                 }
 
                 let port = [
-                    (Direction::Input, filter.from),
-                    (Direction::Output, filter.to),
+                    (Direction::Input, filter.from.to_port()),
+                    (Direction::Output, filter.to.to_port()),
                 ]
                 .into_iter()
                 .find(|(_, id)| !id.is_empty());
@@ -1496,6 +1608,10 @@ enum StoredWindowKind {
 }
 
 /// A routing window's filter, as stored.
+///
+/// `from` and `to` are [`RoutingEnd`] tokens, and a bare id in either is a
+/// port - which is the only thing an axis could name while these were two
+/// `PortId`s, so a filter written then still reads.
 #[derive(Debug, Default, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 struct StoredFilter {
@@ -1503,22 +1619,28 @@ struct StoredFilter {
     from: Option<String>,
     #[musli(default, skip_encoding_if = is_default)]
     to: Option<String>,
+    /// **A narrowing to a bus from when one was about both axes at once.** Read
+    /// and never written again: a bus now stands in `from` and `to` like
+    /// anything else an axis can be narrowed to.
     #[musli(default, skip_encoding_if = is_default)]
     bus: Option<String>,
     #[musli(default, skip_encoding_if = is_default)]
     effect: Option<StoredEffect>,
+    /// A narrowing to a device, and read as `bus` is.
     #[musli(default)]
     device: Option<String>,
 }
 
 impl StoredFilter {
     fn from_filter(filter: RoutingFilter) -> Self {
+        let token = |end: RoutingEnd| (!end.is_all()).then(|| end.to_string());
+
         Self {
-            from: (!filter.from.is_empty()).then(|| filter.from.to_string()),
-            to: (!filter.to.is_empty()).then(|| filter.to.to_string()),
-            bus: filter.bus.map(|bus| bus.to_string()),
+            from: token(filter.from),
+            to: token(filter.to),
+            bus: None,
             effect: filter.effect.map(StoredEffect::from_target),
-            device: filter.device.map(|device| device.to_string()),
+            device: None,
         }
     }
 
@@ -1526,12 +1648,36 @@ impl StoredFilter {
     /// load: the rest of the arrangement is worth more than one window whose
     /// filter cannot be read.
     fn into_filter(self) -> RoutingFilter {
+        let Self {
+            from,
+            to,
+            bus,
+            effect,
+            device,
+        } = self;
+
+        // **What a filter written before an axis could name anything else
+        // holds.** A bus and a device were a field apiece and narrowed both
+        // axes at once, so both axes are what they come back as - which is the
+        // window the reader left, rather than a window narrowed to half of it.
+        let both = bus
+            .and_then(|id| id.parse().ok())
+            .map(RoutingEnd::Bus)
+            .or_else(|| {
+                device
+                    .and_then(|id| id.parse().ok())
+                    .map(RoutingEnd::Device)
+            });
+
+        let end = |stored: Option<String>| match stored {
+            Some(token) => RoutingEnd::parse(&token),
+            None => both.unwrap_or_default(),
+        };
+
         RoutingFilter {
-            from: self.from.and_then(|id| id.parse().ok()).unwrap_or_default(),
-            to: self.to.and_then(|id| id.parse().ok()).unwrap_or_default(),
-            bus: self.bus.and_then(|id| id.parse().ok()),
-            effect: self.effect.and_then(StoredEffect::into_target),
-            device: self.device.and_then(|id| id.parse().ok()),
+            from: end(from),
+            to: end(to),
+            effect: effect.and_then(StoredEffect::into_target),
         }
     }
 }
@@ -3650,9 +3796,10 @@ impl WindowManager {
                 WindowKind::Rules(RulesFilter::Link(link)) => {
                     self.global.graph_links().borrow().get(&link).is_none()
                 }
-                WindowKind::Routing(filter) => {
-                    filter.bus.is_some_and(|bus| buses.get(&bus).is_none())
-                }
+                WindowKind::Routing(filter) => [filter.from, filter.to]
+                    .into_iter()
+                    .filter_map(RoutingEnd::to_bus)
+                    .any(|bus| buses.get(&bus).is_none()),
                 // An unmade surface can never be shown again. Handled here
                 // rather than beside the removal, since the menu has no window
                 // manager to ask.
@@ -3915,10 +4062,8 @@ impl WindowManager {
             WindowKind::Routing(filter) => html! {
                 <Routing
                     ready={ctx.props().ready}
-                    filter_device={filter.device}
                     filter_from={filter.from}
                     filter_to={filter.to}
-                    filter_bus={filter.bus}
                     filter_effect={filter.effect}
                     kinds={ui.routing_kinds}
                     // This window's own, not the kind's: how much of the graph
@@ -4531,9 +4676,9 @@ impl WindowManager {
         // branch. A narrowing to a bus or an effect names no port and so asks
         // for all, which is right — a rule is written against a port.
         if let WindowKind::Routing(filter) = id {
-            let port = match filter.from.is_empty() {
-                true => filter.to,
-                false => filter.from,
+            let port = match filter.from.to_port().is_empty() {
+                true => filter.to.to_port(),
+                false => filter.from.to_port(),
             };
 
             let rules = WindowKind::Rules(RulesFilter::port(port));

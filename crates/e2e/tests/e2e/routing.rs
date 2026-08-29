@@ -322,7 +322,11 @@ const AUDIO_IN_BAR: &str = "[data-test='routing-filter-bar'] [data-test='routing
 /// is the run it belongs to.
 const FROM_DEVICES: &str = "[data-test='routing-from-devices']";
 const FROM_AUDIO: &str = "[data-test='routing-from-audio']";
+/// The way out of a narrowing, in the group for the axis it lets go of: one per
+/// axis, since a press on a head narrows that head's axis alone.
 const CLEAR_FILTER: &str = "[data-test='routing-clear-filter']";
+const FROM_CLEAR: &str = "[data-test='routing-clear-filter'][data-axis='from']";
+const TO_CLEAR: &str = "[data-test='routing-clear-filter'][data-axis='to']";
 const FROM_MIDI: &str = "[data-test='routing-from-midi']";
 const TO_AUDIO: &str = "[data-test='routing-to-audio']";
 
@@ -370,12 +374,19 @@ pub async fn the_signal_switches_stay_on_the_bar(
     Ok(())
 }
 
-/// **Pressing a name narrows the window to that thing.**
+/// **Pressing a name narrows the window to that thing, on that name's own
+/// axis.**
 ///
 /// The press is on the name, the filter it writes is part of the window's
 /// identity, and `OpenWindows::show` retargets a routing window already open
 /// rather than putting a second one up. Three moving parts and no assertion on
 /// any of them until now.
+///
+/// **And one axis at a time.** A head is drawn once per axis: a row head asks
+/// what this delivers and a column head asks what feeds it, so a press on one
+/// leaves the other side of the grid exactly as it found it. A narrowing that
+/// answered both emptied the matrix down to a single crossing from a press
+/// meant for a single row.
 #[tracing::instrument(skip_all)]
 pub async fn pressing_a_name_narrows_the_window_to_it(
     driver: &mut TestDriver,
@@ -388,23 +399,48 @@ pub async fn pressing_a_name_narrows_the_window_to_it(
     driver.wait_count(MATRIX, 1).await?;
 
     let rows = driver.find_all_texts(FROM_LINE).await?.len();
+    let columns = driver.find_all_texts(TO_LINE).await?.len();
+
     ensure!(rows > 1, "{rows} rows, so narrowing to one proves nothing");
+    ensure!(
+        columns > 1,
+        "{columns} columns, so leaving them alone proves nothing"
+    );
 
     // A *port*, pressed where its name is drawn. Not whatever is first: a
     // device leads the rows and carries no filter, since there is no window
     // narrowed to one device.
-    driver
-        .press_nth(&format!("{FROM_LINE}[data-kind='port'] channel"), 0)
-        .await?;
+    driver.press_nth(SOURCE_PORT_NAME, 0).await?;
 
-    // One row left, and still one window: a second matrix would mean the press
-    // opened a window rather than narrowing this one.
-    driver.wait_count(FROM_LINE, 1).await?;
+    // One source left, and still one window: a second matrix would mean the
+    // press opened a window rather than narrowing this one.
+    driver.wait_count(SOURCE_PORT, 1).await?;
     driver.wait_count(MATRIX, 1).await?;
 
-    // And the way back is on the bar.
-    driver.press_nth(CLEAR_FILTER, 0).await?;
+    // **And the columns are where they were.** The press was on a row.
+    driver.wait_count(TO_LINE, columns).await?;
+
+    // Said on the bar as well, in the group for the axis it narrowed and not
+    // the other: a chip under `From` is a row narrowing.
+    driver.wait_count(FROM_CHIP, 1).await?;
+    driver.wait_count(TO_CHIP, 0).await?;
+
+    // And the way back is on the bar, in that same group.
+    driver.press_nth(FROM_CLEAR, 0).await?;
     driver.wait_count(FROM_LINE, rows).await?;
+    driver.wait_count(FROM_CHIP, 0).await?;
+
+    // **The same press across the top, and the mirror of the same claim.**
+    driver.press_nth(DEST_PORT_NAME, 0).await?;
+
+    driver.wait_count(DEST_PORT, 1).await?;
+    driver.wait_count(FROM_LINE, rows).await?;
+    driver.wait_count(TO_CHIP, 1).await?;
+    driver.wait_count(FROM_CHIP, 0).await?;
+
+    driver.press_nth(TO_CLEAR, 0).await?;
+    driver.wait_count(TO_LINE, columns).await?;
+    driver.wait_count(CLEAR_FILTER, 0).await?;
 
     Ok(())
 }
@@ -1121,9 +1157,20 @@ pub async fn a_midi_port_survives_a_reload(driver: &mut TestDriver, _: &mut Sess
 const CLEAR_IN_RUN: &str = "[data-test='routing-clear-filter']";
 
 /// One source line, and the press on its name that narrows the window to it.
+///
+/// **The name is on the run's head, not on its line.** A run is a head and the
+/// lines under it, and the head is where the name — and so the press that
+/// narrows to it — has stood since every run was given one.
 const SOURCE_PORT: &str = "[data-test='routing-line'][data-axis='from'][data-kind='port']";
 const SOURCE_PORT_NAME: &str =
-    "[data-test='routing-line'][data-axis='from'][data-kind='port'] channel";
+    "[data-test='routing-head'][data-axis='from'][data-kind='port'] run-name";
+/// The same, across the top: the head a column is read under.
+const DEST_PORT: &str = "[data-test='routing-line'][data-axis='to'][data-kind='port']";
+const DEST_PORT_NAME: &str =
+    "[data-test='routing-head'][data-axis='to'][data-kind='port'] run-name";
+/// What one axis is narrowed to, named in that axis's own group of the bar.
+const FROM_CHIP: &str = "[data-test='routing-filter-chip'][data-axis='from']";
+const TO_CHIP: &str = "[data-test='routing-filter-chip'][data-axis='to']";
 
 /// **The way out of a narrowing stands with the filters, and only while there is
 /// one to undo.**

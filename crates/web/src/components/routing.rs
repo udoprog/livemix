@@ -19,8 +19,8 @@ use crate::components::{
 use crate::l10n::{L10n, args};
 use crate::state::{Bus, ById, Change, GraphLink, Listener, Port};
 use crate::ui::{
-    ContextMenu, OpenWindows, Opened, RoutingAxis, RoutingFilter, RoutingKind, RoutingKinds,
-    RoutingSignal, RulesFilter, WindowKind,
+    ContextMenu, OpenWindows, Opened, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind,
+    RoutingKinds, RoutingSignal, RulesFilter, WindowKind,
 };
 
 /// One tick of the matrix: the two ends it joins, and which channel of each, or
@@ -267,7 +267,10 @@ struct Run {
     kind: RunKind,
     name: String,
     style: Style,
-    filter: Option<RoutingFilter>,
+    /// **What a press on this run's head narrows its own axis to**, and no more
+    /// than that: the head stands on one axis, so what it says is about that
+    /// axis. `None` on a run there is nothing to narrow to.
+    narrows: Option<RoutingEnd>,
     channels: Opener,
     second: Second,
     lines: Vec<Line>,
@@ -665,7 +668,11 @@ pub(crate) enum Msg {
     SetL10n(L10n),
     SetOpenWindows(OpenWindows),
     Changed,
-    ShowRoutes(RoutingFilter),
+    /// Narrow one axis to one thing, leaving the other axis as it was found.
+    Narrow(RoutingAxis, RoutingEnd),
+    /// Let go of what one group of the bar names: its axis, and the effect,
+    /// which is named in both groups because it stands on both axes.
+    Widen(RoutingAxis),
     Toggle(Cell),
     ToggleInChain(ChainHost, PluginId),
     TogglePluginEnabled(ChainHost, PluginId),
@@ -687,15 +694,12 @@ pub(crate) enum Msg {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) ready: bool,
+    /// What the rows are narrowed to, and what the columns are: one answer per
+    /// axis, because a head is pressed on one of them. See [`RoutingEnd`].
     #[prop_or_default]
-    pub(crate) filter_from: PortId,
+    pub(crate) filter_from: RoutingEnd,
     #[prop_or_default]
-    pub(crate) filter_to: PortId,
-    #[prop_or_default]
-    pub(crate) filter_bus: Option<BusId>,
-    /// The device the window is narrowed to, if it is narrowed to one.
-    #[prop_or_default]
-    pub(crate) filter_device: Option<GlobalId>,
+    pub(crate) filter_to: RoutingEnd,
     #[prop_or_default]
     pub(crate) filter_effect: Option<(ChainHost, PluginId)>,
     #[prop_or_default]
@@ -710,11 +714,21 @@ pub(crate) struct Props {
 }
 
 impl Props {
-    /// The port one axis is narrowed to, empty where it is not narrowed.
-    fn filter(&self, axis: RoutingAxis) -> PortId {
+    /// What one axis is narrowed to.
+    fn end(&self, axis: RoutingAxis) -> RoutingEnd {
         match axis {
             RoutingAxis::From => self.filter_from,
             RoutingAxis::To => self.filter_to,
+        }
+    }
+
+    /// The whole narrowing, as the window holds it: what a press composes
+    /// against, so that narrowing one axis leaves the other where it was.
+    fn filter(&self) -> RoutingFilter {
+        RoutingFilter {
+            from: self.filter_from,
+            to: self.filter_to,
+            effect: self.filter_effect,
         }
     }
 }
@@ -804,8 +818,6 @@ impl Component for Routing {
             ready,
             filter_from,
             filter_to,
-            filter_bus,
-            filter_device,
             filter_effect,
             kinds,
             onkinds: _,
@@ -828,8 +840,6 @@ impl Component for Routing {
             || *ready != old.ready
             || *filter_from != old.filter_from
             || *filter_to != old.filter_to
-            || *filter_bus != old.filter_bus
-            || *filter_device != old.filter_device
             || *filter_effect != old.filter_effect
             || *kinds != old.kinds
     }
@@ -917,8 +927,25 @@ impl Component for Routing {
                 self.add_at = at;
                 true
             }
-            Msg::ShowRoutes(filter) => {
-                self.open_windows.show_routing(filter);
+            // **One axis, and the other left exactly as it was found.** Both
+            // presses go through the window, which is where a narrowing lives:
+            // the filter is part of a routing window's identity, so what these
+            // ask for is the window showing that part of the graph - opened if
+            // it is not already up, and stored and synchronised like any other
+            // thing a window holds.
+            Msg::Narrow(axis, end) => {
+                self.open_windows
+                    .show_routing(ctx.props().filter().with_end(axis, end));
+                false
+            }
+            Msg::Widen(axis) => {
+                let filter = RoutingFilter {
+                    effect: None,
+                    ..ctx.props().filter()
+                };
+
+                self.open_windows
+                    .show_routing(filter.with_end(axis, RoutingEnd::All));
                 false
             }
             Msg::ShowEffect(host, plugin) => {
@@ -1224,11 +1251,14 @@ impl Component for Routing {
         let effects = self
             .effects()
             .into_iter()
-            // A window narrowed to one bus shows the effects *on* that bus, which
-            // are as much its routing as its sends are.
-            .filter(|effect| match props.filter_bus {
-                Some(bus) => effect.host == ChainHost::Bus { id: bus },
-                None => true,
+            // A window narrowed to one thing shows the effects *on* that thing,
+            // which are as much its routing as its sends are. Either axis is
+            // enough to keep one: an effect has an end on both, and a run drawn
+            // down the side is where its outputs stand whatever the columns
+            // have been narrowed to.
+            .filter(|effect| {
+                props.filter_from.allows_host(effect.host)
+                    || props.filter_to.allows_host(effect.host)
             })
             // A window narrowed to one effect shows that effect and nothing else
             // — which is what the filter *is*, and what every press that opens
@@ -1444,20 +1474,29 @@ impl Routing {
         // side.** A device is what a port meets on the axis it does not route
         // from, so a port stands there for the devices or not at all; see
         // `port_run`.
+        // **A narrowing that names something gone is no narrowing.** A port can
+        // be removed while a window is still narrowed to it, and the axis then
+        // drew nothing at all: every run failed the match, and the buses and
+        // the machine went with them. An empty grid that no press explains is
+        // worse than the narrowing being dropped.
+        //
         // **Narrowed to one thing means one thing.** A port filter hid the other
         // ports and left the buses and the machine standing beside it, so a
         // window narrowed to `input1` still drew most of a matrix and read as
-        // not having filtered at all.
-        // A narrowing that names something gone is no narrowing; see `filter`.
-        let only = ports.get(&props.filter(axis)).is_some()
-            || props.filter_bus.is_some_and(|id| buses.get(&id).is_some())
-            || props.filter_device.is_some();
+        // not having filtered at all. Every kind of run below asks the one
+        // question of `end`, so that is true of each of them by construction.
+        let end = match props.end(axis) {
+            RoutingEnd::Port(id) if ports.get(&id).is_none() => RoutingEnd::All,
+            RoutingEnd::Bus(id) if buses.get(&id).is_none() => RoutingEnd::All,
+            RoutingEnd::Device(id) if !graphs.nodes.contains_key(&id) => RoutingEnd::All,
+            end => end,
+        };
 
         // A device narrowing is the one that leaves the devices standing: it is
         // what is being singled out rather than what is being hidden.
-        let mut devices = match only && props.filter_device.is_none() {
-            true => Vec::new(),
-            false => self.device_runs(ctx, graphs, axis),
+        let mut devices = match end {
+            RoutingEnd::All | RoutingEnd::Device(_) => self.device_runs(end, graphs, axis),
+            RoutingEnd::Port(_) | RoutingEnd::Bus(_) => Vec::new(),
         };
 
         let met = !devices.is_empty();
@@ -1465,16 +1504,6 @@ impl Routing {
         // Which side of the graph a port stands on: livemix's inputs are
         // sources and its outputs are destinations.
         let own = axis.desk();
-
-        // **A narrowing that names something gone is no narrowing.** A port can
-        // be removed while a window is still narrowed to it, and the axis then
-        // drew nothing at all: every port failed the match, and the buses and
-        // the machine went with them. An empty grid that no press explains is
-        // worse than the narrowing being dropped.
-        let filter = match props.filter(axis) {
-            id if id.is_empty() || ports.get(&id).is_some() => props.filter(axis),
-            _ => PortId::default(),
-        };
 
         let port_run = |port: &Port, direction: Direction| {
             let host = ChainHost::Port { id: port.id };
@@ -1509,31 +1538,27 @@ impl Routing {
             // since nothing else on this desk meets a port from that side.
             let shown = showing(props.kinds, axis, kind) && (own_side || met);
 
-            let lines =
-                (shown && props.filter_bus.is_none() && (filter.is_empty() || port.id == filter))
-                    .then(|| {
-                        self.channel_lines(
-                            host,
-                            port.kind,
-                            port.signal,
-                            controllers::is_connected(&self.global, port.id),
-                            |channel| port.channel_side(channel),
-                            SampleSource::Port(port.id),
-                            Some(direction),
-                            // **Counted only where the port meets the machine.** On the
-                            // side it routes from, the same number would be a count of
-                            // links made somewhere else on the grid, which is a true
-                            // number in the wrong place.
-                            |channel| match own_side {
-                                true => 0,
-                                false => span(channel, port.kind.channels())
-                                    .map(|channel| {
-                                        graph::carried(graphs.links, port.id, channel as u32)
-                                    })
-                                    .sum(),
-                            },
-                        )
-                    });
+            let lines = (shown && end.allows(RoutingEnd::Port(port.id))).then(|| {
+                self.channel_lines(
+                    host,
+                    port.kind,
+                    port.signal,
+                    controllers::is_connected(&self.global, port.id),
+                    |channel| port.channel_side(channel),
+                    SampleSource::Port(port.id),
+                    Some(direction),
+                    // **Counted only where the port meets the machine.** On the
+                    // side it routes from, the same number would be a count of
+                    // links made somewhere else on the grid, which is a true
+                    // number in the wrong place.
+                    |channel| match own_side {
+                        true => 0,
+                        false => span(channel, port.kind.channels())
+                            .map(|channel| graph::carried(graphs.links, port.id, channel as u32))
+                            .sum(),
+                    },
+                )
+            });
 
             self.group(
                 RunKind::Port,
@@ -1541,7 +1566,7 @@ impl Routing {
                 port.name.clone(),
                 port.style,
                 port.kind.channels(),
-                RoutingFilter::port(direction, port.id),
+                RoutingEnd::Port(port.id),
                 lines,
                 effects,
                 axis,
@@ -1571,8 +1596,7 @@ impl Routing {
             // one effect, which is the one filter a bus has no end in.
             let lines = (showing(props.kinds, axis, RoutingKind::Buses)
                 && props.filter_effect.is_none()
-                && props.filter(axis).is_empty()
-                && !props.filter_bus.is_some_and(|only| bus.id != only))
+                && end.allows(RoutingEnd::Bus(bus.id)))
             .then(|| {
                 self.channel_lines(
                     host,
@@ -1597,7 +1621,7 @@ impl Routing {
                 bus.name.clone(),
                 bus.style,
                 bus.kind.channels(),
-                RoutingFilter::bus(bus.id),
+                RoutingEnd::Bus(bus.id),
                 lines,
                 effects,
                 axis,
@@ -1634,9 +1658,7 @@ impl Routing {
     /// stands for the whole of it, and a tick against it wires every port it
     /// publishes by the natural fold. Opened, it is a line per port under a head
     /// naming the device once.
-    fn device_runs(&self, ctx: &Context<Self>, graphs: &Graphs<'_>, axis: RoutingAxis) -> Vec<Run> {
-        let narrowed = ctx.props().filter_device;
-
+    fn device_runs(&self, end: RoutingEnd, graphs: &Graphs<'_>, axis: RoutingAxis) -> Vec<Run> {
         // No switch of its own. What a device carries is the only question the
         // bar asks about one, and a device left with no lines is dropped with
         // the rest, so both signals off is already no devices.
@@ -1665,7 +1687,7 @@ impl Routing {
         for (id, mut node_ports) in nodes {
             // Narrowed to one device shows that device, as narrowing to a port
             // shows that port.
-            if narrowed.is_some_and(|only| only != id) {
+            if !end.allows(RoutingEnd::Device(id)) {
                 continue;
             }
 
@@ -1744,10 +1766,7 @@ impl Routing {
                 // be that a device could not be, so pressing one did nothing
                 // while pressing a port beside it worked, which read as the
                 // press being broken rather than as the kind being exempt.
-                filter: Some(RoutingFilter {
-                    device: Some(id),
-                    ..RoutingFilter::default()
-                }),
+                narrows: Some(RoutingEnd::Device(id)),
                 channels: Opener {
                     what: Opened::Node { id },
                     open: opened,
@@ -1855,7 +1874,7 @@ impl Routing {
         name: String,
         style: Style,
         width: usize,
-        filter: RoutingFilter,
+        narrows: RoutingEnd,
         own: Option<Vec<Line>>,
         effects: &[Effect],
         axis: RoutingAxis,
@@ -1890,7 +1909,7 @@ impl Routing {
             kind,
             name,
             style,
-            filter: Some(filter),
+            narrows: Some(narrows),
             channels: Opener {
                 what: Opened::Channels { host },
                 open: self.opened(Opened::Channels { host }),
@@ -2187,10 +2206,15 @@ impl Routing {
         self.open.contains(&what)
     }
 
-    /// Where a press on a run narrows the window to, if anywhere.
-    fn narrow(&self, ctx: &Context<Self>, run: &Run) -> Option<Callback<()>> {
-        let filter = run.filter?;
-        Some(ctx.link().callback(move |()| Msg::ShowRoutes(filter)))
+    /// **Where a press on a run's head narrows the window to, if anywhere.**
+    ///
+    /// The axis the head stands on and no other. A head is drawn once per axis,
+    /// so a port down the side and the same port across the top are two presses
+    /// asking two questions - what it delivers, and what feeds it - and a press
+    /// that answered both narrowed the grid to a single crossing.
+    fn narrow(&self, ctx: &Context<Self>, run: &Run, axis: RoutingAxis) -> Option<Callback<()>> {
+        let end = run.narrows?;
+        Some(ctx.link().callback(move |()| Msg::Narrow(axis, end)))
     }
 
     /// **One run's heading, on either axis.**
@@ -2202,7 +2226,7 @@ impl Routing {
     /// way the run spans.
     fn head(&self, ctx: &Context<Self>, run: &Run, axis: RoutingAxis) -> Html {
         let span = run.lines.len();
-        let narrow = self.narrow(ctx, run);
+        let narrow = self.narrow(ctx, run, axis);
 
         let grid = match axis {
             RoutingAxis::From => format!("grid-row: span {span};"),
@@ -2992,54 +3016,62 @@ impl Routing {
 
         // **The way back out of a narrowing, at the head of the axis it
         // emptied.** A routing window is narrowed by a press on a name *in the
-        // grid* — a run's own name, or a line menu's "only this" — and the one
-        // control that undid it stood in the titlebar among the window's own
-        // buttons. It belongs with the filters, which are the other controls
-        // answering what this matrix is showing; the patchbay settled the same
-        // question in `3931ba4d`.
+        // grid* — a run's own head — and the one control that undid it stood in
+        // the titlebar among the window's own buttons. It belongs with the
+        // filters, which are the other controls answering what this matrix is
+        // showing; the patchbay settled the same question in `3931ba4d`.
         //
-        // A narrowing to a bus or to an effect is about neither axis, since both
-        // stand on both, so it is offered with the rows: a row head is what the
-        // matrix is read across from.
-        let narrowed = !props.filter(axis).is_empty()
-            || (matches!(axis, RoutingAxis::From)
-                && (props.filter_bus.is_some()
-                    || props.filter_effect.is_some()
-                    || props.filter_device.is_some()));
+        // **Beside the switches for the axis it decides.** A press on a head
+        // narrows that head's axis alone, so what it did is said in that axis's
+        // own group: a chip under `From` is a row narrowing and one under `To`
+        // is a column narrowing, and the bar reads the way the grid does.
+        //
+        // An effect is the exception, and is named in both groups: it is a line
+        // inside a run rather than a run, it has an end on either axis, and no
+        // head is pressed to get it. See [`RoutingFilter::effect`].
+        let chip = |name: String, style: Style, test: &'static str| {
+            html! {
+                <span
+                    class="matrix-filter-chip"
+                    style={style.port_style()}
+                    data-test={test}
+                    data-axis={axis.test()}
+                    title={name.clone()}
+                >
+                    {name}
+                </span>
+            }
+        };
 
         // **What it is narrowed to, named.** A window showing one row of a
         // matrix that usually has ten is the same window, and nothing on the bar
         // said which row it was. The chip is drawn in the thing's own colour,
         // which is how it is drawn everywhere else on the desk.
-        let narrowed_to = narrowed
-            .then(|| self.narrowed_name(ctx, axis))
-            .flatten()
-            .map(|(name, style)| {
-                html! {
-                    <span
-                        class="matrix-filter-chip"
-                        style={style.port_style()}
-                        data-test="routing-filter-chip"
-                        data-axis={axis.test()}
-                        title={name.clone()}
-                    >
-                        {name}
-                    </span>
-                }
-            });
+        let narrowed_to = self
+            .narrowed_name(ctx, axis)
+            .map(|(name, style)| chip(name, style, "routing-filter-chip"));
+
+        let narrowed_effect = self
+            .effect_narrowed_name(ctx)
+            .map(|(name, style)| chip(name, style, "routing-filter-effect-chip"));
+
+        let narrowed = narrowed_to.is_some() || narrowed_effect.is_some();
 
         // A glyph and no word, where the toggles beside it wear both: those are
         // states and say which they hold, this is an act and happens once.
+        //
+        // It lets go of what its own group names, which is this axis and the
+        // effect: one press per group rather than one per chip, since a group
+        // narrowed at all is a group with a way out of it.
         let clear = narrowed.then(|| {
             html! {
                 <button
                     type="button"
                     class="matrix-filter matrix-filter-act"
                     data-test="routing-clear-filter"
+                    data-axis={axis.test()}
                     title={self.l10n.text("window-clear-filter")}
-                    onclick={link.callback(|_: MouseEvent| {
-                        Msg::ShowRoutes(RoutingFilter::default())
-                    })}
+                    onclick={link.callback(move |_: MouseEvent| Msg::Widen(axis))}
                 >
                     <span class="icon backspace" aria-hidden="true" />
                 </button>
@@ -3091,6 +3123,7 @@ impl Routing {
                 </div>
 
                 {narrowed_to}
+                {narrowed_effect}
                 {clear}
             </div>
         }
@@ -3119,47 +3152,45 @@ impl Routing {
         }
     }
 
-    /// What this axis is narrowed to, and the colour to draw it in.
+    /// **What this axis is narrowed to, and the colour to draw it in.**
     ///
-    /// A bus and an effect are about neither axis, since both stand on both, so
-    /// they are named with the rows: a row head is what a matrix is read across
-    /// from.
+    /// One axis and one answer: the same thing narrowed on the other axis is
+    /// that axis's chip, in that axis's group. `None` where the axis is whole,
+    /// and where it names something that has since gone — the matrix drops such
+    /// a narrowing rather than drawing an empty grid, so naming it on the bar
+    /// would be the bar disagreeing with the grid under it.
     fn narrowed_name(&self, ctx: &Context<Self>, axis: RoutingAxis) -> Option<(String, Style)> {
-        let props = ctx.props();
-
-        let port = props.filter(axis);
-
-        if !port.is_empty() {
-            let ports = self.global.ports().borrow();
-            let port = ports.get(&port)?;
-            return Some((port.name.clone(), port.style));
+        match ctx.props().end(axis) {
+            RoutingEnd::All => None,
+            RoutingEnd::Port(id) => {
+                let ports = self.global.ports().borrow();
+                let port = ports.get(&id)?;
+                Some((port.name.clone(), port.style))
+            }
+            RoutingEnd::Bus(id) => {
+                let buses = self.global.buses().borrow();
+                let bus = buses.get(&id)?;
+                Some((bus.name.clone(), bus.style))
+            }
+            // A device is named as the matrix names it, which is this desk's
+            // word for it rather than the one the machine publishes.
+            RoutingEnd::Device(id) => {
+                let nodes_ref = self.global.graph_nodes().borrow();
+                let node = nodes_ref.get(&id)?;
+                let published = node.name().unwrap_or_default();
+                Some((
+                    nodes::label(&self.global, published, &node.label()),
+                    Style::EMPTY,
+                ))
+            }
         }
+    }
 
-        if matches!(axis, RoutingAxis::To) {
-            return None;
-        }
-
-        if let Some(bus) = props.filter_bus {
-            let buses = self.global.buses().borrow();
-            let bus = buses.get(&bus)?;
-            return Some((bus.name.clone(), bus.style));
-        }
-
-        // A device is named as the matrix names it, which is this desk's word
-        // for it rather than the one the machine publishes.
-        if let Some(id) = props.filter_device {
-            let nodes_ref = self.global.graph_nodes().borrow();
-            let node = nodes_ref.get(&id)?;
-            let published = node.name().unwrap_or_default();
-            return Some((
-                nodes::label(&self.global, published, &node.label()),
-                Style::EMPTY,
-            ));
-        }
-
-        // An effect is named by the channel it runs on, which is what it is
-        // known by everywhere else: a compressor on `input1` is `input1`'s.
-        let (host, plugin) = props.filter_effect?;
+    /// The effect this window is narrowed to, named as the channel it runs on —
+    /// which is what it is known by everywhere else: a compressor on `input1`
+    /// is `input1`'s.
+    fn effect_narrowed_name(&self, ctx: &Context<Self>) -> Option<(String, Style)> {
+        let (host, plugin) = ctx.props().filter_effect?;
         let effect = self.effect_of(host, plugin)?;
         Some((effect.host_name.clone(), Style::EMPTY))
     }
@@ -3189,10 +3220,7 @@ impl Routing {
             .map(|kind| self.l10n.text(kind.short_key(axis)).to_string())
             .collect::<Vec<_>>();
 
-        let narrowed = !props.filter(axis).is_empty()
-            || props.filter_bus.is_some()
-            || props.filter_device.is_some()
-            || props.filter_effect.is_some();
+        let narrowed = !props.end(axis).is_all() || props.filter_effect.is_some();
 
         if narrowed {
             return self

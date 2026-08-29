@@ -21,7 +21,7 @@ use crate::components::{
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::ui::{Help, OpenWindows, RoutingFilter};
+use crate::ui::{Help, OpenWindows, RoutingEnd, RoutingFilter};
 
 /// Every controller this desk holds, in the user's own order.
 pub(crate) fn controllers(global: &Global) -> Vec<(ControllerId, Controller)> {
@@ -702,7 +702,7 @@ impl Controllers {
                                     let open_windows = self.open_windows.clone();
                                     Callback::from(move |_: MouseEvent| {
                                         open_windows.show_routing(RoutingFilter {
-                                            to: ear,
+                                            to: RoutingEnd::port(ear),
                                             ..RoutingFilter::default()
                                         });
                                     })
@@ -722,7 +722,7 @@ impl Controllers {
                                     let open_windows = self.open_windows.clone();
                                     Callback::from(move |_: MouseEvent| {
                                         open_windows.show_routing(RoutingFilter {
-                                            from: mouth,
+                                            from: RoutingEnd::port(mouth),
                                             ..RoutingFilter::default()
                                         });
                                     })
