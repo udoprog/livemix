@@ -432,6 +432,11 @@ $popover-max-width: 28rem;
 // ports and has that run's height to grow into, where a cut takes away the end
 // of the name — which on a machine with two of anything is the part that tells
 // one row from the next.
+// What a name in the matrix is allowed to run to before it is cut. A row name
+// is capped across and a column name down, both against this, so the two axes
+// give a name the same room.
+$name-width: 9em;
+
 $node-name-width: 12em;
 $levels-size: 100px;
 // The peak marker ruled across a meter. Named because the line's thickness and

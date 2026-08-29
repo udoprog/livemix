@@ -59,51 +59,42 @@
 //
 // **It was fitted into the corner of the grid, and both runs paid for it.** The
 // corner is the one block belonging to neither axis, so it was the only room
-// there was — and the room decided everything about what went in it. The column
+// there was, and the room decided everything about what went in it. The column
 // run stood on its side, because it stood against the turned names of the
 // columns. The row run was capped at the width of the block of names, because a
 // run wider than that widens the block every row of the matrix is read from.
-// Neither could carry the word for what it was.
 //
-// Above the grid none of that applies. Both groups run across, the section can
-// say what it is, and what a group is allowed to be is decided by what is in it
-// rather than by the cell it was squeezed into.
+// Above the grid none of that applies, so this is a panel rather than a bar: a
+// ground of its own, a row per axis, and the switches grouped inside those rows
+// by what they are about.
 //
 // Centred over the matrix, which is itself centred in whatever room the window
-// gives it: the section is read with the grid under it and a bar hard against
-// the near edge of a centred drawing belongs to the window instead.
+// gives it. A panel hard against the near edge of a centred drawing belongs to
+// the window instead of to the grid it decides.
 .matrix-filter-bar {
     display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: center;
-    gap: $padding $padding-lg;
+    flex-direction: column;
+    gap: $padding;
 
     width: max-content;
     max-width: 100%;
     margin-inline: auto;
-    margin-block-end: $padding;
+    margin-block-end: $padding-lg;
+    padding: $padding-lg;
 
-    // The size the grid under it is written at, so the section reads as part of
-    // the same drawing rather than as a bar the window put there.
+    border: 1px solid theme.fade($border-color, 40%);
+    border-radius: $border-radius-lg;
+    background-color: theme.sink($background-color, 10%);
+
+    // The size the grid under it is written at, so the panel reads as part of
+    // the same drawing rather than as something the window put there.
     font-size: $font-size-detail;
 }
 
-// What the switches under it are. An annotation and not a heading: it names a
-// run of controls, and the two words that matter in this section are the ones
-// on the groups.
-.matrix-filter-bar-name {
-    color: $heading-color;
-    font-size: $font-size-note;
-    font-weight: bold;
-    white-space: nowrap;
-    user-select: none;
-}
-
-// One axis's switches, with the word for that axis leading them. Laid across,
-// and the whole group on one line: it is read from its own word outwards, the
-// way the axis it decides is read from the word at the head of the grid.
+// One axis: the word for it, then the switches. There is no title over the two
+// of them any more. A panel of rows headed `From` and `To` is a filter by the
+// look of it, and the word `Filters` sitting above them was a label on something
+// that had already said what it was.
 .matrix-filter-group {
     display: flex;
     flex-direction: row;
@@ -116,11 +107,39 @@
 // grid and deliberately not the same chip: `.matrix-axis` is a head *of the
 // grid*, sized and filled to stand among the names, and a second one up here
 // would read as a third axis rather than as a label on a run of switches.
+//
+// Given a width so the two rows start at the same place. Two words of different
+// lengths left to themselves put their runs of switches at different offsets,
+// and the eye reads that as the rows being about different things.
 .matrix-filter-group-name {
+    min-width: 2.5em;
+
     color: $hint-color;
     font-weight: bold;
     white-space: nowrap;
     user-select: none;
+}
+
+// The switches of one group, held together. A run of them loose in the row
+// reads as one long run of equals; boxed, the reader is told there are two
+// questions here before reading either.
+.matrix-filter-set {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: $padding-xs;
+
+    padding: $padding-sm;
+    border-radius: $border-radius;
+}
+
+// What is not this desk, on a ground of its own. The machine is the one thing
+// in this window livemix does not own, and a step further into the panel is what
+// says so without a second label to read.
+.matrix-filter-set-external {
+    background-color: theme.sink($background-color, 34%);
+    box-shadow: inset 0 0 0 1px theme.fade($border-color, 65%);
 }
 
 // One filter: a glyph, the word for it cut short, and its state. Every one of
@@ -458,7 +477,16 @@
 
         // The press keeps its own size at the end of the band, whatever the
         // name beside it is doing.
-        > .matrix-open {
+        > // The room an ellipsis leaves on the lines that do not carry one. A menu is
+// drawn once per distinct end, so the second channel of a stereo port has none
+// of its own; without this the cells of a run stop lining up, which reads as the
+// run being ragged rather than as a menu having been saved.
+.matrix-open.matrix-open-void {
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.matrix-open {
             flex: 0 0 auto;
         }
     }
@@ -783,6 +811,16 @@
     // longest name in it, and only the room left over is shared out.
     > channel {
         flex: 1 0 auto;
+
+        // Capped the way a row name is, one axis over: a column is turned, so
+        // the length of its name runs down and its limit is a height. The header
+        // row is still sized by the longest name in it, which is now the longest
+        // *capped* name. `text-overflow` follows the inline axis, which for
+        // `vertical-rl` is this one.
+        max-height: $name-width;
+        min-height: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 }
 
@@ -827,6 +865,18 @@
     text-align: right;
     user-select: none;
     white-space: nowrap;
+
+    // Capped, or one long name sets the width of the block every row is read
+    // from. The whole of it is on the `title`, which carries the name inside the
+    // sentence the press offers. `.graph-node` is deliberately not capped this
+    // way: a device name is told from its siblings by its tail, so it wraps
+    // instead of losing the end. See its rule below.
+    > channel {
+        max-width: $name-width;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
 }
 
 // **What a cell names is the colour of the cell**, and of every cell of the run

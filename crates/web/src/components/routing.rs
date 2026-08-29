@@ -2218,7 +2218,7 @@ impl Routing {
                     // **Drawn on an effect's line too, and inert there.** Every
                     // cell of a kind carries it or the columns stop lining up;
                     // see `Routing::ellipsis`.
-                    {self.ellipsis(ctx, line)}
+                    {self.ellipsis(ctx, run, line, index)}
                 } else {
                     <Channel
                         vertical=true
@@ -2237,7 +2237,7 @@ impl Routing {
                         {self.carried(line)}
                     </Channel>
 
-                    {self.ellipsis(ctx, line)}
+                    {self.ellipsis(ctx, run, line, index)}
                 }
             </section>
         }
@@ -2264,7 +2264,7 @@ impl Routing {
             >
                 if let Some(slot) = line.slot {
                     {self.slot(ctx, slot, &line.label, false)}
-                    {self.ellipsis(ctx, line)}
+                    {self.ellipsis(ctx, run, line, index)}
                 } else {
                     <Channel
                         onclick={(!run.head).then(|| self.narrow(ctx, run)).flatten()}
@@ -2279,7 +2279,7 @@ impl Routing {
                         {self.carried(line)}
                     </Channel>
 
-                    {self.ellipsis(ctx, line)}
+                    {self.ellipsis(ctx, run, line, index)}
                 }
             </section>
         }
@@ -2375,8 +2375,17 @@ impl Routing {
     }
 
     /// The ellipsis one line of an axis carries.
-    fn ellipsis(&self, ctx: &Context<Self>, line: &Line) -> Html {
+    ///
+    /// One per distinct end rather than one per line. A stereo port's channels
+    /// are all the same port, so a menu on each is the same menu drawn twice; a
+    /// device's ports are different ends and keep their own. The lines that do
+    /// not carry it keep its room, or the cells of a run stop lining up.
+    fn ellipsis(&self, ctx: &Context<Self>, run: &Run, line: &Line, index: usize) -> Html {
         let end = line.end;
+
+        if index > 0 && run.lines[index - 1].end == end {
+            return html! { <span class="matrix-open matrix-open-void" aria-hidden="true" /> };
+        }
 
         let onclick = ctx.link().callback(move |e: MouseEvent| {
             e.stop_propagation();
@@ -2965,15 +2974,30 @@ impl Routing {
             >
                 <span class="matrix-filter-group-name">{self.l10n.text(name)}</span>
 
-                // One run, in the order `RoutingKind::ALL` names, of the kinds
-                // this axis offers — and the signal switches fall in behind the
-                // kind they belong to rather than standing as a second run after
-                // all of them.
-                {for RoutingKind::ALL
-                    .into_iter()
-                    .filter(|&which| offered(axis, which))
-                    .map(kind)}
-                {signals()}
+                // The machine first, as it is first in the grid under this: what
+                // a device publishes is where a signal enters the desk. Set
+                // apart because it is the only run here about things the desk
+                // does not own, and the signal pair goes with it because what it
+                // narrows is what a device carries.
+                <div class="matrix-filter-set matrix-filter-set-external">
+                    {for RoutingKind::ALL
+                        .into_iter()
+                        .filter(|&which| {
+                            matches!(which, RoutingKind::Devices) && offered(axis, which)
+                        })
+                        .map(&kind)}
+                    {signals()}
+                </div>
+
+                // Then the desk's own, in the order a route runs through them.
+                <div class="matrix-filter-set matrix-filter-set-internal">
+                    {for RoutingKind::ALL
+                        .into_iter()
+                        .filter(|&which| {
+                            !matches!(which, RoutingKind::Devices) && offered(axis, which)
+                        })
+                        .map(&kind)}
+                </div>
 
                 {clear}
             </div>
@@ -2997,10 +3021,6 @@ impl Routing {
     fn filter_bar(&self, ctx: &Context<Self>) -> Html {
         html! {
             <section class="matrix-filter-bar" data-test="routing-filter-bar">
-                <span class="matrix-filter-bar-name">
-                    {self.l10n.text("routing-filters")}
-                </span>
-
                 {self.filters(ctx, RoutingAxis::From)}
                 {self.filters(ctx, RoutingAxis::To)}
             </section>

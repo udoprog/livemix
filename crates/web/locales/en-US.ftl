@@ -1293,7 +1293,6 @@ window-resize-stack = Drag to divide the dock between these panels
 # The section over the matrix holding the switches for both axes. It names what
 # the switches under it do; which axis each group of them narrows is said by the
 # group, in the same two words the grid heads its axes with.
-routing-filters = Filters
 
 # The two corners of the routing matrix, which is one rectangle holding every
 # source against every destination: what runs down the side, and what runs
