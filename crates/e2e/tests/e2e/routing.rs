@@ -277,11 +277,15 @@ pub async fn a_pairing_with_no_route_is_drawn_and_greyed(
 }
 
 /// The filters on the matrix: one run of icon presses per side, each standing
-/// against the first row or column it narrows. Two kinds each, since an effect
-/// is not a kind of thing on an axis but a detail of a channel.
-const FROM_PORTS: &str = "[data-test='routing-from-ports']";
+/// against the first row or column it narrows. An effect is not among them,
+/// being a detail of a channel rather than a kind of thing on an axis.
+///
+/// A port is named by the direction it runs in rather than by the side it is
+/// on, since both directions stand on both axes: the two below are each axis's
+/// own side — what the rows route from, and what the columns route into.
+const FROM_INPUTS: &str = "[data-test='routing-from-inputs']";
 const FROM_BUSES: &str = "[data-test='routing-from-buses']";
-const TO_PORTS: &str = "[data-test='routing-to-ports']";
+const TO_OUTPUTS: &str = "[data-test='routing-to-outputs']";
 const TO_BUSES: &str = "[data-test='routing-to-buses']";
 
 /// **Each side of the matrix answers on its own, and every press answers.**
@@ -326,11 +330,11 @@ pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
     // A side down to its last kind gives that one up like any other. Nothing is
     // refused, and every button on the bar goes on saying what it says.
     ensure!(
-        driver.find_one_by(TO_PORTS).await?.enabled().await?,
+        driver.find_one_by(TO_OUTPUTS).await?.enabled().await?,
         "the bar refused a side's last kind"
     );
 
-    driver.press_nth(TO_PORTS, 0).await?;
+    driver.press_nth(TO_OUTPUTS, 0).await?;
 
     // What an axis with nothing on it draws is a sentence *and* a grid with no
     // crosspoints in it: there are none to offer, and the press that emptied it
@@ -350,7 +354,7 @@ pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
     driver.wait_count(EMPTY, 1).await?;
 
     // And the same press fills it again, which is the whole of the way back.
-    driver.press_nth(TO_PORTS, 0).await?;
+    driver.press_nth(TO_OUTPUTS, 0).await?;
     driver.wait_count(EMPTY, 0).await?;
     driver.wait_count(DIRECT_CELL, 1).await?;
 
@@ -361,20 +365,20 @@ pub async fn each_side_of_the_matrix_is_filtered_on_its_own(
     driver.wait_count(DELIVER_CELL, 0).await?;
 
     // **And the From side empties the same way**, which is the half of "each
-    // side answers on its own" that was asserted for one side only: `FROM_PORTS`
+    // side answers on its own" that was asserted for one side only: `FROM_INPUTS`
     // was the one button of the four this test never pressed, and it sat unused
     // beside three that were. A rule proved on one axis and assumed on the other
     // is how an axis comes to behave differently from its opposite.
     ensure!(
-        driver.find_one_by(FROM_PORTS).await?.enabled().await?,
+        driver.find_one_by(FROM_INPUTS).await?.enabled().await?,
         "the bar refused the From side's last kind"
     );
 
-    driver.press_nth(FROM_PORTS, 0).await?;
+    driver.press_nth(FROM_INPUTS, 0).await?;
     driver.wait_count(EMPTY, 1).await?;
     driver.wait_count(MATRIX, 1).await?;
 
-    driver.press_nth(FROM_PORTS, 0).await?;
+    driver.press_nth(FROM_INPUTS, 0).await?;
     driver.wait_count(EMPTY, 0).await?;
     driver.wait_count(SEND_CELL, 1).await?;
 

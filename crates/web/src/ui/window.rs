@@ -107,7 +107,11 @@ impl RoutingAxis {
 /// routing window names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RoutingKind {
-    Ports,
+    /// **Two switches and not one**, because a port stands on both axes: the
+    /// line it routes from, and the line it shows the machine. `In` and `Out`
+    /// are each offered on either side, so the far-side appearance can be turned
+    /// off and on deliberately rather than following the devices switch about.
+    Ports(api::Direction),
     Buses,
     Control,
     Devices,
@@ -123,15 +127,22 @@ impl RoutingKind {
     /// axis it closes it: what the machine publishes is where a signal enters
     /// this desk and where it leaves. It is the one kind whose lines are not
     /// livemix's own.
-    pub(crate) const ALL: [Self; 4] = [Self::Devices, Self::Ports, Self::Buses, Self::Control];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Devices,
+        Self::Ports(api::Direction::Input),
+        Self::Buses,
+        Self::Ports(api::Direction::Output),
+        Self::Control,
+    ];
 
-    /// What this is called on the bar, which depends on the side: a port on the
-    /// way in is an input and on the way out an output, where a bus is the same
-    /// word either way.
+    /// What this is called on the bar. A port is named by the direction it runs
+    /// in and not by the side it is on — both directions stand on both axes now,
+    /// so the side no longer answers it — where a bus is the same word either
+    /// way.
     pub(crate) fn key(self, axis: RoutingAxis) -> &'static str {
         match (axis, self) {
-            (RoutingAxis::From, RoutingKind::Ports) => "routing-show-inputs",
-            (RoutingAxis::To, RoutingKind::Ports) => "routing-show-outputs",
+            (_, RoutingKind::Ports(api::Direction::Input)) => "routing-show-inputs",
+            (_, RoutingKind::Ports(api::Direction::Output)) => "routing-show-outputs",
             (_, RoutingKind::Buses) => "routing-show-buses",
             (RoutingAxis::From, RoutingKind::Control) => "routing-show-control",
             (RoutingAxis::To, RoutingKind::Control) => "routing-show-feedback",
@@ -145,8 +156,8 @@ impl RoutingKind {
     /// *Feedbacks* alone would set its width; the whole word is on the `title`.
     pub(crate) fn short_key(self, axis: RoutingAxis) -> &'static str {
         match (axis, self) {
-            (RoutingAxis::From, RoutingKind::Ports) => "routing-show-inputs-short",
-            (RoutingAxis::To, RoutingKind::Ports) => "routing-show-outputs-short",
+            (_, RoutingKind::Ports(api::Direction::Input)) => "routing-show-inputs-short",
+            (_, RoutingKind::Ports(api::Direction::Output)) => "routing-show-outputs-short",
             (_, RoutingKind::Buses) => "routing-show-buses-short",
             (RoutingAxis::From, RoutingKind::Control) => "routing-show-control-short",
             (RoutingAxis::To, RoutingKind::Control) => "routing-show-feedback-short",
@@ -158,20 +169,20 @@ impl RoutingKind {
     /// them stands against the axis it narrows, each with its abbreviation
     /// beside it and the whole word on the `title`.
     ///
-    /// A port is drawn as the direction it runs in, which is the one kind whose
-    /// meaning turns over with the side — arriving on the way in, leaving on the
-    /// way out. A bus is a stack because that is what a mix is, and a control is
-    /// the same knobs a controller is drawn by everywhere else.
-    pub(crate) fn icon(self, axis: RoutingAxis) -> &'static str {
-        match (axis, self) {
-            (RoutingAxis::From, RoutingKind::Ports) => "arrow-right-end-on-rectangle",
-            (RoutingAxis::To, RoutingKind::Ports) => "arrow-right-start-on-rectangle",
-            (_, RoutingKind::Buses) => "rectangle-stack",
-            (_, RoutingKind::Control) => "adjustments-horizontal",
-            // What is not this desk, drawn as the machine it is on. The same
-            // glyph on both sides: unlike a port, a device does not change what
-            // it is depending on which way the signal is going through it.
-            (_, RoutingKind::Devices) => "cpu-chip",
+    /// A port is drawn as the direction it runs in — arriving on the way in,
+    /// leaving on the way out — which it now carries, so no glyph here depends
+    /// on the side any more. A bus is a stack because that is what a mix is, and
+    /// a control is the same knobs a controller is drawn by everywhere else.
+    pub(crate) fn icon(self) -> &'static str {
+        match self {
+            RoutingKind::Ports(api::Direction::Input) => "arrow-right-end-on-rectangle",
+            RoutingKind::Ports(api::Direction::Output) => "arrow-right-start-on-rectangle",
+            RoutingKind::Buses => "rectangle-stack",
+            RoutingKind::Control => "adjustments-horizontal",
+            // What is not this desk, drawn as the machine it is on. Unlike a
+            // port, a device does not change what it is depending on which way
+            // the signal is going through it.
+            RoutingKind::Devices => "cpu-chip",
         }
     }
 
@@ -179,10 +190,14 @@ impl RoutingKind {
     /// than after the word on it, since a bus wears the same word on both sides.
     pub(crate) fn test(self, axis: RoutingAxis) -> &'static str {
         match (axis, self) {
-            (RoutingAxis::From, RoutingKind::Ports) => "routing-from-ports",
+            (RoutingAxis::From, RoutingKind::Ports(api::Direction::Input)) => "routing-from-inputs",
+            (RoutingAxis::From, RoutingKind::Ports(api::Direction::Output)) => {
+                "routing-from-outputs"
+            }
             (RoutingAxis::From, RoutingKind::Buses) => "routing-from-buses",
             (RoutingAxis::From, RoutingKind::Control) => "routing-from-control",
-            (RoutingAxis::To, RoutingKind::Ports) => "routing-to-ports",
+            (RoutingAxis::To, RoutingKind::Ports(api::Direction::Input)) => "routing-to-inputs",
+            (RoutingAxis::To, RoutingKind::Ports(api::Direction::Output)) => "routing-to-outputs",
             (RoutingAxis::To, RoutingKind::Buses) => "routing-to-buses",
             (RoutingAxis::To, RoutingKind::Control) => "routing-to-control",
             (RoutingAxis::From, RoutingKind::Devices) => "routing-from-devices",
@@ -261,6 +276,12 @@ impl RoutingSignal {
 pub(crate) struct RoutingSide {
     #[musli(default = shown)]
     pub(crate) ports: bool,
+    // **The lines a port shows the machine**, which had no switch of its own
+    // while `met` stood in for one; see `port_run`. Stored beside `ports` rather
+    // than in place of it, so a side written when there was one port switch
+    // keeps that answer for the lines it was an answer about.
+    #[musli(default = shown)]
+    pub(crate) facing: bool,
     #[musli(default = shown)]
     pub(crate) buses: bool,
     #[musli(default = shown)]
@@ -287,9 +308,14 @@ fn shown() -> bool {
 }
 
 impl RoutingSide {
-    fn of(&mut self, kind: RoutingKind) -> &mut bool {
+    /// **A port switch is stored as the side of the axis it is**, not as the
+    /// direction it names: the direction a switch means turns over between the
+    /// axes, where "the lines this axis routes from" is the same thing on both
+    /// and is what a side written before the far side had a switch answered.
+    fn of(&mut self, kind: RoutingKind, axis: RoutingAxis) -> &mut bool {
         match kind {
-            RoutingKind::Ports => &mut self.ports,
+            RoutingKind::Ports(direction) if direction == axis.desk() => &mut self.ports,
+            RoutingKind::Ports(_) => &mut self.facing,
             RoutingKind::Buses => &mut self.buses,
             RoutingKind::Control => &mut self.control,
             RoutingKind::Devices => &mut self.devices,
@@ -308,6 +334,7 @@ impl Default for RoutingSide {
     fn default() -> Self {
         Self {
             ports: true,
+            facing: true,
             buses: true,
             control: true,
             devices: true,
@@ -355,7 +382,7 @@ impl RoutingKinds {
             RoutingAxis::To => &mut self.to,
         };
 
-        let shown = side.of(kind);
+        let shown = side.of(kind, axis);
         *shown = !*shown;
         self
     }
@@ -363,7 +390,7 @@ impl RoutingKinds {
     /// Whether this kind is being drawn on this side.
     pub(crate) fn shows(self, axis: RoutingAxis, kind: RoutingKind) -> bool {
         let mut side = self.side(axis);
-        *side.of(kind)
+        *side.of(kind, axis)
     }
 
     /// The same set with one signal on one side turned the other way.
@@ -461,12 +488,7 @@ impl RoutingFilter {
 /// the whole application. It used to be the patchbay window's icon, which is
 /// why it needed a name of its own once that window stopped existing.
 pub(crate) fn direction_icon(direction: Direction) -> &'static str {
-    let axis = match direction {
-        Direction::Input => RoutingAxis::From,
-        Direction::Output => RoutingAxis::To,
-    };
-
-    RoutingKind::Ports.icon(axis)
+    RoutingKind::Ports(direction).icon()
 }
 
 /// Which links a rules window is showing.
@@ -6473,11 +6495,12 @@ mod tests {
 
     use super::{
         Attack, ConfigTarget, DEFAULT_DOCK_PERCENT, DecodedLayout, DockSide, DspView, FIRST_VIEW,
-        OldRoutingSide, Opened, Release, ResizeEdges, RoutingFilter, RoutingSide, RulesFilter,
-        Section, SettingsTab, SurfaceId, WINDOW_VERSION, WinUi, Window, WindowKind, bring_to_front,
-        centered, contained, decode_dock, decode_layout, decode_window, dock_insertion_index,
-        dock_window_at, encode_dock, encode_layout, encode_window, order_in_stack, resized,
-        resized_dock, resized_stack, sort_for_render, stack_shares,
+        OldRoutingSide, Opened, Release, ResizeEdges, RoutingAxis, RoutingFilter, RoutingKind,
+        RoutingKinds, RoutingSide, RulesFilter, Section, SettingsTab, SurfaceId, WINDOW_VERSION,
+        WinUi, Window, WindowKind, bring_to_front, centered, contained, decode_dock, decode_layout,
+        decode_window, dock_insertion_index, dock_window_at, encode_dock, encode_layout,
+        encode_window, order_in_stack, resized, resized_dock, resized_stack, sort_for_render,
+        stack_shares,
     };
 
     /// A stored payload, as the column holds it. Written as JSON because that is
@@ -6801,6 +6824,53 @@ mod tests {
             !side.control,
             "a kind switched off before the merge came back on"
         );
+    }
+
+    /// **The far-side switch is new, and the answer beside it is not.** A side
+    /// written while a port had one switch said what that axis showed on its own
+    /// side, so that is the field it has to come back in: read as the new switch
+    /// instead, a desk that had turned its ports off would open with them on and
+    /// the answer it did give lost.
+    #[test]
+    fn a_side_stored_before_the_far_switch_keeps_the_answer_it_gave() {
+        let old = api::value_of(&OldRoutingSide {
+            ports: false,
+            buses: true,
+            control: true,
+        })
+        .expect("a side of three flags is storable");
+
+        let side = old
+            .decode::<RoutingSide>()
+            .expect("a side written before the far switch still decodes");
+
+        assert!(!side.ports, "an axis came back showing what it was hiding");
+        assert!(side.facing, "the switch nobody has answered for is off");
+    }
+
+    /// **Which field a port switch is stored in turns over with the axis**,
+    /// because the direction it names does: the rows route from their inputs and
+    /// the columns into their outputs, so `In` is the rows' own side and the
+    /// columns' far one.
+    #[test]
+    fn a_port_switch_is_stored_as_the_side_of_the_axis_it_is() {
+        let kinds = RoutingKinds::default()
+            .toggled(RoutingAxis::From, RoutingKind::Ports(Direction::Input));
+
+        assert!(!kinds.from.ports, "the rows' own side is their inputs");
+        assert!(
+            kinds.from.facing,
+            "the rows' far side was turned off with it"
+        );
+
+        let kinds =
+            RoutingKinds::default().toggled(RoutingAxis::To, RoutingKind::Ports(Direction::Input));
+
+        assert!(
+            kinds.to.ports,
+            "the columns' own side was turned off with it"
+        );
+        assert!(!kinds.to.facing, "the columns' far side is their inputs");
     }
 
     /// How far a routing window has been unfolded, which used to be the

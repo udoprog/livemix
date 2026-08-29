@@ -411,12 +411,11 @@ impl Crossing {
 
 /// **What a kind of thing looks like to [`Crossing::of`], on one axis.**
 ///
-/// A kind is not one line. A port stands on both sides of the desk, so `Ports`
-/// is its own line *and* the one it shows the machine — the pair `port_run`
-/// draws — and a crossing either of them can make is a crossing that switch can
-/// produce. Only the fields a crossing is decided by are set here; everything
-/// else is the emptiest value that will stand, which is what keeps these probes
-/// from growing into a second model of the matrix.
+/// A kind is not always one line: a controller's port stands on both sides of
+/// the desk under the one switch, and a crossing either of its lines can make is
+/// a crossing that switch can produce. Only the fields a crossing is decided by
+/// are set here; everything else is the emptiest value that will stand, which is
+/// what keeps these probes from growing into a second model of the matrix.
 fn probes(kind: RoutingKind, axis: RoutingAxis) -> Vec<Line> {
     let line = |end, side, control| Line {
         end,
@@ -446,10 +445,9 @@ fn probes(kind: RoutingKind, axis: RoutingAxis) -> Vec<Line> {
             false,
         )],
         RoutingKind::Buses => vec![line(End::Bus(BusId::new(1)), None, false)],
-        RoutingKind::Ports => vec![
-            line(End::Port(own), Some(axis.desk()), false),
-            line(End::Port(far), Some(axis.machine()), false),
-        ],
+        // The direction is the switch's own identity now, so a port kind is one
+        // shape and the axis does not enter into it.
+        RoutingKind::Ports(direction) => vec![line(End::Port(own), Some(direction), false)],
         // A controller's port is a port in every respect except the one the
         // crossing reads first.
         RoutingKind::Control => vec![
@@ -1417,33 +1415,29 @@ impl Routing {
             // connection names it.
             let kind = match controllers::is_connected(&self.global, port.id) {
                 true => RoutingKind::Control,
-                false => RoutingKind::Ports,
+                false => RoutingKind::Ports(direction),
             };
 
-            // Its own line on its own side, and only where the bar is drawing
-            // that kind at all — but its *effects* either way, since the press
-            // that revealed them is on the side the port does stand on.
+            // Its own line on its own side — but its *effects* either way, since
+            // the press that revealed them is on the side the port does stand
+            // on.
             //
             // **And a line on the far side as well, to meet the machine.** An
             // input is a destination for what a device publishes and an output
             // is a source for what a device is listening on, which is the half
-            // of a port the patchbay drew in a window of its own. It stands
-            // there only while that axis is showing devices: with none, the run
-            // would be a line of pure voids, since nothing else on this desk
-            // meets a port from that side.
+            // of a port the patchbay drew in a window of its own.
             let own_side = direction == own;
 
-            // **On the far side only where there is a device to meet.** The
-            // toggle being on is not enough: a desk with nothing plugged in has
-            // the devices filter on and no devices, and every port drawn on its
-            // far side would then be a line of pure voids -- which is the very
-            // thing this appearance was added to avoid, arrived at from the
-            // other direction.
-            let shown = if own_side {
-                props.kinds.shows(axis, kind)
-            } else {
-                met
-            };
+            // **Both sides answer to a switch of their own**, which is what `In`
+            // and `Out` standing on either axis are for: the far-side appearance
+            // was governed by whether any device existed, so it could be neither
+            // turned off nor turned on deliberately, and the only lever on it
+            // was the devices toggle it was coupled to by accident.
+            //
+            // `met` is kept, but only as the guard it was actually good at: a
+            // switch on with no device to meet would draw a line of pure voids,
+            // since nothing else on this desk meets a port from that side.
+            let shown = props.kinds.shows(axis, kind) && (own_side || met);
 
             let lines = (shown && (filter.is_empty() || port.id == filter)).then(|| {
                 self.channel_lines(
@@ -2814,7 +2808,7 @@ impl Routing {
                     title={self.l10n.text(which.key(axis))}
                     {onclick}
                 >
-                    <span class={classes!("icon", which.icon(axis))} aria-hidden="true" />
+                    <span class={classes!("icon", which.icon())} aria-hidden="true" />
                     <span class="matrix-filter-name">
                         {self.l10n.text(which.short_key(axis))}
                     </span>
@@ -3258,14 +3252,20 @@ mod tests {
     /// a bar offering those columns is offering an empty rectangle.
     #[test]
     fn devices_on_the_rows_reach_a_port_and_nothing_else() {
-        assert_eq!(columns(rows(&[RoutingKind::Devices])), [RoutingKind::Ports]);
+        assert_eq!(
+            columns(rows(&[RoutingKind::Devices])),
+            [RoutingKind::Ports(Direction::Input)]
+        );
     }
 
     /// A bus delivers into an output port and into nothing else on the far
     /// axis: it is inside the desk, and the machine is not.
     #[test]
     fn buses_on_the_rows_reach_a_port_and_nothing_else() {
-        assert_eq!(columns(rows(&[RoutingKind::Buses])), [RoutingKind::Ports]);
+        assert_eq!(
+            columns(rows(&[RoutingKind::Buses])),
+            [RoutingKind::Ports(Direction::Output)]
+        );
     }
 
     /// **A port reaches the whole desk and the machine besides**, because it is
@@ -3274,8 +3274,15 @@ mod tests {
     #[test]
     fn ports_on_the_rows_reach_everything_but_the_controllers() {
         assert_eq!(
-            columns(rows(&[RoutingKind::Ports])),
-            [RoutingKind::Devices, RoutingKind::Ports, RoutingKind::Buses]
+            columns(rows(&[
+                RoutingKind::Ports(Direction::Input),
+                RoutingKind::Ports(Direction::Output)
+            ])),
+            [
+                RoutingKind::Devices,
+                RoutingKind::Buses,
+                RoutingKind::Ports(Direction::Output)
+            ]
         );
     }
 
@@ -3295,7 +3302,12 @@ mod tests {
 
         assert_eq!(
             columns(rows(&RoutingKind::ALL)),
-            [RoutingKind::Devices, RoutingKind::Ports, RoutingKind::Buses]
+            [
+                RoutingKind::Devices,
+                RoutingKind::Ports(Direction::Input),
+                RoutingKind::Buses,
+                RoutingKind::Ports(Direction::Output)
+            ]
         );
     }
 
@@ -3305,7 +3317,10 @@ mod tests {
     fn the_columns_are_the_union_of_what_the_rows_reach() {
         assert_eq!(
             columns(rows(&[RoutingKind::Devices, RoutingKind::Buses])),
-            [RoutingKind::Ports]
+            [
+                RoutingKind::Ports(Direction::Input),
+                RoutingKind::Ports(Direction::Output)
+            ]
         );
     }
 
