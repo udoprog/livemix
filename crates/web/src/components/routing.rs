@@ -2264,6 +2264,7 @@ impl Routing {
                 data-slot="head"
                 data-axis={axis.test()}
                 data-kind={run.kind.test()}
+                data-side={run.lines.first().and_then(|line| line.side).map(side_name)}
             >
                 {self.head_icon(run)}
 

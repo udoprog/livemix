@@ -847,3 +847,262 @@ pub async fn a_closed_window_leaves_no_callback_behind(
 
     Ok(())
 }
+
+/// **A take's waveform, and the bar drawn in its place while there is none.**
+///
+/// Told apart by the element rather than by a flag: a summary that has arrived
+/// is a filled polygon per channel, and a take still waiting for one is a
+/// single flat rect. So "the waveform is missing" is a thing a test can see,
+/// which is what these are for. See `components::waveform`.
+const WAVE_DRAWN: &str = "[data-test='take'] svg.tracks-wave polygon";
+const WAVE_WAITING: &str = "[data-test='take'] svg.tracks-wave rect";
+
+/// The two edges of a take, pulled to play more or less of the recording.
+const TAKE_START: &str = "[data-test='take-start']";
+const TAKE_END: &str = "[data-test='take-end']";
+
+/// The press that cuts the selected takes at the playhead, and the ruler the
+/// playhead is put somewhere by.
+const CUT: &str = "[data-test='cut']";
+const RULER: &str = ".tracks-ruler";
+
+/// How far into a take a drawing may start and still be said to reach its
+/// beginning. One column of a summary, generously.
+const REACHES: f64 = 2.0;
+
+/// **Wait for every take on screen to be drawing a summary across the whole of
+/// itself**, rather than the bar that stands in for one.
+///
+/// Reaching the take's beginning is the half that matters and the half a count
+/// cannot see. A take that plays audio the summary it holds does not cover
+/// draws a polygon all the same — of the part it *can* draw — so "there is a
+/// waveform" is true of exactly the fault being looked for: a stretch of the
+/// take with nothing drawn over it. The `x` of every point is a percentage of
+/// the take's own width (see `components::waveform`), so the question is where
+/// the points begin.
+///
+/// **The far end is deliberately not asked about.** A take is summarised only
+/// as far as the lane can see — `peaks::Cache::window` clamps to the view, and
+/// a take longer than the view is drawn through a hole on purpose — so a
+/// drawing stopping short on the right is the design rather than a fault.
+///
+/// Waited for rather than read: a resize is answered by the desk and the new
+/// summary is asked for once the answer lands, so the drawing settles a round
+/// trip after the gesture.
+async fn waves_drawn(driver: &e2e::TestDriver, takes: usize, after: &str) -> Result<()> {
+    if let Ok(()) = driver
+        .wait_until(
+            &format!("every one of {takes} takes to draw its whole waveform, once it {after}"),
+            async || {
+                let drawn = driver.find_all(By::Css(WAVE_DRAWN)).await?;
+                let waiting = driver.find_all(By::Css(WAVE_WAITING)).await?.len();
+
+                if drawn.len() < takes || waiting != 0 {
+                    return Ok(false);
+                }
+
+                for polygon in &drawn {
+                    let Some(first) = first_of(&polygon.attr("points").await?) else {
+                        return Ok(false);
+                    };
+
+                    if first > REACHES {
+                        return Ok(false);
+                    }
+                }
+
+                Ok(true)
+            },
+        )
+        .await
+    {
+        return Ok(());
+    }
+
+    // **A failure has to say how far short the drawing falls**, not only that it
+    // does: which end is bare, and by how much, is the whole of what tells a
+    // summary that has not arrived from one that is of the wrong stretch.
+    let mut spans = Vec::new();
+
+    for polygon in driver.find_all(By::Css(WAVE_DRAWN)).await? {
+        spans.push(first_of(&polygon.attr("points").await?));
+    }
+
+    let waiting = driver.find_all(By::Css(WAVE_WAITING)).await?.len();
+
+    anyhow::bail!(
+        "{takes} takes should draw their whole waveform once one {after}, and the \
+         drawings begin at {spans:?} across their takes with {waiting} still waiting"
+    );
+}
+
+/// **Pulling either edge of a take leaves it drawing its waveform.**
+///
+/// A resize is three numbers on the take's row and moves no audio, so what the
+/// take plays afterwards is a stretch of the same recording and there is a
+/// summary for every frame of it. The one thing that must not happen is the
+/// take coming back as the flat bar that means "nothing summarised yet".
+#[tracing::instrument(skip_all)]
+pub async fn a_takes_waveform_is_drawn_after_either_edge_is_pulled(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take(driver, session).await?;
+
+    // The imported ramp, summarised. Everything below is about keeping this.
+    waves_drawn(driver, 1, "was brought onto the lane").await?;
+
+    let whole = take_rect(driver).await?;
+
+    // **The far edge in**, which changes the length and nothing else.
+    pull(driver, TAKE_END, -80).await?;
+    let shorter = take_rect(driver).await?;
+
+    ensure!(
+        shorter.1 < whole.1 - 1.0,
+        "the take is {}px against {}px, so the far edge did not move and \
+         nothing below is being tested",
+        shorter.1,
+        whole.1
+    );
+
+    waves_drawn(driver, 1, "was pulled in from the right").await?;
+
+    // **The near edge in**, which moves the take's start *and* its offset into
+    // the recording: the summary held is now of audio the take begins after.
+    pull(driver, TAKE_START, 60).await?;
+    let trimmed = take_rect(driver).await?;
+
+    ensure!(
+        trimmed.0 > shorter.0 + 1.0,
+        "the take starts at {}px against {}px, so the near edge did not move",
+        trimmed.0,
+        shorter.0
+    );
+
+    waves_drawn(driver, 1, "was pulled in from the left").await?;
+
+    // **And back out again**, which is the half that was reported: the take
+    // grows into recorded audio it was not playing a moment ago, so what it
+    // needs is a summary reaching further back than the one it holds.
+    pull(driver, TAKE_START, -40).await?;
+    let grown = take_rect(driver).await?;
+
+    ensure!(
+        grown.0 < trimmed.0 - 1.0,
+        "the take starts at {}px against {}px, so it did not grow back",
+        grown.0,
+        trimmed.0
+    );
+
+    waves_drawn(driver, 1, "was pulled back out to the left").await?;
+
+    Ok(())
+}
+
+/// The leftmost `x` of a polygon's points, as a percentage of the take's width.
+/// `None` where there are no points to read.
+fn first_of(points: &str) -> Option<f64> {
+    let mut first = f64::INFINITY;
+
+    for point in points.split_whitespace() {
+        let x = point.split_once(',')?.0.parse::<f64>().ok()?;
+        first = first.min(x);
+    }
+
+    first.is_finite().then_some(first)
+}
+
+/// Where the first take is and how wide, which is what says a gesture landed.
+async fn take_rect(driver: &e2e::TestDriver) -> Result<(f64, f64)> {
+    let rect = driver.find_one_by(TAKE).await?.rect().await?;
+    Ok((rect.x, rect.width))
+}
+
+/// Pull one of a take's edges, **and let go of it**.
+///
+/// `drag_by` leaves the pointer held. A take still under the hand is one the
+/// lane deliberately asks nothing about — a resize from the left moves its
+/// offset on every pointer event — so a drag left holding would leave the
+/// summary it already had on screen and every assertion below would pass
+/// without the thing being tested having happened.
+async fn pull(driver: &e2e::TestDriver, edge: &str, dx: i64) -> Result<()> {
+    driver.find_one_by(edge).await?.drag_by(dx, 0).await?;
+    driver.drop_held().await?;
+    Ok(())
+}
+
+/// **Both halves of a cut take draw their own waveform**, and go on drawing it
+/// when one of them is moved and then grown back towards the other.
+///
+/// The reported way to lose it: cut, move one half along, and pull its near
+/// edge back over the audio it used to play.
+#[tracing::instrument(skip_all)]
+pub async fn both_halves_of_a_cut_take_draw_their_waveforms(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take(driver, session).await?;
+    waves_drawn(driver, 1, "was brought onto the lane").await?;
+
+    // Selected, since the cut is offered only for what is selected, and cut
+    // where the playhead is rather than where the pointer is.
+    driver.find_one_by(TAKE).await?.click().await?;
+
+    // **The playhead put over the middle of the take**, measured rather than
+    // guessed: a press on the ruler seeks to wherever it landed, and the take
+    // is a fraction of a view whose span is nobody's business here. Pressing
+    // the ruler's own middle put the playhead past the end of a one-second
+    // take, so the cut had nothing to divide.
+    let ruler = driver.find_one_by(RULER).await?;
+    let take = driver.find_one_by(TAKE).await?;
+    let (ruler_rect, take_rect) = (ruler.rect().await?, take.rect().await?);
+
+    let middle_of_take = take_rect.x + take_rect.width / 2.0;
+    let middle_of_ruler = ruler_rect.x + ruler_rect.width / 2.0;
+
+    ruler
+        .drag_by((middle_of_take - middle_of_ruler) as i64, 0)
+        .await?;
+    driver.drop_held().await?;
+
+    // **Waited for, because the cut reads the transport and not the gesture.** A
+    // seek is asked of the desk and answered, and a cut issued before the answer
+    // lands is a cut at nought - which is where the take starts, and a cut there
+    // is refused rather than leaving an empty half.
+    driver
+        .wait_until(
+            "the playhead to settle somewhere inside the take",
+            async || {
+                let texts = driver.find_all_texts(CLOCK).await?;
+                Ok(!texts.is_empty() && texts.iter().all(|t| t != "0:00:00.000"))
+            },
+        )
+        .await?;
+
+    driver.wait_count(CUT, 1).await?;
+    driver.find_one_by(CUT).await?.click().await?;
+
+    driver.wait_count(TAKE, 2).await?;
+    waves_drawn(driver, 2, "was cut in two").await?;
+
+    // The second half along the tape, which changes where it sits and not what
+    // it plays. Let go of, as every drag here is; see `pull`.
+    driver.find_all(By::Css(TAKE)).await?[1]
+        .drag_by(70, 0)
+        .await?;
+    driver.drop_held().await?;
+
+    waves_drawn(driver, 2, "was moved along").await?;
+
+    // And grown back towards the half it was cut from, which is the crossing
+    // this is really about: it is playing audio it was not a moment ago.
+    driver.find_all(By::Css(TAKE_START)).await?[1]
+        .drag_by(-40, 0)
+        .await?;
+    driver.drop_held().await?;
+
+    waves_drawn(driver, 2, "was grown back to the left").await?;
+
+    Ok(())
+}

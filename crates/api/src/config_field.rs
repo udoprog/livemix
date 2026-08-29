@@ -38,47 +38,15 @@ macro_rules! fields {
 }
 
 fields! {
-    // What a port or a bus is, as opposed to how it is mixed.
     Name = "name",
     Channel = "channel",
     Color = "color",
     TextColor = "text-color",
-    // Whether the desktop offers this strip as a volume control. Keyed rather than
-    // columned on all three tables: nothing on the audio path reads it. See
-    // `api::DesktopTarget`.
     Desktop = "desktop",
-
-    // Whether this port stands in the graph as a node of its own rather than as a
-    // pair of ports on the livemix node. A port is something to be patched to; a
-    // node is something the desktop can pick from a list, a media class being
-    // carried by a node. Neither replaces the other. A port only, since only a
-    // port has anything to expose. See [`ConfigField::Desktop`], which is about
-    // being mixed from the panel rather than selected as a device.
     Device = "device",
-
-    // Whether this strip draws a MIDI meter beside its audio one: `auto`, `on`
-    // or `off`. See [`MidiMeter`](crate::MidiMeter), which carries the reason
-    // this is a setting and not a deduction -- signals do not cross in the
-    // routing matrix, so nothing that is *routed* can answer the question.
     Midi = "midi",
-
-    // One control surface: its name, colour, order, whether it is shared, and every
-    // port joined to it. See [`Controller`](crate::Controller). A port carries no
-    // mark of its own — a connection naming it is one fact in one place.
     Controller = "controller",
-
-    // One device out in the graph, as this desk holds it: a display name and a
-    // colour for something livemix did not make and does not own. Keyed by a
-    // minted identifier and matched back to a device by the `node.name` in the
-    // row; see [`Node`](crate::Node) for why that way round.
     Node = "node",
-
-    // Everything else a strip is, which used to be a column each. Persistence
-    // coalesces by key and writes on a clock, so a column and a keyed row cost the
-    // same transaction; what a column costs extra is a schema change every time the
-    // model grows a field. `Key::PortConfig(id, field)` also coalesces per field,
-    // so a fader drag settles into one `gain` row. `gain` and `solo` are already
-    // here under other keys — what a name means is decided by what it keys into.
     Ord = "ord",
     Kind = "kind",
     Trim = "trim",
@@ -89,46 +57,20 @@ fields! {
     Analyze = "analyze",
     Meter = "meter",
     Monitor = "monitor",
-
-    // And everything a lane is apart from its two targets, which stay columned
-    // because a target is a discriminant and two foreign keys. `insertion` rather
-    // than `meter`: a strip's meter is where its reading is taken, a lane's
-    // insertion is where it records from and plays into. `ord`, `gain` and `kind`
-    // are shared with the strips above.
     Insertion = "insertion",
     Channels = "channels",
     FeedInsertion = "feed-insertion",
     Fold = "fold",
     Armed = "armed",
-
-    // And everything a take is apart from the lane it is on and the recording it
-    // plays, which stay columned as foreign keys. These are numbers a hand moves,
-    // so the flush coalesces them by key. `ord` and `mute` are shared with the
-    // strips above.
     At = "at",
     Offset = "offset",
     Len = "len",
-
-    // And everything a recording is, which is everything about the file it names. A
-    // `recordings` row is an identifier, so a half-load leaves a recording that
-    // reads as unplayable and is skipped. `channels` is a lane's `ChannelMap` there
-    // and a count of the file's channels here.
     File = "file",
     Rate = "rate",
     Format = "format",
     Frames = "frames",
     Started = "started",
-
-    // One rule wiring a channel of this port to the wider graph, addressed by
-    // its identifier: `graph-link[0x1f]`.
-    //
-    // A row on the port rather than a table of its own: a link belongs to one port,
-    // is found by asking it, and editing one writes one small row. It holds a whole
-    // `crate::GraphLinkConfig` rather than a scalar, so the rule stays a tree in
-    // the column.
     GraphLink = "graph-link",
-
-    // Shared dynamics parameters.
     Attack = "attack",
     Release = "release",
     Threshold = "threshold",
@@ -140,21 +82,10 @@ fields! {
     Hold = "hold",
     Range = "range",
     LowCut = "low_cut",
-    // How far under the threshold a detector has to fall before it lets go. A
-    // hold is a time and this is a level, so neither stands in for the other:
-    // a signal parked at the threshold outlasts every hold there is.
     Hysteresis = "hysteresis",
-    // The band the detector listens through, which is not the band that comes
-    // out. Named apart from `low_cut` for that reason -- one is a key filter,
-    // the other is on the signal itself.
     KeyLowCut = "key_low_cut",
     KeyHighCut = "key_high_cut",
-    // Whether an expander has a slope at all, which is what a ratio of its own
-    // cannot say: the top of that control's travel is 20:1, and the answer this
-    // holds is the one past every ratio there is.
     Gate = "gate",
-
-    // Equalizer: the band count, one group per band, and the filters either end.
     Bands = "bands",
     Band = "band",
     Enabled = "enabled",
@@ -167,8 +98,6 @@ fields! {
     Lowpass = "lowpass",
     Output = "output",
     InChain = "in_chain",
-
-    // Reverb.
     Damping = "damping",
     Decay = "decay",
     Diffusion = "diffusion",
@@ -176,106 +105,34 @@ fields! {
     Predelay = "predelay",
     Size = "size",
     Width = "width",
-
-    // Generator. `freq` and `mix` are shared with the equalizer and the reverb.
     Waveform = "waveform",
     Level = "level",
     Stereo = "stereo",
-
-    // Limiter and the delays. `threshold`, `release`, `damping`, `low_cut` and
-    // `mix` are shared with the dynamics plugins and the reverb.
     Lookahead = "lookahead",
     Delay = "delay",
     Time = "time",
     Feedback = "feedback",
-
-    // What the `cache` table holds. Not a setting anybody edits, but a
-    // `ConfigField` for the reason every key here is: a closed set that compares as
-    // integers, so an unknown row is skipped at load.
     Timings = "timings",
-    // The history of take edits: a run of steps and where the cursor is. Written
-    // whole rather than as a table, since the cursor moves as often as the list.
     History = "history",
-
-    // The application-level settings, one row of `config` or `session_config` each.
-    // Keys rather than fields within a key: what is stored against one is a JSON
-    // payload the component that owns it decodes.
     Meters = "meters",
-    // How the analyzer is read: how far its plot reaches, and the ramp its levels
-    // are coloured on. Its own key beside the meters, the headroom staying where
-    // every meter reads it from. `analyzer` and not `analyze`, which is a port's.
     Analyzer = "analyzer",
     Graph = "graph",
-    // What one device is asked to run at, keyed by the name it is published under.
-    // Beside `graph` rather than inside it: `graph` is one envelope for the desk,
-    // where this is a map as long as the machine's device count, and packing it in
-    // would mean rewriting the desk's settings to change one device's. Global, a
-    // device belonging to the machine.
     Periods = "periods",
     Solo = "solo",
     Layout = "layout",
-    // Whether the desk is read in daylight. Session-scoped like the layout
-    // beside it and for the same reason: two people on one livemix are looking
-    // at one mixer from two screens, and which of them is in a dark room is not
-    // a fact about the mixer.
     Theme = "theme",
-    // Where livemix listens. Global rather than session-scoped, and the one
-    // setting that cannot take effect until the next start; see `ServerConfig`.
     Server = "server",
-    // One side dock's share of the viewport: `dock.left`. A key each rather
-    // than a pair inside `layout`, because a resize is a *drag*: it writes as
-    // fast as the pointer moves, and what moves is one side. Packed together,
-    // every frame of it restated the other side as well and announced both to
-    // every other screen.
     Dock = "dock",
     Left = "left",
     Right = "right",
-    // One window of the workspace, addressed by its identifier:
-    // `window[0x1f]`. A row per window rather than a list inside `layout`, so
-    // moving one window writes one small row and tells the other screens about
-    // that window rather than about the whole arrangement.
     Window = "window",
-    // One control surface, addressed by its identifier: `surface[0x1f]`. A row
-    // per surface for the reason a mixer has one — arranging one surface is not
-    // a reason to restate every other surface the session has. A new word rather
-    // than a reuse: nothing else here means a grid of borrowed controls.
     Surface = "surface",
-    // One mapping from a message to a control, addressed by its identifier:
-    // `midi-binding[0x1f]`. A row each, global, and beside the devices for the
-    // reason they are keyed at all — both halves of what this desk does with
-    // MIDI in one place, read and written the same way.
     MidiBinding = "midi-binding",
-    // What this machine calls itself to another livemix, and the key another one
-    // has to present to be let in: `peer`. One row, global, and separate from
-    // `server` because that row is *where livemix listens* and this is *who is
-    // allowed to arrive* — one is applied at startup and never again, and the
-    // other is checked on every connection.
     Peer = "peer",
-    // One livemix instance this one is joined to, addressed by its identifier:
-    // `peer[0x1f]`. A row each, for the reason a MIDI device has one, and global
-    // because a link is a fact about the machine rather than about who is
-    // looking at it.
     Peers = "peers",
-    // One device on another machine that this one listens to, addressed by the
-    // sharing machine and that machine's own identifier for it. Two identifiers,
-    // since machines number their devices separately. Stored on the subscriber's
-    // side only: the sharing end offers and forgets. Global.
     Shared = "shared",
-    // Where recorded audio is kept. Global rather than session-scoped: every
-    // session is looking at the same tape, and where it is written is the
-    // machine's business. Plural because it names the whole store rather than
-    // one track, which is what keeps it apart from the `name`/`color` rows a
-    // single track carries in `track_config`.
     Tracks = "tracks",
-    // How tall a lane is drawn, in pixels. A track's own rather than a session's
-    // for the reason every other row in `track_config` is: the tape is shared,
-    // so a lane made tall enough to read is tall for whoever is looking at it.
     Height = "height",
-    // How much of the introduction has been read: one version, and everything
-    // above it is still owed. Global rather than session-scoped, because what
-    // somebody has been shown is a fact about *them* and not about which mixer
-    // they happen to be looking at; a session each would tell them again every
-    // time they made one.
     Tutorial = "tutorial",
 }
 

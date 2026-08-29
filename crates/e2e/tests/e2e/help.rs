@@ -714,7 +714,8 @@ const MATRIX_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='routing
 const DEMO_COLUMN: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
                            [data-test='routing-line'][data-axis='to'][data-side='input']";
 const DEMO_COLUMN_HEAD: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
-                                [data-test='routing-head'][data-axis='to'][data-kind='port']";
+                                [data-test='routing-head'][data-axis='to'][data-kind='port']\
+                                [data-side='input']";
 const DEMO_ROW: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
                         [data-test='routing-line'][data-axis='from'][data-kind='device']";
 const DEMO_ROW_HEAD: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
@@ -825,10 +826,14 @@ pub async fn a_port_is_one_column_of_the_matrix_until_it_is_opened(
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
     // Three inputs on the demo desk, so three columns: the stereo one is one
-    // column like the two mono ones beside it, and nothing is headed, since a
-    // head is what names a run of channels.
+    // column like the two mono ones beside it.
+    //
+    // **And three heads, one per run, whether or not anything is opened.** A
+    // head used to appear when a run was opened out and the name moved into it,
+    // so the count here was the number of *opened* runs; every run has one now,
+    // and what opening changes is the number of lines under it.
     driver.wait_count(DEMO_COLUMN, 3).await?;
-    driver.wait_count(DEMO_COLUMN_HEAD, 0).await?;
+    driver.wait_count(DEMO_COLUMN_HEAD, 3).await?;
 
     // Every column offers the press and exactly one of them is live: a mono
     // strip has nothing to open and says so greyed, which is what keeps the
@@ -848,10 +853,11 @@ pub async fn a_port_is_one_column_of_the_matrix_until_it_is_opened(
 
     driver.press_nth(OPEN_PORT_LIVE, 0).await?;
 
-    // Opened, the port is its two channels under one head — and the one press
-    // above shows as what it wrote: a link on each of them.
+    // Opened, the port is its two channels under the head it already had — and
+    // the one press above shows as what it wrote: a link on each of them. The
+    // run count has not moved, so neither has the head count.
     driver.wait_count(DEMO_COLUMN, 4).await?;
-    driver.wait_count(DEMO_COLUMN_HEAD, 1).await?;
+    driver.wait_count(DEMO_COLUMN_HEAD, 3).await?;
     driver.wait_count(DEMO_ON, 2).await?;
 
     driver.snapshot("matrix-opened").await?;
@@ -892,11 +898,11 @@ pub async fn a_node_is_one_row_of_the_matrix_until_it_is_opened(
 
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
-    // Four nodes publish into this side, one row each, nine endpoints between them.
-    // One head, the webcam's: a node publishing a single port is drawn a port at a
-    // time whatever the set says.
+    // Four nodes publish into this side, one row each, nine endpoints between
+    // them — and four heads, one per node. It was one, the webcam's, when a head
+    // was what an *opened* run grew; every run has one now.
     driver.wait_count(DEMO_ROW, 4).await?;
-    driver.wait_count(DEMO_ROW_HEAD, 1).await?;
+    driver.wait_count(DEMO_ROW_HEAD, 4).await?;
     driver.wait_count(OPEN_NODE, 4).await?;
 
     // The stereo strip is one column at this point too, so the first row's third
@@ -913,7 +919,9 @@ pub async fn a_node_is_one_row_of_the_matrix_until_it_is_opened(
     driver.press_nth(OPEN_NODE, 0).await?;
     driver.press_nth(OPEN_PORT_LIVE, 0).await?;
 
-    driver.wait_count(DEMO_ROW_HEAD, 2).await?;
+    // Still four: opening a node gives it a line per port under the head it
+    // already had, rather than a head it did not have.
+    driver.wait_count(DEMO_ROW_HEAD, 4).await?;
     driver.wait_count(DEMO_COLUMN, 4).await?;
     driver.wait_count(DEMO_ON, 2).await?;
 
@@ -949,7 +957,7 @@ pub async fn a_node_is_one_row_of_the_matrix_until_it_is_opened(
     // that carries both links.
     driver.press_nth(OPEN_NODE, 0).await?;
     driver.wait_count(DEMO_ROW, 4).await?;
-    driver.wait_count(DEMO_ROW_HEAD, 1).await?;
+    driver.wait_count(DEMO_ROW_HEAD, 4).await?;
     driver.wait_count(DEMO_ON, 2).await?;
 
     Ok(())
@@ -1007,7 +1015,12 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const NODE: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] .graph-node";
+    // Scoped to the same heads as `HEAD` below. Unscoped it counted every device
+    // name in the demo — both axes — against the heads on one of them, which
+    // balanced only while the far axis's run had no head to draw a name in.
+    const NODE: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
+                        [data-test='routing-head'][data-axis='from'][data-kind='device'] \
+                        .graph-node";
     // The device heads, not every head on the side: the patchbay's rows were
     // nodes and nothing else, where the merged matrix stands this desk's own
     // runs on the same axis.

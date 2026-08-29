@@ -268,6 +268,8 @@ e2e::harness! {
         two_untitled_surfaces_are_told_apart_by_colour,
     },
     tracks::{
+        a_takes_waveform_is_drawn_after_either_edge_is_pulled,
+        both_halves_of_a_cut_take_draw_their_waveforms,
         a_grid_can_be_any_interval_in_seconds,
         the_readout_says_bars_and_opens_the_grid,
         a_lane_names_its_channel_in_the_channels_colour(desk),
