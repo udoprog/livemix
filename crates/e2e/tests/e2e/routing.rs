@@ -697,6 +697,15 @@ const EFFECT_COLUMN: &str = "[data-test='routing-line'][data-kind='effect'][data
 /// line now, so an effect is told from a port by the `.effect` class rather than
 /// by being a different element. See `Routing::slot`.
 const SLOT: &str = "[data-test='routing-line'][data-kind='effect'] run-band.effect";
+
+/// An effect's band on the column axis, and the press that opens its menu.
+/// Measured against each other: a turned band's press stands at its *foot*, the
+/// edge against the ticks, which is where a row's stands too.
+const EFFECT_COLUMN_BAND: &str =
+    "[data-test='routing-line'][data-kind='effect'][data-axis='to'] run-band.effect";
+const EFFECT_COLUMN_MENU: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='to'] \
+     [data-test='routing-line-menu']";
+
 const KEY_CELL: &str = "[data-test='routing-key-cell'] .link-toggle";
 const KEY_ON: &str = "[data-test='routing-key-cell'] .link-toggle.on";
 const TAP_CELL: &str = "[data-test='routing-tap-cell'] .link-toggle";
@@ -783,6 +792,27 @@ pub async fn an_effect_is_shown_on_the_channel_it_runs_on(
     driver
         .wait_count(&format!("{SLOT}.pre-fader, {SLOT}.post-fader"), 2)
         .await?;
+
+    // **And the column's press stands under the ports, not over them.** A turned
+    // cell's inline axis runs bottom to top, so the press — last in the markup —
+    // was drawn at the top of the cell, above the effect it belongs to, where
+    // the same press on a row sits at the end nearest the ticks.
+    //
+    // Measured rather than read off a computed style: what went wrong is where
+    // it ended up, and the rule that was supposed to prevent it was present and
+    // matching nothing.
+    let band = driver.find_one_by(EFFECT_COLUMN_BAND).await?.rect().await?;
+    let menu = driver.find_one_by(EFFECT_COLUMN_MENU).await?.rect().await?;
+
+    ensure!(
+        menu.y + menu.height / 2.0 > band.y + band.height / 2.0,
+        "an effect's menu stands above its band on the column axis: \
+         menu at {} high {}, band at {} high {}",
+        menu.y,
+        menu.height,
+        band.y,
+        band.height,
+    );
 
     // Two inputs down the side, and the row for the strip the effect runs on is
     // not a decision: a detector reading the signal it is placed in is what it

@@ -1062,6 +1062,31 @@ run-name > .name {
     user-select: none;
     white-space: nowrap;
 
+    // **The far end of a turned band is its foot.** A column's inline axis runs
+    // bottom to top, so the press - last in the markup - stood at the *top* of
+    // the cell, above the ports it belongs to, where a row's sits at the end
+    // nearest the ticks. It is only visible on an effect's line, every other one
+    // leaving the room a press takes rather than a press, which is why an empty
+    // matrix reads correctly and an expanded chain does not.
+    //
+    // Reversed, it stands at the foot of the band - that band's own edge against
+    // the grid - so the two axes put a press in the same place relative to what
+    // it opens. The same reflection `run-band.effect` answers to for the glyphs
+    // inside it.
+    &[data-axis="to"] {
+        flex-direction: row-reverse;
+
+        // **The same reflection one level in, and the axis is the cell's.** An
+        // effect's band carries its own glyphs and they run along the band, so
+        // they stood above the name for the same reason. This was written as
+        // `[data-axis="to"] &`, which asks for a turned *ancestor* - and the
+        // only element carrying the axis is this cell, which cannot be its own
+        // descendant. The rule had never matched anything.
+        > run-band.effect {
+            flex-direction: row-reverse;
+        }
+    }
+
     // **The matrix's own band**, not the mixer's `<channel>`. The two want
     // opposite things: a strip's band stands on its fader and is centred in
     // neither direction, a matrix's is centred in both and turned by the cell it
@@ -1111,14 +1136,6 @@ run-name > .name {
         // colour like everything else on that run, because it is part of it.
         &.effect {
             gap: $padding-xs;
-
-            // **Read from the same end as the name.** A turned band runs bottom
-            // to top, so what comes last in the markup stands at the *top* of
-            // the column - which put the presses above the name they belong to.
-            // Reversed, they sit below it, where they are on a row.
-            [data-axis="to"] & {
-                flex-direction: row-reverse;
-            }
 
             // **Sized as presses, not as glyphs.** They took their size from the
             // font, which in a band is small, so the two controls that decide
