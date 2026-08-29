@@ -80,8 +80,14 @@ impl Cache {
         // Sliced to *this* take's stretch of the recording. After a cut two
         // takes name one file at different offsets, and a half drawn from the
         // whole of it would be showing audio it does not play.
+        // Both ends are frames of the *recording*, rounded outwards: the first
+        // bucket the take begins inside, and the last one it ends inside. `end`
+        // counted the take's own buckets from a truncated start instead, which
+        // falls a bucket short of the last frame whenever the offset is not a
+        // whole number of buckets - which is every take that has been cut or had
+        // its near edge pulled.
         let start = (placement.offset / bucket) as usize;
-        let end = start + (placement.len.div_ceil(bucket)) as usize;
+        let end = (placement.offset + placement.len).div_ceil(bucket) as usize;
 
         // Whichever ends sooner: the take, or the window the lane can actually
         // see. A take longer than the view is drawn through a hole, and sending
@@ -266,6 +272,20 @@ mod tests {
                 "a take at offset {offset} is answered with {holes} silent buckets \
                  of {}, and the drawing shows every one of them as quiet audio",
                 window.min.len()
+            );
+
+            // **And it reaches the take's last frame.** The two ends are
+            // computed differently -- one rounds down to a bucket, the other
+            // used to count the take's own buckets from that rounded start --
+            // so a take whose offset is not a whole number of buckets was
+            // answered a bucket short of where it ends. The view clamp hides
+            // this everywhere but here, where nothing is clamping.
+            let covered = window.origin + (window.min.len() as u64 * u64::from(window.bucket));
+
+            assert!(
+                covered >= offset + placement.len,
+                "a take at offset {offset} ending at {} is drawn only as far as {covered}",
+                offset + placement.len
             );
         }
     }
