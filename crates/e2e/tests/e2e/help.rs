@@ -1008,7 +1008,11 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
     _: &mut Session,
 ) -> Result<()> {
     const NODE: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] .graph-node";
-    const HEAD: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] .matrix-group-side";
+    // The device heads, not every head on the side: the patchbay's rows were
+    // nodes and nothing else, where the merged matrix stands this desk's own
+    // runs on the same axis.
+    const HEAD: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
+                        [data-test='routing-head'][data-axis='from'][data-kind='device']";
     const LABEL: &str =
         "[data-test='help-body'] .help-demo[data-demo='routing'] .graph-node > span";
 

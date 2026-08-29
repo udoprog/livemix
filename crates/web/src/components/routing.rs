@@ -2058,11 +2058,21 @@ impl Routing {
                 data-kind={run.kind.test()}
             >
                 <Channel
+                    // **A device's name is the one head here that runs to
+                    // several lines**, and `graph-node` is what caps it to the
+                    // column, sets it against the right and wraps the rest
+                    // rather than cutting it. The class came off with the
+                    // patchbay and the stylesheet kept the rule, so the
+                    // treatment was dead while still being described.
+                    //
+                    // On the channel rather than inside it, because the cell is
+                    // what `align-self` there places the box against.
+                    class={classes!(matches!(run.kind, RunKind::Device).then_some("graph-node"))}
                     onclick={self.narrow(ctx, run)}
                     style={run.style}
                     title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
                 >
-                    {run.name.clone()}
+                    <span>{run.name.clone()}</span>
                 </Channel>
             </section>
         }
