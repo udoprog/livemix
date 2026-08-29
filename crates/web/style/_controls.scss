@@ -372,6 +372,19 @@ block.learning,
     background-color: var(--icon-color);
 }
 
+// The die that rolls a colour. Livemix's own for the same reason as the two
+// above: heroicons has no die, and the nearest it offers are a cube and a pair
+// of sparkles, which say a shape and a flourish rather than a roll.
+//
+// Five pips rather than one or six: the quincunx is the face that still reads
+// as a die at the size a button is drawn, where a single pip reads as a dot and
+// six as a texture. The pips are holes cut with `fill-rule="evenodd"`, since a
+// glyph here is a mask and only its alpha survives.
+.icon.dice {
+    mask-image: url('/static/glyphs/dice.svg');
+    background-color: var(--icon-color);
+}
+
 // The rest of the transport. Tinted like the plain controls: what they do is
 // obvious from the glyph, and three coloured buttons in a row would be saying
 // three times over that this window is about recording.
