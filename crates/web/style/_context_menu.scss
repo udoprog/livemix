@@ -166,9 +166,8 @@ menu-group {
 // `display: contents`, because the wash under the pointer and the focus ring are
 // drawn on it and neither survives a row with no box.
 //
-// This is what `segmented-table` was doing before there was a menu vocabulary to
-// say it in. It is not a segmented control: nothing here is pressed, the menu
-// holds no current answer, and each row does something and closes.
+// What `segmented-table` was doing before there was a menu vocabulary to say it
+// in; `midi_devices` says why that was the wrong home for it.
 menu-group.columns {
     display: grid;
     // The name takes what it needs and what it belongs to takes the rest, which

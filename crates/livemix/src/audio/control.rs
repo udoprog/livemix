@@ -811,8 +811,7 @@ fn displays(
     mouths: &HashMap<api::ControllerId, Vec<(ApiPortId, api::MidiProtocol)>>,
     strips: HashMap<(api::ControllerId, u8), api::ControlTarget>,
 ) {
-    // Every strip of every surface that has one, so a strip nothing maps to is
-    // reached and cleared instead of being skipped for having no mapping.
+    // Every strip, not only the mapped ones; see above.
     for (&controller, ports) in mouths {
         if !ports
             .iter()

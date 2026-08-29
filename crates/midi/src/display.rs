@@ -9,13 +9,8 @@
 //! timecode readout is a run of controllers. They share only who they are
 //! addressed to.
 //!
-//! # What is asserted here and what is not
-//!
-//! The byte layouts are the protocol's and the tests pin them. What no test
-//! here can tell you is whether a given surface agrees: the device id below is
-//! the Mackie Control's, and a unit in Logic Control mode answers to a different
-//! one. That is a fact about the hardware in the room, so it is a parameter
-//! rather than a constant baked into a message.
+//! The tests pin the byte layouts. What no test here can tell you is whether a
+//! given surface agrees, which is why the device id is a parameter.
 
 use crate::mcu::STRIPS;
 
@@ -55,14 +50,10 @@ pub const TIMECODE_DIGITS: usize = 10;
 pub struct McuDevice(u8);
 
 impl McuDevice {
-    /// A Mackie Control unit, which is what a surface calling itself an MCU is.
     pub const MACKIE_CONTROL: Self = Self(0x14);
-
-    /// A Logic Control unit, which is the same hardware answering to the id
-    /// Logic asks for.
     pub const LOGIC_CONTROL: Self = Self(0x10);
 
-    /// Some other unit, for a surface that documents its own id.
+    /// For a surface that documents an id of its own.
     pub const fn new(id: u8) -> Self {
         Self(id & 0x7f)
     }
@@ -128,15 +119,12 @@ pub fn scribble(out: &mut Vec<u8>, device: McuDevice, strip: u8, row: Row, text:
     true
 }
 
-/// What one strip's meter is showing.
+/// What one strip's meter is showing: a height from `0` to [`Meter::SEGMENTS`],
+/// or the clip light, which latches until it is cleared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Meter {
-    /// Lit to a level, where `0` is silence and [`Meter::SEGMENTS`] is the top
-    /// segment.
     Level(u8),
-    /// The clip light on, which latches until it is cleared.
     Clip,
-    /// The clip light off.
     ClearClip,
 }
 

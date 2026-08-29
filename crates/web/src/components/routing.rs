@@ -2094,12 +2094,6 @@ impl Routing {
                 data-axis="to"
                 data-kind={self.line_kind(run, line)}
                 data-side={line.side.map(side_name)}
-                // **Which device this line belongs to, for a reader that is not
-                // a person.** The head of the run says it to the eye; nothing
-                // said it to a machine, so a test comparing the two axes read an
-                // absent attribute on both and compared one empty string to
-                // another. Devices only, because this desk's own runs are named
-                // by what they are rather than by a thing out in the graph.
                 data-node={self.node_name(run)}
             >
                 if let Some(slot) = line.slot {
@@ -2149,7 +2143,6 @@ impl Routing {
                 data-axis="from"
                 data-kind={self.line_kind(run, line)}
                 data-side={line.side.map(side_name)}
-                // Devices only; see `column_line`.
                 data-node={self.node_name(run)}
             >
                 if let Some(slot) = line.slot {
