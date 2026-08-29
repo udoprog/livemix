@@ -284,6 +284,8 @@ e2e::harness! {
         home_and_end_move_the_playhead_to_the_ends_of_the_tape,
         removing_a_lane_is_asked_about_before_it_happens,
         a_lane_and_a_take_are_silenced_on_their_own,
+        one_tool_is_lit_and_the_two_stand_together,
+        the_cut_tool_splits_a_take_and_leaves_the_playhead_in_the_cut,
     },
     help::{
         the_introduction_is_shown_over_the_workspace(tutorial),

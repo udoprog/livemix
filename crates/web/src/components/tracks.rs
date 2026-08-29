@@ -77,6 +77,21 @@ pub(crate) enum Picking {
     Feed(TrackId),
 }
 
+/// **What a press on the timeline means.** Modal, because the two answers want
+/// the same gesture: a razor that needed a modifier held would be a razor you
+/// cannot use with the hand that is holding the mouse.
+///
+/// Kept here rather than in `api::TracksConfig`, which is
+/// `ConfigScope::Global`: which tool is in the hand is this viewer's, and
+/// storing it would put every other browser into cut mode from across the
+/// building.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tool {
+    #[default]
+    Hand,
+    Cut,
+}
+
 /// A lane being dragged up or down the column of heads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LaneDrag {
@@ -453,6 +468,8 @@ pub(crate) enum Msg {
     PointAt(Option<Aimed<(TrackId, Point)>>),
     ClearSelection,
     Cut,
+    SetTool(Tool),
+    CutAt(f64),
     RemoveSnippet,
     Restack(i32),
     GrabLane(TrackId, i32),
@@ -501,6 +518,7 @@ pub(crate) struct Tracks {
     _connection: Listener<()>,
     span: f64,
     start: f64,
+    tool: Tool,
     selected: HashSet<SnippetId>,
     drag: Option<Drag>,
     clipboard: Vec<(SnippetId, u64, usize)>,
@@ -597,6 +615,7 @@ impl Component for Tracks {
             _connection,
             span: DEFAULT_SPAN,
             start: 0.0,
+            tool: Tool::default(),
             selected: HashSet::new(),
             drag: None,
             picking: None,
@@ -1153,6 +1172,55 @@ impl Component for Tracks {
                 for snippet_id in &self.selected {
                     self.global.cut_snippet(*snippet_id, at);
                 }
+
+                false
+            }
+            Msg::SetTool(tool) => {
+                if self.tool == tool {
+                    return false;
+                }
+
+                // Whatever the other tool had begun goes with it: a half-finished
+                // sweep left standing would be a rubber band the razor cannot
+                // release.
+                self.tool = tool;
+                self.pressed = None;
+                self.band = None;
+                self.drag = None;
+                true
+            }
+            Msg::CutAt(at) => {
+                // Landed on the same things a drag lands on, so a razor against a
+                // take's edge or the grid is exact rather than a pixel short of
+                // it. `Landing::Playhead` because that is what this is placing;
+                // the playhead does not offer itself.
+                let frame = self.frames_of(at);
+                let position = self.snap_point(frame, Landing::Playhead).unwrap_or(frame);
+
+                // Worked out in full before anything is sent: `cut_snippet` edits
+                // the model this is reading.
+                let cutting = {
+                    let tracks = self.global.tracks().borrow();
+
+                    tracks
+                        .values()
+                        .flat_map(|t| t.snippets.values())
+                        // A take still being written has no far end to cut off,
+                        // and a cut landing on a take's own start would leave
+                        // nothing on one side of it.
+                        .filter(|s| !s.recording && s.covers(position) && s.at != position)
+                        .map(|s| s.id)
+                        .collect::<Vec<_>>()
+                };
+
+                for snippet_id in cutting {
+                    self.global.cut_snippet(snippet_id, position);
+                }
+
+                // The playhead follows, so what the next press is aimed at is
+                // where the last one cut.
+                self.global
+                    .set_transport(TransportCommand::Seek { position });
 
                 false
             }
@@ -1863,6 +1931,7 @@ impl Component for Tracks {
         let onpointerdown = {
             let ruler = ruler.clone();
             let lanes_ref = lanes_ref.clone();
+            let tool = self.tool;
 
             link.batch_callback(move |e: PointerEvent| {
                 // A press on a control is not a gesture across the lanes.
@@ -1886,6 +1955,13 @@ impl Component for Tracks {
 
                 if pan {
                     e.prevent_default();
+                }
+
+                // The razor cuts on the press and is over: nothing follows it, so
+                // no capture is taken. The middle button still pans, since moving
+                // the view is not an edit and is wanted whichever tool is in hand.
+                if matches!(tool, Tool::Cut) && !pan {
+                    return Some(Msg::CutAt(fraction_of(&ruler, &e)?));
                 }
 
                 // Captured on the lanes, never on what was pressed: a take dragged
@@ -1997,7 +2073,7 @@ impl Component for Tracks {
                 // way back to nothing selected.
                 <section
                     ref={self.lanes.clone()}
-                    class="tracks-lanes"
+                    class={classes!("tracks-lanes", matches!(self.tool, Tool::Cut).then_some("cutting"))}
                     style={format!("--head-width: {}px", self.head_width())}
                     tabindex="0"
                     {onpointerdown}
@@ -2287,6 +2363,22 @@ impl Tracks {
         // than nine buttons on show for a setting changed a few times a session.
         let config = self.global.tracks_config();
 
+        // What the pointer is, said as a pair that is always both there and never
+        // both lit: a mode nothing on screen names is a window that has stopped
+        // answering presses for no reason the hand can see. Beside snap and grid
+        // rather than beside the edits, because all three are about what a
+        // gesture does rather than being one.
+        let tools = [
+            (Tool::Hand, "tool-hand", "hand-raised", "tracks-tool-hand"),
+            (Tool::Cut, "tool-cut", "scissors", "tracks-tool-cut"),
+        ]
+        .map(|(tool, test, icon, title)| {
+            Block::new("tool", test, self.l10n.text(title))
+                .icon(icon)
+                .pressed(self.tool == tool)
+                .onclick(link.callback(move |_: MouseEvent| Msg::SetTool(tool)))
+        });
+
         // Whether things stick, which is what a hand wants to know mid-drag.
         // Everything worth landing on is behind this one switch; see
         // `Tracks::snap_point`.
@@ -2327,6 +2419,7 @@ impl Tracks {
                 <TransportBar ready={ctx.props().ready} />
                 {edits}
                 {export}
+                {row(tools)}
                 {row([snap, grid])}
                 {self.snap_menu(ctx)}
                 <section class="tracks-zoom">{zoom}</section>
@@ -3606,6 +3699,7 @@ impl Tracks {
         // take, since that is what a drag moves things by; see `Drag::from`.
         let ruler = self.ruler.clone();
         let lanes = self.lanes.clone();
+        let tool = self.tool;
 
         let onpointerdown = link.batch_callback(move |e: PointerEvent| {
             // Anything but the left button is not aimed at this take; the middle one
@@ -3617,6 +3711,12 @@ impl Tracks {
             // Stopped, or the press reaches the timeline underneath and starts a
             // rubber band over the take that was just pressed.
             e.stop_propagation();
+
+            // A take is where the razor is usually aimed, and the press stops here
+            // rather than reaching the lanes, so the tool is asked again.
+            if matches!(tool, Tool::Cut) {
+                return Some(Msg::CutAt(fraction_of(&ruler, &e)?));
+            }
 
             // Captured so the rest of the gesture keeps arriving once the hand has
             // left the take. On the lanes, never on the take: a take dragged across
@@ -3816,6 +3916,7 @@ impl Tracks {
     /// One edge of a take, as something to take hold of.
     fn edge(&self, ctx: &Context<Self>, snippet_id: SnippetId, right: bool) -> Html {
         let ruler = self.ruler.clone();
+        let tool = self.tool;
 
         let onpointerdown = ctx.link().batch_callback(move |e: PointerEvent| {
             if e.button() != 0 {
@@ -3824,6 +3925,12 @@ impl Tracks {
 
             // Stopped, or the take underneath begins a move with the same press.
             e.stop_propagation();
+
+            // A narrow take is almost all edge, so the razor has to be answered
+            // here too or the takes it is most needed on could not be cut at all.
+            if matches!(tool, Tool::Cut) {
+                return Some(Msg::CutAt(fraction_of(&ruler, &e)?));
+            }
 
             if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
                 let _ = target.set_pointer_capture(e.pointer_id());

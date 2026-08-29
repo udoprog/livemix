@@ -848,6 +848,168 @@ pub async fn a_closed_window_leaves_no_callback_behind(
     Ok(())
 }
 
+/// The two tools, and the group they stand in.
+const TOOL_HAND: &str = "[data-test='tool-hand']";
+const TOOL_CUT: &str = "[data-test='tool-cut']";
+const TOOLS_GROUPED: &str = "row > [data-test='tool-hand'] + [data-test='tool-cut']";
+
+/// **The tools are one group, and exactly one of them is lit.** A mode nothing
+/// on screen names is a window that has stopped answering presses for no reason
+/// the hand can see, so what is asserted is the lamp rather than only the
+/// behaviour behind it.
+#[tracing::instrument(skip_all)]
+pub async fn one_tool_is_lit_and_the_two_stand_together(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(TRACKS_ENTRY).await?;
+
+    // Side by side in one run, which the adjacent-sibling selector is what
+    // proves: two buttons that merely both existed would satisfy a count.
+    driver.wait_count(TOOLS_GROUPED, 1).await?;
+
+    // Both there before there is a single lane, since which tool is in the hand
+    // is not a fact about what has been recorded.
+    let lit = async || {
+        let hand = driver.find_one_by(TOOL_HAND).await?.pressed().await?;
+        let cut = driver.find_one_by(TOOL_CUT).await?.pressed().await?;
+        Ok::<_, anyhow::Error>((hand, cut))
+    };
+
+    ensure!(
+        lit().await? == (true, false),
+        "the hand is not the tool livemix comes up with"
+    );
+
+    driver.find_one_by(TOOL_CUT).await?.click().await?;
+
+    driver
+        .wait_until("the cut tool to be the one lit", async || {
+            Ok(lit().await? == (false, true))
+        })
+        .await?;
+
+    // The camera for it: what this is about is that the pair reads as a choice
+    // of one, which a count of lit buttons cannot say.
+    driver.snapshot("tracks-tools").await?;
+
+    // And back, so the razor is not a mode you are stuck in.
+    driver.find_one_by(TOOL_HAND).await?.click().await?;
+
+    driver
+        .wait_until("the hand to be the one lit again", async || {
+            Ok(lit().await? == (true, false))
+        })
+        .await?;
+
+    Ok(())
+}
+
+/// The zoom reading, and the fit behind it.
+const SPAN: &str = "[data-test='tracks-span']";
+const ZOOM_FIT: &str = "[data-test='zoom-fit']";
+
+/// Where each take sits and how wide it is, in pixels, in the order they stand.
+async fn take_boxes(driver: &e2e::TestDriver) -> Result<Vec<(f64, f64)>> {
+    let mut boxes = Vec::new();
+
+    for take in driver.find_all(By::Css(TAKE)).await? {
+        boxes.push((
+            take.prop("offsetLeft").await?.parse::<f64>()?,
+            take.prop("offsetWidth").await?.parse::<f64>()?,
+        ));
+    }
+
+    boxes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Ok(boxes)
+}
+
+/// **The cut tool splits whatever is under the press and leaves the playhead in
+/// the cut.** Both halves stand in the box the one take stood in, because a cut
+/// adds nothing and takes nothing away: it is one take's length becoming two.
+#[tracing::instrument(skip_all)]
+pub async fn the_cut_tool_splits_a_take_and_leaves_the_playhead_in_the_cut(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take(driver, session).await?;
+
+    // Fitted first, so the take is most of the window rather than the one and a
+    // half percent of a minute it is at the span livemix comes up with. A press
+    // aimed at the middle of sixteen pixels is a press aimed at a rounding.
+    driver.find_one_by(SPAN).await?.context_click().await?;
+    driver.find_one_by(ZOOM_FIT).await?.click().await?;
+
+    let was = take_boxes(driver).await?;
+
+    let [(left, width)] = was[..] else {
+        bail!("there is not exactly one take to cut: {was:?}");
+    };
+
+    driver.find_one_by(TOOL_CUT).await?.click().await?;
+
+    // The middle of the take, which is where a click aims.
+    driver.find_one_by(TAKE).await?.click().await?;
+    driver.wait_count(TAKE, 2).await?;
+
+    let boxes = take_boxes(driver).await?;
+
+    let [(first, first_width), (second, second_width)] = boxes[..] else {
+        bail!("the cut did not leave two takes: {boxes:?}");
+    };
+
+    ensure!(
+        first_width > 1.0 && second_width > 1.0,
+        "one half of the cut has no length: {boxes:?}"
+    );
+
+    // The two halves butt up to each other, and to where the one take began and
+    // ended. A pixel of slack each way, since a percentage of a timeline does
+    // not land on a whole pixel.
+    ensure!(
+        (first - left).abs() <= 1.0,
+        "the first half does not start where the take did: {first} against {left}"
+    );
+
+    ensure!(
+        (first + first_width - second).abs() <= 1.0,
+        "there is a gap at the cut: {first}+{first_width} against {second}"
+    );
+
+    ensure!(
+        (second + second_width - (left + width)).abs() <= 1.0,
+        "the second half does not end where the take did: \
+         {second}+{second_width} against {left}+{width}"
+    );
+
+    // And the playhead is standing in the cut. Read against the two ends of the
+    // take rather than against a number the pixel the press landed on decides: a
+    // second of audio at 44.1 kHz against the fallback of 48 kHz is 0.91875, and
+    // the readings are fixed width, so this is the ordering it looks like.
+    // Waited for rather than read once: the seek goes to the server and the
+    // reading comes back on the transport topic, so it arrives after the takes
+    // do.
+    driver
+        .wait_until("the playhead to be standing in the cut", async || {
+            let readings = driver.find_all_texts(CLOCK).await?;
+
+            Ok(readings.iter().all(|reading| {
+                reading.as_str() > "0:00:00.000" && reading.as_str() < "0:00:00.919"
+            }) && !readings.is_empty())
+        })
+        .await?;
+
+    // With the hand back, a press is a selection again rather than a second cut:
+    // the tool is a mode in both directions.
+    driver.find_one_by(TOOL_HAND).await?.click().await?;
+    driver.press_nth(TAKE, 0).await?;
+    driver.wait_count(TAKE, 2).await?;
+    driver.wait_count(&format!("{TAKE}.selected"), 1).await?;
+
+    Ok(())
+}
+
 /// **A take's waveform, and the bar drawn in its place while there is none.**
 ///
 /// Told apart by the element rather than by a flag: a summary that has arrived
@@ -1051,10 +1213,6 @@ async fn take_rect(driver: &e2e::TestDriver) -> Result<(f64, f64)> {
     let rect = driver.find_one_by(TAKE).await?.rect().await?;
     Ok((rect.x, rect.width))
 }
-
-/// The zoom readout, and the press in its menu that fits the tape to the window.
-const SPAN: &str = "[data-test='tracks-span']";
-const ZOOM_FIT: &str = "[data-test='zoom-fit']";
 
 /// **Fit the tape to the window before touching anything.**
 ///

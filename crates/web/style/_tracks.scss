@@ -81,6 +81,18 @@
     align-content: start;
 }
 
+// **The razor says what it will do before it does it.** Said on everything the
+// press could land on rather than on the ground alone: a take wears `grab` and
+// an edge `ew-resize`, and either under the cut tool is a promise the press is
+// not going to keep.
+.tracks-lanes.cutting {
+    &,
+    .tracks-take,
+    .tracks-edge {
+        cursor: crosshair;
+    }
+}
+
 .tracks-empty {
     padding: $padding * 4;
     text-align: center;
