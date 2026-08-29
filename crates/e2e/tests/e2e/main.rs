@@ -41,6 +41,7 @@ mod faders;
 mod format;
 mod help;
 mod logs;
+mod matrix;
 mod meters;
 mod midi;
 mod mixer;
@@ -149,6 +150,12 @@ e2e::harness! {
         enter_stores_the_payload_being_edited,
         a_stored_setting_can_be_forgotten,
         a_strips_stored_settings_are_reached_from_its_menu(desk),
+    },
+    matrix::{
+        a_device_is_wired_to_this_desk_from_the_matrix(graph),
+        the_crossings_the_machine_takes_no_part_in_say_why(graph),
+        a_bridges_endpoints_fold_away_and_come_back(graph),
+        each_filter_narrows_its_own_axis_and_stands_the_way_back(graph),
     },
     routing::{
         a_direct_out_is_one_tick_between_two_ports,

@@ -1,0 +1,304 @@
+//! The machine's own devices, in the one matrix.
+//!
+//! **What the Inputs and Outputs patchbays drew, done from the grid that wires
+//! everything else.** A device against a livemix input is a graph link and used
+//! to be a window of its own; the reason it can be a crossing here is that the
+//! cut between the two drawings was in the middle of a signal path, and there
+//! was never anything at that cut but the edge of the flow.
+//!
+//! These are aimed at the routing window alone. The patchbay windows are gone,
+//! so a test that named one would have gone with them.
+//!
+//! # Everything here is MIDI, and that is not incidental
+//!
+//! The `graph` fixture publishes one bridge whose every port is `8 bit raw
+//! midi`, so the ports and the bus these tests make are MIDI too. Crossed
+//! against an audio port a MIDI device answers `routing-void-signal` — the
+//! signal rule is read before the machine's own pairings — and a test wired
+//! with the default audio ports finds no link crossing at all, which is how the
+//! first draft of this file failed. Same signal on both ends, or there is
+//! nothing here to test.
+
+use e2e::TestDriver;
+use e2e::prelude::*;
+
+/// The mixer's Edit toggle and the presses behind it. A device has to have
+/// something on this desk to cross against, and a fresh mixer has no ports.
+const EDIT: &str = "[data-test='mix-edit']";
+const ADD_INPUT: &str = "[data-test='add-input']";
+const ADD_OUTPUT: &str = "[data-test='add-output']";
+const ADD_MIDI: &str = "[data-test='add-signal-midi']";
+const PORT_STRIPS: &str = "strip[data-target-type='port']";
+
+/// The ghost where the next row goes, and the one thing this asks it for.
+const ADD_FROM: &str = "[data-test='routing-add-from']";
+const ADD_MENU_MIDI_BUS: &str = "[data-test='routing-add-midi-bus']";
+
+/// A device's run on each axis: the head that names the device, and a line per
+/// endpoint under it. **By the axis and not by the window**, which is the whole
+/// difference the merge makes — there used to be one window per direction, so a
+/// source was told from a destination by which window it was in.
+const FROM_HEAD: &str = "[data-test='routing-head'][data-axis='from'][data-kind='device']";
+const TO_HEAD: &str = "[data-test='routing-head'][data-axis='to'][data-kind='device']";
+const FROM_LINE: &str = "[data-test='routing-line'][data-axis='from'][data-kind='device']";
+const TO_LINE: &str = "[data-test='routing-line'][data-axis='to'][data-kind='device']";
+
+/// The crossing that makes a graph link, and the state a made one wears. `.on`
+/// is the toggle's own class and covers a link adopted by a rule as well as a
+/// bare one, which is the difference this does not care about.
+const LINK_CELL: &str = "[data-test='routing-link-cell'] .link-toggle";
+const LINK_ON: &str = "[data-test='routing-link-cell'] .link-toggle.on";
+
+/// The press that folds a device's endpoints away, on the side they are read
+/// down.
+const FROM_OPEN: &str = "[data-axis='from'][data-kind='device'] [data-test='routing-open']";
+
+/// **Every void answers one selector**, so each carries the reason that made it.
+/// A count of `routing-void` alone cannot tell the rule that voided a square
+/// from the rule that voided the rectangle around it, which is the whole reason
+/// `data-why` is on the cell.
+const VOID_DEVICES: &str = "[data-test='routing-void'][data-why='routing-void-devices']";
+const VOID_DEVICE: &str = "[data-test='routing-void'][data-why='routing-void-device']";
+const VOID_CAPTURE: &str = "[data-test='routing-void'][data-why='routing-void-capture']";
+const VOID_PLAYBACK: &str = "[data-test='routing-void'][data-why='routing-void-playback']";
+
+/// The two filter runs, per axis.
+const FROM_DEVICES: &str = "[data-test='routing-from-devices']";
+const TO_DEVICES: &str = "[data-test='routing-to-devices']";
+const FROM_MIDI: &str = "[data-test='routing-from-midi']";
+const FROM_AUDIO: &str = "[data-test='routing-from-audio']";
+
+/// One MIDI input and one MIDI output on this desk, which is the least that
+/// puts a MIDI device on both sides of a real crossing. The signal is chosen
+/// from the add button's own menu, which is where the other kind lives.
+async fn add_midi_ports(driver: &TestDriver) -> Result<()> {
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    for (n, add) in [ADD_INPUT, ADD_OUTPUT].into_iter().enumerate() {
+        driver.find_one_by(add).await?.context_click().await?;
+        driver.find_one_by(ADD_MIDI).await?.click().await?;
+        driver.wait_count(PORT_STRIPS, n + 1).await?;
+    }
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    Ok(())
+}
+
+/// **A device is offered to this desk from the matrix**, which is the
+/// patchbay's whole job done in the window that was already drawing everything
+/// else.
+///
+/// The crossings are counted rather than pressed, and that is a limit of the
+/// rig rather than a choice: a link is a link in the *graph*, every browser
+/// test runs `.without_audio()` with a synthetic dump, and nothing can make one
+/// come into existence — so a made link never reads back and `.on` never
+/// arrives. The patchbay never asserted it either, for the same reason. What is
+/// worth asserting is the arithmetic, which is the whole edge: every endpoint
+/// the machine publishes crosses this desk's input, this desk's output crosses
+/// every endpoint the machine listens on, and nothing else on the grid is a
+/// link. A build that wired up one arm and not the other fails here.
+#[tracing::instrument(skip_all)]
+pub async fn a_device_is_wired_to_this_desk_from_the_matrix(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_midi_ports(driver).await?;
+
+    driver.open_window("toolbar-routing").await?;
+
+    // The machine is on both axes before anything is pressed, which is what
+    // makes the crossings below exist at all.
+    driver
+        .wait_until("the machine to stand on both axes", async || {
+            let from = driver.find_all(By::Css(FROM_HEAD)).await?.len();
+            let to = driver.find_all(By::Css(TO_HEAD)).await?.len();
+            Ok(from > 0 && to > 0)
+        })
+        .await?;
+
+    let from_lines = driver.find_all(By::Css(FROM_LINE)).await?.len();
+    let to_lines = driver.find_all(By::Css(TO_LINE)).await?.len();
+
+    ensure!(
+        from_lines > 0 && to_lines > 0,
+        "the machine drew {from_lines} row(s) and {to_lines} column(s), so one \
+         arm of the edge is missing before anything is counted"
+    );
+
+    // **Both arms, and they are two arms rather than one mirrored.** What the
+    // machine publishes reaches a livemix *input*; a livemix *output* reaches
+    // what the machine is listening on. With one MIDI port each way, the sum is
+    // every device line on both axes — and a build answering only one arm gives
+    // half this number.
+    driver.wait_count(LINK_CELL, from_lines + to_lines).await?;
+
+    // Nothing is joined on a desk nobody has wired. This is what says the count
+    // above is a grid of *offers*, which is the state the patchbay opened in.
+    driver.wait_count(LINK_ON, 0).await?;
+
+    driver.snapshot("matrix-device-link").await?;
+
+    Ok(())
+}
+
+/// **The pairings the machine takes no part in are drawn, greyed, and say
+/// why.**
+///
+/// Four rules put a void on this grid and they are worth telling apart: a
+/// device against a device, a device against anything of the desk's own, and
+/// the two that are the *edge read backwards* — a device against an output on
+/// the way in, and an input against a device on the way out. Read as one
+/// selector they are a number; read by their reason they are the model saying
+/// which rule answered.
+#[tracing::instrument(skip_all)]
+pub async fn the_crossings_the_machine_takes_no_part_in_say_why(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_midi_ports(driver).await?;
+
+    driver.open_window("toolbar-routing").await?;
+
+    // **A MIDI bus, because the signal rule answers before the machine's.** A
+    // device against the audio bus a fresh desk ships is voided for carrying
+    // the wrong thing and never reaches the rule being tested here, so without
+    // this the "against this desk's own" void is unreachable.
+    driver.find_one_by(ADD_FROM).await?.click().await?;
+    driver.wait_count(ADD_MENU_MIDI_BUS, 1).await?;
+    driver.find_one_by(ADD_MENU_MIDI_BUS).await?.click().await?;
+    driver.wait_count(ADD_MENU_MIDI_BUS, 0).await?;
+
+    // Each of the four, by name. Waited for one at a time rather than counted
+    // together, so a failure says which rule stopped answering.
+    for (why, what) in [
+        (VOID_DEVICES, "a device against a device"),
+        (VOID_DEVICE, "a device against this desk's own"),
+        (VOID_CAPTURE, "a device against an output on the way in"),
+        (VOID_PLAYBACK, "an input against a device on the way out"),
+    ] {
+        driver
+            .wait_until(what, async || {
+                Ok(!driver.find_all(By::Css(why)).await?.is_empty())
+            })
+            .await?;
+    }
+
+    driver.snapshot("matrix-device-voids").await?;
+
+    Ok(())
+}
+
+/// **A bridge's endpoints arrive opened, and fold away when somebody says so.**
+///
+/// One bridge publishes every keyboard hung off it, so the way it *arrives* is
+/// the part that matters: a row per endpoint, because a single line saying
+/// `Midi-Bridge` is a device nobody can wire one keyboard of. The fold is the
+/// answer for a bridge with thirty of them.
+///
+/// Both directions of the press, which is not ceremony: the patchbay drew this
+/// press live for a while with nothing behind it, and a test that only pressed
+/// once would have passed against exactly that.
+#[tracing::instrument(skip_all)]
+pub async fn a_bridges_endpoints_fold_away_and_come_back(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window("toolbar-routing").await?;
+
+    let opened = driver.find_all(By::Css(FROM_LINE)).await?.len();
+
+    ensure!(
+        opened > 1,
+        "the bridge arrived as {opened} line(s), so its endpoints are not \
+         separately wirable"
+    );
+
+    driver.press_nth(FROM_OPEN, 0).await?;
+
+    driver
+        .wait_until("the bridge to fold into fewer lines", async || {
+            Ok(driver.find_all(By::Css(FROM_LINE)).await?.len() < opened)
+        })
+        .await?;
+
+    driver.press_nth(FROM_OPEN, 0).await?;
+    driver.wait_count(FROM_LINE, opened).await?;
+
+    Ok(())
+}
+
+/// **Each axis is narrowed on its own, and the press that narrowed it is the
+/// way back.**
+///
+/// The two runs answer different questions — what kind of thing, and what it
+/// carries — and both had to survive the merge: a MIDI desk being wired has no
+/// use for the audio half of either end, and that is a row per endpoint per
+/// device once a bridge is plugged in.
+///
+/// The half worth guarding is that a narrowing empties a *side* rather than the
+/// window. A filter reaching across both axes would take away the thing the
+/// reader was holding the other axis against.
+///
+/// **Not covered here:** `routing-clear-filter`, which is the way out of a
+/// narrowing made *in the grid* — a run's own name, or a line menu's "only
+/// this" — and does not answer for these toggles. It reads `filter_from`, which
+/// is a port, where these write `kinds`. Each toggle is its own way back, which
+/// is what this asserts instead.
+#[tracing::instrument(skip_all)]
+pub async fn each_filter_narrows_its_own_axis_and_stands_the_way_back(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window("toolbar-routing").await?;
+
+    let from = driver.find_all(By::Css(FROM_HEAD)).await?.len();
+    let to = driver.find_all(By::Css(TO_HEAD)).await?.len();
+
+    ensure!(
+        from > 0 && to > 0,
+        "the machine is on neither axis, so there is no narrowing to test"
+    );
+
+    // The kind, on one axis. The far axis is what says this narrowed a side
+    // rather than the window.
+    driver.press_nth(FROM_DEVICES, 0).await?;
+    driver.wait_count(FROM_HEAD, 0).await?;
+    driver.wait_count(TO_HEAD, to).await?;
+
+    driver.press_nth(FROM_DEVICES, 0).await?;
+    driver.wait_count(FROM_HEAD, from).await?;
+
+    // And what it carries, which narrows the whole axis now rather than the
+    // machine's end of it. Everything this fixture publishes is MIDI, so it is
+    // the MIDI half that empties the side and the audio half that changes
+    // nothing — and a run where both presses did the same thing would be one
+    // press wearing two names.
+    driver.press_nth(FROM_MIDI, 0).await?;
+    driver.wait_count(FROM_HEAD, 0).await?;
+    driver.wait_count(TO_HEAD, to).await?;
+
+    driver.press_nth(FROM_MIDI, 0).await?;
+    driver.wait_count(FROM_HEAD, from).await?;
+
+    driver.press_nth(FROM_AUDIO, 0).await?;
+    driver.wait_count(FROM_HEAD, from).await?;
+    driver.press_nth(FROM_AUDIO, 0).await?;
+
+    // The far axis has a pair of its own, and the near one must not have moved
+    // it: two runs sharing a state would look right until somebody narrowed
+    // both.
+    driver.press_nth(TO_DEVICES, 0).await?;
+    driver.wait_count(TO_HEAD, 0).await?;
+    driver.wait_count(FROM_HEAD, from).await?;
+
+    driver.press_nth(TO_DEVICES, 0).await?;
+    driver.wait_count(TO_HEAD, to).await?;
+
+    driver.snapshot("matrix-device-filters").await?;
+
+    Ok(())
+}
