@@ -346,9 +346,9 @@ run-name > .name {
 // of it - written as that rather than as a number, so the two cannot drift and
 // the name can never crowd the mark.
 //
-// **The room the mark stands in.** Written after `.matrix-shade:has(channel)`,
-// which zeroes a cell's padding so a band reaches the edge of the colour - a
-// head has no band and does need the room, or its name runs under the mark.
+// **The room the mark stands in.** Written after the rule that zeroes a line
+// cell's padding so its band reaches the edge of the colour - a head has no band
+// and does need the room, or its name runs under the mark.
 //
 // Keyed on the slot and not on what is inside it: it was keyed on holding a
 // `<channel>`, and the moment the heading became the matrix's own element the
@@ -363,18 +363,6 @@ run-name > .name {
 
 
 // **A name that does not fit is read from its start, not from its middle.**
-// Centred, a name too long for its cell is cut at *both* ends, which takes the
-// beginning of the word as well as the end. Safe alignment centres what fits and
-// falls back to the start for what does not.
-//
-// Here rather than on `channel` itself: a device head wraps to several lines and
-// is set against the far edge of its column, and safe alignment on the base rule
-// pulled it back to the near one.
-.matrix-cell.matrix-name > channel:not(.graph-node),
-.matrix-cell.matrix-col > channel:not(.graph-node) {
-    justify-content: safe center;
-}
-
 // The switches of one group, held together. A run of them loose in the row
 // reads as one long run of equals; boxed, the reader is told there are two
 // questions here before reading either.
@@ -1208,9 +1196,18 @@ run-name > .name {
     }
 }
 
-.matrix-cell.matrix-shade:has(run-band),
-.matrix-cell.matrix-shade:has(channel),
-.matrix-cell.matrix-shade:has(> chain-slot) {
+// **A line gives up the cell's padding**, so the band inside it reaches the
+// edge of the run's colour and the colour reads as one rectangle rather than as
+// a band inset in a slightly different one. A head keeps its padding: it has no
+// band, and the room is where its mark stands.
+//
+// **Keyed on the slot, not on what is inside the cell.** This was three
+// `:has()` selectors asking whether the cell held a `run-band`, a `<channel>`
+// or a `chain-slot` — the last two of which the matrix has not drawn since it
+// stopped borrowing the mixer's elements, so two thirds of the rule was dead and
+// the live third would have died the same silent way the next time the band was
+// renamed. A cell's layout is its slot's, said once; see `Routing::line`.
+.matrix-cell.matrix-shade[data-slot="line"] {
     padding: 0;
 }
 
@@ -1218,7 +1215,6 @@ run-name > .name {
 // the colour. Its own would be a second rectangle inside the first, an input
 // height tall and inset by its padding, so a row would read as a block of colour
 // with a slightly different block of the same colour sitting in it.
-.matrix-cell.matrix-shade channel,
 .matrix-cell.matrix-shade run-band {
     background-color: transparent;
 }
