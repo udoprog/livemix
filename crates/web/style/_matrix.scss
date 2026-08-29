@@ -593,44 +593,33 @@
         cursor: pointer;
     }
 
-    // **The rail's own ground, under the tint, and that is what makes an effect
-    // look like one here.** A slot is drawn 8% of the pre/post-fader colour and
-    // nothing else — over the rail's sunken ground on a strip, and over the host
-    // channel's own colour in the matrix. Which meant 8% of a red over a colour
-    // somebody picked: the one cell in a run of names that is *not* a channel
-    // was the one cell you could not tell from a channel.
-    //
-    // So the ground is put back, and it is the rail's: an effect on a line of
-    // the matrix reads exactly as the same effect on the strip it runs on, which
-    // is the whole claim `chain-slot` is here to make.
-    background-color: $sunken-deep-color;
-
-    // The tint over that ground rather than instead of it. `_mix.scss` sets it
-    // with the `background` shorthand, which resets the colour underneath —
-    // hence an image, which layers, and hence the two selectors below carrying
-    // the same weight this rule does.
-    &.pre-fader,
-    &.post-fader {
-        background-color: $sunken-deep-color;
-    }
+    // **An opaque ground with the state mixed into it, not a tint over a well.**
+    // The slot took the rail's near-black ground and 12% of the pre/post-fader
+    // colour, which over a strip's own bright colour drew a near-black chip: the
+    // state was on it and could not be read. See `theme.wash`, which is how the
+    // desk lays an accent into a ground.
+    background-color: $background-color;
 
     &.pre-fader {
-        background-image: linear-gradient(
-            theme.alpha($danger-color, 12%),
-            theme.alpha($danger-color, 12%)
-        );
+        background-color: theme.wash($danger-color, 22%, $background-color);
     }
 
     &.post-fader {
-        background-image: linear-gradient(
-            theme.alpha($success-color, 12%),
-            theme.alpha($success-color, 12%)
-        );
+        background-color: theme.wash($success-color, 22%, $background-color);
     }
 
-    // Hovered as the rail's is, since the press it answers is the same one.
+    // Hovered as the rail's is, since the press it answers is the same one. The
+    // state rides along, or a chip would lose its colour under the hand.
     &:hover {
         background-color: $raised-color;
+    }
+
+    &.pre-fader:hover {
+        background-color: theme.wash($danger-color, 22%, $raised-color);
+    }
+
+    &.post-fader:hover {
+        background-color: theme.wash($success-color, 22%, $raised-color);
     }
 }
 
@@ -920,7 +909,11 @@
     @include port-colour;
 }
 
-.matrix-cell.matrix-shade:has(channel) {
+// A slot is a band as a channel's is, so it gives the cell's padding up too. Left
+// paying it, an effect's line held its ellipsis 4px inside the one every other
+// line draws, and the column of them stopped being a column.
+.matrix-cell.matrix-shade:has(channel),
+.matrix-cell.matrix-shade:has(> chain-slot) {
     padding: 0;
 }
 

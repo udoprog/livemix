@@ -761,6 +761,10 @@ pub async fn an_effects_slot_carries_the_rails_own_controls(
     driver.wait_count(IN_CHAIN, 1).await?;
     driver.wait_count(POWER, 2).await?;
 
+    // The slot on a coloured line is what the background and the ellipsis
+    // alignment are judged by, and neither is a thing an assertion can see.
+    driver.snapshot("routing-effect-slot").await?;
+
     // Engaged, and on until somebody says otherwise, which is what a plugin in
     // a chain means.
     ensure!(
