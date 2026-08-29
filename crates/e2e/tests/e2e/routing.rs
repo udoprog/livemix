@@ -330,17 +330,14 @@ const FROM_AUDIO_IN_GROUP: &str =
 const FROM_MIDI_IN_GROUP: &str =
     "[data-test='routing-filters'][data-axis='from'] [data-test='routing-from-midi']";
 
-/// **The signal switches are the devices switch's, and go when it goes.**
+/// The signal switches are always on the bar.
 ///
-/// What they narrow is what a device's endpoints carry, so a bar not showing
-/// devices has no line for them to decide. They are drawn beside `Dev` and only
-/// while it is on.
-///
-/// The desk's own ports and buses surviving the filter is covered by
-/// `the_signal_filter_leaves_this_desks_own_lines_alone`. This test is only
-/// about where the switches are.
+/// They were hidden with the devices switch for a while, on the grounds that
+/// what they narrow is what a device carries. That read as the pair going
+/// missing rather than as them belonging to it, so they stay put and the
+/// devices switch decides only devices.
 #[tracing::instrument(skip_all)]
-pub async fn the_signal_switches_ride_with_the_devices_switch(
+pub async fn the_signal_switches_stay_on_the_bar(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
@@ -350,37 +347,23 @@ pub async fn the_signal_switches_ride_with_the_devices_switch(
     driver.open_window("toolbar-routing").await?;
     driver.wait_count(MATRIX, 1).await?;
 
-    // A window nobody has narrowed shows every kind, so both switches are here
-    // and both are in the group for their own axis.
     driver.wait_count(FROM_AUDIO, 1).await?;
     driver.wait_count(FROM_MIDI, 1).await?;
     driver.wait_count(FROM_AUDIO_IN_GROUP, 1).await?;
     driver.wait_count(FROM_MIDI_IN_GROUP, 1).await?;
 
-    // **Devices off takes them with it.** This is the whole of the change: the
-    // pair is not a run of its own any more, it is part of what `Dev` draws.
+    // Devices off leaves them exactly where they were. This is the assertion
+    // that fails if anyone ties the pair back to the devices switch.
     driver.press_nth(FROM_DEVICES, 0).await?;
-    driver.wait_count(FROM_AUDIO, 0).await?;
-    driver.wait_count(FROM_MIDI, 0).await?;
-
-    // And it is one axis that lost them. The far side keeps its own pair, which
-    // is what says these follow the devices switch *of their own side* rather
-    // than a state the window holds once.
+    driver.wait_count(FROM_AUDIO, 1).await?;
+    driver.wait_count(FROM_MIDI, 1).await?;
     driver.wait_count(TO_AUDIO, 1).await?;
 
-    // Back on, and back with it: nothing about the pair was forgotten while it
-    // was not being drawn.
     driver.press_nth(FROM_DEVICES, 0).await?;
     driver.wait_count(FROM_AUDIO, 1).await?;
     driver.wait_count(FROM_MIDI, 1).await?;
 
-    // The far axis answers the same way round, so this is a rule about a group
-    // and not something written into the `From` one.
-    driver.press_nth(TO_DEVICES, 0).await?;
-    driver.wait_count(TO_AUDIO, 0).await?;
-    driver.wait_count(FROM_AUDIO, 1).await?;
-
-    driver.snapshot("routing-signal-with-devices").await?;
+    driver.snapshot("routing-signal-switches").await?;
 
     Ok(())
 }

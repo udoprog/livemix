@@ -584,6 +584,20 @@ fn spacer() -> Html {
     html! { <section class="matrix-cell" /> }
 }
 
+/// The band a run without a head leaves empty, in the run's own colour.
+///
+/// An expanded run has a head there and a collapsed one does not, so without
+/// this the two start at different edges and the expanded one reads as sticking
+/// out of the matrix.
+fn head_filler(run: &Run, class: &'static str) -> Html {
+    html! {
+        <section
+            class={classes!("matrix-cell", class, "matrix-shade")}
+            style={run.style.port_style()}
+        />
+    }
+}
+
 /// One effect, and everything a matrix needs to draw both sides of it.
 struct Effect {
     host: ChainHost,
@@ -1240,7 +1254,7 @@ impl Component for Routing {
                     {for destinations.iter().map(|run| if run.head {
                         self.column_head(ctx, run)
                     } else {
-                        html! { <>{for run.lines.iter().map(|_| spacer())}</> }
+                        html! { <>{for run.lines.iter().map(|_| head_filler(run, "matrix-col"))}</> }
                     })}
 
                     // Nothing stands over the ghost: it is not a run and has no
@@ -1309,7 +1323,7 @@ impl Component for Routing {
                                     {self.side_head(ctx, run)}
                                 }
                             } else {
-                                {run_cell()}
+                                {head_filler(run, "matrix-run")}
                             }
 
                             {self.side_line(ctx, run, line, index)}
@@ -2189,7 +2203,7 @@ impl Routing {
                     "matrix-cell",
                     "matrix-col",
                     "matrix-shade",
-                    run.head.then_some("matrix-shade-row"),
+                    "matrix-shade-row",
                     (index > 0).then_some("matrix-shade-column"),
                 )}
                 style={run.style.port_style()}
@@ -2238,7 +2252,7 @@ impl Routing {
                     "matrix-side",
                     "matrix-name",
                     "matrix-shade",
-                    run.head.then_some("matrix-shade-column"),
+                    "matrix-shade-column",
                     (index > 0).then_some("matrix-shade-row"),
                 )}
                 style={run.style.port_style()}
@@ -2895,34 +2909,10 @@ impl Routing {
             }
         };
 
-        // **The signal switches belong to the devices switch and are drawn with
-        // it.** They were a run of their own after every kind, so `Aud` and
-        // `MIDI` stood at the far end of the bar from `Dev` with three unrelated
-        // switches between — and what they narrow is what a *device's* endpoints
-        // carry. Beside `Dev` they read as the question they are: which half of
-        // the machine is worth showing.
-        //
-        // **And they go when it goes.** A bar not showing devices has no line
-        // for a signal to decide, so the two switches would sit there answering
-        // about nothing.
-        //
-        // That costs nothing now the pair only narrows devices. The desk's own
-        // ports and buses are unaffected either way.
-        //
-        // **Asked of `showing` and not of `shows`.** `shows` is the answer the
-        // user stored; `showing` is whether the switch is on the bar at all,
-        // which is the stored answer *and* the offering together. The claim
-        // being made here is about what is on screen beside the pair, so it is
-        // the drawn state it has to read. The two agree today, `Devices` being
-        // reachable on either axis — but read from `shows` this would one day
-        // draw the pair beside a devices switch that is not there, which is the
-        // defect this arrangement exists to avoid, one axis over.
-        let signals = |which: RoutingKind| {
-            let carry =
-                matches!(which, RoutingKind::Devices) && showing(kinds, axis, RoutingKind::Devices);
-
-            carry.then(|| html! { <>{for RoutingSignal::ALL.into_iter().map(&signal)}</> })
-        };
+        // Always drawn, not tied to the devices switch. They were hidden with
+        // it for a while, which read as the pair going missing rather than as
+        // them belonging to it.
+        let signals = || html! { <>{for RoutingSignal::ALL.into_iter().map(&signal)}</> };
 
         // **The way back out of a narrowing, at the head of the axis it
         // emptied.** A routing window is narrowed by a press on a name *in the
@@ -2982,9 +2972,8 @@ impl Routing {
                 {for RoutingKind::ALL
                     .into_iter()
                     .filter(|&which| offered(axis, which))
-                    .map(|which| html! {
-                        <>{kind(which)}{signals(which)}</>
-                    })}
+                    .map(kind)}
+                {signals()}
 
                 {clear}
             </div>
