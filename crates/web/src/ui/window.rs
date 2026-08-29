@@ -19,8 +19,8 @@ use yew::prelude::*;
 use crate::components::controllers;
 use crate::components::{
     AnalyzerConfig, Attack, Config, ConfigTarget, Confirm, Controllers, Dsp, DspView, FIRST_VIEW,
-    Feeding, Flow, GraphLinks, Inspector, Logs, MeterConfig, MidiMappings, MidiMonitor, Mix,
-    MixView, MixViewId, Plugins, PluginsMode, Raw, Release, Routing, Rta, RtaView, Rules, Section,
+    Feeding, Flow, Inspector, Logs, MeterConfig, MidiMappings, MidiMonitor, Mix, MixView,
+    MixViewId, Plugins, PluginsMode, Raw, Release, Routing, Rta, RtaView, Rules, Section,
     SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceView, Tracks,
 };
 use crate::error::{Error, ErrorSink, Message};
@@ -41,7 +41,6 @@ pub(crate) enum WindowKind {
     Plugins(ChainHost),
     Plugin(ChainHost, PluginId),
     Routing(RoutingFilter),
-    Graph(GraphFilter),
     Settings,
     Inspector,
     Rules(RulesFilter),
@@ -439,26 +438,21 @@ impl RoutingFilter {
     }
 }
 
-/// Which part of one side of the graph a links window is showing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct GraphFilter {
-    pub(crate) direction: Direction,
-    pub(crate) port: PortId,
-}
+/// **The glyph a side of the desk is known by**, wherever one is named away
+/// from the matrix: a run of strips in the mixer's own view, and the arrow on a
+/// rule saying which way it reaches.
+///
+/// The filter bar's own, rather than a second pair chosen to match: a port is
+/// drawn as the direction it runs in, and that is one picture per direction for
+/// the whole application. It used to be the patchbay window's icon, which is
+/// why it needed a name of its own once that window stopped existing.
+pub(crate) fn direction_icon(direction: Direction) -> &'static str {
+    let axis = match direction {
+        Direction::Input => RoutingAxis::From,
+        Direction::Output => RoutingAxis::To,
+    };
 
-impl GraphFilter {
-    /// The whole of one side, which is what the toolbar opens.
-    pub(crate) fn side(direction: Direction) -> Self {
-        Self {
-            direction,
-            port: PortId::EMPTY,
-        }
-    }
-
-    /// What one port is wired to out in the graph.
-    pub(crate) fn port(direction: Direction, port: PortId) -> Self {
-        Self { direction, port }
-    }
+    RoutingKind::Ports.icon(axis)
 }
 
 /// Which links a rules window is showing.
@@ -922,7 +916,7 @@ impl WindowKind {
             WindowKind::Dsp => (480.0, 640.0),
             WindowKind::Mix(_) => (1024.0, 720.0),
             WindowKind::Surface(_) => (720.0, 560.0),
-            WindowKind::Routing(_) | WindowKind::Graph(_) => (1024.0, 640.0),
+            WindowKind::Routing(_) => (1024.0, 640.0),
             WindowKind::Rules(_) => (640.0, 640.0),
             WindowKind::Inspector => (560.0, 720.0),
             WindowKind::Logs => (896.0, 560.0),
@@ -968,14 +962,6 @@ impl WindowKind {
             WindowKind::Controllers => AttrValue::Static("controllers"),
             WindowKind::Raw(target) => AttrValue::from(format!("raw:{}", raw_token(target))),
             WindowKind::Dsp => AttrValue::Static("dsp"),
-            WindowKind::Graph(graph) => AttrValue::from(format!(
-                "graph:{}:{}",
-                match graph.direction {
-                    Direction::Input => "in",
-                    Direction::Output => "out",
-                },
-                graph.port,
-            )),
             WindowKind::Routing(filter) => AttrValue::from(format!(
                 "routing:{}:{}:{}",
                 filter.from,
@@ -1009,9 +995,6 @@ impl WindowKind {
             WindowKind::Rules(rules) if rules != RulesFilter::All => {
                 Some(WindowKind::Rules(RulesFilter::All))
             }
-            WindowKind::Graph(graph) if !graph.port.is_empty() => {
-                Some(WindowKind::Graph(GraphFilter::side(graph.direction)))
-            }
             WindowKind::Raw(target) if target != api::RawTarget::Global => {
                 Some(WindowKind::Raw(api::RawTarget::Global))
             }
@@ -1025,7 +1008,6 @@ impl WindowKind {
             (WindowKind::Routing(_), WindowKind::Routing(_)) => true,
             (WindowKind::Rules(_), WindowKind::Rules(_)) => true,
             (WindowKind::Raw(_), WindowKind::Raw(_)) => true,
-            (WindowKind::Graph(a), WindowKind::Graph(b)) => a.direction == b.direction,
             (a, b) => a == b,
         }
     }
@@ -1033,10 +1015,6 @@ impl WindowKind {
     /// The dock a window belongs to when it is docked.
     fn default_dock(self) -> DockSide {
         match self {
-            WindowKind::Graph(graph) => match graph.direction {
-                Direction::Input => DockSide::Left,
-                Direction::Output => DockSide::Right,
-            },
             WindowKind::Mix(_)
             | WindowKind::Surface(_)
             | WindowKind::Routing(_)
@@ -1070,10 +1048,6 @@ impl WindowKind {
             WindowKind::Raw(_) => "circle-stack",
             WindowKind::Plugins(_) | WindowKind::Plugin(..) => "puzzle-piece",
             WindowKind::Routing(_) => "arrows-right-left",
-            WindowKind::Graph(graph) => match graph.direction {
-                Direction::Input => "arrow-right-end-on-rectangle",
-                Direction::Output => "arrow-right-start-on-rectangle",
-            },
             WindowKind::Settings => "cog-6-tooth",
         }
     }
@@ -1122,27 +1096,6 @@ impl WindowKind {
                 let name = ports.get(&port).map(|p| p.name.as_str()).unwrap_or("?");
 
                 AttrValue::from(l10n.msg(key, &args([("name", name)])))
-            }
-            WindowKind::Graph(graph) => {
-                let side = match graph.direction {
-                    Direction::Input => "window-graph-inputs",
-                    Direction::Output => "window-graph-outputs",
-                };
-
-                if graph.port.is_empty() {
-                    return l10n.text(side);
-                }
-
-                let ports = global.ports().borrow();
-                let name = ports
-                    .get(&graph.port)
-                    .map(|p| p.name.as_str())
-                    .unwrap_or("?");
-
-                AttrValue::from(l10n.msg(
-                    "window-graph-port",
-                    &args([("side", &*l10n.text(side)), ("name", name)]),
-                ))
             }
             WindowKind::Routing(filter) => {
                 if let Some((host, plugin_id)) = filter.effect {
@@ -1656,14 +1609,6 @@ impl StoredWindow {
 
                 (kind, None)
             }
-            WindowKind::Graph(graph) => {
-                port = (!graph.port.is_empty()).then(|| graph.port.to_string());
-
-                match graph.direction {
-                    Direction::Input => (StoredWindowKind::GraphInputs, None),
-                    Direction::Output => (StoredWindowKind::GraphOutputs, None),
-                }
-            }
             WindowKind::Routing(routing) => {
                 // An empty filter has to become `None` so the skip sees it;
                 // `into_window` reads an absent filter as the whole matrix.
@@ -1770,16 +1715,33 @@ impl StoredWindow {
                     ),
                 },
             ),
-            // An unparseable id leaves the window showing the whole side; see
+            // **A patchbay row comes back as the matrix that swallowed it.**
+            // The two windows are gone, but the rows are not: an arrangement
+            // saved before the merge names them, and a kind nothing answers for
+            // is a row dropped — which would cost somebody their workspace
+            // rather than one window of it.
+            //
+            // `RoutingFilter::port` already means what `GraphFilter::port`
+            // meant, down to which axis a side narrows: the Inputs patchbay
+            // narrowed to a port is the matrix narrowed to that source, and the
+            // Outputs patchbay to that destination. So the port survives the
+            // move and lands on the right axis without being reinterpreted.
+            //
+            // Two of them saved together both come back as the same unfiltered
+            // matrix, which is a duplicate rather than a problem: the workspace
+            // already drops the second row showing what the first does, and
+            // forgets it so it does not return on the next join.
+            //
+            // An unparseable id leaves the window showing the whole matrix; see
             // `StoredFilter`.
-            StoredWindowKind::GraphInputs => WindowKind::Graph(GraphFilter {
-                direction: Direction::Input,
-                port: self.port.and_then(|id| id.parse().ok()).unwrap_or_default(),
-            }),
-            StoredWindowKind::GraphOutputs => WindowKind::Graph(GraphFilter {
-                direction: Direction::Output,
-                port: self.port.and_then(|id| id.parse().ok()).unwrap_or_default(),
-            }),
+            StoredWindowKind::GraphInputs => WindowKind::Routing(RoutingFilter::port(
+                Direction::Input,
+                self.port.and_then(|id| id.parse().ok()).unwrap_or_default(),
+            )),
+            StoredWindowKind::GraphOutputs => WindowKind::Routing(RoutingFilter::port(
+                Direction::Output,
+                self.port.and_then(|id| id.parse().ok()).unwrap_or_default(),
+            )),
             StoredWindowKind::Routing => {
                 WindowKind::Routing(self.filter.unwrap_or_default().into_filter())
             }
@@ -1875,16 +1837,14 @@ impl DecodedLayout {
                 api::WindowId::new(1),
                 Window::opened(WindowKind::Mix(FIRST_VIEW)),
             )]),
-            true => HashMap::from([
-                (
-                    api::WindowId::new(1),
-                    Window::opened(WindowKind::Graph(GraphFilter::side(Direction::Input))),
-                ),
-                (
-                    api::WindowId::new(2),
-                    Window::opened(WindowKind::Graph(GraphFilter::side(Direction::Output))),
-                ),
-            ]),
+            // **One matrix, where a satellite used to come up with two
+            // patchbays.** A machine that is only a pair of ears and a pair of
+            // hands is opened on what it is for -- what is wired to what -- and
+            // that is now one window rather than the two halves of one.
+            true => HashMap::from([(
+                api::WindowId::new(1),
+                Window::opened(WindowKind::Routing(RoutingFilter::default())),
+            )]),
         };
 
         Self {
@@ -3608,9 +3568,6 @@ impl WindowManager {
                             .iter()
                             .any(|p| p.id == plugin)
                 }
-                WindowKind::Graph(graph) => {
-                    !graph.port.is_empty() && ports.get(&graph.port).is_none()
-                }
                 // A rule can go the way a port can.
                 WindowKind::Rules(RulesFilter::Port(port)) => ports.get(&port).is_none(),
                 WindowKind::Rules(RulesFilter::Link(link)) => {
@@ -3889,18 +3846,6 @@ impl WindowManager {
                     // This window's own, not the kind's: how much of the graph
                     // each routing window draws is its own answer.
                     onkinds={link.callback(move |kinds| Msg::SetRoutingKinds(id, kinds))}
-                    open={Rc::new(ui.routing_open.clone())}
-                    onopen={self.window_routing_open(ctx, id)}
-                    onwebsocketerror={ctx.props().onwebsocketerror.clone()}
-                />
-            },
-            WindowKind::Graph(graph) => html! {
-                <GraphLinks
-                    ready={ctx.props().ready}
-                    direction={graph.direction}
-                    filter_port={graph.port}
-                    // The patchbay opens its ports out of the same set the
-                    // routing matrix opens its runs from.
                     open={Rc::new(ui.routing_open.clone())}
                     onopen={self.window_routing_open(ctx, id)}
                     onwebsocketerror={ctx.props().onwebsocketerror.clone()}
@@ -4479,11 +4424,28 @@ impl WindowManager {
     fn window_tools(&self, ctx: &Context<Self>, id: WindowKind) -> Html {
         let link = ctx.link();
 
-        // A links window says what is connected; the rules window says what
-        // asked for it. Reached from here because the matrix is where a cell held
-        // by a rule is noticed.
-        if let WindowKind::Graph(graph) = id {
-            let rules = WindowKind::Rules(RulesFilter::port(graph.port));
+        // **The matrix says what is connected; the rules window says what asked
+        // for it.** Reached from here because the matrix is where a cell held by
+        // a rule is noticed — which used to be true of the patchbay's titlebar
+        // and is now true of the one window that draws those cells.
+        //
+        // The rules of whichever port the window is narrowed to, or all of them
+        // where it is narrowed to nothing: `RulesFilter::port` reads an empty
+        // port as everything, so the two cases are one call rather than a
+        // branch. A narrowing to a bus or an effect names no port and so asks
+        // for all, which is right — a rule is written against a port.
+        if let WindowKind::Routing(filter) = id {
+            let port = match filter.from.is_empty() {
+                true => filter.to,
+                false => filter.from,
+            };
+
+            let rules = WindowKind::Rules(RulesFilter::port(port));
+
+            // Kept in the titlebar as well as in the filter run, where the
+            // matrix now draws its own: this is the press every filtered window
+            // carries, and dropping it here would single this one window out
+            // of a vocabulary the whole workspace shares.
             let clear = id
                 .unfiltered()
                 .map(|whole| self.clear_filter(ctx, id, whole));
@@ -6471,11 +6433,11 @@ mod tests {
 
     use super::{
         Attack, ConfigTarget, DEFAULT_DOCK_PERCENT, DecodedLayout, DockSide, DspView, FIRST_VIEW,
-        GraphFilter, OldRoutingSide, Opened, Release, ResizeEdges, RoutingFilter, RoutingSide,
-        RulesFilter, Section, SettingsTab, SurfaceId, WINDOW_VERSION, WinUi, Window, WindowKind,
-        bring_to_front, centered, contained, decode_dock, decode_layout, decode_window,
-        dock_insertion_index, dock_window_at, encode_dock, encode_layout, encode_window,
-        order_in_stack, resized, resized_dock, resized_stack, sort_for_render, stack_shares,
+        OldRoutingSide, Opened, Release, ResizeEdges, RoutingFilter, RoutingSide, RulesFilter,
+        Section, SettingsTab, SurfaceId, WINDOW_VERSION, WinUi, Window, WindowKind, bring_to_front,
+        centered, contained, decode_dock, decode_layout, decode_window, dock_insertion_index,
+        dock_window_at, encode_dock, encode_layout, encode_window, order_in_stack, resized,
+        resized_dock, resized_stack, sort_for_render, stack_shares,
     };
 
     /// A stored payload, as the column holds it. Written as JSON because that is
@@ -6502,23 +6464,64 @@ mod tests {
         decode_window(&encode_window(window).unwrap()).unwrap()
     }
 
-    /// The port a graph window is narrowed to has to survive its row, or a
-    /// workspace holding both it and the unfiltered window restores two copies of
-    /// the same one.
+    /// **A patchbay row comes back as the matrix that swallowed it**, on the
+    /// axis that side used to be. The windows are gone; the rows are not, and a
+    /// kind nothing answers for is a row dropped — which costs somebody their
+    /// whole workspace rather than one window of it.
+    ///
+    /// Read the port off the axis rather than off the kind, because that is the
+    /// half a rename could quietly get wrong: an Inputs patchbay narrowed to a
+    /// port is that port as a *source*, and putting it on `to` would silently
+    /// show the matrix narrowed to the wrong end of the desk.
     #[test]
-    fn a_window_row_keeps_which_port_a_graph_window_is_showing() {
-        for kind in [
-            WindowKind::Graph(GraphFilter::side(Direction::Input)),
-            WindowKind::Graph(GraphFilter::port(Direction::Input, PortId::new(4))),
-        ] {
-            let stored = roundtrip(&Window {
-                kind,
-                ui: window(),
-                open: true,
-            });
+    fn a_patchbay_row_comes_back_as_the_matrix() {
+        let port = PortId::new(4);
 
-            assert_eq!(stored.kind, kind);
-        }
+        // A row of that vintage. The envelope comes from the current encoder
+        // and only the `kind` is of the old spelling, so this tests the
+        // migration rather than a hand-written payload's fidelity — a row
+        // missing a field the encoder now writes would fail for the wrong
+        // reason and prove nothing about the kind.
+        let envelope = encode_window(&Window {
+            kind: WindowKind::Tracks,
+            ui: window(),
+            open: true,
+        })
+        .and_then(|value| value.to_json())
+        .expect("a window payload is JSON");
+
+        assert!(
+            envelope.contains("\"kind\":\"tracks\""),
+            "the kind is not spelled as expected: {envelope}"
+        );
+
+        let row = |kind: &str, port: Option<PortId>| {
+            let swap = match port {
+                Some(port) => format!("\"kind\":\"{kind}\",\"port\":\"{port}\""),
+                None => format!("\"kind\":\"{kind}\""),
+            };
+
+            let json = envelope.replace("\"kind\":\"tracks\"", &swap);
+            decode_window(&stored(&json)).expect("a patchbay row still decodes")
+        };
+
+        assert_eq!(
+            row("graph-inputs", Some(port)).kind,
+            WindowKind::Routing(RoutingFilter::port(Direction::Input, port)),
+        );
+
+        assert_eq!(
+            row("graph-outputs", Some(port)).kind,
+            WindowKind::Routing(RoutingFilter::port(Direction::Output, port)),
+        );
+
+        // Unfiltered, both sides are the whole matrix — which is a duplicate
+        // rather than a problem: the workspace drops the second row showing
+        // what the first does, and forgets it so it does not come back.
+        let whole = WindowKind::Routing(RoutingFilter::default());
+
+        assert_eq!(row("graph-inputs", None).kind, whole);
+        assert_eq!(row("graph-outputs", None).kind, whole);
     }
 
     /// **Every keyed row a raw window can be aimed at survives its row.**
@@ -6919,7 +6922,7 @@ mod tests {
             WindowKind::Rta,
             WindowKind::Settings,
             WindowKind::Routing(RoutingFilter::default()),
-            WindowKind::Graph(GraphFilter::side(Direction::Input)),
+            WindowKind::Rules(RulesFilter::All),
             WindowKind::Tracks,
         ] {
             assert!(!id.default_ui().floating);
@@ -6942,21 +6945,15 @@ mod tests {
             assert_eq!(id.default_ui().dock, DockSide::Center);
         }
 
-        // The two sides of the graph are the one exception: the patchbay reads
-        // across the workspace in the direction the signal travels, so inputs
-        // open left and outputs right.
+        // The two side docks used to be the patchbay's, reading across the
+        // workspace in the direction the signal travels. One matrix draws that
+        // direction along its own axes instead, so it opens centre with
+        // everything else that is read rather than glanced at.
         assert_eq!(
-            WindowKind::Graph(GraphFilter::side(Direction::Input))
+            WindowKind::Routing(RoutingFilter::default())
                 .default_ui()
                 .dock,
-            DockSide::Left,
-        );
-
-        assert_eq!(
-            WindowKind::Graph(GraphFilter::side(Direction::Output))
-                .default_ui()
-                .dock,
-            DockSide::Right,
+            DockSide::Center,
         );
 
         for id in [WindowKind::Rta, WindowKind::Settings] {

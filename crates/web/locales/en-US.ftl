@@ -17,10 +17,6 @@ toolbar-mixers = Every mixer there is, open or not: show one, recolour it, unmak
 toolbar-add-mix = Make a mixer showing everything, to narrow into a tab of its own
 toolbar-settings = Settings: everything about livemix that is set rather than mixed
 toolbar-routing = Routing: how the ports and buses are wired to each other through buses
-# The two sides of the patchbay, which is one question asked both ways round, so
-# it is worded both ways round: same verb, ends swapped.
-toolbar-graph-inputs = Inputs: what the rest of the graph feeds into livemix
-toolbar-graph-outputs = Outputs: what livemix feeds back out into the graph
 
 # The one menu the windows above are opened from. The names here are what is
 # opened; the hints beside them (the `toolbar-*` lines) are what it is for.
@@ -1222,9 +1218,6 @@ midi-reattach = Point these at
 window-routing-port = Routing: { $direction } { $name }
 window-routing-bus = Routing: { $name }
 window-routing-effect = Routing: { $kind } on { $host }
-window-graph-inputs = Inputs
-window-graph-outputs = Outputs
-window-graph-port = { $side }: { $name }
 window-settings = Settings
 window-config = Edit
 window-config-target = Edit: { $name }
@@ -1472,12 +1465,6 @@ routing-effect-menu = Everything else about this effect
 routing-key-tap = Key taken from
 routing-key-tap-hint = Where on the source strip this detector listens
 routing-in-chain-hint = Whether the strip carries on with what this effect produced. Off, the effect still runs and its outputs still go where they are tapped, and the strip carries on with what it was carrying.
-graph-filter-port = Show only this port
-graph-no-ports = No ports available
-graph-backend-unknown = Unknown backend
-graph-add = What goes here
-graph-add-controller = Controller
-graph-carried = This channel carries { $count } links
 # The way from a row of the patchbay to what the device behind it actually says
 # about itself. It opens the inspector already narrowed to that device, by a
 # rule naming it, which is the rule a link to it would be made of.
@@ -1490,10 +1477,6 @@ graph-signals-midi = MIDI
 # already as short as it goes, so it is written out.
 graph-signals-audio-short = Aud
 graph-signals-midi-short = MIDI
-# The way back out of a narrowing, in the run of filters rather than only in the
-# titlebar: what narrows a patchbay is a press on a name in the grid, so the
-# press that undoes it stands with the other controls saying what is on show.
-graph-clear-filter = Show every port again
 
 graph-inspect = What this device publishes, and a rule that names it
 graph-inspect-none = Nothing to inspect: this device publishes no name, so there is nothing a rule could be written against

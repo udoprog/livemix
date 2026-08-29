@@ -268,18 +268,6 @@ pub(crate) fn cell_over(
     out
 }
 
-/// How many links are written on one channel of one livemix port.
-pub(crate) fn carried(
-    graph_links: &BTreeMap<GraphLinkId, GraphLink>,
-    port: PortId,
-    channel: u32,
-) -> usize {
-    graph_links
-        .values()
-        .filter(|gl| gl.port == port && gl.channel == channel)
-        .count()
-}
-
 /// The colour one run of rows is drawn in — a node's ports, or a backend's
 /// nodes — as the [`Style`] every name cell in a matrix is shaded from.
 ///
@@ -347,52 +335,9 @@ pub(crate) fn backend_group(node: &GraphNode) -> (usize, &str) {
 }
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use api::{AudioBackendKind, GlobalId, GraphNode};
 
-    use api::{AudioBackendKind, GlobalId, GraphLinkId, GraphNode, PortId, Rule};
-
-    use super::{backend_group, carried};
-    use crate::state::GraphLink;
-
-    /// **A channel that picked up five links has to be able to say so**, since
-    /// nothing else in the matrix does: five patching attempts that each left one
-    /// behind looked exactly like one link that was meant to be there.
-    #[test]
-    fn a_channel_counts_what_is_written_on_it() {
-        let port = PortId::new(1);
-        let other = PortId::new(2);
-
-        let link = |at: u64, port, channel| {
-            (
-                GraphLinkId::new(at),
-                GraphLink {
-                    port,
-                    channel,
-                    rule: Rule::equals("node.name", "a-device"),
-                    enabled: true,
-                },
-            )
-        };
-
-        let links = BTreeMap::from([
-            link(1, port, 0),
-            link(2, port, 0),
-            link(3, port, 0),
-            // The other side of the same stereo port, which is a channel of its
-            // own and must not be counted here.
-            link(4, port, 1),
-            // And another port entirely.
-            link(5, other, 0),
-        ]);
-
-        assert_eq!(carried(&links, port, 0), 3);
-        assert_eq!(carried(&links, port, 1), 1);
-        assert_eq!(carried(&links, other, 0), 1);
-
-        // A channel nothing is written on carries nothing, which is what keeps
-        // the badge off every column of an empty matrix.
-        assert_eq!(carried(&links, other, 1), 0);
-    }
+    use super::backend_group;
 
     /// A node published by `backend`, or by nothing at all where it is `None`.
     fn node(backend: Option<&str>) -> GraphNode {

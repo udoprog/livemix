@@ -1027,12 +1027,12 @@ pub async fn midi_ports_are_their_own_rows_and_can_be_filtered_to(
     _: &mut Session,
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
-    driver.open_window(GRAPH_INPUTS).await?;
+    driver.open_window(MATRIX).await?;
 
-    // The bridge publishes several devices, and each of their ports is a row of
-    // its own rather than one row saying `Midi-Bridge`.
+    // The bridge publishes several devices, and each of their ports is a line of
+    // its own rather than one line saying `Midi-Bridge`.
     let all = driver.find_all(By::Css(SOURCE_ROW)).await?.len();
-    ensure!(all > 1, "the graph side drew {all} rows");
+    ensure!(all > 1, "the machine drew {all} lines on the row axis");
 
     // **Two toggles and not a three-way choice**, so both are on to begin with
     // and narrowing is switching the *other* one off. Audio off leaves MIDI, and
@@ -1040,8 +1040,8 @@ pub async fn midi_ports_are_their_own_rows_and_can_be_filtered_to(
     // this side is one of its endpoints.
     driver.find_one_by(SIGNALS_AUDIO).await?.click().await?;
     let midi = driver.find_all(By::Css(SOURCE_ROW)).await?.len();
-    ensure!(midi > 0, "narrowed to MIDI the side drew nothing");
-    ensure!(midi < all, "narrowed to MIDI the side drew every row");
+    ensure!(midi > 0, "narrowed to MIDI the axis drew nothing");
+    ensure!(midi < all, "narrowed to MIDI the axis drew every line");
 
     // Audio back on and MIDI off, which is *fewer* than everything: the filter
     // reads the port rather than passing everything through, and the two answer
@@ -1068,26 +1068,42 @@ pub async fn midi_ports_are_their_own_rows_and_can_be_filtered_to(
     Ok(())
 }
 
-/// The run against the first row this control narrows, which is where every
-/// matrix's filters stand now.
-const SIGNALS_AUDIO: &str = "[data-window^='graph:in'] [data-test='graph-signals-audio']";
-const SIGNALS_MIDI: &str = "[data-window^='graph:in'] [data-test='graph-signals-midi']";
+/// The run at the head of the axis this control narrows. On the row axis, since
+/// the merged matrix filters each side on its own and these tests are about what
+/// the machine offers *into* this desk.
+const SIGNALS_AUDIO: &str = "[data-window^='routing:'] [data-test='routing-from-audio']";
+const SIGNALS_MIDI: &str = "[data-window^='routing:'] [data-test='routing-from-midi']";
 
-/// The press that folds a node in the patchbay into the one row it is, and opens
-/// it back out. Only the live ones: a node publishing a single port has nothing
-/// to fold and carries the press greyed, so an index taken over all of them
-/// would as often as not be pressing an inert one.
-const NODE_OPEN: &str = "[data-window^='graph:in']      [data-test='routing-open'][data-axis='node']:not([aria-disabled])";
+/// The press that folds a device into the one line it is, and opens it back out.
+/// Only the live ones: a device publishing a single port has nothing to fold and
+/// carries the press greyed, so an index taken over all of them would as often
+/// as not be pressing an inert one.
+///
+/// Found by the band it stands in rather than by the press: the merged matrix
+/// draws the same `routing-open` on every run of both axes, so what tells a
+/// device's from a strip's is the run it belongs to.
+const NODE_OPEN: &str = "[data-window^='routing:'] \
+                         [data-test='routing-actions'][data-axis='from'][data-kind='device'] \
+                         [data-test='routing-open']:not([aria-disabled])";
 
-/// The two windows a graph port is wired from, one per side of the desk.
-const GRAPH_INPUTS: &str = "toolbar-graph-inputs";
-const GRAPH_OUTPUTS: &str = "toolbar-graph-outputs";
+/// The one window a graph port is wired from. It was two — the desk's two sides
+/// were two patchbays — and both open the same matrix now; see `TODO.md` item
+/// 30.
+const MATRIX: &str = "toolbar-routing";
 
-/// One row of either, which is one port out in the graph. Scoped to its own
-/// window, because both are open at once by the end of the test and a row read
-/// off the document would be either of them.
-const SOURCE_ROW: &str = "[data-window^='graph:in'] [data-test='graph-row']";
-const DESTINATION_ROW: &str = "[data-window^='graph:out'] [data-test='graph-row']";
+/// One line of the machine's, which is one port out in the graph. **Scoped by
+/// axis, which is what used to be said by which window it was in**: the two
+/// patchbays are one matrix, so a device feeding this desk is a row and a device
+/// this desk feeds is a column, and a selector naming neither would count both.
+///
+/// And scoped to `device`, so these stay counts of what the *machine* publishes.
+/// livemix's own ports stand on both axes too now, and the signal filter narrows
+/// the whole of an axis rather than the external half of it — so an unscoped
+/// count would move for reasons that have nothing to do with the bridge.
+const SOURCE_ROW: &str = "[data-window^='routing:'] \
+                          [data-test='routing-line'][data-axis='from'][data-kind='device']";
+const DESTINATION_ROW: &str = "[data-window^='routing:'] \
+                               [data-test='routing-line'][data-axis='to'][data-kind='device']";
 
 /// The press that makes a MIDI channel rather than an audio one: the other kind
 /// is a right-click away, on the same button.
@@ -1108,11 +1124,11 @@ pub async fn a_midi_node_folds_away_and_comes_back(
     _: &mut Session,
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
-    driver.open_window(GRAPH_INPUTS).await?;
+    driver.open_window(MATRIX).await?;
 
     // Opened as it comes: a node with ports to fold is drawn as a row per port.
     let all = driver.find_all(By::Css(SOURCE_ROW)).await?.len();
-    ensure!(all > 1, "the graph side drew {all} rows");
+    ensure!(all > 1, "the machine drew {all} lines on the row axis");
 
     driver.press_nth(NODE_OPEN, 0).await?;
 
@@ -1175,20 +1191,25 @@ pub async fn a_peers_ports_are_drawn_on_both_sides(
     driver.find_one_by(ADD).await?.click().await?;
     wait_peer_state(driver, "connected").await?;
 
-    // What the far end sends, which is one of its outputs: drawn on the side
+    // **One window now, and the two sides are its two axes.** This used to open
+    // a patchbay per side, which is what told a source row from a destination
+    // one; the claim is the same and it is read off `data-axis` instead. Both
+    // are asserted against the one matrix, so a peer drawn on only one axis
+    // fails here exactly as it did when that meant an empty window.
+    driver.open_window(MATRIX).await?;
+
+    // What the far end sends, which is one of its outputs: drawn on the axis
     // that takes signal in.
-    driver.open_window(GRAPH_INPUTS).await?;
     driver.wait_count(SOURCE_ROW, 1).await?;
     let source = one_row(driver, SOURCE_ROW).await?;
 
-    // And what it accepts, which is one of its inputs: drawn on the side that
+    // And what it accepts, which is one of its inputs: drawn on the axis that
     // sends signal out.
-    driver.open_window(GRAPH_OUTPUTS).await?;
     driver.wait_count(DESTINATION_ROW, 1).await?;
     let destination = one_row(driver, DESTINATION_ROW).await?;
 
-    // One box, not two: a peer is one node in the patchbay, exactly as an
-    // interface is — and it stands on *both* sides, which is what says the two
+    // One box, not two: a peer is one device on the matrix, exactly as an
+    // interface is — and it stands on *both* axes, which is what says the two
     // directions of what it offers were read the right way round.
     assert_eq!(source, destination, "the two rows named two peers");
     assert!(!source.is_empty(), "the row named no peer at all");

@@ -411,6 +411,21 @@ fn signal_of(port: &GraphPort) -> Signal {
     }
 }
 
+/// **Which side of the desk a port line stands for**, written on the cell.
+///
+/// Not decoration and not only for tests: a port stands on both axes now, so
+/// `data-axis` no longer answers what a port *is*. A line on the column axis is
+/// an output being delivered to, or an input being fed by the machine, and
+/// nothing else on the cell tells those apart — which is a thing anybody reading
+/// the matrix has to be able to do, and a thing an assertion about one of them
+/// silently stops doing once it can match the other.
+fn side_name(side: Direction) -> &'static str {
+    match side {
+        Direction::Input => "input",
+        Direction::Output => "output",
+    }
+}
+
 /// An empty cell in the column of run heads, and one in the column of names.
 fn run_cell() -> Html {
     html! { <section class="matrix-cell matrix-run" /> }
@@ -1503,10 +1518,13 @@ impl Routing {
                 kind: RunKind::Device,
                 name,
                 style,
-                // A head names what its lines cannot name for themselves, so a
-                // device drawn as one line has none: that line already says the
-                // device's own name.
-                head: lines.len() > 1,
+                // **A head names what its lines cannot name for themselves.**
+                // Opened, the lines are port names and the head is the only
+                // thing saying whose ports they are — which includes a device
+                // publishing exactly one port, since that arrives opened too and
+                // would otherwise be a bare port name belonging to nobody.
+                // Collapsed, the one line already says the device.
+                head: opened,
                 // There is no window narrowed to one device: what a device is
                 // wired to is this matrix, and narrowing to it would be the same
                 // matrix with one row.
@@ -1996,6 +2014,7 @@ impl Routing {
                 data-test="routing-line"
                 data-axis="to"
                 data-kind={self.line_kind(run, line)}
+                data-side={line.side.map(side_name)}
             >
                 if let Some(slot) = line.slot {
                     {self.slot(ctx, slot, &line.label, true)}
@@ -2042,6 +2061,7 @@ impl Routing {
                 data-test="routing-line"
                 data-axis="from"
                 data-kind={self.line_kind(run, line)}
+                data-side={line.side.map(side_name)}
             >
                 if let Some(slot) = line.slot {
                     {self.slot(ctx, slot, &line.label, false)}
@@ -2098,6 +2118,10 @@ impl Routing {
                 {style}
                 data-test="routing-actions"
                 data-axis={axis.test()}
+                // Which side of the desk the run is, where it is one of this
+                // desk's ports: a port stands on both axes, so the axis alone
+                // no longer says what the run is. See `side_name`.
+                data-side={run.lines.first().and_then(|line| line.side).map(side_name)}
                 // The kind as well, since the presses are found by the run they
                 // belong to and a bus stands on both axes: one thing is one
                 // press wherever it stands, and the axis alone cannot tell two

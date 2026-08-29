@@ -43,7 +43,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::Closure;
 use yew::prelude::*;
 
-use crate::components::{GraphLinks, Inspector, Routing, Rules};
+use crate::components::{Inspector, Routing, Rules};
 use crate::error::ErrorSink;
 use crate::state::{Entry, Fader, Global, GlobalSamples, Port};
 
@@ -52,7 +52,11 @@ pub(crate) fn demo(name: &str) -> Option<Html> {
     match name {
         "routing" => Some(html! { <RoutingDemo /> }),
         "rules" => Some(html! { <RulesDemo /> }),
-        "patchbay" => Some(html! { <PatchbayDemo /> }),
+        // **The same demo under both names.** The patchbay is the routing
+        // matrix now, so a page asking for one gets the other -- kept as a
+        // second name rather than removed because the help prose still writes
+        // the fence that way, and rewriting that prose is its own pass.
+        "patchbay" => Some(html! { <RoutingDemo /> }),
         "inspector" => Some(html! { <InspectorDemo /> }),
         _ => None,
     }
@@ -404,20 +408,6 @@ fn RoutingDemo() -> Html {
 #[function_component]
 fn RulesDemo() -> Html {
     html! { <Bench><Rules /></Bench> }
-}
-
-/// The patchbay, on the same desk: what the graph is wired to livemix's inputs,
-/// and the one window a rule's answer actually shows up in.
-#[function_component]
-fn PatchbayDemo() -> Html {
-    html! {
-        <Bench>
-            <GraphLinks
-                ready={true}
-                direction={Direction::Input}
-                onwebsocketerror={Callback::noop()} />
-        </Bench>
-    }
 }
 
 /// Every node on the demo graph, with the properties each carries — which is

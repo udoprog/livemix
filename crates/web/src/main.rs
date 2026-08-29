@@ -17,7 +17,7 @@ mod wheel;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
-use api::{BusId, ConfigKey, Direction, PortId, SessionId, TutorialConfig};
+use api::{BusId, ConfigKey, PortId, SessionId, TutorialConfig};
 use musli_web::web03::prelude::*;
 use tracing::Level;
 use tracing_subscriber::{Registry, layer::SubscriberExt};
@@ -29,7 +29,7 @@ use crate::l10n::{L10n, Locale, args};
 use crate::state::{Change, Entry, GlobalTimings, Listener, use_changes};
 use crate::theme::ThemeConfig;
 use crate::ui::{
-    Carried, Carry, ContextMenu, ErrorBox, GraphFilter, LanguageSelector, OpenWindows, PortalHost,
+    Carried, Carry, ContextMenu, ErrorBox, LanguageSelector, OpenWindows, PortalHost,
     Press, RoutingFilter, SessionSelector, Ticker, WindowKind, WindowManager,
 };
 
@@ -3096,31 +3096,22 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                         {window_entry(WindowKind::Tracks, "window-tracks", "toolbar-tracks")}
                     </menu-group>
 
-                    // **Routing is its own section**, and it is the one section
-                    // here with an order that means something: what the graph
-                    // sends in, what livemix does with it, where it goes out.
-                    // Read down, it is the path a signal takes through the
-                    // machine, which is the same reading the two sides of the
-                    // patchbay are docked left and right to give. A sidechain is
-                    // wiring too — it is where a detector listens and where an
-                    // effect's second output is delivered — so it belongs to
-                    // this question rather than beside the settings.
+                    // **Routing is its own section, and it is one row.** It was
+                    // three — the graph coming in, what livemix does with it,
+                    // the graph going out — read down as the path a signal takes
+                    // through the machine. That reading is not lost: it is what
+                    // the merged matrix's own axes are ordered by, which is a
+                    // better place for it than a menu, since the matrix can show
+                    // the whole path at once where the menu could only list the
+                    // three windows it was cut into. A sidechain is wiring too,
+                    // so it belongs to this question rather than beside the
+                    // settings.
                     <menu-label>{l10n.text("windows-routing")}</menu-label>
                     <menu-group>
-                        {window_entry(
-                            WindowKind::Graph(GraphFilter::side(Direction::Input)),
-                            "window-graph-inputs",
-                            "toolbar-graph-inputs",
-                        )}
                         {window_entry(
                             WindowKind::Routing(RoutingFilter::default()),
                             "window-routing",
                             "toolbar-routing",
-                        )}
-                        {window_entry(
-                            WindowKind::Graph(GraphFilter::side(Direction::Output)),
-                            "window-graph-outputs",
-                            "toolbar-graph-outputs",
                         )}
                     </menu-group>
 

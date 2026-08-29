@@ -9,7 +9,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{Flow, auto_color, controllers};
-use crate::ui::{GraphFilter, WindowKind};
+use crate::ui::direction_icon;
 
 use crate::l10n::L10n;
 use crate::stored::is_default;
@@ -45,7 +45,7 @@ impl Group {
     /// The icon this run of strips is known by, wherever it is named.
     pub(crate) fn icon(self) -> &'static str {
         match self {
-            Group::Ports(direction) => WindowKind::Graph(GraphFilter::side(direction)).icon(),
+            Group::Ports(direction) => direction_icon(direction),
             // Sources summed into one signal, which is the whole of what a bus
             // is.
             Group::Buses => "square-3-stack-3d",

@@ -17,9 +17,7 @@ use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
 use crate::state::{BusInput, Change, Fader, Listener};
-use crate::ui::{
-    Carry, ContextMenu, GraphFilter, OpenWindows, Over, RoutingFilter, RulesFilter, WindowKind,
-};
+use crate::ui::{Carry, ContextMenu, OpenWindows, Over, RoutingFilter, RulesFilter, WindowKind};
 use crate::wheel::Notch;
 
 const MAX: u32 = gain::FADER_MAX;
@@ -186,22 +184,23 @@ impl StripTarget {
     fn routes(self) -> Option<WindowKind> {
         match self {
             StripTarget::Port(direction, id) => {
-                Some(WindowKind::Graph(GraphFilter::port(direction, id)))
+                Some(WindowKind::Routing(RoutingFilter::port(direction, id)))
             }
-            StripTarget::Send(_, port) => {
-                Some(WindowKind::Graph(GraphFilter::port(Direction::Input, port)))
-            }
+            StripTarget::Send(_, port) => Some(WindowKind::Routing(RoutingFilter::port(
+                Direction::Input,
+                port,
+            ))),
             StripTarget::Bus(id) => Some(WindowKind::Routing(RoutingFilter::bus(id))),
             StripTarget::Dca(_) => None,
             // A route's wiring is the far end's, which is where everything else
             // about it already points.
             StripTarget::BusOut(bus, port, flow) => Some(match flow {
-                Flow::Sends => WindowKind::Graph(GraphFilter::port(Direction::Output, port)),
+                Flow::Sends => WindowKind::Routing(RoutingFilter::port(Direction::Output, port)),
                 Flow::Receives => WindowKind::Routing(RoutingFilter::bus(bus)),
             }),
             StripTarget::Direct(from, to, flow) => Some(match flow {
-                Flow::Sends => WindowKind::Graph(GraphFilter::port(Direction::Output, to)),
-                Flow::Receives => WindowKind::Graph(GraphFilter::port(Direction::Input, from)),
+                Flow::Sends => WindowKind::Routing(RoutingFilter::port(Direction::Output, to)),
+                Flow::Receives => WindowKind::Routing(RoutingFilter::port(Direction::Input, from)),
             }),
         }
     }

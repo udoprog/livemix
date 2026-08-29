@@ -14,7 +14,7 @@ use crate::components::midi_devices;
 use crate::components::{Channel, Inspector, Note, SampleSource};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, GraphLink, Listener};
-use crate::ui::{GraphFilter, Help, OpenWindows, RulesFilter, WindowKind};
+use crate::ui::{Help, OpenWindows, RulesFilter, WindowKind, direction_icon};
 
 /// What one rule in this window *is*.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -409,10 +409,10 @@ impl Rules {
         );
 
         // The channel is drawn as the strip draws it, which strip a rule is on being
-        // the first thing to know. The arrow is the links window's own for that
-        // side, with the direction in words beside it: a rule on an input reaches
-        // graph outputs.
-        let arrow = WindowKind::Graph(GraphFilter::side(direction)).icon();
+        // the first thing to know. The arrow is the one that side of the desk is
+        // drawn by everywhere, with the direction in words beside it: a rule on
+        // an input reaches graph outputs.
+        let arrow = direction_icon(direction);
 
         html! {
             <div class={classes!("rows", "rules-section", (!present).then_some("absent"))}>

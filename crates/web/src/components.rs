@@ -56,9 +56,6 @@ pub(crate) use self::mix_view::{
 mod routing;
 pub(crate) use self::routing::Routing;
 
-mod graph_links;
-pub(crate) use self::graph_links::GraphLinks;
-
 /// What both matrices read the graph through; see the module's own note.
 pub(crate) mod graph;
 

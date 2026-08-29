@@ -641,7 +641,7 @@ pub async fn the_patchbay_reaches_the_inspector_by_a_rule(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    let inspect = format!("{PATCHBAY_DEMO} [data-test='graph-inspect']");
+    let inspect = format!("{PATCHBAY_DEMO} [data-test='routing-inspect']");
     let filter = "[data-test='inspector-filter']";
 
     driver.wait_page("page-mix").await?;
@@ -694,35 +694,50 @@ pub async fn the_patchbay_reaches_the_inspector_by_a_rule(
 /// The patchbay demo, and the two states of a cell this test is about.
 const PATCHBAY_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay']";
 
-/// Its two axes, and what each of them is read by: livemix's own ports across
+/// Its two axes, and what each of them is read by: livemix's own inputs across
 /// the top, one column apiece until a column is opened into its channels; the
-/// graph's nodes down the side, one row apiece until a row is opened into the
-/// ports that node publishes. A head appears exactly where a run does.
+/// machine's devices down the side, one row apiece until a row is opened into
+/// the ports that device publishes. A head appears exactly where a run does.
+///
+/// **Scoped by side as well as by axis.** The patchbay's columns were livemix's
+/// inputs and nothing else, because that was the whole of what that window drew.
+/// On the merged matrix the column axis carries this desk's outputs too, so a
+/// selector naming only the axis counts both and this page is about neither of
+/// them — see `side_name` in `routing.rs`.
 const DEMO_COLUMN: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
-                           [data-test='graph-column']";
+                           [data-test='routing-line'][data-axis='to'][data-side='input']";
 const DEMO_COLUMN_HEAD: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
-                                [data-test='graph-head']";
+                                [data-test='routing-head'][data-axis='to'][data-kind='port']";
 const DEMO_ROW: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
-                        [data-test='graph-row']";
+                        [data-test='routing-line'][data-axis='from'][data-kind='device']";
 const DEMO_ROW_HEAD: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
-                             [data-test='graph-node-head']";
+                             [data-test='routing-head'][data-axis='from'][data-kind='device']";
 
-/// The press that opens one of them out. It is the same control on both axes,
-/// so which axis it stands on is the only thing that tells two of them apart.
+/// The press that opens one of them out. It is the same control on both axes, so
+/// what tells two of them apart is the band it stands in — the run's own axis
+/// and what kind of thing that run is.
 const OPEN_PORT: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
-                         [data-test='routing-open'][data-axis='port']";
+                         [data-test='routing-actions'][data-axis='to'][data-side='input'] \
+                         [data-test='routing-open']";
 const OPEN_NODE: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
-                         [data-test='routing-open'][data-axis='node']";
+                         [data-test='routing-actions'][data-axis='from'][data-kind='device'] \
+                         [data-test='routing-open']";
 
 /// And the one that has something to open, which is not every one of them: both
 /// axes draw the press on every run and grey the ones with nothing behind them,
 /// so an index taken over all of them would as often as not press an inert one.
 const OPEN_PORT_LIVE: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
-                              [data-test='routing-open'][data-axis='port']:not([aria-disabled])";
+                              [data-test='routing-actions'][data-axis='to'][data-side='input'] \
+                              [data-test='routing-open']:not([aria-disabled])";
 
-/// The crosspoints, and the ones that are a link livemix keeps.
-const DEMO_TICK: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] .link-toggle";
-const DEMO_ON: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] .link-toggle.on";
+/// The crosspoints, and the ones that are a link livemix keeps. **Only the
+/// crossings with the machine**, which is what this page is about: the merged
+/// matrix draws this desk's own routes in the same grid, and an unscoped
+/// `.link-toggle` would count those too and index into one of them.
+const DEMO_TICK: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+                         [data-test='routing-link-cell'] .link-toggle";
+const DEMO_ON: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+                       [data-test='routing-link-cell'] .link-toggle.on";
 
 /// **A link somebody else made is a third state, and pressing it adopts it.**
 #[tracing::instrument(skip_all)]
@@ -731,8 +746,9 @@ pub async fn the_patchbay_offers_to_adopt_a_link_somebody_else_made(
     _: &mut Session,
 ) -> Result<()> {
     const UNADOPTED: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
-                             .link-toggle.unadopted";
-    const LINKED: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] .link-toggle.on";
+                             [data-test='routing-link-cell'] .link-toggle.unadopted";
+    const LINKED: &str = "[data-test='help-body'] .help-demo[data-demo='patchbay'] \
+                          [data-test='routing-link-cell'] .link-toggle.on";
 
     driver.wait_page("page-mix").await?;
 
