@@ -152,7 +152,11 @@
 // left of a row, the top of a turned column. The same glyph the switch for that
 // kind wears, so the bar teaches the grid.
 .icon.matrix-kind {
+    // Never shrunk and never dropped. It is the smallest thing in the band and
+    // the first to be squeezed out when a name is long, which is exactly when a
+    // reader is looking for it.
     flex: 0 0 auto;
+    min-width: 1em;
     height: 1em;
     opacity: 0.75;
 
@@ -171,6 +175,15 @@
 //
 // The block axis is the one that runs down here, and `align-self` is what
 // centres across it.
+// **Flush with the edge of the band, not inset by the channel's padding.** A
+// channel pads itself by `$padding-lg` so a name does not sit against the
+// colour's edge; a glyph marking what the run *is* wants that edge, and the
+// negative margin is what reaches it without changing the padding the name
+// still needs.
+.matrix-cell > channel:not(.vertical) > .icon.matrix-kind {
+    margin-inline-start: -$padding-sm;
+}
+
 channel.vertical > .icon.matrix-kind {
     margin-inline-end: 0;
     margin-block-end: auto;
