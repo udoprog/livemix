@@ -1343,10 +1343,7 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
 
     // Three sections, and routing is one of them by itself.
     driver
-        .wait_texts(
-            "menu menu-label",
-            ["Worked on", "Routing", "About livemix"],
-        )
+        .wait_texts("menu menu-label", ["Worked on", "Routing", "About livemix"])
         .await?;
 
     // Every row, in the order the sections above put them. Read down, the
@@ -1388,9 +1385,7 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
 
     // Nothing is marked yet: none of these windows is part of the layout
     // livemix ships.
-    driver
-        .wait_count("menu .menu-item.active", 0)
-        .await?;
+    driver.wait_count("menu .menu-item.active", 0).await?;
 
     driver.press_nth("[data-test='toolbar-routing']", 0).await?;
 
@@ -1927,11 +1922,7 @@ pub async fn a_strips_settings_are_behind_its_menu(
         .rect()
         .await?;
 
-    let trim = driver
-        .find_one_by("menu .rotary")
-        .await?
-        .rect()
-        .await?;
+    let trim = driver.find_one_by("menu .rotary").await?.rect().await?;
 
     ensure!(
         (polarity.x - trim.x).abs() < 1.0,
@@ -1943,10 +1934,7 @@ pub async fn a_strips_settings_are_behind_its_menu(
     // And the two are what they say they are, in the order the menu reads: what
     // is done to the signal, then where it is read from.
     driver
-        .wait_texts(
-            "menu menu-label",
-            ["Polarity", "Levels", "Metered from"],
-        )
+        .wait_texts("menu menu-label", ["Polarity", "Levels", "Metered from"])
         .await?;
 
     // **And the menu divides where it says it does.** The run that takes the
