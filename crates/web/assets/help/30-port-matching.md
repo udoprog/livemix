@@ -111,10 +111,11 @@ currently matches.
 
 Two things are left out of that model, and only two. livemix's own ports, since
 those are the strips being patched rather than something to patch them to; and
-anything that is not audio, since livemix mixes audio and a MIDI port offered in
-a patchbay is one that can be named and then never linked. Everything else is
-carried whole: which keys turn out to be worth naming is the user's business,
-not the server's.
+anything carrying what this desk cannot — a graph holds video and control ports
+as well, and neither is something a desk can be wired to. **MIDI is carried**: a
+keyboard or a control surface is exactly what the matrix exists to find. Every
+port that is audio or MIDI, and is not livemix's own, is carried whole: which
+keys turn out to be worth naming is the user's business, not the server's.
 
 ## Comparisons
 
