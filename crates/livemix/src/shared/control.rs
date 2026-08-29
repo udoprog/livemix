@@ -154,6 +154,20 @@ impl SharedState<'_> {
         })
     }
 
+    /// What one target is called, for a surface that has somewhere to write it.
+    ///
+    /// A bus input is named for the port feeding the bus rather than for the
+    /// bus: eight strips all reading the same bus name would say which bus is
+    /// being fed and not which of its inputs each strip is.
+    pub(crate) fn control_name(&self, target: ControlTarget) -> Option<String> {
+        Some(match target {
+            ControlTarget::Port { id } => self.ports().lock().get(&id)?.name.clone(),
+            ControlTarget::Bus { id } => self.buses().lock().get(&id)?.name.clone(),
+            ControlTarget::BusInput { port, .. } => self.ports().lock().get(&port)?.name.clone(),
+            ControlTarget::Dca { id } => self.dcas().lock().get(&id)?.name.clone(),
+        })
+    }
+
     /// The fader state one target rides, or `None` where there is no such
     /// target.
     fn fader_of(&self, target: ControlTarget) -> Option<super::State> {

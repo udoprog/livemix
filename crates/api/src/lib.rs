@@ -84,6 +84,7 @@ pub use self::control::{
 // everything that is an argument about bytes rather than a wire type: the
 // message reader, the Mackie Control assignment, and what a mixer does with a
 // number once it has one. `midi::` is the same items by their own name.
+pub use midi::display as mcu_display;
 pub use midi::mcu::{self, McuControl, McuGroup, McuKind};
 pub use midi::{Grip, MidiMode, Takeover, binding as midi_binding};
 

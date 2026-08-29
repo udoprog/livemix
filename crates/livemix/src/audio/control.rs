@@ -656,6 +656,8 @@ pub(crate) fn deliver_controllers(
 pub(crate) struct Feedback {
     pub(crate) told_here: Vec<(api::ControllerId, Vec<u8>)>,
     told: HashMap<api::MidiBindingId, i32>,
+    scribbled: HashMap<(api::ControllerId, u8), String>,
+    scratch: Vec<u8>,
 }
 
 /// Tell every controller with motors where the controls it drives are.
@@ -702,6 +704,7 @@ pub(crate) fn deliver_feedback(
     }
 
     let mut live = HashSet::new();
+    let mut named = HashMap::new();
 
     for (id, mapping) in shared.midi_mappings() {
         let value = match mapping.mode {
@@ -722,6 +725,20 @@ pub(crate) fn deliver_feedback(
         };
 
         live.insert(id);
+
+        // What this strip is called, for a surface with somewhere to write it.
+        // Taken off the fader rather than off any control of the strip: the
+        // fader is the one a strip always has, and eight names taken off
+        // whichever control happened to be mapped would be a scribble row that
+        // changed meaning as mappings were added.
+        if let Some(mcu) = mapping.trigger.mcu
+            && mcu.kind == api::McuKind::Fader
+            && mcu.strip < api::mcu::STRIPS
+            && let api::ControlAddress::Strip { strip, .. } = mapping.control
+            && let Some(name) = shared.control_name(strip.target())
+        {
+            named.insert((mapping.controller, mcu.strip), name);
+        }
 
         if feedback.told.get(&id) == Some(&value) {
             continue;
@@ -774,6 +791,76 @@ pub(crate) fn deliver_feedback(
     // rather than kept, so a mapping made onto the same binding later is told
     // where things are rather than compared against what the last one said.
     feedback.told.retain(|id, _| live.contains(id));
+
+    scribble(feedback, mixer, &mouths, named);
+}
+
+/// Write each strip's name on the surfaces that have somewhere to put it.
+///
+/// **A strip whose mapping has gone is blanked rather than left standing.** The
+/// display holds what it was last told, so a name that is not written over is a
+/// surface still claiming to drive something it no longer does -- which is worse
+/// than an empty strip, because it reads as a working one.
+fn scribble(
+    feedback: &mut Feedback,
+    mixer: &mut Processor,
+    mouths: &HashMap<api::ControllerId, Vec<(ApiPortId, api::MidiProtocol)>>,
+    named: HashMap<(api::ControllerId, u8), String>,
+) {
+    // Every strip of every surface that has one, so a strip nothing maps to is
+    // reached and cleared instead of being skipped for having no mapping.
+    for (&controller, ports) in mouths {
+        if !ports
+            .iter()
+            .any(|&(_, protocol)| protocol == api::MidiProtocol::Mcu)
+        {
+            continue;
+        }
+
+        for strip in 0..api::mcu::STRIPS {
+            let key = (controller, strip);
+
+            let name = named.get(&key).map(String::as_str).unwrap_or("");
+
+            if feedback.scribbled.get(&key).map(String::as_str) == Some(name) {
+                continue;
+            }
+
+            feedback.scratch.clear();
+
+            // The unit's own id would be the controller's to say; until a
+            // surface carries one, this is the id a device calling itself an
+            // MCU answers to.
+            api::mcu_display::scribble(
+                &mut feedback.scratch,
+                api::mcu_display::McuDevice::MACKIE_CONTROL,
+                strip,
+                api::mcu_display::Row::Top,
+                name,
+            );
+
+            let mut sent = false;
+
+            for &(mouth, protocol) in ports {
+                if protocol != api::MidiProtocol::Mcu {
+                    continue;
+                }
+
+                sent |= mixer.tell(mouth, &feedback.scratch);
+            }
+
+            if sent {
+                feedback.scribbled.insert(key, name.to_owned());
+            }
+        }
+    }
+
+    // A surface that has gone, or one that stopped speaking MCU: forgotten, so
+    // it is written afresh rather than compared against what it was told when it
+    // was last here.
+    feedback
+        .scribbled
+        .retain(|(controller, _), _| mouths.contains_key(controller));
 }
 
 /// What was said to a controller, so the next pass knows whether to say it again.
@@ -1460,6 +1547,110 @@ mod tests {
         assert_eq!(settle(&mut rig), None, "it spoke with nothing to speak on");
     }
 
+    /// **A surface is told what its strips are called**, which is the half of
+    /// MCU support that drove the faders and left the screen blank.
+    ///
+    /// Every strip is written, not only the mapped ones: the display holds what
+    /// it was last told, so a strip nothing maps to has to be blanked or it goes
+    /// on claiming to drive whatever it drove before.
+    #[test]
+    fn a_surface_is_told_what_its_strips_are_called() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let ear = api::PortId::new(1);
+        let mouth = api::PortId::new(0x1000 + 1);
+
+        state.add_port_with_id(ear, api::Direction::Input, api::Signal::Midi);
+        state.add_port_with_id(mouth, api::Direction::Output, api::Signal::Midi);
+
+        let _device = crate::shared::midi_testing::own(
+            &state,
+            api::MidiProtocol::Mcu,
+            Some(ear),
+            Some(mouth),
+        );
+
+        let port = state.add_port(api::Direction::Input, Kind::Mono, api::Signal::Audio);
+
+        let control = api::ControlAddress::Strip {
+            strip: api::ControlStrip::Port {
+                direction: api::Direction::Input,
+                port,
+            },
+            control: api::StripControl::Gain,
+        };
+
+        // Learned by moving strip 3's fader, so it is strip 3 that carries this
+        // port's name and the other seven that are blank.
+        state.arm_midi_learn(control);
+        state.on_midi_message(ear, &[0xe3, 0x00, 0x40]);
+
+        let mut rig = Rig::builder()
+            .duration(64)
+            .control_input()
+            .feedback_output()
+            .build();
+
+        let mut feedback = super::Feedback::default();
+
+        let mut scribbles = |rig: &mut Rig| {
+            super::deliver_feedback(&mut feedback, &mut rig.mixer, &state);
+            rig.cycle().expect("cycle");
+
+            rig.published_midi(0)
+                .iter()
+                .filter(|(_, message)| message.first() == Some(&0xf0))
+                .map(|(_, message)| message.clone())
+                .collect::<Vec<_>>()
+        };
+
+        let first = scribbles(&mut rig);
+
+        assert_eq!(
+            first.len(),
+            usize::from(api::mcu::STRIPS),
+            "every strip is written, not only the one with a mapping"
+        );
+
+        // Strip 3's row carries the port's name, padded to the strip's own seven
+        // columns so a shorter name does not leave the tail of a longer one.
+        let third = first
+            .iter()
+            .find(|message| message[6] == 3 * 7)
+            .expect("strip 3 to have been written");
+
+        let name = state
+            .control_name(
+                api::ControlStrip::Port {
+                    direction: api::Direction::Input,
+                    port,
+                }
+                .target(),
+            )
+            .expect("the port to have a name");
+
+        let mut expected = name.into_bytes();
+        expected.resize(7, b' ');
+        assert_eq!(&third[7..14], &expected[..], "strip 3 is not named for it");
+
+        // And a strip nothing maps to is blank rather than left holding a name.
+        let first_strip = first
+            .iter()
+            .find(|message| message[6] == 0)
+            .expect("strip 0 to have been written");
+
+        assert_eq!(&first_strip[7..14], b"       ");
+
+        // Said once. A display told the same thing every pass is a MIDI port
+        // carrying eight sysex messages a cycle for ever.
+        assert!(
+            scribbles(&mut rig).is_empty(),
+            "the surface was told its strip names again with nothing changed"
+        );
+    }
+
     /// **A fader moved on screen reaches an MCU controller as a fader**, which is
     /// the done-criterion of the item that put the encoding on the connection.
     #[test]
@@ -1510,7 +1701,17 @@ mod tests {
             super::deliver_feedback(&mut feedback, &mut rig.mixer, &state);
             rig.cycle().expect("cycle");
 
-            let said = rig.published_midi(0).to_vec();
+            // The scribble strips share this port and are not what this is
+            // about: a surface is told its strip names once and then only when
+            // they change, where this follows one fader over many passes. Their
+            // own claims are in `a_surface_is_told_what_its_strips_are_called`.
+            let said = rig
+                .published_midi(0)
+                .iter()
+                .filter(|(_, message)| message.first() != Some(&0xf0))
+                .cloned()
+                .collect::<Vec<_>>();
+
             (!said.is_empty()).then_some(said)
         };
 
