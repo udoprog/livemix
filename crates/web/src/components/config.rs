@@ -1,14 +1,14 @@
 use api::{
-    BusId, Channel, Color, ConfigField, ControlTarget, ControllerId, DcaId, DcaTarget, Direction,
-    Insertion, Kind, MidiProtocol, NodeId, PortId, Style,
+    BusId, Color, ConfigField, ControlTarget, ControllerId, DcaId, DcaTarget, Direction, Insertion,
+    Kind, MidiProtocol, NodeId, PortId, Style,
 };
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::components::{
-    ChannelSelect, Choice, ColorInput, DcaRides, Dcas, KindSelect, MidiSelect, Select, TapSelect,
-    choices, controllers, nodes,
+    Channel, ChannelSelect, Choice, ColorInput, DcaRides, Dcas, KindSelect, MidiSelect,
+    SampleSource, Select, TapSelect, choices, controllers, nodes,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -67,7 +67,7 @@ pub(crate) enum Msg {
     EditName(String),
     CommitName,
     SetKind(Kind),
-    SetChannel(Channel),
+    SetChannel(api::Channel),
     SetColor(Color),
     SetTextColor(Color),
     SetMonitor(bool),
@@ -660,22 +660,37 @@ impl Component for Config {
             let ports = self.global.ports().borrow();
 
             let side = |direction: Direction| {
-                controllers::side(&held, direction)
-                    .and_then(|id| ports.get(&id).map(|port| port.name.clone()))
+                let id = controllers::side(&held, direction)?;
+                let port = ports.get(&id)?;
+                Some((id, port.name.clone(), port.style))
             };
 
-            let port_row = |label: &str, name: Option<String>, test: &'static str| {
-                html! {
-                    <div class="data-row">
-                        <span class="data-key">{self.l10n.text(label)}</span>
-                        <span class="data-value" data-test={test}>
-                            {name.unwrap_or_else(|| {
-                                self.l10n.text("config-controller-no-port").to_string()
-                            })}
-                        </span>
-                    </div>
-                }
-            };
+            // Drawn as a port is drawn everywhere else on the desk, meter and
+            // all, rather than as its name in text. It stays a reading: no
+            // `onclick`, so the band never wears `clickable`.
+            let port_row =
+                |label: &str, port: Option<(PortId, String, Style)>, test: &'static str| {
+                    html! {
+                        <div class="data-row">
+                            <span class="data-key">{self.l10n.text(label)}</span>
+                            if let Some((id, name, style)) = port {
+                                <Channel
+                                    class="data-port"
+                                    {style}
+                                    source={SampleSource::Port(id)}
+                                    title={name.clone()}
+                                    data_test={test}
+                                >{name}</Channel>
+                            } else {
+                                // A band with nothing in it reads as a port that has
+                                // no name, so the side with no port stays words.
+                                <span class="data-value" data-test={test}>
+                                    {self.l10n.text("config-controller-no-port")}
+                                </span>
+                            }
+                        </div>
+                    }
+                };
 
             let ports_field = html! {
                 <div class="form-field">
@@ -900,7 +915,7 @@ struct Identity {
 
 #[derive(Clone, Copy, PartialEq)]
 struct PortIdentity {
-    channel: Channel,
+    channel: api::Channel,
     direction: Direction,
     monitor: bool,
 }

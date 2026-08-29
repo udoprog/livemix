@@ -48,6 +48,19 @@
     color: $text-color;
 }
 
+// A value that *is* a port, standing in the value column itself rather than
+// inside a `.data-value`. The band brings its own colours and its own reading,
+// and a `.data-value` around it would set both back to the table's monospace.
+//
+// Sized to the name rather than stretched across the column, because that is
+// the width a band has everywhere else it is drawn; the column still caps it,
+// and the whole of a name too long for it is on the element's title.
+.data-port {
+    grid-column: 2;
+    justify-self: start;
+    min-width: 0;
+}
+
 // Anything that is about the table rather than about one row of it: a heading
 // over a group, a note where a group is empty.
 .data-table > .data-heading,
