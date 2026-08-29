@@ -144,6 +144,15 @@ pub(crate) fn AddressMenu(props: &Props) -> Html {
             // `-menu`, not the bare name: the press that opens this is named
             // for the setting, and a menu named the same would be a second
             // element answering to the selector a test finds that press by.
+            //
+            // **Segmented on purpose, and not a `menu-group`.** A `menu-group`
+            // is a list of things that can be *done*; this is one setting —
+            // which address to bind to — divided into the values it can take,
+            // with exactly one pressed and the rest standing as the
+            // alternatives to it. That is why the custom row is a press *and* a
+            // field: the field is the value of the row, not a thing the row
+            // leads to. The setting is closed elsewhere, on the press that
+            // opens this and shows what it currently reads.
             <div class="segmented-column segmented-table" data-test={format!("{}-menu", props.test)}>
                 { for choices }
 

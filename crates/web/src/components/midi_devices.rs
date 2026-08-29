@@ -565,6 +565,22 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
                 anchor={anchor.clone()}
                 on_close={on_close.clone()}
             >
+                // **Segmented for a different reason than `address_menu`, and a
+                // weaker one.** Nothing here is a value: no row is pressed, the
+                // menu holds no current answer, and each row *does* something —
+                // adds a link and closes. By that reading it is a `menu-group`
+                // of `.menu-item`s and ought to be written as one.
+                //
+                // What keeps it a table is the second column. An endpoint is
+                // named by its own half of the alias and carries the device it
+                // belongs to beside it, so the run reads down either side, and
+                // the menu vocabulary has no element for a row with a second
+                // aligned column. `<data>` is not it: that is for a value
+                // meaning something to a machine, set in monospace and
+                // selectable, and a device's name is neither.
+                //
+                // So this is a gap to fill rather than a shape to keep — the
+                // same finding `<menu-note>` came from, one column over.
                 <div
                     class="segmented-column segmented-table"
                     data-test={format!("{}-menu", props.test)}
