@@ -911,6 +911,11 @@ config-noun-port = port
 config-noun-bus = bus
 config-noun-dca = DCA
 config-noun-controller = controller
+# A device out in the graph, which this desk did not make and does not own. What
+# it is called here is an opinion about somebody else's thing, which is why the
+# field is an override rather than a name.
+config-noun-node = device
+config-node-name-hint = What to call this device on this desk. Left empty it answers to the name it publishes, which is what every other machine calls it.
 config-route-name = { $from } to { $to }
 config-empty = Press the cog on a strip to edit it here.
 config-name = Name

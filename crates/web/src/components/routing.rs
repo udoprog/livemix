@@ -11,9 +11,10 @@ use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::graph::{self, Action, Endpoints, Linked, backend_group, node_style};
+use crate::components::graph::{self, Action, Endpoints, Linked, backend_group};
 use crate::components::{
     Channel, ConfigTarget, Note, PluginOutsWatch, SampleSource, TapSelect, Toggle, controllers,
+    nodes,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Bus, ById, Change, GraphLink, Listener, Port};
@@ -411,6 +412,22 @@ fn signal_of(port: &GraphPort) -> Signal {
     }
 }
 
+/// The name the device behind one line of the graph publishes.
+///
+/// Read at the moment of the press rather than carried with it, for the reason
+/// everything else about a crossing is: a line drawn before the device was
+/// unplugged is not a reason to write a row about nothing.
+fn published_name(global: &Global, row: Endpoints) -> Option<String> {
+    let nodes = global.graph_nodes().borrow();
+
+    let id = match row {
+        Endpoints::Node(id) => id,
+        Endpoints::Port(id) => global.graph_ports().borrow().get(&id)?.node,
+    };
+
+    Some(nodes.get(&id)?.name()?.to_owned())
+}
+
 /// **Which side of the desk a port line stands for**, written on the cell.
 ///
 /// Not decoration and not only for tests: a port stands on both axes now, so
@@ -548,6 +565,11 @@ pub(crate) struct Routing {
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     _plugins: Listener<Change<ChainHost>>,
+    /// **What the machine publishes, which the matrix draws two axes of.** It
+    /// had no reason to watch this while the matrix was livemix's own strips
+    /// alone; with the patchbay folded in, a device plugged in or unplugged is a
+    /// row appearing or going and nothing else here would have said so.
+    _graph: Listener<()>,
     _configs: Listener<Change<api::ConfigKey>>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
@@ -574,6 +596,7 @@ impl Component for Routing {
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _buses = global.on_buses(ctx.link().callback(|_| Msg::Changed));
         let _plugins = global.on_plugins(ctx.link().callback(|_| Msg::Changed));
+        let _graph = global.on_graph(ctx.link().callback(|()| Msg::Changed));
         // The controllers, which are config rows: what is on the two axes and what
         // every crosspoint against one says is read from them, so a controller
         // made or joined anywhere has to redraw this.
@@ -594,6 +617,7 @@ impl Component for Routing {
             _global_handle,
             _ports,
             _buses,
+            _graph,
             _plugins,
             _configs,
             l10n,
@@ -1462,8 +1486,14 @@ impl Routing {
 
             node_ports.sort_by_key(|port| port.label());
 
-            let name = node.label().to_string();
-            let style = node_style(node.name().unwrap_or_default());
+            // **What this desk calls it and draws it in**, which is a thing
+            // this desk holds rather than a thing the graph publishes: a device
+            // arrives with a name it chose for itself and no colour at all. Both
+            // fall back to what the published name seeds, so a device nobody has
+            // said anything about still reads as itself; see `components::nodes`.
+            let published = node.name().unwrap_or_default();
+            let name = nodes::label(&self.global, published, &node.label());
+            let style = nodes::style(&self.global, published);
             let opened = self.opened_node(&node_ports, node);
 
             // What a rule naming this device would say, which is the press
@@ -2226,11 +2256,26 @@ impl Routing {
                     vec![Msg::ShowEffect(host, plugin), Msg::LineMenu(None)]
                 })
             }
-            // **A device has no settings on this desk**, which is the whole of
-            // what it means for a line to be the machine's rather than ours.
-            // What there *is* to know about one is what it publishes, and that
-            // is the press already standing in the run's own band.
-            (End::Graph(..), _) => link.callback(|_: MouseEvent| Msg::LineMenu(None)),
+            // **A device has settings after all, and they are this desk's
+            // opinion of it.** Not what the device *is* -- that is the graph's
+            // and is read through the inspector -- but what to call it here and
+            // what colour to draw it, which are the two things a desk gets to
+            // say about a thing it did not make. The row is minted by opening
+            // this, which is why the press has to write before it navigates.
+            (End::Graph(row), _) => {
+                let global = self.global.clone();
+                let open_windows = self.open_windows.clone();
+
+                link.batch_callback(move |_: MouseEvent| {
+                    let Some(node) = published_name(&global, row) else {
+                        return vec![Msg::LineMenu(None)];
+                    };
+
+                    let target = ConfigTarget::Node(nodes::ensure(&global, &node));
+                    open_windows.edit(target);
+                    vec![Msg::LineMenu(None)]
+                })
+            }
         };
 
         html! {

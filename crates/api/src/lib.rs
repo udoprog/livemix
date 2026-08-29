@@ -90,6 +90,9 @@ pub use midi::{Grip, MidiMode, Takeover, binding as midi_binding};
 mod controller;
 pub use self::controller::{Controller, MidiProtocol};
 
+mod node;
+pub use self::node::Node;
+
 mod midi_mapping;
 pub use self::midi_mapping::{MidiMapping, Trigger};
 
@@ -909,6 +912,10 @@ id! {
     /// One control surface: what it is called, what it looks like, and which of
     /// the desk's ports are joined to it.
     pub struct ControllerId;
+    /// One device out in the graph, as *this desk* holds it: what to call it and
+    /// what colour to draw it. Minted when somebody first says something about a
+    /// device, and matched back to one by the name it publishes.
+    pub struct NodeId;
     /// One mapping: a message from a device, and the control it moves.
     pub struct MidiBindingId;
     /// One livemix instance this one is joined to.

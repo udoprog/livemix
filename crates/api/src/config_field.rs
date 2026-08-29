@@ -67,6 +67,12 @@ fields! {
     // mark of its own — a connection naming it is one fact in one place.
     Controller = "controller",
 
+    // One device out in the graph, as this desk holds it: a display name and a
+    // colour for something livemix did not make and does not own. Keyed by a
+    // minted identifier and matched back to a device by the `node.name` in the
+    // row; see [`Node`](crate::Node) for why that way round.
+    Node = "node",
+
     // Everything else a strip is, which used to be a column each. Persistence
     // coalesces by key and writes on a clock, so a column and a keyed row cost the
     // same transaction; what a column costs extra is a schema change every time the

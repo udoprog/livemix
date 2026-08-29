@@ -76,6 +76,18 @@ mod tests {
         );
 
         survives_a_column(
+            "Node",
+            Node {
+                node: "alsa_input.pci-0000_00_1f.3.analog-stereo".to_owned(),
+                name: Some("Focusrite".to_owned()),
+                color: Color::new(0x4a, 0x7f, 0xb8, 0xff),
+                text_color: Color::new(0x10, 0x14, 0x18, 0xff),
+            },
+            Node::encode,
+            Node::decode,
+        );
+
+        survives_a_column(
             "Controller",
             Controller {
                 name: Some("Minilab".to_owned()),

@@ -56,6 +56,10 @@ pub(crate) use self::mix_view::{
 mod routing;
 pub(crate) use self::routing::Routing;
 
+/// What this desk says about the devices out in the graph; see the module's own
+/// note.
+pub(crate) mod nodes;
+
 /// What both matrices read the graph through; see the module's own note.
 pub(crate) mod graph;
 

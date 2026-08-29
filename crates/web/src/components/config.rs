@@ -1,6 +1,6 @@
 use api::{
     BusId, Channel, Color, ConfigField, ControlTarget, ControllerId, DcaId, DcaTarget, Direction,
-    Insertion, Kind, MidiProtocol, PortId, Style,
+    Insertion, Kind, MidiProtocol, NodeId, PortId, Style,
 };
 use wasm_bindgen::UnwrapThrowExt;
 use web_sys::HtmlInputElement;
@@ -8,7 +8,7 @@ use yew::prelude::*;
 
 use crate::components::{
     ChannelSelect, Choice, ColorInput, DcaRides, Dcas, KindSelect, MidiSelect, Select, TapSelect,
-    choices, controllers,
+    choices, controllers, nodes,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -24,6 +24,10 @@ pub(crate) enum ConfigTarget {
     Bus(BusId),
     Dca(DcaId),
     Controller(ControllerId),
+    /// One device out in the graph. Not this desk's, which is what leaves its
+    /// page holding only the two things this desk gets to say about it: what to
+    /// call it, and what colour to draw it.
+    Node(NodeId),
 }
 
 impl ConfigTarget {
@@ -33,9 +37,10 @@ impl ConfigTarget {
         match self {
             ConfigTarget::Port(id) => Some(DcaTarget::Port { id }),
             ConfigTarget::Bus(id) => Some(DcaTarget::Bus { id }),
-            ConfigTarget::BusInput(..) | ConfigTarget::Dca(..) | ConfigTarget::Controller(..) => {
-                None
-            }
+            ConfigTarget::BusInput(..)
+            | ConfigTarget::Dca(..)
+            | ConfigTarget::Controller(..)
+            | ConfigTarget::Node(..) => None,
         }
     }
 
@@ -47,7 +52,7 @@ impl ConfigTarget {
             ConfigTarget::BusInput(bus, port) => ControlTarget::BusInput { bus, port },
             ConfigTarget::Bus(id) => ControlTarget::Bus { id },
             ConfigTarget::Dca(id) => ControlTarget::Dca { id },
-            ConfigTarget::Controller(..) => return None,
+            ConfigTarget::Controller(..) | ConfigTarget::Node(..) => return None,
         })
     }
 }
@@ -172,7 +177,9 @@ impl Component for Config {
                     // A DCA has no meter, and a controller carries nothing that
                     // is mixed, so neither page draws the control this comes
                     // from.
-                    ConfigTarget::Dca(..) | ConfigTarget::Controller(..) => (),
+                    ConfigTarget::Dca(..)
+                    | ConfigTarget::Controller(..)
+                    | ConfigTarget::Node(..) => (),
                 }
 
                 false
@@ -220,7 +227,9 @@ impl Component for Config {
                 false
             }
             Msg::SetColor(color) => {
-                if let ConfigTarget::Controller(id) = ctx.props().target {
+                if let ConfigTarget::Node(id) = ctx.props().target {
+                    nodes::set_color(&self.global, id, color);
+                } else if let ConfigTarget::Controller(id) = ctx.props().target {
                     controllers::set_color(&self.global, id, color);
                 } else {
                     self.set_config(ctx, ConfigField::Color, color.to_string());
@@ -229,7 +238,9 @@ impl Component for Config {
                 false
             }
             Msg::SetTextColor(color) => {
-                if let ConfigTarget::Controller(id) = ctx.props().target {
+                if let ConfigTarget::Node(id) = ctx.props().target {
+                    nodes::set_text_color(&self.global, id, color);
+                } else if let ConfigTarget::Controller(id) = ctx.props().target {
                     controllers::set_text_color(&self.global, id, color);
                 } else {
                     self.set_config(ctx, ConfigField::TextColor, color.to_string());
@@ -386,6 +397,25 @@ impl Component for Config {
             // arriving mid-word.
             let name = self.name.clone().unwrap_or(id.name);
 
+            // **A device's name is an override, and the field says so twice.**
+            // What it reads as when empty is the name the device publishes, on
+            // the `placeholder`, so leaving it blank is visibly a choice rather
+            // than an omission — and the `Help` beside the label says what that
+            // means, since a placeholder alone reads as a default somebody
+            // failed to fill in.
+            //
+            // Nothing else this dialog opens on has a name it falls back to: a
+            // port and a bus are this desk's own and are called what they are
+            // called, so neither the hint nor the placeholder belongs there.
+            let published = match ctx.props().target {
+                ConfigTarget::Node(id) => nodes::held(&self.global, id).map(|held| held.node),
+                _ => None,
+            };
+
+            let name_hint = published
+                .is_some()
+                .then(|| html! { <Help text={self.l10n.text("config-node-name-hint")} /> });
+
             let oninput = ctx.link().callback(|e: InputEvent| {
                 let input: HtmlInputElement = e.target_unchecked_into();
                 Msg::EditName(input.value())
@@ -509,12 +539,16 @@ impl Component for Config {
             html! {
                 <>
                     <div class="form-field">
-                        <label class="form-label">{self.l10n.text("config-name")}</label>
+                        <label class="form-label">
+                            {self.l10n.text("config-name")}
+                            {name_hint}
+                        </label>
                         <input
                             class="input-text"
                             data-test="config-name"
                             type="text"
                             value={name}
+                            placeholder={published.clone()}
                             {oninput}
                             {onblur}
                             {onkeydown} />
@@ -937,6 +971,25 @@ impl Config {
                     noun: "config-noun-controller",
                 })
             }
+            // **A device is named and coloured and nothing else**, which is
+            // the whole of what this desk is entitled to say about a thing it
+            // did not make: everything below about a signal answers `None`, and
+            // what is left is the page.
+            ConfigTarget::Node(id) => {
+                let held = nodes::held(&self.global, id)?;
+
+                Some(Identity {
+                    // Empty for a device nobody has renamed, so the field
+                    // offers a fresh answer rather than the published name for
+                    // somebody to edit into a near-copy of itself. What it
+                    // reads as when empty is on the `placeholder`.
+                    name: held.name.clone().unwrap_or_default(),
+                    kind: None,
+                    style: held.style(),
+                    port: None,
+                    noun: "config-noun-node",
+                })
+            }
             ConfigTarget::BusInput(..) => None,
         }
     }
@@ -973,7 +1026,9 @@ impl Config {
             ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.desktop),
             ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.desktop),
             ConfigTarget::Dca(id) => Some(self.global.dcas().borrow().get(&id)?.desktop),
-            ConfigTarget::BusInput(..) | ConfigTarget::Controller(..) => None,
+            ConfigTarget::BusInput(..) | ConfigTarget::Controller(..) | ConfigTarget::Node(..) => {
+                None
+            }
         }
     }
 
@@ -984,7 +1039,8 @@ impl Config {
             ConfigTarget::Bus(..)
             | ConfigTarget::Dca(..)
             | ConfigTarget::BusInput(..)
-            | ConfigTarget::Controller(..) => None,
+            | ConfigTarget::Controller(..)
+            | ConfigTarget::Node(..) => None,
         }
     }
 
@@ -993,9 +1049,10 @@ impl Config {
         match ctx.props().target {
             ConfigTarget::Port(id) => Some(self.global.ports().borrow().get(&id)?.midi),
             ConfigTarget::Bus(id) => Some(self.global.buses().borrow().get(&id)?.midi),
-            ConfigTarget::Dca(..) | ConfigTarget::BusInput(..) | ConfigTarget::Controller(..) => {
-                None
-            }
+            ConfigTarget::Dca(..)
+            | ConfigTarget::BusInput(..)
+            | ConfigTarget::Controller(..)
+            | ConfigTarget::Node(..) => None,
         }
     }
 
@@ -1015,7 +1072,7 @@ impl Config {
             ),
             // A controller carries nothing that is soloed, so the field is
             // absent rather than there and meaning nothing.
-            ConfigTarget::Controller(..) => None,
+            ConfigTarget::Controller(..) | ConfigTarget::Node(..) => None,
         }
     }
 
@@ -1031,6 +1088,10 @@ impl Config {
             ConfigTarget::Port(port_id) => self.global.set_port_config(port_id, field.key(), value),
             ConfigTarget::Bus(bus_id) => self.global.set_bus_config(bus_id, field.key(), value),
             ConfigTarget::Dca(dca_id) => self.global.set_dca_config(dca_id, field.key(), value),
+            // A device out in the graph is a stored row of this desk's own, not
+            // a strip with settings on the server; what it holds is written
+            // through `nodes`, which is the one door for it.
+            ConfigTarget::Node(..) => (),
             // A route through a bus is none of these, and has no configuration
             // of its own to set. A controller has one and it is not keyed
             // against a strip: every field of it is written through
@@ -1044,6 +1105,14 @@ impl Config {
         let Some(name) = self.name.clone() else {
             return;
         };
+
+        // A device's name is an *override*: emptying the field hands it back
+        // the name it publishes rather than leaving it answering to nothing,
+        // which is why this does not go through `ConfigField::Name`.
+        if let ConfigTarget::Node(id) = ctx.props().target {
+            nodes::set_name(&self.global, id, &name);
+            return;
+        }
 
         if let ConfigTarget::Controller(id) = ctx.props().target {
             controllers::set_name(&self.global, id, controllers::trimmed(name));
@@ -1059,7 +1128,10 @@ impl Config {
         match ctx.props().target {
             ConfigTarget::Port(port_id) => self.global.set_port_kind(port_id, kind),
             ConfigTarget::Bus(bus_id) => self.global.set_bus_kind(bus_id, kind),
-            ConfigTarget::BusInput(..) | ConfigTarget::Dca(..) | ConfigTarget::Controller(..) => (),
+            ConfigTarget::BusInput(..)
+            | ConfigTarget::Dca(..)
+            | ConfigTarget::Controller(..)
+            | ConfigTarget::Node(..) => (),
         }
     }
 }
@@ -1120,12 +1192,14 @@ impl Config {
             // Nothing passes a DCA and nothing that is mixed passes a
             // controller, so neither has anything to meter, a trim to correct on
             // the way in, or a route to place.
-            ConfigTarget::Dca(..) | ConfigTarget::Controller(..) => Current {
-                meter: None,
-                meter_effects: false,
-                insertion: None,
-                trim: None,
-            },
+            ConfigTarget::Dca(..) | ConfigTarget::Controller(..) | ConfigTarget::Node(..) => {
+                Current {
+                    meter: None,
+                    meter_effects: false,
+                    insertion: None,
+                    trim: None,
+                }
+            }
         }
     }
 }

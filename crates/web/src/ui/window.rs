@@ -21,7 +21,7 @@ use crate::components::{
     AnalyzerConfig, Attack, Config, ConfigTarget, Confirm, Controllers, Dsp, DspView, FIRST_VIEW,
     Feeding, Flow, Inspector, Logs, MeterConfig, MidiMappings, MidiMonitor, Mix, MixView,
     MixViewId, Plugins, PluginsMode, Raw, Release, Routing, Rta, RtaView, Rules, Section,
-    SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceView, Tracks,
+    SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceView, Tracks, nodes,
 };
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
@@ -1309,6 +1309,7 @@ enum StoredConfigTarget {
     BusInput { bus: String, port: String },
     Dca { dca: String },
     Controller { controller: String },
+    Node { node: String },
 }
 
 impl StoredConfigTarget {
@@ -1330,6 +1331,9 @@ impl StoredConfigTarget {
             ConfigTarget::Controller(controller) => Self::Controller {
                 controller: controller.to_string(),
             },
+            ConfigTarget::Node(node) => Self::Node {
+                node: node.to_string(),
+            },
         }
     }
 
@@ -1345,6 +1349,7 @@ impl StoredConfigTarget {
             }
             Self::Dca { dca } => ConfigTarget::Dca(dca.parse().ok()?),
             Self::Controller { controller } => ConfigTarget::Controller(controller.parse().ok()?),
+            Self::Node { node } => ConfigTarget::Node(node.parse().ok()?),
         })
     }
 }
@@ -4171,6 +4176,11 @@ impl WindowManager {
             ConfigTarget::Dca(id) => self.global.dcas().borrow().get(&id).is_some(),
             // A controller is a stored row; see `controllers::remove`.
             ConfigTarget::Controller(id) => controllers::held(&self.global, id).is_some(),
+            // So is a device, and it outlives the device being unplugged: what
+            // the row holds is what to call one *when it comes back*, so
+            // closing the window because the interface is off would throw away
+            // the setting at the moment it is least wanted.
+            ConfigTarget::Node(id) => nodes::held(&self.global, id).is_some(),
             // A route outlives neither end of it.
             ConfigTarget::BusInput(bus, port) => self
                 .global
@@ -4331,6 +4341,13 @@ impl WindowManager {
                 let held = controllers::held(&self.global, id)?;
                 Some(controllers::label(id, &held))
             }
+            // What somebody called the device, else what the device calls
+            // itself — which is the published name, and is what the row holds
+            // whether or not the device is plugged in at this moment.
+            ConfigTarget::Node(id) => {
+                let held = nodes::held(&self.global, id)?;
+                Some(held.label(&held.node).to_owned())
+            }
         }
     }
 
@@ -4365,12 +4382,18 @@ impl WindowManager {
                 RoutingFilter::bus(bus_id),
                 self.l10n.text("config-noun-bus"),
             )),
-            // A DCA carries no signal, so it has no routes to show; deleting one
-            // is the strip's own danger button. A controller has no line on the
-            // matrix at all, being patched on the Inputs and Outputs pages.
-            ConfigTarget::BusInput(..) | ConfigTarget::Dca(..) | ConfigTarget::Controller(..) => {
-                None
-            }
+            // A DCA carries no signal, so it has no routes to show; deleting
+            // one is the strip's own danger button. A controller has no line on
+            // the matrix of its own, being reached through the port it owns.
+            //
+            // A device *does* have a line, and still answers `None`: what these
+            // buttons offer is a removal, and a device is not this desk's to
+            // remove. Unplugging it is the only thing that takes it off the
+            // matrix, and no button here can do that.
+            ConfigTarget::BusInput(..)
+            | ConfigTarget::Dca(..)
+            | ConfigTarget::Controller(..)
+            | ConfigTarget::Node(..) => None,
         }
     }
 
@@ -5351,7 +5374,10 @@ impl Component for WindowManager {
                         ConfigTarget::Controller(id) => {
                             controllers::remove(&self.global, id);
                         }
-                        ConfigTarget::BusInput(..) => {}
+                        // Neither is this desk's to unmake: a route is a
+                        // pairing rather than a thing, and a device belongs to
+                        // whatever published it.
+                        ConfigTarget::BusInput(..) | ConfigTarget::Node(..) => {}
                     }
 
                     // Deleting from here closes the window, which would otherwise

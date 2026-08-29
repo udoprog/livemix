@@ -10,10 +10,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use api::{
-    AudioBackendKind, Color, Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, PortId, Rule,
-    Style,
-};
+use api::{AudioBackendKind, Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, PortId, Rule};
 
 use crate::state::GraphLink;
 
@@ -266,54 +263,6 @@ pub(crate) fn cell_over(
     }
 
     out
-}
-
-/// The colour one run of rows is drawn in — a node's ports, or a backend's
-/// nodes — as the [`Style`] every name cell in a matrix is shaded from.
-///
-/// **A `Style` rather than the CSS it renders as**, because a device's run is
-/// drawn by the same cells a strip's is and one of them takes a strip's own
-/// colours: a matrix that had to know which of its runs was a device in order to
-/// shade it would be two drawings again.
-///
-/// Nothing chose these, so they are derived from the name and derived the same
-/// way every time — the same device comes back the same colour across a restart,
-/// and two devices are told apart without anybody naming a hue.
-pub(crate) fn node_style(node_name: &str) -> Style {
-    // FNV-1a hash of the name folded into a hue.
-    let mut h: u32 = 2166136261;
-
-    for b in node_name.bytes() {
-        h ^= u32::from(b);
-        h = h.wrapping_mul(16777619);
-    }
-
-    // The band a name cell is shaded in, which is deliberately dark and
-    // desaturated: it stands *behind* writing, and a run of saturated hues down
-    // a matrix reads as a chart rather than as a set of labels.
-    let (r, g, b) = hsl(f64::from(h % 360), 0.38, 0.24);
-
-    Style::new(Color::new(r, g, b, 255), Color::EMPTY)
-}
-
-/// One colour, said the way a hue is chosen and read the way a screen wants it.
-fn hsl(h: f64, s: f64, l: f64) -> (u8, u8, u8) {
-    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
-    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
-    let m = l - c / 2.0;
-
-    let (r, g, b) = match h as u32 / 60 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-
-    let byte = |v: f64| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u8;
-
-    (byte(r), byte(g), byte(b))
 }
 
 /// Which backend's run a row belongs to: where that run stands, and the name it
