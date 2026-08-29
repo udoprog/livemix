@@ -87,18 +87,22 @@ impl Events {
     }
 
     /// Take one message, keeping the buffer ordered by offset.
-    pub(crate) fn push(&mut self, event: Event<'_>) {
+    ///
+    /// **Answers whether it was taken**, because a caller that reports having
+    /// sent something it dropped is worse than one that drops it: see
+    /// `Processor::tell`, whose whole return value is this one.
+    pub(crate) fn push(&mut self, event: Event<'_>) -> bool {
         // A message nothing could ever carry is dropped here rather than at the
         // buffer that could not hold it, so that it is counted once and not
         // once per destination it was routed to.
         if event.data.len() > EVENT_BYTES {
             self.dropped += 1;
-            return;
+            return false;
         }
 
         if self.spans.len() >= EVENT_COUNT || self.bytes.len() + event.data.len() > EVENT_BYTES {
             self.dropped += 1;
-            return;
+            return false;
         }
 
         let start = self.bytes.len() as u32;
@@ -120,6 +124,7 @@ impl Events {
         }
 
         self.spans.insert(at, span);
+        true
     }
 
     /// Whether this channel has anything to publish.

@@ -1542,8 +1542,13 @@ impl Processor {
             }
         };
 
-        events.push(super::ear::told(data));
-        true
+        // **The push's own answer, not `true`.** Saying yes to a message the
+        // queue refused is the exact failure the doc above names: `control.rs`
+        // writes `feedback.told.insert(id, value)` on a yes, so the desk records
+        // a fader as being where it never told it, and never tells it again.
+        // A refusal here is not silent -- `acquire_outputs` collects the count
+        // this leaves behind into `output_events_dropped`.
+        events.push(super::ear::told(data))
     }
 
     /// Hand what every ear heard to the control plane.
@@ -1871,6 +1876,15 @@ impl Processor {
                     }
                 }
 
+                // **Collected here, because here is where the message died.**
+                // A feedback message too large for any buffer never reaches the
+                // channel at all -- `Processor::tell` refuses it into this queue
+                // between cycles -- so the channel's own count can never see it
+                // and this is the only place that can. `begin` below clears what
+                // was said, never what was given up on, so an uncollected count
+                // would sit here for the life of the process.
+                window.output_events_dropped += u64::from(queued.take_dropped());
+
                 queued.begin();
             }
 
@@ -2114,18 +2128,14 @@ impl Processor {
                 // nobody has pressed anything. See `Transport::release` for what
                 // publishing one used to cost.
                 if c.events.is_empty() {
-                    // Still asked for, because a channel can be empty *and*
-                    // holding a count. The route is `Processor::tell`: a
-                    // feedback message too large for any buffer is dropped by
-                    // the `told` merge in `acquire_outputs` and leaves nothing
-                    // behind it, so the cycle that has to report it is exactly
-                    // this one. Left to `publish_events`, it would go unreported
-                    // for as long as the port stayed quiet -- which for a
-                    // controller's feedback port is indefinitely. Not covered by
-                    // a test: the rig drives messages in through an input port,
-                    // where the oversized one is dropped and counted a layer
-                    // earlier, and it has no way to reach `tell`.
-                    window.output_events_dropped += u64::from(c.events.take_dropped());
+                    // **Nothing to collect here, and that is provable rather
+                    // than hopeful.** A channel drops only what it cannot fit,
+                    // and it cannot fail to fit the first message into an empty
+                    // buffer -- every source has already refused anything larger
+                    // than one (`Events::push`, and `tell` before it). So an
+                    // empty channel's count is always zero, and the two places a
+                    // drop can actually happen collect it themselves: the `told`
+                    // merge in `acquire_outputs`, and `publish_events` below.
                     transport.release(acquired);
                     continue;
                 }

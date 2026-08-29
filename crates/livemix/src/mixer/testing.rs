@@ -1037,6 +1037,19 @@ impl Rig {
         self.outputs[index].slot + channel.min(self.outputs[index].channels - 1)
     }
 
+    /// Queue one message for a feedback port, as the control plane does between
+    /// cycles, answering what `Processor::tell` answered.
+    ///
+    /// The only way into the `told` queue from a test. Everything else the rig
+    /// can feed arrives through an input port, which is a different path with a
+    /// different buffer -- so without this the whole feedback half of the output
+    /// pass, and the one refusal `control.rs` reads a return value to learn
+    /// about, had no coverage at all.
+    pub fn tell(&mut self, output: usize, data: &[u8]) -> bool {
+        self.mixer
+            .tell(ApiPortId::new(OUTPUT_ID_BASE + output as u64 + 1), data)
+    }
+
     /// Feed every channel of an input port the same block.
     /// Take a port out of the graph, as a livemix port with no links is.
     pub fn unplug(&mut self, index: usize) {

@@ -3208,6 +3208,60 @@ fn a_midi_direct_out_carries_its_messages_through_a_cycle() {
     assert!(rig.transport.published_events(0).is_empty());
 }
 
+/// **What the control plane queues for a controller leaves on the next cycle**,
+/// and `tell` says so.
+#[test]
+fn a_feedback_message_reaches_the_port_it_was_told_on() {
+    let mut rig = Rig::builder().duration(64).midi_output().build();
+
+    assert!(
+        rig.tell(0, &[0xb0, 7, 64]),
+        "a port that carries events accepts a message for it"
+    );
+
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.transport.published_events(0), [(0, vec![0xb0, 7, 64])]);
+    assert_eq!(rig.mixer.window.output_events_dropped, 0);
+}
+
+/// **A feedback message too large to ever send is refused, and counted.**
+///
+/// Both halves used to be wrong, and the first is the one that is audible.
+/// `tell` returned `true` whatever the queue did with the message, so
+/// `audio::control` recorded the fader as sitting where it had never been told
+/// to sit (`feedback.told.insert(id, value)` runs on a yes) and never told it
+/// again — word for word the failure `tell`'s own comment says its return value
+/// exists to prevent. The second half is that the refusal left a count in the
+/// `told` queue that nothing ever read, so a message the desk was handed and
+/// never sent was invisible in `output_events_dropped`, which is defined as
+/// exactly that.
+#[test]
+fn a_feedback_message_too_large_to_send_is_refused_and_counted() {
+    let mut rig = Rig::builder().duration(64).midi_output().build();
+
+    let huge = vec![0u8; super::events::EVENT_BYTES + 1];
+
+    assert!(
+        !rig.tell(0, &huge),
+        "a message no buffer could ever hold must be refused, so the caller \
+         does not record it as sent"
+    );
+
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.mixer.window.output_events_dropped, 1,
+        "and the desk says it gave up on one"
+    );
+    assert_eq!(rig.transport.publishes(0), 0, "nothing went out");
+
+    // Counted once, not once per cycle for the rest of the process: the queue
+    // that held the count is asked and reset in the same pass.
+    rig.cycle().expect("cycle");
+    assert_eq!(rig.mixer.window.output_events_dropped, 1);
+}
+
 /// **A MIDI port with nothing to say hands its buffer straight back**, rather
 /// than publishing a sequence carrying no messages.
 ///
