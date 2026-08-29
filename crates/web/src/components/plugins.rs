@@ -1426,7 +1426,7 @@ impl Plugins {
                 <button
                     type="button"
                     class={classes!(
-                        "btn",
+                        "menu-item",
                         "plugin-source",
                         (!keyed).then_some("plugin-source-none"),
                         active.then_some("active"),
@@ -1513,10 +1513,10 @@ impl Plugins {
                         anchor={self.sidechain_anchor.clone()}
                         on_close={link.callback(|()| Msg::ToggleSidechain(false))}
                     >
-                        <div class="plugin-sources">
+                        <menu-group class="plugin-sources">
                             {none}
                             { for offered }
-                        </div>
+                        </menu-group>
                         {taps}
                     </ContextMenu>
                 }

@@ -515,39 +515,38 @@
 // the strip needs nothing beside it saying which colour that was.
 //
 // Scoped under the menu, and that is load-bearing rather than tidiness: the
-// inline `style` a source carries only *supplies* `--port-color`, and `.btn` is
-// emitted after this file, so a bare `.plugin-source` ties with it on
-// specificity and loses the background it is trying to set. The extra class is
-// what makes the colouring stick.
+// inline `style` a source carries only *supplies* `--port-color`, so the rule
+// that reads it has to outrank whatever else is painting the row. That used to
+// mean out-ranking `.btn`, which is emitted after this file; it now means
+// out-ranking `.menu-item:hover`, which is two classes. Either way a bare
+// `.plugin-source` loses the background it is trying to set, and the extra class
+// is what makes the colouring stick.
 .plugin-source-menu {
-    // Read down a column, so spaced like one rather than run together into a
-    // single block of colour.
+    // **The one place a `menu-group`'s rows are not flush.** Every row here
+    // carries a port's own colour, and run together they read as one block of
+    // colour rather than as a list of names. Everywhere else what tells one row
+    // from the next is the wash that arrives under the pointer, which needs no
+    // help; here the rows are already filled, so it is the gap that does it.
     .plugin-sources {
-        display: flex;
-        flex-direction: column;
         gap: $padding-sm;
     }
 
-    // Full width of the menu: a run of colours down one edge, all starting at
-    // the same place, is read as a list. Sized to their names they would be a
-    // ragged stack of swatches instead.
-    .plugin-source {
-        display: flex;
-        align-items: center;
-        justify-content: flex-start;
-        gap: $padding-sm;
-        width: 100%;
-
-        > .fill {
-            flex: 1;
-            text-align: left;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
+    // The name takes the line and is cut rather than widening the menu — a run
+    // of colours down one edge, all starting at the same place, is read as a
+    // list, and sized to their names they would be a ragged stack of swatches.
+    //
+    // The rest of what this said — that it is a row, how tall, where it starts —
+    // is `.menu-item`'s now. It was six declarations restating a shape the menu
+    // vocabulary did not have when they were written.
+    .plugin-source > .fill {
+        flex: 1;
+        text-align: left;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
     // Every source but "its own input", which is the absence of one rather than
-    // one of them and so stays an ordinary button.
+    // one of them and so stays an ordinary row.
     .plugin-source:not(.plugin-source-none) {
         @include port-colour;
     }
