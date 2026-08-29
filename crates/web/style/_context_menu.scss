@@ -155,6 +155,46 @@ menu-group {
     }
 }
 
+// **A run whose rows are read down two columns rather than one.** What each row
+// is, and what it belongs to: a MIDI endpoint named by its own half of an alias,
+// with the device carrying it beside — so the run reads down either side and a
+// device's endpoints line up under it.
+//
+// A grid on the *group* and a subgrid on the row, which is the whole point: the
+// second column has to be one column across the run, and a row laying itself out
+// would give every row its own. The row stays a box rather than becoming
+// `display: contents`, because the wash under the pointer and the focus ring are
+// drawn on it and neither survives a row with no box.
+//
+// This is what `segmented-table` was doing before there was a menu vocabulary to
+// say it in. It is not a segmented control: nothing here is pressed, the menu
+// holds no current answer, and each row does something and closes.
+menu-group.columns {
+    display: grid;
+    // The name takes what it needs and what it belongs to takes the rest, which
+    // is the way round that keeps the second column from wandering as names
+    // change length.
+    grid-template-columns: auto minmax(0, 1fr);
+    // Room on both sides of the seam between the columns, so it reads as a
+    // division rather than as a mark against the name.
+    column-gap: $padding;
+
+    > .menu-item {
+        display: grid;
+        grid-template-columns: subgrid;
+        grid-column: span 2;
+        align-items: center;
+    }
+
+    // **One endpoint of a device, under the device it belongs to.** Set in from
+    // the name above it, because the relation is the whole reason the row is
+    // there: a flat run of aliases is a column of near-identical words, and the
+    // indent is what says these are parts of the thing named before them.
+    > .menu-item.endpoint > :first-child {
+        padding-inline-start: $padding;
+    }
+}
+
 // What a run of rows is about, when it is not obvious from the rows: dimmed,
 // spaced and small enough not to be mistaken for a choice, but heavier than the
 // rows so it reads as their name rather than as one of them.
