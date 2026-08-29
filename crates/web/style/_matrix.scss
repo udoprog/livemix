@@ -165,27 +165,39 @@
 
 // **The cell the mark stands in**, which is the run's own column on a row and
 // the band over the columns on one. Always that cell and never the name's: a
-// mark that sits beside the name moves with it, and what it marks has not moved.
+// mark beside a name moves with it, and what it marks has not moved.
 //
-// A row reads left to right, so the cell lays out that way and the mark leads;
-// a column is read from the top, so the cell keeps its column flow. Both are
-// stated because `.matrix-cell` is a column by default, which would stack a
-// row's mark on top of its name.
+// **Taken out of the flow.** In the flow it is a second item in the cell, and
+// the cell then has to lay out two things: a device head asks for the whole
+// width for its wrapping name, so the mark either pushed the name off its edge
+// or was pushed out itself. Placed instead, the cell goes on holding exactly
+// what it held and the mark sits at the corner it belongs to.
+.matrix-cell.matrix-kind-cell {
+    position: relative;
+}
+
 .matrix-cell.matrix-run.matrix-kind-cell {
-    flex-direction: row;
-    align-items: center;
-    justify-content: flex-start;
-    gap: $padding-sm;
-    padding-inline-start: $padding;
+    padding-inline-start: $padding-lg;
+
+    > .icon.matrix-kind {
+        position: absolute;
+        inset-inline-start: $padding-sm;
+        inset-block-start: 50%;
+        translate: 0 -50%;
+    }
 }
 
 .matrix-cell.matrix-col.matrix-kind-cell {
-    flex-direction: column;
-    align-items: center;
-    justify-content: flex-start;
-    gap: $padding-sm;
-    padding-block-start: $padding;
+    padding-block-start: $padding-lg;
+
+    > .icon.matrix-kind {
+        position: absolute;
+        inset-block-start: $padding-sm;
+        inset-inline-start: 50%;
+        translate: -50% 0;
+    }
 }
+
 
 
 
@@ -1190,9 +1202,15 @@
     // that `text-align` cannot reach. `justify-content` is what sets it against
     // the edge, and `text-align` still sets the *lines* against each other
     // wherever the name runs to more than one.
-    align-self: flex-end;
-    justify-content: flex-end;
-    text-align: right;
+    // **Read from the left, so it does not move.** It was set against the right,
+    // and the right edge of this column is wherever the column happens to end:
+    // opening a device out widens the column for its ports, and the name slid
+    // across to follow it. The left edge is the one thing that does not move
+    // when what is beside it changes, so that is the edge a run of names is
+    // scanned down.
+    align-self: flex-start;
+    justify-content: flex-start;
+    text-align: left;
 
     // **A node's name is capped across and flows down.**
     //

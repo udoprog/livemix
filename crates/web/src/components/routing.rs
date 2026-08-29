@@ -2257,11 +2257,6 @@ impl Routing {
                     <span class="name">{run.name.clone()}</span>
                 </Channel>
 
-                // See `Routing::side_head`: the head is the entity, so the menu
-                // stands against the whole of it rather than against one channel.
-                if let Some(line) = run.lines.first() {
-                    {self.ellipsis(ctx, run, line, 0)}
-                }
             </section>
         }
     }
@@ -2297,12 +2292,6 @@ impl Routing {
                     <span>{run.name.clone()}</span>
                 </Channel>
 
-                // **The run's menu belongs to the run's head.** Drawn on the
-                // first line instead, it stood against the top channel of an
-                // opened port rather than against the thing it acts on.
-                if let Some(line) = run.lines.first() {
-                    {self.ellipsis(ctx, run, line, 0)}
-                }
             </section>
         }
     }
@@ -2349,14 +2338,12 @@ impl Routing {
                         {self.carried(line)}
                     </Channel>
 
-                    // The run's own menu is on its head where it has one, but
-                    // the room stays: an effect's line beside this one carries a
-                    // press, and a cell without one is a different shape.
-                    if run.head {
-                        {ellipsis_void()}
-                    } else {
-                        {self.ellipsis(ctx, run, line, index)}
-                    }
+                    // **The room, never the press.** The run's menu is in
+                    // `.matrix-acts` now, which spans the run and stands after
+                    // the names; a line drawing one as well gave a collapsed run
+                    // two. An effect's line beside this one still carries its
+                    // own, so the room has to stay or the cells differ in shape.
+                    {ellipsis_void()}
                 }
             </section>
         }
@@ -2398,14 +2385,12 @@ impl Routing {
                         {self.carried(line)}
                     </Channel>
 
-                    // The run's own menu is on its head where it has one, but
-                    // the room stays: an effect's line beside this one carries a
-                    // press, and a cell without one is a different shape.
-                    if run.head {
-                        {ellipsis_void()}
-                    } else {
-                        {self.ellipsis(ctx, run, line, index)}
-                    }
+                    // **The room, never the press.** The run's menu is in
+                    // `.matrix-acts` now, which spans the run and stands after
+                    // the names; a line drawing one as well gave a collapsed run
+                    // two. An effect's line beside this one still carries its
+                    // own, so the room has to stay or the cells differ in shape.
+                    {ellipsis_void()}
                 }
             </section>
         }
@@ -2467,6 +2452,14 @@ impl Routing {
                 data-kind={run.kind.test()}
             >
                 <div class="matrix-actions">
+                    // **The run's menu stands with the run's presses.** On the
+                    // head it sat on the near side of the names, before the
+                    // ports rather than after them; here it is in the column
+                    // that already spans the run and follows them.
+                    if let Some(line) = run.lines.first() {
+                        {self.ellipsis(ctx, run, line, 0)}
+                    }
+
                     {self.opener(ctx, run.channels)}
                     {self.second(ctx, &run.second)}
                 </div>

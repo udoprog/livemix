@@ -1000,7 +1000,7 @@ pub async fn a_demo_has_something_going_through_it(
     Ok(())
 }
 
-/// **A node's name fills the column, is set against the right of it, and what is
+/// **A node's name fills the column, is set against the left of it, and what is
 /// past the cap wraps rather than being cut.**
 #[tracing::instrument(skip_all)]
 pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
@@ -1093,9 +1093,11 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
          their columns, so they are sized to themselves rather than filling"
     );
 
-    // And the writing inside is set against the right of it: this is the one
-    // head in the application that runs to several lines, and what makes a
-    // column of names readable is one edge to scan down.
+    // And the writing inside is set against the left of it. This is the one head
+    // in the application that runs to several lines, and what makes a column of
+    // names readable is one edge to scan down - the left one, because the right
+    // edge of this column moves when a device is opened out and its ports widen
+    // the column, and a name set against it moved with it.
     for (label, head) in driver.find_all(By::Css(LABEL)).await?.iter().zip(&heads) {
         let label = label.rect().await?;
         let head = head.rect().await?;
@@ -1104,9 +1106,9 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
         let after = (head.x + head.width) - (label.x + label.width);
 
         ensure!(
-            after <= before + 1.0,
+            before <= after + 1.0,
             "a node's name stands {before}px from the left of its column and \
-             {after}px from the right, so it is not set against the right"
+             {after}px from the right, so it is not set against the left"
         );
 
         gaps.push(after);
