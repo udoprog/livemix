@@ -606,21 +606,6 @@ fn spacer() -> Html {
 /// An expanded run has a head there and a collapsed one does not, so without
 /// this the two start at different edges and the expanded one reads as sticking
 /// out of the matrix.
-/// The room a press leaves on a line that does not carry one.
-fn ellipsis_void() -> Html {
-    html! { <span class="matrix-open matrix-open-void" aria-hidden="true" /> }
-}
-
-fn head_filler(run: &Run, class: &'static str, icon: Html) -> Html {
-    html! {
-        <section
-            class={classes!("matrix-cell", class, "matrix-shade", "matrix-kind-cell")}
-            style={run.style.port_style()}
-        >
-            {icon}
-        </section>
-    }
-}
 
 /// One effect, and everything a matrix needs to draw both sides of it.
 struct Effect {
@@ -1295,18 +1280,7 @@ impl Component for Routing {
                     {name_cell()}
                     {acts_cell()}
 
-                    {for destinations.iter().map(|run| if run.head {
-                        self.column_head(ctx, run)
-                    } else {
-                        html! { <>{for run.lines.iter().enumerate().map(|(at, line)| head_filler(
-                            run,
-                            "matrix-col",
-                            match at {
-                                0 => self.line_icon(run, line),
-                                _ => Html::default(),
-                            },
-                        ))}</> }
-                    })}
+                    {for destinations.iter().map(|run| self.column_head(ctx, run))}
 
                     // Nothing stands over the ghost: it is not a run and has no
                     // name to be headed by. The cell is here because a row one
@@ -1369,19 +1343,8 @@ impl Component for Routing {
 
                     html! {
                         <section class="matrix-row">
-                            if run.head {
-                                if index == 0 {
-                                    {self.side_head(ctx, run)}
-                                }
-                            } else {
-                                {head_filler(
-                                    run,
-                                    "matrix-run",
-                                    match index {
-                                        0 => self.line_icon(run, line),
-                                        _ => Html::default(),
-                                    },
-                                )}
+                            if index == 0 {
+                                {self.side_head(ctx, run)}
                             }
 
                             {self.side_line(ctx, run, line, index)}
@@ -1792,13 +1755,11 @@ impl Routing {
                 kind: RunKind::Device,
                 name,
                 style,
-                // **A head names what its lines cannot name for themselves.**
-                // Opened, the lines are port names and the head is the only
-                // thing saying whose ports they are — which includes a device
-                // publishing exactly one port, since that arrives opened too and
-                // would otherwise be a bare port name belonging to nobody.
-                // Collapsed, the one line already says the device.
-                head: opened,
+                // Always, as every run's is; see `Routing::group`. Opened, the
+                // lines are the ports it publishes and the head says whose they
+                // are. Collapsed, the head says it and the one line under it is
+                // the device itself.
+                head: true,
                 // **Narrowed to like anything else with a name.** It used to
                 // be that a device could not be, so pressing one did nothing
                 // while pressing a port beside it worked, which read as the
@@ -1870,7 +1831,9 @@ impl Routing {
                 width,
                 signal,
                 control,
-                label: name.to_owned(),
+                // Nameless: the head names the run, and this line *is* the run.
+                // Naming it here as well drew the same word twice.
+                label: String::new(),
                 source,
                 slot: None,
             }];
@@ -1939,12 +1902,13 @@ impl Routing {
             kind,
             name,
             style,
-            // A head names what its lines cannot name for themselves, so the count is
-            // of the channel's own lines: a collapsed channel showing its effects
-            // already reads `input1 / Comp`, and a head over that says `input1`
-            // twice. A group with no line of its own always has one, or an effect
-            // stands on an axis with nothing saying whose it is.
-            head: own_lines > 1 || !has_own,
+            // **Always.** A head used to be drawn only where the lines could not
+            // name themselves, so a collapsed run put its name in the line's own
+            // cell and an opened one put it in the head - and opening a port
+            // *moved* its name across instead of adding channels beside it. A
+            // heading that moves when what is beside it changes is the thing
+            // this window kept getting wrong.
+            head: true,
             filter: Some(filter),
             channels: Opener {
                 what: Opened::Channels { host },
@@ -2326,7 +2290,7 @@ impl Routing {
                         // The press belongs to the head wherever there is one,
                         // or a run of channels would offer the same narrowing
                         // twice.
-                        onclick={(!run.head).then(|| self.narrow(ctx, run)).flatten()}
+                        onclick={None::<Callback<()>>}
                         style={run.style}
                         source={line.source}
                         controller={line.controller}
@@ -2373,7 +2337,7 @@ impl Routing {
                     {self.ellipsis(ctx, run, line, index)}
                 } else {
                     <Channel
-                        onclick={(!run.head).then(|| self.narrow(ctx, run)).flatten()}
+                        onclick={None::<Callback<()>>}
                         style={run.style}
                         source={line.source}
                         controller={line.controller}
