@@ -180,6 +180,7 @@ e2e::harness! {
         a_narrowed_matrix_offers_the_way_back_in_its_filter_run,
         a_column_switch_says_when_the_rows_can_no_longer_reach_it,
         a_controller_is_made_empty_and_given_its_ports,
+        a_controllers_told_port_comes_and_goes_with_its_motors,
     },
     rules::{
         a_rule_can_be_asked_for_again,

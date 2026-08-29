@@ -1200,6 +1200,19 @@ const CONTROLLER_FEEDBACK: &str = "[data-test='controller-feedback']";
 /// drawn again.
 const CONTROLLERS_CLOSE: &str = "//*[@data-window='controllers']//*[@data-test='window-close']";
 const CONTROLLER_REMOVE_CONFIRM: &str = "[data-test='controller-remove-confirm']";
+/// The cog on a row, which opens the window that says what a controller *is*,
+/// and the feedback switch as that window spells it. The row carries a switch of
+/// its own under another name; this is the one standing beside the reading it
+/// changes.
+const CONTROLLER_CONFIG: &str = "[data-test='controller-config']";
+const CONFIG_FEEDBACK: &str = "[data-test='config-feedback']";
+
+/// The two ports that window draws, told apart by the *element*: a side with a
+/// port is a `Channel` and a side with none is words, and both wear the same
+/// `data-test` because they are the same reading in its two states.
+const CONFIG_HEARD_PORT: &str = "channel[data-test='config-controller-heard']";
+const CONFIG_TOLD_PORT: &str = "channel[data-test='config-controller-told']";
+const CONFIG_TOLD_NONE: &str = "span[data-test='config-controller-told']";
 
 /// A source line of the matrix, which is where an input port stands. The
 /// destination half is `TO_LINE`, above.
@@ -1284,9 +1297,11 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
     // port is an output, and an output a controller owns now stands on neither
     // axis — off the columns by the decision above, and off the rows' far side
     // unless there is a device for it to meet, which this desk has none of. So
-    // what is asserted after the press is that it leaves the ear alone; that the
-    // port itself comes and goes with the switch is no longer observable from
-    // the matrix and is asserted nowhere else.
+    // what is asserted after the press is that it leaves the ear alone. That the
+    // port itself comes and goes with the switch is not observable from the
+    // matrix at all, and is held instead by
+    // `a_controllers_told_port_comes_and_goes_with_its_motors`, which reads it
+    // off the controller's own window.
     driver.open_window("toolbar-controllers").await?;
     driver.press_nth(CONTROLLER_FEEDBACK, mine).await?;
 
@@ -1322,6 +1337,60 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
 
     driver.open_window("toolbar-routing").await?;
     named(driver, FROM_LINE, 0, "was removed").await?;
+
+    Ok(())
+}
+
+/// **Switching a controller's motors on and off makes and unmakes its output
+/// port**, which is what the switch *is*: there is no flag anywhere else that
+/// could disagree about whether a controller has them.
+///
+/// Asserted from the controller's own window rather than from the matrix. The
+/// test above used to carry this in two `TO_LINE` counts and cannot any more: an
+/// output a controller owns stands on neither axis unless there is a device for
+/// it to meet, so holding it there would mean a graph fixture for a fact that
+/// has nothing to do with the graph. The window draws the port in its own right,
+/// so a bare desk is enough.
+#[tracing::instrument(skip_all)]
+pub async fn a_controllers_told_port_comes_and_goes_with_its_motors(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window("toolbar-controllers").await?;
+
+    let before = driver.find_all(By::Css(CONTROLLER)).await?.len();
+    driver.press_nth(CONTROLLER_ADD, 0).await?;
+    driver.wait_count(CONTROLLER, before + 1).await?;
+
+    // The new one is last, for the reason it is in the test above: rows are in
+    // the user's own order and one just made goes after everything there.
+    driver.press_nth(CONTROLLER_CONFIG, before).await?;
+
+    // Waited for before anything is counted *absent*, since a window that has
+    // not drawn yet holds none of everything and would answer both counts below
+    // without the desk having said a word.
+    driver.wait_count(CONFIG_FEEDBACK, 1).await?;
+
+    // Made with the ear it listens through and no mouth: the ear is made
+    // whatever the row says, and the mouth waits for the motors.
+    driver.wait_count(CONFIG_HEARD_PORT, 1).await?;
+    driver.wait_count(CONFIG_TOLD_PORT, 0).await?;
+    driver.wait_count(CONFIG_TOLD_NONE, 1).await?;
+
+    // **Switched on, the port is made and the reading becomes a band.** Both
+    // halves are counted: a band that appeared while the words stayed would be
+    // a row saying the port is there and is not.
+    driver.press_nth(CONFIG_FEEDBACK, 0).await?;
+    driver.wait_count(CONFIG_TOLD_PORT, 1).await?;
+    driver.wait_count(CONFIG_TOLD_NONE, 0).await?;
+
+    // And off again unmakes it. The ear is counted once more, because a
+    // reconcile that took both ports would pass the two counts above.
+    driver.press_nth(CONFIG_FEEDBACK, 0).await?;
+    driver.wait_count(CONFIG_TOLD_PORT, 0).await?;
+    driver.wait_count(CONFIG_TOLD_NONE, 1).await?;
+    driver.wait_count(CONFIG_HEARD_PORT, 1).await?;
 
     Ok(())
 }
