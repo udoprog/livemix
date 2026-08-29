@@ -1,23 +1,25 @@
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use api::{
-    BusId, ChainHost, ChannelMap, ControllerId, Direction, Insertion, PluginId, PluginKind,
-    PluginTap, PortId, Sidechain, Signal, Style,
+    BusId, ChainHost, ChannelMap, ControllerId, Direction, GlobalId, GraphLinkId, GraphNode,
+    GraphPort, Insertion, PluginId, PluginKind, PluginTap, PortId, Rule, Sidechain, Signal, Style,
 };
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
 
 use crate::Global;
+use crate::components::graph::{self, Action, Endpoints, Linked, backend_group, node_style};
 use crate::components::{
     Channel, ConfigTarget, Note, PluginOutsWatch, SampleSource, TapSelect, Toggle, controllers,
 };
 use crate::l10n::{L10n, args};
-use crate::state::{Bus, ById, Change, Listener, Port};
+use crate::state::{Bus, ById, Change, GraphLink, Listener, Port};
 use crate::ui::{
     ContextMenu, OpenWindows, Opened, RoutingAxis, RoutingFilter, RoutingKind, RoutingKinds,
+    RulesFilter, WindowKind,
 };
 
 /// One tick of the matrix: the two ends it joins, and which channel of each, or
@@ -57,6 +59,20 @@ pub(crate) enum Cell {
         from: Option<usize>,
         to: Option<usize>,
     },
+    /// **A crossing between this desk and the machine**, which is what the
+    /// patchbay was a whole window of. One end out in the graph — a device, or
+    /// one port of one — against one channel of one of livemix's own ports, or
+    /// the whole of it where it has not been opened out.
+    ///
+    /// Unlike every variant above it, this is not an assignment in a
+    /// [`ChannelMap`]: it is a `Rule` over what a port and its node publish, so
+    /// what it holds is read and written through [`graph`] rather than off the
+    /// two ends.
+    Link {
+        row: Endpoints,
+        port: PortId,
+        channel: Option<u32>,
+    },
 }
 
 impl Cell {
@@ -68,6 +84,7 @@ impl Cell {
             Cell::Direct { .. } => "routing-direct-cell",
             Cell::Key { .. } => "routing-key-cell",
             Cell::Tap { .. } => "routing-tap-cell",
+            Cell::Link { .. } => "routing-link-cell",
         }
     }
 }
@@ -142,11 +159,35 @@ pub(crate) enum End {
     Bus(BusId),
     Out(ChainHost, PluginId, u8),
     Key(ChainHost, PluginId),
+    /// One end out in the graph, which is a whole device until it is opened and
+    /// one of the ports it publishes after; see [`Endpoints`].
+    Graph(Endpoints),
+}
+
+/// **The four readings of the graph, carried together.** They are borrowed
+/// together and a single crossing with the machine needs all of them: which
+/// device published what, what rules are written, and which links somebody else
+/// made that this desk has not adopted.
+struct Graphs<'a> {
+    nodes: &'a BTreeMap<GlobalId, GraphNode>,
+    ports: &'a BTreeMap<GlobalId, GraphPort>,
+    links: &'a BTreeMap<GraphLinkId, GraphLink>,
+    foreign: &'a HashMap<(PortId, u32, GlobalId), GlobalId>,
 }
 
 /// One line of an axis: a row of the matrix, or a column of it.
 struct Line {
     end: End,
+    /// **Which side of the desk a port line stands for**, and `None` for
+    /// everything that is not one of livemix's own ports.
+    ///
+    /// It has to be said outright now that a port stands on *both* axes: an
+    /// input is a source for everything downstream of it and a destination for
+    /// what the machine publishes, and which of the two a given line is cannot
+    /// be read off `End::Port` alone. Before the patchbay was folded in, the
+    /// axis answered it — a port on `From` was an input because nothing else
+    /// was put there.
+    side: Option<Direction>,
     channel: Option<usize>,
     width: usize,
     signal: Signal,
@@ -175,6 +216,9 @@ struct Slot {
 enum RunKind {
     Port,
     Bus,
+    /// Something out in the graph, which is the one kind of run this desk did
+    /// not make and cannot unmake.
+    Device,
 }
 
 impl RunKind {
@@ -182,6 +226,7 @@ impl RunKind {
         match self {
             RunKind::Port => "port",
             RunKind::Bus => "bus",
+            RunKind::Device => "device",
         }
     }
 }
@@ -194,6 +239,21 @@ struct Opener {
     empty: bool,
 }
 
+/// **The second press a run's band carries**, which is a different question on
+/// a device than it is on a channel of this desk.
+///
+/// A band of two is a band of two either way, which is the point: the openers
+/// stand in one column and a finger runs down it. What the press beside them
+/// asks is what changes.
+enum Second {
+    /// The effects running on this channel, revealed on the axis they stand on.
+    Effects(Opener),
+    /// What this device publishes, and the rule naming it — `None` where the
+    /// device publishes no name, which is a device no rule could be written
+    /// against and a press drawn greyed saying so.
+    Inspect(Option<Rc<str>>),
+}
+
 /// One channel's group on one axis, and the lines it is made of.
 struct Run {
     kind: RunKind,
@@ -202,7 +262,7 @@ struct Run {
     head: bool,
     filter: Option<RoutingFilter>,
     channels: Opener,
-    effects: Opener,
+    second: Second,
     lines: Vec<Line>,
 }
 
@@ -231,6 +291,62 @@ impl Crossing {
 
         if from.signal != to.signal {
             return Self::Void("routing-void-signal");
+        }
+
+        // **The crossings with the machine, answered before the desk's own.**
+        // A device is not a channel of this desk, so none of the rules below it
+        // can say anything true about one — and there are exactly two pairings
+        // it takes part in, both of them at the edge of the flow: what the
+        // machine publishes reaches a livemix *input*, and a livemix *output*
+        // reaches what the machine is listening on.
+        //
+        // Which is why a port's side has to be read rather than assumed. Both
+        // directions stand on both axes now, and the pairings that are not these
+        // two — a device against an output on the way in, against a bus, against
+        // a detector — are the same "there is no route here" the rest of the
+        // rectangle is, said with their own reason.
+        match (from.end, to.end) {
+            (End::Graph(..), End::Graph(..)) => {
+                return Self::Void("routing-void-devices");
+            }
+            (End::Graph(row), End::Port(port)) => {
+                return match to.side {
+                    Some(Direction::Input) => Self::Route(Cell::Link {
+                        row,
+                        port,
+                        channel: b.map(|channel| channel as u32),
+                    }),
+                    _ => Self::Void("routing-void-capture"),
+                };
+            }
+            (End::Port(port), End::Graph(row)) => {
+                return match from.side {
+                    Some(Direction::Output) => Self::Route(Cell::Link {
+                        row,
+                        port,
+                        channel: a.map(|channel| channel as u32),
+                    }),
+                    _ => Self::Void("routing-void-playback"),
+                };
+            }
+            (End::Graph(..), _) | (_, End::Graph(..)) => {
+                return Self::Void("routing-void-device");
+            }
+            _ => {}
+        }
+
+        // **And a port only routes on the side it is on.** An input port stands
+        // on `To` to be fed by the machine and an output stands on `From` to
+        // feed it; neither of those appearances is a source or a destination for
+        // anything else on the desk, and every arm below would otherwise answer
+        // for one — reading a send *out of an output port*, or a tap delivering
+        // *into an input*.
+        if matches!(from.end, End::Port(_)) && from.side != Some(Direction::Input) {
+            return Self::Void("routing-void-side");
+        }
+
+        if matches!(to.end, End::Port(_)) && to.side != Some(Direction::Output) {
+            return Self::Void("routing-void-side");
         }
 
         match (from.end, to.end) {
@@ -282,6 +398,16 @@ impl Crossing {
             }),
             _ => Self::Void("routing-void"),
         }
+    }
+}
+
+/// What one of the machine's ports carries. A graph port says only whether it
+/// is MIDI, where a line of the matrix is drawn and voided by a [`Signal`].
+fn signal_of(port: &GraphPort) -> Signal {
+    if port.is_midi() {
+        Signal::Midi
+    } else {
+        Signal::Audio
     }
 }
 
@@ -369,6 +495,9 @@ pub(crate) enum Msg {
     ToggleKind(RoutingAxis, RoutingKind),
     LineMenu(Option<(f64, f64, End)>),
     RemoveEnd(End),
+    /// What one device publishes, opened in the inspector by a rule naming it —
+    /// the press the patchbay's rows carried, on the runs that were its rows.
+    Inspect(Rc<str>),
     AddPort(Direction, api::Signal),
     AddBus(api::Signal),
     AddMenu(Option<(f64, f64, RoutingAxis)>),
@@ -515,6 +644,10 @@ impl Component for Routing {
                 self.line_at = at;
                 true
             }
+            Msg::Inspect(rule) => {
+                self.open_windows.inspect_rule(rule);
+                false
+            }
             Msg::RemoveEnd(end) => {
                 match end {
                     End::Port(id) => {
@@ -525,12 +658,13 @@ impl Component for Routing {
                         }
                     }
                     End::Bus(id) => self.global.remove_bus(id),
-                    // Neither is a thing on the desk to remove: an effect's
-                    // output and its detector are parts of a plugin, and the
-                    // plugin is unmade where it was made. The menu on those
-                    // lines is drawn disabled, so this is unreachable rather
-                    // than merely unlikely.
-                    End::Out(..) | End::Key(..) => {}
+                    // None of these is a thing on the desk to remove: an
+                    // effect's output and its detector are parts of a plugin
+                    // and the plugin is unmade where it was made, and a device
+                    // is not this desk's at all. The menu on those lines offers
+                    // no removal, so this is unreachable rather than merely
+                    // unlikely.
+                    End::Out(..) | End::Key(..) | End::Graph(..) => {}
                 }
 
                 self.line_at = None;
@@ -643,6 +777,68 @@ impl Component for Routing {
             Msg::Toggle(cell) => {
                 let buses = self.global.buses().borrow();
                 let ports = self.global.ports().borrow();
+
+                // **A crossing with the machine is not an assignment**, so it
+                // is resolved before any of the maps below are asked: what it
+                // holds is a rule over what a device publishes, and what a
+                // press on it means is read off the graph at the moment of the
+                // press; see `graph::action`.
+                if let Cell::Link { row, port, channel } = cell {
+                    let Some(direction) = ports.get(&port).map(|p| p.direction) else {
+                        return false;
+                    };
+
+                    let channels = ports.get(&port).map_or(1, |p| p.kind.channels());
+
+                    let graph_ports = self.global.graph_ports().borrow();
+                    let graph_nodes = self.global.graph_nodes().borrow();
+                    let graph_links = self.global.graph_links().borrow();
+                    let foreign = self.global.foreign_links().borrow();
+
+                    let acted = graph::action(
+                        &graph_ports,
+                        &graph_nodes,
+                        &graph_links,
+                        &foreign,
+                        row,
+                        direction,
+                        port,
+                        channel,
+                        channels,
+                    );
+
+                    drop(graph_ports);
+                    drop(graph_nodes);
+                    drop(graph_links);
+                    drop(foreign);
+                    drop(buses);
+                    drop(ports);
+
+                    match acted {
+                        Some(Action::Remove(ids)) => {
+                            for id in ids {
+                                self.global.remove_graph_link(id);
+                            }
+                        }
+                        // The rule that made this connection names other ports
+                        // too, so it is not undone by unticking one of them.
+                        // The rules window is where that is done.
+                        Some(Action::Show(link)) => {
+                            self.open_windows
+                                .show(WindowKind::Rules(RulesFilter::Link(link)));
+
+                            return false;
+                        }
+                        Some(Action::Add(writes)) => {
+                            for (rule, channel) in writes {
+                                self.global.add_graph_link(port, channel, rule);
+                            }
+                        }
+                        None => return false,
+                    }
+
+                    return true;
+                }
 
                 // A direct out joins two ports, so it is resolved on its own
                 // rather than through the bus the other two share.
@@ -807,6 +1003,21 @@ impl Component for Routing {
         let buses = self.global.buses().borrow();
         let props = ctx.props();
 
+        // What the machine publishes, and what is already wired to it. Borrowed
+        // for the whole of the draw because both axes and every crossing
+        // between them read it; see [`Graphs`].
+        let graph_nodes = self.global.graph_nodes().borrow();
+        let graph_ports = self.global.graph_ports().borrow();
+        let graph_links = self.global.graph_links().borrow();
+        let foreign = self.global.foreign_links().borrow();
+
+        let graphs = Graphs {
+            nodes: &graph_nodes,
+            ports: &graph_ports,
+            links: &graph_links,
+            foreign: &foreign,
+        };
+
         // Every effect the *filters* leave, settled ahead of the axes because an
         // effect has an end on both of them and each side answers for itself:
         // an effect can be a source of taps without being a detector to key.
@@ -828,8 +1039,8 @@ impl Component for Routing {
             })
             .collect::<Vec<_>>();
 
-        let sources = self.axis(ctx, &ports, &buses, &effects, RoutingAxis::From);
-        let destinations = self.axis(ctx, &ports, &buses, &effects, RoutingAxis::To);
+        let sources = self.axis(ctx, &ports, &buses, &effects, &graphs, RoutingAxis::From);
+        let destinations = self.axis(ctx, &ports, &buses, &effects, &graphs, RoutingAxis::To);
 
         // The whole window is one grid, so its column count is settled before the
         // first row is drawn: two columns of names, the presses beside them, one per
@@ -913,7 +1124,7 @@ impl Component for Routing {
                     let ticks = destinations
                         .iter()
                         .flat_map(|run| run.lines.iter())
-                        .map(|to| self.tick(ctx, line, to, &ports, &buses, &effects))
+                        .map(|to| self.tick(ctx, line, to, &ports, &buses, &effects, &graphs))
                         .collect::<Vec<_>>();
 
                     html! {
@@ -1025,6 +1236,7 @@ impl Routing {
         ports: &ById<PortId, Port>,
         buses: &ById<BusId, Bus>,
         effects: &[Effect],
+        graphs: &Graphs<'_>,
         axis: RoutingAxis,
     ) -> Vec<Run> {
         let props = ctx.props();
@@ -1054,23 +1266,37 @@ impl Routing {
                 false => RoutingKind::Ports,
             };
 
-            // Its own line only on its own side, and only where the bar is
-            // drawing that kind at all — but its *effects* either way, since the
-            // press that revealed them is on the side the port does stand on.
-            let lines = (direction == own
-                && props.kinds.shows(axis, kind)
-                && (filter.is_empty() || port.id == filter))
-                .then(|| {
-                    self.channel_lines(
-                        host,
-                        &port.name,
-                        port.kind.channels(),
-                        port.signal,
-                        controllers::is_connected(&self.global, port.id),
-                        |channel| port.channel_side(channel),
-                        SampleSource::Port(port.id),
-                    )
-                });
+            // Its own line on its own side, and only where the bar is drawing
+            // that kind at all — but its *effects* either way, since the press
+            // that revealed them is on the side the port does stand on.
+            //
+            // **And a line on the far side as well, to meet the machine.** An
+            // input is a destination for what a device publishes and an output
+            // is a source for what a device is listening on, which is the half
+            // of a port the patchbay drew in a window of its own. It stands
+            // there only while that axis is showing devices: with none, the run
+            // would be a line of pure voids, since nothing else on this desk
+            // meets a port from that side.
+            let own_side = direction == own;
+
+            let shown = if own_side {
+                props.kinds.shows(axis, kind)
+            } else {
+                props.kinds.shows(axis, RoutingKind::Devices)
+            };
+
+            let lines = (shown && (filter.is_empty() || port.id == filter)).then(|| {
+                self.channel_lines(
+                    host,
+                    &port.name,
+                    port.kind.channels(),
+                    port.signal,
+                    controllers::is_connected(&self.global, port.id),
+                    |channel| port.channel_side(channel),
+                    SampleSource::Port(port.id),
+                    Some(direction),
+                )
+            });
 
             self.group(
                 RunKind::Port,
@@ -1085,6 +1311,16 @@ impl Routing {
                 self.showing_effects(host, props.filter_effect),
             )
         };
+
+        // **The machine leads the rows and closes the columns**, because that
+        // is where it stands in the flow: what a device publishes is where a
+        // signal enters this desk, and what a device is listening on is where it
+        // leaves. Read across, the axes are one order — in from the machine,
+        // through the desk, back out to it — and every crossing the model allows
+        // runs forward along it.
+        if matches!(axis, RoutingAxis::From) {
+            runs.extend(self.device_runs(ctx, graphs, axis));
+        }
 
         for port in ports.values().filter(|p| p.direction == Direction::Input) {
             runs.extend(port_run(port, Direction::Input));
@@ -1110,6 +1346,8 @@ impl Routing {
                     false,
                     |channel| bus.channel_side(channel),
                     SampleSource::Bus(bus.id),
+                    // A bus is inside the desk and stands on neither side of it.
+                    None,
                 )
             });
 
@@ -1131,7 +1369,154 @@ impl Routing {
             runs.extend(port_run(port, Direction::Output));
         }
 
+        if matches!(axis, RoutingAxis::To) {
+            runs.extend(self.device_runs(ctx, graphs, axis));
+        }
+
         runs
+    }
+
+    /// **What the machine publishes into this axis**, a run per device, which is
+    /// the patchbay's rows and columns arriving as runs of the one matrix.
+    ///
+    /// A device is one line until it is opened, exactly as a strip is: the run
+    /// stands for the whole of it, and a tick against it wires every port it
+    /// publishes by the natural fold. Opened, it is a line per port under a head
+    /// naming the device once.
+    fn device_runs(&self, ctx: &Context<Self>, graphs: &Graphs<'_>, axis: RoutingAxis) -> Vec<Run> {
+        if !ctx.props().kinds.shows(axis, RoutingKind::Devices) {
+            return Vec::new();
+        }
+
+        // The side of the machine this axis meets, which is the opposite of the
+        // side of the desk it is: livemix captures from what a device puts out,
+        // and plays into what a device takes in.
+        let wanted = match axis {
+            RoutingAxis::From => Direction::Output,
+            RoutingAxis::To => Direction::Input,
+        };
+
+        let mut by_node: BTreeMap<GlobalId, Vec<&GraphPort>> = BTreeMap::new();
+
+        for port in graphs.ports.values().filter(|p| p.direction == wanted) {
+            if graphs.nodes.contains_key(&port.node) {
+                by_node.entry(port.node).or_default().push(port);
+            }
+        }
+
+        let mut runs = Vec::new();
+
+        // The backend leads the order, so one backend's devices are a contiguous
+        // run and the same machine comes up in the same place every time; see
+        // `graph::backend_group`.
+        let mut nodes = by_node.into_iter().collect::<Vec<_>>();
+
+        nodes.sort_by_key(|(id, _)| {
+            let node = &graphs.nodes[id];
+            (backend_group(node), node.label(), id.get())
+        });
+
+        for (id, mut node_ports) in nodes {
+            let node = &graphs.nodes[&id];
+
+            node_ports.sort_by_key(|port| port.label());
+
+            let name = node.label().to_string();
+            let style = node_style(node.name().unwrap_or_default());
+            let opened = self.opened_node(&node_ports, node);
+
+            // What a rule naming this device would say, which is the press
+            // beside the opener; `None` where the device publishes no name and
+            // there is nothing a rule could be written against.
+            let rule: Option<Rc<str>> = node
+                .name()
+                .map(|name| Rule::equals("node.name", name).to_string().into());
+
+            // A device carries no channels of its own: what livemix does with
+            // one is decided on the *port's* side of the crossing, and a device
+            // publishing two ports is two things rather than one thing twice.
+            let line = |end: End, label: String, signal: Signal| Line {
+                end,
+                side: None,
+                controller: None,
+                channel: None,
+                width: 1,
+                signal,
+                // A device's port carries what it carries; nothing out in the
+                // graph is a control port of this desk's.
+                control: false,
+                label,
+                source: SampleSource::None,
+                slot: None,
+            };
+
+            let lines = if opened {
+                node_ports
+                    .iter()
+                    .map(|port| {
+                        line(
+                            End::Graph(Endpoints::Port(port.id)),
+                            port.label().to_string(),
+                            signal_of(port),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                // Collapsed, the run is the whole device, and what it carries is
+                // what its ports carry -- which is one answer only because a
+                // device mixing MIDI and audio on one node is drawn opened; see
+                // `Routing::opened_node`.
+                vec![line(
+                    End::Graph(Endpoints::Node(id)),
+                    name.clone(),
+                    node_ports.first().map_or(Signal::Audio, |p| signal_of(p)),
+                )]
+            };
+
+            runs.push(Run {
+                kind: RunKind::Device,
+                name,
+                style,
+                // A head names what its lines cannot name for themselves, so a
+                // device drawn as one line has none: that line already says the
+                // device's own name.
+                head: lines.len() > 1,
+                // There is no window narrowed to one device: what a device is
+                // wired to is this matrix, and narrowing to it would be the same
+                // matrix with one row.
+                filter: None,
+                channels: Opener {
+                    what: Opened::Node { id },
+                    open: opened,
+                    // A device publishing one port is already the whole of what
+                    // a line stands for. Drawn and greyed rather than left out,
+                    // or the press beside it moves into the missing one's place.
+                    empty: node_ports.len() < 2,
+                },
+                second: Second::Inspect(rule),
+                lines,
+            });
+        }
+
+        runs
+    }
+
+    /// **Which way a device comes, before anybody has said otherwise.** A run of
+    /// audio ports on one node is one device said many times, so it arrives
+    /// closed; MIDI is the other way round, a bridge publishing one node with
+    /// every keyboard hung off it, so it arrives open. The same reading the
+    /// patchbay was built on, and the set says only which devices are *not* as
+    /// they come — read as the whole answer, the press would be inert on every
+    /// MIDI bridge.
+    fn opened_node(&self, node_ports: &[&GraphPort], node: &GraphNode) -> bool {
+        if node_ports.len() < 2 {
+            return true;
+        }
+
+        let default = node_ports.iter().any(|port| port.is_midi());
+        let held = self.opened(Opened::Node { id: node.id });
+
+        default != held
     }
 
     /// A channel's own lines: one for the whole of it, or one per channel once
@@ -1143,8 +1528,9 @@ impl Routing {
         width: usize,
         signal: Signal,
         control: bool,
-        side: impl Fn(usize) -> String,
+        named: impl Fn(usize) -> String,
         source: SampleSource,
+        side: Option<Direction>,
     ) -> Vec<Line> {
         let end = match host {
             ChainHost::Port { id } => End::Port(id),
@@ -1154,6 +1540,7 @@ impl Routing {
         if !self.opened(Opened::Channels { host }) || width < 2 {
             return vec![Line {
                 end,
+                side,
                 controller: None,
                 channel: None,
                 width,
@@ -1168,12 +1555,13 @@ impl Routing {
         (0..width)
             .map(|channel| Line {
                 end,
+                side,
                 controller: None,
                 channel: Some(channel),
                 width,
                 signal,
                 control,
-                label: side(channel),
+                label: named(channel),
                 source,
                 slot: None,
             })
@@ -1238,11 +1626,11 @@ impl Routing {
                 open: self.opened(Opened::Channels { host }),
                 empty: !(has_own && width > 1),
             },
-            effects: Opener {
+            second: Second::Effects(Opener {
                 what: Opened::Effects { host },
                 open: showing,
                 empty: hosted.is_empty(),
-            },
+            }),
             lines,
         })
     }
@@ -1279,6 +1667,7 @@ impl Routing {
                 (0..channels)
                     .map(|channel| Line {
                         end: End::Key(effect.host, effect.id),
+                        side: None,
                         controller: None,
                         channel: opened.then_some(channel),
                         width: effect.width,
@@ -1319,7 +1708,9 @@ impl Routing {
 
                         Line {
                             end: End::Out(effect.host, effect.id, output),
+                            side: None,
                             controller: None,
+
                             channel: opened.then_some(channel),
                             width: effect.width,
                             // Audio; see the detector above.
@@ -1343,6 +1734,7 @@ impl Routing {
     }
 
     /// One crosspoint: the route it makes, or the grey saying there is none.
+    #[allow(clippy::too_many_arguments)]
     fn tick(
         &self,
         ctx: &Context<Self>,
@@ -1351,8 +1743,33 @@ impl Routing {
         ports: &ById<PortId, Port>,
         buses: &ById<BusId, Bus>,
         effects: &[Effect],
+        graphs: &Graphs<'_>,
     ) -> Html {
         match Crossing::of(from, to) {
+            // **A link carries three states where a route carries one.** It can
+            // be held by a rule wider than this crossing, which is a tick that
+            // cannot be taken back by pressing it, and it can be a connection
+            // somebody else made that this desk has not adopted. Both are the
+            // patchbay's own vocabulary and both come over with it: a tick
+            // drawn plainly here would be a matrix quietly claiming to have
+            // made things it did not.
+            Crossing::Route(cell @ Cell::Link { row, port, channel }) => {
+                let held = self.linked(graphs, ports, row, port, channel);
+
+                let checked = matches!(held, Linked::Exact(_) | Linked::ByRule(_));
+                let by_rule = matches!(held, Linked::ByRule(_));
+                let unadopted = matches!(held, Linked::Foreign);
+
+                html! {
+                    <section class="matrix-cell route" data-test={cell.test()}>
+                        <Toggle
+                            {checked}
+                            {by_rule}
+                            {unadopted}
+                            onclick={self.press(ctx, cell)} />
+                    </section>
+                }
+            }
             Crossing::Route(cell) => {
                 let checked = self.ticked(cell, from, to, ports, buses, effects);
 
@@ -1380,6 +1797,33 @@ impl Routing {
         }
     }
 
+    /// What one crossing with the machine currently holds, read over everything
+    /// the cell covers: a collapsed device is every port it publishes, and a
+    /// collapsed strip is every channel of it.
+    fn linked(
+        &self,
+        graphs: &Graphs<'_>,
+        ports: &ById<PortId, Port>,
+        row: Endpoints,
+        port: PortId,
+        channel: Option<u32>,
+    ) -> Linked {
+        let Some(livemix) = ports.get(&port) else {
+            return Linked::Open;
+        };
+
+        let endpoints = graph::endpoints(graphs.ports, graphs.nodes, row, livemix.direction);
+
+        graph::cell_over(
+            graphs.links,
+            graphs.foreign,
+            &endpoints,
+            port,
+            channel,
+            livemix.kind.channels(),
+        )
+    }
+
     /// Whether the route a tick stands for is carrying any of the assignments
     /// that tick covers, which is one where both ends are opened out and the
     /// whole rectangle behind it where either is not.
@@ -1401,6 +1845,11 @@ impl Routing {
         let widths = (from.width, to.width);
 
         let map = match cell {
+            // Answered before this, in `Routing::tick`: what a link holds is a
+            // rule rather than a rectangle of assignments, and it carries two
+            // states this cannot say — held by a wider rule, and made by
+            // somebody else and not yet adopted.
+            Cell::Link { .. } => return false,
             Cell::Input { bus, port, .. } => {
                 let (Some(bus), Some(port)) = (buses.get(&bus), ports.get(&port)) else {
                     return false;
@@ -1631,7 +2080,7 @@ impl Routing {
             >
                 <div class="matrix-actions">
                     {self.opener(ctx, run.channels)}
-                    {self.opener(ctx, run.effects)}
+                    {self.second(ctx, &run.second)}
                 </div>
             </section>
         }
@@ -1680,7 +2129,7 @@ impl Routing {
         // another anyway.
         let owner = match end {
             End::Port(id) => controllers::owner(&self.global, id).map(|(id, _)| id),
-            End::Bus(..) | End::Out(..) | End::Key(..) => None,
+            End::Bus(..) | End::Out(..) | End::Key(..) | End::Graph(..) => None,
         };
 
         // **Only a line this desk made can be unmade from here.** A controller's
@@ -1727,6 +2176,11 @@ impl Routing {
                     vec![Msg::ShowEffect(host, plugin), Msg::LineMenu(None)]
                 })
             }
+            // **A device has no settings on this desk**, which is the whole of
+            // what it means for a line to be the machine's rather than ours.
+            // What there *is* to know about one is what it publishes, and that
+            // is the press already standing in the run's own band.
+            (End::Graph(..), _) => link.callback(|_: MouseEvent| Msg::LineMenu(None)),
         };
 
         html! {
@@ -1765,6 +2219,41 @@ impl Routing {
                     }
                 </menu-group>
             </ContextMenu>
+        }
+    }
+
+    /// The second of the two, whichever question this run's kind asks.
+    fn second(&self, ctx: &Context<Self>, second: &Second) -> Html {
+        match second {
+            Second::Effects(opener) => self.opener(ctx, *opener),
+            // Drawn whether or not there is a rule to write, as the opener
+            // beside it is: a band that leaves a control out moves its other
+            // press into the missing one's place. `aria-disabled` and no
+            // handler rather than `disabled`, which is dropped from hit-testing
+            // and would put the explaining `title` out of reach.
+            Second::Inspect(rule) => {
+                let rule = rule.clone();
+
+                html! {
+                    <button
+                        type="button"
+                        class="matrix-open"
+                        data-test="routing-inspect"
+                        aria-disabled={rule.is_none().then_some("true")}
+                        title={self.l10n.text(match rule {
+                            Some(_) => "graph-inspect",
+                            None => "graph-inspect-none",
+                        })}
+                        onclick={rule.map(|rule| {
+                            ctx.link().callback(move |_: MouseEvent| {
+                                Msg::Inspect(rule.clone())
+                            })
+                        })}
+                    >
+                        <span class={classes!("icon", WindowKind::Inspector.icon())} />
+                    </button>
+                }
+            }
         }
     }
 
@@ -2233,5 +2722,132 @@ impl Routing {
             .entry(cell)
             .or_insert_with(|| ctx.link().callback(move |()| Msg::Toggle(cell)))
             .clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use api::{BusId, Direction, GlobalId, PortId, Signal};
+
+    use super::{Cell, Crossing, End, Line, SampleSource};
+    use crate::components::graph::Endpoints;
+
+    /// One line of an axis, with only the fields a crossing is decided by.
+    fn line(end: End, side: Option<Direction>) -> Line {
+        Line {
+            end,
+            side,
+            channel: None,
+            width: 1,
+            signal: Signal::Audio,
+            control: false,
+            label: String::new(),
+            source: SampleSource::None,
+            controller: None,
+            slot: None,
+        }
+    }
+
+    fn port(id: u64, side: Direction) -> Line {
+        line(End::Port(PortId::new(id)), Some(side))
+    }
+
+    fn device() -> Line {
+        line(End::Graph(Endpoints::Node(GlobalId::new(7))), None)
+    }
+
+    fn bus() -> Line {
+        line(End::Bus(BusId::new(1)), None)
+    }
+
+    /// What `Crossing::of` answered, as the reason alone: a route is told from a
+    /// void by which of the two it is, and two voids by what they say.
+    fn why(from: &Line, to: &Line) -> Result<Cell, &'static str> {
+        match Crossing::of(from, to) {
+            Crossing::Route(cell) => Ok(cell),
+            Crossing::Void(why) => Err(why),
+        }
+    }
+
+    /// **The two pairings the machine takes part in**, which are the ends of the
+    /// flow: what a device publishes is captured on an input, and what this desk
+    /// sends leaves through an output.
+    #[test]
+    fn a_device_meets_the_desk_at_a_port() {
+        assert!(matches!(
+            why(&device(), &port(1, Direction::Input)),
+            Ok(Cell::Link { .. })
+        ));
+
+        assert!(matches!(
+            why(&port(2, Direction::Output), &device()),
+            Ok(Cell::Link { .. })
+        ));
+    }
+
+    /// **And at no other pairing.** Each is refused for its own reason, because
+    /// a void that cannot say why is a hole in the drawing: the two below are
+    /// wrong about the *direction* the signal would have to run, which is a
+    /// different thing to say than "there is no route between these kinds".
+    #[test]
+    fn a_device_does_not_meet_the_wrong_side_of_a_port() {
+        assert_eq!(
+            why(&device(), &port(1, Direction::Output)),
+            Err("routing-void-capture")
+        );
+
+        assert_eq!(
+            why(&port(2, Direction::Input), &device()),
+            Err("routing-void-playback")
+        );
+    }
+
+    /// A device is not a channel of this desk, so nothing inside the desk meets
+    /// one — and two of the machine's own ports are wired to each other
+    /// somewhere that is not livemix.
+    #[test]
+    fn a_device_meets_neither_a_bus_nor_another_device() {
+        assert_eq!(why(&device(), &bus()), Err("routing-void-device"));
+        assert_eq!(why(&bus(), &device()), Err("routing-void-device"));
+        assert_eq!(why(&device(), &device()), Err("routing-void-devices"));
+    }
+
+    /// **A port routes only from the side it is on**, which is the rule that had
+    /// no reason to exist while a port stood on one axis. An output port is on
+    /// `From` to feed the machine and nothing else: reading a send out of one
+    /// would be the matrix inventing a route the desk has never had.
+    #[test]
+    fn a_port_on_its_far_side_routes_to_nothing_on_the_desk() {
+        assert_eq!(
+            why(&port(1, Direction::Output), &bus()),
+            Err("routing-void-side")
+        );
+
+        assert_eq!(
+            why(&bus(), &port(2, Direction::Input)),
+            Err("routing-void-side")
+        );
+
+        // And the side it *is* on still routes, which is what says the rule
+        // above narrowed the matrix rather than emptying it.
+        assert!(matches!(
+            why(&port(1, Direction::Input), &bus()),
+            Ok(Cell::Input { .. })
+        ));
+
+        assert!(matches!(
+            why(&bus(), &port(2, Direction::Output)),
+            Ok(Cell::Output { .. })
+        ));
+    }
+
+    /// A direct out is still one input against one output, which is the pairing
+    /// the side rule has to leave alone.
+    #[test]
+    fn a_direct_out_survives_the_side_rule() {
+        assert!(matches!(
+            why(&port(1, Direction::Input), &port(2, Direction::Output)),
+            Ok(Cell::Direct { .. })
+        ));
     }
 }

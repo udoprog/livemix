@@ -9,7 +9,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::graph::{
-    self, Action, Endpoint, Endpoints, Linked, backend_group, carried, cell_over, node_color, span,
+    self, Action, Endpoint, Endpoints, Linked, backend_group, carried, cell_over, node_style, span,
 };
 use crate::components::{Channel, ConfigTarget, SampleSource, Toggle, controllers};
 use crate::l10n::{L10n, args};
@@ -1263,7 +1263,7 @@ impl GraphLinks {
             // over its ports, one level out. Taken by the first row that draws
             // it, which is what stops it being written once per node.
             let mut backend_head = by_backend.then(|| {
-                let color = node_color(backend.1);
+                let color = node_style(backend.1).port_style();
                 let label = self.backend_label(backend_rows[0].node);
 
                 html! {
@@ -1290,7 +1290,7 @@ impl GraphLinks {
                 // What the run of rows naming this node's ports is shaded in. Its
                 // name rather than its id, so the same device comes back the same
                 // colour; see `node_color`.
-                let color = node_color(node.name().unwrap_or_default());
+                let color = node_style(node.name().unwrap_or_default()).port_style();
 
                 // A label rather than a control: what a node is wired to is the run
                 // of ticks beside it, so there is nothing here to press.

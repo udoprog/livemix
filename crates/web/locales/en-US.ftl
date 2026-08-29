@@ -1321,19 +1321,94 @@ midi-deaf-unjoined = This controller is joined to no MIDI input, so nothing will
 midi-deaf-protocol = This controller has no connection left that speaks the protocol this mapping is written in, so nothing will ever arrive here. Open the controllers to join one.
 midi-monitor-clear-state-hint = Forget where this controller's controls are. Every message it sent stays in the log, which is a different question and used to be cleared with it.
 midi-listens-mcu = { $device }, { $control }
-# The Mackie Control vocabulary, named for a person. A kind and a strip, which
-# is what the protocol is: one row of eight of nearly everything.
+# The Mackie Control vocabulary, named for a person. The surface's own names
+# rather than tidier ones: whoever is reading this has the controller in front
+# of them, and a key called something livemix invented is one they cannot find.
+# Sixty-six of them, so they are offered by the block of the surface they are
+# on; see midi-mcu-group-*.
 midi-mcu-fader = Fader
 midi-mcu-vpot = V-pot
-midi-mcu-vpot-press = V-pot press
+midi-mcu-jog = Jog wheel
 midi-mcu-rec-arm = Record arm
 midi-mcu-solo = Solo
 midi-mcu-mute = Mute
 midi-mcu-select = Select
+midi-mcu-vpot-press = V-pot press
+midi-mcu-assign-track = Assign track
+midi-mcu-assign-send = Assign send
+midi-mcu-assign-pan = Assign pan
+midi-mcu-assign-plugin = Assign plug-in
+midi-mcu-assign-eq = Assign EQ
+midi-mcu-assign-instrument = Assign instrument
+midi-mcu-bank-left = Bank left
+midi-mcu-bank-right = Bank right
+midi-mcu-channel-left = Channel left
+midi-mcu-channel-right = Channel right
+midi-mcu-flip = Flip
+midi-mcu-global-view = Global view
+midi-mcu-name-value = Name/Value
+midi-mcu-smpte-beats = SMPTE/Beats
+midi-mcu-function = Function key
+midi-mcu-view-midi = View MIDI tracks
+midi-mcu-view-inputs = View inputs
+midi-mcu-view-audio = View audio tracks
+midi-mcu-view-instrument = View instruments
+midi-mcu-view-aux = View auxes
+midi-mcu-view-busses = View busses
+midi-mcu-view-outputs = View outputs
+midi-mcu-view-user = View user
+midi-mcu-shift = Shift
+midi-mcu-option = Option
+midi-mcu-control = Control
+midi-mcu-alt = Alt
+midi-mcu-read-off = Automation read/off
+midi-mcu-write = Automation write
+midi-mcu-trim = Automation trim
+midi-mcu-touch = Automation touch
+midi-mcu-latch = Automation latch
+midi-mcu-group = Group
+midi-mcu-save = Save
+midi-mcu-undo = Undo
+midi-mcu-cancel = Cancel
+midi-mcu-enter = Enter
+midi-mcu-marker = Marker
+midi-mcu-nudge = Nudge
+midi-mcu-cycle = Cycle
+midi-mcu-drop = Drop
+midi-mcu-replace = Replace
+midi-mcu-click = Click
+midi-mcu-solo-all = Global solo
+midi-mcu-rewind = Rewind
+midi-mcu-fast-forward = Fast forward
+midi-mcu-stop = Stop
+midi-mcu-play = Play
+midi-mcu-record = Record
+midi-mcu-up = Cursor up
+midi-mcu-down = Cursor down
+midi-mcu-left = Cursor left
+midi-mcu-right = Cursor right
+midi-mcu-zoom = Zoom
+midi-mcu-scrub = Scrub
+midi-mcu-user-switch-a = User switch A
+midi-mcu-user-switch-b = User switch B
 midi-mcu-fader-touch = Fader touch
+# The blocks the surface is divided into, which is how sixty-six controls are
+# offered as something somebody can read down.
+midi-mcu-group-strip = Strip
+midi-mcu-group-assign = Assignment
+midi-mcu-group-bank = Fader banks
+midi-mcu-group-view = Global view
+midi-mcu-group-display = Display
+midi-mcu-group-function = Function keys
+midi-mcu-group-modifier = Modifiers
+midi-mcu-group-automation = Automation
+midi-mcu-group-utility = Utilities
+midi-mcu-group-transport = Transport
+midi-mcu-group-navigation = Navigation
 midi-mcu-strip = { $kind } { $strip }
 midi-mcu-master = Master { $kind }
 midi-mcu-master-strip = Master
+midi-trigger-mcu-group = Which part of the controller
 midi-trigger-mcu-kind = Which control on the controller
 midi-trigger-mcu-strip = Which strip it is on
 routing-add = What goes here
@@ -1345,11 +1420,25 @@ routing-add-midi-bus = MIDI bus
 # A crosspoint between a port and a controller, which is a connection rather than a
 # route: what it holds is which protocol the controller reads that port as.
 routing-void-control = One of these is a control port. What arrives on one moves mappings rather than being mixed, so there is no route to make here.
+# The crossings the machine takes no part in. A device is not a channel of this
+# desk, so what is refused is the pairing rather than the route: there is no
+# route here to be refused.
+routing-void-devices = Both of these are out in the graph. livemix wires what the machine publishes to its own ports, and two of the machine's own ports are wired to each other somewhere else.
+routing-void-device = Only one of livemix's own ports meets the machine. A bus, a detector and an effect's output are all inside this desk, and what leaves it does so through a port.
+routing-void-capture = This is an output of livemix, so nothing arrives on it. What the machine publishes is captured on an input.
+routing-void-playback = This is an input of livemix, so nothing leaves by it. What this desk sends to the machine leaves through an output.
+routing-void-side = A port is a source on one side of this matrix and a destination on the other, and this is the side it does not route from.
 routing-void-key = This detector already reads this strip: that is what it hears when nothing is keyed into it.
 routing-void-tap = An effect cannot deliver into the port it runs on, which would be a feedback path.
 routing-line-menu = Everything else about this line
 routing-line-config = Settings
 routing-line-remove = Remove
+# The one kind on the bar that is not this desk: what the machine publishes,
+# which is where a signal enters livemix and where it leaves. Two words rather
+# than one, because a device is a source on the way in and a destination on the
+# way out and the axis is what says which.
+routing-show-sources = Devices feeding this desk
+routing-show-sinks = Devices this desk feeds
 routing-show-inputs = Inputs
 routing-show-outputs = Outputs
 routing-show-control = Controls
@@ -1365,6 +1454,9 @@ routing-show-outputs-short = Out
 routing-show-control-short = Ctrl
 routing-show-feedback-short = Fbk
 routing-show-buses-short = Bus
+# The same abbreviation on both sides: unlike a port, a device does not change
+# what it is depending on which way the signal runs through it.
+routing-show-devices-short = Dev
 # A side may be emptied outright: the filters refuse nothing, and a window can be
 # narrowed to something that has since gone. What that draws is this, where the
 # grid would have been — the press that emptied it is still on the grid, at the
@@ -1523,6 +1615,8 @@ midi-monitor-follow = Follow
 midi-monitor-follow-hint = Stay at the foot of the list as messages arrive. Scrolling away stops it; scrolling back to the bottom starts it again.
 midi-monitor-system = System message { $status }
 midi-monitor-unreadable = Not MIDI 1.0
+midi-monitor-raw = Raw MIDI
+midi-monitor-raw-hint = Read every message as plain MIDI, even from a controller that speaks Mackie Control. What arrived is unchanged either way, and the bytes are shown either way.
 
 # How one control is named: the channel as a person's manual counts it, then
 # what the control is.
