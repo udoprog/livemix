@@ -1040,9 +1040,6 @@ pub struct Session {
     stopped_peer: Option<(u16, livemix::Db)>,
 }
 
-/// Where this session's takes are named.
-const TRACKS: &str = "/livemix-takes";
-
 impl Session {
     /// Start a livemix, serving the suite's own frontend.
     pub(crate) async fn new(setup: crate::harness::Setup) -> Result<Self> {
@@ -1123,7 +1120,7 @@ impl Session {
 
         // Opened here and handed over, so a test asking what was written down is
         // looking at the same pool livemix is writing through.
-        let app = livemix::Application::new(listener, db)
+        let app = livemix::testing::application(listener, db)
             .without_audio()
             .with_device_health(if setup.timings {
                 Self::devices()
@@ -1157,8 +1154,6 @@ impl Session {
                 },
             )
             .with_live_midi(midi_rx)
-            .with_tracks_dir(TRACKS)
-            .with_storage(livemix::storage::Memory::new())
             // Built once for the whole run, so what is under test is the
             // frontend built from the code under test rather than whatever was
             // last left in `crates/web/dist`; see [`crate::dist`].

@@ -34,7 +34,11 @@ impl Server {
 
         let (tx, rx) = oneshot::channel::<()>();
 
-        let app = livemix::Application::new(listener, db)
+        // Through `testing` and never `Application::new`: a server built by
+        // hand keeps its takes in the real tracks directory of whoever ran the
+        // suite, and the startup pass sets aside everything there that this
+        // empty database does not name.
+        let app = livemix::testing::application(listener, db)
             .without_audio()
             .with_shutdown(async move {
                 _ = rx.await;

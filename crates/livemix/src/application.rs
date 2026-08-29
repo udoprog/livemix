@@ -174,6 +174,12 @@ pub struct Application<F = Pending<Exit>> {
 impl Application {
     /// Construct a new application listening to the given socket, keeping its
     /// configuration in `db`.
+    ///
+    /// **A test must not call this.** A run built here keeps its takes wherever
+    /// the setting and the platform resolve to, which on a developer's machine
+    /// is their own tracks directory, and the startup pass sets aside
+    /// everything in it that the run's database does not name. Tests start a
+    /// livemix through [`crate::testing::application`] instead.
     #[inline]
     pub fn new(listener: TcpListener, db: Db) -> Self {
         Self {
@@ -240,16 +246,18 @@ impl Application {
     }
 
     /// Write takes here rather than wherever the setting and the platform
-    /// resolve to.
+    /// resolve to. Not public: reaching this is what [`crate::testing`] is for,
+    /// so that a suite cannot half-isolate itself.
     #[inline]
-    pub fn with_tracks_dir(mut self, dir: impl AsRef<Path>) -> Self {
+    pub(crate) fn with_tracks_dir(mut self, dir: impl AsRef<Path>) -> Self {
         self.tracks_dir = Some(dir.as_ref().to_owned());
         self
     }
 
-    /// Keep takes somewhere other than the filesystem.
+    /// Keep takes somewhere other than the filesystem. Not public, for the
+    /// reason [`Application::with_tracks_dir`] is not.
     #[inline]
-    pub fn with_storage(mut self, storage: impl crate::Storage) -> Self {
+    pub(crate) fn with_storage(mut self, storage: impl crate::Storage) -> Self {
         self.storage = Some(Arc::new(storage));
         self
     }

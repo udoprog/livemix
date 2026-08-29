@@ -81,13 +81,17 @@ mod meter;
 mod spectrum;
 
 /// Where a take's audio is kept, as something that can be answered more than one
-/// way. Public because a caller chooses (`Application::with_storage`), and
-/// because the browser suite is the caller that chooses memory.
+/// way. Public because a run says which it wants, and because a test is a run
+/// that wants memory; see [`testing`].
 pub mod storage;
 pub use self::storage::Storage;
 
 mod application;
 pub use self::application::{Application, Exit};
+
+/// How a test starts one of these without recording into, and reaping, the
+/// tracks directory of whoever ran the suite.
+pub mod testing;
 
 /// Putting livemix into the desktop's menu, and taking it back out.
 pub mod install;
