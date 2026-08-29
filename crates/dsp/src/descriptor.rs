@@ -447,7 +447,7 @@ static COMPRESSOR_PARAMS: &[ParamDesc] = &[
     ParamDesc::ms("release", 5.0, 2000.0, 120.0),
     ParamDesc::db("makeup", 0.0, MAX_MAKEUP_DB, 0.0),
     ParamDesc::choice("detector", DETECTORS, 0),
-    ParamDesc::toggle("stereo_link", true),
+    ParamDesc::toggle("stereo-link", true),
 ];
 
 static COMPRESSOR: PluginDescriptor = PluginDescriptor {
@@ -519,10 +519,10 @@ static EXPANDER_PARAMS: &[ParamDesc] = &[
     // out: what opens a gate on a vocal should be the vocal, not the kick
     // sharing the room with it. Both default to the ends of their travel, where
     // no section is designed and the detector hears exactly what it always did.
-    ParamDesc::hz("key_low_cut", MIN_HZ),
-    ParamDesc::hz("key_high_cut", MAX_HZ),
+    ParamDesc::hz("key-low-cut", MIN_HZ),
+    ParamDesc::hz("key-high-cut", MAX_HZ),
     ParamDesc::choice("detector", DETECTORS, 0),
-    ParamDesc::toggle("stereo_link", true),
+    ParamDesc::toggle("stereo-link", true),
     // A switch beside the ratio rather than the top of its travel: an infinite
     // ratio is where an expander becomes a gate, and a slider reaching it would
     // spend 1:1 to 6:1 inside its first inch. The slider sets the slope and this
@@ -572,7 +572,7 @@ static REVERB_PARAMS: &[ParamDesc] = &[
     // the tail decays rather than how it starts: the further down damping is,
     // the sooner the top of the tail is gone while the bottom is still ringing.
     ParamDesc::hz("damping", 6000.0),
-    ParamDesc::hz("low_cut", 120.0),
+    ParamDesc::hz("low-cut", 120.0),
     ParamDesc::percent("width", 100.0),
     ParamDesc::percent("mix", 30.0),
 ];
@@ -659,7 +659,7 @@ static LIMITER_PARAMS: &[ParamDesc] = &[
     // but adds no delay to the path.
     ParamDesc::ms("lookahead", 0.0, limiter::MAX_LOOKAHEAD_MS, 1.0),
     ParamDesc::ms("release", 5.0, 2000.0, 100.0),
-    ParamDesc::toggle("stereo_link", true),
+    ParamDesc::toggle("stereo-link", true),
 ];
 
 // A limiter takes no sidechain. Keying one off something else is a ducker's
@@ -719,7 +719,7 @@ static DELAY_PARAMS: &[ParamDesc] = &[
     // runaway to clamp its way out of.
     ParamDesc::new("feedback", 0.0, delay::MAX_FEEDBACK, 35.0, Unit::Percent),
     ParamDesc::hz("damping", 5000.0),
-    ParamDesc::hz("low_cut", 150.0),
+    ParamDesc::hz("low-cut", 150.0),
     ParamDesc::percent("mix", 30.0),
 ];
 

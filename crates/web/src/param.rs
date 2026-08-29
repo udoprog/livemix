@@ -133,7 +133,7 @@ pub(crate) fn label_of(key: &str) -> String {
 
         for ch in part.chars() {
             match ch {
-                '_' => out.push(' '),
+                '-' => out.push(' '),
                 '[' => out.push(' '),
                 ']' => {}
                 ch => out.push(ch),
@@ -270,7 +270,7 @@ mod tests {
     #[test]
     fn a_key_reads_back_as_a_phrase() {
         assert_eq!(label_of("band[0].gain"), "Band 0 gain");
-        assert_eq!(label_of("stereo_link"), "Stereo link");
+        assert_eq!(label_of("stereo-link"), "Stereo link");
         assert_eq!(label_of("mix"), "Mix");
         assert_eq!(label_of(""), "");
     }
