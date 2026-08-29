@@ -902,8 +902,7 @@
     // right for a name that fills its column and wrong for one that is capped,
     // since a capped name sits at one edge of a box wider than itself and reads
     // as hanging off it. Centred, the column reads as a column whatever is in
-    // it, which is also why `.matrix-end` no longer has anything to say here.
-    // The patchbay's node name is the one head that overrules this; see
+    // it. The patchbay's node name is the one head that overrules this; see
     // `.graph-node`.
     align-items: center;
     font-weight: bold;
@@ -930,23 +929,6 @@
 .matrix-group-head {
     width: 0;
     min-width: 100%;
-}
-
-// The row heads at the end of a row rather than at the start, because the signal
-// leaves livemix towards what they name and the ticks are read before them. It
-// is the same matrix either way round; what changes is which side of the names
-// the ticks are on, so the names are set against them from the other side.
-.matrix-end {
-    .matrix-side {
-        text-align: left;
-    }
-
-    // The presses stand against the ticks, so on this side they are the near
-    // end of the band rather than the far one. The band across the top is not
-    // turned over with them: it is above the ticks either way round.
-    .matrix-acts:not(.matrix-acts-col) {
-        padding-inline: $padding-sm 0;
-    }
 }
 
 // Icon-based connection toggle (`Toggle` component) used in the patchbay
