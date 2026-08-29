@@ -2548,7 +2548,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
     //
     // The icon is the window's own, not this row's: the thing you press and the
     // thing that appears wear the same picture because there is only one answer
-    // to what that picture is. It is the ordinary `.menu-option` every other
+    // to what that picture is. It is the ordinary `.menu-item` every other
     // menu in the application is built from, so a window is picked here the same
     // way a buffer size or a session is.
     let window_row = |icon: &'static str,
@@ -2559,7 +2559,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         html! {
             <button
                 type="button"
-                class={classes!("menu-option", active.then_some("active"))}
+                class={classes!("menu-item", active.then_some("active"))}
                 title={l10n.text(hint)}
                 aria-pressed={active.to_string()}
                 data-test={hint}
@@ -2598,10 +2598,10 @@ fn Toolbar(props: &ToolbarProps) -> Html {
     // One thing somebody made, on a row of its own: its colour, its name, the
     // colour picker and the bin.
     //
-    // A `.menu-identity` rather than a `.menu-option`, for the reason the take
+    // A `<menu-identity>` rather than a `.menu-item`, for the reason the take
     // menu's is one — what a list of made things is *for* is getting back to one
     // of them, so the name is the press, and what can be done *to* the name
-    // stands beside it. A `.menu-option` is a `<button>`, and the picker and the
+    // stands beside it. A `.menu-item` is a `<button>`, and the picker and the
     // bin cannot go inside one.
     //
     // The colour is here as well as on the thing's own edit bar because this is
@@ -2619,10 +2619,10 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         let words = made.words();
 
         html! {
-            <div class={classes!("menu-identity", armed.then_some("armed"))}>
+            <menu-identity class={armed.then_some("armed")}>
                 <button
                     type="button"
-                    class="menu-option fill"
+                    class="menu-item fill"
                     data-test={words.open_test}
                     title={l10n.text(words.open_hint)}
                     onclick={onopen}
@@ -2666,7 +2666,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                 >
                     <span class="icon trash" />
                 </button>
-            </div>
+            </menu-identity>
         }
     };
 
@@ -2746,14 +2746,20 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         let list = if mix_view.listed().is_empty() {
             html! { <span class="form-hint">{l10n.text("mixers-none")}</span> }
         } else {
-            html! { <div class="menu-list">{for rows}</div> }
+            html! { <menu-group>{for rows}</menu-group> }
         };
 
         html! {
             <>
-                <div class="menu-list">{back_row(Pane::Root, "toolbar-windows-back")}</div>
+                <menu-group>{back_row(Pane::Root, "toolbar-windows-back")}</menu-group>
+
+                <separator />
+
                 {list}
-                <div class="menu-list">
+
+                <separator />
+
+                <menu-group>
                     {window_row(
                         "plus",
                         "mixers-add-action",
@@ -2761,7 +2767,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                         false,
                         on_add_mix.clone(),
                     )}
-                </div>
+                </menu-group>
             </>
         }
     };
@@ -2821,14 +2827,20 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         let list = if surface_view.ids().is_empty() {
             html! { <span class="form-hint">{l10n.text("surfaces-none")}</span> }
         } else {
-            html! { <div class="menu-list">{for rows}</div> }
+            html! { <menu-group>{for rows}</menu-group> }
         };
 
         html! {
             <>
-                <div class="menu-list">{back_row(Pane::Root, "toolbar-windows-back")}</div>
+                <menu-group>{back_row(Pane::Root, "toolbar-windows-back")}</menu-group>
+
+                <separator />
+
                 {list}
-                <div class="menu-list">
+
+                <separator />
+
+                <menu-group>
                     {window_row(
                         "plus",
                         "surfaces-add-action",
@@ -2836,7 +2848,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                         false,
                         on_add_surface.clone(),
                     )}
-                </div>
+                </menu-group>
             </>
         }
     };
@@ -2929,7 +2941,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                 let dead = value.is_none().then_some("disabled");
 
                 html! {
-                    <div class="menu-identity" key={session_id}>
+                    <menu-identity key={session_id}>
                         // A label and not a press: what is pressed on this row
                         // is which of the two things happens, and a name that
                         // did one of them would be a third answer to the
@@ -2964,7 +2976,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                         >
                             <span class="icon arrow-right-on-rectangle" />
                         </button>
-                    </div>
+                    </menu-identity>
                 }
             })
             .collect::<Vec<_>>();
@@ -2976,12 +2988,15 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         let list = if rows.is_empty() {
             html! { <span class="form-hint">{l10n.text("send-none")}</span> }
         } else {
-            html! { <div class="menu-list">{for rows}</div> }
+            html! { <menu-group>{for rows}</menu-group> }
         };
 
         html! {
             <>
-                <div class="menu-list">{back_row(made.pane(), words.back_hint)}</div>
+                <menu-group>{back_row(made.pane(), words.back_hint)}</menu-group>
+
+                <separator />
+
                 <span class="form-hint">{l10n.text("send-hint")}</span>
                 {list}
             </>
@@ -3001,7 +3016,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         html! {
             <button
                 type="button"
-                class="menu-option"
+                class="menu-item"
                 title={l10n.text(hint)}
                 data-test={hint}
                 aria-haspopup="menu"
@@ -3064,8 +3079,8 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                     // they are drawn in, and a row that only ever added another
                     // was a menu with no way back to what had already been
                     // built. The tape is one window and opens straight away.
-                    <span class="form-hint">{l10n.text("windows-working")}</span>
-                    <div class="menu-list">
+                    <menu-label>{l10n.text("windows-working")}</menu-label>
+                    <menu-group>
                         {run_row(
                             WindowKind::Mix(FIRST_VIEW).icon(),
                             "windows-mix",
@@ -3079,7 +3094,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                             Pane::Surfaces,
                         )}
                         {window_entry(WindowKind::Tracks, "window-tracks", "toolbar-tracks")}
-                    </div>
+                    </menu-group>
 
                     // **Routing is its own section**, and it is the one section
                     // here with an order that means something: what the graph
@@ -3090,8 +3105,8 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                     // wiring too — it is where a detector listens and where an
                     // effect's second output is delivered — so it belongs to
                     // this question rather than beside the settings.
-                    <span class="form-hint">{l10n.text("windows-routing")}</span>
-                    <div class="menu-list">
+                    <menu-label>{l10n.text("windows-routing")}</menu-label>
+                    <menu-group>
                         {window_entry(
                             WindowKind::Graph(GraphFilter::side(Direction::Input)),
                             "window-graph-inputs",
@@ -3107,13 +3122,13 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                             "window-graph-outputs",
                             "toolbar-graph-outputs",
                         )}
-                    </div>
+                    </menu-group>
 
                     // What livemix says about itself, and what it is set to.
                     // Neither is mixed with, which is the whole of why they are
                     // last.
-                    <span class="form-hint">{l10n.text("windows-about")}</span>
-                    <div class="menu-list">
+                    <menu-label>{l10n.text("windows-about")}</menu-label>
+                    <menu-group>
                         {window_entry(
                             WindowKind::Inspector,
                             "window-inspector",
@@ -3183,7 +3198,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                             false,
                             on_show_tutorial,
                         )}
-                    </div>
+                    </menu-group>
                 </>
             },
         ),

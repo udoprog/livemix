@@ -518,7 +518,7 @@ impl Mix {
                 at={(x, y)}
                 on_close={link.callback(|()| Msg::AddMenu(None))}
             >
-                <div class="control-menu-group segmented" data-test="add-signal">
+                <menu-group class="segmented" data-test="add-signal">
                     <button
                         class="btn"
                         data-test="add-signal-audio"
@@ -534,8 +534,7 @@ impl Mix {
                     >
                         {self.l10n.text("mix-add-signal-midi")}
                     </button>
-
-                </div>
+                </menu-group>
             </ContextMenu>
         }
     }

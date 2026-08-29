@@ -561,8 +561,8 @@ toolbar {
 
 // There is no rule for the windows the toolbar can open, and that is the
 // point: they were a run of nine glyphs kept together by one, and they are one
-// button opening one `.context-menu` now. What lays the menu out is
-// `.menu-list` and `.menu-option`, which every other menu in the application is
+// button opening one `menu` now. What lays the menu out is
+// `<menu-group>` and `.menu-item`, which every other menu in the application is
 // already built from.
 
 // Pushed to the far end of the bar, however few or many indicators precede it:

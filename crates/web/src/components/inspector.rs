@@ -485,7 +485,7 @@ impl Inspector {
                                 <button
                                     key={id.to_string()}
                                     type="button"
-                                    class="menu-option"
+                                    class="menu-item"
                                     data-test="inspector-wire-strip"
                                     {onclick}
                                 >
@@ -499,8 +499,8 @@ impl Inspector {
 
                     html! {
                         <>
-                            <span class="form-hint">{self.l10n.text(heading)}</span>
-                            <div class="menu-list">{rows}</div>
+                            <menu-label>{self.l10n.text(heading)}</menu-label>
+                            <menu-group>{rows}</menu-group>
                         </>
                     }
                 };
@@ -531,7 +531,7 @@ impl Inspector {
                             <button
                                 key={channel}
                                 type="button"
-                                class="menu-option"
+                                class="menu-item"
                                 data-test="inspector-wire-side"
                                 {onclick}
                             >
@@ -546,10 +546,10 @@ impl Inspector {
 
                 html! {
                     <>
-                        <div class="menu-list">
+                        <menu-group>
                             <button
                                 type="button"
-                                class="menu-option"
+                                class="menu-item"
                                 title={self.l10n.text("inspector-wire-back")}
                                 data-test="inspector-wire-back"
                                 onclick={link.callback(|_: MouseEvent| {
@@ -559,9 +559,11 @@ impl Inspector {
                                 <span class="icon arrow-left" />
                                 <span class="fill">{self.l10n.text("windows-back")}</span>
                             </button>
-                        </div>
+                        </menu-group>
 
-                        <div class="menu-list">{sides}</div>
+                        <separator />
+
+                        <menu-group>{sides}</menu-group>
                     </>
                 }
             }

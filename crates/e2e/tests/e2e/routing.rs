@@ -697,10 +697,10 @@ pub async fn an_effects_own_window_and_settings_are_one_press_away(
     // Unkeyed, so there is no point on a source strip to take a key from: the
     // menu says only what there is to say.
     driver.press_nth(MENU, 0).await?;
-    driver.wait_count(".context-menu", 1).await?;
+    driver.wait_count("menu", 1).await?;
     driver.wait_count(TAP, 0).await?;
     driver.press_key(Key::Escape).await?;
-    driver.wait_count(".context-menu", 0).await?;
+    driver.wait_count("menu", 0).await?;
 
     // Keyed off the other strip, and now there is.
     driver.press_nth(KEY_CELL, 0).await?;
@@ -709,7 +709,7 @@ pub async fn an_effects_own_window_and_settings_are_one_press_away(
     driver.press_nth(MENU, 0).await?;
     driver.wait_count(TAP, 1).await?;
     driver.press_key(Key::Escape).await?;
-    driver.wait_count(".context-menu", 0).await?;
+    driver.wait_count("menu", 0).await?;
 
     // And a press on the slot itself opens the effect's own window, which is
     // where what it does is set. The same gesture the strip's rail answers to.

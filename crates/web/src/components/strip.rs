@@ -2388,14 +2388,14 @@ impl Component for Strip {
                     // them saying that they open something. A heading earns its line
                     // by telling two sections apart; the first one has nothing
                     // above it to be told apart from.
-                    <div class="menu-list">
+                    <menu-group>
                         {row([config])}
                         {row(routes)}
                         {row(rules)}
                         {row(receives)}
                         {row(sends)}
                         {row([raw])}
-                    </div>
+                    </menu-group>
 
                     // **Two sections, because they are two kinds of control.**
                     //
@@ -2410,12 +2410,8 @@ impl Component for Strip {
                     // flipped or it is not; a trim and a balance are continuous,
                     // and each of them is a level. So each says what it is.
                     if look.polarity.is_some() {
-                        <div class="menu-field">
-                            <span class="form-hint">
-                                {self.l10n.text("strip-polarity-title")}
-                            </span>
-                            {row(polarity)}
-                        </div>
+                        <menu-label>{self.l10n.text("strip-polarity-title")}</menu-label>
+                        {row(polarity)}
                     }
 
                     // Whichever of the two this strip has: an input port is
@@ -2424,12 +2420,8 @@ impl Component for Strip {
                     // which is why it is not *Trim and balance* — and why it does
                     // not restate the labels on the knobs themselves.
                     if knobs.is_some() {
-                        <div class="menu-field">
-                            <span class="form-hint">
-                                {self.l10n.text("strip-levels-title")}
-                            </span>
-                            {knobs}
-                        </div>
+                        <menu-label>{self.l10n.text("strip-levels-title")}</menu-label>
+                        {knobs}
                     }
 
                     // **Two taps, two questions, two headings.**
@@ -2445,21 +2437,13 @@ impl Component for Strip {
                     // nothing between them saying which was which, and the one
                     // that matters is the second.
                     if meter.is_some() {
-                        <div class="menu-field">
-                            <span class="form-hint">
-                                {self.l10n.text("strip-meter-tap-title")}
-                            </span>
-                            {meter}
-                        </div>
+                        <menu-label>{self.l10n.text("strip-meter-tap-title")}</menu-label>
+                        {meter}
                     }
 
                     if source.is_some() {
-                        <div class="menu-field">
-                            <span class="form-hint">
-                                {self.l10n.text("strip-source-tap-heading")}
-                            </span>
-                            {source}
-                        </div>
+                        <menu-label>{self.l10n.text("strip-source-tap-heading")}</menu-label>
+                        {source}
                     }
 
                     // **Whether the strip is here at all**, asked at both scales
@@ -2484,9 +2468,11 @@ impl Component for Strip {
                     // and it was already the first sentence of the eye's own
                     // hint.
                     if visibility.is_some() || remove.is_some() {
-                        <div class="menu-list">
+                        <separator />
+
+                        <menu-group>
                             {row(visibility.into_iter().chain(remove))}
-                        </div>
+                        </menu-group>
                     }
                 </ContextMenu>
             }

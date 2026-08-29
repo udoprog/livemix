@@ -168,7 +168,7 @@
         // rather than being continuous with anything; see `.window-tabs`.
         background: var(--background-color);
         border-radius: $border-radius-lg;
-        // One declaration; see `.context-menu`. The edge is drawn inside the box
+        // One declaration; see `menu`. The edge is drawn inside the box
         // rather than around it, so a floating window is exactly as big as a
         // docked one holding the same thing.
         @include raised;

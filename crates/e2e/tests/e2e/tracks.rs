@@ -161,14 +161,14 @@ pub async fn a_named_button_takes_the_room_the_glyph_beside_it_does_not(
 
     // **And every button in the menu is the same height as every other.**
     //
-    // A `.menu-list` is a flex column, so a block standing alone in one is a
+    // A `<menu-group>` is a flex column, so a block standing alone in one is a
     // flex item and shrinks — and a menu with a `max-height` squashes whatever
     // will give on its way to scrolling. Import was two thirds the height of the
     // buttons around it, which is a control quietly the wrong shape rather than
     // one that is missing, so it is measured rather than looked at.
     let mut heights = Vec::new();
 
-    for block in driver.find_all(By::Css(".context-menu block")).await? {
+    for block in driver.find_all(By::Css("menu block")).await? {
         heights.push((
             block.attr("data-test").await?,
             block.prop("offsetHeight").await?.parse::<f64>()?,
@@ -610,7 +610,7 @@ pub async fn a_lane_names_its_channel_in_the_channels_colour(
     const SOURCE: &str = "[data-test='lane-menu-source']";
     const FEED: &str = "[data-test='lane-menu-feed']";
     const SWATCH: &str = "[data-test='swatch']";
-    const HINTS: &str = ".context-menu .form-hint";
+    const HINTS: &str = "menu menu-label";
 
     driver.wait_page("page-mix").await?;
 

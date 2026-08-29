@@ -30,7 +30,7 @@ const SESSION_SELECT_NAME: &str = "[data-test='session-select'] .session-name";
 /// makes it the shared menu rather than a row of buttons grown in place.
 const SESSION_REMOVE: &str = "[data-test='session-remove']";
 const SESSION_REMOVE_CONFIRM: &str = "[data-test='session-remove-confirm']";
-const CONFIRM_COST: &str = ".context-menu [data-test='confirm-cost']";
+const CONFIRM_COST: &str = "menu [data-test='confirm-cost']";
 
 /// Every session on offer in the picker, and the two halves of one option: the
 /// button that joins it, marked when it is the one being looked through.

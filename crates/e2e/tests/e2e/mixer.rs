@@ -1337,14 +1337,14 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
     driver
         .wait_count("[data-test='toolbar-windows']", 1)
         .await?;
-    driver.wait_count(".context-menu", 0).await?;
+    driver.wait_count("menu", 0).await?;
 
     driver.press_nth("[data-test='toolbar-windows']", 0).await?;
 
     // Three sections, and routing is one of them by itself.
     driver
         .wait_texts(
-            ".context-menu .form-hint",
+            "menu menu-label",
             ["Worked on", "Routing", "About livemix"],
         )
         .await?;
@@ -1366,7 +1366,7 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
     // the workspace. See `help.rs`.
     driver
         .wait_texts(
-            ".context-menu .menu-option",
+            "menu .menu-item",
             [
                 "Mixer",
                 "Surface",
@@ -1389,20 +1389,20 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
     // Nothing is marked yet: none of these windows is part of the layout
     // livemix ships.
     driver
-        .wait_count(".context-menu .menu-option.active", 0)
+        .wait_count("menu .menu-item.active", 0)
         .await?;
 
     driver.press_nth("[data-test='toolbar-routing']", 0).await?;
 
     // The press opens the window and takes the menu with it.
     driver.wait_count("[data-window^='routing:']", 1).await?;
-    driver.wait_count(".context-menu", 0).await?;
+    driver.wait_count("menu", 0).await?;
 
     // And the row for it is marked the next time the menu is opened, which
     // is the model being read back rather than the press being remembered.
     driver.press_nth("[data-test='toolbar-windows']", 0).await?;
     driver
-        .wait_texts(".context-menu .menu-option.active", ["Routing"])
+        .wait_texts("menu .menu-item.active", ["Routing"])
         .await?;
 
     Ok(())
@@ -1905,7 +1905,7 @@ pub async fn a_strips_settings_are_behind_its_menu(
 
     for test in MOVED.into_iter().chain([METER_TAP]) {
         driver
-            .wait_count(&format!(".context-menu [data-test='{test}']"), 1)
+            .wait_count(&format!("menu [data-test='{test}']"), 1)
             .await?;
     }
 
@@ -1922,13 +1922,13 @@ pub async fn a_strips_settings_are_behind_its_menu(
     // and centring its dial. Asserted as the left edges rather than a
     // `justify-content`, since lining up is the claim.
     let polarity = driver
-        .find_one_by(".context-menu .menu-field [data-test='polarity']")
+        .find_one_by("menu [data-test='polarity']")
         .await?
         .rect()
         .await?;
 
     let trim = driver
-        .find_one_by(".context-menu .menu-field .rotary")
+        .find_one_by("menu .rotary")
         .await?
         .rect()
         .await?;
@@ -1944,17 +1944,26 @@ pub async fn a_strips_settings_are_behind_its_menu(
     // is done to the signal, then where it is read from.
     driver
         .wait_texts(
-            ".context-menu .form-hint",
+            "menu menu-label",
             ["Polarity", "Levels", "Metered from"],
         )
         .await?;
+
+    // **And the menu divides where it says it does.** The run that takes the
+    // strip away stands apart from everything above it, and what says so is a
+    // `<separator />` in the markup rather than a border grown out of whichever
+    // section happened to be last — which is what three rules used to do, each
+    // firing off adjacency, so a section that comes and goes divided the menu in
+    // one state and not the other. Counted rather than looked at, since the rule
+    // is a hairline and a snapshot cannot tell one missing from one drawn.
+    driver.wait_count("menu separator", 1).await?;
 
     Ok(())
 }
 
 /// **Every block in the open menu is drawn as a button.**
 async fn every_block_is_a_button(driver: &TestDriver) -> Result<()> {
-    let blocks = driver.find_all(By::Css(".context-menu block")).await?;
+    let blocks = driver.find_all(By::Css("menu block")).await?;
     ensure!(!blocks.is_empty(), "the menu is not open");
 
     for block in blocks {
@@ -2037,7 +2046,7 @@ pub async fn a_strips_controls_can_be_reached_by_keyboard(
     _: &mut Session,
 ) -> Result<()> {
     const PORT_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
-    const MENU: &str = ".context-menu";
+    const MENU: &str = "menu";
     const MUTE: &str = "strip[data-target-type='port'] block[data-test='mute']";
 
     driver.wait_page("page-mix").await?;
@@ -2504,7 +2513,7 @@ pub async fn a_right_click_opens_the_windows_own_menu(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    const MENU: &str = ".context-menu";
+    const MENU: &str = "menu";
     const MAXIMIZE: &str = "[data-test='window-menu-maximize']";
     const OTHERS: &str = "[data-test='window-menu-close-others']";
 
@@ -2731,7 +2740,7 @@ pub async fn a_menu_carrying_a_sentence_is_not_as_wide_as_the_sentence(
     /// The menu holding the cost line, which is the confirmation's own and not
     /// the run it was armed from: the two are siblings, since a question opened
     /// over the row it is about cannot be laid out by it.
-    const COST_MENU: &str = "//*[contains(concat(' ', @class, ' '), ' context-menu ')][.//*[@data-test='confirm-cost']]";
+    const COST_MENU: &str = "//menu[.//*[@data-test='confirm-cost']]";
 
     /// 28rem at a 16px root, and a couple of pixels for the ring around it.
     const CAP: f64 = 28.0 * 16.0 + 4.0;

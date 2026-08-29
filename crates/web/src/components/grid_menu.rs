@@ -109,19 +109,19 @@ impl Component for GridMenu {
         let none = html! {
             <>
                 <span class="form-hint">{self.l10n.text("tracks-grid-none-hint")}</span>
-                <div class="menu-list">
+                <menu-group>
                     // A choice rather than an absence: a timeline with no lines
                     // is an ordinary way to work, since you land on the playhead
                     // and on other takes instead.
                     <button
                         type="button"
-                        class={classes!("menu-option", (!config.has_grid()).then_some("active"))}
+                        class={classes!("menu-item", (!config.has_grid()).then_some("active"))}
                         data-test="grid-off"
                         onclick={link.callback(|_: MouseEvent| Msg::SetGrid(0.0))}
                     >
                         {self.l10n.text("tracks-grid-off")}
                     </button>
-                </div>
+                </menu-group>
             </>
         };
 
@@ -230,8 +230,8 @@ impl Component for GridMenu {
             >
                 {none}
 
-                <span class="form-hint">{self.l10n.text("tracks-grid-seconds")}</span>
-                <div class="menu-form">
+                <menu-label>{self.l10n.text("tracks-grid-seconds")}</menu-label>
+                <menu-form>
                     <Select<f64>
                         current={spacing.unwrap_or(0.0)}
                         options={stops}
@@ -240,17 +240,17 @@ impl Component for GridMenu {
                         onchange={link.callback(Msg::SetGrid)}
                         test="grid-spacing"
                         extra={custom} />
-                </div>
+                </menu-form>
 
-                <span class="form-hint">{self.l10n.text("tracks-grid-beats")}</span>
-                <div class="menu-list">
+                <menu-label>{self.l10n.text("tracks-grid-beats")}</menu-label>
+                <menu-group>
                     // Turning it on is a press like every other answer here, so
                     // it reads as one of them rather than as a switch beside
                     // them. What it *is* — how fast, and how many of what — is
                     // the row beneath, which is a form and is drawn as one.
                     <button
                         type="button"
-                        class={classes!("menu-option", musical.then_some("active"))}
+                        class={classes!("menu-item", musical.then_some("active"))}
                         data-test="grid-tempo"
                         onclick={link.callback(move |_: MouseEvent| {
                             Msg::SetTempo((!musical).then_some(tempo))
@@ -258,9 +258,9 @@ impl Component for GridMenu {
                     >
                         {self.l10n.text("tracks-tempo-use")}
                     </button>
-                </div>
+                </menu-group>
 
-                <div class="menu-form">
+                <menu-form>
                     <label class="menu-field">
                         <span class="form-hint">{self.l10n.text("tracks-tempo-bpm")}</span>
                         <input
@@ -300,7 +300,7 @@ impl Component for GridMenu {
                             />
                         </span>
                     </label>
-                </div>
+                </menu-form>
             </ContextMenu>
         }
     }

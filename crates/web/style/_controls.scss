@@ -186,7 +186,7 @@ row:has(> block.fill) {
 // three glyphs given a share each became three buttons the width of a filename.
 // A strip's row divides its line because the strip *is* that narrow; a menu's
 // has no such excuse.
-.context-menu row {
+menu row {
     @include row-fitted;
 
     // Left where the reading starts, like every other line in the menu, rather
@@ -204,20 +204,20 @@ row:has(> block.fill) {
 // put two controls on an axis of their own and left the headings above them on
 // the menu's. Two answers to one question.
 //
-// Sized by itself, the knob starts where the reading starts, `.context-menu row`
+// Sized by itself, the knob starts where the reading starts, `menu row`
 // above needs no exception, and a section's heading and its control line up —
 // which is what the centring was reaching for.
 //
 // Here rather than in `row-fitted`, because a knob sharing a line *is* right
 // where the line is a strip's or a lane head's: those are sized by the box, and
 // a menu is sized by what it holds.
-.context-menu row > .rotary {
+menu row > .rotary {
     flex: 0 0 auto;
 }
 
 // **A block standing alone in a menu keeps its height.**
 //
-// A `.menu-list` is a flex column, so a block in one is a flex item — and a flex
+// A `<menu-group>` is a flex column, so a block in one is a flex item — and a flex
 // item shrinks. The menu it is in has a `max-height` and scrolls, and what a
 // column does on the way to scrolling is squash whatever will give: the lane
 // menu's Import came out two thirds the height of every other button in the same
@@ -226,7 +226,7 @@ row:has(> block.fill) {
 //
 // `row-fitted` already says this for the blocks that stand in a `row`; this says
 // it for the ones that are a row by themselves.
-.context-menu .menu-list > block {
+menu menu-group > block {
     flex: 0 0 auto;
 }
 
@@ -240,7 +240,7 @@ row:has(> block.fill) {
 // Only the named ones: an unnamed block in a menu keeps the square every
 // icon-only button in the application is, and padding inside a fixed width would
 // come out of the glyph.
-.context-menu block.fill {
+menu block.fill {
     gap: $text-gap;
     padding: 0 $padding;
 }

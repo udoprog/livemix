@@ -170,7 +170,7 @@ impl Component for SessionSelector {
             html! {
                 <div class="session-option" key={session_id}>
                     <button
-                        class={classes!("menu-option", "session-join", active.then_some("active"))}
+                        class={classes!("menu-item", "session-join", active.then_some("active"))}
                         style={session.style.port_style()}
                         onclick={onjoin}
                     >
@@ -181,7 +181,7 @@ impl Component for SessionSelector {
                     // The window's own icon, not a cog: what you press and what
                     // appears wear the same picture.
                     <button
-                        class="menu-option session-configure"
+                        class="menu-item session-configure"
                         data-test="session-configure"
                         title={self.l10n.msg("session-configure-hint", &args([("name", name(session).to_string())]))}
                         onclick={onconfigure}
@@ -224,9 +224,11 @@ impl Component for SessionSelector {
                         anchor={self.anchor.clone()}
                         on_close={ctx.link().callback(|()| Msg::Toggle(false))}
                     >
-                        <div class="menu-list">
+                        <menu-group>
                             {for options}
-                        </div>
+                        </menu-group>
+
+                        <separator />
 
                         <button
                             class="btn btn-primary"

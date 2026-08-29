@@ -94,16 +94,14 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
         html! {
             <button
                 type="button"
-                class={classes!("menu-option", active.then_some("active"))}
+                class={classes!("menu-item", active.then_some("active"))}
                 aria-pressed={active.to_string()}
                 {onclick}
             >
                 <span class="fill">{label}</span>
 
                 if let Some(ms) = ms {
-                    <span class="clock-option-latency">
-                        {l10n.msg("clock-latency", &args([("ms", ms)]))}
-                    </span>
+                    <menu-hint>{l10n.msg("clock-latency", &args([("ms", ms)]))}</menu-hint>
                 }
             </button>
         }
@@ -145,27 +143,28 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
 
     html! {
         <ContextMenu anchor={props.anchor.clone()} on_close={props.on_close.clone()}>
-            <div class="menu-list clock-options">
+            <menu-group class="clock-options">
                 {auto}
                 { for offered }
+            </menu-group>
 
-                // Under the answers rather than among them: it is the way to say
-                // something the list cannot, not one more thing the list says.
-                // Blank while the size is `Auto`, which is the honest reading —
-                // there is no number set, and showing the one the graph happens
-                // to be running would be the field claiming an answer nobody
-                // gave.
-                <div class="clock-option-custom">
-                    <NumberField<u32>
-                        value={props.quantum}
-                        min={GraphConfig::MIN_QUANTUM}
-                        max={GraphConfig::MAX_QUANTUM}
-                        {on_commit}
-                        title={l10n.text("clock-custom")}
-                        test="clock-size-custom"
-                    />
-                </div>
-            </div>
+            // Under the answers rather than among them: it is the way to say
+            // something the list cannot, not one more thing the list says. Blank
+            // while the size is `Auto`, which is the honest reading — there is no
+            // number set, and showing the one the graph happens to be running
+            // would be the field claiming an answer nobody gave.
+            <separator />
+
+            <menu-form class="clock-option-custom">
+                <NumberField<u32>
+                    value={props.quantum}
+                    min={GraphConfig::MIN_QUANTUM}
+                    max={GraphConfig::MAX_QUANTUM}
+                    {on_commit}
+                    title={l10n.text("clock-custom")}
+                    test="clock-size-custom"
+                />
+            </menu-form>
         </ContextMenu>
     }
 }

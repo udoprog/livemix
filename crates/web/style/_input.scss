@@ -599,7 +599,7 @@ input[type='range']::-moz-range-thumb {
 // in a `.segmented` run, where the options stand side by side and each is read
 // whole; it is wrong the moment they are stacked. A `Select`'s menu is exactly
 // that stack, and its answers came out each floating in the middle of a row of
-// its own — ragged down both edges, and beside a `.menu-option` in the very same
+// its own — ragged down both edges, and beside a `.menu-item` in the very same
 // menu, which starts at the margin.
 //
 // Said here rather than by the one column that had already noticed: the settings
@@ -777,7 +777,7 @@ input[type='range']::-moz-range-thumb {
 // **One thing in a list of them, standing on the panel it is listed on.**
 //
 // A generic class rather than `.surfaces-row`, for the reason `.chip` and
-// `.menu-option` are generic: the next list of made things will not be surfaces,
+// `.menu-item` are generic: the next list of made things will not be surfaces,
 // and a near-copy is how two lists come to be two shapes. What it is is a
 // control's ground, a control's edge and a panel's corner — a step softer than
 // the buttons standing on it, which is what says the buttons are on it rather

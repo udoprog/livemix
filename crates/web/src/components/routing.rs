@@ -1736,7 +1736,7 @@ impl Routing {
                 at={(x, y)}
                 on_close={link.callback(|()| Msg::LineMenu(None))}
             >
-                <div class="menu-list">
+                <menu-group>
                     // **Everything a strip is, reached from where it is
                     // patched.** The MIDI settings among them, which is what
                     // the user asked this menu for -- and the same dialog the
@@ -1744,7 +1744,7 @@ impl Routing {
                     // fields that could drift from the first.
                     <button
                         type="button"
-                        class="menu-option"
+                        class="menu-item"
                         data-test="routing-line-config"
                         onclick={settings}
                     >
@@ -1755,7 +1755,7 @@ impl Routing {
                     if removable {
                         <button
                             type="button"
-                            class="menu-option"
+                            class="menu-item"
                             data-test="routing-line-remove"
                             onclick={link.callback(move |_: MouseEvent| Msg::RemoveEnd(end))}
                         >
@@ -1763,7 +1763,7 @@ impl Routing {
                             <span>{self.l10n.text("routing-line-remove")}</span>
                         </button>
                     }
-                </div>
+                </menu-group>
             </ContextMenu>
         }
     }
@@ -2000,10 +2000,10 @@ impl Routing {
                 // window** — and the way there is a press on the slot, which is
                 // what a slot does on the strip's rail too. So there is no row
                 // for it here: this menu holds what only it can hold.
-                <div class="menu-list">
+                <menu-group>
                     <button
                         type="button"
-                        class="menu-option"
+                        class="menu-item"
                         data-test="routing-only-effect"
                         onclick={link.batch_callback(move |_: MouseEvent| vec![
                             Msg::ShowRoutes(RoutingFilter::effect(host, plugin)),
@@ -2013,7 +2013,7 @@ impl Routing {
                         <span class="icon arrow-right-circle" aria-hidden="true" />
                         <span>{self.l10n.text("routing-only-effect")}</span>
                     </button>
-                </div>
+                </menu-group>
             </ContextMenu>
         }
     }
@@ -2166,10 +2166,10 @@ impl Routing {
                 at={(x, y)}
                 on_close={link.callback(|()| Msg::AddMenu(None))}
             >
-                <div class="menu-list">
+                <menu-group>
                     <button
                         type="button"
-                        class="menu-option"
+                        class="menu-item"
                         data-test="routing-add-port"
                         onclick={link.callback(move |_: MouseEvent| {
                             Msg::AddPort(direction, api::Signal::Audio)
@@ -2181,7 +2181,7 @@ impl Routing {
 
                     <button
                         type="button"
-                        class="menu-option"
+                        class="menu-item"
                         data-test="routing-add-midi"
                         onclick={link.callback(move |_: MouseEvent| {
                             Msg::AddPort(direction, api::Signal::Midi)
@@ -2199,7 +2199,7 @@ impl Routing {
                     // back here to patch it.
                     <button
                         type="button"
-                        class="menu-option"
+                        class="menu-item"
                         data-test="routing-add-bus"
                         onclick={link.callback(move |_: MouseEvent| {
                             Msg::AddBus(api::Signal::Audio)
@@ -2211,7 +2211,7 @@ impl Routing {
 
                     <button
                         type="button"
-                        class="menu-option"
+                        class="menu-item"
                         data-test="routing-add-midi-bus"
                         onclick={link.callback(move |_: MouseEvent| {
                             Msg::AddBus(api::Signal::Midi)
@@ -2220,7 +2220,7 @@ impl Routing {
                         <span class="icon plus" aria-hidden="true" />
                         <span>{self.l10n.text("routing-add-midi-bus")}</span>
                     </button>
-                </div>
+                </menu-group>
             </ContextMenu>
         }
     }

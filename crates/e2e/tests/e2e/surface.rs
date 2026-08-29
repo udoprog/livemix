@@ -625,7 +625,7 @@ pub async fn a_right_click_inside_a_menu_leaves_it_standing(
 ) -> Result<()> {
     const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
     const TRIM: &str = ".rotary[data-control]";
-    const HEADER: &str = ".context-menu .context-menu-header";
+    const HEADER: &str = "menu menu-header";
 
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
@@ -721,9 +721,9 @@ pub async fn the_menu_names_the_control_it_was_opened_over(
     const TRIM: &str = ".rotary[data-control]";
     // Scoped to *this* menu. A control inside a strip's menu is still a control,
     // so right-clicking one leaves two popovers stacked and a bare
-    // `.context-menu-header` finds both.
-    const HEADER: &str = ".context-menu.control-menu .context-menu-header";
-    const HELP: &str = ".context-menu.control-menu .context-menu-header .form-help";
+    // `menu-header` finds both.
+    const HEADER: &str = "menu.control-menu menu-header";
+    const HELP: &str = "menu.control-menu menu-header .form-help";
 
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;

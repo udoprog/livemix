@@ -2878,23 +2878,23 @@ impl Tracks {
         // marked as an answer because it is a real choice.
         let detached = match picking {
             Picking::Add => Some(html! {
-                <div class="menu-list">
+                <menu-group>
                     <button
                         type="button"
-                        class="menu-option"
+                        class="menu-item"
                         data-test="track-pick-none"
                         onclick={link.callback(|_: MouseEvent| Msg::AddDetached)}
                     >
                         {self.l10n.text("tracks-source-none")}
                     </button>
-                </div>
+                </menu-group>
             }),
             Picking::Feed(track_id) => Some(html! {
-                <div class="menu-list">
+                <menu-group>
                     <button
                         type="button"
                         class={classes!(
-                            "menu-option",
+                            "menu-item",
                             current.is_none().then_some("active"),
                         )}
                         data-test="track-feed-tap"
@@ -2902,7 +2902,7 @@ impl Tracks {
                     >
                         {self.l10n.text("tracks-feed-tap")}
                     </button>
-                </div>
+                </menu-group>
             }),
             Picking::Strip(_) => None,
         };
@@ -2931,7 +2931,7 @@ impl Tracks {
                             key={name.clone()}
                             type="button"
                             class={classes!(
-                                "menu-option",
+                                "menu-item",
                                 (current == Some(target)).then_some("active"),
                             )}
                             data-test="track-pick"
@@ -2946,8 +2946,8 @@ impl Tracks {
 
             html! {
                 <>
-                    <span class="form-hint">{heading}</span>
-                    <div class="menu-list">{entries}</div>
+                    <menu-label>{heading}</menu-label>
+                    <menu-group>{entries}</menu-group>
                 </>
             }
         };
@@ -3737,7 +3737,7 @@ impl Tracks {
                 <button
                     key={label.clone()}
                     type="button"
-                    class={classes!("menu-option", on.then_some("active"))}
+                    class={classes!("menu-item", on.then_some("active"))}
                     data-test="zoom-stop"
                     onclick={link.callback(move |_: MouseEvent| Msg::SetSpan(span))}
                 >
@@ -3759,7 +3759,7 @@ impl Tracks {
                 <button
                     key={key}
                     type="button"
-                    class={classes!("menu-option", on.then_some("active"))}
+                    class={classes!("menu-item", on.then_some("active"))}
                     data-test="zoom-focus"
                     data-choice={key}
                     onclick={link.callback(move |_: MouseEvent| Msg::SetZoomFocus(choice))}
@@ -3776,26 +3776,26 @@ impl Tracks {
                 {at}
                 on_close={link.callback(|()| Msg::ZoomMenu(None))}
             >
-                <span class="form-hint">{self.l10n.text("tracks-zoom-span")}</span>
-                <div class="menu-list">
+                <menu-label>{self.l10n.text("tracks-zoom-span")}</menu-label>
+                <menu-group>
                     {for stops}
 
                     // The one span that is not a number somebody could have picked,
                     // depending on what has been recorded, so it is never marked.
                     <button
                         type="button"
-                        class="menu-option"
+                        class="menu-item"
                         data-test="zoom-fit"
                         onclick={link.callback(|_: MouseEvent| Msg::ZoomToFit)}
                     >
                         {self.l10n.text("tracks-zoom-fit")}
                     </button>
-                </div>
+                </menu-group>
 
                 // What a zoom holds still, a stored setting the settings page also
                 // writes: the menu for the press, the page for the explanation.
-                <span class="form-hint">{self.l10n.text("tracks-zoom-focus")}</span>
-                <div class="menu-list">{for focuses}</div>
+                <menu-label>{self.l10n.text("tracks-zoom-focus")}</menu-label>
+                <menu-group>{for focuses}</menu-group>
             </ContextMenu>
         }
     }
@@ -3949,7 +3949,7 @@ impl Tracks {
                 // sentence — this channel, after its effects. The point is a button
                 // rather than four laid out, as on a strip, and the menu behind it
                 // is the one the meter and analyzer are pointed with.
-                <span class="form-hint">{self.l10n.text("tracks-menu-tap")}</span>
+                <menu-label>{self.l10n.text("tracks-menu-tap")}</menu-label>
                 {row([
                     // Which strip this lane records, as a button like the rest: a
                     // purpose with no stylesheet variant has no ground, hover or
@@ -3976,7 +3976,7 @@ impl Tracks {
                 // it records: the same place until somebody sums every lane into one
                 // aux bus rather than riding ten faders. Its own group, since the
                 // two are opposite directions through the same lane.
-                <span class="form-hint">{self.l10n.text("tracks-menu-feed")}</span>
+                <menu-label>{self.l10n.text("tracks-menu-feed")}</menu-label>
                 {row([
                     Block::new("source", "lane-menu-feed", self.l10n.text("tracks-feed-prompt"))
                         .extra("lane-item")
@@ -4016,13 +4016,13 @@ impl Tracks {
                 // words, being their own picture; the bin keeps its words, a picture
                 // being too little warning for the one control that cannot be undone
                 // by pressing it again.
-                <span class="form-hint">{self.l10n.text("tracks-menu-lane")}</span>
+                <menu-label>{self.l10n.text("tracks-menu-lane")}</menu-label>
 
                 // The other way audio gets onto a lane, for the take made somewhere
                 // else. In this group because it is said to one lane. A list rather
                 // than a block in the row below, since it carries words and would
                 // size that row by a sentence.
-                <div class="menu-list">
+                <menu-group>
                     {menu_item(
                         "source",
                         "lane-menu-import",
@@ -4032,7 +4032,7 @@ impl Tracks {
                         None,
                         link.callback(move |_: MouseEvent| Msg::Import(track_id)),
                     )}
-                </div>
+                </menu-group>
 
                 {row([
                     Block::new("reorder", "lane-menu-up", self.l10n.text("tracks-move-up"))
@@ -4279,7 +4279,7 @@ impl Tracks {
                 // something to a machine as well as a reader; `<bullet>` is
                 // livemix's own. See `.menu-identity`.
                 if let Some(recording) = recording {
-                    <div class="menu-identity">
+                    <menu-identity>
                         <data
                             class="fill"
                             data-test="take-recording"
@@ -4316,7 +4316,7 @@ impl Tracks {
                         >
                             <span class="icon clipboard-document" />
                         </button>
-                    </div>
+                    </menu-identity>
                 }
 
                 // What the file holds, read and not set. Worth having on screen for
@@ -4325,7 +4325,7 @@ impl Tracks {
                 if let Some(recording) = recording {
                     {self.rate_note(recording)}
 
-                    <span class="form-hint">{self.l10n.text("tracks-take-audio")}</span>
+                    <menu-label>{self.l10n.text("tracks-take-audio")}</menu-label>
                     <Format
                         rate={recording.rate}
                         channels={recording.channels}
@@ -4340,7 +4340,7 @@ impl Tracks {
                 // fold goes.
                 if let Some(mismatch) = mismatch {
                     <span class="form-hint" data-test="take-mismatch">{mismatch}</span>
-                    <div class="menu-list">
+                    <menu-group>
                         {menu_item(
                             "remove",
                             "take-refuse",
@@ -4363,14 +4363,14 @@ impl Tracks {
                                 Msg::SetFold(track_id, api::Fold::Natural)
                             }),
                         )}
-                    </div>
+                    </menu-group>
                 }
 
                 // Whether this take is heard at all — the take's own switch, not the
                 // lane's. Silencing it stops the file being read rather than pulling
                 // a fader down, so it costs nothing. First among the acts, being the
                 // one pressed and pressed again while listening.
-                <span class="form-hint">{self.l10n.text("tracks-menu-heard")}</span>
+                <menu-label>{self.l10n.text("tracks-menu-heard")}</menu-label>
                 {row([
                     menu_block(
                         "mute",
@@ -4385,7 +4385,7 @@ impl Tracks {
 
                 // The same buttons a lane's menu wears: a glyph and a word or two,
                 // with the sentence behind the hover.
-                <span class="form-hint">{self.l10n.text("tracks-menu-playhead")}</span>
+                <menu-label>{self.l10n.text("tracks-menu-playhead")}</menu-label>
                 {row([
                     menu_block(
                         "play",
@@ -4411,7 +4411,7 @@ impl Tracks {
                 // something. Absent, not dimmed, when there is nothing to be on top
                 // of.
                 if self.can_restack(1) || self.can_restack(-1) {
-                    <span class="form-hint">{self.l10n.text("tracks-menu-stack")}</span>
+                    <menu-label>{self.l10n.text("tracks-menu-stack")}</menu-label>
                     {row([
                         menu_block(
                             "reorder",

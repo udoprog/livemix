@@ -1472,7 +1472,7 @@ impl Plugins {
 
             html! {
                 <>
-                    <span class="form-hint">{self.l10n.text("fx-sidechain-tap")}</span>
+                    <menu-label>{self.l10n.text("fx-sidechain-tap")}</menu-label>
                     <TapSelect
                         current={current.insertion}
                         prompt={self.l10n.text("fx-sidechain-tap")}

@@ -458,7 +458,7 @@ span.tracks-name {
     }
 }
 
-// The picker is a `.context-menu` holding a `.menu-list` of `.menu-option`s and
+// The picker is a `menu` holding a `<menu-group>` of `.menu-item`s and
 // an `insertion_toggle`, all of which already exist: it is the same list the
 // session, language and buffer-size menus are, asking which strip instead of
 // which session. There is nothing left for this window to say about it.

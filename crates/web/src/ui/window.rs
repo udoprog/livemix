@@ -2937,7 +2937,7 @@ impl WindowManager {
                     link.batch_callback(move |_: MouseEvent| vec![msg(aim), Msg::HideWindowMenu]);
 
                 html! {
-                    <button type="button" class="menu-option" data-test={test} {onclick}>
+                    <button type="button" class="menu-item" data-test={test} {onclick}>
                         <span class={classes!("icon", icon)} aria-hidden="true" />
                         <span>{label}</span>
                     </button>
@@ -3012,15 +3012,18 @@ impl WindowManager {
                 at={at}
                 on_close={link.callback(|()| Msg::HideWindowMenu)}
             >
-                <div class="menu-list">
+                <menu-group>
                     {maximize}
                     {float}
                     {restore}
-                </div>
-                <div class="menu-list">
+                </menu-group>
+
+                <separator />
+
+                <menu-group>
                     {others}
                     {close}
-                </div>
+                </menu-group>
             </ContextMenu>
         }
     }

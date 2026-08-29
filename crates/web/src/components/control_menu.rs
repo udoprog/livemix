@@ -390,7 +390,7 @@ impl ControlMenu {
             let onclick = link.callback(move |_: MouseEvent| Msg::Add(id));
 
             html! {
-                <button class="btn" data-test="control-add" {onclick}>
+                <button class="menu-item" data-test="control-add" {onclick}>
                     <Swatch color={self.view.color_of(id)} />
                     <span class="fill">
                         {self.l10n.msg("control-add-to", &args([("name", name.to_string())]))}
@@ -404,7 +404,7 @@ impl ControlMenu {
             let onclick = link.callback(move |_: MouseEvent| Msg::Remove(id));
 
             html! {
-                <button class="btn danger" data-test="control-remove" {onclick}>
+                <button class="menu-item danger" data-test="control-remove" {onclick}>
                     <Swatch color={self.view.color_of(id)} />
                     <span class="fill">
                         {self.l10n.msg("control-remove-from", &args([("name", name.to_string())]))}
@@ -447,11 +447,11 @@ impl ControlMenu {
                 at={(aim.x, aim.y)}
                 on_close={link.callback(|()| Msg::Close)}
             >
-                <div class="control-menu-group" data-test="control-menu">
+                <menu-group data-test="control-menu">
                     {for add}
 
                     <button
-                        class="btn"
+                        class="menu-item"
                         data-test="control-add-new"
                         onclick={link.callback(|_: MouseEvent| Msg::AddToNew)}
                     >
@@ -459,10 +459,16 @@ impl ControlMenu {
                     </button>
 
                     {for remove}
-                </div>
+                </menu-group>
 
                 if !holders.is_empty() {
-                    <div class="control-menu-group segmented">
+                    <separator />
+
+                    // A single control divided rather than a run of rows: what is
+                    // being picked is one setting's value, so the answers are
+                    // joined and each is centred in its own share. The one place a
+                    // menu holds `.btn`s and not `.menu-item`s.
+                    <menu-group class="segmented">
                         {for widgets}
 
                         <button
@@ -472,7 +478,7 @@ impl ControlMenu {
                         >
                             {self.l10n.text("control-widget-default")}
                         </button>
-                    </div>
+                    </menu-group>
                 }
 
                 // Offered on every control the menu can be opened on, which is
@@ -481,9 +487,11 @@ impl ControlMenu {
                 // with it. A control that is gone is the one exception — there
                 // is nothing left for a message to move.
                 if reading.is_some() {
-                    <div class="control-menu-group">
+                    <separator />
+
+                    <menu-group>
                         <button
-                            class={classes!("btn", armed.then_some("active"))}
+                            class={classes!("menu-item", armed.then_some("active"))}
                             aria-pressed={armed.to_string()}
                             data-test="control-midi-learn"
                             onclick={link.callback(move |_: MouseEvent| Msg::Learn(armed))}
@@ -503,7 +511,7 @@ impl ControlMenu {
                         // find, and the row says so before it is pressed.
                         if mapped > 0 {
                             <button
-                                class="btn"
+                                class="menu-item"
                                 data-test="control-midi-mappings"
                                 onclick={link.callback(|_: MouseEvent| Msg::Mappings)}
                             >
@@ -513,13 +521,15 @@ impl ControlMenu {
                                 )}
                             </button>
                         }
-                    </div>
+                    </menu-group>
                 }
 
-                <div class="control-menu-group">
+                <separator />
+
+                <menu-group>
                     if reading.is_some() {
                         <button
-                            class="btn"
+                            class="menu-item"
                             data-test="control-reset"
                             onclick={link.callback(|_: MouseEvent| Msg::Reset)}
                         >
@@ -528,14 +538,14 @@ impl ControlMenu {
                     }
 
                     <button
-                        class="btn"
+                        class="menu-item"
                         title={address.to_string()}
                         data-test="control-copy-address"
                         onclick={link.callback(|_: MouseEvent| Msg::Copy)}
                     >
                         {self.l10n.text("control-copy-address")}
                     </button>
-                </div>
+                </menu-group>
             </ContextMenu>
             </>
         }

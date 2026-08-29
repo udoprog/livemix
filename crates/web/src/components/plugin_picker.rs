@@ -38,7 +38,8 @@ pub(crate) fn plugin_picker(props: &Props) -> Html {
         html! {
             <button
                 key={kind.short()}
-                class="btn plugin-pick"
+                type="button"
+                class="menu-item plugin-pick"
                 data-test="plugin-pick"
                 data-kind={kind.short()}
                 {onclick}
@@ -63,7 +64,7 @@ pub(crate) fn plugin_picker(props: &Props) -> Html {
             anchor={props.anchor.clone()}
             on_close={props.on_close.clone()}
         >
-            { for kinds }
+            <menu-group>{ for kinds }</menu-group>
         </ContextMenu>
     }
 }

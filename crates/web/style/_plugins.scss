@@ -308,20 +308,16 @@
     gap: $padding-sm;
 }
 
-// Both of these are `.btn`s, and `.btn` is emitted after every module, so a
-// bare `.plugin-add` ties with it on specificity and loses. Everything here that
-// a button already has an opinion about has to be said as `.btn.plugin-add` or
-// it is not said at all: this block used to set a height, a padding and an
-// alignment, and none of the three ever reached the screen.
-.btn.plugin-add,
-.btn.plugin-pick {
+// A `.btn`, and `.btn` is emitted after every module, so a bare `.plugin-add`
+// ties with it on specificity and loses. Everything here that a button already
+// has an opinion about has to be said as `.btn.plugin-add` or it is not said at
+// all: this block used to set a height, a padding and an alignment, and none of
+// the three ever reached the screen.
+.btn.plugin-add {
     flex: 1 1 auto;
     padding: $padding-sm $padding;
     font-size: $font-size-detail;
 
-    // No height of its own: a button in a menu is a button, and the one it used
-    // to ask for was a tenth of a rem shorter than every other control on
-    // screen, which `.btn` overrode anyway, so it was never even that.
     .icon {
         flex: 0 0 auto;
         height: 50%;
@@ -344,18 +340,18 @@
     }
 }
 
-// The menu of kinds. A column, and every row starting at the same place: this
-// is a list read down to find one name, which a centred row of eight makes
-// slower than it needs to be.
+// The menu of kinds. Nothing left but how wide it stands: the rows are
+// `.menu-item`s now, which are already a column read down with every row
+// starting at the same place — which is what the two rules here were reaching
+// for by overriding a `.btn` that centres its label.
 .plugin-picker {
     min-width: 11rem;
-    gap: $padding-xs;
 }
 
-// Read down to find one name, so every row starts at the same place. `.btn`
-// centres what is in it and is emitted later, which is why this has to name both.
-.btn.plugin-pick {
-    justify-content: flex-start;
+// Its own size, being a list of eight names rather than the handful of words a
+// menu row usually carries.
+.plugin-pick {
+    font-size: $font-size-detail;
 }
 
 // The one thing here that scrolls.

@@ -34,7 +34,7 @@ const CLOCK_SAID: &str = "[data-test='clock-said']";
 /// behind it, and the field for one that is not among them.
 const CLOCK_SIZE: &str = "[data-test='clock-size']";
 const CLOCK_SIZE_CUSTOM: &str = "[data-test='clock-size-custom']";
-const CLOCK_OPTIONS: &str = ".clock-options .menu-option";
+const CLOCK_OPTIONS: &str = ".clock-options .menu-item";
 const CLOCK_ENFORCE: &str = "[data-test='clock-enforce']";
 
 /// The sample rate, which is the same shape one row down: the answer, the list
@@ -556,8 +556,8 @@ async fn warn_stop(driver: &TestDriver) -> Result<String> {
 /// **A menu answers Escape, and the arrows walk it.**
 #[tracing::instrument(skip_all)]
 pub async fn a_menu_answers_the_keyboard(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
-    const MENU: &str = ".context-menu";
-    const ROWS: &str = ".context-menu [data-test='select-option']";
+    const MENU: &str = "menu";
+    const ROWS: &str = "menu [data-test='select-option']";
 
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
@@ -710,8 +710,8 @@ pub async fn neither_desk_is_one_flat_sheet(
     const PANEL: &str = ".window-panel";
     const TITLEBAR: &str = ".window-title";
     const CONTROL: &str = "strip [data-test='strip-menu']";
-    const MENU: &str = ".context-menu";
-    const MENU_ROW: &str = ".context-menu block.config";
+    const MENU: &str = "menu";
+    const MENU_ROW: &str = "menu block.config";
 
     /// The first thing matching, which for a desk full of strips is as good as
     /// any: they are all drawn by the one component.

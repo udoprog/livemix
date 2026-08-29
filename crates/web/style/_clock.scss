@@ -23,31 +23,25 @@
 // once: a form button showing a value with the alternatives behind it. A tap
 // point is the same question with different answers.
 
-// A menu of sizes. Its rows are `.menu-option`s like every other menu's, so all
+// A menu of sizes. Its rows are `.menu-item`s like every other menu's, so all
 // that is left here is how wide the list stands; without which a menu of
 // two-digit sizes and a menu of four-digit ones are two different menus.
 .clock-options {
     min-width: 12rem;
 }
 
-// The latency is what a size is chosen for, but it is the size that is being
-// picked, so it reads as an annotation rather than as a second column of equals.
-.clock-option-latency {
-    font-variant-numeric: tabular-nums;
-    opacity: 0.7;
-}
+// The latency a size costs is `<menu-hint>` — a row's annotation, said the way
+// every other one in a menu is. It was two declarations here saying dimmed and
+// tabular, which is what that element already is.
 
-// The field for a size the list does not offer. A `.menu-list` is a flex column
-// and a menu has a `max-height`, so a lone field in one is a flex item that gets
-// squashed on the way to scrolling — the same rule a block standing alone in a
-// menu already states. The rule above it is what says it answers a different
-// question from the rows: those are choices, this is anything else.
+// The field for a size the list does not offer. What separates it from the rows
+// is a `<separator />` in the markup rather than a border grown out of this
+// rule, since a division between two sections of a menu is a thing the menu has
+// and not a property of the last thing in it.
+//
+// Wide as the menu, because unlike the fields a `menu-form` usually holds this
+// one is alone on its line and the number in it is as long as the list above.
 .clock-option-custom {
-    flex: 0 0 auto;
-    border-top: $ring-width solid $border-color;
-    margin-top: $padding-sm;
-    padding-top: $padding-sm;
-
     .input-text {
         width: 100%;
     }

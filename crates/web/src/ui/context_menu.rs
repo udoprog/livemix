@@ -2,6 +2,16 @@
 //! content; this component renders a full-screen click "catcher" plus a fixed
 //! popover positioned just below the trigger and clamped to the viewport,
 //! revealed only once measured to avoid a first-frame flash.
+//!
+//! **The box is a `<menu>`, and what goes in one is elements.** A run of rows is
+//! a `<menu-group>`; a row is a `<button class="menu-item">`, still a button
+//! because that is what [`ContextMenu::walk`] moves focus through and what
+//! answers Enter without a handler of its own; the name over a run is a
+//! `<menu-label>`; a division between two runs is a `<separator />`, which draws
+//! nothing where it lands first, last, or beside another, so a section that comes
+//! and goes can carry its own; a row's annotation at the far end of its line is a
+//! `<menu-hint>`. Argued out in `style/_context_menu.scss` — the list is repeated
+//! here so that writing a menu body does not begin with reading a stylesheet.
 
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::Closure;
@@ -216,7 +226,7 @@ impl Component for ContextMenu {
             let inside = e
                 .target()
                 .and_then(|target| target.dyn_into::<Element>().ok())
-                .and_then(|element| element.closest(".context-menu").ok().flatten())
+                .and_then(|element| element.closest("menu").ok().flatten())
                 .is_some();
 
             if inside {
@@ -251,13 +261,13 @@ impl Component for ContextMenu {
                 onpointerup={swallow.clone()}
                 onpointermove={swallow}
             >
-                <div
-                    class={classes!("context-menu", props.class.clone())}
+                <menu
+                    class={props.class.clone()}
                     ref={self.menu.clone()}
                     onclick={Callback::from(|e: MouseEvent| e.stop_propagation())}
                 >
                     if let Some(prompt) = &props.prompt {
-                        <div class="context-menu-header">
+                        <menu-header>
                             // Straight into the header, which is already a centred
                             // row that sizes the glyphs on it; the span that used
                             // to wrap each of these was a row nested in a row.
@@ -279,11 +289,11 @@ impl Component for ContextMenu {
                             if let Some(ref help) = props.help {
                                 <Help text={help.clone()} />
                             }
-                        </div>
+                        </menu-header>
                     }
 
                     { for props.children.iter() }
-                </div>
+                </menu>
             </div>
             </>
         };

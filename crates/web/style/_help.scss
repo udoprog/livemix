@@ -41,7 +41,7 @@ help-panel {
     min-height: 0;
 
     padding: $padding-xl;
-    // Its own ladder, for the reason `.context-menu` states: a card put up in
+    // Its own ladder, for the reason `menu` states: a card put up in
     // front of the work is a surface, and the controls on it are drawn against
     // *it*.
     --input-background-color: var(--overlay-color);

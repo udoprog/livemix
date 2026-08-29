@@ -51,7 +51,7 @@ pub(crate) fn LanguageSelector(props: &Props) -> Html {
 
             if *open {
                 <ContextMenu anchor={anchor.clone()} {on_close}>
-                    <div class="menu-list">
+                    <menu-group>
                         { for Locale::ALL.iter().copied().map(|lang| {
                             let onselect = props.onselect.clone();
                             let open = open.clone();
@@ -65,7 +65,7 @@ pub(crate) fn LanguageSelector(props: &Props) -> Html {
 
                             html! {
                                 <button
-                                    class={classes!("menu-option", active.then_some("active"))}
+                                    class={classes!("menu-item", active.then_some("active"))}
                                     onclick={on_click}
                                 >
                                     <span class={flag_classes(lang)} />
@@ -73,7 +73,7 @@ pub(crate) fn LanguageSelector(props: &Props) -> Html {
                                 </button>
                             }
                         }) }
-                    </div>
+                    </menu-group>
                 </ContextMenu>
             }
         </>

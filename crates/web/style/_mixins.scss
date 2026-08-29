@@ -119,7 +119,7 @@
 // written separately replaces the drop rather than joining it, and the box
 // loses its shadow the moment somebody gives it an edge. That was already
 // known: five rules spelled the pair out with a comment on each saying "One
-// declaration; see `.context-menu`", which is a mixin that never got written.
+// declaration; see `menu`", which is a mixin that never got written.
 //
 // **Two heights and no more.** A floating window and the ghost a drag carries
 // are *on* the surface and lifted just clear of it; a menu, a bubble and the

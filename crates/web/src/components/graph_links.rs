@@ -913,10 +913,10 @@ impl GraphLinks {
                 at={(x, y)}
                 on_close={link.callback(|()| Msg::ColumnMenu(None))}
             >
-                <div class="menu-list">
+                <menu-group>
                     <button
                         type="button"
-                        class="menu-option"
+                        class="menu-item"
                         data-test="graph-column-config"
                         onclick={settings}
                     >
@@ -927,7 +927,7 @@ impl GraphLinks {
                     if owner.is_none() {
                         <button
                             type="button"
-                            class="menu-option"
+                            class="menu-item"
                             data-test="graph-column-remove"
                             onclick={link.callback(move |_: MouseEvent| Msg::RemovePort(port))}
                         >
@@ -935,7 +935,7 @@ impl GraphLinks {
                             <span>{self.l10n.text("routing-line-remove")}</span>
                         </button>
                     }
-                </div>
+                </menu-group>
             </ContextMenu>
         }
     }
@@ -983,10 +983,10 @@ impl GraphLinks {
                 at={(x, y)}
                 on_close={link.callback(|()| Msg::AddMenu(None))}
             >
-                <div class="menu-list">
+                <menu-group>
                     <button
                         type="button"
-                        class="menu-option"
+                        class="menu-item"
                         data-test="graph-add-port"
                         onclick={link.callback(|_: MouseEvent| {
                             Msg::AddPort(api::Signal::Audio)
@@ -998,7 +998,7 @@ impl GraphLinks {
 
                     <button
                         type="button"
-                        class="menu-option"
+                        class="menu-item"
                         data-test="graph-add-midi"
                         onclick={link.callback(|_: MouseEvent| {
                             Msg::AddPort(api::Signal::Midi)
@@ -1010,14 +1010,14 @@ impl GraphLinks {
 
                     <button
                         type="button"
-                        class="menu-option"
+                        class="menu-item"
                         data-test="graph-add-controller"
                         onclick={link.callback(|_: MouseEvent| Msg::AddController)}
                     >
                         <span class="icon plus" aria-hidden="true" />
                         <span>{self.l10n.text("graph-add-controller")}</span>
                     </button>
-                </div>
+                </menu-group>
             </ContextMenu>
         }
     }
