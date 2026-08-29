@@ -288,6 +288,77 @@ const FROM_BUSES: &str = "[data-test='routing-from-buses']";
 const TO_OUTPUTS: &str = "[data-test='routing-to-outputs']";
 const TO_BUSES: &str = "[data-test='routing-to-buses']";
 
+/// The `Filters` section over the matrix, and the two groups in it: one per
+/// axis, told apart by the axis each narrows the way every other line of the
+/// window is.
+const FILTER_BAR: &str = "[data-test='routing-filter-bar']";
+const FILTER_GROUP: &str = "[data-test='routing-filters']";
+const FROM_GROUP: &str = "[data-test='routing-filters'][data-axis='from']";
+const TO_GROUP: &str = "[data-test='routing-filters'][data-axis='to']";
+
+/// The word at the head of an axis, on the grid. Scoped to the matrix, since
+/// what is being claimed is which of the two the word stands in.
+const AXIS_ON_GRID: &str = "[data-test='routing-matrix'] [data-test='routing-axis']";
+const FROM_ON_GRID: &str =
+    "[data-test='routing-matrix'] [data-test='routing-axis'][data-axis='from']";
+const TO_ON_GRID: &str = "[data-test='routing-matrix'] [data-test='routing-axis'][data-axis='to']";
+
+/// The two ways the move could be undone without a switch noticing: the section
+/// back inside the grid, or a word carried up out of it.
+const BAR_IN_MATRIX: &str = "[data-test='routing-matrix'] [data-test='routing-filter-bar']";
+const AXIS_IN_BAR: &str = "[data-test='routing-filter-bar'] [data-test='routing-axis']";
+const DEVICES_IN_BAR: &str = "[data-test='routing-filter-bar'] [data-test='routing-from-devices']";
+
+/// **The switches stand over the matrix and the words they left stand on it.**
+///
+/// Every other filter test presses a switch and reads what the grid does, which
+/// is a claim about the switch and says nothing about where it is: the whole run
+/// would answer exactly the same way back in the corner of the grid it came out
+/// of. So this one presses nothing. What it pins is the arrangement — a section
+/// of its own, a group per axis, and the two words still at the head of the axes
+/// they name rather than carried up with the switches — which is the half of the
+/// request that is pure layout and the half a refactor can drop in silence.
+#[tracing::instrument(skip_all)]
+pub async fn the_filters_stand_over_the_matrix_and_the_words_stay_on_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 1, 1).await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    // One section, holding one group per axis and no more: the two questions are
+    // asked separately, which is what grouping them by side means.
+    driver.wait_count(FILTER_BAR, 1).await?;
+    driver.wait_count(FILTER_GROUP, 2).await?;
+    driver.wait_count(FROM_GROUP, 1).await?;
+    driver.wait_count(TO_GROUP, 1).await?;
+
+    // The switches are in it. *Which* switches, and what each of them narrows,
+    // is `matrix::each_filter_narrows_its_own_axis_and_stands_the_way_back`;
+    // one of them is enough here, since what is claimed is only where they live.
+    driver.wait_count(DEVICES_IN_BAR, 1).await?;
+
+    // **Over the matrix, and outside it.** The grid is one element and the
+    // section is not in it, which is the difference between this arrangement and
+    // the corner it replaced -- and the one thing no press could ever tell
+    // apart.
+    driver.wait_count(BAR_IN_MATRIX, 0).await?;
+
+    // And the words did not travel with the switches. One on the grid per axis,
+    // each naming its own side, and neither of them up in the section.
+    driver.wait_count(AXIS_ON_GRID, 2).await?;
+    driver.wait_count(FROM_ON_GRID, 1).await?;
+    driver.wait_count(TO_ON_GRID, 1).await?;
+    driver.wait_count(AXIS_IN_BAR, 0).await?;
+
+    driver.snapshot("routing-filter-bar").await?;
+
+    Ok(())
+}
+
 /// **Each side of the matrix answers on its own, and every press answers.**
 #[tracing::instrument(skip_all)]
 pub async fn each_side_of_the_matrix_is_filtered_on_its_own(

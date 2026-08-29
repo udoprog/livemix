@@ -2964,7 +2964,16 @@ impl Routing {
         };
 
         html! {
-            <section class={classes!("matrix-cell", "matrix-axis-cell", class)} {style}>
+            // Found by a test, because *where this word is* is half of what the
+            // section above was asked for and the only half no press can catch:
+            // every switch would go on answering with the whole run back in the
+            // corner of the grid, the words carried along with it.
+            <section
+                class={classes!("matrix-cell", "matrix-axis-cell", class)}
+                {style}
+                data-test="routing-axis"
+                data-axis={axis.test()}
+            >
                 <span class={classes!("matrix-axis", turned)}>{self.l10n.text(key)}</span>
             </section>
         }
