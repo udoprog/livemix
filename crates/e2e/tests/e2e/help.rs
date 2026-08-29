@@ -1266,32 +1266,50 @@ pub async fn the_presses_that_open_a_run_stand_in_a_column_of_their_own(
         );
     }
 
-    // The ticks likewise. Three columns while every port is collapsed, so the
-    // ticks come three to a row in the order the rows are drawn in.
+    // The ticks likewise — **grouped by the row each stands on, rather than
+    // counted three to a row.**
+    //
+    // The patchbay drew one axis, so its ticks came a row's worth at a time and
+    // an index walked them. The merged matrix crosses this desk's outputs with
+    // device *columns* in the same grid, and `Cell::Link` is both of those
+    // crossings, so a run of ticks now holds two halves and `row * 3 + column`
+    // walks into the other one. What the claim was always about survives the
+    // second axis: every device row carries the same number of crossings, and
+    // each stands on the middle of its row rather than at the top of one taller
+    // than itself.
     let ticks = driver.find_all(By::Css(DEMO_TICK)).await?;
 
-    ensure!(
-        ticks.len() == names.len() * 3,
-        "the matrix drew {} ticks over {} rows, so they are not three to a row",
-        ticks.len(),
-        names.len()
-    );
+    let mut middles = Vec::new();
 
-    for (row, name) in names.iter().enumerate() {
-        let name = name.rect().await?;
-        let middle = name.y + name.height / 2.0;
+    for name in &names {
+        let rect = name.rect().await?;
+        middles.push(rect.y + rect.height / 2.0);
+    }
 
-        for column in 0..3 {
-            let tick = ticks[row * 3 + column].rect().await?;
-            let tick = tick.y + tick.height / 2.0;
+    let mut per_row = vec![0usize; middles.len()];
 
-            ensure!(
-                (tick - middle).abs() <= 1.0,
-                "a tick is centred at {tick}px on a row centred at {middle}px, \
-                 so it is standing at the top of a row taller than itself"
-            );
+    for tick in &ticks {
+        let rect = tick.rect().await?;
+        let centre = rect.y + rect.height / 2.0;
+
+        // A tick on the other half stands on one of this desk's rows and
+        // matches none of these, which is what makes grouping safe here.
+        if let Some(row) = middles.iter().position(|m| (centre - m).abs() <= 1.0) {
+            per_row[row] += 1;
         }
     }
+
+    ensure!(
+        per_row.iter().all(|&n| n > 0),
+        "a device row carries no tick centred on it: {per_row:?} over {} ticks, \
+         so they are standing at the top of rows taller than themselves",
+        ticks.len()
+    );
+
+    ensure!(
+        per_row.iter().all(|&n| n == per_row[0]),
+        "the device rows carry {per_row:?} ticks, so they are not one grid"
+    );
 
     Ok(())
 }
