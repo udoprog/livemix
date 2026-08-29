@@ -88,6 +88,7 @@ pub(crate) struct Props {
 pub(crate) struct Config {
     global: Global,
     _global_handle: ContextHandle<Global>,
+    _configs: Listener<Change<api::ConfigKey>>,
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     _dcas: Listener<Change<DcaId>>,
@@ -109,6 +110,10 @@ impl Component for Config {
             .context::<Global>(Callback::noop())
             .expect_throw("missing global");
 
+        // What a controller *is* lives in the config store, so without this the
+        // window reads a row nothing tells it has changed: the mouth port lands
+        // in a second event, and a redraw on ports alone happens before it.
+        let _configs = global.on_config(ctx.link().callback(|_| Msg::Changed));
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _buses = global.on_buses(ctx.link().callback(|_| Msg::Changed));
         let _dcas = global.on_dcas(ctx.link().callback(|_| Msg::Changed));
@@ -127,6 +132,7 @@ impl Component for Config {
         Self {
             global,
             _global_handle,
+            _configs,
             _ports,
             _buses,
             _dcas,
