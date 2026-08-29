@@ -155,6 +155,12 @@
     flex: 0 0 auto;
     height: 1em;
     opacity: 0.75;
+
+    // Pushed to the edge the axis is read from, so a run of them lines up in one
+    // column however long the names are. `margin-inline-end` serves both: a
+    // turned column's inline axis runs downwards, so the same property that puts
+    // a row's glyph at the left puts a column's at the top.
+    margin-inline-end: auto;
 }
 
 // **A name that does not fit is read from its start, not from its middle.**
