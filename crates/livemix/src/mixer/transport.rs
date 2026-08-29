@@ -4,25 +4,17 @@ use anyhow::Result;
 
 use super::{EventSource, Events};
 
-/// What one publish of a run of messages actually did.
+/// What one publish of a run of messages did.
 ///
-/// **The third field is the whole reason this is not a pair.** A cycle that
-/// published nothing can mean two opposite things: the buffer was not available
-/// this time, which is transient and where carrying the run is right; or the
-/// message at the head is larger than any buffer this port will ever offer, in
-/// which case carrying it blocks every message behind it for the life of the
-/// process. Both used to come back as a zero, so the mixer could not tell them
-/// apart and always chose to carry.
+/// **`unsendable` is why this is not a pair.** A cycle that published nothing
+/// used to mean either "no buffer was free this time", where carrying the run
+/// is right, or "the head is larger than any buffer this port will offer",
+/// where carrying it blocks every message behind it for the life of the
+/// process. Both answered zero, so the mixer always chose to carry.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Published {
-    /// How many messages went out, which is what [`Events::commit`] carries the
-    /// tail from.
     pub(crate) sent: usize,
-    /// Peers that had not read the block they were given before this one
-    /// replaced it.
     pub(crate) stalled: u32,
-    /// **The head does not fit an empty buffer**, so no cycle will ever carry
-    /// it. The mixer drops and counts it rather than holding the channel.
     pub(crate) unsendable: bool,
 }
 
