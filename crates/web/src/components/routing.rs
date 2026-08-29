@@ -4,7 +4,8 @@ use std::rc::Rc;
 
 use api::{
     BusId, ChainHost, ChannelMap, ControllerId, Direction, GlobalId, GraphLinkId, GraphNode,
-    GraphPort, Insertion, PluginId, PluginKind, PluginTap, PortId, Rule, Sidechain, Signal, Style,
+    GraphPort, Insertion, Kind, PluginId, PluginKind, PluginTap, PortId, Rule, Sidechain, Signal,
+    Style,
 };
 use musli_web::web03::prelude::*;
 use wasm_bindgen::UnwrapThrowExt;
@@ -13,8 +14,8 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::graph::{self, Action, Endpoints, Linked, backend_group};
 use crate::components::{
-    Channel, ConfigTarget, Confirm, Note, PluginOutsWatch, SampleSource, TapSelect, Toggle,
-    controllers, nodes,
+    ConfigTarget, Confirm, LineMeter, Meter, Note, PluginOutsWatch, SampleSource, TapSelect,
+    Toggle, controllers, nodes,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Bus, ById, Change, GraphLink, Listener, Port};
@@ -267,7 +268,6 @@ struct Run {
     kind: RunKind,
     name: String,
     style: Style,
-    head: bool,
     filter: Option<RoutingFilter>,
     channels: Opener,
     second: Second,
@@ -577,6 +577,13 @@ fn side_name(side: Direction) -> &'static str {
         Direction::Input => "input",
         Direction::Output => "output",
     }
+}
+
+/// The room a press leaves on a line that does not carry one: a run's menu is
+/// on its head, and an effect's line beside it does carry one, so a cell without
+/// the room is a different shape from its neighbour.
+fn ellipsis_void() -> Html {
+    html! { <span class="matrix-open matrix-open-void" aria-hidden="true" /> }
 }
 
 /// An empty cell in the column of run heads, and one in the column of names.
@@ -1280,7 +1287,7 @@ impl Component for Routing {
                     {name_cell()}
                     {acts_cell()}
 
-                    {for destinations.iter().map(|run| self.column_head(ctx, run))}
+                    {for destinations.iter().map(|run| self.head(ctx, run, RoutingAxis::To))}
 
                     // Nothing stands over the ghost: it is not a run and has no
                     // name to be headed by. The cell is here because a row one
@@ -1307,7 +1314,7 @@ impl Component for Routing {
                 {for destinations.iter().map(|run| html! {
                     <>
                         {for run.lines.iter().enumerate().map(|(index, line)| {
-                            self.column_line(ctx, run, line, index)
+                            self.line(ctx, run, line, index, RoutingAxis::To)
                         })}
                     </>
                 })}
@@ -1344,10 +1351,10 @@ impl Component for Routing {
                     html! {
                         <section class="matrix-row">
                             if index == 0 {
-                                {self.side_head(ctx, run)}
+                                {self.head(ctx, run, RoutingAxis::From)}
                             }
 
-                            {self.side_line(ctx, run, line, index)}
+                            {self.line(ctx, run, line, index, RoutingAxis::From)}
 
                             // Written into the first line of the run and
                             // spanning the rest, the way the head beside it is:
@@ -1531,8 +1538,7 @@ impl Routing {
                     .then(|| {
                         self.channel_lines(
                             host,
-                            &port.name,
-                            port.kind.channels(),
+                            port.kind,
                             port.signal,
                             controllers::is_connected(&self.global, port.id),
                             |channel| port.channel_side(channel),
@@ -1594,8 +1600,7 @@ impl Routing {
             .then(|| {
                 self.channel_lines(
                     host,
-                    &bus.name,
-                    bus.kind.channels(),
+                    bus.kind,
                     bus.signal,
                     // A bus is a mix by definition, so it is never a control
                     // port; see `Line::control`.
@@ -1740,13 +1745,17 @@ impl Routing {
                     })
                     .collect::<Vec<_>>()
             } else {
-                // Collapsed, the run is the whole device, and what it carries is
-                // what its ports carry -- which is one answer only because a
+                // Collapsed, the run is the whole device, and what it carries
+                // is what its ports carry -- which is one answer only because a
                 // device mixing MIDI and audio on one node is drawn opened; see
                 // `Routing::opened_node`.
+                //
+                // Nameless, as a collapsed channel is: the head names the device
+                // and this band *is* the device, so a label here printed the
+                // name a second time in the room its ports will stand in.
                 vec![line(
                     End::Graph(Endpoints::Node(id)),
-                    name.clone(),
+                    String::new(),
                     node_ports.first().map_or(Signal::Audio, |p| signal_of(p)),
                 )]
             };
@@ -1755,11 +1764,6 @@ impl Routing {
                 kind: RunKind::Device,
                 name,
                 style,
-                // Always, as every run's is; see `Routing::group`. Opened, the
-                // lines are the ports it publishes and the head says whose they
-                // are. Collapsed, the head says it and the one line under it is
-                // the device itself.
-                head: true,
                 // **Narrowed to like anything else with a name.** It used to
                 // be that a device could not be, so pressing one did nothing
                 // while pressing a port beside it worked, which read as the
@@ -1807,8 +1811,7 @@ impl Routing {
     fn channel_lines(
         &self,
         host: ChainHost,
-        name: &str,
-        width: usize,
+        kind: Kind,
         signal: Signal,
         control: bool,
         named: impl Fn(usize) -> String,
@@ -1816,6 +1819,7 @@ impl Routing {
         side: Option<Direction>,
         carried: impl Fn(Option<usize>) -> usize,
     ) -> Vec<Line> {
+        let width = kind.channels();
         let end = match host {
             ChainHost::Port { id } => End::Port(id),
             ChainHost::Bus { id } => End::Bus(id),
@@ -1831,9 +1835,18 @@ impl Routing {
                 width,
                 signal,
                 control,
-                // Nameless: the head names the run, and this line *is* the run.
-                // Naming it here as well drew the same word twice.
-                label: String::new(),
+                // **The layout, not the name.** The head names the run and this
+                // line *is* the run, so repeating the name drew the same word
+                // twice; what a reader cannot see instead is how many channels
+                // are folded into the one band, which is what opening it out
+                // would show.
+                label: self
+                    .l10n
+                    .text(match kind {
+                        Kind::Stereo => "kind-stereo",
+                        Kind::Mono | Kind::Unknown => "kind-mono",
+                    })
+                    .to_string(),
                 source,
                 slot: None,
             }];
@@ -1878,7 +1891,6 @@ impl Routing {
             .collect::<Vec<_>>();
 
         let has_own = own.is_some();
-        let own_lines = own.as_ref().map_or(0, Vec::len);
         let mut lines = own.unwrap_or_default();
 
         if showing {
@@ -1902,13 +1914,6 @@ impl Routing {
             kind,
             name,
             style,
-            // **Always.** A head used to be drawn only where the lines could not
-            // name themselves, so a collapsed run put its name in the line's own
-            // cell and an opened one put it in the head - and opening a port
-            // *moved* its name across instead of adding channels beside it. A
-            // heading that moves when what is beside it changes is the thing
-            // this window kept getting wrong.
-            head: true,
             filter: Some(filter),
             channels: Opener {
                 what: Opened::Channels { host },
@@ -2200,160 +2205,147 @@ impl Routing {
         Some(ctx.link().callback(move |()| Msg::ShowRoutes(filter)))
     }
 
-    /// A group head standing over a run of columns: what those columns are
-    /// channels *of*, in that thing's own colours.
-    fn column_head(&self, ctx: &Context<Self>, run: &Run) -> Html {
+    /// **One run's heading, on either axis.**
+    ///
+    /// One function and one rule, because a column heading *is* a row heading
+    /// reflected and turned a quarter turn - which is a writing mode and not a
+    /// transform, so the grid still measures it. The layout is said once in
+    /// logical terms and read twice; the only thing that differs here is which
+    /// way the run spans.
+    fn head(&self, ctx: &Context<Self>, run: &Run, axis: RoutingAxis) -> Html {
+        let span = run.lines.len();
+        let narrow = self.narrow(ctx, run);
+
+        let grid = match axis {
+            RoutingAxis::From => format!("grid-row: span {span};"),
+            RoutingAxis::To => format!("grid-column: span {span};"),
+        };
+
         html! {
             <section
-                class="matrix-cell matrix-col matrix-group-head matrix-shade matrix-kind-cell"
-                style={format!("grid-column: span {}; {}", run.lines.len(), run.style.port_style())}
+                class="matrix-cell matrix-shade"
+                style={format!("{grid} {}", run.style.port_style())}
                 data-test="routing-head"
-                data-axis="to"
+                data-slot="head"
+                data-axis={axis.test()}
                 data-kind={run.kind.test()}
             >
                 {self.head_icon(run)}
-                <Channel
-                    vertical=true
-                    onclick={self.narrow(ctx, run)}
-                    style={run.style}
+
+                // **The matrix's own, not a `<channel>`.** A heading has no
+                // meter, no source and no channel of its own: it is a name and a
+                // press. Borrowing the mixer's band brought its padding, its
+                // centring, its flex direction and a `vertical` mode of its own
+                // for the matrix to fight, and a heading that is turned by the
+                // cell it stands in has no use for any of them.
+                //
+                // A device's name is the one heading that runs to several lines,
+                // and `graph-node` is what caps it and wraps the rest rather than
+                // cutting it.
+                <run-name
+                    class={classes!(
+                        matches!(run.kind, RunKind::Device).then_some("graph-node"),
+                    )}
                     title={run.name.clone()}
+                    onclick={narrow.map(|narrow| {
+                        Callback::from(move |_: MouseEvent| narrow.emit(()))
+                    })}
                 >
+                    // Its own element, because it is what drifts when the name
+                    // is longer than the heading: the heading is the window it
+                    // is read through and cannot be the thing that moves.
                     <span class="name">{run.name.clone()}</span>
-                </Channel>
-
+                </run-name>
             </section>
         }
     }
 
-    /// The same head standing beside a run of rows, which is the other way a run
-    /// of channels falls. Unturned, because a row head is read across into the
-    /// row it names, and unmetered for the reason [`Self::column_head`] is.
-    fn side_head(&self, ctx: &Context<Self>, run: &Run) -> Html {
+    /// **One band of a run: a name, what it already carries, and its meter.**
+    ///
+    /// The matrix's own rather than the mixer's `<channel>`. A band here is
+    /// turned by the cell it stands in and centred in it, where a strip's band
+    /// stands on its fader and is centred in neither - so the matrix was writing
+    /// a rule to undo each of those decisions, which is how the heading went
+    /// wrong before it was given an element of its own.
+    ///
+    /// The meter is the same component either way round; which of the two it is
+    /// is the only thing the shape decides.
+    fn band(&self, run: &Run, line: &Line, turned: bool) -> Html {
+        let meter = match line.controller {
+            Some(controller) => Some(html! {
+                <controllers::ControllerMeters {controller} line={!turned} />
+            }),
+            None => line.source.target().map(|target| match turned {
+                true => html! {
+                    <Meter
+                        sample_source={line.source}
+                        channel={line.channel}
+                        midi={line.signal.is_midi()} />
+                },
+                false => html! {
+                    <LineMeter {target} channel={line.channel} midi={line.signal.is_midi()} />
+                },
+            }),
+        };
+
         html! {
-            <section
-                class="matrix-cell matrix-run matrix-group-side matrix-shade matrix-kind-cell"
-                style={format!("grid-row: span {}; {}", run.lines.len(), run.style.port_style())}
-                data-test="routing-head"
-                data-axis="from"
-                data-kind={run.kind.test()}
+            <run-band
+                class={classes!(meter.is_none().then_some("unmetered"))}
+                style={run.style.port_style()}
+                title={line.label.clone()}
             >
-                {self.head_icon(run)}
-                <Channel
-                    // **A device's name is the one head here that runs to
-                    // several lines**, and `graph-node` is what caps it to the
-                    // column, sets it against the right and wraps the rest
-                    // rather than cutting it. The class came off with the
-                    // patchbay and the stylesheet kept the rule, so the
-                    // treatment was dead while still being described.
-                    //
-                    // On the channel rather than inside it, because the cell is
-                    // what `align-self` there places the box against.
-                    class={classes!(matches!(run.kind, RunKind::Device).then_some("graph-node"))}
-                    onclick={self.narrow(ctx, run)}
-                    style={run.style}
-                    title={run.name.clone()}
-                >
-                    <span>{run.name.clone()}</span>
-                </Channel>
-
-            </section>
+                <span class="name">{line.label.clone()}</span>
+                {self.carried(line)}
+                {meter}
+            </run-band>
         }
     }
 
-    /// One destination, across the top of the matrix.
-    fn column_line(&self, ctx: &Context<Self>, run: &Run, line: &Line, index: usize) -> Html {
+    /// **One line of a run, on either axis.** See [`Routing::head`]: one
+    /// function, and the axis is data rather than a second copy of it.
+    fn line(
+        &self,
+        ctx: &Context<Self>,
+        run: &Run,
+        line: &Line,
+        index: usize,
+        axis: RoutingAxis,
+    ) -> Html {
+        let turned = matches!(axis, RoutingAxis::To);
+
+        // The seam a run's colour crosses: along the axis the run is laid on,
+        // and across it for every line after the first.
+        let (along, across) = match axis {
+            RoutingAxis::From => ("matrix-shade-column", "matrix-shade-row"),
+            RoutingAxis::To => ("matrix-shade-row", "matrix-shade-column"),
+        };
+
         html! {
             <section
                 class={classes!(
                     "matrix-cell",
-                    "matrix-col",
                     "matrix-shade",
-                    "matrix-shade-row",
-                    (index > 0).then_some("matrix-shade-column"),
+                    along,
+                    (index > 0).then_some(across),
                 )}
                 style={run.style.port_style()}
                 data-test="routing-line"
-                data-axis="to"
+                data-slot="line"
+                data-axis={axis.test()}
                 data-kind={self.line_kind(run, line)}
                 data-side={line.side.map(side_name)}
                 data-node={self.node_name(run)}
             >
                 if let Some(slot) = line.slot {
-                    {self.slot(ctx, slot, &line.label, true)}
-                    // **Drawn on an effect's line too, and inert there.** Every
-                    // cell of a kind carries it or the columns stop lining up;
-                    // see `Routing::ellipsis`.
+                    {self.slot(ctx, slot, &line.label, turned)}
+                    // An effect's line carries its own press: an effect is its
+                    // own thing, not a channel of the run it hangs off.
                     {self.ellipsis(ctx, run, line, index)}
                 } else {
-                    <Channel
-                        vertical=true
-                        // The press belongs to the head wherever there is one,
-                        // or a run of channels would offer the same narrowing
-                        // twice.
-                        onclick={None::<Callback<()>>}
-                        style={run.style}
-                        source={line.source}
-                        controller={line.controller}
-                        channel={line.channel}
-                        midi={line.signal.is_midi()}
-                        title={line.label.clone()}
-                    >
-                        <span class="name">{line.label.clone()}</span>
-                        {self.carried(line)}
-                    </Channel>
+                    {self.band(run, line, turned)}
 
-                    // **The room, never the press.** The run's menu is in
-                    // `.matrix-acts` now, which spans the run and stands after
-                    // the names; a line drawing one as well gave a collapsed run
-                    // two. An effect's line beside this one still carries its
-                    // own, so the room has to stay or the cells differ in shape.
-                    {ellipsis_void()}
-                }
-            </section>
-        }
-    }
-
-    /// One source, down the side of it.
-    fn side_line(&self, ctx: &Context<Self>, run: &Run, line: &Line, index: usize) -> Html {
-        html! {
-            <section
-                class={classes!(
-                    "matrix-cell",
-                    "matrix-side",
-                    "matrix-name",
-                    "matrix-shade",
-                    "matrix-shade-column",
-                    (index > 0).then_some("matrix-shade-row"),
-                )}
-                style={run.style.port_style()}
-                data-test="routing-line"
-                data-axis="from"
-                data-kind={self.line_kind(run, line)}
-                data-side={line.side.map(side_name)}
-                data-node={self.node_name(run)}
-            >
-                if let Some(slot) = line.slot {
-                    {self.slot(ctx, slot, &line.label, false)}
-                    {self.ellipsis(ctx, run, line, index)}
-                } else {
-                    <Channel
-                        onclick={None::<Callback<()>>}
-                        style={run.style}
-                        source={line.source}
-                        controller={line.controller}
-                        channel={line.channel}
-                        midi={line.signal.is_midi()}
-                        title={line.label.clone()}
-                    >
-                        {line.label.clone()}
-                        {self.carried(line)}
-                    </Channel>
-
-                    // **The room, never the press.** The run's menu is in
-                    // `.matrix-acts` now, which spans the run and stands after
-                    // the names; a line drawing one as well gave a collapsed run
-                    // two. An effect's line beside this one still carries its
-                    // own, so the room has to stay or the cells differ in shape.
+                    // The room, never the press: a run's menu is on its head,
+                    // and an effect's line beside this one does carry one.
                     {ellipsis_void()}
                 }
             </section>
@@ -2458,28 +2450,6 @@ impl Routing {
     }
 
     /// The glyph for what a line stands for, which is the switch's own: a reader
-    /// who has learned the bar has learned the grid.
-    fn kind_icon(&self, run: &Run, line: &Line) -> &'static str {
-        // **A device wears what it carries, not what it is.** There is no
-        // devices switch any more: the pair that decides them is `Aud` and
-        // `MIDI`, so those are the glyphs a device is read by, and the bar goes
-        // on teaching the grid.
-        if matches!(run.kind, RunKind::Device) {
-            return RoutingSignal::of(line.signal).icon();
-        }
-
-        let kind = match (run.kind, line.side) {
-            (RunKind::Device, _) => RoutingKind::Devices,
-            (RunKind::Bus, _) => RoutingKind::Buses,
-            (RunKind::Port, Some(direction)) if line.control => RoutingKind::Control(direction),
-            (RunKind::Port, Some(direction)) => RoutingKind::Ports(direction),
-            // An effect's line stands under a run that is already a port or a
-            // bus, and is not a kind of its own.
-            (RunKind::Port, None) => RoutingKind::Ports(Direction::Input),
-        };
-
-        kind.icon()
-    }
 
     /// The glyph a run's head carries, which is what the whole run is.
     fn head_icon(&self, run: &Run) -> Html {
@@ -2504,12 +2474,6 @@ impl Routing {
             },
         };
 
-        html! { <span class={classes!("icon", icon, "matrix-kind")} aria-hidden="true" /> }
-    }
-
-    /// The glyph a line carries where its run has no head to carry one.
-    fn line_icon(&self, run: &Run, line: &Line) -> Html {
-        let icon = self.kind_icon(run, line);
         html! { <span class={classes!("icon", icon, "matrix-kind")} aria-hidden="true" /> }
     }
 

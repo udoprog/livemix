@@ -433,9 +433,16 @@ $popover-max-width: 28rem;
 // of the name — which on a machine with two of anything is the part that tells
 // one row from the next.
 // What a name in the matrix is allowed to run to before it is cut. A row name
-// is capped across and a column name down, both against this, so the two axes
-// give a name the same room.
-$name-width: 9em;
+// What a band is at its smallest, along the axis its name runs. A run's own name
+// is on its head, so a collapsed line has no text to give it a size and would
+// draw as a sliver; this is the floor that keeps it a band. One property for
+// both axes, since a column is turned by its writing mode.
+// What a name in the matrix is read through. Past it the name does not stop, it
+// drifts: see `matrix-drift`. Along the axis the name runs, so it is a width on a
+// row and a height on a turned column.
+$name-max: 10em;
+
+$band-min: 4em;
 
 $node-name-width: 12em;
 $levels-size: 100px;

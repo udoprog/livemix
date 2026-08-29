@@ -1505,7 +1505,7 @@ graph-signals-audio = Audio
 graph-signals-midi = MIDI
 # Beside the glyph on the switch itself; see `routing-show-inputs-short`. MIDI is
 # already as short as it goes, so it is written out.
-graph-signals-audio-short = Aud
+graph-signals-audio-short = Audio
 graph-signals-midi-short = MIDI
 
 # Said on the channel itself, and only past one link: one is the ordinary case,

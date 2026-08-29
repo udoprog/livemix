@@ -135,7 +135,6 @@
 // colour, as it is drawn in the grid, so the chip and the row left standing are
 // read as the same thing.
 .matrix-filter-chip {
-    max-width: $name-width;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -155,11 +154,14 @@
 // another way had none at all. It is the *matrix* that knows what a run is, so
 // the cell carries the mark and whatever the cell holds is left alone.
 .icon.matrix-kind {
-    // Never shrunk. It is the smallest thing in a band and so the first to be
+    // Never shrunk. It is the smallest thing in a heading and so the first to be
     // squeezed out by a long name, which is when it is being looked for.
+    //
+    // Square, and said logically: the cell it stands in may be turned, and a
+    // `height` there is the size across the heading rather than along it.
     flex: 0 0 auto;
-    min-width: 1em;
-    height: 1em;
+    inline-size: 1em;
+    block-size: 1em;
     opacity: 0.75;
 }
 
@@ -172,33 +174,192 @@
 // width for its wrapping name, so the mark either pushed the name off its edge
 // or was pushed out itself. Placed instead, the cell goes on holding exactly
 // what it held and the mark sits at the corner it belongs to.
-.matrix-cell.matrix-kind-cell {
+// **A heading, said once and read on both axes.**
+//
+// A column heading is a row heading reflected and turned a quarter turn. That is
+// a *writing mode* and not a transform: a transform leaves the box where it was,
+// so a turned head would occupy an untuned rectangle and the grid would have to
+// guess its size - which is the objection the 45-degree version of this ran into.
+// `sideways-lr` turns the box as well as the writing, so the grid measures what
+// is actually there.
+//
+// So everything below is logical. `inline-start` is the left of a row and the
+// top of a column with nothing said twice, which is the whole reason this stopped
+// being two sets of rules that had to agree.
+.matrix-cell[data-slot="head"] {
     position: relative;
-}
+    flex-direction: column;
 
-.matrix-cell.matrix-run.matrix-kind-cell {
-    padding-inline-start: $padding-lg;
+    // **Along its axis it starts; across it, it is centred.** `align-items` is
+    // the cross axis here, which is the one a name runs along, so this is what
+    // sets the name against the edge rather than in the middle - `text-align`
+    // cannot, since the box is only as big as the name inside it.
+    //
+    // Which edge is the reflection again, as it is for the mark below: the start
+    // of a row, and the *end* of a column, because `sideways-lr` reads bottom to
+    // top and the top is where a column is read from.
+    align-items: flex-start;
+    justify-content: center;
 
+    // **The cell carries the colour, so the name carries none.** A press brings
+    // a ground and a border of its own, and either would sit as a second shape
+    // on top of the run's own rectangle.
+    // **The window a name is read through.** Past the cap it is not cut and it
+    // is not ellipsed: it drifts out and back, so the whole of it can be read
+    // without opening anything. See `matrix-drift`.
+    > run-name {
+        display: block;
+        flex: 0 0 auto;
+        min-inline-size: 0;
+        max-inline-size: $name-max;
+
+        color: inherit;
+        font-weight: bold;
+
+        // From the start of the axis it is read along, which is the left of a
+        // row and the top of a turned column.
+        text-align: start;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        cursor: pointer;
+    }
+
+    // **Placed, not laid out.** In the flow it is a second thing the cell has to
+    // find room for, so it stacks above the name and makes the heading longer by
+    // its own size. Placed, the heading is the name's own size and the mark
+    // stands in the room reserved for it by the padding above.
+    // Centred across the heading. `inset-block: 0` with `margin-block: auto` is
+    // what does it on both axes at once: a `translate` cannot, being physical -
+    // it shifted the mark up a turned column, which is what cut it in half at
+    // the top, while the inset had already placed it across.
     > .icon.matrix-kind {
         position: absolute;
-        inset-inline-start: $padding-sm;
-        inset-block-start: 50%;
-        translate: 0 -50%;
+        inset-block: 0;
+        margin-block: auto;
     }
 }
 
-.matrix-cell.matrix-col.matrix-kind-cell {
-    padding-block-start: $padding-lg;
+.matrix-cell[data-slot="head"][data-axis="from"] > .icon.matrix-kind {
+    inset-inline-start: $padding;
+}
 
-    > .icon.matrix-kind {
-        position: absolute;
-        inset-block-start: $padding-sm;
-        inset-inline-start: 50%;
-        translate: -50% 0;
+.matrix-cell[data-slot="head"][data-axis="to"] {
+    align-items: flex-end;
+}
+
+.matrix-cell[data-slot="head"][data-axis="to"] > .icon.matrix-kind {
+    inset-inline-end: $padding;
+}
+
+// A band's meter, ruled along its foot. See `run-band`: the axis decides which
+// edges those are, and a turned band's is down its far side.
+.matrix-cell[data-axis="from"] run-band > line-meter {
+    inset: auto 0 0;
+    width: auto;
+}
+
+.matrix-cell[data-axis="to"] run-band > .meter {
+    inset: 0 0 0 auto;
+}
+
+// **A name too long for its heading drifts, rather than being cut.**
+//
+// The slide is `min(0px, cap - its own length)`: negative by exactly how far it
+// overruns, and *zero when it fits*, so a name that needs no drifting does not
+// move. Nothing measures anything and no script runs.
+//
+// `translate` is the one thing here that cannot be logical, so the axis picks
+// which of the two numbers it is - the same reflection the mark and the heading
+// already answer to.
+@keyframes matrix-drift {
+    from {
+        translate: 0 0;
+    }
+
+    to {
+        translate: var(--drift-x, 0) var(--drift-y, 0);
     }
 }
 
+run-name > .name {
+    display: inline-block;
+    white-space: nowrap;
 
+    --drift: min(0px, calc(#{$name-max} - 100%));
+
+    animation: matrix-drift 12s ease-in-out infinite alternate;
+}
+
+.matrix-cell[data-axis="from"] run-name > .name {
+    --drift-x: var(--drift);
+}
+
+// **Downwards, not up.** A turned heading reads bottom to top, so the tail of a
+// name that overruns is at the *top* of the column and it is revealed by moving
+// the name down. Negative here hid what was already visible and never showed the
+// rest.
+.matrix-cell[data-axis="to"] run-name > .name {
+    --drift-y: calc(-1 * var(--drift));
+}
+
+// A drifting name is a convenience, not information: somebody who has asked for
+// less motion still gets the whole name from the `title`.
+@media (prefers-reduced-motion: reduce) {
+    run-name > .name {
+        animation: none;
+    }
+}
+
+// **A meter is a drawing, not writing.** The turn above is about the direction a
+// name is read in, and it must not reach the bar: a level fills from one end and
+// keeps filling from that end whichever way the name beside it runs. Reset here
+// rather than at the turn, so a drawing added later is right without being told.
+.matrix-cell .meter,
+.matrix-cell line-meter {
+    writing-mode: horizontal-tb;
+}
+
+// The turn. Only this, and every logical rule above and below reads it.
+.matrix-cell[data-axis="to"][data-slot="head"],
+.matrix-cell[data-axis="to"][data-slot="line"] {
+    writing-mode: sideways-lr;
+}
+
+// **A head fills the span it stands over without widening it.** A percentage
+// minimum does not count towards what an element contributes to an auto-sized
+// track, so these two together read as: ask for nothing, then take the whole of
+// whatever the run turned out to be. Without it the head stops at its name and
+// the run's colour stops with it, which leaves the ports showing through where
+// the heading should be.
+//
+// Physical on purpose, and the one rule here that is. It is about which grid
+// axis the run spans, not about which way the heading is read, so the writing
+// mode must not turn it.
+.matrix-cell[data-slot="head"][data-axis="to"] {
+    width: 0;
+    min-width: 100%;
+}
+
+
+// **The room the mark stands in**, which is its own size and a gap either side
+// of it - written as that rather than as a number, so the two cannot drift and
+// the name can never crowd the mark.
+//
+// **The room the mark stands in.** Written after `.matrix-shade:has(channel)`,
+// which zeroes a cell's padding so a band reaches the edge of the colour - a
+// head has no band and does need the room, or its name runs under the mark.
+//
+// Keyed on the slot and not on what is inside it: it was keyed on holding a
+// `<channel>`, and the moment the heading became the matrix's own element the
+// rule stopped matching and the room went with it.
+.matrix-cell[data-slot="head"][data-axis="from"] {
+    padding-inline-start: calc(1em + #{$padding * 2});
+}
+
+.matrix-cell[data-slot="head"][data-axis="to"] {
+    padding-inline-end: calc(1em + #{$padding * 2});
+}
 
 
 // **A name that does not fit is read from its start, not from its middle.**
@@ -367,11 +528,13 @@
 // ever be right for one of those. It writes the column on each cell instead
 // (`GraphLinks::matrix`), which is the same statement made where the count is
 // known.
-.matrix .matrix-row > .matrix-cell.matrix-run {
+.matrix .matrix-row > .matrix-cell.matrix-run,
+.matrix .matrix-row > .matrix-cell[data-slot="head"][data-axis="from"] {
     grid-column-start: 1;
 }
 
-.matrix .matrix-row > .matrix-cell.matrix-name {
+.matrix .matrix-row > .matrix-cell.matrix-name,
+.matrix .matrix-row > .matrix-cell[data-slot="line"][data-axis="from"] {
     grid-column-start: 2;
 }
 
@@ -558,43 +721,14 @@
 // **The patchbay's do not come through here.** A node's name is capped rather
 // than filling its column, so a press beside one stands wherever that name
 // happens to end — see `.matrix-acts`, which is the column they were moved into.
-.matrix-side,
-.matrix-group-side {
-    &:has(> .matrix-actions, > .matrix-open) {
-        flex-direction: row;
-        align-items: center;
-        justify-content: flex-end;
-        gap: $padding-sm;
-
-        // The cell gives its padding up to the band it holds (see
-        // `.matrix-shade:has(channel)`), so the controls beside it would
-        // otherwise sit against the edge of the colour.
-        padding-inline-end: $padding-sm;
-
-        > channel {
-            flex: 1 1 auto;
-            min-width: 0;
-        }
-
-        // The press keeps its own size at the end of the band, whatever the
-        // name beside it is doing.
-        > .matrix-open {
-            flex: 0 0 auto;
-        }
+// The press that stands at the end of a band, on the axis the band runs along.
+// No `:has()` turning a cell on its side any more: a cell's direction is its
+// slot's, said once, and a press inside one goes to the far end of it.
+.matrix-cell[data-slot="line"],
+.matrix-cell[data-slot="head"] {
+    > .matrix-open {
+        flex: 0 0 auto;
     }
-}
-
-// The room an ellipsis leaves on the lines that do not carry one. A menu is
-// drawn once per distinct end, so the second channel of a stereo port has none
-// of its own; without this the cells of a run stop lining up, which reads as the
-// run being ragged rather than as a menu having been saved.
-//
-// Top level, because the void span is emitted on both axes: nested under
-// `.matrix-side` it left the column axis with an unhidden span that still took
-// pointer events.
-.matrix-open.matrix-open-void {
-    visibility: hidden;
-    pointer-events: none;
 }
 
 // **A column of presses, between the block of names and the ticks.** The
@@ -901,55 +1035,79 @@
 // Bands of different lengths stand on the *foot* of the header row, against the
 // columns they name, rather than hanging from the top of it where the shortest
 // name would be furthest from what it is about.
-.matrix-col {
-    justify-content: flex-end;
-    font-weight: bold;
-    white-space: nowrap;
-    user-select: none;
-
-    // **Every band in a header row is the same height**, which is the row's own:
-    // the head cells are as tall as the longest name among them, and bands left
-    // at their own lengths make a header of steps rather than a header. What is
-    // read off them is which column is which, and a run of ragged bands is read
-    // as a run of different things.
+// **A line of a run: one channel of the thing the head names.**
+//
+// One block for both axes. A column is turned by its writing mode, so the axis a
+// name runs along is the *inline* one on both sides, and everything here is said
+// against that: the cap that used to be a `max-width` on a row and a `max-height`
+// on a column is one `max-inline-size`, and `text-overflow` follows the same axis
+// without being told which it is.
+.matrix-cell[data-slot="line"] {
+    // **Along the band, not stacked on it.** A line cell holds two things - the
+    // band and the press at the end of it - and a column flow put the press
+    // *under* the band and then centred the pair, which left the band sitting
+    // high by half the press's size.
     //
-    // It is said here rather than on the band because a band is not a thing
-    // that stretches (a strip's name does not, a row head does not), and it is
-    // the *header row* that has a height to give. `flex: 1 0 auto` and not `flex: 1`:
-    // the basis stays the band's own length, so the row is still sized by the
-    // longest name in it, and only the room left over is shared out.
-    > channel {
-        flex: 1 0 auto;
+    // Unconditional, where this used to be a `:has(> .matrix-open)` that turned
+    // the cell on its side when it happened to hold one. Every line has a press
+    // or the room one leaves, so there is nothing to test for.
+    flex-direction: row;
+    align-items: center;
+    gap: $padding-sm;
 
-        // Capped the way a row name is, one axis over: a column is turned, so
-        // the length of its name runs down and its limit is a height. The header
-        // row is still sized by the longest name in it, which is now the longest
-        // *capped* name. `text-overflow` follows the inline axis, which for
-        // `vertical-rl` is this one.
-        max-height: $name-width;
-        min-height: 0;
+    padding-block: 0;
+    padding-inline: $padding;
+    font-weight: bold;
+    text-align: start;
+    user-select: none;
+    white-space: nowrap;
+
+    // **The matrix's own band**, not the mixer's `<channel>`. The two want
+    // opposite things: a strip's band stands on its fader and is centred in
+    // neither direction, a matrix's is centred in both and turned by the cell it
+    // stands in. Borrowing one meant writing a rule here to undo each of its
+    // decisions, which is how the heading went wrong before it was given an
+    // element of its own.
+    > run-band {
+        display: flex;
+        position: relative;
+        align-items: center;
+        justify-content: center;
+        gap: $text-gap-sm;
+
+        // The band takes the length of the cell and the press sits after it,
+        // which is what puts the band in the middle across.
+        flex: 1 1 auto;
+
+        // Not zero, in either direction: a run's name is on its head, so a
+        // collapsed line has no text at all and nothing else here would give it
+        // a size. Along the band that leaves a sliver; across it, the meter is
+        // placed against edges that have nothing between them and the bar is not
+        // drawn at all.
+        min-inline-size: $band-min;
+        min-block-size: $input-height;
+
         overflow: hidden;
         text-overflow: ellipsis;
-    }
-}
 
-// How many links a channel of the patchbay already carries, drawn on the column
-// head beside the channel's own name.
-//
-// **Present only past one**, so it reads as "there is more here than you may
-// think" rather than as a reading. Summing several sources into one channel is a
-// real thing to want; what was missing was any sign that a channel had picked up
-// five of them, one per patching attempt that left something behind.
-//
-// Not turned with the band it sits in: a number read sideways is a number nobody
-// reads, and this is small enough to stand upright in the room the band leaves.
-.matrix-carried {
-    flex: 0 0 auto;
-    font-variant-numeric: tabular-nums;
-    font-size: 0.75em;
-    font-weight: 600;
-    opacity: 0.75;
-    user-select: none;
+        > .name {
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        // **The meter is taken out of the band's flow**, so the name stays in
+        // the middle of the band rather than being shouldered aside by a bar
+        // beside it. Ruled along the foot, the full length of the band.
+        //
+        // Physical, and per axis, because a meter does not turn with the writing
+        // above it: it is a drawing, and its own writing mode is reset so that a
+        // level goes on filling from the end it filled from. Logical insets here
+        // would be resolved in *its* mode and point the wrong way.
+        > line-meter,
+        > .meter {
+            position: absolute;
+        }
+    }
 }
 
 // A column head with nothing to draw but its name: a channel of a fold matrix,
@@ -968,66 +1126,29 @@
 // A row head, down the side, read across into the row it names. Right-aligned,
 // so a long name still ends against the first column of ticks rather than
 // trailing off away from the row it names.
-.matrix-side {
-    padding: 0 $padding;
-    font-weight: bold;
-    text-align: right;
-    user-select: none;
-    white-space: nowrap;
-
-    // Capped, or one long name sets the width of the block every row is read
-    // from. The whole of it is on the `title`, which carries the name inside the
-    // sentence the press offers. `.graph-node` is deliberately not capped this
-    // way: a device name is told from its siblings by its tail, so it wraps
-    // instead of losing the end. See its rule below.
-    > channel {
-        max-width: $name-width;
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-}
-
-// **What a cell names is the colour of the cell**, and of every cell of the run
-// it belongs to: a head and the channels under (or beside) it are one rectangle
-// in the colour that strip is drawn in everywhere else.
-//
-// **One thing paints it, once.** The band inside carries the name and its meter
-// and nothing else (see below), because a band painting its own colour inside a
-// cell painting the same colour is two rectangles of one hue that do not line
-// up, and the moment either is translucent the overlaps read as a third. That is
-// why the colour here is the strip's own and at full strength rather than a wash
-// over the window: shading that cannot stack cannot be seen to stack.
-//
-// **Nothing here moves a cell.** The obvious way to close the gaps inside the
-// rectangle is to pull each cell back over the one before it, and it is wrong:
-// a grid item with a negative margin keeps its contents centred in a box that is
-// now bigger than its own row, so the channel's label drifts off the line of
-// ticks it names. A matrix is read along exactly those lines.
-//
-// So the gaps are *painted over* instead. A shadow with no blur and no spread is
-// the cell's own shape offset into the gap: it costs no layout, and the cell
-// stays on its row. The three below deliberately overlap each other, which is
-// free now that they are opaque.
-// **And the cell holds nothing back from its edges.** A name cell used to be
-// space around a band, which is where that space belonged while the band was the
-// coloured thing. Now that the cell is, the same padding is a ring of colour
-// around the band: the meter, ruled along the foot of the band and reaching its
-// ends exactly, stops short of the edges the block appears to have, and the name
-// sits twice as far in as it does on every other band in the application. The
-// space around a name is the band's own padding and always was.
-//
-// Which is why it is asked of the *band* rather than of the cell: a cell whose
-// name is written straight into it (the patchbay's rows are the ports of a node,
-// as bare text) has nothing else to hold that text off its edges, and keeps the
-// padding it was given.
-.matrix-cell.matrix-shade {
-    @include port-colour;
-}
 
 // A slot is a band as a channel's is, so it gives the cell's padding up too. Left
 // paying it, an effect's line held its ellipsis 4px inside the one every other
 // line draws, and the column of them stopped being a column.
+// **What a cell names is the colour of the cell**, and of every cell of the run
+// it belongs to: a head and the channels under or beside it are one rectangle in
+// the colour that strip is drawn in everywhere else.
+//
+// **One thing paints it, once.** The band inside carries the name and its meter
+// and nothing else, because a band painting its own colour inside a cell
+// painting the same colour is two rectangles of one hue that do not line up, and
+// the moment either is translucent the overlaps read as a third.
+//
+// **Nothing here moves a cell.** The obvious way to close the gaps inside the
+// rectangle is to pull each cell back over the one before it, and it is wrong: a
+// grid item with a negative margin keeps its contents centred in a box bigger
+// than its own row, so a label drifts off the line of ticks it names. The gaps
+// are painted over instead, by the seams below.
+.matrix-cell.matrix-shade {
+    @include port-colour;
+}
+
+.matrix-cell.matrix-shade:has(run-band),
 .matrix-cell.matrix-shade:has(channel),
 .matrix-cell.matrix-shade:has(> chain-slot) {
     padding: 0;
@@ -1037,7 +1158,8 @@
 // the colour. Its own would be a second rectangle inside the first, an input
 // height tall and inset by its padding, so a row would read as a block of colour
 // with a slightly different block of the same colour sitting in it.
-.matrix-cell.matrix-shade channel {
+.matrix-cell.matrix-shade channel,
+.matrix-cell.matrix-shade run-band {
     background-color: transparent;
 }
 
@@ -1066,46 +1188,6 @@
 // other kind and keeps its padding, since its rows are ports of a node rather
 // than channels of a port and carry no colour of their own.
 
-// The head of a group, standing beside every row in it rather than above them:
-// what a node is called is true of each of its ports, and a line of its own
-// would be a row the matrix has no ticks for. How far it reaches is the one
-// thing written on the cell itself (`grid-row: span n`), because it is the one
-// thing only the model knows.
-.matrix-group-side {
-    // **Centred, and the same either way round.** The cell is a column, so this
-    // is the horizontal axis: the name used to be set against the ticks —
-    // `flex-end` where they follow it, `flex-start` where they lead — which is
-    // right for a name that fills its column and wrong for one that is capped,
-    // since a capped name sits at one edge of a box wider than itself and reads
-    // as hanging off it. Centred, the column reads as a column whatever is in
-    // it. A device's run head is the one head that overrules this; see
-    // `.graph-node`.
-    align-items: center;
-    font-weight: bold;
-    user-select: none;
-    white-space: nowrap;
-    padding: 0 $padding;
-}
-
-// The same head over a group of *columns*: a port's or a bus's name standing on
-// the channels it is made of, where the patchbay's stands beside the ports of
-// one node. How far it reaches is written on the cell (`grid-column: span n`)
-// for the reason the side head's reach is: only the model knows it.
-//
-// It wears `.matrix-col` as well, because it *is* a column head: it stands on
-// the foot of its row and turns its name like the rest of them, and a name laid
-// flat here would be the one word in the header reading the other way.
-//
-// **It takes the width its columns have rather than setting it**, exactly as
-// `.matrix-title` does and for the same reason: an item spanning columns
-// contributes its own width to every one of them, so a long name would push
-// each of the tick columns under it apart, and the ticks are what the matrix is
-// read by. A definite width contributes nothing, and the minimum then fills the
-// columns it was given.
-.matrix-group-head {
-    width: 0;
-    min-width: 100%;
-}
 
 // **The tick itself**, which is what the routing matrix is read and pressed by:
 // a `Toggle` drawn as a glyph rather than as a native checkbox. A connected cell
@@ -1178,80 +1260,15 @@
 // it was put back on device run heads; `routing.rs` sets it, and `help.rs` pins
 // it. A reader tidying orphans has already been wrong about this one.
 .graph-node {
-    display: inline-flex;
-    align-items: center;
-
-    // **Read from the right, both sides of the matrix.** This is the one head
-    // in the application that runs to several lines, and a wrapped name centred
-    // is a ragged block on both edges with no edge to read down — where a run of
-    // devices is read by scanning one column of names. `align-self` places the
-    // box in the cell (against `.matrix-group-side`'s `center`, since the cell
-    // is a column and that is its horizontal axis); `text-align` sets the lines
-    // inside a box that is narrower than the cap whenever the last line is.
+    // **A device's name is the one heading that runs to several lines.** It is
+    // named by whatever published it, so it is either a description - words,
+    // which wrap between themselves - or a bare `node.name`, one unbroken token
+    // (`alsa_output.pci-0000_0d_00.4.analog-stereo`) that has to be told it may
+    // break or it sets the size of its column by itself.
     //
-    // **Which is only true while the cell is a column.** A head carrying the
-    // opener beside the name was turned on its side to hold the pair, and the
-    // same `flex-end` then read as *the bottom*: a name standing in a run of six
-    // ports sat on the last of them rather than beside the middle of the run.
-    // The press stands in a column of its own now (`.matrix-acts`), so the cell
-    // is a column again and the cross axis is across, which is what this says.
-    //
-    // **Both halves of that, since the box now fills its cell.** `align-self`
-    // placed the box while the box was as wide as the name; a box filling the
-    // column has nothing left to place, and the name inside it is a flex item
-    // that `text-align` cannot reach. `justify-content` is what sets it against
-    // the edge, and `text-align` still sets the *lines* against each other
-    // wherever the name runs to more than one.
-    // **Read from the left, so it does not move.** It was set against the right,
-    // and the right edge of this column is wherever the column happens to end:
-    // opening a device out widens the column for its ports, and the name slid
-    // across to follow it. The left edge is the one thing that does not move
-    // when what is beside it changes, so that is the edge a run of names is
-    // scanned down.
-    align-self: flex-start;
-    justify-content: flex-start;
-    text-align: left;
-
-    // **A node's name is capped across and flows down.**
-    //
-    // A node is named by whatever published it, and what the graph publishes is
-    // a device description — so this column was as wide as the longest name on
-    // the machine, and the ticks the matrix is *for* were pushed off the side of
-    // the panel. The cap is what holds the column to a width the ticks can be
-    // read beside.
-    //
-    // What is past it **wraps** rather than being cut. A name was ellipsed here
-    // for one release, and a row of devices whose names differ at the end —
-    // which is every machine with two of anything — was a column of identical
-    // stubs: the cap took away exactly the part that tells one row from the
-    // next. A group head is beside a *run* of ports and has that run's height to
-    // grow into, so the lines cost nothing until the name is taller than its own
-    // node's ports. The `title` still carries the whole of it, for the name too
-    // long even for this.
-    //
-    // **The cap is on the column, not on the name in it.** A percentage minimum
-    // does not count towards what an element contributes to an `auto` track, so
-    // these two together read as: never make the column wider than the cap, then
-    // take whatever the column turned out to be. It is `.matrix-group-head`'s
-    // trick one axis over, and what it is here for is the row that is a whole
-    // device: that cell spans *both* columns of names, and capped at one of them
-    // a name wrapped with the other standing empty beside it.
-    max-width: $node-name-width;
-    min-width: 100%;
-
-    > span {
-        min-width: 0;
-
-        // Against `.matrix-group-side`'s `nowrap`, which is right for a name
-        // that is one line by nature — every other head in every matrix — and
-        // is the one thing stopping this one from being several.
-        white-space: normal;
-
-        // A device description is words and wraps between them; a `node.name`
-        // is one unbroken token (`alsa_output.pci-0000_0d_00.4.analog-stereo`)
-        // and is what a node with no description is drawn by, so it has to be
-        // breakable or it would set the column's width by itself and undo the
-        // cap.
-        overflow-wrap: anywhere;
-    }
+    // Uncapped, with every other heading. Truncating one was tried and reverted:
+    // a machine with two of anything publishes names that differ at the *tail*,
+    // so cutting the end left a column of identical stubs.
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
