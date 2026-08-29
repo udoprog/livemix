@@ -450,8 +450,22 @@ const TAP_CELL: &str = "[data-test='routing-tap-cell'] .link-toggle";
 const TAP_ON: &str = "[data-test='routing-tap-cell'] .link-toggle.on";
 
 /// The press on a channel that reveals the effects running on it.
-const SHOW_FX: &str = "[data-test='routing-fx']";
-const SHOW_FX_FROM: &str = "[data-axis='from'] [data-test='routing-fx']";
+/// The press that reveals the effects on a channel — **only the ones with
+/// something to reveal**.
+///
+/// Every run draws this press and greys the ones with no effects on them, which
+/// `299cf926` made true of both axes and this file was never told. Two things
+/// went wrong at once and they look identical from the outside: a count of all
+/// of them is a count of channels rather than of channels *hosting* something,
+/// and `press_nth(.., 0)` presses whichever comes first in the document — which
+/// is a column, because the band above the ticks is drawn before the rows. So
+/// the press that timed these tests out was an inert one on a strip with no
+/// effects, waiting for a slot that was never going to appear.
+///
+/// The same scoping `NODE_OPEN` and `OPEN_PORT_LIVE` already use, for the same
+/// reason.
+const SHOW_FX: &str = "[data-test='routing-fx']:not([aria-disabled])";
+const SHOW_FX_FROM: &str = "[data-axis='from'] [data-test='routing-fx']:not([aria-disabled])";
 
 /// Add `kind` to the chain of the `index`th port strip, from that strip's own
 /// effects rail.
