@@ -157,6 +157,8 @@ e2e::harness! {
         the_crossings_the_machine_takes_no_part_in_say_why(graph),
         a_bridges_endpoints_fold_away_and_come_back(graph),
         each_filter_narrows_its_own_axis_and_stands_the_way_back(graph),
+        each_kind_survives_the_others_being_on(graph),
+        every_combination_of_the_row_switches(graph),
     },
     routing::{
         a_direct_out_is_one_tick_between_two_ports,

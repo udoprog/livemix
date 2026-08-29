@@ -1301,7 +1301,6 @@ window-resize-stack = Drag to divide the dock between these panels
 # filters over it.
 matrix-from = From
 matrix-to = To
-routing-only = Open a window showing only the routes related to `{ $name }`
 # The press on a run's name that opens it out into its channels. Collapsed, a
 # tick routes the whole thing the obvious way.
 routing-open = Route each channel of this on its own

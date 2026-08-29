@@ -311,7 +311,8 @@ const TO_ON_GRID: &str = "[data-test='routing-matrix'] [data-test='routing-axis'
 /// back inside the grid, or a word carried up out of it.
 const BAR_IN_MATRIX: &str = "[data-test='routing-matrix'] [data-test='routing-filter-bar']";
 const AXIS_IN_BAR: &str = "[data-test='routing-filter-bar'] [data-test='routing-axis']";
-const DEVICES_IN_BAR: &str = "[data-test='routing-filter-bar'] [data-test='routing-from-devices']";
+const DEV_LABEL: &str = "[data-test='routing-filter-bar'] .matrix-filter-set-name";
+const AUDIO_IN_BAR: &str = "[data-test='routing-filter-bar'] [data-test='routing-from-audio']";
 
 /// The devices switch on each axis, and the two signal switches that now ride
 /// with it. Scoped to their own group where the claim is about grouping, bare
@@ -352,16 +353,15 @@ pub async fn the_signal_switches_stay_on_the_bar(
     driver.wait_count(FROM_AUDIO_IN_GROUP, 1).await?;
     driver.wait_count(FROM_MIDI_IN_GROUP, 1).await?;
 
-    // Devices off leaves them exactly where they were. This is the assertion
-    // that fails if anyone ties the pair back to the devices switch.
-    driver.press_nth(FROM_DEVICES, 0).await?;
-    driver.wait_count(FROM_AUDIO, 1).await?;
-    driver.wait_count(FROM_MIDI, 1).await?;
-    driver.wait_count(TO_AUDIO, 1).await?;
+    // **And there is no devices switch at all.** Selecting a signal without
+    // selecting devices made no sense, and turning devices off said the same
+    // thing as turning both signals off, so the word stayed and the switch went.
+    // This is the assertion that fails if anyone puts it back.
+    driver.wait_count(FROM_DEVICES, 0).await?;
+    driver.wait_count(TO_DEVICES, 0).await?;
+    driver.wait_count(DEV_LABEL, 2).await?;
 
-    driver.press_nth(FROM_DEVICES, 0).await?;
-    driver.wait_count(FROM_AUDIO, 1).await?;
-    driver.wait_count(FROM_MIDI, 1).await?;
+    driver.wait_count(TO_AUDIO, 1).await?;
 
     driver.snapshot("routing-signal-switches").await?;
 
@@ -442,7 +442,7 @@ pub async fn the_filters_stand_over_the_matrix_and_the_words_stay_on_it(
     // The switches are in it. *Which* switches, and what each of them narrows,
     // is `matrix::each_filter_narrows_its_own_axis_and_stands_the_way_back`;
     // one of them is enough here, since what is claimed is only where they live.
-    driver.wait_count(DEVICES_IN_BAR, 1).await?;
+    driver.wait_count(AUDIO_IN_BAR, 1).await?;
 
     // **Over the matrix, and outside it.** The grid is one element and the
     // section is not in it, which is the difference between this arrangement and
@@ -1464,10 +1464,17 @@ pub async fn a_column_switch_says_when_the_rows_can_no_longer_reach_it(
     // And what it cannot. A device against a bus, against another device, or
     // against a port on the wrong side is voided outright, so each of these
     // stands over a column with no crossing in it.
-    for empty in [TO_BUSES, TO_OUTPUTS, TO_DEVICES] {
+    // Said in an attribute rather than by refusing the press: a switch that is
+    // on and unpressable cannot be turned off, which is worse than one that says
+    // it will do nothing. See `Routing::filters`.
+    for empty in [TO_BUSES, TO_OUTPUTS] {
+        driver
+            .wait_count(format!("{empty}[data-unreachable='true']").as_str(), 1)
+            .await?;
+
         ensure!(
-            !driver.find_one_by(empty).await?.enabled().await?,
-            "a column the rows cannot reach was left live: {empty}"
+            driver.find_one_by(empty).await?.enabled().await?,
+            "a column the rows cannot reach was left unpressable: {empty}"
         );
     }
 

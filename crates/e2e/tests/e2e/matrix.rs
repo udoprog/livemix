@@ -79,10 +79,10 @@ const VOID_CAPTURE: &str = "[data-test='routing-void'][data-why='routing-void-ca
 const VOID_PLAYBACK: &str = "[data-test='routing-void'][data-why='routing-void-playback']";
 
 /// The two filter runs, per axis.
-const FROM_DEVICES: &str = "[data-test='routing-from-devices']";
-const TO_DEVICES: &str = "[data-test='routing-to-devices']";
 const FROM_MIDI: &str = "[data-test='routing-from-midi']";
 const FROM_AUDIO: &str = "[data-test='routing-from-audio']";
+const TO_MIDI: &str = "[data-test='routing-to-midi']";
+const TO_AUDIO: &str = "[data-test='routing-to-audio']";
 
 /// One MIDI input and one MIDI output on this desk, which is the least that
 /// puts a MIDI device on both sides of a real crossing. The signal is chosen
@@ -97,6 +97,160 @@ async fn add_midi_ports(driver: &TestDriver) -> Result<()> {
     }
 
     driver.find_one_by(EDIT).await?.click().await?;
+    Ok(())
+}
+
+/// The switches on one axis, and the lines each of them answers for. `FROM_HEAD`
+/// above counts device *heads*; these count lines, which is the half a bar can
+/// empty without a head ever moving.
+const FROM_INPUTS: &str = "[data-test='routing-from-inputs']";
+const FROM_BUSES: &str = "[data-test='routing-from-buses']";
+const IN_LINES: &str =
+    "[data-test='routing-line'][data-axis='from'][data-kind='port'][data-side='input']";
+const BUS_LINES: &str = "[data-test='routing-line'][data-axis='from'][data-kind='bus']";
+const DEVICE_LINES: &str = "[data-test='routing-line'][data-axis='from'][data-kind='device']";
+
+/// **Each switch answers for its own kind, with the others left on.**
+///
+/// The filter test above presses one switch at a time and counts device heads,
+/// so it can only see what `Dev` does. It cannot see a kind going missing while
+/// a *different* switch is on, which is what a bar of five independent toggles
+/// is mostly made of, and it is where the desk's own lines were lost: with
+/// devices drawn, this desk's inputs stopped being drawn beside them.
+///
+/// Counted per kind and per side rather than in total, because a total is the
+/// one number that cannot say which kind went.
+#[tracing::instrument(skip_all)]
+pub async fn each_kind_survives_the_others_being_on(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_audio_ports(driver).await?;
+
+    driver.open_window("toolbar-routing").await?;
+
+    // Everything on, which is what an unnarrowed window is. All three kinds
+    // stand on the rows together, and that is the state every press below
+    // returns to.
+    let ins = driver.find_all(By::Css(IN_LINES)).await?.len();
+    let buses = driver.find_all(By::Css(BUS_LINES)).await?.len();
+    let devices = driver.find_all(By::Css(DEVICE_LINES)).await?.len();
+
+    ensure!(
+        ins > 0 && buses > 0 && devices > 0,
+        "the rows drew {ins} inputs, {buses} buses and {devices} devices with every switch on"
+    );
+
+    // Both signals off leaves the desk's own alone. The reverse of the failure
+    // this was written for, and the cheaper direction to be wrong in.
+    driver.press_nth(FROM_AUDIO, 0).await?;
+    driver.press_nth(FROM_MIDI, 0).await?;
+    driver.wait_count(DEVICE_LINES, 0).await?;
+    driver.wait_count(IN_LINES, ins).await?;
+    driver.wait_count(BUS_LINES, buses).await?;
+
+    driver.press_nth(FROM_AUDIO, 0).await?;
+    driver.press_nth(FROM_MIDI, 0).await?;
+    driver.wait_count(DEVICE_LINES, devices).await?;
+
+    // **And the desk's own go without taking the machine with them.** `In` off
+    // drops the inputs and nothing else; on again brings back exactly what it
+    // took, while devices stayed drawn throughout.
+    driver.press_nth(FROM_INPUTS, 0).await?;
+    driver.wait_count(IN_LINES, 0).await?;
+    driver.wait_count(DEVICE_LINES, devices).await?;
+    driver.wait_count(BUS_LINES, buses).await?;
+
+    driver.press_nth(FROM_INPUTS, 0).await?;
+    driver.wait_count(IN_LINES, ins).await?;
+
+    driver.press_nth(FROM_BUSES, 0).await?;
+    driver.wait_count(BUS_LINES, 0).await?;
+    driver.wait_count(IN_LINES, ins).await?;
+    driver.wait_count(DEVICE_LINES, devices).await?;
+
+    driver.press_nth(FROM_BUSES, 0).await?;
+    driver.wait_count(BUS_LINES, buses).await?;
+
+    Ok(())
+}
+
+/// One audio input and one audio output on this desk, which is what the add
+/// button makes when nothing is chosen from its menu.
+async fn add_audio_ports(driver: &TestDriver) -> Result<()> {
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    for (n, add) in [ADD_INPUT, ADD_OUTPUT].into_iter().enumerate() {
+        driver.find_one_by(add).await?.click().await?;
+        driver.wait_count(PORT_STRIPS, n + 1).await?;
+    }
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    Ok(())
+}
+
+/// **Every combination of the row switches, and what each leaves standing.**
+///
+/// Walked as the product rather than one press at a time: a kind lost to a
+/// *pair* of settings is invisible to a test that only ever moves one switch,
+/// and that is the shape of the report this was written for.
+///
+/// Each kind is counted against its own switch, so a failure names the kind that
+/// went rather than a total that dropped.
+#[tracing::instrument(skip_all)]
+pub async fn every_combination_of_the_row_switches(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_audio_ports(driver).await?;
+
+    driver.open_window("toolbar-routing").await?;
+
+    let ins = driver.find_all(By::Css(IN_LINES)).await?.len();
+    let buses = driver.find_all(By::Css(BUS_LINES)).await?.len();
+    let devices = driver.find_all(By::Css(DEVICE_LINES)).await?.len();
+
+    ensure!(
+        ins > 0 && buses > 0 && devices > 0,
+        "the rows drew {ins} inputs, {buses} buses and {devices} devices with every switch on"
+    );
+
+    // The three switches start on, so the state we are in is (true, true, true).
+    let mut state = [true, true, true];
+
+    for wanted in [
+        [true, true, true],
+        [true, true, false],
+        [true, false, true],
+        [true, false, false],
+        [false, true, true],
+        [false, true, false],
+        [false, false, true],
+        [false, false, false],
+    ] {
+        for (index, press) in [FROM_AUDIO, FROM_INPUTS, FROM_BUSES]
+            .into_iter()
+            .enumerate()
+        {
+            if state[index] != wanted[index] {
+                driver.press_nth(press, 0).await?;
+                state[index] = wanted[index];
+            }
+        }
+
+        driver
+            .wait_count(DEVICE_LINES, if wanted[0] { devices } else { 0 })
+            .await?;
+        driver
+            .wait_count(IN_LINES, if wanted[1] { ins } else { 0 })
+            .await?;
+        driver
+            .wait_count(BUS_LINES, if wanted[2] { buses } else { 0 })
+            .await?;
+    }
+
     Ok(())
 }
 
@@ -304,11 +458,15 @@ pub async fn each_filter_narrows_its_own_axis_and_stands_the_way_back(
 
     // The kind, on one axis. The far axis is what says this narrowed a side
     // rather than the window.
-    driver.press_nth(FROM_DEVICES, 0).await?;
+    // Both signals off is what takes the machine off an axis now: there is no
+    // devices switch, the word beside these two is a label.
+    driver.press_nth(FROM_AUDIO, 0).await?;
+    driver.press_nth(FROM_MIDI, 0).await?;
     driver.wait_count(FROM_HEAD, 0).await?;
     driver.wait_count(TO_HEAD, to).await?;
 
-    driver.press_nth(FROM_DEVICES, 0).await?;
+    driver.press_nth(FROM_AUDIO, 0).await?;
+    driver.press_nth(FROM_MIDI, 0).await?;
     driver.wait_count(FROM_HEAD, from).await?;
 
     // And what it carries, which narrows the whole axis now rather than the
@@ -330,11 +488,13 @@ pub async fn each_filter_narrows_its_own_axis_and_stands_the_way_back(
     // The far axis has a pair of its own, and the near one must not have moved
     // it: two runs sharing a state would look right until somebody narrowed
     // both.
-    driver.press_nth(TO_DEVICES, 0).await?;
+    driver.press_nth(TO_AUDIO, 0).await?;
+    driver.press_nth(TO_MIDI, 0).await?;
     driver.wait_count(TO_HEAD, 0).await?;
     driver.wait_count(FROM_HEAD, from).await?;
 
-    driver.press_nth(TO_DEVICES, 0).await?;
+    driver.press_nth(TO_AUDIO, 0).await?;
+    driver.press_nth(TO_MIDI, 0).await?;
     driver.wait_count(TO_HEAD, to).await?;
 
     driver.snapshot("matrix-device-filters").await?;

@@ -1440,7 +1440,7 @@ impl Routing {
         // side.** A device is what a port meets on the axis it does not route
         // from, so a port stands there for the devices or not at all; see
         // `port_run`.
-        let mut devices = self.device_runs(ctx, graphs, axis);
+        let mut devices = self.device_runs(graphs, axis);
         let met = !devices.is_empty();
 
         // Which side of the graph a port stands on: livemix's inputs are
@@ -1604,11 +1604,10 @@ impl Routing {
     /// stands for the whole of it, and a tick against it wires every port it
     /// publishes by the natural fold. Opened, it is a line per port under a head
     /// naming the device once.
-    fn device_runs(&self, ctx: &Context<Self>, graphs: &Graphs<'_>, axis: RoutingAxis) -> Vec<Run> {
-        if !showing(ctx.props().kinds, axis, RoutingKind::Devices) {
-            return Vec::new();
-        }
-
+    fn device_runs(&self, graphs: &Graphs<'_>, axis: RoutingAxis) -> Vec<Run> {
+        // No switch of its own. What a device carries is the only question the
+        // bar asks about one, and a device left with no lines is dropped with
+        // the rest, so both signals off is already no devices.
         let wanted = axis.machine();
 
         let mut by_node: BTreeMap<GlobalId, Vec<&GraphPort>> = BTreeMap::new();
@@ -2154,7 +2153,7 @@ impl Routing {
                     vertical=true
                     onclick={self.narrow(ctx, run)}
                     style={run.style}
-                    title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
+                    title={run.name.clone()}
                 >
                     <span class="name">{run.name.clone()}</span>
                 </Channel>
@@ -2187,7 +2186,7 @@ impl Routing {
                     class={classes!(matches!(run.kind, RunKind::Device).then_some("graph-node"))}
                     onclick={self.narrow(ctx, run)}
                     style={run.style}
-                    title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
+                    title={run.name.clone()}
                 >
                     <span>{run.name.clone()}</span>
                 </Channel>
@@ -2231,7 +2230,7 @@ impl Routing {
                         controller={line.controller}
                         channel={line.channel}
                         midi={line.signal.is_midi()}
-                        title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
+                        title={line.label.clone()}
                     >
                         <span class="name">{line.label.clone()}</span>
                         {self.carried(line)}
@@ -2273,7 +2272,7 @@ impl Routing {
                         controller={line.controller}
                         channel={line.channel}
                         midi={line.signal.is_midi()}
-                        title={self.l10n.msg("routing-only", &args([("name", run.name.as_str())]))}
+                        title={line.label.clone()}
                     >
                         {line.label.clone()}
                         {self.carried(line)}
@@ -2858,6 +2857,10 @@ impl Routing {
             // decide what they may show.
             let empty = matches!(axis, RoutingAxis::To) && !reachable(kinds, which);
 
+            // Said in how it looks, never by refusing the press. A switch that
+            // is on and unpressable cannot be turned off, which is the state
+            // `Msg::ToggleKind` already refuses to create for the last kind on a
+            // side, and for the same reason.
             let title = match empty {
                 true => self.l10n.text("routing-unreachable"),
                 false => self.l10n.text(which.key(axis)),
@@ -2868,10 +2871,14 @@ impl Routing {
             html! {
                 <button
                     type="button"
-                    class={classes!("matrix-filter", shown.then_some("active"))}
+                    class={classes!(
+                        "matrix-filter",
+                        shown.then_some("active"),
+                        empty.then_some("unreachable"),
+                    )}
                     data-test={which.test(axis)}
+                    data-unreachable={empty.to_string()}
                     aria-pressed={shown.to_string()}
-                    disabled={empty}
                     {title}
                     {onclick}
                 >
@@ -2980,12 +2987,13 @@ impl Routing {
                 // does not own, and the signal pair goes with it because what it
                 // narrows is what a device carries.
                 <div class="matrix-filter-set matrix-filter-set-external">
-                    {for RoutingKind::ALL
-                        .into_iter()
-                        .filter(|&which| {
-                            matches!(which, RoutingKind::Devices) && offered(axis, which)
-                        })
-                        .map(&kind)}
+                    // A label and not a switch. Selecting a signal without
+                    // selecting devices made no sense, and turning devices off
+                    // said the same thing as turning both signals off, so what
+                    // is left is the word for what these two narrow.
+                    <span class="matrix-filter-set-name">
+                        {self.l10n.text("routing-show-devices-short")}
+                    </span>
                     {signals()}
                 </div>
 

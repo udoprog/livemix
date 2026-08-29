@@ -120,6 +120,17 @@
     user-select: none;
 }
 
+// The word a set is known by, where that set has no switch of its own. The
+// machine's group is the one case: what a device carries is the only question
+// asked about one, so the name stands and the two signal switches follow it.
+.matrix-filter-set-name {
+    padding-inline: $padding-xs;
+    color: $hint-color;
+    font-weight: bold;
+    white-space: nowrap;
+    user-select: none;
+}
+
 // The switches of one group, held together. A run of them loose in the row
 // reads as one long run of equals; boxed, the reader is told there are two
 // questions here before reading either.
@@ -152,6 +163,13 @@
 // Shaped as `.matrix-open` is, that being the other press drawn among the names,
 // and sized in `em` for the same reason: a share of the band it sits in rather
 // than a number of its own.
+// A column switch the rows cannot currently reach. Dimmed rather than
+// disabled: it still turns off, which is the whole point - an unreachable kind
+// is usually one you want to stop asking for.
+.matrix-filter.unreachable {
+    opacity: 0.55;
+}
+
 .matrix-filter {
     @include bare-button;
     @include pressable;
