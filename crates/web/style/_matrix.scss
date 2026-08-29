@@ -477,19 +477,23 @@
 
         // The press keeps its own size at the end of the band, whatever the
         // name beside it is doing.
-        > // The room an ellipsis leaves on the lines that do not carry one. A menu is
-// drawn once per distinct end, so the second channel of a stereo port has none
-// of its own; without this the cells of a run stop lining up, which reads as the
-// run being ragged rather than as a menu having been saved.
-.matrix-open.matrix-open-void {
-    visibility: hidden;
-    pointer-events: none;
-}
-
-.matrix-open {
+        > .matrix-open {
             flex: 0 0 auto;
         }
     }
+}
+
+// The room an ellipsis leaves on the lines that do not carry one. A menu is
+// drawn once per distinct end, so the second channel of a stereo port has none
+// of its own; without this the cells of a run stop lining up, which reads as the
+// run being ragged rather than as a menu having been saved.
+//
+// Top level, because the void span is emitted on both axes: nested under
+// `.matrix-side` it left the column axis with an unhidden span that still took
+// pointer events.
+.matrix-open.matrix-open-void {
+    visibility: hidden;
+    pointer-events: none;
 }
 
 // **A column of presses, between the block of names and the ticks.** The
