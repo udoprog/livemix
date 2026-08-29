@@ -1482,6 +1482,9 @@ routing-unreachable = Nothing the rows are showing can reach these
 # grid would have been — the press that emptied it is still on the grid, at the
 # head of the axis it narrowed.
 routing-empty = Nothing to cross here: one side of this matrix has nothing on it.
+# Which side is empty and what is hiding it, since a bare grid says neither.
+routing-empty-off = The { $axis } side is showing nothing. These are switched off on it: { $kinds }.
+routing-empty-narrowed = The { $axis } side is narrowed to one thing, and that thing is not here. Clear the filter on the bar to bring the rest back.
 routing-empty-hint = A route is a pairing, so an axis with nothing standing on it has nothing to join. Show a kind on each side, and the crosspoints come back with it.
 # What one effect is called where it is named away from the channel it runs on,
 # which is the menu alone: on an axis the head above it already says the strip.

@@ -1412,7 +1412,7 @@ impl Component for Routing {
                 if empty {
                     <Note
                         text={self.l10n.text("routing-empty")}
-                        detail={self.l10n.text("routing-empty-hint")}
+                        detail={self.empty_detail(ctx, sources.is_empty())}
                         test="routing-empty"
                     />
                 }
@@ -3259,6 +3259,55 @@ impl Routing {
         let (host, plugin) = props.filter_effect?;
         let effect = self.effect_of(host, plugin)?;
         Some((effect.host_name.clone(), Style::EMPTY))
+    }
+
+    /// **Why this matrix is empty, in the words of the bar that emptied it.**
+    ///
+    /// The note used to say only that a side had nothing on it, which is the
+    /// one thing already visible. What a reader needs is which side and what is
+    /// hiding it, since the answer is always a switch that is off or a narrowing
+    /// still in force, and neither announces itself once the grid is bare.
+    fn empty_detail(&self, ctx: &Context<Self>, rows: bool) -> String {
+        let props = ctx.props();
+
+        let axis = match rows {
+            true => RoutingAxis::From,
+            false => RoutingAxis::To,
+        };
+
+        let side = self.l10n.text(match axis {
+            RoutingAxis::From => "matrix-from",
+            RoutingAxis::To => "matrix-to",
+        });
+
+        let off = RoutingKind::ALL
+            .into_iter()
+            .filter(|&kind| offered(axis, kind) && !showing(props.kinds, axis, kind))
+            .map(|kind| self.l10n.text(kind.short_key(axis)).to_string())
+            .collect::<Vec<_>>();
+
+        let narrowed = !props.filter(axis).is_empty()
+            || props.filter_bus.is_some()
+            || props.filter_device.is_some()
+            || props.filter_effect.is_some();
+
+        if narrowed {
+            return self
+                .l10n
+                .msg("routing-empty-narrowed", &args([("axis", side.as_ref())]))
+                .to_string();
+        }
+
+        if off.is_empty() {
+            return self.l10n.text("routing-empty-hint").to_string();
+        }
+
+        self.l10n
+            .msg(
+                "routing-empty-off",
+                &args([("axis", side.as_ref()), ("kinds", off.join(", ").as_str())]),
+            )
+            .to_string()
     }
 
     /// The word one axis of the grid is read by, at the head of that axis.
