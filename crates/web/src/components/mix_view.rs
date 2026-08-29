@@ -8,7 +8,7 @@ use musli::{Decode, Encode};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::{Flow, auto_color, controllers};
+use crate::components::{Flow, controllers};
 use crate::ui::direction_icon;
 
 use crate::l10n::L10n;
@@ -677,7 +677,7 @@ impl MixView {
             return stored;
         }
 
-        auto_color(id.get())
+        api::Style::seeded(id.get()).color
     }
 
     /// The colour as it is *stored*, which is what a picker is opened on: the
@@ -882,7 +882,7 @@ mod tests {
 
     use api::{Direction, MixId, PortId, ValueExt};
 
-    use super::{FIRST_VIEW, Flow, Group, MixConfig, MixConfigs, PAGE_ALL, StripKey, auto_color};
+    use super::{FIRST_VIEW, Flow, Group, MixConfig, MixConfigs, PAGE_ALL, StripKey};
 
     /// A stored payload, as the column holds it. Written out as JSON in these
     /// tests because that is what livemix left behind and what this has to go on
@@ -1192,7 +1192,7 @@ mod tests {
     /// [`api::Color::EMPTY`] on screen either: that is the never-chosen
     /// sentinel, and what it means for a mixer is the colour its identifier
     /// gives it. Same rule, same wording, as a surface's — the two runs stand in
-    /// one menu, so they share [`auto_color`] and must not drift apart.
+    /// one menu, so they share [`api::Style::seeded`] and must not drift apart.
     #[test]
     fn a_colour_nobody_chose_is_not_written_down() {
         let configs = MixConfigs::default().with(FIRST_VIEW, MixConfig::default());
@@ -1205,13 +1205,16 @@ mod tests {
 
         // Distinct from `EMPTY`, which is what the row holds: an identifier with
         // no colour against it still draws as something.
-        assert_ne!(auto_color(FIRST_VIEW.get()), api::Color::EMPTY);
+        assert_ne!(
+            api::Style::seeded(FIRST_VIEW.get()).color,
+            api::Color::EMPTY
+        );
 
         // And it is the identifier's, not the position's: two mixers made one
         // after the other are the case the whole colour exists for.
         assert_ne!(
-            auto_color(FIRST_VIEW.get()),
-            auto_color(MixId::new(0x20).get())
+            api::Style::seeded(FIRST_VIEW.get()).color,
+            api::Style::seeded(MixId::new(0x20).get()).color
         );
     }
 

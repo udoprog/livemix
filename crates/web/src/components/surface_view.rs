@@ -7,7 +7,7 @@ use api::ValueExt;
 use musli::{Decode, Encode};
 use yew::prelude::*;
 
-use crate::components::{ControlAddress, ControlAddressExt, Widget, auto_color};
+use crate::components::{ControlAddress, ControlAddressExt, Widget};
 use crate::l10n::L10n;
 use crate::stored::is_default;
 
@@ -530,7 +530,7 @@ impl SurfaceView {
             return stored;
         }
 
-        auto_color(id.get())
+        api::Style::seeded(id.get()).color
     }
 
     /// The colour as it is *stored*, which is what a picker is opened on: the
@@ -627,7 +627,7 @@ mod tests {
     use api::ValueExt;
 
     use super::{Cell, DEFAULT_COLUMNS, DEFAULT_ROWS, SurfaceConfig, SurfaceConfigs, SurfaceId};
-    use crate::components::{ControlAddress, StripControl, Widget, auto_color};
+    use crate::components::{ControlAddress, StripControl, Widget};
     use api::ControlStrip;
 
     /// A stored payload, as the column holds it. Written out as JSON in these
@@ -683,13 +683,13 @@ mod tests {
 
         // Distinct from `EMPTY`, which is what the row holds: an identifier with
         // no colour against it still draws as something.
-        assert_ne!(auto_color(id().get()), api::Color::EMPTY);
+        assert_ne!(api::Style::seeded(id().get()).color, api::Color::EMPTY);
 
         // And it is the identifier's, not the position's: two surfaces made one
         // after the other are the case the whole colour exists for.
         assert_ne!(
-            auto_color(id().get()),
-            auto_color(SurfaceId::new(0x20).get())
+            api::Style::seeded(id().get()).color,
+            api::Style::seeded(SurfaceId::new(0x20).get()).color
         );
     }
 

@@ -163,7 +163,7 @@ mod grid_menu;
 pub(crate) use self::grid_menu::GridMenu;
 
 mod swatch;
-pub(crate) use self::swatch::{Swatch, auto_color};
+pub(crate) use self::swatch::Swatch;
 
 mod switch;
 pub(crate) use self::switch::Switch;
