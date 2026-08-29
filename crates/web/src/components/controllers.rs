@@ -21,7 +21,7 @@ use crate::components::{
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::ui::{Help, OpenWindows};
+use crate::ui::{Help, OpenWindows, RoutingFilter};
 
 /// Every controller this desk holds, in the user's own order.
 pub(crate) fn controllers(global: &Global) -> Vec<(ControllerId, Controller)> {
@@ -685,6 +685,54 @@ impl Controllers {
                 // is why a row reads left to right as *what this is* and then
                 // *what can be done to it*.
                 <div class="entity-actions">
+                    // **Where this controller is wired**, one press per
+                    // direction. A controller is joined to a device and not to
+                    // this desk's ports, so each opens the matrix narrowed to
+                    // the port that side of it stands on: the ear as a column
+                    // against what the machine publishes, the mouth as a row
+                    // against what the machine listens on.
+                    <div class="segmented">
+                        if let Some(ear) = side(&held, Direction::Input) {
+                            <button
+                                type="button"
+                                class="btn"
+                                data-test="controller-wire-in"
+                                title={self.l10n.text("controllers-wire-in")}
+                                onclick={
+                                    let open_windows = self.open_windows.clone();
+                                    Callback::from(move |_: MouseEvent| {
+                                        open_windows.show_routing(RoutingFilter {
+                                            to: ear,
+                                            ..RoutingFilter::default()
+                                        });
+                                    })
+                                }
+                            >
+                                <span class="icon arrow-right-end-on-rectangle" />
+                            </button>
+                        }
+
+                        if let Some(mouth) = side(&held, Direction::Output) {
+                            <button
+                                type="button"
+                                class="btn"
+                                data-test="controller-wire-out"
+                                title={self.l10n.text("controllers-wire-out")}
+                                onclick={
+                                    let open_windows = self.open_windows.clone();
+                                    Callback::from(move |_: MouseEvent| {
+                                        open_windows.show_routing(RoutingFilter {
+                                            from: mouth,
+                                            ..RoutingFilter::default()
+                                        });
+                                    })
+                                }
+                            >
+                                <span class="icon arrow-right-start-on-rectangle" />
+                            </button>
+                        }
+                    </div>
+
                     // **The way through to what this controller *is*.** The
                     // same cog a strip carries, opening the same window, so a
                     // hand that has set a port up has already set a controller
@@ -703,7 +751,10 @@ impl Controllers {
 
                     // Glyphs, not words. Whether it is told as well as heard,
                     // and whether another machine may listen: two states apiece,
-                    // so two toggles rather than two menus.
+                    // so two toggles rather than two menus. Grouped, because
+                    // they are the two switches somebody throws with the
+                    // hardware in front of them.
+                    <div class="segmented">
                     <button
                         type="button"
                         class={classes!("btn", held.feedback.then_some("btn-primary"))}
@@ -736,6 +787,7 @@ impl Controllers {
                     >
                         <span class="icon globe-alt" />
                     </button>
+                    </div>
 
                     <button
                         ref={anchor}

@@ -13,8 +13,8 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::graph::{self, Action, Endpoints, Linked, backend_group};
 use crate::components::{
-    Channel, ConfigTarget, Note, PluginOutsWatch, SampleSource, TapSelect, Toggle, controllers,
-    nodes,
+    Channel, ConfigTarget, Confirm, Note, PluginOutsWatch, SampleSource, TapSelect, Toggle,
+    controllers, nodes,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Bus, ById, Change, GraphLink, Listener, Port};
@@ -538,6 +538,16 @@ fn signal_of(port: &GraphPort) -> Signal {
     }
 }
 
+/// What to call the thing one end stands for, for a question asked about it.
+fn end_name(global: &Global, end: End) -> Option<String> {
+    match end {
+        End::Port(id) => global.ports().borrow().get(&id).map(|p| p.name.clone()),
+        End::Bus(id) => global.buses().borrow().get(&id).map(|b| b.name.clone()),
+        End::Graph(row) => published_name(global, row),
+        End::Out(..) | End::Key(..) => None,
+    }
+}
+
 /// The name the device behind one line of the graph publishes.
 ///
 /// Read at the moment of the press rather than carried with it, for the reason
@@ -668,6 +678,7 @@ pub(crate) enum Msg {
     ToggleSignal(RoutingAxis, RoutingSignal),
     LineMenu(Option<(f64, f64, End)>),
     RemoveEnd(End),
+    ArmRemove(bool),
     /// What one device publishes, opened in the inspector by a rule naming it —
     /// the press the patchbay's rows carried, on the runs that were its rows.
     Inspect(Rc<str>),
@@ -730,6 +741,10 @@ pub(crate) struct Routing {
     menu: Option<(ChainHost, PluginId, f64, f64)>,
     line_at: Option<(f64, f64, End)>,
     add_at: Option<(f64, f64, RoutingAxis)>,
+    /// The remove press in a line's menu, and whether it has been armed. A line
+    /// is unmade for good, so it is asked about first.
+    remove_anchor: NodeRef,
+    arm_remove: bool,
 }
 
 impl Component for Routing {
@@ -775,6 +790,8 @@ impl Component for Routing {
             open_windows,
             _open_windows_handle,
             line_at: None,
+            remove_anchor: NodeRef::default(),
+            arm_remove: false,
             add_at: None,
             presses: RefCell::new(HashMap::new()),
             open: (*ctx.props().open).clone(),
@@ -832,11 +849,16 @@ impl Component for Routing {
             Msg::Changed => true,
             Msg::LineMenu(at) => {
                 self.line_at = at;
+                self.arm_remove = false;
                 true
             }
             Msg::Inspect(rule) => {
                 self.open_windows.inspect_rule(rule);
                 false
+            }
+            Msg::ArmRemove(armed) => {
+                self.arm_remove = armed;
+                true
             }
             Msg::RemoveEnd(end) => {
                 match end {
@@ -2162,6 +2184,7 @@ impl Routing {
                     style={run.style}
                     title={run.name.clone()}
                 >
+                    {self.head_icon(run)}
                     <span class="name">{run.name.clone()}</span>
                 </Channel>
             </section>
@@ -2195,6 +2218,7 @@ impl Routing {
                     style={run.style}
                     title={run.name.clone()}
                 >
+                    {self.head_icon(run)}
                     <span>{run.name.clone()}</span>
                 </Channel>
             </section>
@@ -2239,6 +2263,12 @@ impl Routing {
                         midi={line.signal.is_midi()}
                         title={line.label.clone()}
                     >
+                        if !run.head {
+                            <span
+                                class={classes!("icon", self.kind_icon(run, line), "matrix-kind")}
+                                aria-hidden="true"
+                            />
+                        }
                         <span class="name">{line.label.clone()}</span>
                         {self.carried(line)}
                     </Channel>
@@ -2281,6 +2311,12 @@ impl Routing {
                         midi={line.signal.is_midi()}
                         title={line.label.clone()}
                     >
+                        if !run.head {
+                            <span
+                                class={classes!("icon", self.kind_icon(run, line), "matrix-kind")}
+                                aria-hidden="true"
+                            />
+                        }
                         {line.label.clone()}
                         {self.carried(line)}
                     </Channel>
@@ -2380,6 +2416,41 @@ impl Routing {
         }
     }
 
+    /// The glyph for what a line stands for, which is the switch's own: a reader
+    /// who has learned the bar has learned the grid.
+    fn kind_icon(&self, run: &Run, line: &Line) -> &'static str {
+        let kind = match (run.kind, line.side) {
+            (RunKind::Device, _) => RoutingKind::Devices,
+            (RunKind::Bus, _) => RoutingKind::Buses,
+            (RunKind::Port, Some(direction)) if line.control => RoutingKind::Control(direction),
+            (RunKind::Port, Some(direction)) => RoutingKind::Ports(direction),
+            // An effect's line stands under a run that is already a port or a
+            // bus, and is not a kind of its own.
+            (RunKind::Port, None) => RoutingKind::Ports(Direction::Input),
+        };
+
+        kind.icon()
+    }
+
+    /// The glyph a run's head carries, which is what the whole run is.
+    fn head_icon(&self, run: &Run) -> Html {
+        let icon = match run.kind {
+            RunKind::Device => RoutingKind::Devices.icon(),
+            RunKind::Bus => RoutingKind::Buses.icon(),
+            // A port's head names the port, and its lines are its channels, so
+            // the direction is the run's rather than any one line's.
+            RunKind::Port => match run.lines.first().and_then(|line| line.side) {
+                Some(direction) if run.lines.first().is_some_and(|line| line.control) => {
+                    RoutingKind::Control(direction).icon()
+                }
+                Some(direction) => RoutingKind::Ports(direction).icon(),
+                None => RoutingKind::Ports(Direction::Input).icon(),
+            },
+        };
+
+        html! { <span class={classes!("icon", icon, "matrix-kind")} aria-hidden="true" /> }
+    }
+
     /// The ellipsis one line of an axis carries.
     ///
     /// One per distinct end rather than one per line. A stereo port's channels
@@ -2407,7 +2478,7 @@ impl Routing {
                 // ones by is a claim about the press rather than about the end,
                 // and nothing here is dead any more.
                 data-live="true"
-                title={self.l10n.text("routing-line-menu")}
+                title={line.label.clone()}
                 {onclick}
             >
                 <span class="icon ellipsis-horizontal" />
@@ -2446,6 +2517,8 @@ impl Routing {
         // opens; a controller has one too now, aimed at the controller rather
         // than at the port it owns; and an effect's is its own window.
         let open_windows = self.open_windows.clone();
+
+        let name = end_name(&self.global, end).unwrap_or_default();
 
         let settings: Callback<MouseEvent> = match (end, owner) {
             (End::Port(_), Some(controller)) => {
@@ -2504,7 +2577,7 @@ impl Routing {
         html! {
             <ContextMenu
                 icon="ellipsis-horizontal"
-                prompt={self.l10n.text("routing-line-menu")}
+                prompt={name.clone()}
                 at={(x, y)}
                 on_close={link.callback(|()| Msg::LineMenu(None))}
             >
@@ -2529,13 +2602,36 @@ impl Routing {
                             type="button"
                             class="menu-item"
                             data-test="routing-line-remove"
-                            onclick={link.callback(move |_: MouseEvent| Msg::RemoveEnd(end))}
+                            ref={self.remove_anchor.clone()}
+                            onclick={link.callback(|_: MouseEvent| Msg::ArmRemove(true))}
                         >
                             <span class="icon trash" aria-hidden="true" />
                             <span>{self.l10n.text("routing-line-remove")}</span>
                         </button>
                     }
                 </menu-group>
+
+                // **Asked before it happens.** A line is unmade for good and
+                // the press is one of two in a menu, so it is armed rather than
+                // done. What it costs is said for the kind it is: a bus stands
+                // on both axes, so unmaking one takes two lines with it.
+                if self.arm_remove {
+                    <Confirm
+                        prompt={self.l10n.msg(
+                            "routing-line-remove-prompt",
+                            &args([("name", name.as_str())]),
+                        )}
+                        cost={self.l10n.text(match end {
+                            End::Bus(_) => "routing-line-remove-bus-cost",
+                            _ => "routing-line-remove-cost",
+                        })}
+                        action={self.l10n.text("routing-line-remove")}
+                        anchor={self.remove_anchor.clone()}
+                        onconfirm={link.callback(move |()| Msg::RemoveEnd(end))}
+                        oncancel={link.callback(|()| Msg::ArmRemove(false))}
+                        test="routing-line-remove-confirm"
+                    />
+                }
             </ContextMenu>
         }
     }
@@ -2952,6 +3048,27 @@ impl Routing {
             || (matches!(axis, RoutingAxis::From)
                 && (props.filter_bus.is_some() || props.filter_effect.is_some()));
 
+        // **What it is narrowed to, named.** A window showing one row of a
+        // matrix that usually has ten is the same window, and nothing on the bar
+        // said which row it was. The chip is drawn in the thing's own colour,
+        // which is how it is drawn everywhere else on the desk.
+        let narrowed_to = narrowed
+            .then(|| self.narrowed_name(ctx, axis))
+            .flatten()
+            .map(|(name, style)| {
+                html! {
+                    <span
+                        class="matrix-filter-chip"
+                        style={style.port_style()}
+                        data-test="routing-filter-chip"
+                        data-axis={axis.test()}
+                        title={name.clone()}
+                    >
+                        {name}
+                    </span>
+                }
+            });
+
         // A glyph and no word, where the toggles beside it wear both: those are
         // states and say which they hold, this is an act and happens once.
         let clear = narrowed.then(|| {
@@ -3014,6 +3131,7 @@ impl Routing {
                         .map(&kind)}
                 </div>
 
+                {narrowed_to}
                 {clear}
             </div>
         }
@@ -3040,6 +3158,39 @@ impl Routing {
                 {self.filters(ctx, RoutingAxis::To)}
             </section>
         }
+    }
+
+    /// What this axis is narrowed to, and the colour to draw it in.
+    ///
+    /// A bus and an effect are about neither axis, since both stand on both, so
+    /// they are named with the rows: a row head is what a matrix is read across
+    /// from.
+    fn narrowed_name(&self, ctx: &Context<Self>, axis: RoutingAxis) -> Option<(String, Style)> {
+        let props = ctx.props();
+
+        let port = props.filter(axis);
+
+        if !port.is_empty() {
+            let ports = self.global.ports().borrow();
+            let port = ports.get(&port)?;
+            return Some((port.name.clone(), port.style));
+        }
+
+        if matches!(axis, RoutingAxis::To) {
+            return None;
+        }
+
+        if let Some(bus) = props.filter_bus {
+            let buses = self.global.buses().borrow();
+            let bus = buses.get(&bus)?;
+            return Some((bus.name.clone(), bus.style));
+        }
+
+        // An effect is named by the channel it runs on, which is what it is
+        // known by everywhere else: a compressor on `input1` is `input1`'s.
+        let (host, plugin) = props.filter_effect?;
+        let effect = self.effect_of(host, plugin)?;
+        Some((effect.host_name.clone(), Style::EMPTY))
     }
 
     /// The word one axis of the grid is read by, at the head of that axis.

@@ -187,7 +187,7 @@ dsp-health-output-inactive = Output inactive
 dsp-health-cycles-skipped = Cycles skipped
 dsp-health-cycles-skipped-hint = The graph asked for a cycle livemix cannot run and the cycle was skipped whole: either its clock had not been reported yet, which is a not-yet rather than a fault, or its quantum is past the limit livemix advertises its buffers against. The second means the daemon is configured with a larger clock.quantum-limit than this build was made for; lower the buffer size, or the daemon's limit. It clears itself the moment the graph comes back inside it.
 dsp-health-output-inactive-hint = An output port took no part in the cycle because its format was not negotiated or it had no buffers yet, so its peers re-read the previous block. Expected briefly while a link is being set up; sustained counts mean a port never finished negotiating.
-mix-add-signal = What does it carry?
+mix-add-signal = Signal
 mix-add-signal-audio = Audio
 mix-add-signal-midi = MIDI
 transport-panic-hint = Tell every MIDI destination to stop: all notes off, all sound off, and the sustain pedal released, on every channel. For a note left sounding by something livemix cannot see, such as a device unplugged part-way through one.
@@ -281,8 +281,8 @@ surface-remove = Take this control off the surface
 # colour at all.
 surface-color = What colour this surface is drawn in wherever it is named
 surface-name-reset = Give the name up, so the surface is told apart by its colour again
-surface-columns = How many columns the surface reads in
-surface-rows = How many rows the surface reads in, which is how tall one square is
+surface-columns = Columns
+surface-rows = Rows
 
 # The windows menu's run of controllers, beside its run of mixers and
 # worded the same way. A controller outlives the window it is drawn in, so this is
@@ -1019,7 +1019,7 @@ fx-sidechain = Key from
 fx-sidechain-none = Its own input
 fx-sidechain-missing = Port unavailable
 fx-sidechain-hint = Which strip this detector listens to
-fx-sidechain-prompt = Key this detector from
+fx-sidechain-prompt = Key from
 fx-sidechain-tap = Tapped at
 fx-sidechain-tap-hint = Where on the source strip this detector listens
 fx-output = Chain carries
@@ -1259,6 +1259,10 @@ controllers-name-hint = What to call this controller. Left empty it is drawn by 
 controllers-color = The colour this controller is drawn in, wherever it is named
 controllers-share-hint = Let livemix on other machines listen to this controller. They take it up themselves and it arrives with its name still on it, so it can be mapped over there exactly as it is here.
 controllers-config-hint = Open this controller's settings, where each of them is named
+# The two presses that open the matrix where a controller is wired, one per
+# direction: a controller is joined to a device, not to this desk's own ports.
+controllers-wire-in = Wire what this is heard from
+controllers-wire-out = Wire what this is told through
 controllers-remove-hint = Unmake this controller and its ports
 controllers-remove = Remove
 controllers-remove-prompt = Remove this controller?
@@ -1433,9 +1437,13 @@ routing-void-playback = This is an input of livemix, so nothing leaves by it. Wh
 routing-void-side = A port is a source on one side of this matrix and a destination on the other, and this is the side it does not route from.
 routing-void-key = This detector already reads this strip: that is what it hears when nothing is keyed into it.
 routing-void-tap = An effect cannot deliver into the port it runs on, which would be a feedback path.
-routing-line-menu = Everything else about this line
 routing-line-config = Settings
 routing-line-remove = Remove
+# Asked before a line is unmade, which cannot be pressed again to undo.
+routing-line-remove-prompt = Remove `{ $name }`?
+routing-line-remove-cost = Every route it carries goes with it, and it cannot be brought back.
+# A bus stands on both axes, so unmaking one takes a row and a column.
+routing-line-remove-bus-cost = Every route it carries goes with it, on both axes, and it cannot be brought back.
 # The one kind on the bar that is not this desk: what the machine publishes,
 # which is where a signal enters livemix and where it leaves. Two words rather
 # than one, because a device is a source on the way in and a destination on the

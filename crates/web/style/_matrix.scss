@@ -131,6 +131,32 @@
     user-select: none;
 }
 
+// What the window is narrowed to, named on the bar. Drawn in the thing's own
+// colour, as it is drawn in the grid, so the chip and the row left standing are
+// read as the same thing.
+.matrix-filter-chip {
+    max-width: $name-width;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    padding: $padding-xs $padding-sm;
+    border-radius: $border-radius-sm;
+    font-weight: bold;
+    user-select: none;
+
+    @include port-colour;
+}
+
+// The glyph marking what a row or a column is, at the end it is read from: the
+// left of a row, the top of a turned column. The same glyph the switch for that
+// kind wears, so the bar teaches the grid.
+.icon.matrix-kind {
+    flex: 0 0 auto;
+    height: 1em;
+    opacity: 0.75;
+}
+
 // The switches of one group, held together. A run of them loose in the row
 // reads as one long run of equals; boxed, the reader is told there are two
 // questions here before reading either.
@@ -738,10 +764,20 @@
     align-items: flex-end;
 }
 
-// The word over the columns takes the depth of both header rows, so it is set at
-// the foot of them, where the ticks begin, rather than floating in the middle of
-// a block two rows deep.
+// The word for the rows sits against the block of names it heads, at the left
+// edge and hard against the first row: the axis is read from its word outwards,
+// and a word centred over a block of names points at nothing in particular.
+.matrix-cell.matrix-axis-side {
+    align-items: flex-end;
+    justify-content: flex-start;
+    padding-inline-start: 0;
+}
+
+// The word over the columns is turned, so the end it is read from is the top.
+// Flush right for the same reason the rows' word is flush left: each stands at
+// the outer edge of the axis it names.
 .matrix-cell.matrix-axis-col {
+    align-items: flex-start;
     justify-content: flex-end;
 }
 

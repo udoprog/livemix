@@ -321,6 +321,7 @@ const AUDIO_IN_BAR: &str = "[data-test='routing-filter-bar'] [data-test='routing
 /// is the run it belongs to.
 const FROM_DEVICES: &str = "[data-test='routing-from-devices']";
 const FROM_AUDIO: &str = "[data-test='routing-from-audio']";
+const CLEAR_FILTER: &str = "[data-test='routing-clear-filter']";
 const FROM_MIDI: &str = "[data-test='routing-from-midi']";
 const TO_AUDIO: &str = "[data-test='routing-to-audio']";
 
@@ -364,6 +365,41 @@ pub async fn the_signal_switches_stay_on_the_bar(
     driver.wait_count(TO_AUDIO, 1).await?;
 
     driver.snapshot("routing-signal-switches").await?;
+
+    Ok(())
+}
+
+/// **Pressing a name narrows the window to that thing.**
+///
+/// The press is on the name, the filter it writes is part of the window's
+/// identity, and `OpenWindows::show` retargets a routing window already open
+/// rather than putting a second one up. Three moving parts and no assertion on
+/// any of them until now.
+#[tracing::instrument(skip_all)]
+pub async fn pressing_a_name_narrows_the_window_to_it(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 2, 1).await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    let rows = driver.find_all_texts(FROM_LINE).await?.len();
+    ensure!(rows > 1, "{rows} rows, so narrowing to one proves nothing");
+
+    // The name of the first source, pressed where it is drawn.
+    driver.press_nth(&format!("{FROM_LINE} channel"), 0).await?;
+
+    // One row left, and still one window: a second matrix would mean the press
+    // opened a window rather than narrowing this one.
+    driver.wait_count(FROM_LINE, 1).await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    // And the way back is on the bar.
+    driver.press_nth(CLEAR_FILTER, 0).await?;
+    driver.wait_count(FROM_LINE, rows).await?;
 
     Ok(())
 }
