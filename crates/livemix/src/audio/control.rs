@@ -658,6 +658,7 @@ pub(crate) struct Feedback {
     told: HashMap<api::MidiBindingId, i32>,
     scribbled: HashMap<(api::ControllerId, u8), String>,
     metered: HashMap<(api::ControllerId, u8), u8>,
+    timecoded: HashMap<api::ControllerId, Vec<u8>>,
     scratch: Vec<u8>,
 }
 
@@ -793,6 +794,7 @@ pub(crate) fn deliver_feedback(
     feedback.told.retain(|id, _| live.contains(id));
 
     displays(feedback, mixer, shared, &mouths, strips);
+    readout(feedback, mixer, &mouths);
 }
 
 /// Write what each strip is, and what it is reading, on the surfaces that can
@@ -879,6 +881,71 @@ fn displays(
     feedback
         .metered
         .retain(|(controller, _), _| mouths.contains_key(controller));
+    feedback
+        .timecoded
+        .retain(|controller, _| mouths.contains_key(controller));
+}
+
+/// Write where the playhead is on the readout, a digit at a time.
+///
+/// **Only the digits that changed.** The whole readout is ten controller
+/// messages and the hundredths move a hundred times a second, so writing all of
+/// it every time it ticks is a thousand messages a second on a wire that carries
+/// a fraction of that. What actually changes between two ticks is the last digit
+/// or two.
+fn readout(
+    feedback: &mut Feedback,
+    mixer: &mut Processor,
+    mouths: &HashMap<api::ControllerId, Vec<(ApiPortId, api::MidiProtocol)>>,
+) {
+    if mixer.graph_rate == 0 {
+        return;
+    }
+
+    let seconds = mixer.position as f64 / f64::from(mixer.graph_rate);
+
+    let whole = seconds as u64;
+    let hundredths = ((seconds - whole as f64) * 100.0) as u64;
+
+    // Hundredths and not frames: a frame is a video rate and this desk has none,
+    // so a readout labelled in frames would be a number nothing here defines.
+    let text = format!(
+        "{:02}:{:02}:{:02}.{:02}",
+        whole / 3600,
+        (whole / 60) % 60,
+        whole % 60,
+        hundredths
+    );
+
+    feedback.scratch.clear();
+    api::mcu_display::timecode(&mut feedback.scratch, &text);
+
+    for (&controller, ports) in mouths {
+        if !ports
+            .iter()
+            .any(|&(_, protocol)| protocol == api::MidiProtocol::Mcu)
+        {
+            continue;
+        }
+
+        let last = feedback.timecoded.entry(controller).or_default();
+        let mut sent = false;
+
+        for (index, digit) in feedback.scratch.chunks_exact(3).enumerate() {
+            let at = index * 3;
+
+            if last.len() == feedback.scratch.len() && last[at..at + 3] == *digit {
+                continue;
+            }
+
+            sent |= tell_all(mixer, ports, digit);
+        }
+
+        if sent || last.is_empty() {
+            last.clear();
+            last.extend_from_slice(&feedback.scratch);
+        }
+    }
 }
 
 /// Say one thing on every MCU connection a surface is told through, answering
@@ -1607,6 +1674,76 @@ mod tests {
         assert_eq!(settle(&mut rig), None, "it spoke with nothing to speak on");
     }
 
+    /// **The readout is written a digit at a time**, and only the digits that
+    /// moved.
+    ///
+    /// The whole readout is ten controller messages and the hundredths tick a
+    /// hundred times a second, so writing all of it every tick is a thousand
+    /// messages a second. What changes between two ticks is the last digit or
+    /// two.
+    #[test]
+    fn the_readout_is_written_a_digit_at_a_time() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let ear = api::PortId::new(1);
+        let mouth = api::PortId::new(0x1000 + 1);
+
+        state.add_port_with_id(ear, api::Direction::Input, api::Signal::Midi);
+        state.add_port_with_id(mouth, api::Direction::Output, api::Signal::Midi);
+
+        let _device = crate::shared::midi_testing::own(
+            &state,
+            api::MidiProtocol::Mcu,
+            Some(ear),
+            Some(mouth),
+        );
+
+        let mut rig = Rig::builder()
+            .duration(64)
+            .control_input()
+            .feedback_output()
+            .build();
+
+        let mut feedback = super::Feedback::default();
+
+        let mut digits = |rig: &mut Rig, position: u64| {
+            rig.mixer.graph_rate = 48_000;
+            rig.mixer.position = position;
+
+            super::deliver_feedback(&mut feedback, &mut rig.mixer, &state);
+            rig.cycle().expect("cycle");
+
+            rig.published_midi(0)
+                .iter()
+                .filter(|(_, message)| {
+                    matches!(message.as_slice(), [0xb0, number, ..] if (0x40..=0x49).contains(number))
+                })
+                .count()
+        };
+
+        assert_eq!(
+            digits(&mut rig, 0),
+            api::mcu_display::TIMECODE_DIGITS,
+            "the readout was not written out in full the first time"
+        );
+
+        assert_eq!(
+            digits(&mut rig, 0),
+            0,
+            "the readout was written again with the playhead where it was"
+        );
+
+        // A hundredth of a second on: the low digit moves and nothing above it
+        // does, so one message is the whole cost of the tick.
+        assert_eq!(
+            digits(&mut rig, 480),
+            1,
+            "a tick of the lowest digit rewrote more of the readout than it moved"
+        );
+    }
+
     /// **Silence is dark rather than one lit segment**, and full scale is the
     /// whole ladder. Between them it is decibels and not amplitude, or every
     /// reading below the top would sit in the bottom segment.
@@ -1628,10 +1765,18 @@ mod tests {
     }
 
     /// Whether a message is one of the displays rather than one of the
-    /// controls: sysex is a scribble row and channel pressure is a meter, and
-    /// neither is a control being told where it is.
+    /// controls: sysex is a scribble row, channel pressure is a meter, and the
+    /// readout is a controller in its own run.
+    ///
+    /// **The readout is named by its controllers rather than by its status**,
+    /// because a knob is told with a controller message too and filtering every
+    /// one of them would quietly drop what a test was watching for.
     fn is_display(message: &[u8]) -> bool {
-        matches!(message.first(), Some(0xf0 | 0xd0))
+        match message {
+            [0xf0, ..] | [0xd0, ..] => true,
+            [0xb0, number, ..] => (0x40..=0x49).contains(number),
+            _ => false,
+        }
     }
 
     /// **A surface is told what its strips are called**, which is the half of
