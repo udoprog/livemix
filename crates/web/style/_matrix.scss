@@ -199,6 +199,19 @@
             height: 70%;
         }
     }
+
+    // **A switch the axis beside it has emptied**, which stays where it is and
+    // says so. It keeps whatever fill it holds -- it is still switched on or off
+    // -- and loses the press and the hover, so the run does not change shape
+    // when the other axis moves. The reason is on the `title`.
+    &:disabled {
+        cursor: default;
+        opacity: 0.3;
+
+        &:hover {
+            opacity: 0.3;
+        }
+    }
 }
 
 // A row is a grouping and not a box: its cells are the grid's own items, which

@@ -1461,6 +1461,12 @@ routing-show-buses-short = Bus
 # The same abbreviation on both sides: unlike a port, a device does not change
 # what it is depending on which way the signal runs through it.
 routing-show-devices-short = Dev
+# What stands on a column switch the rows have emptied. The columns are derived
+# from what the rows are showing, so a selection can leave a kind with no crossing
+# it could make -- and the switch is disabled saying this rather than vanishing,
+# since a bar that changes shape under the hand is harder to read than one with a
+# dead control on it.
+routing-unreachable = Nothing the rows are showing can reach these
 # A side may be emptied outright: the filters refuse nothing, and a window can be
 # narrowed to something that has since gone. What that draws is this, where the
 # grid would have been — the press that emptied it is still on the grid, at the

@@ -482,10 +482,6 @@ fn reaches(from: RoutingKind, to: RoutingKind) -> bool {
 /// rule compares the two ends against each other rather than against the bar,
 /// and both axes carry both signals, so which kinds can meet is the same
 /// question whichever signals are shown.
-#[allow(
-    dead_code,
-    reason = "the switches that read it land with the bar rework"
-)]
 fn reachable(kinds: RoutingKinds, to: RoutingKind) -> bool {
     RoutingKind::ALL
         .into_iter()
@@ -2797,6 +2793,23 @@ impl Routing {
 
         let kind = |which: RoutingKind| {
             let shown = kinds.shows(axis, which);
+
+            // **A switch that can reach nothing says so as a switch**, rather
+            // than by going: a control that disappears when the axis beside it
+            // moves is a bar that changes shape under the hand. Disabled with
+            // the reason on the `title` is how the matrix already explains a
+            // void, said about the control instead of about the cell.
+            //
+            // Only the columns are narrowed this way. The rows are what the
+            // columns are derived *from*, so there is nothing above them to
+            // decide what they may show.
+            let empty = matches!(axis, RoutingAxis::To) && !reachable(kinds, which);
+
+            let title = match empty {
+                true => self.l10n.text("routing-unreachable"),
+                false => self.l10n.text(which.key(axis)),
+            };
+
             let onclick = link.callback(move |_: MouseEvent| Msg::ToggleKind(axis, which));
 
             html! {
@@ -2805,7 +2818,8 @@ impl Routing {
                     class={classes!("matrix-filter", shown.then_some("active"))}
                     data-test={which.test(axis)}
                     aria-pressed={shown.to_string()}
-                    title={self.l10n.text(which.key(axis))}
+                    disabled={empty}
+                    {title}
                     {onclick}
                 >
                     <span class={classes!("icon", which.icon())} aria-hidden="true" />
