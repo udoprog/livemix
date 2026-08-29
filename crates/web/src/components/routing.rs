@@ -293,7 +293,17 @@ impl Crossing {
         // so the signal rule answering first would explain its empty row as "these
         // carry different things", which is wrong about the row and says nothing
         // against a MIDI bus.
-        if from.control || to.control {
+        // **Except across the machine**, which is where a controller is wired
+        // from: a MIDI device reaching the port a controller is heard on is the
+        // one crossing a controller exists to have. Voiding it left the desk
+        // unable to connect a controller at all.
+        //
+        // Still before the signal rule for everything else, which is what the
+        // paragraph above is about: a control row against this desk's own lines
+        // explains itself as control rather than as a signal mismatch.
+        let machine = matches!(from.end, End::Graph(..)) || matches!(to.end, End::Graph(..));
+
+        if !machine && (from.control || to.control) {
             return Self::Void("routing-void-control");
         }
 
@@ -416,7 +426,7 @@ impl Crossing {
 /// a crossing that switch can produce. Only the fields a crossing is decided by
 /// are set here; everything else is the emptiest value that will stand, which is
 /// what keeps these probes from growing into a second model of the matrix.
-fn probes(kind: RoutingKind, axis: RoutingAxis) -> Vec<Line> {
+fn probes(kind: RoutingKind) -> Vec<Line> {
     let line = |end, side, control| Line {
         end,
         side,
@@ -436,7 +446,6 @@ fn probes(kind: RoutingKind, axis: RoutingAxis) -> Vec<Line> {
     // runs on — are about one port being the *same* port, and a probe that
     // reused an id would be answering for those instead of for the kinds.
     let own = PortId::new(1);
-    let far = PortId::new(2);
 
     match kind {
         RoutingKind::Devices => vec![line(
@@ -449,11 +458,9 @@ fn probes(kind: RoutingKind, axis: RoutingAxis) -> Vec<Line> {
         // shape and the axis does not enter into it.
         RoutingKind::Ports(direction) => vec![line(End::Port(own), Some(direction), false)],
         // A controller's port is a port in every respect except the one the
-        // crossing reads first.
-        RoutingKind::Control => vec![
-            line(End::Port(own), Some(axis.desk()), true),
-            line(End::Port(far), Some(axis.machine()), true),
-        ],
+        // crossing reads first, and it carries its direction for the same reason
+        // a port does.
+        RoutingKind::Control(direction) => vec![line(End::Port(own), Some(direction), true)],
     }
 }
 
@@ -465,8 +472,8 @@ fn probes(kind: RoutingKind, axis: RoutingAxis) -> Vec<Line> {
 /// bus, so every crossing one takes part in is one this pairing has counted
 /// under that run's own kind.
 fn reaches(from: RoutingKind, to: RoutingKind) -> bool {
-    let rows = probes(from, RoutingAxis::From);
-    let columns = probes(to, RoutingAxis::To);
+    let rows = probes(from);
+    let columns = probes(to);
 
     rows.iter().any(|row| {
         columns
@@ -1457,7 +1464,7 @@ impl Routing {
             // Derived rather than stored — a port is a controller's because a
             // connection names it.
             let kind = match controllers::is_connected(&self.global, port.id) {
-                true => RoutingKind::Control,
+                true => RoutingKind::Control(direction),
                 false => RoutingKind::Ports(direction),
             };
 
@@ -3362,10 +3369,13 @@ mod tests {
     /// bus, against a detector or against another device is voided outright, so
     /// a bar offering those columns is offering an empty rectangle.
     #[test]
-    fn devices_on_the_rows_reach_a_port_and_nothing_else() {
+    fn devices_on_the_rows_reach_a_port_and_a_controller() {
         assert_eq!(
             columns(rows(&[RoutingKind::Devices])),
-            [RoutingKind::Ports(Direction::Input)]
+            [
+                RoutingKind::Ports(Direction::Input),
+                RoutingKind::Control(Direction::Input)
+            ]
         );
     }
 
@@ -3402,13 +3412,31 @@ mod tests {
     /// of rows makes a `Control` column reachable and a `Control` row reaches no
     /// column at all. A `To` bar derived faithfully drops the controllers.
     #[test]
-    fn a_controller_reaches_nothing_and_is_reached_by_nothing() {
+    fn a_controller_is_reached_from_the_machine_and_from_nothing_else() {
+        let ear = RoutingKind::Control(Direction::Input);
+        let mouth = RoutingKind::Control(Direction::Output);
+
+        // **The crossing a controller exists to have.** A MIDI device reaching
+        // the port a controller is heard on is how one is wired at all; this
+        // was voided until the control rule was narrowed to the desk's own.
+        assert!(reaches(RoutingKind::Devices, ear));
+
+        // And nothing else reaches it, nor it anything: a controller is not a
+        // channel of this desk.
+        // And the way back out: the port a controller is told through feeds the
+        // device that listens on it. The pair is symmetric, one direction each.
+        assert!(reaches(mouth, RoutingKind::Devices));
+
+        // Nothing else on either side. A controller is not a channel of this
+        // desk, so it crosses the machine and nothing but.
         for kind in RoutingKind::ALL {
-            assert!(
-                !reaches(RoutingKind::Control, kind),
-                "{kind:?} from control"
-            );
-            assert!(!reaches(kind, RoutingKind::Control), "{kind:?} to control");
+            assert!(!reaches(ear, kind), "{kind:?} from the ear");
+            assert!(!reaches(kind, mouth), "{kind:?} to the mouth");
+
+            if kind != RoutingKind::Devices {
+                assert!(!reaches(kind, ear), "{kind:?} to the ear");
+                assert!(!reaches(mouth, kind), "{kind:?} from the mouth");
+            }
         }
 
         assert_eq!(
@@ -3417,7 +3445,8 @@ mod tests {
                 RoutingKind::Devices,
                 RoutingKind::Ports(Direction::Input),
                 RoutingKind::Buses,
-                RoutingKind::Ports(Direction::Output)
+                RoutingKind::Ports(Direction::Output),
+                ear,
             ]
         );
     }
@@ -3430,32 +3459,46 @@ mod tests {
             columns(rows(&[RoutingKind::Devices, RoutingKind::Buses])),
             [
                 RoutingKind::Ports(Direction::Input),
-                RoutingKind::Ports(Direction::Output)
+                RoutingKind::Ports(Direction::Output),
+                RoutingKind::Control(Direction::Input)
             ]
         );
     }
 
-    /// **The one kind no selection of rows could ever reach**, which is what
-    /// tells a switch that is off today from one that has nothing to say: the
-    /// control rule voids a crossing before any pairing is read, on either end,
-    /// so no bar anywhere brings a controller column back.
+    /// **The one kind no selection of rows could ever reach.** A controller's
+    /// ear is reached from the machine, which is how one is wired; its mouth is
+    /// reached from nowhere, since a device listening on it is a crossing the
+    /// graph pairing refuses on the wrong side.
     #[test]
-    fn a_controller_is_the_one_kind_no_selection_could_reach() {
+    fn a_controllers_mouth_is_the_one_kind_no_selection_could_reach() {
         for kind in RoutingKind::ALL {
             assert_eq!(
                 ever_reachable(kind),
-                kind != RoutingKind::Control,
+                kind != RoutingKind::Control(Direction::Output),
                 "{kind:?}"
             );
         }
+
+        // Which is a fact about it as a *column*. As a row it feeds the machine,
+        // and that is the direction a controller is told through.
+        assert!(reaches(
+            RoutingKind::Control(Direction::Output),
+            RoutingKind::Devices
+        ));
     }
 
     /// It is left off the columns and kept on the rows: the rows are what the
     /// derivation reads, so nothing above them narrows them.
     #[test]
     fn a_kind_nothing_could_reach_is_offered_on_the_rows_alone() {
-        assert!(offered(RoutingAxis::From, RoutingKind::Control));
-        assert!(!offered(RoutingAxis::To, RoutingKind::Control));
+        assert!(offered(
+            RoutingAxis::From,
+            RoutingKind::Control(Direction::Output)
+        ));
+        assert!(!offered(
+            RoutingAxis::To,
+            RoutingKind::Control(Direction::Output)
+        ));
 
         for kind in RoutingKind::ALL {
             assert!(offered(RoutingAxis::From, kind), "{kind:?} on the rows");
@@ -3471,13 +3514,15 @@ mod tests {
     fn a_kind_the_bar_does_not_offer_is_not_drawn_and_is_not_rewritten() {
         let kinds = RoutingKinds::default();
 
+        let mouth = RoutingKind::Control(Direction::Output);
+
         assert!(
-            kinds.shows(RoutingAxis::To, RoutingKind::Control),
+            kinds.shows(RoutingAxis::To, mouth),
             "the stored answer was rewritten"
         );
 
-        assert!(!showing(kinds, RoutingAxis::To, RoutingKind::Control));
-        assert!(showing(kinds, RoutingAxis::From, RoutingKind::Control));
+        assert!(!showing(kinds, RoutingAxis::To, mouth));
+        assert!(showing(kinds, RoutingAxis::From, mouth));
     }
 
     /// Rows narrowed to nothing reach nothing, which is a bar of disabled

@@ -113,7 +113,11 @@ pub(crate) enum RoutingKind {
     /// off and on deliberately rather than following the devices switch about.
     Ports(api::Direction),
     Buses,
-    Control,
+    /// **Two switches, for the same reason a port has two.** A controller owns
+    /// the port it is heard on and the port it is told through, and both stand
+    /// on both axes; without the direction they came back as one switch drawing
+    /// two rows under one name.
+    Control(api::Direction),
     Devices,
 }
 
@@ -127,12 +131,13 @@ impl RoutingKind {
     /// axis it closes it: what the machine publishes is where a signal enters
     /// this desk and where it leaves. It is the one kind whose lines are not
     /// livemix's own.
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 6] = [
         Self::Devices,
         Self::Ports(api::Direction::Input),
         Self::Buses,
         Self::Ports(api::Direction::Output),
-        Self::Control,
+        Self::Control(api::Direction::Input),
+        Self::Control(api::Direction::Output),
     ];
 
     /// What this is called on the bar. A port is named by the direction it runs
@@ -144,8 +149,8 @@ impl RoutingKind {
             (_, RoutingKind::Ports(api::Direction::Input)) => "routing-show-inputs",
             (_, RoutingKind::Ports(api::Direction::Output)) => "routing-show-outputs",
             (_, RoutingKind::Buses) => "routing-show-buses",
-            (RoutingAxis::From, RoutingKind::Control) => "routing-show-control",
-            (RoutingAxis::To, RoutingKind::Control) => "routing-show-feedback",
+            (_, RoutingKind::Control(api::Direction::Input)) => "routing-show-control",
+            (_, RoutingKind::Control(api::Direction::Output)) => "routing-show-feedback",
             (RoutingAxis::From, RoutingKind::Devices) => "routing-show-sources",
             (RoutingAxis::To, RoutingKind::Devices) => "routing-show-sinks",
         }
@@ -159,8 +164,8 @@ impl RoutingKind {
             (_, RoutingKind::Ports(api::Direction::Input)) => "routing-show-inputs-short",
             (_, RoutingKind::Ports(api::Direction::Output)) => "routing-show-outputs-short",
             (_, RoutingKind::Buses) => "routing-show-buses-short",
-            (RoutingAxis::From, RoutingKind::Control) => "routing-show-control-short",
-            (RoutingAxis::To, RoutingKind::Control) => "routing-show-feedback-short",
+            (_, RoutingKind::Control(api::Direction::Input)) => "routing-show-control-short",
+            (_, RoutingKind::Control(api::Direction::Output)) => "routing-show-feedback-short",
             (_, RoutingKind::Devices) => "routing-show-devices-short",
         }
     }
@@ -178,7 +183,7 @@ impl RoutingKind {
             RoutingKind::Ports(api::Direction::Input) => "arrow-right-end-on-rectangle",
             RoutingKind::Ports(api::Direction::Output) => "arrow-right-start-on-rectangle",
             RoutingKind::Buses => "rectangle-stack",
-            RoutingKind::Control => "adjustments-horizontal",
+            RoutingKind::Control(_) => "adjustments-horizontal",
             // What is not this desk, drawn as the machine it is on. Unlike a
             // port, a device does not change what it is depending on which way
             // the signal is going through it.
@@ -195,11 +200,19 @@ impl RoutingKind {
                 "routing-from-outputs"
             }
             (RoutingAxis::From, RoutingKind::Buses) => "routing-from-buses",
-            (RoutingAxis::From, RoutingKind::Control) => "routing-from-control",
+            (RoutingAxis::From, RoutingKind::Control(api::Direction::Input)) => {
+                "routing-from-control"
+            }
+            (RoutingAxis::From, RoutingKind::Control(api::Direction::Output)) => {
+                "routing-from-feedback"
+            }
             (RoutingAxis::To, RoutingKind::Ports(api::Direction::Input)) => "routing-to-inputs",
             (RoutingAxis::To, RoutingKind::Ports(api::Direction::Output)) => "routing-to-outputs",
             (RoutingAxis::To, RoutingKind::Buses) => "routing-to-buses",
-            (RoutingAxis::To, RoutingKind::Control) => "routing-to-control",
+            (RoutingAxis::To, RoutingKind::Control(api::Direction::Input)) => "routing-to-control",
+            (RoutingAxis::To, RoutingKind::Control(api::Direction::Output)) => {
+                "routing-to-feedback"
+            }
             (RoutingAxis::From, RoutingKind::Devices) => "routing-from-devices",
             (RoutingAxis::To, RoutingKind::Devices) => "routing-to-devices",
         }
@@ -291,6 +304,9 @@ pub(crate) struct RoutingSide {
     pub(crate) buses: bool,
     #[musli(default = shown)]
     pub(crate) control: bool,
+    // The control port this axis shows the machine, as `facing` is for a port.
+    #[musli(default = shown)]
+    pub(crate) control_facing: bool,
     // **Absent from every row already written, and shown when it is.** The
     // patchbay was a window of its own when these rows were stored, so a desk
     // whose arrangement predates the merge has no answer for this — and the
@@ -322,7 +338,8 @@ impl RoutingSide {
             RoutingKind::Ports(direction) if direction == axis.desk() => &mut self.ports,
             RoutingKind::Ports(_) => &mut self.facing,
             RoutingKind::Buses => &mut self.buses,
-            RoutingKind::Control => &mut self.control,
+            RoutingKind::Control(direction) if direction == axis.desk() => &mut self.control,
+            RoutingKind::Control(_) => &mut self.control_facing,
             RoutingKind::Devices => &mut self.devices,
         }
     }
@@ -342,6 +359,7 @@ impl Default for RoutingSide {
             facing: true,
             buses: true,
             control: true,
+            control_facing: true,
             devices: true,
             audio: true,
             midi: true,
