@@ -2084,6 +2084,13 @@ impl Routing {
                 data-axis="to"
                 data-kind={self.line_kind(run, line)}
                 data-side={line.side.map(side_name)}
+                // **Which device this line belongs to, for a reader that is not
+                // a person.** The head of the run says it to the eye; nothing
+                // said it to a machine, so a test comparing the two axes read an
+                // absent attribute on both and compared one empty string to
+                // another. Devices only, because this desk's own runs are named
+                // by what they are rather than by a thing out in the graph.
+                data-node={self.node_name(run)}
             >
                 if let Some(slot) = line.slot {
                     {self.slot(ctx, slot, &line.label, true)}
@@ -2132,6 +2139,8 @@ impl Routing {
                 data-axis="from"
                 data-kind={self.line_kind(run, line)}
                 data-side={line.side.map(side_name)}
+                // Devices only; see `column_line`.
+                data-node={self.node_name(run)}
             >
                 if let Some(slot) = line.slot {
                     {self.slot(ctx, slot, &line.label, false)}
@@ -2163,6 +2172,18 @@ impl Routing {
             Some(_) => "effect",
             None => run.kind.test(),
         }
+    }
+
+    /// **The device a line belongs to, named for a machine rather than an eye.**
+    /// `None` on this desk's own runs, where a name would say what the line
+    /// already says by its kind.
+    ///
+    /// The patchbay carried this and the matrix that replaced it did not, which
+    /// left `a_peers_ports_are_drawn_on_both_sides` reading an absent attribute
+    /// on both axes and comparing two empty strings — a claim that passed by
+    /// meaning nothing, caught only by the guard beneath it.
+    fn node_name(&self, run: &Run) -> Option<String> {
+        matches!(run.kind, RunKind::Device).then(|| run.name.clone())
     }
 
     /// The presses that open one run out: its channels, and the effects running
