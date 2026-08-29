@@ -2460,6 +2460,14 @@ impl Routing {
     /// The glyph for what a line stands for, which is the switch's own: a reader
     /// who has learned the bar has learned the grid.
     fn kind_icon(&self, run: &Run, line: &Line) -> &'static str {
+        // **A device wears what it carries, not what it is.** There is no
+        // devices switch any more: the pair that decides them is `Aud` and
+        // `MIDI`, so those are the glyphs a device is read by, and the bar goes
+        // on teaching the grid.
+        if matches!(run.kind, RunKind::Device) {
+            return RoutingSignal::of(line.signal).icon();
+        }
+
         let kind = match (run.kind, line.side) {
             (RunKind::Device, _) => RoutingKind::Devices,
             (RunKind::Bus, _) => RoutingKind::Buses,
@@ -2475,17 +2483,15 @@ impl Routing {
 
     /// The glyph a run's head carries, which is what the whole run is.
     fn head_icon(&self, run: &Run) -> Html {
-        // **Not on a device.** A device head wraps its name and is set against
-        // the far edge of its column, which `.graph-node` does by filling the
-        // cell; a glyph in front of the name joins that flex and pulls the name
-        // off the edge. A device is the one head that needs no telling apart
-        // anyway, being the only one whose name is the machine's.
-        if matches!(run.kind, RunKind::Device) {
-            return Html::default();
-        }
-
+        // On a device too, now the glyph is the cell's rather than the
+        // channel's: it was left off because a mark in front of the name joined
+        // `.graph-node`'s flex and pulled the wrapping name off its edge, and
+        // outside the channel it does not.
         let icon = match run.kind {
-            RunKind::Device => RoutingKind::Devices.icon(),
+            RunKind::Device => match run.lines.first() {
+                Some(line) => RoutingSignal::of(line.signal).icon(),
+                None => RoutingSignal::Audio.icon(),
+            },
             RunKind::Bus => RoutingKind::Buses.icon(),
             // A port's head names the port, and its lines are its channels, so
             // the direction is the run's rather than any one line's.
