@@ -1346,9 +1346,14 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
         .wait_texts("menu menu-label", ["Worked on", "Routing", "About livemix"])
         .await?;
 
-    // Every row, in the order the sections above put them. Read down, the
-    // routing four are the path a signal takes: in, through, out, and the
-    // wiring around a detector.
+    // Every row, in the order the sections above put them. Read down, routing
+    // is a pair: the one matrix, and the wiring around a detector.
+    //
+    // It used to be four — in, through, out, and the inspector — because the
+    // way in and the way out were windows of their own. `122e4ac6` folded both
+    // into the matrix, so `window-graph-inputs` and `window-graph-outputs` no
+    // longer exist and the path a signal takes is read on one grid instead of
+    // across three windows.
     //
     // *Mixer* and *Surface* are named for the thing rather than for the act:
     // neither opens a window, both lead into the run of what has been made, and
@@ -1368,9 +1373,7 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
                 "Mixer",
                 "Surface",
                 "Tracks",
-                "Inputs",
                 "Routing",
-                "Outputs",
                 "Inspector",
                 "Settings",
                 "Stored settings",
