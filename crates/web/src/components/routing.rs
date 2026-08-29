@@ -606,12 +606,19 @@ fn spacer() -> Html {
 /// An expanded run has a head there and a collapsed one does not, so without
 /// this the two start at different edges and the expanded one reads as sticking
 /// out of the matrix.
-fn head_filler(run: &Run, class: &'static str) -> Html {
+/// The room a press leaves on a line that does not carry one.
+fn ellipsis_void() -> Html {
+    html! { <span class="matrix-open matrix-open-void" aria-hidden="true" /> }
+}
+
+fn head_filler(run: &Run, class: &'static str, icon: Html) -> Html {
     html! {
         <section
-            class={classes!("matrix-cell", class, "matrix-shade")}
+            class={classes!("matrix-cell", class, "matrix-shade", "matrix-kind-cell")}
             style={run.style.port_style()}
-        />
+        >
+            {icon}
+        </section>
     }
 }
 
@@ -1278,7 +1285,10 @@ impl Component for Routing {
         // The heads over the destinations, drawn only where any of them names a
         // run rather than being one line. A run with no head still contributes
         // the empty cell that carries the heads after it into the right columns.
-        let heads = destinations.iter().any(|run| run.head).then(|| {
+        // Always drawn, because it is where a column's kind mark stands whether
+        // or not anything is opened out. It was conditional while it held only
+        // the names of opened runs.
+        let heads = Some(()).map(|()| {
             html! {
                 <section class="matrix-row">
                     {run_cell()}
@@ -1288,7 +1298,14 @@ impl Component for Routing {
                     {for destinations.iter().map(|run| if run.head {
                         self.column_head(ctx, run)
                     } else {
-                        html! { <>{for run.lines.iter().map(|_| head_filler(run, "matrix-col"))}</> }
+                        html! { <>{for run.lines.iter().enumerate().map(|(at, line)| head_filler(
+                            run,
+                            "matrix-col",
+                            match at {
+                                0 => self.line_icon(run, line),
+                                _ => Html::default(),
+                            },
+                        ))}</> }
                     })}
 
                     // Nothing stands over the ghost: it is not a run and has no
@@ -1357,7 +1374,14 @@ impl Component for Routing {
                                     {self.side_head(ctx, run)}
                                 }
                             } else {
-                                {head_filler(run, "matrix-run")}
+                                {head_filler(
+                                    run,
+                                    "matrix-run",
+                                    match index {
+                                        0 => self.line_icon(run, line),
+                                        _ => Html::default(),
+                                    },
+                                )}
                             }
 
                             {self.side_line(ctx, run, line, index)}
@@ -2217,7 +2241,7 @@ impl Routing {
     fn column_head(&self, ctx: &Context<Self>, run: &Run) -> Html {
         html! {
             <section
-                class="matrix-cell matrix-col matrix-group-head matrix-shade"
+                class="matrix-cell matrix-col matrix-group-head matrix-shade matrix-kind-cell"
                 style={format!("grid-column: span {}; {}", run.lines.len(), run.style.port_style())}
                 data-test="routing-head"
                 data-axis="to"
@@ -2232,6 +2256,12 @@ impl Routing {
                 >
                     <span class="name">{run.name.clone()}</span>
                 </Channel>
+
+                // See `Routing::side_head`: the head is the entity, so the menu
+                // stands against the whole of it rather than against one channel.
+                if let Some(line) = run.lines.first() {
+                    {self.ellipsis(ctx, run, line, 0)}
+                }
             </section>
         }
     }
@@ -2242,7 +2272,7 @@ impl Routing {
     fn side_head(&self, ctx: &Context<Self>, run: &Run) -> Html {
         html! {
             <section
-                class="matrix-cell matrix-run matrix-group-side matrix-shade"
+                class="matrix-cell matrix-run matrix-group-side matrix-shade matrix-kind-cell"
                 style={format!("grid-row: span {}; {}", run.lines.len(), run.style.port_style())}
                 data-test="routing-head"
                 data-axis="from"
@@ -2266,6 +2296,13 @@ impl Routing {
                 >
                     <span>{run.name.clone()}</span>
                 </Channel>
+
+                // **The run's menu belongs to the run's head.** Drawn on the
+                // first line instead, it stood against the top channel of an
+                // opened port rather than against the thing it acts on.
+                if let Some(line) = run.lines.first() {
+                    {self.ellipsis(ctx, run, line, 0)}
+                }
             </section>
         }
     }
@@ -2288,10 +2325,6 @@ impl Routing {
                 data-side={line.side.map(side_name)}
                 data-node={self.node_name(run)}
             >
-                if !run.head {
-                    {self.line_icon(run, line)}
-                }
-
                 if let Some(slot) = line.slot {
                     {self.slot(ctx, slot, &line.label, true)}
                     // **Drawn on an effect's line too, and inert there.** Every
@@ -2316,7 +2349,14 @@ impl Routing {
                         {self.carried(line)}
                     </Channel>
 
-                    {self.ellipsis(ctx, run, line, index)}
+                    // The run's own menu is on its head where it has one, but
+                    // the room stays: an effect's line beside this one carries a
+                    // press, and a cell without one is a different shape.
+                    if run.head {
+                        {ellipsis_void()}
+                    } else {
+                        {self.ellipsis(ctx, run, line, index)}
+                    }
                 }
             </section>
         }
@@ -2341,10 +2381,6 @@ impl Routing {
                 data-side={line.side.map(side_name)}
                 data-node={self.node_name(run)}
             >
-                if !run.head {
-                    {self.line_icon(run, line)}
-                }
-
                 if let Some(slot) = line.slot {
                     {self.slot(ctx, slot, &line.label, false)}
                     {self.ellipsis(ctx, run, line, index)}
@@ -2362,7 +2398,14 @@ impl Routing {
                         {self.carried(line)}
                     </Channel>
 
-                    {self.ellipsis(ctx, run, line, index)}
+                    // The run's own menu is on its head where it has one, but
+                    // the room stays: an effect's line beside this one carries a
+                    // press, and a cell without one is a different shape.
+                    if run.head {
+                        {ellipsis_void()}
+                    } else {
+                        {self.ellipsis(ctx, run, line, index)}
+                    }
                 }
             </section>
         }
@@ -2523,7 +2566,7 @@ impl Routing {
         let end = line.end;
 
         if index > 0 && run.lines[index - 1].end == end {
-            return html! { <span class="matrix-open matrix-open-void" aria-hidden="true" /> };
+            return ellipsis_void();
         }
 
         let onclick = ctx.link().callback(move |e: MouseEvent| {

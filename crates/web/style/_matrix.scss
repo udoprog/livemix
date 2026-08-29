@@ -163,25 +163,30 @@
     opacity: 0.75;
 }
 
-// A row reads left to right, so the cell lays out that way and the glyph leads.
-// `.matrix-cell` is a column by default, which would have stacked the mark on
-// top of the name.
-.matrix-cell.matrix-name:has(> .icon.matrix-kind),
-.matrix-cell.matrix-run:has(> .icon.matrix-kind) {
+// **The cell the mark stands in**, which is the run's own column on a row and
+// the band over the columns on one. Always that cell and never the name's: a
+// mark that sits beside the name moves with it, and what it marks has not moved.
+//
+// A row reads left to right, so the cell lays out that way and the mark leads;
+// a column is read from the top, so the cell keeps its column flow. Both are
+// stated because `.matrix-cell` is a column by default, which would stack a
+// row's mark on top of its name.
+.matrix-cell.matrix-run.matrix-kind-cell {
     flex-direction: row;
     align-items: center;
     justify-content: flex-start;
     gap: $padding-sm;
+    padding-inline-start: $padding;
 }
 
-// A column is read from the top, so the cell keeps its column flow and the mark
-// stands over the name, centred across the width the column happens to be.
-.matrix-cell.matrix-col:has(> .icon.matrix-kind) {
+.matrix-cell.matrix-col.matrix-kind-cell {
     flex-direction: column;
     align-items: center;
     justify-content: flex-start;
     gap: $padding-sm;
+    padding-block-start: $padding;
 }
+
 
 
 // **A name that does not fit is read from its start, not from its middle.**
