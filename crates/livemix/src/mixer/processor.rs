@@ -1803,8 +1803,15 @@ impl Processor {
 
             let (handle, capacity) = match transport.acquire(port, cycle) {
                 Ok(acquired) => acquired,
+                // Gated for the reason every other arm here is, and the reason
+                // the device path gates the identical condition (`cross_channel`
+                // on `listening`): a port nobody is reading has no peer to
+                // re-read a stale block, so a cycle it sits out cost nothing.
                 Err(Acquire::Busy) => {
-                    window.output_xruns += 1;
+                    if has_peers {
+                        window.output_xruns += 1;
+                    }
+
                     continue;
                 }
                 // A port whose buffers have not been negotiated yet cannot
@@ -2101,6 +2108,28 @@ impl Processor {
             // replaced it. Nothing else observes that: a buffer was free and the
             // publish succeeded, so every other counter stays at zero.
             let stalled = if carries_events(c.format) {
+                // **Nothing to say is not something empty to say.** The buffer
+                // goes back untouched rather than carrying a sequence with no
+                // messages in it, which is the ordinary state of a MIDI port:
+                // nobody has pressed anything. See `Transport::release` for what
+                // publishing one used to cost.
+                if c.events.is_empty() {
+                    // Still asked for, because a channel can be empty *and*
+                    // holding a count. The route is `Processor::tell`: a
+                    // feedback message too large for any buffer is dropped by
+                    // the `told` merge in `acquire_outputs` and leaves nothing
+                    // behind it, so the cycle that has to report it is exactly
+                    // this one. Left to `publish_events`, it would go unreported
+                    // for as long as the port stayed quiet -- which for a
+                    // controller's feedback port is indefinitely. Not covered by
+                    // a test: the rig drives messages in through an input port,
+                    // where the oversized one is dropped and counted a layer
+                    // earlier, and it has no way to reach `tell`.
+                    window.output_events_dropped += u64::from(c.events.take_dropped());
+                    transport.release(acquired);
+                    continue;
+                }
+
                 // What did not fit leads the next cycle rather than being lost;
                 // `commit` is where that is decided, and the count is the whole
                 // reason `publish_events` answers with one.

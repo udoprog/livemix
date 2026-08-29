@@ -1387,6 +1387,13 @@ impl Transport for Endpoints {
         // nothing if it is reached. See `api::Signal`.
         (0, 0)
     }
+
+    fn release(&mut self, _: Acquired) {
+        // There is no pool to give anything back to: `acquire` reserves nothing
+        // here, it only answers whether the FIFO has room, and a block that is
+        // never mixed in is a block the device never sees. Unreachable anyway,
+        // for the reason `publish_events` gives.
+    }
 }
 
 #[cfg(test)]

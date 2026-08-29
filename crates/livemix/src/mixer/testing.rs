@@ -54,6 +54,7 @@ struct FakeOutput {
     published_events: Vec<(u32, Vec<u8>)>,
     event_capacity: usize,
     publishes: usize,
+    releases: usize,
 }
 
 /// A [`Transport`] backed by plain vectors.
@@ -129,6 +130,12 @@ impl Fake {
     /// How many times an output port has been published to.
     pub fn publishes(&self, port: usize) -> usize {
         self.outputs.get(port).map(|o| o.publishes).unwrap_or(0)
+    }
+
+    /// How many buffers this port was handed and gave straight back, which is
+    /// what a cycle with nothing to say does.
+    pub fn releases(&self, port: usize) -> usize {
+        self.outputs.get(port).map(|o| o.releases).unwrap_or(0)
     }
 
     pub fn set_availability(&mut self, port: usize, availability: Availability) {
@@ -271,6 +278,25 @@ impl Transport for Fake {
 
         out.publishes += 1;
         (out.published_events.len(), out.stalled)
+    }
+
+    fn release(&mut self, acquired: Acquired) {
+        let Some(&index) = self.acquired.get(acquired.index()) else {
+            return;
+        };
+
+        let Some(out) = self.outputs.get_mut(index) else {
+            return;
+        };
+
+        // **Emptied, because `published_events` is what the last cycle
+        // published and this cycle published nothing.** Left standing it would
+        // be the cycle *before* last, and a test asking whether a quiet cycle
+        // sent anything would read the answer to a question about an earlier
+        // one. On the real transport this is the peer's slot going untouched:
+        // no new sequence is delivered either way.
+        out.published_events.clear();
+        out.releases += 1;
     }
 }
 
@@ -1541,6 +1567,7 @@ impl Default for FakeOutput {
             // negotiated buffer does in every ordinary cycle.
             event_capacity: usize::MAX,
             publishes: 0,
+            releases: 0,
         }
     }
 }

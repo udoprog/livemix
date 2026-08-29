@@ -288,10 +288,31 @@ pub(super) fn add_port_params(port: &mut Port, rate: u32, signal: Signal) -> Res
         id::ObjectType::PARAM_BUFFERS,
         id::Param::BUFFERS,
         |obj| {
+            // **Three, because two is the number livemix's own pool deadlocks
+            // at.** The default is what decides this, for the reason spelled
+            // out under `SIZE` below: PipeWire fixates a range to its default
+            // and then takes `SPA_MIN` of that (`pw_buffers_negotiate`), so a
+            // default of one contributes the smallest number anybody could ask
+            // for and leaves the count entirely to the peer.
+            //
+            // Two is not enough. An output port parks one buffer in each of the
+            // two async slots, and the only unconditional release is the one
+            // `have_data` performs on the buffer it *displaces* -- which
+            // happens after the next cycle has already tried to acquire. So the
+            // pool turns over only while the peer is also acking, and a peer
+            // that stops acking wedges it: every later cycle finds both buffers
+            // held and counts an `output_xruns`. PipeWire's control mixer stops
+            // acking for exactly one input livemix used to send constantly, an
+            // empty sequence (`spa/plugins/control/mixer.c` skips a sequence it
+            // cannot read a control out of, *before* it writes `NEED_DATA`), so
+            // a MIDI output patched to a device xran on every cycle forever.
+            // The third buffer is the slack that makes the displaced-buffer
+            // release enough on its own; `publish_events` no longer sends the
+            // empty sequence either, and either fix alone would have done it.
             obj.property(id::ParamBuffers::BUFFERS).write_choice(
                 ChoiceType::RANGE,
                 Type::INT,
-                |choice| choice.write((1, 1, 32)),
+                |choice| choice.write((3, 1, 32)),
             )?;
 
             obj.property(id::ParamBuffers::BLOCKS).write(1i32)?;

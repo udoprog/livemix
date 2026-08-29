@@ -166,6 +166,11 @@ impl Transport for Silence {
         // backend a buffer, so this is unreachable in practice.
         (0, 0)
     }
+
+    fn release(&mut self, _: Acquired) {
+        // Unreachable for the reason `publish_events` gives: nothing was ever
+        // handed out to give back.
+    }
 }
 
 #[cfg(test)]

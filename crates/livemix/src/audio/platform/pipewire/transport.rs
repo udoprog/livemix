@@ -347,6 +347,23 @@ impl Transport for PipeWire<'_, '_> {
 
         (published, ob.have_data().stalled)
     }
+
+    fn release(&mut self, acquired: Acquired) {
+        let Some(slot) = self.acquired.get_mut(acquired.index()) else {
+            return;
+        };
+
+        // Dropped rather than handed over, which is what `PortOutputBuffer`'s
+        // `Drop` already means: the buffer returns to the pool and the mix's IO
+        // area is left exactly as the last real publish left it. Leaving the
+        // area alone is the point -- a peer that has not read the previous
+        // block keeps pointing at it, and one that has keeps its `NEED_DATA`,
+        // where a publish of nothing would have overwritten either answer with
+        // a `HAVE_DATA` naming a sequence carrying no messages.
+        if let Some(Taken::Node(ob, _)) = slot.take() {
+            drop(ob);
+        }
+    }
 }
 
 /// The sources feeding one PipeWire input port.

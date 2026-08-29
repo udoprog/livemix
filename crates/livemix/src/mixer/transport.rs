@@ -123,4 +123,16 @@ pub(crate) trait Transport {
 
     /// Hand a finished run of messages back and publish it.
     fn publish_events(&mut self, acquired: Acquired, events: &Events) -> (usize, u32);
+
+    /// Give a buffer back without publishing anything through it.
+    ///
+    /// **A cycle with nothing to say is not a cycle with something empty to
+    /// say.** An audio port always has a block, so it always publishes; a MIDI
+    /// port usually has no messages at all, and an empty `SPA_TYPE_Sequence` is
+    /// not a smaller version of a message -- it is a handover that says nothing
+    /// and that a peer is entitled to ignore. PipeWire's control mixer does
+    /// ignore it, and ignores it *without* marking the slot consumed, so every
+    /// empty publish was a buffer the peer would never hand back. See
+    /// `format::add_port_params`.
+    fn release(&mut self, acquired: Acquired);
 }

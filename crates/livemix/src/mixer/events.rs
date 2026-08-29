@@ -123,10 +123,6 @@ impl Events {
     }
 
     /// Whether this channel has anything to publish.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "read by the output pass once buses carry MIDI")
-    )]
     #[inline]
     pub(crate) fn is_empty(&self) -> bool {
         self.spans.is_empty() && self.carried.is_empty()

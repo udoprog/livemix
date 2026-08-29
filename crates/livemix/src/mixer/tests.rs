@@ -3208,6 +3208,56 @@ fn a_midi_direct_out_carries_its_messages_through_a_cycle() {
     assert!(rig.transport.published_events(0).is_empty());
 }
 
+/// **A MIDI port with nothing to say hands its buffer straight back**, rather
+/// than publishing a sequence carrying no messages.
+///
+/// An empty publish is not free and is not harmless. It costs a buffer out of a
+/// pool that only turns over as fast as the peer acks, and PipeWire's control
+/// mixer does not ack one at all -- it skips a sequence it cannot read a control
+/// out of *before* it writes `NEED_DATA` (`spa/plugins/control/mixer.c`). A MIDI
+/// output patched to a device therefore parked a buffer in each of its two async
+/// slots, never got either back, and counted an `output_xruns` on every cycle
+/// from then on. The quiet cycle is the ordinary one for a MIDI port -- nobody
+/// has pressed anything -- so this is most of them.
+#[test]
+fn a_quiet_midi_output_gives_its_buffer_back() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.publishes(0),
+        0,
+        "a cycle with no messages must not publish an empty sequence"
+    );
+    assert_eq!(
+        rig.transport.releases(0),
+        1,
+        "the buffer it was given must go back to the pool the same cycle"
+    );
+    assert_eq!(
+        rig.mixer.window.output_xruns, 0,
+        "and nothing about a quiet cycle is a fault"
+    );
+
+    // A message turns the publish back on, which is the half that would still
+    // pass if `release` were reached for unconditionally.
+    rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 100])]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(rig.transport.publishes(0), 1);
+    assert_eq!(rig.transport.releases(0), 1);
+    assert_eq!(
+        rig.transport.published_events(0),
+        [(0, vec![0x90, 60, 100])]
+    );
+}
+
 /// **Two sources into one destination interleave by when they happened.**
 #[test]
 fn two_midi_sources_into_one_output_interleave() {
