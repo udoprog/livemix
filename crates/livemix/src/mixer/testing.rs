@@ -53,6 +53,7 @@ struct FakeOutput {
     published: Vec<f32>,
     published_events: Vec<(u32, Vec<u8>)>,
     event_capacity: usize,
+    event_bytes: usize,
     publishes: usize,
     releases: usize,
 }
@@ -94,6 +95,18 @@ impl Fake {
     /// carry can be exercised. Unbounded by default.
     pub fn set_event_capacity(&mut self, port: usize, capacity: usize) {
         entry(&mut self.outputs, port).event_capacity = capacity;
+    }
+
+    /// How many **bytes** of message this port's buffer can serialise in one
+    /// cycle, which is a different limit from how many messages it can hold.
+    ///
+    /// The real transport builds a `SPA_TYPE_Sequence` into a fixed scratch and
+    /// stops at the first message that will not fit it, so a byte budget is the
+    /// bound that actually decides what leaves. Modelling only the count is how
+    /// a transport scratch four times smaller than the mixer's own per-message
+    /// ceiling went unnoticed: no test could express the difference.
+    pub fn set_event_bytes(&mut self, port: usize, bytes: usize) {
+        entry(&mut self.outputs, port).event_bytes = bytes;
     }
 
     /// The messages most recently published to an output port, as offset and
@@ -271,7 +284,27 @@ impl Transport for Fake {
 
         // A whole number of messages off the front, which is what a real buffer
         // takes: there is no representation for half of one.
+        //
+        // **Stopped at the first that will not fit, not skipped over**, in both
+        // budgets -- what follows a message is *later*, and sending it while
+        // holding an earlier one back would reorder the stream. That is the rule
+        // `publish_events` follows against its sequence scratch, and the reason
+        // this models bytes at all: a single message larger than the whole
+        // budget stops the run at zero, which is the case worth being able to
+        // write down.
+        let mut used = 0usize;
+
         for event in events.iter().take(out.event_capacity) {
+            let Some(remaining) = out.event_bytes.checked_sub(used) else {
+                break;
+            };
+
+            if event.data.len() > remaining {
+                break;
+            }
+
+            used += event.data.len();
+
             out.published_events
                 .push((event.offset, event.data.to_vec()));
         }
@@ -1579,6 +1612,7 @@ impl Default for FakeOutput {
             // Everything fits unless a test says otherwise, which is what a
             // negotiated buffer does in every ordinary cycle.
             event_capacity: usize::MAX,
+            event_bytes: usize::MAX,
             publishes: 0,
             releases: 0,
         }

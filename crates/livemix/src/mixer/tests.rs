@@ -3312,6 +3312,108 @@ fn a_quiet_midi_output_gives_its_buffer_back() {
     );
 }
 
+/// **A cycle's messages spill by bytes, not only by count.** What fits goes,
+/// what does not leads the next cycle in the order it happened.
+#[test]
+fn a_midi_output_spills_on_the_byte_budget_it_has() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    // Room for two three-byte messages and not the third.
+    rig.transport.set_event_bytes(0, 6);
+    rig.transport.feed_events(
+        0,
+        0,
+        &[
+            (0, &[0x90, 60, 100]),
+            (16, &[0x90, 64, 100]),
+            (32, &[0x90, 67, 100]),
+        ],
+    );
+
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.published_events(0),
+        [(0, vec![0x90, 60, 100]), (16, vec![0x90, 64, 100])],
+        "the budget takes whole messages off the front, in order"
+    );
+
+    // The third was carried rather than dropped, so nothing is counted lost and
+    // it leads the next cycle.
+    assert_eq!(rig.mixer.window.output_events_dropped, 0);
+
+    rig.transport.feed_events(0, 0, &[]);
+    rig.cycle().expect("cycle");
+
+    assert_eq!(
+        rig.transport.published_events(0),
+        [(0, vec![0x90, 67, 100])],
+        "what did not fit leads the next cycle"
+    );
+}
+
+/// **A message larger than the whole buffer stops the run at nothing, and is
+/// carried rather than dropped — for ever.**
+///
+/// This is the case the rig could not express before: `Fake` modelled how many
+/// messages a buffer holds and never how many bytes, which is why a transport
+/// scratch four times smaller than the mixer's own per-message ceiling went
+/// unnoticed. Written down here as what the mixer *does*, not as what it should
+/// do, because what it does is a head-of-line block that reports itself as
+/// perfect health: nothing is published, everything queued behind the stuck
+/// message waits with it, and `output_events_dropped` never moves because
+/// nothing was dropped.
+///
+/// The transport half of this is fixed — `CONTROL_BUFFER_BYTES` is now sized
+/// above the mixer's ceiling, so livemix cannot do it to itself. The mixer half
+/// is not: a peer that negotiates a buffer smaller than livemix advertised
+/// reaches the same place, and the mixer has no way to tell "the head cannot fit
+/// an empty buffer" from "this cycle could not publish". Both answer zero.
+#[test]
+fn a_message_larger_than_the_buffer_blocks_the_port_rather_than_being_dropped() {
+    let mut rig = Rig::builder()
+        .duration(64)
+        .midi_input()
+        .midi_output()
+        .direct(0, 0)
+        .build();
+
+    rig.transport.set_event_bytes(0, 4);
+
+    let too_large = vec![0xf0u8; 16];
+    rig.transport.feed_events(0, 0, &[(0, &too_large)]);
+    rig.cycle().expect("cycle");
+
+    assert!(
+        rig.transport.published_events(0).is_empty(),
+        "a message that cannot fit an empty buffer publishes nothing"
+    );
+    assert_eq!(
+        rig.mixer.window.output_events_dropped, 0,
+        "and it is not counted lost, because it was carried rather than dropped"
+    );
+
+    // Every later message queues behind it and never leaves either, however many
+    // cycles pass and however small it is.
+    rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 100])]);
+
+    for _ in 0..8 {
+        rig.cycle().expect("cycle");
+    }
+
+    assert!(
+        rig.transport.published_events(0).is_empty(),
+        "the small message behind it is blocked too, which is what makes this a \
+         head-of-line block rather than one lost message"
+    );
+    assert_eq!(rig.mixer.window.output_events_dropped, 0);
+}
+
 /// **Two sources into one destination interleave by when they happened.**
 #[test]
 fn two_midi_sources_into_one_output_interleave() {
