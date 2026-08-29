@@ -53,7 +53,7 @@ pub(crate) use self::capture::{Captures, WantedCapture};
     allow(unused_imports, reason = "awaiting the PipeWire sequence codec")
 )]
 pub(crate) use self::ear::Ear;
-pub(crate) use self::events::{Event, EventSource, Events, carries_events};
+pub(crate) use self::events::{EVENT_BYTES, Event, EventSource, Events, carries_events};
 pub(crate) use self::notes::{MIDI_1_0, Notes, panic_into};
 pub(crate) use self::playback::{Playbacks, WantedPlayback};
 pub(crate) use self::port::{ChannelIndex, DirectOutMix, InputPort, OutputPort};

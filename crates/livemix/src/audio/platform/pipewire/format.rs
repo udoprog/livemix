@@ -21,7 +21,33 @@ pub(super) const WANTED_DEFAULT_RATE: u32 = 48000;
 /// negotiated buffer always holds a whole cycle.
 pub(super) const QUANTUM_LIMIT: u32 = crate::MAX_BLOCK_FRAMES as u32;
 /// How many bytes of sequence a MIDI port advertises room for per cycle.
-pub(super) const CONTROL_BUFFER_BYTES: u32 = 4096;
+///
+/// **It has to cover the largest single message the mixer will accept**, which
+/// is what the assertion below holds it to. At 4096 against a mixer that took
+/// messages up to `EVENT_BYTES`, anything between the two was accepted and then
+/// could never be published: `publish_events` builds the sequence in a fixed
+/// scratch this size, the one oversized message at the head fails to fit, the
+/// run stops there, and `Events::commit` carries the whole lot to the next
+/// cycle -- which does the same thing forever. So the port publishes an empty
+/// sequence every cycle, every message queued behind the stuck one waits with
+/// it, and nothing is *dropped*, so `output_events_dropped` never moves either.
+/// A head-of-line block that reports itself as perfect health.
+///
+/// `Events::push` already means to refuse what can never be sent -- "a message
+/// nothing could ever carry is dropped here rather than at the buffer that
+/// could not hold it" -- and was simply measuring against the wrong buffer.
+/// Sizing this one above the mixer's ceiling is what makes that comment true,
+/// and it leaves the spill for what the spill is for: many small messages in a
+/// cycle, where the tail waiting is right.
+pub(super) const CONTROL_BUFFER_BYTES: u32 = 20480;
+
+// Sized against the mixer's per-message ceiling plus the framing a sequence puts
+// around it: a `SPA_TYPE_Sequence` header and, per message, a control header and
+// a bytes pod. The slack is deliberate -- the exact framing is the pod crate's
+// business and this only has to be comfortably larger than it, in the way
+// `MAX_BLOCK_FRAMES` is asserted against the wire contract rather than derived
+// from it.
+const _: () = assert!(CONTROL_BUFFER_BYTES as usize >= crate::mixer::EVENT_BYTES + 1024);
 
 /// The processing latency livemix adds, in quanta.
 pub(super) const PROCESS_LATENCY_QUANTUM: f32 = 1.0;
