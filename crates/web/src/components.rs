@@ -15,6 +15,10 @@ pub(crate) use api::{ControlAddress, StripControl};
 mod midi_mappings;
 pub(crate) use self::midi_mappings::MidiMappings;
 
+/// What a named Mackie Control control is called, shared by the mapping window
+/// and the traffic window; see the module's own note.
+pub(crate) mod mcu;
+
 /// What MIDI devices this desk knows about, shared by the three windows that
 /// each ask it in their own shape; see the module's own note.
 pub(crate) mod controllers;
@@ -54,6 +58,9 @@ pub(crate) use self::routing::Routing;
 
 mod graph_links;
 pub(crate) use self::graph_links::GraphLinks;
+
+/// What both matrices read the graph through; see the module's own note.
+pub(crate) mod graph;
 
 mod toggle;
 pub(crate) use self::toggle::Toggle;
