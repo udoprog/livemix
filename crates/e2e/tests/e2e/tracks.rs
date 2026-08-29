@@ -1056,7 +1056,6 @@ const TAKE_END: &str = "[data-test='take-end']";
 /// The press that cuts the selected takes at the playhead, and the ruler the
 /// playhead is put somewhere by.
 const CUT: &str = "[data-test='cut']";
-const RULER: &str = ".tracks-ruler";
 
 /// **Wait for every take on screen to be drawing a summary across the whole of
 /// itself**, rather than the bar that stands in for one.
