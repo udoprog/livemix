@@ -566,6 +566,16 @@ pub(crate) struct Props {
     pub(crate) onwebsocketerror: Callback<ws::Error>,
 }
 
+impl Props {
+    /// The port one axis is narrowed to, empty where it is not narrowed.
+    fn filter(&self, axis: RoutingAxis) -> PortId {
+        match axis {
+            RoutingAxis::From => self.filter_from,
+            RoutingAxis::To => self.filter_to,
+        }
+    }
+}
+
 pub(crate) struct Routing {
     global: Global,
     _global_handle: ContextHandle<Global>,
@@ -1309,15 +1319,9 @@ impl Routing {
 
         // Which side of the graph a port stands on: livemix's inputs are
         // sources and its outputs are destinations.
-        let own = match axis {
-            RoutingAxis::From => Direction::Input,
-            RoutingAxis::To => Direction::Output,
-        };
+        let own = axis.desk();
 
-        let filter = match axis {
-            RoutingAxis::From => props.filter_from,
-            RoutingAxis::To => props.filter_to,
-        };
+        let filter = props.filter(axis);
 
         let port_run = |port: &Port, direction: Direction| {
             let host = ChainHost::Port { id: port.id };
@@ -1490,13 +1494,7 @@ impl Routing {
             return Vec::new();
         }
 
-        // The side of the machine this axis meets, which is the opposite of the
-        // side of the desk it is: livemix captures from what a device puts out,
-        // and plays into what a device takes in.
-        let wanted = match axis {
-            RoutingAxis::From => Direction::Output,
-            RoutingAxis::To => Direction::Input,
-        };
+        let wanted = axis.machine();
 
         let mut by_node: BTreeMap<GlobalId, Vec<&GraphPort>> = BTreeMap::new();
 
@@ -2785,14 +2783,9 @@ impl Routing {
         // A narrowing to a bus or to an effect is about neither axis, since both
         // stand on both, so it is offered with the rows: a row head is what the
         // matrix is read across from.
-        let narrowed = match axis {
-            RoutingAxis::From => {
-                !props.filter_from.is_empty()
-                    || props.filter_bus.is_some()
-                    || props.filter_effect.is_some()
-            }
-            RoutingAxis::To => !props.filter_to.is_empty(),
-        };
+        let narrowed = !props.filter(axis).is_empty()
+            || (matches!(axis, RoutingAxis::From)
+                && (props.filter_bus.is_some() || props.filter_effect.is_some()));
 
         // A glyph and no word, where the toggles beside it wear both: those are
         // states and say which they hold, this is an act and happens once.
@@ -2938,7 +2931,7 @@ impl Routing {
             return Html::default();
         };
 
-        let direction = axis.direction();
+        let direction = axis.desk();
 
         // **Resolved at the call, not passed as a key.** The l10n suite reads
         // the keys the code asks for out of the source and can only see a

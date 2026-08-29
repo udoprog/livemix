@@ -65,6 +65,14 @@ pub(crate) struct RoutingFilter {
 
 /// Which side of the routing matrix a filter is about: what runs down the left,
 /// or what runs across the top.
+///
+/// **The matrix is read from inputs to outputs**: a row is a `From` and a column
+/// is a `To`, and that is this desk's input side and its output side. The
+/// machine facing it is the other way round — livemix captures from what a
+/// device puts out and plays into what one takes in — so the rows are the input
+/// axis while the device run leading them is an output in graph terms. `desk`
+/// and `machine` are the two halves of that rule, and everything needing it
+/// reads one of them rather than restating the mapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RoutingAxis {
     From,
@@ -80,12 +88,18 @@ impl RoutingAxis {
         }
     }
 
-    /// Which side of the desk this axis is.
-    pub(crate) fn direction(self) -> api::Direction {
+    /// The side of this desk the axis stands on.
+    pub(crate) fn desk(self) -> api::Direction {
         match self {
             RoutingAxis::From => api::Direction::Input,
             RoutingAxis::To => api::Direction::Output,
         }
+    }
+
+    /// The side of the machine the axis meets, which is the side of the desk it
+    /// is not.
+    pub(crate) fn machine(self) -> api::Direction {
+        self.desk().opposite()
     }
 }
 
