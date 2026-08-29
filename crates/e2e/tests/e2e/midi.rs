@@ -1059,9 +1059,10 @@ pub async fn midi_ports_are_their_own_rows_and_can_be_filtered_to(
     driver.find_one_by(SIGNALS_AUDIO).await?.click().await?;
 
     driver
-        .wait_until("a MIDI bridge to survive the audio side going", async || {
-            Ok(driver.find_all(By::Css(SOURCE_ROW)).await?.len() == all)
-        })
+        .wait_until(
+            "a MIDI bridge to survive the audio side going",
+            async || Ok(driver.find_all(By::Css(SOURCE_ROW)).await?.len() == all),
+        )
         .await?;
 
     // Audio back on and MIDI off, which takes every one of them: the filter

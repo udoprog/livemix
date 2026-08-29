@@ -1296,21 +1296,22 @@ impl Session {
 
         let mut ports = Vec::new();
 
-        let mut port = |id: u32, node: api::GlobalId, direction, group: &str, name: String, alias: String| {
-            ports.push(api::GraphPort {
-                id: api::GlobalId::new(id),
-                node,
-                direction,
-                props: [
-                    ("format.dsp".to_owned(), "8 bit raw midi".to_owned()),
-                    ("port.group".to_owned(), group.to_owned()),
-                    ("port.name".to_owned(), name),
-                    ("port.alias".to_owned(), alias),
-                ]
-                .into_iter()
-                .collect(),
-            });
-        };
+        let mut port =
+            |id: u32, node: api::GlobalId, direction, group: &str, name: String, alias: String| {
+                ports.push(api::GraphPort {
+                    id: api::GlobalId::new(id),
+                    node,
+                    direction,
+                    props: [
+                        ("format.dsp".to_owned(), "8 bit raw midi".to_owned()),
+                        ("port.group".to_owned(), group.to_owned()),
+                        ("port.name".to_owned(), name),
+                        ("port.alias".to_owned(), alias),
+                    ]
+                    .into_iter()
+                    .collect(),
+                });
+            };
 
         // Both directions of each endpoint, since one alias covers the pair and
         // that is what lets one rule reach a controller both ways.
@@ -1318,7 +1319,12 @@ impl Session {
 
         for (host, group, device, endpoints) in [
             (node.id, "client_14", Self::THROUGH, &["Port-0"][..]),
-            (node.id, "client_28", Self::KEYBOARD, &["MIDI", "MCU/HUI"][..]),
+            (
+                node.id,
+                "client_28",
+                Self::KEYBOARD,
+                &["MIDI", "MCU/HUI"][..],
+            ),
             // The synth's one endpoint, on a node of its own. One run, one
             // line, nothing to open.
             (solo.id, "client_31", Self::SYNTH, &["MIDI"][..]),
