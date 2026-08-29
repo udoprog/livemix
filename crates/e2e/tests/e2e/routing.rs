@@ -313,6 +313,81 @@ const BAR_IN_MATRIX: &str = "[data-test='routing-matrix'] [data-test='routing-fi
 const AXIS_IN_BAR: &str = "[data-test='routing-filter-bar'] [data-test='routing-axis']";
 const DEVICES_IN_BAR: &str = "[data-test='routing-filter-bar'] [data-test='routing-from-devices']";
 
+/// The devices switch on each axis, and the two signal switches that now ride
+/// with it. Scoped to their own group where the claim is about grouping, bare
+/// where it is about presence.
+/// `TO_DEVICES` is not here: it is declared with the kind switches above, which
+/// is the run it belongs to.
+const FROM_DEVICES: &str = "[data-test='routing-from-devices']";
+const FROM_AUDIO: &str = "[data-test='routing-from-audio']";
+const FROM_MIDI: &str = "[data-test='routing-from-midi']";
+const TO_AUDIO: &str = "[data-test='routing-to-audio']";
+
+/// The signal switches inside the group for their own axis, which is where the
+/// request puts them: beside the devices switch rather than at the end of a run.
+const FROM_AUDIO_IN_GROUP: &str =
+    "[data-test='routing-filters'][data-axis='from'] [data-test='routing-from-audio']";
+const FROM_MIDI_IN_GROUP: &str =
+    "[data-test='routing-filters'][data-axis='from'] [data-test='routing-from-midi']";
+
+/// **The signal switches are the devices switch's, and go when it goes.**
+///
+/// What they narrow is what a device's endpoints carry, so a bar not showing
+/// devices has no line for them to decide. They are drawn beside `Dev` and only
+/// while it is on.
+///
+/// **The cost is deliberate and is asserted here rather than worked around.**
+/// With devices hidden there is no way left to hide the audio half of a desk
+/// carrying both, and on a desk with nothing plugged in the pair cannot be
+/// reached at all. That was put to the user with the cost stated and chosen, so
+/// a later reader finding this surprising should read it as the decision it is
+/// and not as an oversight to patch.
+#[tracing::instrument(skip_all)]
+pub async fn the_signal_switches_ride_with_the_devices_switch(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_ports(driver, 1, 1).await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    // A window nobody has narrowed shows every kind, so both switches are here
+    // and both are in the group for their own axis.
+    driver.wait_count(FROM_AUDIO, 1).await?;
+    driver.wait_count(FROM_MIDI, 1).await?;
+    driver.wait_count(FROM_AUDIO_IN_GROUP, 1).await?;
+    driver.wait_count(FROM_MIDI_IN_GROUP, 1).await?;
+
+    // **Devices off takes them with it.** This is the whole of the change: the
+    // pair is not a run of its own any more, it is part of what `Dev` draws.
+    driver.press_nth(FROM_DEVICES, 0).await?;
+    driver.wait_count(FROM_AUDIO, 0).await?;
+    driver.wait_count(FROM_MIDI, 0).await?;
+
+    // And it is one axis that lost them. The far side keeps its own pair, which
+    // is what says these follow the devices switch *of their own side* rather
+    // than a state the window holds once.
+    driver.wait_count(TO_AUDIO, 1).await?;
+
+    // Back on, and back with it: nothing about the pair was forgotten while it
+    // was not being drawn.
+    driver.press_nth(FROM_DEVICES, 0).await?;
+    driver.wait_count(FROM_AUDIO, 1).await?;
+    driver.wait_count(FROM_MIDI, 1).await?;
+
+    // The far axis answers the same way round, so this is a rule about a group
+    // and not something written into the `From` one.
+    driver.press_nth(TO_DEVICES, 0).await?;
+    driver.wait_count(TO_AUDIO, 0).await?;
+    driver.wait_count(FROM_AUDIO, 1).await?;
+
+    driver.snapshot("routing-signal-with-devices").await?;
+
+    Ok(())
+}
+
 /// **The switches stand over the matrix and the words they left stand on it.**
 ///
 /// Every other filter test presses a switch and reads what the grid does, which

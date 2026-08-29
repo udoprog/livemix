@@ -2902,6 +2902,38 @@ impl Routing {
             }
         };
 
+        // **The signal switches belong to the devices switch and are drawn with
+        // it.** They were a run of their own after every kind, so `Aud` and
+        // `MIDI` stood at the far end of the bar from `Dev` with three unrelated
+        // switches between — and what they narrow is what a *device's* endpoints
+        // carry. Beside `Dev` they read as the question they are: which half of
+        // the machine is worth showing.
+        //
+        // **And they go when it goes.** A bar not showing devices has no line
+        // for a signal to decide, so the two switches would sit there answering
+        // about nothing.
+        //
+        // The cost of that was put to the user and taken: a desk running a MIDI
+        // bus beside audio ones can no longer hide the audio half without hiding
+        // its devices too, and on a desk with nothing plugged in the switches
+        // cannot be reached at all. That is the arrangement they chose with the
+        // cost in front of them, so there is no fallback here on purpose.
+        //
+        // **Asked of `showing` and not of `shows`.** `shows` is the answer the
+        // user stored; `showing` is whether the switch is on the bar at all,
+        // which is the stored answer *and* the offering together. The claim
+        // being made here is about what is on screen beside the pair, so it is
+        // the drawn state it has to read. The two agree today, `Devices` being
+        // reachable on either axis — but read from `shows` this would one day
+        // draw the pair beside a devices switch that is not there, which is the
+        // defect this arrangement exists to avoid, one axis over.
+        let signals = |which: RoutingKind| {
+            let carry =
+                matches!(which, RoutingKind::Devices) && showing(kinds, axis, RoutingKind::Devices);
+
+            carry.then(|| html! { <>{for RoutingSignal::ALL.into_iter().map(&signal)}</> })
+        };
+
         // **The way back out of a narrowing, at the head of the axis it
         // emptied.** A routing window is narrowed by a press on a name *in the
         // grid* — a run's own name, or a line menu's "only this" — and the one
@@ -2953,11 +2985,17 @@ impl Routing {
             >
                 <span class="matrix-filter-group-name">{self.l10n.text(name)}</span>
 
+                // One run, in the order `RoutingKind::ALL` names, of the kinds
+                // this axis offers — and the signal switches fall in behind the
+                // kind they belong to rather than standing as a second run after
+                // all of them.
                 {for RoutingKind::ALL
                     .into_iter()
                     .filter(|&which| offered(axis, which))
-                    .map(kind)}
-                {for RoutingSignal::ALL.into_iter().map(signal)}
+                    .map(|which| html! {
+                        <>{kind(which)}{signals(which)}</>
+                    })}
+
                 {clear}
             </div>
         }
