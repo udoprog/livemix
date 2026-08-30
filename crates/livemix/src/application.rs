@@ -137,7 +137,7 @@ impl Stopping {
     }
 
     /// Resolves once somebody has asked, saying which way.
-    async fn asked(&self) -> Exit {
+    pub(crate) async fn asked(&self) -> Exit {
         let mut receiver = self.inner.subscribe();
 
         // The sender is owned here, so it outlives the wait and the only way
@@ -1051,6 +1051,19 @@ where
                 },
             }
         }
+
+        // **Whatever ended the loop, say so through `Stopping`.**
+        //
+        // Only one of the three arms above came through it, so anything waiting
+        // on it was waiting on the client asking - and on every other path,
+        // including the one every test takes, it was waiting for ever. That made
+        // `Stopping` mean "a client asked" rather than what it is named for,
+        // which is this run ending, and it left an open websocket with no way to
+        // learn the desk was going; see `web::handler`.
+        //
+        // Idempotent: the arm that got here by being asked has already set it,
+        // and `ask` keeps the first answer.
+        stopping.ask(exit);
 
         if !audio.is_empty() {
             tracing::info!("Waiting for audio backend to finish");

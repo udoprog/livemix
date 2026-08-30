@@ -1470,6 +1470,11 @@ async fn handler(
         // until the format is negotiated: `connect` sends the hello and flushes the
         // reply before handing back a `Server`, so no body can be broadcast that
         // the client cannot decode — which a dynamic `musli::value::Value` needs.
+        // Kept as well as handed on: the handler uses it to *ask* for a
+        // restart, and the loop below waits on it to hear that one has been
+        // asked for by anybody.
+        let ending = stopping.clone();
+
         let mut server = axum08::server(
             socket,
             MyHandler {
@@ -1696,6 +1701,15 @@ async fn handler(
                 }
                 result = server.run() => {
                     result?;
+                    break;
+                }
+                // **A socket ends when the desk does.** Nothing else in here
+                // says so: a connection is driven by its own traffic, so one
+                // that nobody is typing at outlives the run that served it and
+                // is left to die with the process. That is a restart waiting on
+                // a page nobody is looking at, and under a test it is a run that
+                // never returns; see `TODO.md` on the `crates/cli` hang.
+                _ = ending.asked() => {
                     break;
                 }
             }
