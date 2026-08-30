@@ -93,7 +93,24 @@ impl Cache {
         // see. A take longer than the view is drawn through a hole, and sending
         // the whole of it at a resolution chosen for that hole is the one thing
         // the levels exist to avoid.
-        let end = end.min(start.saturating_add(to));
+        //
+        // **Counted from where the take starts, not from the bucket it starts
+        // inside.** `to` is the lane's own count of the take's buckets, and
+        // `start` is rounded *down* to a boundary the take may begin after -- so
+        // adding one to the other stopped up to a bucket short of the end for
+        // every take whose offset is not a whole number of buckets. Rounded
+        // outwards for the same reason `end` above is, and the two now agree
+        // about where the take begins.
+        //
+        // Saturating throughout: `to` is `usize::MAX` where the lane wants the
+        // whole take, which is a count of buckets rather than a number to
+        // multiply out.
+        let clamp = placement
+            .offset
+            .saturating_add((to as u64).saturating_mul(bucket))
+            .div_ceil(bucket) as usize;
+
+        let end = end.min(clamp);
 
         let (min, max) = peaks.slice(level, start + from, end);
 
@@ -286,6 +303,83 @@ mod tests {
                 covered >= offset + placement.len,
                 "a take at offset {offset} ending at {} is drawn only as far as {covered}",
                 offset + placement.len
+            );
+        }
+    }
+
+    /// **A take is answered to its last frame when the lane clamps the window
+    /// too**, which is every real request: `to` is `usize::MAX` only in the test
+    /// above.
+    ///
+    /// The clamp added the lane's count to `start`, and the two are counted from
+    /// different places. `start` is the bucket the take *begins inside*, rounded
+    /// down, so it sits up to a bucket before the take does; the lane's `to`
+    /// counts buckets from where the take actually starts. Adding one to the
+    /// other therefore stopped up to a bucket short of the end -- for every take
+    /// whose offset is not a whole number of buckets, which is every take that
+    /// has been cut or had an edge pulled.
+    ///
+    /// It is the same "round both ends outwards" rule `end` already keeps, and
+    /// the drawing shows the shortfall as a stretch of the take with no points
+    /// on it at all: `waveform::drawn_buckets` stops at the buckets it holds.
+    #[tokio::test]
+    async fn a_window_reaches_the_end_when_the_lane_clamps_it() {
+        use crate::storage::{Memory, Storage};
+        use crate::tracks::file::{self, PeakWriter};
+
+        const RATE: u64 = 44_100;
+        const DIRECTORY: &str = "/takes";
+        const STEM: &str = "20260830T120000-2f";
+
+        let mut writer = PeakWriter::new(1);
+
+        for frame in 0..RATE {
+            let ramp = ((frame % 2_000) as f32 / 1_000.0) - 1.0;
+            writer.push(&[ramp]);
+        }
+
+        let peaks = writer.finish();
+
+        let memory = Memory::new();
+        let directory = Path::new(DIRECTORY);
+
+        file::store_peaks(&memory, directory, STEM, &peaks).expect("a summary");
+
+        let storage: Arc<dyn Storage> = Arc::new(memory);
+        let cache = Cache::default();
+
+        // The bucket a lane asks at, and the count it asks with: `Tracks::ask_for`
+        // measures the take's own frames, so this is that arithmetic and not a
+        // number chosen to fail.
+        let want = 512u32;
+        let stride = u64::from(want);
+
+        for offset in [0u64, 1, 63, 64, 65, 1_000, 4_097] {
+            let len = RATE - offset;
+
+            let placement = crate::shared::Placement {
+                file: file::wav_name(STEM),
+                format: api::SampleFormat::Float32,
+                offset,
+                len,
+                recording: false,
+            };
+
+            let to = len.div_ceil(stride) as usize;
+
+            let window = cache
+                .window(storage.clone(), directory, &placement, want, 0, to)
+                .await
+                .expect("a window");
+
+            let covered = window.origin + (window.min.len() as u64 * u64::from(window.bucket));
+
+            assert!(
+                covered >= offset + len,
+                "a take at offset {offset} ending at {} is drawn only as far as \
+                 {covered}, so {} frames of it have no points at all",
+                offset + len,
+                (offset + len).saturating_sub(covered)
             );
         }
     }

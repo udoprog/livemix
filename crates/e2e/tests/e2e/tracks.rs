@@ -1236,14 +1236,17 @@ fn bare_tail(points: &str) -> bool {
 
     let (first, last) = reach(points);
 
-    // One column, plus a little: the width between two columns' starts, or the
-    // whole box where there is only one column to measure with.
+    // One column, and barely more: a column's `x` is where it *begins*, so a
+    // complete drawing legitimately stops one column short of 100 and no
+    // further. The slack was a column and a half, which is precisely what hid a
+    // window falling one bucket short of the take's end -- the fault this
+    // measurement exists to catch. See `tracks::peaks::Cache::window`.
     let width = match columns > 1 {
         true => (last - first) / (columns - 1) as f64,
         false => 100.0,
     };
 
-    let slack = width * 1.5;
+    let slack = width * 1.05;
 
     first > slack || last < 100.0 - slack
 }
