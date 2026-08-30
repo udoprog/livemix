@@ -716,8 +716,8 @@ impl Props {
             to: self.filter_to,
             effect: self.filter_effect,
             // A press inside the matrix narrows what is drawn; it does not throw
-            // the switches the bar beside it draws. See `RoutingFilter::signal`.
-            signal: None,
+            // the switches the bar beside it draws. See `RoutingFilter::seed`.
+            seed: None,
         }
     }
 }

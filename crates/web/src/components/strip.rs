@@ -2,7 +2,7 @@
 
 use api::{
     BusId, ChainHost, ChannelMap, ControlStrip, ControlTarget, DcaId, DcaTarget, Direction,
-    Insertion, PluginId, PluginKind, Polarity, PortId, Style, Transfer,
+    Insertion, PluginId, PluginKind, Polarity, PortId, Signal, Style, Transfer,
 };
 use wasm_bindgen::UnwrapThrowExt;
 use yew::prelude::*;
@@ -17,7 +17,10 @@ use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
 use crate::state::{BusInput, Change, Fader, Listener};
-use crate::ui::{Carry, ContextMenu, OpenWindows, Over, RoutingFilter, RulesFilter, WindowKind};
+use crate::ui::{
+    Carry, ContextMenu, OpenWindows, Over, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind,
+    RoutingSignal, RulesFilter, WindowKind,
+};
 use crate::wheel::Notch;
 
 const MAX: u32 = gain::FADER_MAX;
@@ -178,29 +181,27 @@ impl StripTarget {
         }
     }
 
-    /// The window saying where this strip is *wired*, or `None` for one with no
-    /// wiring of its own to show.
+    /// **The end of the desk this strip's routing presses pin**, or `None` for
+    /// a strip with no wiring of its own to show. See [`Wired`].
     #[inline]
-    fn routes(self) -> Option<WindowKind> {
+    fn wired(self) -> Option<Wired> {
         match self {
-            StripTarget::Port(direction, id) => {
-                Some(WindowKind::Routing(RoutingFilter::port(direction, id)))
-            }
-            StripTarget::Send(_, port) => Some(WindowKind::Routing(RoutingFilter::port(
-                Direction::Input,
-                port,
-            ))),
-            StripTarget::Bus(id) => Some(WindowKind::Routing(RoutingFilter::bus(id))),
+            StripTarget::Port(direction, id) => Some(Wired::Port(direction, id)),
+            // A send is one port's way into one bus, and the end a hand is
+            // asking about there is the port.
+            StripTarget::Send(_, port) => Some(Wired::Port(Direction::Input, port)),
+            StripTarget::Bus(id) => Some(Wired::Bus(id)),
+            // Nothing passes through a DCA, so there is nothing wired.
             StripTarget::Dca(_) => None,
             // A route's wiring is the far end's, which is where everything else
             // about it already points.
             StripTarget::BusOut(bus, port, flow) => Some(match flow {
-                Flow::Sends => WindowKind::Routing(RoutingFilter::port(Direction::Output, port)),
-                Flow::Receives => WindowKind::Routing(RoutingFilter::bus(bus)),
+                Flow::Sends => Wired::Port(Direction::Output, port),
+                Flow::Receives => Wired::Bus(bus),
             }),
             StripTarget::Direct(from, to, flow) => Some(match flow {
-                Flow::Sends => WindowKind::Routing(RoutingFilter::port(Direction::Output, to)),
-                Flow::Receives => WindowKind::Routing(RoutingFilter::port(Direction::Input, from)),
+                Flow::Sends => Wired::Port(Direction::Output, to),
+                Flow::Receives => Wired::Port(Direction::Input, from),
             }),
         }
     }
@@ -254,6 +255,76 @@ impl StripTarget {
     }
 }
 
+/// **One end of the desk a strip's routing presses pin**, which is a port on a
+/// side of it or a bus. Everything else a strip can be - a send, a route, a DCA
+/// - is either one of these seen from another angle or has no wiring at all.
+///
+/// The two questions are asked of the end and not of the strip, so a route
+/// strip and the port it names open the same pair of windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wired {
+    Port(Direction, PortId),
+    Bus(BusId),
+}
+
+impl Wired {
+    /// **What the matrix shows when this end is asked where it is wired**, one
+    /// axis at a time: the end pinned on `axis`, and opposite it only the kinds
+    /// the model lets it meet.
+    ///
+    /// `axis` is the question rather than the thing: `To` is what feeds this
+    /// end, `From` is what it feeds. The pairs come straight off `Crossing::of`.
+    /// The machine feeds an input and an output feeds the machine, an input
+    /// feeds buses and outputs, and a bus feeds outputs, so a press never opens
+    /// a grid whose other side is nothing but voids.
+    ///
+    /// `signal` is the end's own, and narrows the machine to the half of it
+    /// that could carry this: an audio port has no use for the MIDI devices.
+    fn matrix(self, axis: RoutingAxis, signal: Signal) -> RoutingFilter {
+        let ports = RoutingKind::Ports(Direction::Input);
+        let outputs = RoutingKind::Ports(Direction::Output);
+        let carried = RoutingSignal::of(signal);
+
+        let (end, pinned, facing, carrying) = match (self, axis) {
+            (Wired::Port(Direction::Input, id), RoutingAxis::To) => (
+                RoutingEnd::port(id),
+                ports,
+                &[RoutingKind::Devices][..],
+                Some(carried),
+            ),
+            (Wired::Port(Direction::Input, id), RoutingAxis::From) => (
+                RoutingEnd::port(id),
+                ports,
+                &[RoutingKind::Buses, outputs][..],
+                None,
+            ),
+            (Wired::Port(Direction::Output, id), RoutingAxis::To) => (
+                RoutingEnd::port(id),
+                outputs,
+                &[ports, RoutingKind::Buses][..],
+                None,
+            ),
+            (Wired::Port(Direction::Output, id), RoutingAxis::From) => (
+                RoutingEnd::port(id),
+                outputs,
+                &[RoutingKind::Devices][..],
+                Some(carried),
+            ),
+            (Wired::Bus(id), RoutingAxis::To) => {
+                (RoutingEnd::Bus(id), RoutingKind::Buses, &[ports][..], None)
+            }
+            (Wired::Bus(id), RoutingAxis::From) => (
+                RoutingEnd::Bus(id),
+                RoutingKind::Buses,
+                &[outputs][..],
+                None,
+            ),
+        };
+
+        RoutingFilter::wiring(axis, end, pinned, facing, carrying)
+    }
+}
+
 pub(crate) enum Msg {
     PortsChanged(Change<PortId>),
     BusesChanged(Change<BusId>),
@@ -274,7 +345,7 @@ pub(crate) enum Msg {
     ToggleRecord,
     SetMeter(Insertion),
     OpenConfig,
-    OpenRoutes,
+    OpenRoutes(RoutingAxis),
     OpenRules,
     OpenRaw,
     ShowRoutes(Flow),
@@ -813,7 +884,8 @@ struct Presses {
     dismiss_remove: Callback<()>,
     confirm_remove: Callback<()>,
     config: Callback<MouseEvent>,
-    routes: Callback<MouseEvent>,
+    routes_in: Callback<MouseEvent>,
+    routes_out: Callback<MouseEvent>,
     rules: Callback<MouseEvent>,
     raw: Callback<MouseEvent>,
     receives: Callback<MouseEvent>,
@@ -849,7 +921,8 @@ impl Presses {
             dismiss_remove: link.callback(|()| Msg::ArmRemove(false)),
             confirm_remove: link.callback(|()| Msg::ConfirmRemove),
             config: link.callback(|_: MouseEvent| Msg::OpenConfig),
-            routes: link.callback(|_: MouseEvent| Msg::OpenRoutes),
+            routes_in: link.callback(|_: MouseEvent| Msg::OpenRoutes(RoutingAxis::To)),
+            routes_out: link.callback(|_: MouseEvent| Msg::OpenRoutes(RoutingAxis::From)),
             rules: link.callback(|_: MouseEvent| Msg::OpenRules),
             raw: link.callback(|_: MouseEvent| Msg::OpenRaw),
             receives: link.callback(|_: MouseEvent| Msg::ShowRoutes(Flow::Receives)),
@@ -895,6 +968,30 @@ impl Presses {
 }
 
 impl Strip {
+    /// **The matrix one of this strip's two routing presses opens**, or `None`
+    /// where the strip has no wiring of its own. See [`Wired::matrix`].
+    ///
+    /// The signal is read off the end the press pins rather than off the strip:
+    /// a route strip stands for a crossing and pins the far end, so its own
+    /// look answers for the wrong thing.
+    fn wiring(&self, target: StripTarget, axis: RoutingAxis) -> Option<WindowKind> {
+        let wired = target.wired()?;
+
+        let signal = match wired {
+            Wired::Port(_, id) => self
+                .global
+                .ports()
+                .borrow()
+                .get(&id)
+                .map(|port| port.signal),
+            Wired::Bus(id) => self.global.buses().borrow().get(&id).map(|bus| bus.signal),
+        };
+
+        Some(WindowKind::Routing(
+            wired.matrix(axis, signal.unwrap_or(Signal::Audio)),
+        ))
+    }
+
     /// Read what this strip draws again, reporting whether anything came out
     /// different.
     fn reread(&mut self, ctx: &Context<Self>) -> bool {
@@ -1249,11 +1346,11 @@ impl Component for Strip {
                 self.menu_open = false;
                 true
             }
-            Msg::OpenRoutes => {
+            Msg::OpenRoutes(axis) => {
                 // Opens rather than toggles: pressing it on a different strip is
                 // asking to see that strip's wiring, and a window already up on
                 // another strip's is not an answer to that.
-                if let Some(window) = target.routes() {
+                if let Some(window) = self.wiring(target, axis) {
                     self.windows.show(window);
                 }
 
@@ -1675,16 +1772,50 @@ impl Component for Strip {
         )
         .render();
 
-        let routes = target.routes().map(|window| {
-            MenuRow::new(
-                "routes",
-                window.icon(),
-                self.l10n.text("strip-routes"),
-                self.l10n.text("strip-routes-name"),
-                presses.routes.clone(),
-            )
-            .render()
-        });
+        // **Two presses and not one, because "where is this wired" is two
+        // questions** - what feeds this end and what it feeds - and the matrix
+        // answers them on opposite axes. One press opened the grid with the
+        // strip pinned on whichever axis it happened to stand on, leaving the
+        // other question to be asked by hand.
+        //
+        // They wear the arrows a controller's own two presses wear, in the same
+        // order: what arrives, then what leaves. The rows under them open a
+        // mixer of the same two sides rather than the wiring, which is the
+        // question these cannot answer - what feeds an input is out in the
+        // graph, and only the matrix draws that.
+        let wiring = |axis: RoutingAxis| {
+            let (test, icon, hint, name) = match axis {
+                RoutingAxis::To => (
+                    "routes-in",
+                    "arrow-right-end-on-rectangle",
+                    "strip-routes-in",
+                    "strip-routes-in-name",
+                ),
+                RoutingAxis::From => (
+                    "routes-out",
+                    "arrow-right-start-on-rectangle",
+                    "strip-routes-out",
+                    "strip-routes-out-name",
+                ),
+            };
+
+            self.wiring(target, axis).map(|_| {
+                MenuRow::new(
+                    test,
+                    icon,
+                    self.l10n.text(hint),
+                    self.l10n.text(name),
+                    match axis {
+                        RoutingAxis::To => presses.routes_in.clone(),
+                        RoutingAxis::From => presses.routes_out.clone(),
+                    },
+                )
+                .render()
+            })
+        };
+
+        let routes_in = wiring(RoutingAxis::To);
+        let routes_out = wiring(RoutingAxis::From);
 
         // And the rules behind those links, under the button that shows the links:
         // what a port is wired to now, and what it asks to be wired to. A rule
@@ -2406,7 +2537,8 @@ impl Component for Strip {
                     // above it to be told apart from.
                     <menu-group>
                         {config}
-                        {for routes}
+                        {for routes_in}
+                        {for routes_out}
                         {for rules}
                         {for receives}
                         {for sends}

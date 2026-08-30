@@ -287,6 +287,7 @@ const FROM_FEEDBACK: &str = "[data-test='routing-from-feedback']";
 const TO_INPUTS: &str = "[data-test='routing-to-inputs']";
 const TO_OUTPUTS: &str = "[data-test='routing-to-outputs']";
 const TO_BUSES: &str = "[data-test='routing-to-buses']";
+const TO_CONTROL: &str = "[data-test='routing-to-control']";
 const TO_DEVICES: &str = "[data-test='routing-to-devices']";
 
 /// The `Filters` section over the matrix, and the two groups in it: one per
@@ -1954,6 +1955,18 @@ pub async fn the_control_and_feedback_presses_pin_the_controllers_port(
         )
         .await?;
 
+    // **And the bar says the same thing the grid does.** The MIDI half of the
+    // machine is what a controller is wired from, and it is asked for on the
+    // axis the machine stands on. The pinned axis is asked about the control
+    // port instead: it draws no devices at all, so a signal switch on over it
+    // named a filter the window was not applying.
+    switch(driver, FROM_MIDI, true).await?;
+    switch(driver, FROM_AUDIO, false).await?;
+    switch(driver, FROM_BUSES, false).await?;
+    switch(driver, TO_CONTROL, true).await?;
+    switch(driver, TO_MIDI, false).await?;
+    switch(driver, TO_AUDIO, false).await?;
+
     // **Set feedback device**, which is the mirror: livemix's output pinned
     // down the side, the machine's inputs across the top.
     driver.press_nth(TO_CLEAR, 0).await?;
@@ -1972,6 +1985,331 @@ pub async fn the_control_and_feedback_presses_pin_the_controllers_port(
                 Ok(rows == 1 && devices > 0)
             },
         )
+        .await?;
+
+    // The mirror of the pair above, and the case the bar got wrong: the rows
+    // are the controller's feedback port, so the feedback switch is what is on
+    // down that side and neither signal is.
+    switch(driver, FROM_FEEDBACK, true).await?;
+    switch(driver, FROM_MIDI, false).await?;
+    switch(driver, FROM_AUDIO, false).await?;
+    switch(driver, FROM_BUSES, false).await?;
+    switch(driver, TO_MIDI, true).await?;
+    switch(driver, TO_AUDIO, false).await?;
+    switch(driver, TO_BUSES, false).await?;
+
+    Ok(())
+}
+
+/// The two rows in a strip's menu that open the matrix. One question per axis:
+/// what feeds this end, and what it feeds.
+const ROUTES_IN: &str = "routes-in";
+const ROUTES_OUT: &str = "routes-out";
+const PORT_MENU_BUTTON: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+const BUS_MENU_BUTTON: &str = "strip[data-target-type='bus'] [data-test='strip-menu']";
+
+/// The way to put the window away between two presses, so the second press is
+/// made on a mixer nothing is standing over.
+///
+/// Matched on the front of the key rather than the whole of it: a routing
+/// window is keyed by what it is narrowed to (`routing:<from>:<to>`), so the
+/// bare word names only the window nobody has narrowed.
+const ROUTING_CLOSE: &str = "[data-window^='routing'] [data-test='window-close']";
+
+/// One of this desk's ports on the axis it is drawn on, which is what tells a
+/// side showing the desk from a side showing the machine.
+const FROM_PORT_LINE: &str = "[data-test='routing-line'][data-axis='from'][data-kind='port']";
+const TO_PORT_LINE: &str = "[data-test='routing-line'][data-axis='to'][data-kind='port']";
+
+/// The MIDI switch on the columns. Its three fellows were already here; this
+/// side had never been asked about, the machine having only ever been down the
+/// side.
+const TO_MIDI: &str = "[data-test='routing-to-midi']";
+
+/// Whether one switch on the bar is on, read off `aria-pressed`.
+///
+/// The grid cannot answer this on its own. An axis narrowed to one line draws
+/// that line whatever else the axis is showing, so a seed that threw a switch it
+/// was never asked to throw is invisible until somebody clears the narrowing -
+/// which is exactly the bug this pair of presses had.
+async fn switch(driver: &TestDriver, test: &str, on: bool) -> Result<()> {
+    driver
+        .wait_count(format!("{test}[aria-pressed='{on}']").as_str(), 1)
+        .await
+}
+
+/// Make MIDI ports, a side at a time. The right-click on Add is the only way to
+/// a MIDI channel, and everything the `graph` fixture publishes is MIDI, so an
+/// audio port has no device out there to be wired to.
+async fn add_midi_ports(driver: &TestDriver, inputs: usize, outputs: usize) -> Result<()> {
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    let mut made = driver.find_all(By::Css(PORT_STRIPS)).await?.len();
+
+    for (add, count) in [(ADD_INPUT, inputs), (ADD_OUTPUT, outputs)] {
+        for _ in 0..count {
+            driver.find_one_by(add).await?.context_click().await?;
+            driver.wait_count(ADD_MIDI, 1).await?;
+            driver.find_one_by(ADD_MIDI).await?.click().await?;
+
+            made += 1;
+            driver.wait_count(PORT_STRIPS, made).await?;
+        }
+    }
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    Ok(())
+}
+
+/// **An input port's two presses ask two different questions**, and each is
+/// answered on the axis it belongs to.
+///
+/// What feeds an input is out in the graph, so that press pins the port across
+/// the top and leaves the machine down the side to pick from. What an input
+/// feeds is inside the desk, so the mirror press pins it down the side and
+/// leaves the buses and the outputs across the top - with the machine off that
+/// axis entirely, since an input feeds nothing out there.
+///
+/// One press did both jobs badly before this: it pinned the port on whichever
+/// axis it happened to stand on and left the other side showing everything.
+#[tracing::instrument(skip_all)]
+pub async fn an_inputs_two_presses_ask_the_machine_then_the_desk(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_midi_ports(driver, 1, 1).await?;
+
+    let buses = driver.find_all(By::Css(BUS_STRIPS)).await?.len();
+
+    ensure!(
+        buses > 0,
+        "the desk drew no buses, so the outward press has nothing to show"
+    );
+
+    driver.strip_menu(PORT_MENU_BUTTON, 0, ROUTES_IN).await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    // The port across the top, on its own.
+    driver.wait_count(TO_CHIP, 1).await?;
+    driver.wait_count(FROM_CHIP, 0).await?;
+    driver.wait_count(TO_LINE, 1).await?;
+
+    // And the machine down the side, with nothing of this desk beside it.
+    driver
+        .wait_until("the machine to be all there is to pick from", async || {
+            let rows = driver.find_all(By::Css(FROM_LINE)).await?.len();
+            let devices = driver.find_all(By::Css(FROM_DEVICE_LINE)).await?.len();
+            Ok(devices > 0 && rows == devices)
+        })
+        .await?;
+
+    switch(driver, FROM_MIDI, true).await?;
+    switch(driver, FROM_AUDIO, false).await?;
+    switch(driver, FROM_BUSES, false).await?;
+    switch(driver, FROM_INPUTS, false).await?;
+
+    // The pinned side draws the port by its own switch and says nothing about
+    // devices, which is what both signals being off means there.
+    switch(driver, TO_INPUTS, true).await?;
+    switch(driver, TO_BUSES, false).await?;
+    switch(driver, TO_MIDI, false).await?;
+    switch(driver, TO_AUDIO, false).await?;
+
+    driver.snapshot("routing-input-fed-by").await?;
+
+    driver.press_nth(ROUTING_CLOSE, 0).await?;
+    driver.wait_count(MATRIX, 0).await?;
+
+    // And the other way round, which is the same port asking the other
+    // question.
+    driver.strip_menu(PORT_MENU_BUTTON, 0, ROUTES_OUT).await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    driver.wait_count(FROM_CHIP, 1).await?;
+    driver.wait_count(TO_CHIP, 0).await?;
+    driver.wait_count(FROM_LINE, 1).await?;
+
+    // The buses and the outputs, and no device: what an input feeds is all
+    // inside this desk.
+    driver.wait_count(TO_DEVICE_LINE, 0).await?;
+    driver.wait_count(TO_BUS, buses).await?;
+    driver.wait_count(TO_PORT_LINE, 1).await?;
+
+    switch(driver, TO_BUSES, true).await?;
+    switch(driver, TO_OUTPUTS, true).await?;
+    switch(driver, TO_INPUTS, false).await?;
+    switch(driver, TO_MIDI, false).await?;
+    switch(driver, TO_AUDIO, false).await?;
+    switch(driver, FROM_INPUTS, true).await?;
+
+    Ok(())
+}
+
+/// **An output port's two presses are the mirror of an input's.**
+///
+/// What feeds an output is this desk - the inputs that reach it directly and the
+/// buses that deliver into it - and what an output feeds is the machine. So the
+/// axis each press pins is the same one, and what stands opposite it is the
+/// other half of the flow.
+#[tracing::instrument(skip_all)]
+pub async fn an_outputs_two_presses_are_the_mirror_of_an_inputs(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_midi_ports(driver, 1, 1).await?;
+
+    let buses = driver.find_all(By::Css(BUS_STRIPS)).await?.len();
+
+    ensure!(
+        buses > 0,
+        "the desk drew no buses, so the inward press has nothing to show"
+    );
+
+    // The second port strip is the output: they are made inputs first and the
+    // mixer draws them in that order.
+    driver.strip_menu(PORT_MENU_BUTTON, 1, ROUTES_IN).await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    driver.wait_count(TO_CHIP, 1).await?;
+    driver.wait_count(FROM_CHIP, 0).await?;
+    driver.wait_count(TO_LINE, 1).await?;
+
+    driver.wait_count(FROM_DEVICE_LINE, 0).await?;
+    driver.wait_count(FROM_BUS, buses).await?;
+    driver.wait_count(FROM_PORT_LINE, 1).await?;
+
+    switch(driver, FROM_INPUTS, true).await?;
+    switch(driver, FROM_BUSES, true).await?;
+    switch(driver, FROM_MIDI, false).await?;
+    switch(driver, FROM_AUDIO, false).await?;
+    switch(driver, TO_OUTPUTS, true).await?;
+
+    driver.press_nth(ROUTING_CLOSE, 0).await?;
+    driver.wait_count(MATRIX, 0).await?;
+
+    driver.strip_menu(PORT_MENU_BUTTON, 1, ROUTES_OUT).await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    driver.wait_count(FROM_CHIP, 1).await?;
+    driver.wait_count(TO_CHIP, 0).await?;
+    driver.wait_count(FROM_LINE, 1).await?;
+
+    driver
+        .wait_until("the machine to be all there is to feed", async || {
+            let columns = driver.find_all(By::Css(TO_LINE)).await?.len();
+            let devices = driver.find_all(By::Css(TO_DEVICE_LINE)).await?.len();
+            Ok(devices > 0 && columns == devices)
+        })
+        .await?;
+
+    switch(driver, TO_MIDI, true).await?;
+    switch(driver, TO_AUDIO, false).await?;
+    switch(driver, TO_BUSES, false).await?;
+    switch(driver, FROM_OUTPUTS, true).await?;
+    switch(driver, FROM_MIDI, false).await?;
+    switch(driver, FROM_AUDIO, false).await?;
+
+    driver.snapshot("routing-output-feeds").await?;
+
+    Ok(())
+}
+
+/// **A bus is fed by the inputs and feeds the outputs**, and neither of its two
+/// presses puts the machine on the grid: a bus is a mix inside this desk and has
+/// no end out in the graph at all.
+#[tracing::instrument(skip_all)]
+pub async fn a_buss_two_presses_stay_inside_the_desk(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_midi_ports(driver, 1, 1).await?;
+
+    driver.strip_menu(BUS_MENU_BUTTON, 0, ROUTES_IN).await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    driver.wait_count(TO_CHIP, 1).await?;
+    driver.wait_count(FROM_CHIP, 0).await?;
+    driver.wait_count(TO_LINE, 1).await?;
+
+    // The inputs alone: a bus is not fed by another bus, and the machine reaches
+    // an input rather than a mix.
+    driver.wait_count(FROM_DEVICE_LINE, 0).await?;
+    driver.wait_count(FROM_BUS, 0).await?;
+    driver.wait_count(FROM_PORT_LINE, 1).await?;
+
+    switch(driver, FROM_INPUTS, true).await?;
+    switch(driver, FROM_BUSES, false).await?;
+    switch(driver, FROM_MIDI, false).await?;
+    switch(driver, FROM_AUDIO, false).await?;
+    switch(driver, TO_BUSES, true).await?;
+
+    driver.press_nth(ROUTING_CLOSE, 0).await?;
+    driver.wait_count(MATRIX, 0).await?;
+
+    driver.strip_menu(BUS_MENU_BUTTON, 0, ROUTES_OUT).await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    driver.wait_count(FROM_CHIP, 1).await?;
+    driver.wait_count(TO_CHIP, 0).await?;
+    driver.wait_count(FROM_LINE, 1).await?;
+
+    driver.wait_count(TO_DEVICE_LINE, 0).await?;
+    driver.wait_count(TO_BUS, 0).await?;
+    driver.wait_count(TO_PORT_LINE, 1).await?;
+
+    switch(driver, TO_OUTPUTS, true).await?;
+    switch(driver, TO_BUSES, false).await?;
+    switch(driver, TO_MIDI, false).await?;
+    switch(driver, TO_AUDIO, false).await?;
+    switch(driver, FROM_BUSES, true).await?;
+
+    driver.snapshot("routing-bus-feeds").await?;
+
+    Ok(())
+}
+
+/// **The machine is narrowed to the half the end could carry**, which is the
+/// port's own signal and not a constant.
+///
+/// Everything the `graph` fixture publishes is MIDI, so an audio input asking
+/// what feeds it is asking about a machine none of whose lines it could take -
+/// and the answer is an empty side with the audio switch on, rather than the
+/// MIDI devices offered to a port that cannot join them.
+#[tracing::instrument(skip_all)]
+pub async fn a_wiring_press_asks_the_machine_for_what_this_end_carries(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // An audio input first, then a MIDI one, so the two presses below are the
+    // same press made on two ports that differ in one thing.
+    add_ports(driver, 1, 0).await?;
+    add_midi_ports(driver, 1, 0).await?;
+
+    driver.strip_menu(PORT_MENU_BUTTON, 0, ROUTES_IN).await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    switch(driver, FROM_AUDIO, true).await?;
+    switch(driver, FROM_MIDI, false).await?;
+    driver.wait_count(FROM_LINE, 0).await?;
+
+    driver.press_nth(ROUTING_CLOSE, 0).await?;
+    driver.wait_count(MATRIX, 0).await?;
+
+    driver.strip_menu(PORT_MENU_BUTTON, 1, ROUTES_IN).await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    switch(driver, FROM_MIDI, true).await?;
+    switch(driver, FROM_AUDIO, false).await?;
+
+    driver
+        .wait_until("the MIDI machine to be there to pick from", async || {
+            Ok(driver.find_all(By::Css(FROM_DEVICE_LINE)).await?.len() > 0)
+        })
         .await?;
 
     Ok(())

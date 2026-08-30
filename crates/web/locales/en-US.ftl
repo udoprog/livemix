@@ -390,8 +390,14 @@ strip-levels-title = Levels
 strip-shown-name = Shown
 strip-config = Configure metering & routing
 strip-config-name = Settings
-strip-routes = Show where this is wired
-strip-routes-name = Routing
+# Where this is wired, asked as the two questions the matrix answers on its two
+# axes. Worded the way the controllers page words its own pair, since it is the
+# same press: the thing is pinned on one axis and what it can meet stands on the
+# other.
+strip-routes-in = Show what feeds this in the routing matrix
+strip-routes-in-name = Route in
+strip-routes-out = Show what this feeds in the routing matrix
+strip-routes-out-name = Route out
 # The other half of that question, on the row under it: what the port is wired to
 # now, and what it asks to be wired to. A rule outlives the device it names, so
 # the case that most wants this is the one where the patchbay has nothing to

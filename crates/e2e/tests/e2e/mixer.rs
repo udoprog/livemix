@@ -1881,8 +1881,14 @@ pub async fn a_strips_settings_are_behind_its_menu(
 ) -> Result<()> {
     /// Everything that moved, by the `data-test` each carries wherever it is
     /// drawn. The trim is a `rotary`, and a mono input has exactly the one.
-    const MOVED: [&str; 6] = [
-        "config", "routes", "receives", "sends", "polarity", "rotary",
+    const MOVED: [&str; 7] = [
+        "config",
+        "routes-in",
+        "routes-out",
+        "receives",
+        "sends",
+        "polarity",
+        "rotary",
     ];
 
     /// The tap point, which is drawn as the settings widget in a menu rather

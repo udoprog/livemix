@@ -13,7 +13,9 @@ use crate::components::{
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::ui::{Help, OpenWindows, RoutingEnd, RoutingFilter};
+use crate::ui::{
+    Help, OpenWindows, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind, RoutingSignal,
+};
 use crate::{Global, gain};
 
 /// What a [`Config`] configures. Reused wherever a bus link or a port is
@@ -763,18 +765,18 @@ impl Component for Config {
                 let open_windows = self.open_windows.clone();
 
                 Some(Callback::from(move |_: MouseEvent| {
-                    let filter = match direction {
-                        Direction::Input => RoutingFilter {
-                            to: RoutingEnd::port(id),
-                            ..RoutingFilter::default()
-                        },
-                        Direction::Output => RoutingFilter {
-                            from: RoutingEnd::port(id),
-                            ..RoutingFilter::default()
-                        },
+                    let axis = match direction {
+                        Direction::Input => RoutingAxis::To,
+                        Direction::Output => RoutingAxis::From,
                     };
 
-                    open_windows.show_routing(filter);
+                    open_windows.show_routing(RoutingFilter::wiring(
+                        axis,
+                        RoutingEnd::port(id),
+                        RoutingKind::Control(direction),
+                        &[RoutingKind::Devices],
+                        Some(RoutingSignal::Midi),
+                    ));
                 }))
             };
 

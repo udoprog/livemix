@@ -172,15 +172,22 @@ pub(crate) struct RoutingFilter {
     /// own, and it has an end on either axis - its detector across the top, its
     /// outputs down the side. So it narrows neither axis, and is named on both.
     pub(crate) effect: Option<(ChainHost, PluginId)>,
-    /// **What the press asked to see, seeded onto the window's own toggles.**
+    /// **What the press asked each axis to show, seeded onto the window's own
+    /// toggles.**
     ///
     /// Unlike the three above, this is not read by the matrix: it is spent when
     /// the window opens, writing [`RoutingKinds`] rather than standing beside
-    /// them. The signal toggles are a switch a hand throws and they persist, so
-    /// a second answer to the same question read from here would be one the bar
+    /// them. The switches are a thing a hand throws and they persist, so a
+    /// second answer to the same question read from here would be one the bar
     /// could not turn off. It is `None` everywhere but the press that sets it,
-    /// and it is not stored — what survives a reload is what it wrote.
-    pub(crate) signal: Option<RoutingSignal>,
+    /// and it is not stored - what survives a reload is what it wrote.
+    ///
+    /// It is a whole [`RoutingKinds`] because the two axes want different
+    /// answers: a press that pins one end asks for the machine on the side the
+    /// end does not stand on, and for the end's own kind on the side it does.
+    /// A seed written as one signal for both sides said "MIDI devices" over an
+    /// axis narrowed to a controller's port, which draws no devices at all.
+    pub(crate) seed: Option<RoutingKinds>,
 }
 
 /// Which side of the routing matrix a filter is about: what runs down the left,
@@ -201,6 +208,15 @@ pub(crate) enum RoutingAxis {
 }
 
 impl RoutingAxis {
+    /// The other one, which is where a press that pins one end on this axis
+    /// leaves what that end can be wired to.
+    pub(crate) fn opposite(self) -> Self {
+        match self {
+            RoutingAxis::From => RoutingAxis::To,
+            RoutingAxis::To => RoutingAxis::From,
+        }
+    }
+
     /// What a browser test finds one axis's cells by.
     pub(crate) fn test(self) -> &'static str {
         match self {
@@ -226,7 +242,7 @@ impl RoutingAxis {
 
 /// One of the things a route has an end on, which is what the filter bar over a
 /// routing window names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum RoutingKind {
     /// **Two switches and not one**, because a port stands on both axes: the
     /// line it routes from, and the line it shows the machine. `In` and `Out`
@@ -410,7 +426,7 @@ impl RoutingSignal {
 }
 
 /// What one side of a routing window is drawing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub(crate) struct RoutingSide {
     #[musli(default = shown)]
@@ -471,6 +487,20 @@ impl RoutingSide {
             RoutingSignal::Midi => &mut self.midi,
         }
     }
+
+    /// A side drawing nothing at all, which is what a seed is built up from.
+    fn none() -> Self {
+        Self {
+            ports: false,
+            facing: false,
+            buses: false,
+            control: false,
+            control_facing: false,
+            devices: false,
+            audio: false,
+            midi: false,
+        }
+    }
 }
 
 impl Default for RoutingSide {
@@ -501,7 +531,7 @@ struct OldRoutingSide {
 
 /// Which kinds of thing a routing window is showing the routes of, a side at a
 /// time.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub(crate) struct RoutingKinds {
     #[musli(default)]
@@ -555,19 +585,38 @@ impl RoutingKinds {
         *side.signal(RoutingSignal::of(signal))
     }
 
-    /// The same set showing one signal and not the other, on both axes.
-    ///
-    /// **Both, because a press asking for one signal is asking about the
-    /// machine and the machine stands on either side.** What it narrows is the
-    /// device runs alone (see [`RoutingSignal`]), so this cannot empty the desk
-    /// out of the window: livemix's own ports and buses are drawn either way.
-    pub(crate) fn only(mut self, signal: RoutingSignal) -> Self {
-        for side in [&mut self.from, &mut self.to] {
-            for each in RoutingSignal::ALL {
-                *side.signal(each) = each == signal;
-            }
+    /// **Nothing drawn on either axis**, which is what a seed is built up from:
+    /// a press says what it wants to see and everything it does not name is
+    /// off. See [`RoutingFilter::seed`].
+    pub(crate) fn none() -> Self {
+        Self {
+            from: RoutingSide::none(),
+            to: RoutingSide::none(),
         }
+    }
 
+    /// The same set with one kind added to one axis.
+    pub(crate) fn showing(mut self, axis: RoutingAxis, kind: RoutingKind) -> Self {
+        let side = match axis {
+            RoutingAxis::From => &mut self.from,
+            RoutingAxis::To => &mut self.to,
+        };
+
+        *side.of(kind, axis) = true;
+        self
+    }
+
+    /// The same set with one signal added to one axis. It decides the devices
+    /// alone, so an axis showing no devices is left with neither signal on
+    /// rather than being handed one it has nothing to narrow; see
+    /// [`RoutingSignal`].
+    pub(crate) fn carrying(mut self, axis: RoutingAxis, signal: RoutingSignal) -> Self {
+        let side = match axis {
+            RoutingAxis::From => &mut self.from,
+            RoutingAxis::To => &mut self.to,
+        };
+
+        *side.signal(signal) = true;
         self
     }
 }
@@ -655,6 +704,41 @@ impl RoutingFilter {
             RoutingAxis::From => Self { from: end, ..self },
             RoutingAxis::To => Self { to: end, ..self },
         }
+    }
+
+    /// **The view a press asking where one end of the desk is wired opens**:
+    /// that end pinned on the axis it stands on, and across from it only the
+    /// kinds it could be wired to.
+    ///
+    /// `axis` is the side the end is pinned on, which is what the question
+    /// decides rather than what the end is: `To` for what feeds it, `From` for
+    /// what it feeds. `pinned` is the switch that draws the end there - without
+    /// it the press pins a line on an axis that then refuses to draw it - and
+    /// `facing` is what stands opposite to choose from. `carrying` narrows the
+    /// machine to one signal and belongs only to a `facing` that holds
+    /// [`RoutingKind::Devices`]; nothing else on the desk is narrowed by it.
+    pub(crate) fn wiring(
+        axis: RoutingAxis,
+        end: RoutingEnd,
+        pinned: RoutingKind,
+        facing: &[RoutingKind],
+        carrying: Option<RoutingSignal>,
+    ) -> Self {
+        let mut seed = RoutingKinds::none().showing(axis, pinned);
+
+        for &kind in facing {
+            seed = seed.showing(axis.opposite(), kind);
+        }
+
+        if let Some(signal) = carrying {
+            seed = seed.carrying(axis.opposite(), signal);
+        }
+
+        Self {
+            seed: Some(seed),
+            ..Self::default()
+        }
+        .with_end(axis, end)
     }
 
     /// Both sides of one effect: what feeds its detector and where its outputs
@@ -1745,9 +1829,9 @@ impl StoredFilter {
             from: end(from),
             to: end(to),
             effect: effect.and_then(StoredEffect::into_target),
-            // Spent when the window opened; see `RoutingFilter::signal`. What it
+            // Spent when the window opened; see `RoutingFilter::seed`. What it
             // wrote is on this row already.
-            signal: None,
+            seed: None,
         }
     }
 }
@@ -5436,26 +5520,24 @@ impl Component for WindowManager {
                     self.dirty.borrow_mut().insert(id);
                 }
 
-                // **A press asking for one signal throws the switches and is
-                // spent.** The window it named has had its kind put where it
-                // belongs by one of the two branches around this, whether it was
-                // retargeted in place or opened fresh; what is left is the seed.
-                // Applied here rather than read by the matrix so that the bar's
-                // own toggles stay the one answer to the question. See
-                // `RoutingFilter::signal`.
+                // **A press asking to see one part of the graph throws the
+                // switches and is spent.** The window it named has had its kind
+                // put where it belongs by one of the two branches around this,
+                // whether it was retargeted in place or opened fresh; what is
+                // left is the seed. Applied here rather than read by the matrix
+                // so that the bar's own toggles stay the one answer to the
+                // question. See `RoutingFilter::seed`.
                 if should_persist
                     && let Some(WindowKind::Routing(filter)) = self.open_windows.asked_for()
-                    && let Some(signal) = filter.signal
+                    && let Some(seed) = filter.seed
                 {
                     let id = self.find_or_create(WindowKind::Routing(filter));
 
-                    if let Some(ui) = self.ui_mut(id) {
-                        let narrowed = ui.routing_kinds.only(signal);
-
-                        if ui.routing_kinds != narrowed {
-                            ui.routing_kinds = narrowed;
-                            self.dirty.borrow_mut().insert(id);
-                        }
+                    if let Some(ui) = self.ui_mut(id)
+                        && ui.routing_kinds != seed
+                    {
+                        ui.routing_kinds = seed;
+                        self.dirty.borrow_mut().insert(id);
                     }
                 }
 
@@ -6876,13 +6958,13 @@ mod tests {
                 from: RoutingEnd::Port(PortId::new(1)),
                 to: RoutingEnd::Bus(BusId::new(3)),
                 effect: None,
-                signal: None,
+                seed: None,
             }),
             WindowKind::Routing(RoutingFilter {
                 from: RoutingEnd::Device(GlobalId::new(4)),
                 to: RoutingEnd::Port(PortId::new(2)),
                 effect: None,
-                signal: None,
+                seed: None,
             }),
             // The effect a routing window can be narrowed to, which is the
             // window the sidechain grids became.
@@ -7096,33 +7178,68 @@ mod tests {
         assert!(!kinds.to.facing, "the columns' far side is their inputs");
     }
 
-    /// **A press asking for one signal narrows both axes and nothing else.**
+    /// **A wiring press asks for a different thing on each axis.**
     ///
-    /// What the controllers page's two presses want is the machine's MIDI half
-    /// and not its audio one, on whichever side the device stands — and the
-    /// device stands on the side the pinned port does not. It must leave every
-    /// other switch alone: the seed is spent on the signals, so a window opened
-    /// this way keeps whatever the reader had already decided about ports,
-    /// buses and controls.
+    /// `Set feedback device` pins the controller's feedback port down the side
+    /// and wants the machine's MIDI half across the top. The seed used to be
+    /// one signal thrown onto both axes, which said "MIDI devices" over the
+    /// side that had just been narrowed to a control port -- an axis that draws
+    /// no devices at all, so the switches there were narrowing nothing and
+    /// reading as a filter the window was not applying.
     #[test]
-    fn a_signal_seed_narrows_both_axes_and_leaves_the_kinds_alone() {
-        let kinds = RoutingKinds::default()
-            .toggled(RoutingAxis::From, RoutingKind::Buses)
-            .only(RoutingSignal::Midi);
+    fn a_wiring_seed_answers_each_axis_on_its_own() {
+        let filter = RoutingFilter::wiring(
+            RoutingAxis::From,
+            RoutingEnd::Port(PortId::new(4)),
+            RoutingKind::Control(Direction::Output),
+            &[RoutingKind::Devices],
+            Some(RoutingSignal::Midi),
+        );
 
-        for side in [kinds.from, kinds.to] {
-            assert!(side.midi, "the signal asked for is the one shown");
-            assert!(!side.audio, "the other signal is the one put away");
-        }
+        assert_eq!(filter.from, RoutingEnd::Port(PortId::new(4)));
+        assert_eq!(filter.to, RoutingEnd::All, "the other axis is left whole");
 
-        assert!(!kinds.from.buses, "a seed threw a switch it was not about");
+        let seed = filter.seed.expect("a wiring press seeds the switches");
 
-        // And it is a setting, not a latch: asking for audio afterwards is the
-        // way back, which is what makes the bar's own toggles the last word.
-        let kinds = kinds.only(RoutingSignal::Audio);
+        // The pinned side draws the port and says nothing about devices, which
+        // is what both signals being off means.
+        assert!(seed.shows(RoutingAxis::From, RoutingKind::Control(Direction::Output)));
+        assert!(!seed.from.audio && !seed.from.midi);
+        assert!(!seed.from.buses && !seed.from.ports);
 
-        assert!(kinds.from.audio && !kinds.from.midi);
-        assert!(kinds.to.audio && !kinds.to.midi);
+        // And the machine stands opposite, narrowed to the half a controller
+        // could be on.
+        assert!(
+            seed.to.devices,
+            "the devices are what there is to pick from"
+        );
+        assert!(seed.to.midi && !seed.to.audio);
+        assert!(!seed.to.buses && !seed.to.ports);
+    }
+
+    /// **The mirror press is the same seed the other way round**, which is the
+    /// one thing a per-axis seed has to get right: the pinned end and the
+    /// machine swap sides, and nothing else about the two presses differs.
+    #[test]
+    fn the_control_press_pins_the_other_axis() {
+        let filter = RoutingFilter::wiring(
+            RoutingAxis::To,
+            RoutingEnd::Port(PortId::new(4)),
+            RoutingKind::Control(Direction::Input),
+            &[RoutingKind::Devices],
+            Some(RoutingSignal::Midi),
+        );
+
+        assert_eq!(filter.to, RoutingEnd::Port(PortId::new(4)));
+        assert_eq!(filter.from, RoutingEnd::All);
+
+        let seed = filter.seed.expect("a wiring press seeds the switches");
+
+        assert!(seed.shows(RoutingAxis::To, RoutingKind::Control(Direction::Input)));
+        assert!(!seed.to.audio && !seed.to.midi);
+
+        assert!(seed.from.devices);
+        assert!(seed.from.midi && !seed.from.audio);
     }
 
     /// How far a routing window has been unfolded, which used to be the

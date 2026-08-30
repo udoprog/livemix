@@ -21,7 +21,9 @@ use crate::components::{
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::ui::{Help, OpenWindows, RoutingEnd, RoutingFilter, RoutingSignal};
+use crate::ui::{
+    Help, OpenWindows, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind, RoutingSignal,
+};
 
 /// Every controller this desk holds, in the user's own order.
 pub(crate) fn controllers(global: &Global) -> Vec<(ControllerId, Controller)> {
@@ -664,11 +666,13 @@ impl Controllers {
                                 onclick={
                                     let open_windows = self.open_windows.clone();
                                     Callback::from(move |_: MouseEvent| {
-                                        open_windows.show_routing(RoutingFilter {
-                                            to: RoutingEnd::port(control),
-                                            signal: Some(RoutingSignal::Midi),
-                                            ..RoutingFilter::default()
-                                        });
+                                        open_windows.show_routing(RoutingFilter::wiring(
+                                            RoutingAxis::To,
+                                            RoutingEnd::port(control),
+                                            RoutingKind::Control(Direction::Input),
+                                            &[RoutingKind::Devices],
+                                            Some(RoutingSignal::Midi),
+                                        ));
                                     })
                                 }
                             >
@@ -685,11 +689,13 @@ impl Controllers {
                                 onclick={
                                     let open_windows = self.open_windows.clone();
                                     Callback::from(move |_: MouseEvent| {
-                                        open_windows.show_routing(RoutingFilter {
-                                            from: RoutingEnd::port(feedback),
-                                            signal: Some(RoutingSignal::Midi),
-                                            ..RoutingFilter::default()
-                                        });
+                                        open_windows.show_routing(RoutingFilter::wiring(
+                                            RoutingAxis::From,
+                                            RoutingEnd::port(feedback),
+                                            RoutingKind::Control(Direction::Output),
+                                            &[RoutingKind::Devices],
+                                            Some(RoutingSignal::Midi),
+                                        ));
                                     })
                                 }
                             >
