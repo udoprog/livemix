@@ -25,7 +25,10 @@ use core::str::FromStr;
 
 use musli::{Decode, Encode};
 
-use crate::{BusId, ChainHost, ConfigKey, ControlTarget, DcaId, Direction, PluginId, PortId};
+use crate::{
+    BusId, ChainHost, ConfigKey, ControlTarget, DcaId, Direction, Endpoints, PluginId, PortId,
+    TrackId,
+};
 
 /// Why a control address could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,19 +142,47 @@ impl FromStr for ControlStrip {
     }
 }
 
-/// A control of the desk itself, standing on no strip.
+/// A control of the desk itself, standing on no strip. The transport is here
+/// rather than on a track because there is one of it: pressing play is a fact
+/// about the desk, and a lane's arm is the thing that is per-lane.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum GlobalControl {
     MidiPanic,
+    Play,
+    Stop,
+    Record,
+    Rewind,
+    ReturnOnStop,
+}
+
+impl GlobalControl {
+    pub const ALL: [GlobalControl; 6] = [
+        GlobalControl::MidiPanic,
+        GlobalControl::Play,
+        GlobalControl::Stop,
+        GlobalControl::Record,
+        GlobalControl::Rewind,
+        GlobalControl::ReturnOnStop,
+    ];
+
+    /// The word this is written down and parsed as.
+    pub fn short(self) -> &'static str {
+        match self {
+            GlobalControl::MidiPanic => "midi-panic",
+            GlobalControl::Play => "play",
+            GlobalControl::Stop => "stop",
+            GlobalControl::Record => "record",
+            GlobalControl::Rewind => "rewind",
+            GlobalControl::ReturnOnStop => "return-on-stop",
+        }
+    }
 }
 
 impl fmt::Display for GlobalControl {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            GlobalControl::MidiPanic => f.write_str("midi-panic"),
-        }
+        f.write_str(self.short())
     }
 }
 
@@ -159,10 +190,96 @@ impl FromStr for GlobalControl {
     type Err = ParseControlError;
 
     fn from_str(input: &str) -> Result<Self, Self::Err> {
-        match input {
-            "midi-panic" => Ok(GlobalControl::MidiPanic),
-            _ => Err(ParseControlError),
+        GlobalControl::ALL
+            .into_iter()
+            .find(|c| c.short() == input)
+            .ok_or(ParseControlError)
+    }
+}
+
+/// Which control of one lane of the track editor.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum TrackControl {
+    Arm,
+    Mute,
+    Solo,
+    Gain,
+}
+
+impl TrackControl {
+    pub const ALL: [TrackControl; 4] = [
+        TrackControl::Arm,
+        TrackControl::Mute,
+        TrackControl::Solo,
+        TrackControl::Gain,
+    ];
+
+    pub fn short(self) -> &'static str {
+        match self {
+            TrackControl::Arm => "arm",
+            TrackControl::Mute => "mute",
+            TrackControl::Solo => "solo",
+            TrackControl::Gain => "gain",
         }
+    }
+}
+
+impl fmt::Display for TrackControl {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.short())
+    }
+}
+
+impl FromStr for TrackControl {
+    type Err = ParseControlError;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        TrackControl::ALL
+            .into_iter()
+            .find(|c| c.short() == input)
+            .ok_or(ParseControlError)
+    }
+}
+
+/// Which control of one effect in a chain, the effect being named separately.
+///
+/// Not a [`ControlAddress::Param`]: what a plugin's parameters are is the
+/// plugin's to say, and whether the slot is engaged is the desk's. A parameter
+/// named `enabled` would be a plugin able to collide with the switch that
+/// bypasses it.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[musli(Text, name_all = "kebab-case")]
+pub enum PluginControl {
+    Enabled,
+}
+
+impl PluginControl {
+    pub const ALL: [PluginControl; 1] = [PluginControl::Enabled];
+
+    pub fn short(self) -> &'static str {
+        match self {
+            PluginControl::Enabled => "enabled",
+        }
+    }
+}
+
+impl fmt::Display for PluginControl {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.short())
+    }
+}
+
+impl FromStr for PluginControl {
+    type Err = ParseControlError;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        PluginControl::ALL
+            .into_iter()
+            .find(|c| c.short() == input)
+            .ok_or(ParseControlError)
     }
 }
 
@@ -240,6 +357,274 @@ impl FromStr for StripControl {
     }
 }
 
+/// One crosspoint of the routing matrix, named so that it can be stored.
+///
+/// Five of these are an assignment in a [`crate::ChannelMap`]: the crossing is
+/// read, flipped and written back through the arithmetic a press goes through.
+/// [`RouteAddress::Link`] is the sixth and is a different animal - a crossing
+/// with the machine holds a rule over what a device publishes rather than an
+/// assignment, so what a press on it means is worked out against a live reading
+/// of the graph (see [`crate::crossing`]). It is named the same way regardless,
+/// because what a *stored* address has to hold is the same either way: which end
+/// out there, which of this desk's ports, and which channel.
+///
+/// `from` and `to` are which channel of each end, and `None` is the whole of an
+/// end that has not been opened out - exactly what the cell under the pointer
+/// covers. Kept rather than resolved to channels, so a mapping made on a
+/// collapsed strip still means "the whole of it" after the strip is widened.
+#[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[musli(Text, tag = "type", name_all = "kebab-case")]
+pub enum RouteAddress {
+    Send {
+        bus: BusId,
+        port: PortId,
+        from: Option<usize>,
+        to: Option<usize>,
+    },
+    Deliver {
+        bus: BusId,
+        port: PortId,
+        from: Option<usize>,
+        to: Option<usize>,
+    },
+    Direct {
+        source: PortId,
+        port: PortId,
+        from: Option<usize>,
+        to: Option<usize>,
+    },
+    Key {
+        host: ChainHost,
+        plugin: PluginId,
+        port: PortId,
+        from: Option<usize>,
+        to: Option<usize>,
+    },
+    Tap {
+        host: ChainHost,
+        plugin: PluginId,
+        output: u8,
+        port: PortId,
+        from: Option<usize>,
+        to: Option<usize>,
+    },
+    /// A crossing between this desk and the machine. `channel` is which channel
+    /// of this desk's port, and is counted in `u32` rather than `usize` because
+    /// that is what a graph link holds.
+    Link {
+        row: Endpoints,
+        port: PortId,
+        channel: Option<u32>,
+    },
+}
+
+impl RouteAddress {
+    /// Which channel of each end this crossing covers.
+    #[inline]
+    pub fn channels(self) -> (Option<usize>, Option<usize>) {
+        match self {
+            RouteAddress::Send { from, to, .. }
+            | RouteAddress::Deliver { from, to, .. }
+            | RouteAddress::Direct { from, to, .. }
+            | RouteAddress::Key { from, to, .. }
+            | RouteAddress::Tap { from, to, .. } => (from, to),
+            // One end is somebody else's hardware and has no channel of its own
+            // to name: what is opened out is this desk's port, on the `to` side
+            // of the pair for the same reason the matrix draws it there.
+            RouteAddress::Link { channel, .. } => (None, channel.map(|c| c as usize)),
+        }
+    }
+}
+
+/// A channel selector as text. `*` is the whole end, which is what a crossing on
+/// a strip nobody has opened out covers.
+fn channel_of(channel: Option<usize>) -> String {
+    match channel {
+        Some(channel) => channel.to_string(),
+        None => "*".to_owned(),
+    }
+}
+
+fn channel_from(input: &str) -> Result<Option<usize>, ParseControlError> {
+    if input == "*" {
+        return Ok(None);
+    }
+
+    input.parse().map(Some).map_err(|_| ParseControlError)
+}
+
+impl fmt::Display for RouteAddress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            RouteAddress::Send {
+                bus,
+                port,
+                from,
+                to,
+            } => write!(
+                f,
+                "send:{bus}:{port}:{}:{}",
+                channel_of(from),
+                channel_of(to)
+            ),
+            RouteAddress::Deliver {
+                bus,
+                port,
+                from,
+                to,
+            } => write!(
+                f,
+                "deliver:{bus}:{port}:{}:{}",
+                channel_of(from),
+                channel_of(to)
+            ),
+            RouteAddress::Direct {
+                source,
+                port,
+                from,
+                to,
+            } => write!(
+                f,
+                "direct:{source}:{port}:{}:{}",
+                channel_of(from),
+                channel_of(to)
+            ),
+            RouteAddress::Key {
+                host,
+                plugin,
+                port,
+                from,
+                to,
+            } => write!(
+                f,
+                "key:{}:{plugin}:{port}:{}:{}",
+                host_of(host),
+                channel_of(from),
+                channel_of(to)
+            ),
+            RouteAddress::Tap {
+                host,
+                plugin,
+                output,
+                port,
+                from,
+                to,
+            } => write!(
+                f,
+                "tap:{}:{plugin}:{output}:{port}:{}:{}",
+                host_of(host),
+                channel_of(from),
+                channel_of(to)
+            ),
+            RouteAddress::Link { row, port, channel } => write!(
+                f,
+                "link:{row}:{port}:{}",
+                channel_of(channel.map(|c| c as usize))
+            ),
+        }
+    }
+}
+
+impl FromStr for RouteAddress {
+    type Err = ParseControlError;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        // A host spells itself with a colon in it, so the field count differs by
+        // kind rather than being one grammar. Split whole and indexed, which is
+        // what keeps that honest: a token too few is a refusal rather than a
+        // field read from the wrong place.
+        let parts = input.split(':').collect::<Vec<_>>();
+
+        let two_ends = |parts: &[&str]| -> Result<(u64, u64, Option<usize>, Option<usize>), ParseControlError> {
+            let [_, a, b, from, to] = parts else {
+                return Err(ParseControlError);
+            };
+
+            Ok((
+                id(a).ok_or(ParseControlError)?,
+                id(b).ok_or(ParseControlError)?,
+                channel_from(from)?,
+                channel_from(to)?,
+            ))
+        };
+
+        Ok(match *parts.first().ok_or(ParseControlError)? {
+            "send" => {
+                let (bus, port, from, to) = two_ends(&parts)?;
+
+                RouteAddress::Send {
+                    bus: BusId::new(bus),
+                    port: PortId::new(port),
+                    from,
+                    to,
+                }
+            }
+            "deliver" => {
+                let (bus, port, from, to) = two_ends(&parts)?;
+
+                RouteAddress::Deliver {
+                    bus: BusId::new(bus),
+                    port: PortId::new(port),
+                    from,
+                    to,
+                }
+            }
+            "direct" => {
+                let (source, port, from, to) = two_ends(&parts)?;
+
+                RouteAddress::Direct {
+                    source: PortId::new(source),
+                    port: PortId::new(port),
+                    from,
+                    to,
+                }
+            }
+            "key" => {
+                let [_, kind, host, plugin, port, from, to] = parts.as_slice() else {
+                    return Err(ParseControlError);
+                };
+
+                RouteAddress::Key {
+                    host: host_from(&format!("{kind}:{host}"))?,
+                    plugin: PluginId::new(id(plugin).ok_or(ParseControlError)?),
+                    port: PortId::new(id(port).ok_or(ParseControlError)?),
+                    from: channel_from(from)?,
+                    to: channel_from(to)?,
+                }
+            }
+            "tap" => {
+                let [_, kind, host, plugin, output, port, from, to] = parts.as_slice() else {
+                    return Err(ParseControlError);
+                };
+
+                RouteAddress::Tap {
+                    host: host_from(&format!("{kind}:{host}"))?,
+                    plugin: PluginId::new(id(plugin).ok_or(ParseControlError)?),
+                    output: output.parse().map_err(|_| ParseControlError)?,
+                    port: PortId::new(id(port).ok_or(ParseControlError)?),
+                    from: channel_from(from)?,
+                    to: channel_from(to)?,
+                }
+            }
+            "link" => {
+                let [_, kind, row, port, channel] = parts.as_slice() else {
+                    return Err(ParseControlError);
+                };
+
+                RouteAddress::Link {
+                    row: format!("{kind}:{row}").parse()?,
+                    port: PortId::new(id(port).ok_or(ParseControlError)?),
+                    channel: channel_from(channel)?
+                        .map(u32::try_from)
+                        .transpose()
+                        .map_err(|_| ParseControlError)?,
+                }
+            }
+            _ => return Err(ParseControlError),
+        })
+    }
+}
+
 /// Every control livemix has, named so that it survives storage and a socket.
 #[derive(Debug, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[musli(Text, tag = "type", name_all = "kebab-case")]
@@ -253,6 +638,18 @@ pub enum ControlAddress {
         plugin: PluginId,
         key: ConfigKey,
     },
+    Plugin {
+        host: ChainHost,
+        plugin: PluginId,
+        control: PluginControl,
+    },
+    Track {
+        track: TrackId,
+        control: TrackControl,
+    },
+    Route {
+        route: RouteAddress,
+    },
     Global {
         control: GlobalControl,
     },
@@ -264,7 +661,11 @@ impl ControlAddress {
     pub fn target(self) -> Option<ControlTarget> {
         match self {
             ControlAddress::Strip { strip, control: _ } => Some(strip.target()),
-            ControlAddress::Param { .. } | ControlAddress::Global { control: _ } => None,
+            ControlAddress::Param { .. }
+            | ControlAddress::Plugin { .. }
+            | ControlAddress::Track { .. }
+            | ControlAddress::Route { .. }
+            | ControlAddress::Global { control: _ } => None,
         }
     }
 }
@@ -276,6 +677,13 @@ impl fmt::Display for ControlAddress {
             ControlAddress::Param { host, plugin, key } => {
                 write!(f, "fx:{}:{plugin}/{key}", host_of(host))
             }
+            ControlAddress::Plugin {
+                host,
+                plugin,
+                control,
+            } => write!(f, "fxs:{}:{plugin}/{control}", host_of(host)),
+            ControlAddress::Track { track, control } => write!(f, "t:{track}/{control}"),
+            ControlAddress::Route { route } => write!(f, "r/{route}"),
             ControlAddress::Global { control } => write!(f, "g/{control}"),
         }
     }
@@ -287,10 +695,34 @@ impl FromStr for ControlAddress {
     fn from_str(input: &str) -> Result<Self, Self::Err> {
         let (head, tail) = input.split_once('/').ok_or(ParseControlError)?;
 
-        // The desk itself, which is the one head with no identifier after it —
-        // there being only one desk.
+        // The two heads with no identifier after them: there is one desk, and a
+        // crossing spells the whole of itself in the tail rather than being
+        // split across the slash, its own grammar having colons of its own.
         if head == "g" {
             return Ok(ControlAddress::Global {
+                control: tail.parse()?,
+            });
+        }
+
+        if head == "r" {
+            return Ok(ControlAddress::Route {
+                route: tail.parse()?,
+            });
+        }
+
+        if let Some(track) = head.strip_prefix("t:") {
+            return Ok(ControlAddress::Track {
+                track: TrackId::new(id(track).ok_or(ParseControlError)?),
+                control: tail.parse()?,
+            });
+        }
+
+        if let Some(head) = head.strip_prefix("fxs:") {
+            let (host, plugin) = head.rsplit_once(':').ok_or(ParseControlError)?;
+
+            return Ok(ControlAddress::Plugin {
+                host: host_from(host)?,
+                plugin: PluginId::new(id(plugin).ok_or(ParseControlError)?),
                 control: tail.parse()?,
             });
         }
@@ -389,6 +821,85 @@ mod tests {
             },
             ControlAddress::Global {
                 control: GlobalControl::MidiPanic,
+            },
+            ControlAddress::Global {
+                control: GlobalControl::ReturnOnStop,
+            },
+            ControlAddress::Track {
+                track: TrackId::new(4),
+                control: TrackControl::Arm,
+            },
+            ControlAddress::Plugin {
+                host: ChainHost::Bus { id: BusId::new(2) },
+                plugin: PluginId::new(7),
+                control: PluginControl::Enabled,
+            },
+            // Every crossing kind, both with an end opened out and with one
+            // whole: which channel a cell covers is half of what it names, and
+            // a `*` that came back as a `0` would be a mapping quietly narrowed
+            // to the first channel of a strip.
+            ControlAddress::Route {
+                route: RouteAddress::Send {
+                    bus: BusId::new(3),
+                    port: PortId::new(9),
+                    from: None,
+                    to: None,
+                },
+            },
+            ControlAddress::Route {
+                route: RouteAddress::Deliver {
+                    bus: BusId::new(3),
+                    port: PortId::new(9),
+                    from: Some(1),
+                    to: Some(0),
+                },
+            },
+            ControlAddress::Route {
+                route: RouteAddress::Direct {
+                    source: PortId::new(4),
+                    port: PortId::new(5),
+                    from: Some(0),
+                    to: None,
+                },
+            },
+            ControlAddress::Route {
+                route: RouteAddress::Key {
+                    host: ChainHost::Port { id: PortId::new(2) },
+                    plugin: PluginId::new(7),
+                    port: PortId::new(9),
+                    from: None,
+                    to: Some(1),
+                },
+            },
+            // A crossing with the machine, both as a whole device and as one
+            // port it publishes.
+            ControlAddress::Route {
+                route: RouteAddress::Link {
+                    row: Endpoints::Node {
+                        id: crate::GlobalId::new(42),
+                    },
+                    port: PortId::new(9),
+                    channel: None,
+                },
+            },
+            ControlAddress::Route {
+                route: RouteAddress::Link {
+                    row: Endpoints::Port {
+                        id: crate::GlobalId::new(43),
+                    },
+                    port: PortId::new(9),
+                    channel: Some(1),
+                },
+            },
+            ControlAddress::Route {
+                route: RouteAddress::Tap {
+                    host: ChainHost::Bus { id: BusId::new(2) },
+                    plugin: PluginId::new(7),
+                    output: 1,
+                    port: PortId::new(9),
+                    from: Some(1),
+                    to: Some(1),
+                },
             },
             ControlAddress::Param {
                 host: ChainHost::Port { id: PortId::new(2) },
@@ -514,6 +1025,19 @@ mod tests {
             "fx:p:7:12/nonesuch",
             "fx:x:7:12/mix",
             "fx:p:7/mix",
+            "fxs:p:7:12/nonesuch",
+            "t:4/nonesuch",
+            "t:/arm",
+            // A crossing missing an end, missing a channel, or naming a kind
+            // this build has no crossing for.
+            "r/send:3:9:*",
+            "r/send:3:9:*:*:*",
+            "r/nonesuch:3:9:*:*",
+            "r/key:x:7:12:9:*:*",
+            "r/tap:p:7:12:notanumber:9:*:*",
+            "r/send:3:9:half:*",
+            "r/link:gn:42:9",
+            "r/link:gx:42:9:*",
         ] {
             assert_eq!(
                 text.parse::<ControlAddress>(),

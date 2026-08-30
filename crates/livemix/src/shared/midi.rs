@@ -146,6 +146,12 @@ impl SharedState<'_> {
                 continue;
             };
 
+            // **How much of that travel this mapping is allowed to reach.**
+            // Narrowed here rather than inside `apply_wide`, so the arithmetic
+            // stays one function of a span and the mapping's own opinion about
+            // the span is applied once, where the span is fetched.
+            let span = mapping.span_within(span);
+
             let grip = self
                 .inner_midi_grips()
                 .lock()
@@ -201,6 +207,10 @@ impl SharedState<'_> {
                 MidiMode::Absolute
             },
             takeover: Takeover::default(),
+            // The whole travel, said by saying nothing. Learning is one message
+            // and one message cannot say how far of a fader somebody wants; the
+            // range is narrowed afterwards, on the strip beside the mapping.
+            range: None,
         };
 
         if let Some(payload) = mapping.encode() {

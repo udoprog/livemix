@@ -13,7 +13,10 @@
 //! The server needs its own because a MIDI mapping is a stored address acted on
 //! with no browser necessarily connected.
 
-use api::{ControlAddress, ControlTarget, Direction, GlobalControl, StripControl, TrackTarget};
+use api::{
+    ChainHost, ChannelMap, ControlAddress, ControlTarget, Direction, GlobalControl, PluginControl,
+    PortId, RouteAddress, Sidechain, StripControl, TrackControl, TrackTarget, crossing,
+};
 
 use super::SharedState;
 
@@ -33,21 +36,46 @@ const BALANCE_MAX: i32 = 100;
 impl SharedState<'_> {
     /// Where one control is now, and how far it travels.
     pub(crate) fn control_position(&self, address: ControlAddress) -> Option<(i32, (i32, i32))> {
-        // A panic is a press rather than a place. Read as off, which is what a
-        // button on a controller does with it either way: a momentary one
-        // ignores what is reported, and a toggle flips away from it and fires.
-        if let ControlAddress::Global {
-            control: GlobalControl::MidiPanic,
-        } = address
-        {
-            return Some((0, (0, 1)));
-        }
+        let (strip, control) = match address {
+            ControlAddress::Global { control } => return self.global_position(control),
+            ControlAddress::Track { track, control } => {
+                let tracks = self.tracks().lock();
+                let state = tracks.get(&track)?.state;
 
-        let ControlAddress::Strip { strip, control } = address else {
+                return Some(match control {
+                    TrackControl::Arm => (i32::from(state.armed), (0, 1)),
+                    TrackControl::Mute => (i32::from(state.muted), (0, 1)),
+                    TrackControl::Solo => (i32::from(state.soloed), (0, 1)),
+                    // A lane's own trim, on the travel the knob beside it is
+                    // drawn on -- which is the decibel table in `api::fader`
+                    // rather than the squared curve a strip's fader rides.
+                    TrackControl::Gain => (
+                        api::fader::from_gain(state.gain, api::fader::FADER_STEPS) as i32,
+                        (0, api::fader::FADER_MAX as i32),
+                    ),
+                });
+            }
+            ControlAddress::Plugin {
+                host,
+                plugin,
+                control: PluginControl::Enabled,
+            } => {
+                let plugins = self.plugins().lock();
+                let chain = plugins.get(&host)?;
+                let plugin = chain.iter().find(|p| p.id == plugin)?;
+
+                return Some((i32::from(plugin.enabled), (0, 1)));
+            }
+            // A crossing is on or it is not, whichever of the six kinds it is.
+            ControlAddress::Route { route } => {
+                return Some((i32::from(self.route_on(route)?), (0, 1)));
+            }
+            ControlAddress::Strip { strip, control } => (strip, control),
             // See `apply_control`: a plugin parameter's range is a fact about
             // its descriptor, and the descriptor tables are the browser's.
-            return None;
+            ControlAddress::Param { .. } => return None,
         };
+
 
         let target = strip.target();
         let fader = self.fader_of(target)?;
@@ -154,6 +182,379 @@ impl SharedState<'_> {
         })
     }
 
+    /// Where a control of the desk itself is, and how far it travels.
+    ///
+    /// **The transport reads its lit state and acts on the way down.** Reading
+    /// it is what makes a `Toggle` mapping behave: play pressed while stopped
+    /// sees a zero and asks for a one, and pressed while already rolling sees a
+    /// one, asks for a zero and is ignored - which is exactly what the desk
+    /// already does with play while rolling. Record is the exception and says
+    /// why at [`Self::apply_global`].
+    fn global_position(&self, control: GlobalControl) -> Option<(i32, (i32, i32))> {
+        let transport = self.transport().load();
+
+        Some(match control {
+            // A panic is a press rather than a place, and so is a rewind. Read
+            // as off, which is what a button on a controller does with it
+            // either way: a momentary one ignores what is reported, and a
+            // toggle flips away from it and fires.
+            GlobalControl::MidiPanic | GlobalControl::Rewind => (0, (0, 1)),
+            GlobalControl::Play => (i32::from(transport.playing), (0, 1)),
+            GlobalControl::Stop => (i32::from(!transport.playing), (0, 1)),
+            GlobalControl::Record => (i32::from(transport.armed), (0, 1)),
+            GlobalControl::ReturnOnStop => {
+                (i32::from(self.tracks_config().return_on_stop), (0, 1))
+            }
+        })
+    }
+
+    /// Work a control of the desk itself.
+    fn apply_global(&self, control: GlobalControl, position: i32) {
+        let on = position != 0;
+
+        match control {
+            // On the way down and not on the way back up. A pad sends a note-on
+            // and then a note-off, and a panic fired twice a press would be one
+            // of them arriving after whatever the first one was reaching for had
+            // been put right.
+            GlobalControl::MidiPanic => {
+                if on {
+                    self.midi_panic();
+                }
+            }
+            GlobalControl::Play => {
+                if on {
+                    self.set_transport(api::TransportCommand::Play);
+                }
+            }
+            GlobalControl::Stop => {
+                if on {
+                    self.set_transport(api::TransportCommand::Stop);
+                }
+            }
+            GlobalControl::Rewind => {
+                if on {
+                    self.set_transport(api::TransportCommand::Seek { position: 0 });
+                }
+            }
+            // **Asked for a state, not a press**, because the command is itself
+            // a flip: firing it only on the way down would arm from a toggle
+            // and then never disarm, the toggle having asked for a zero and
+            // been ignored. So it is issued exactly when the arm disagrees with
+            // what was asked for, which is right for a toggle, a momentary
+            // button and a fader alike.
+            GlobalControl::Record => {
+                if self.transport().load().armed != on {
+                    self.set_transport(api::TransportCommand::Record);
+                }
+            }
+            GlobalControl::ReturnOnStop => {
+                let mut config = self.tracks_config();
+
+                if config.return_on_stop == on {
+                    return;
+                }
+
+                config.return_on_stop = on;
+
+                if let Some(payload) = config.encode() {
+                    self.set_config(api::TracksConfig::KEY, payload);
+                }
+            }
+        }
+    }
+
+    /// Whether one crossing of the routing matrix is carrying anything.
+    fn route_on(&self, route: RouteAddress) -> Option<bool> {
+        if let RouteAddress::Link { row, port, channel } = route {
+            return Some(self.crossing(row, port, channel)?.is_on());
+        }
+
+        let (map, widths) = self.route_delivery(route)?;
+        let (from, to) = route.channels();
+
+        Some(map.covers(from, to, widths))
+    }
+
+    /// Work one crossing of the routing matrix, on or off.
+    ///
+    /// The five assignment crossings write the same map a press writes, through
+    /// `ChannelMap`'s own arithmetic. A crossing with the machine is a rule
+    /// rather than an assignment, so it goes the way a press on it goes; see
+    /// [`api::crossing`].
+    fn apply_route(&self, route: RouteAddress, on: bool) {
+        if let RouteAddress::Link { row, port, channel } = route {
+            // Nothing to do where it already says what was asked for. A press
+            // is a flip and a mapping is a state, so the flip is issued only on
+            // the disagreement -- the same rule the record arm above follows.
+            let Some(held) = self.crossing(row, port, channel) else {
+                return;
+            };
+
+            if held.is_on() == on {
+                return;
+            }
+
+            self.flip_crossing(row, port, channel);
+            return;
+        }
+
+        let Some((map, widths)) = self.route_delivery(route) else {
+            return;
+        };
+
+        let (from, to) = route.channels();
+
+        if map.covers(from, to, widths) == on {
+            return;
+        }
+
+        let channels = map.toggled(from, to, widths);
+
+        match route {
+            RouteAddress::Send { bus, port, .. } => {
+                self.set_bus_input_channels(bus, port, channels)
+            }
+            RouteAddress::Deliver { bus, port, .. } => {
+                self.set_bus_output_channels(bus, port, channels)
+            }
+            RouteAddress::Direct { source, port, .. } => {
+                self.set_port_output_channels(source, port, channels)
+            }
+            RouteAddress::Key {
+                host, plugin, port, ..
+            } => {
+                let insertion = self
+                    .plugins()
+                    .lock()
+                    .get(&host)
+                    .and_then(|c| c.iter().find(|p| p.id == plugin))
+                    .map(|p| p.sidechain.insertion);
+
+                let Some(insertion) = insertion else {
+                    return;
+                };
+
+                // Unticking the last cell is how a key is broken, exactly as it
+                // is for every other route here. Asked of the *resolved* map:
+                // `AUTO` has no bits set and is the natural fold, so an
+                // unresolved one reads as silence and would break the key the
+                // press had just made.
+                let sidechain = if channels
+                    .resolve(widths.0, widths.1)
+                    .is_empty(widths.0, widths.1)
+                {
+                    Sidechain::NONE
+                } else {
+                    Sidechain::new(port, insertion, channels)
+                };
+
+                self.set_plugin_sidechain(host, plugin, sidechain)
+            }
+            RouteAddress::Tap {
+                host,
+                plugin,
+                output,
+                port,
+                ..
+            } => self.set_plugin_tap(host, plugin, output, port, channels),
+            RouteAddress::Link { .. } => {}
+        }
+    }
+
+    /// What one assignment crossing is delivering now, and the two widths its
+    /// map runs between.
+    fn route_delivery(&self, route: RouteAddress) -> Option<(ChannelMap, (usize, usize))> {
+        match route {
+            RouteAddress::Send { bus, port, .. } => {
+                let ports = self.ports().lock();
+                let buses = self.buses().lock();
+
+                let (port, bus) = (ports.get(&port)?, buses.get(&bus)?);
+                let widths = (port.kind.channels(), bus.kind.channels());
+
+                let map = match bus.inputs.get(&port.id) {
+                    Some(input) if input.enabled => {
+                        input.channels.resolve(widths.0, widths.1)
+                    }
+                    _ => ChannelMap::NONE,
+                };
+
+                Some((map, widths))
+            }
+            RouteAddress::Deliver { bus, port, .. } => {
+                let ports = self.ports().lock();
+                let buses = self.buses().lock();
+
+                let (bus, port) = (buses.get(&bus)?, ports.get(&port)?);
+                let widths = (bus.kind.channels(), port.kind.channels());
+
+                let map = match bus.outputs.get(&port.id) {
+                    Some(output) => output.channels.resolve(widths.0, widths.1),
+                    None => ChannelMap::NONE,
+                };
+
+                Some((map, widths))
+            }
+            RouteAddress::Direct { source, port, .. } => {
+                let ports = self.ports().lock();
+
+                let (source, port) = (ports.get(&source)?, ports.get(&port)?);
+                let widths = (source.kind.channels(), port.kind.channels());
+
+                let map = match source.outputs.get(&port.id) {
+                    Some(output) => output.channels.resolve(widths.0, widths.1),
+                    None => ChannelMap::NONE,
+                };
+
+                Some((map, widths))
+            }
+            RouteAddress::Key {
+                host, plugin, port, ..
+            } => {
+                let width = self.chain_width(host)?;
+                let source = self.ports().lock().get(&port)?.kind.channels();
+                let widths = (source, width);
+
+                let plugins = self.plugins().lock();
+                let plugin = plugins.get(&host)?.iter().find(|p| p.id == plugin)?;
+
+                // A detector reads one port, so a crossing on any other port is
+                // simply off rather than a map with nothing set.
+                let map = if plugin.sidechain.port == port {
+                    plugin.sidechain.channels.resolve(widths.0, widths.1)
+                } else {
+                    ChannelMap::NONE
+                };
+
+                Some((map, widths))
+            }
+            RouteAddress::Tap {
+                host,
+                plugin,
+                output,
+                port,
+                ..
+            } => {
+                let width = self.chain_width(host)?;
+                let destination = self.ports().lock().get(&port)?.kind.channels();
+                let widths = (width, destination);
+
+                let plugins = self.plugins().lock();
+                let plugin = plugins.get(&host)?.iter().find(|p| p.id == plugin)?;
+
+                let map = match plugin
+                    .taps
+                    .iter()
+                    .find(|tap| tap.output == output && tap.port == port)
+                {
+                    Some(tap) => tap.channels.resolve(widths.0, widths.1),
+                    None => ChannelMap::NONE,
+                };
+
+                Some((map, widths))
+            }
+            // Answered before this is reached; see `route_on`.
+            RouteAddress::Link { .. } => None,
+        }
+    }
+
+    /// How wide the signal running through one chain is, which is the width of
+    /// the strip hosting it.
+    fn chain_width(&self, host: ChainHost) -> Option<usize> {
+        Some(match host {
+            ChainHost::Port { id } => self.ports().lock().get(&id)?.kind.channels(),
+            ChainHost::Bus { id } => self.buses().lock().get(&id)?.kind.channels(),
+        })
+    }
+
+    /// What one crossing with the machine is holding.
+    fn crossing(
+        &self,
+        row: api::Endpoints,
+        port: PortId,
+        channel: Option<u32>,
+    ) -> Option<crossing::Linked> {
+        let direction = self.ports().lock().get(&port)?.direction;
+        let channels = self.ports().lock().get(&port)?.kind.channels();
+
+        let graph_ports = self.graph_ports().lock();
+        let graph_nodes = self.graph_nodes().lock();
+        let endpoints = crossing::endpoints(&graph_ports, &graph_nodes, row, direction);
+
+        if endpoints.is_empty() {
+            return None;
+        }
+
+        let links = self.graph_links().lock();
+        let links = ordered_links(&links);
+        let foreign = self.foreign_links().lock();
+
+        Some(crossing::cell_over(
+            &links,
+            &|port, channel, id| {
+                foreign
+                    .iter()
+                    .any(|f| f.port == port && f.channel == channel && f.peer == id)
+            },
+            &endpoints,
+            port,
+            channel,
+            channels,
+        ))
+    }
+
+    /// Press one crossing with the machine, whichever of the three things that
+    /// turns out to mean.
+    fn flip_crossing(&self, row: api::Endpoints, port: PortId, channel: Option<u32>) {
+        let Some(direction) = self.ports().lock().get(&port).map(|p| p.direction) else {
+            return;
+        };
+
+        let channels = self.ports().lock().get(&port).map_or(1, |p| p.kind.channels());
+
+        let acted = {
+            let graph_ports = self.graph_ports().lock();
+            let graph_nodes = self.graph_nodes().lock();
+            let endpoints = crossing::endpoints(&graph_ports, &graph_nodes, row, direction);
+
+            let links = self.graph_links().lock();
+            let links = ordered_links(&links);
+            let foreign = self.foreign_links().lock();
+
+            crossing::action(
+                &endpoints,
+                &links,
+                &|port, channel, id| {
+                    foreign
+                        .iter()
+                        .any(|f| f.port == port && f.channel == channel && f.peer == id)
+                },
+                port,
+                channel,
+                channels,
+            )
+        };
+
+        match acted {
+            Some(crossing::Action::Remove(ids)) => {
+                for id in ids {
+                    self.remove_graph_link(id);
+                }
+            }
+            Some(crossing::Action::Add(writes)) => {
+                for (rule, channel) in writes {
+                    self.add_graph_link(port, channel, rule);
+                }
+            }
+            // The rule that made this connection names other ports too, so it is
+            // not undone by unticking one of them. There is no window to open
+            // from here, so a mapping aimed at one simply does nothing - which
+            // is what the matrix does too, short of the window it opens.
+            Some(crossing::Action::Show(_)) | None => {}
+        }
+    }
+
     /// What one target is called, for a surface that has somewhere to write it.
     ///
     /// A bus input is named for the port feeding the bus rather than for the
@@ -203,26 +604,41 @@ impl SharedState<'_> {
 
     /// Move one control to `position`, whatever and wherever it is.
     pub(crate) fn apply_control(&self, address: ControlAddress, position: i32) {
-        // On the way down and not on the way back up. A pad sends a note-on and
-        // then a note-off, and a panic fired twice a press would be one of them
-        // arriving after whatever the first one was reaching for had been put
-        // right.
-        if let ControlAddress::Global {
-            control: GlobalControl::MidiPanic,
-        } = address
-        {
-            if position != 0 {
-                self.midi_panic();
+        let (strip, control) = match address {
+            ControlAddress::Global { control } => return self.apply_global(control, position),
+            ControlAddress::Track { track, control } => {
+                let Some(state) = self.tracks().lock().get(&track).map(|t| t.state) else {
+                    return;
+                };
+
+                let on = position != 0;
+
+                return match control {
+                    TrackControl::Arm => self.set_track_arm(track, on),
+                    // The three ride together in one setter, so each of them is
+                    // "the other two as they are, and this one moved".
+                    TrackControl::Mute => {
+                        self.set_track_state(track, state.gain, on, state.soloed)
+                    }
+                    TrackControl::Solo => self.set_track_state(track, state.gain, state.muted, on),
+                    TrackControl::Gain => {
+                        let knob = position.clamp(0, api::fader::FADER_MAX as i32) as u32;
+                        let gain = api::fader::to_gain(knob, api::fader::FADER_STEPS);
+                        self.set_track_state(track, gain, state.muted, state.soloed)
+                    }
+                };
             }
-
-            return;
-        }
-
-        let ControlAddress::Strip { strip, control } = address else {
+            ControlAddress::Plugin {
+                host,
+                plugin,
+                control: PluginControl::Enabled,
+            } => return self.set_plugin_enabled(host, plugin, position != 0),
+            ControlAddress::Route { route } => return self.apply_route(route, position != 0),
+            ControlAddress::Strip { strip, control } => (strip, control),
             // A plugin parameter is not resolvable here yet: what a key means is
             // a fact about the plugin's *descriptor*, and the descriptor tables
             // live in the browser. See the module docs.
-            return;
+            ControlAddress::Param { .. } => return,
         };
 
         let target = strip.target();
@@ -315,6 +731,25 @@ impl SharedState<'_> {
     }
 }
 
+/// The links, in the order `api::crossing` requires: by identifier, so that the
+/// server and the browser resolve a crossing to the same link.
+fn ordered_links(
+    links: &std::collections::HashMap<api::GraphLinkId, super::GraphLink>,
+) -> Vec<crossing::Link<'_>> {
+    let mut out = links
+        .iter()
+        .map(|(&id, gl)| crossing::Link {
+            id,
+            port: gl.port,
+            channel: gl.channel,
+            rule: &gl.rule,
+        })
+        .collect::<Vec<_>>();
+
+    out.sort_by_key(|link| link.id);
+    out
+}
+
 /// A fader position as a linear gain.
 fn gain_at(position: i32) -> f32 {
     let t = (position.clamp(0, FADER_STEPS as i32) as f32) / FADER_STEPS as f32;
@@ -343,7 +778,7 @@ fn trim_to_gain(knob: i32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use api::{ControlAddress, ControlStrip, StripControl};
+    use api::{ControlAddress, ControlStrip, GlobalControl, StripControl, TrackControl};
 
     use crate::config::Config;
     use crate::shared::Shared;
@@ -640,5 +1075,195 @@ mod tests {
             }),
             Some((0, (0, 1)))
         );
+    }
+
+    /// **The transport answers to an address**, which is the whole point of it
+    /// being one: play, stop and the arm are what somebody reaches for without
+    /// looking.
+    #[test]
+    fn the_transport_answers_to_an_address() {
+        let config = Config::new();
+        let shared = Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let at = |control| ControlAddress::Global { control };
+
+        // Stopped: play is dark and stop is lit, which is what a controller
+        // with lamps on both is told.
+        assert_eq!(state.control_position(at(GlobalControl::Play)), Some((0, (0, 1))));
+        assert_eq!(state.control_position(at(GlobalControl::Stop)), Some((1, (0, 1))));
+
+        state.apply_control(at(GlobalControl::Play), 1);
+        assert!(state.transport().load().playing);
+        assert_eq!(state.control_position(at(GlobalControl::Play)), Some((1, (0, 1))));
+
+        // A release is not a second press, so it does not stop what the press
+        // started.
+        state.apply_control(at(GlobalControl::Play), 0);
+        assert!(state.transport().load().playing);
+
+        state.apply_control(at(GlobalControl::Stop), 1);
+        assert!(!state.transport().load().playing);
+    }
+
+    /// **The arm is asked for a state rather than pressed**, or a toggle mapping
+    /// could arm the desk and never disarm it: the command is itself a flip, so
+    /// a toggle asking for a zero and being ignored would be a record button
+    /// that only works once.
+    #[test]
+    fn the_arm_can_be_switched_both_ways() {
+        let config = Config::new();
+        let shared = Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        let record = ControlAddress::Global {
+            control: GlobalControl::Record,
+        };
+
+        state.apply_control(record, 1);
+        assert!(state.transport().load().armed);
+        assert_eq!(state.control_position(record), Some((1, (0, 1))));
+
+        state.apply_control(record, 0);
+        assert!(!state.transport().load().armed, "the arm would not come off");
+    }
+
+    /// **A lane of the track editor answers to an address**, one control at a
+    /// time: the three that ride in one setter must not put the other two back.
+    #[test]
+    fn a_lane_moves_one_control_without_disturbing_the_others() {
+        let config = Config::new();
+        let shared = Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let port = *state.ports().lock().keys().next().unwrap();
+
+        let track = state
+            .add_track(
+                Some(api::TrackTarget::Port { id: port }),
+                api::Insertion::PostFader,
+            )
+            .unwrap();
+
+        let at = |control| ControlAddress::Track { track, control };
+
+        state.apply_control(at(TrackControl::Gain), 500);
+        state.apply_control(at(TrackControl::Mute), 1);
+        state.apply_control(at(TrackControl::Arm), 1);
+
+        let held = state.tracks().lock()[&track].state;
+        assert!(held.muted);
+        assert!(held.armed);
+        assert!(!held.soloed);
+        assert_eq!(
+            api::fader::from_gain(held.gain, api::fader::FADER_STEPS),
+            500,
+            "the mute restated a stale gain"
+        );
+
+        assert_eq!(state.control_position(at(TrackControl::Mute)), Some((1, (0, 1))));
+        assert_eq!(
+            state.control_position(at(TrackControl::Gain)),
+            Some((500, (0, api::fader::FADER_MAX as i32)))
+        );
+    }
+
+    /// **An effect is bypassed by address**, which is what makes the power
+    /// button on a chain slot learnable.
+    #[test]
+    fn an_effect_is_engaged_and_bypassed_by_address() {
+        let config = Config::new();
+        let shared = Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let port = *state.ports().lock().keys().next().unwrap();
+        let host = api::ChainHost::Port { id: port };
+
+        state.add_plugin(host, api::PluginKind::Eq, api::Insertion::PostFader, 0);
+        let plugin = state.plugins().lock()[&host][0].id;
+
+        let at = ControlAddress::Plugin {
+            host,
+            plugin,
+            control: api::PluginControl::Enabled,
+        };
+
+        // A fresh effect is engaged, so the first press is the bypass.
+        assert_eq!(state.control_position(at), Some((1, (0, 1))));
+
+        state.apply_control(at, 0);
+        assert_eq!(state.control_position(at), Some((0, (0, 1))));
+
+        state.apply_control(at, 1);
+        assert_eq!(state.control_position(at), Some((1, (0, 1))));
+    }
+
+    /// **A crossing of the routing matrix answers to an address**, and reads
+    /// back as on afterwards -- which is the pair that makes a `Toggle` mapping
+    /// work, since a toggle asks what the control is before it decides.
+    #[test]
+    fn a_crossing_is_made_and_broken_by_address() {
+        let config = Config::new();
+        let shared = Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Stereo, api::Signal::Audio);
+        let port = *state.ports().lock().keys().next().unwrap();
+
+        state.add_bus(api::Kind::Stereo, api::Signal::Audio);
+        let bus = *state.buses().lock().keys().next().unwrap();
+
+        // The whole of the strip against the whole of the bus, which is the
+        // crossing somebody presses before opening either end out.
+        let at = ControlAddress::Route {
+            route: api::RouteAddress::Send {
+                bus,
+                port,
+                from: None,
+                to: None,
+            },
+        };
+
+        state.apply_control(at, 1);
+        assert_eq!(state.control_position(at), Some((1, (0, 1))));
+
+        state.apply_control(at, 0);
+        assert_eq!(state.control_position(at), Some((0, (0, 1))));
+    }
+
+    /// **A mapping narrowed to part of a control's travel reaches only that
+    /// part.** The whole of the point of a range: a fader given the top of the
+    /// travel puts full scale at the top of the hardware rather than at unity.
+    #[test]
+    fn a_range_narrows_what_a_message_can_reach() {
+        use api::{MidiRange, Takeover, midi_binding};
+
+        let span = (0, 1000);
+        let range = MidiRange {
+            low: 250,
+            high: 750,
+        };
+
+        let at = |value| {
+            midi_binding::apply(
+                api::MidiMode::Absolute,
+                Takeover::Now,
+                api::Grip::default(),
+                value,
+                0,
+                range.within(span),
+            )
+            .position
+        };
+
+        assert_eq!(at(0), Some(250), "the bottom of the hardware is the low end");
+        assert_eq!(at(127), Some(750), "the top of the hardware is the high end");
+
+        // And a mapping with no range still reaches everything.
+        assert_eq!(MidiRange::whole(span).within(span), span);
+        assert!(!MidiRange::whole(span).narrows(span));
+        assert!(range.narrows(span));
     }
 }

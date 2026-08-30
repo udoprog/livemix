@@ -148,6 +148,56 @@ impl FromStr for Takeover {
     }
 }
 
+/// **How much of a control's travel one mapping is allowed to reach.**
+///
+/// A control has a span - a fader is a thousand steps, a trim is six hundred
+/// tenths of a decibel - and a mapping sweeps the whole of it unless somebody
+/// narrows it. Narrowing is what makes a short throw useful: a fader given the
+/// six decibels either side of unity moves the mix by an amount a hand can
+/// place, where the same fader over the whole travel spends most of its length
+/// in the range nobody mixes in.
+///
+/// Held in the control's own integer positions rather than as a fraction, so it
+/// is the same number the form prints and the same number [`apply`] is handed.
+/// It is stored on the mapping and therefore has to survive a control whose span
+/// is not what it was when the range was set, which is what [`Self::within`] is
+/// for: it clamps rather than refusing, an out-of-range end being a narrowing
+/// that has lost its meaning rather than a mapping that should stop working.
+#[derive(Debug, Default, Encode, Decode, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[musli(Text, name_all = "kebab-case")]
+pub struct MidiRange {
+    pub low: i32,
+    pub high: i32,
+}
+
+impl MidiRange {
+    /// The whole of a span, which is what a mapping nobody has narrowed sweeps.
+    #[inline]
+    pub fn whole(span: (i32, i32)) -> Self {
+        Self {
+            low: span.0,
+            high: span.1,
+        }
+    }
+
+    /// This range brought inside `span`.
+    ///
+    /// **The ends are not reordered.** A range whose low is above its high is a
+    /// mapping somebody has inverted on purpose - a fader that closes as the
+    /// hardware opens - and [`apply`] reads it that way round without needing to
+    /// be told.
+    pub fn within(self, span: (i32, i32)) -> (i32, i32) {
+        let (min, max) = (span.0.min(span.1), span.0.max(span.1));
+        (self.low.clamp(min, max), self.high.clamp(min, max))
+    }
+
+    /// Whether this says anything `span` does not already say.
+    #[inline]
+    pub fn narrows(self, span: (i32, i32)) -> bool {
+        self.within(span) != span
+    }
+}
+
 /// Whether an absolute control has caught up with the mix yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grip {
@@ -238,10 +288,18 @@ pub fn apply_wide(
             // A detent is a step of the *travel*, not of the seven bits: an
             // encoder on a fader should take about as many turns as a fader
             // takes inches, and the same encoder on a switch should take one.
-            let step = ((high - low) / MIDI_MAX).max(1);
+            //
+            // Off the *width* of the span rather than off its ends, and clamped
+            // to them sorted: a range may be given its ends the other way round
+            // to invert the control, which makes `high - low` negative and would
+            // otherwise both shrink every step to one and hand `clamp` a pair it
+            // panics on. Turning the encoder forward then walks toward `high`
+            // whichever end that is, which is what inverting it means.
+            let (bottom, top) = (low.min(high), low.max(high));
+            let step = ((top - bottom) / MIDI_MAX).max(1) * if high < low { -1 } else { 1 };
 
             Outcome {
-                position: Some((current + delta * step).clamp(low, high)),
+                position: Some((current + delta * step).clamp(bottom, top)),
                 // An encoder is always driving. It says how far to move rather
                 // than where to be, so there is nothing for it to disagree with.
                 grip: Grip::Held,

@@ -70,6 +70,33 @@ mod tests {
                 },
                 mode: MidiMode::Absolute,
                 takeover: Takeover::Pickup,
+                range: None,
+            },
+            MidiMapping::encode,
+            MidiMapping::decode,
+        );
+
+        // The same mapping narrowed. A range is the one part of a mapping that
+        // is a nested struct rather than a scalar or a word, so it is the part
+        // that would go the way the address went; see the case below.
+        survives_a_column(
+            "MidiMapping (range)",
+            MidiMapping {
+                controller: ControllerId::new(0x1f),
+                control: ControlAddress::Strip {
+                    strip: ControlStrip::Port {
+                        direction: Direction::Input,
+                        port: PortId::new(12),
+                    },
+                    control: StripControl::Gain,
+                },
+                trigger: midi_mapping::Trigger::default(),
+                mode: MidiMode::Absolute,
+                takeover: Takeover::Pickup,
+                range: Some(MidiRange {
+                    low: 250,
+                    high: 750,
+                }),
             },
             MidiMapping::encode,
             MidiMapping::decode,
@@ -250,6 +277,7 @@ mod tests {
                 trigger: midi_mapping::Trigger::default(),
                 mode: MidiMode::Absolute,
                 takeover: Takeover::Pickup,
+                range: None,
             },
             MidiMapping::encode,
             MidiMapping::decode,

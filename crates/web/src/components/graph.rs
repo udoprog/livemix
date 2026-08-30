@@ -1,71 +1,40 @@
-//! **What both matrices read the graph through.** A link between livemix and
-//! the machine is a `Rule` over what a port and its node publish, and answering
-//! *is this crossing wired* means asking that rule about this endpoint — which
-//! the patchbay did for its own grid and the routing matrix now does for the
-//! same crossings inside its own.
+//! **What both matrices read the graph through.**
 //!
-//! It lives apart from either drawing because it is not about a drawing: nothing
-//! here knows which axis an end stands on, how wide a run is, or which window is
-//! asking. See `TODO.md` item 30 for why there is one matrix to read it.
+//! The arithmetic itself is `api::crossing`, which is where it had to go once
+//! the server needed it too: a MIDI mapping can name a crossing with the
+//! machine, and the server has to be able to work one out with no browser
+//! connected. What stays here is the browser's own way in - it holds a link as
+//! `state::GraphLink` and the foreign pairings as an index rather than a list,
+//! so this is the adapter and the one function that is genuinely about drawing.
 
 use std::collections::{BTreeMap, HashMap};
 
-use api::{AudioBackendKind, Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, PortId, Rule};
+use api::{
+    AudioBackendKind, Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, PortId, crossing,
+};
+
+pub(crate) use api::crossing::{Action, Endpoint, Endpoints, Linked, folds, span};
 
 use crate::state::GraphLink;
 
-/// **What one end out in the graph stands for**, which is one of two things
-/// because a node is drawn as a single line until it is opened: the whole
-/// device, or one of the ports it publishes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum Endpoints {
-    Port(GlobalId),
-    Node(GlobalId),
-}
-
-/// A row in the matrix: one port out in the graph, and the node that owns it.
-pub(crate) struct Endpoint<'a> {
-    pub(crate) port: &'a GraphPort,
-    pub(crate) node: &'a GraphNode,
-}
-
-impl Endpoint<'_> {
-    /// The rule a press on an empty cell writes: this port, of this node, and
-    /// nothing else.
-    pub(crate) fn exact(&self) -> Option<Rule> {
-        Some(Rule::all([
-            Rule::equals("node.name", self.node.name()?),
-            Rule::equals("port.name", self.port.name()?),
-        ]))
-    }
-}
-
-/// What one crossing currently holds. `Exact` is a rule naming this endpoint
-/// and nothing else, which is what a press on an empty crossing writes;
-/// `ByRule` is a wider rule that happens to reach it, and cannot be taken back
-/// by pressing the crossing it reached.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Linked {
-    Open,
-    Foreign,
-    Exact(GraphLinkId),
-    ByRule(GraphLinkId),
-}
-
-/// What a press on a cell turns out to mean, once the model has been asked.
-pub(crate) enum Action {
-    Remove(Vec<GraphLinkId>),
-    Show(GraphLinkId),
-    Add(Vec<(Rule, u32)>),
+/// The links, in the order `api::crossing` requires: by identifier, so that this
+/// desk and the server resolve a crossing to the same link.
+fn links(graph_links: &BTreeMap<GraphLinkId, GraphLink>) -> Vec<crossing::Link<'_>> {
+    graph_links
+        .iter()
+        .map(|(&id, gl)| crossing::Link {
+            id,
+            port: gl.port,
+            channel: gl.channel,
+            rule: &gl.rule,
+        })
+        .collect()
 }
 
 /// **What a press on one crossing between livemix and the machine means**, read
 /// off the model at the moment of the press rather than off what was drawn: a
 /// node that has published another port since the grid was laid out is a wider
 /// row, and the press is on the row.
-///
-/// Answering `None` is a press with nothing left to act on -- a row whose ports
-/// have gone, or a rectangle that folds to no writes at all.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn action(
     graph_ports: &BTreeMap<GlobalId, GraphPort>,
@@ -80,75 +49,14 @@ pub(crate) fn action(
 ) -> Option<Action> {
     let endpoints = endpoints(graph_ports, graph_nodes, row, direction);
 
-    if endpoints.is_empty() {
-        return None;
-    }
-
-    match cell_over(graph_links, foreign, &endpoints, port, channel, channels) {
-        // Every exact link the cell covers, since what is being unwired is the
-        // cell: a rectangle that came on with one press goes off with one.
-        Linked::Exact(_) => {
-            let mut ids = Vec::new();
-
-            for endpoint in &endpoints {
-                for channel in span(channel, channels) {
-                    if let Linked::Exact(id) =
-                        cell_at(graph_links, foreign, endpoint, port, channel)
-                    {
-                        ids.push(id);
-                    }
-                }
-            }
-
-            Some(Action::Remove(ids))
-        }
-        // Not undone here: the rule that made this connection names other ports
-        // too, and unticking one of them would be deleting or narrowing
-        // something somebody wrote. The rules window is where that is done, so
-        // that is where this goes, opened on the rule that answers for this
-        // cell.
-        Linked::ByRule(link) => Some(Action::Show(link)),
-        // Adopting is the same press as making one: the rule goes in and the
-        // server takes the hand-made link down. Nothing asks for the removal
-        // from this end, which would undo somebody's wiring on a rule the server
-        // has not accepted. The natural fold over the rectangle; see [`folds`].
-        Linked::Open | Linked::Foreign => {
-            // The rectangle is what the two ends *cover*, not how wide they are:
-            // an opened column is one channel of a stereo strip, and pairing
-            // against it is the one-to-one case rather than the stereo one.
-            let width = span(channel, channels).len();
-            let mut writes = Vec::new();
-
-            for (from, endpoint) in endpoints.iter().enumerate() {
-                let Some(rule) = endpoint.exact() else {
-                    continue;
-                };
-
-                for (to, channel) in span(channel, channels).enumerate() {
-                    if folds(from, endpoints.len(), to, width) {
-                        writes.push((rule.clone(), channel));
-                    }
-                }
-            }
-
-            (!writes.is_empty()).then_some(Action::Add(writes))
-        }
-    }
-}
-
-/// The channels one column covers: the one it names, or the whole of the port
-/// where it has not been opened out.
-pub(crate) fn span(channel: Option<u32>, channels: usize) -> std::ops::Range<u32> {
-    match channel {
-        Some(channel) => channel..channel + 1,
-        None => 0..channels as u32,
-    }
-}
-
-/// Whether the natural fold joins the `from`th of `n` ports to the `to`th of
-/// `m` channels.
-pub(crate) fn folds(from: usize, n: usize, to: usize, m: usize) -> bool {
-    n == 1 || m == 1 || from == to
+    crossing::action(
+        &endpoints,
+        &links(graph_links),
+        &|port, channel, id| foreign.contains_key(&(port, channel, id)),
+        port,
+        channel,
+        channels,
+    )
 }
 
 /// The graph ports one row covers, in the order the matrix draws them.
@@ -158,39 +66,7 @@ pub(crate) fn endpoints<'a>(
     row: Endpoints,
     direction: Direction,
 ) -> Vec<Endpoint<'a>> {
-    match row {
-        Endpoints::Port(id) => {
-            let Some(port) = graph_ports.get(&id) else {
-                return Vec::new();
-            };
-
-            let Some(node) = graph_nodes.get(&port.node) else {
-                return Vec::new();
-            };
-
-            vec![Endpoint { port, node }]
-        }
-        Endpoints::Node(id) => {
-            let Some(node) = graph_nodes.get(&id) else {
-                return Vec::new();
-            };
-
-            // The side this window wires to, which is the opposite of its own:
-            // a livemix input captures from external outputs. The row was drawn
-            // from exactly this set, so the press acts on exactly what is on
-            // screen.
-            let wanted = direction.opposite();
-
-            let mut ports = graph_ports
-                .values()
-                .filter(|port| port.node == id && port.direction == wanted)
-                .map(|port| Endpoint { port, node })
-                .collect::<Vec<_>>();
-
-            ports.sort_by_key(|endpoint| endpoint.port.label());
-            ports
-        }
-    }
+    crossing::endpoints(graph_ports, graph_nodes, row, direction)
 }
 
 /// What one cell of the matrix currently says: the first link on this channel
@@ -202,40 +78,13 @@ pub(crate) fn cell_at(
     port: PortId,
     channel: u32,
 ) -> Linked {
-    // What a rule is asked about: this port's properties over its node's, which
-    // is the same question the server answers when it decides what to connect.
-    let props = endpoint.port.matched(endpoint.node);
-    let exact = endpoint.exact();
-
-    let mut cell = Linked::Open;
-
-    for (&id, gl) in graph_links.iter() {
-        if gl.port != port || gl.channel != channel || !gl.rule.is_match(&props) {
-            continue;
-        }
-
-        // An exact match is the most specific thing that can be said about this
-        // cell, so nothing later can improve on it.
-        if exact.as_ref() == Some(&gl.rule) {
-            return Linked::Exact(id);
-        }
-
-        cell = Linked::ByRule(id);
-    }
-
-    // Only where no rule answered for the cell. A rule and a hand-made link on
-    // one pairing is a state the reconciler is already in the middle of ending
-    // — it takes the hand-made one down as it makes the rule's own — so drawing
-    // the question mark there would be offering to adopt something that is
-    // going anyway.
-    if let (Linked::Open, true) = (
-        cell,
-        foreign.contains_key(&(port, channel, endpoint.port.id)),
-    ) {
-        return Linked::Foreign;
-    }
-
-    cell
+    crossing::cell_at(
+        &links(graph_links),
+        &|port, channel, id| foreign.contains_key(&(port, channel, id)),
+        endpoint,
+        port,
+        channel,
+    )
 }
 
 /// What one cell says over everything it covers: every port of the row against
@@ -249,20 +98,14 @@ pub(crate) fn cell_over(
     channel: Option<u32>,
     channels: usize,
 ) -> Linked {
-    let mut out = Linked::Open;
-
-    for endpoint in endpoints {
-        for channel in span(channel, channels) {
-            out = match (out, cell_at(graph_links, foreign, endpoint, port, channel)) {
-                (Linked::ByRule(id), _) | (_, Linked::ByRule(id)) => Linked::ByRule(id),
-                (Linked::Exact(id), _) | (_, Linked::Exact(id)) => Linked::Exact(id),
-                (Linked::Foreign, _) | (_, Linked::Foreign) => Linked::Foreign,
-                (Linked::Open, Linked::Open) => Linked::Open,
-            };
-        }
-    }
-
-    out
+    crossing::cell_over(
+        &links(graph_links),
+        &|port, channel, id| foreign.contains_key(&(port, channel, id)),
+        endpoints,
+        port,
+        channel,
+        channels,
+    )
 }
 
 /// Which backend's run a row belongs to: where that run stands, and the name it

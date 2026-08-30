@@ -1033,7 +1033,7 @@ impl Config {
 
         for (id, node) in graph_nodes.iter() {
             let endpoints =
-                graph::endpoints(&graph_ports, &graph_nodes, Endpoints::Node(*id), direction);
+                graph::endpoints(&graph_ports, &graph_nodes, Endpoints::Node { id: *id }, direction);
 
             if endpoints.is_empty() {
                 continue;

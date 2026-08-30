@@ -74,9 +74,13 @@ pub use self::graph::{GlobalId, GraphNode, GraphPort, Periods, Props, Role};
 
 pub mod fader;
 
+pub mod crossing;
+pub use self::crossing::Endpoints;
+
 mod control;
 pub use self::control::{
-    ControlAddress, ControlStrip, GlobalControl, ParseControlError, StripControl,
+    ControlAddress, ControlStrip, GlobalControl, ParseControlError, PluginControl, RouteAddress,
+    StripControl, TrackControl,
 };
 
 // **The MIDI vocabulary lives in its own crate**, and is restated here because
@@ -86,7 +90,7 @@ pub use self::control::{
 // number once it has one. `midi::` is the same items by their own name.
 pub use midi::display as mcu_display;
 pub use midi::mcu::{self, McuControl, McuGroup, McuKind};
-pub use midi::{Grip, MidiMode, Takeover, binding as midi_binding};
+pub use midi::{Grip, MidiMode, MidiRange, Takeover, binding as midi_binding};
 
 mod controller;
 pub use self::controller::{Controller, MidiProtocol};
@@ -2737,6 +2741,64 @@ impl ChannelMap {
         true
     }
 
+    /// **Whether any of the assignments one crosspoint covers is made**, which
+    /// is what draws it as connected.
+    ///
+    /// `from` and `to` are which channel of each end the crosspoint names, and
+    /// `None` is the whole of an end that has not been opened out.
+    pub fn covers(self, from: Option<usize>, to: Option<usize>, widths: (usize, usize)) -> bool {
+        cross_span(from, widths.0).any(|f| cross_span(to, widths.1).any(|t| self.get(f, t)))
+    }
+
+    /// One crosspoint's rectangle of assignments, written on or off.
+    ///
+    /// Turning a crossing *on* writes only the assignments the natural fold
+    /// would make, where the rectangle has a fold to speak of: pressing the
+    /// whole of a stereo pair against a stereo bus means left to left and right
+    /// to right, not everything to everything.
+    pub fn crossed(
+        self,
+        from: Option<usize>,
+        to: Option<usize>,
+        widths: (usize, usize),
+        on: bool,
+    ) -> Self {
+        let fold = ChannelMap::fold(widths.0, widths.1);
+        let natural = fold.covers(from, to, widths);
+
+        let mut out = self;
+
+        for f in cross_span(from, widths.0) {
+            for t in cross_span(to, widths.1) {
+                out = out.with(f, t, on && (!natural || fold.get(f, t)));
+            }
+        }
+
+        out
+    }
+
+    /// **The map a press on one crosspoint writes**, read against what that
+    /// route is delivering now.
+    ///
+    /// Both ends whole makes the crosspoint the whole route, and then the answer
+    /// is [`ChannelMap::AUTO`] rather than the fold written out: `AUTO` *is* the
+    /// fold and is also unset, so a port widened later routes its new channel,
+    /// where an explicit map would leave it silent. [`ChannelMap::NONE`] the
+    /// other way, since off here is a chosen zero as it is everywhere else.
+    pub fn toggled(self, from: Option<usize>, to: Option<usize>, widths: (usize, usize)) -> Self {
+        let on = !self.covers(from, to, widths);
+
+        if from.is_none() && to.is_none() {
+            return if on {
+                ChannelMap::AUTO
+            } else {
+                ChannelMap::NONE
+            };
+        }
+
+        self.crossed(from, to, widths, on)
+    }
+
     /// The bit holding the `from` -> `to` assignment, if both are channels a
     /// layout can actually have.
     #[inline]
@@ -2746,6 +2808,15 @@ impl ChannelMap {
         }
 
         Some(1 << (from * MAX_CHANNELS + to))
+    }
+}
+
+/// The channels one end of a crosspoint covers: the one it names, or the whole
+/// of it where it has not been opened out.
+fn cross_span(channel: Option<usize>, width: usize) -> core::ops::Range<usize> {
+    match channel {
+        Some(channel) => channel..channel + 1,
+        None => 0..width,
     }
 }
 

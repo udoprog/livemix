@@ -90,41 +90,11 @@ impl Cell {
     }
 }
 
-/// The channels one end of a tick covers: the one it names, or the whole of it
-/// where it has not been opened out.
-fn span(channel: Option<usize>, width: usize) -> std::ops::Range<usize> {
-    match channel {
-        Some(channel) => channel..channel + 1,
-        None => 0..width,
-    }
-}
-
 /// Whether any of the assignments a tick covers is made, which is what draws it
-/// as connected.
+/// as connected. The arithmetic is `ChannelMap`'s, shared with the server since
+/// a mapping can name a crossing too.
 fn any(map: ChannelMap, from: Option<usize>, to: Option<usize>, widths: (usize, usize)) -> bool {
-    span(from, widths.0).any(|f| span(to, widths.1).any(|t| map.get(f, t)))
-}
-
-/// One tick's rectangle of assignments, written on or off.
-fn write(
-    map: ChannelMap,
-    from: Option<usize>,
-    to: Option<usize>,
-    widths: (usize, usize),
-    on: bool,
-) -> ChannelMap {
-    let fold = ChannelMap::fold(widths.0, widths.1);
-    let natural = any(fold, from, to, widths);
-
-    let mut out = map;
-
-    for f in span(from, widths.0) {
-        for t in span(to, widths.1) {
-            out = out.with(f, t, on && (!natural || fold.get(f, t)));
-        }
-    }
-
-    out
+    map.covers(from, to, widths)
 }
 
 /// The map a press on one tick writes, read against what that route is
@@ -135,22 +105,7 @@ fn toggled(
     to: Option<usize>,
     widths: (usize, usize),
 ) -> ChannelMap {
-    let on = !any(shown, from, to, widths);
-
-    // **Both ends whole, so the tick is the whole route**: `AUTO` rather than
-    // the fold written out, because `AUTO` *is* the fold and is also unset — a
-    // port widened later then routes its new channel, where an explicit map
-    // would leave it silent. `NONE` the other way, since off here is a chosen
-    // `0` as it is everywhere else.
-    if from.is_none() && to.is_none() {
-        return if on {
-            ChannelMap::AUTO
-        } else {
-            ChannelMap::NONE
-        };
-    }
-
-    write(shown, from, to, widths, on)
+    shown.toggled(from, to, widths)
 }
 
 /// One end of a route: something the matrix gives an axis entry to.
@@ -435,7 +390,7 @@ fn probes(kind: RoutingKind) -> Vec<Line> {
 
     match kind {
         RoutingKind::Devices => vec![line(
-            End::Graph(Endpoints::Node(GlobalId::new(1))),
+            End::Graph(Endpoints::Node { id: GlobalId::new(1) }),
             None,
             false,
         )],
@@ -543,8 +498,8 @@ fn published_name(global: &Global, row: Endpoints) -> Option<String> {
     let nodes = global.graph_nodes().borrow();
 
     let id = match row {
-        Endpoints::Node(id) => id,
-        Endpoints::Port(id) => global.graph_ports().borrow().get(&id)?.node,
+        Endpoints::Node { id } => id,
+        Endpoints::Port { id } => global.graph_ports().borrow().get(&id)?.node,
     };
 
     Some(nodes.get(&id)?.name()?.to_owned())
@@ -1128,7 +1083,7 @@ impl Component for Routing {
                     } else if from.is_none() && to.is_none() {
                         ChannelMap::AUTO
                     } else {
-                        write(ChannelMap::NONE, from, to, widths, true)
+                        ChannelMap::NONE.crossed(from, to, widths, true)
                     };
 
                     // Unticking the last cell is how a key is broken, exactly as
@@ -1676,7 +1631,7 @@ impl Routing {
                     .iter()
                     .map(|port| {
                         line(
-                            End::Graph(Endpoints::Port(port.id)),
+                            End::Graph(Endpoints::Port { id: port.id }),
                             port.label().to_string(),
                             signal_of(port),
                         )
@@ -1692,7 +1647,7 @@ impl Routing {
                 // and this band *is* the device, so a label here printed the
                 // name a second time in the room its ports will stand in.
                 vec![line(
-                    End::Graph(Endpoints::Node(id)),
+                    End::Graph(Endpoints::Node { id }),
                     String::new(),
                     node_ports.first().map_or(Signal::Audio, |p| signal_of(p)),
                 )]
@@ -2627,8 +2582,8 @@ impl Routing {
             )),
             End::Graph(row) => {
                 let node = match row {
-                    Endpoints::Node(id) => Some(id),
-                    Endpoints::Port(id) => {
+                    Endpoints::Node { id } => Some(id),
+                    Endpoints::Port { id } => {
                         self.global.graph_ports().borrow().get(&id).map(|p| p.node)
                     }
                 };
@@ -3350,7 +3305,7 @@ mod tests {
     }
 
     fn device() -> Line {
-        line(End::Graph(Endpoints::Node(GlobalId::new(7))), None)
+        line(End::Graph(Endpoints::Node { id: GlobalId::new(7) }), None)
     }
 
     fn bus() -> Line {

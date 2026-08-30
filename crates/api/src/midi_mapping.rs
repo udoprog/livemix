@@ -36,13 +36,19 @@
 
 use crate::{
     ConfigField, ConfigKey, ConfigScope, ControlAddress, ControllerId, McuControl, MidiBindingId,
-    MidiMode, Takeover, Value, ValueExt, is_default,
+    MidiMode, MidiRange, Takeover, Value, ValueExt, is_default,
 };
 use musli::{Decode, Encode};
 
 /// Bumped only if the shape changes incompatibly. An unrecognized version reads
 /// as nothing: a mapping livemix has half-understood is a knob moving something
 /// nobody pointed it at.
+///
+/// Adding an optional field is not incompatible and does not bump this. A row
+/// written before `range` existed decodes with no range, which is the whole
+/// travel - exactly what it meant when it was written. This desk has cost its
+/// user their mappings three times, so a version is spent only where a row
+/// genuinely cannot be read.
 const VERSION: u32 = 3;
 
 /// Which message a mapping listens for.
@@ -104,9 +110,18 @@ struct Stored<'de> {
     mode: MidiMode,
     #[musli(default, skip_encoding_if = is_default)]
     takeover: Takeover,
+    #[musli(default, skip_encoding_if = Option::is_none)]
+    range: Option<MidiRange>,
 }
 
 /// One mapping, as the model holds it.
+///
+/// `range` is how much of the control's travel this mapping reaches, and `None`
+/// is the whole of it. It is an option rather than a range initialised to the
+/// span because the span is not known where a mapping is *stored*: what a plugin
+/// parameter's travel is comes off its descriptor, and the descriptor tables are
+/// the browser's. So "no answer" has to survive a round trip, and it means the
+/// same thing wherever it is read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MidiMapping {
     pub controller: ControllerId,
@@ -114,9 +129,19 @@ pub struct MidiMapping {
     pub trigger: Trigger,
     pub mode: MidiMode,
     pub takeover: Takeover,
+    pub range: Option<MidiRange>,
 }
 
 impl MidiMapping {
+    /// The span this mapping sweeps of a control whose whole travel is `span`.
+    #[inline]
+    pub fn span_within(&self, span: (i32, i32)) -> (i32, i32) {
+        match self.range {
+            Some(range) => range.within(span),
+            None => span,
+        }
+    }
+
     /// Global, for the reason a device is: which knob moves which fader is a
     /// fact about the desk rather than about who is looking at it.
     pub const SCOPE: ConfigScope = ConfigScope::Global;
@@ -154,6 +179,7 @@ impl MidiMapping {
             trigger: stored.trigger,
             mode: stored.mode,
             takeover: stored.takeover,
+            range: stored.range,
         })
     }
 
@@ -168,6 +194,7 @@ impl MidiMapping {
             trigger: self.trigger,
             mode: self.mode,
             takeover: self.takeover,
+            range: self.range,
         })
     }
 }
@@ -195,6 +222,10 @@ mod tests {
             },
             mode: MidiMode::Absolute,
             takeover: Takeover::Pickup,
+            range: Some(MidiRange {
+                low: 200,
+                high: 800,
+            }),
         }
     }
 
@@ -228,6 +259,7 @@ mod tests {
                 trigger: Trigger::default(),
                 mode: MidiMode::default(),
                 takeover: Takeover::default(),
+                range: None,
             })
             .unwrap();
 

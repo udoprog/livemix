@@ -3846,7 +3846,7 @@ impl<'a> SharedState<'a> {
     }
 
     /// The tracks settings, as stored.
-    fn tracks_config(&self) -> api::TracksConfig {
+    pub(crate) fn tracks_config(&self) -> api::TracksConfig {
         self.inner
             .config
             .lock()
