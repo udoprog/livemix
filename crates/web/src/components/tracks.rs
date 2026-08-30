@@ -230,6 +230,9 @@ struct Ask {
 
 /// Whether `ask` is the same question as `was` reaching further, so what is held
 /// can be kept and only the tail fetched.
+///
+/// Asked only of a take that is being *written*; see the caller. A take that has
+/// merely grown is one somebody resized, and a resize re-asks.
 fn continues(was: &Ask, ask: &Ask) -> bool {
     was.bucket == ask.bucket
         && was.from == ask.from
@@ -4620,9 +4623,26 @@ impl Tracks {
                     // The held summary has to be at the asked-for resolution too.
                     let held = self.peaks.get(&snippet.id);
 
-                    let carries_on = self.drawn.get(&snippet.id).is_some_and(|was| {
-                        continues(was, &ask) && held.is_some_and(|p| p.bucket == ask.bucket)
-                    });
+                    // **Only a take that is being written continues from what is
+                    // held.** That is what the tail exists for: a recording
+                    // restates its length four times a second and asks for the
+                    // piece added since, which is what makes it grow as it
+                    // records.
+                    //
+                    // A take that is merely longer than it was is a *resize*, and
+                    // a resize must re-ask. The tail is counted from the bucket
+                    // the take begins inside and `ask.to` from the take's own
+                    // start, so on a take whose offset is not a whole number of
+                    // buckets the two differ by the part-bucket at the front --
+                    // enough for the guard below to read a grown take as already
+                    // covered and never fetch, leaving the stretch it was resized
+                    // into with no points on it. A take being written starts at
+                    // the beginning of its own recording, so its offset is zero
+                    // and the two counts agree.
+                    let carries_on = snippet.recording
+                        && self.drawn.get(&snippet.id).is_some_and(|was| {
+                            continues(was, &ask) && held.is_some_and(|p| p.bucket == ask.bucket)
+                        });
 
                     let from = match (carries_on, held) {
                         (true, Some(held)) => (held.first + held.len()) as u32,

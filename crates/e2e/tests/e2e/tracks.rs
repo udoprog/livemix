@@ -1425,3 +1425,66 @@ pub async fn both_halves_of_a_cut_take_draw_their_waveforms(
 
     Ok(())
 }
+
+/// **A take trimmed at both ends and then grown is drawn to its new end.**
+///
+/// Ten seconds at a fifteen second span, which the tests above do not cover:
+/// they use a second of audio fitted to the window, where a bucket is a
+/// vanishing share of the take and a fault the size of one cannot show. Here a
+/// bucket is a visible part of the drawing.
+///
+/// **It does not pin the resize re-ask**, and is not written as though it does:
+/// it passes against the lane that carried on from its held summary as well as
+/// against the one that re-asks. What it covers is the outcome -- a grown take
+/// drawn across the whole of itself -- at a zoom where that means something.
+#[tracing::instrument(skip_all)]
+pub async fn a_grown_take_asks_for_what_it_grew_into(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take_of(driver, session, 44_100 * 10).await?;
+    fit(driver).await?;
+
+    // The stop just wider than the take, so both edges are on screen to take
+    // hold of.
+    driver.find_one_by(SPAN).await?.context_click().await?;
+    driver.press_nth("[data-test='zoom-stop']", 1).await?;
+
+    driver
+        .wait_until("the take to be on screen whole", async || {
+            let rect = driver.find_one_by(TAKE).await?.rect().await?;
+            Ok(rect.width > 100.0 && rect.x + rect.width < 1500.0)
+        })
+        .await?;
+
+    waves_drawn(driver, 1, "was brought onto the lane").await?;
+
+    // **The near edge in**, which is what leaves the take starting part-way
+    // through a bucket. Without this the two counts agree and nothing below can
+    // fail.
+    pull(driver, TAKE_START, 300).await?;
+    waves_drawn(driver, 1, "was pulled in from the left").await?;
+
+    // **And the far edge in**, so that there is recorded audio past the end of
+    // the take for it to grow back into. A take already ending at the last frame
+    // of its recording cannot grow, and the resize is clamped away.
+    pull(driver, TAKE_END, -250).await?;
+    let trimmed = take_rect(driver).await?;
+    waves_drawn(driver, 1, "was pulled in from the right").await?;
+
+    // **And back out**, which is the gesture that was not being asked about.
+    pull(driver, TAKE_END, 200).await?;
+    let grown = take_rect(driver).await?;
+
+    ensure!(
+        grown.1 > trimmed.1 + 1.0,
+        "the take is {}px against {}px, so the far edge did not grow and \
+         nothing is being tested",
+        grown.1,
+        trimmed.1
+    );
+
+    waves_drawn(driver, 1, "was grown out to the right").await?;
+
+    Ok(())
+}
