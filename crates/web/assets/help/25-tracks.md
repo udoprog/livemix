@@ -71,21 +71,18 @@ files it wrote itself are considered, by the name it writes them under.
 
 ## Takes that are set aside
 
-**livemix never deletes a take's audio.** A recording is kept as long as
-anything still names it, and what can name it is a take on a lane or a step of
-the edit history that could bring one back.
+**livemix never deletes a take's audio.** Audio that no take uses any more, and
+that undo can no longer bring back, is moved aside rather than removed: into a
+directory of its own, with a note saying what set it aside and when.
 
-A recording that nothing names any more is not unlinked. The audio is moved into
-a directory of its own, with a note beside it saying what set it aside and when.
 **Removed takes**, in Settings, is that list. Nothing there is deleted until
 somebody says so, and an entry can be carried back by hand.
 
-Two passes collect. The one **after recording** picks up takes that were undone
-or overwritten while the desk was running, which is the ordinary case. The one
-**at startup** should find almost nothing. A whole directory collected there at
-once means the desk came up naming nothing: an empty or unexpected database, or
-the tracks directory pointing somewhere new. That is worth looking into before
-anything is deleted.
+Takes that were undone or overwritten during a session turn up there, which is
+the ordinary case. A whole directory set aside at once is not: it means livemix
+started up unable to find the takes it expected, usually because the tracks
+directory is pointing somewhere new or the wrong database was opened. Check that
+before deleting anything.
 
 ## Exporting
 

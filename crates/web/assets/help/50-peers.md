@@ -43,8 +43,8 @@ Everywhere a peer is named, it says where it stands in the same four words:
 - **Not reachable.** Nothing answered. The far end is off or the network is out.
   It comes back on its own.
 - **Refused.** The far end answered and turned this one away, because the key is
-  wrong or the builds are too different to speak the same protocol. Waiting will
-  not fix it, which is why it is a different word.
+  wrong or the two are running versions that cannot talk to each other. Waiting
+  will not fix it, which is why it is a different word.
 
 A link that goes down takes nothing with it. Whatever was routed across it stays
 routed, drawn as unavailable, since what is stored is the name and not the
@@ -74,16 +74,12 @@ peer does and survives a restart of either machine.
 
 ## Audio, and what a link cannot fix
 
-Two machines keep time by two crystals and neither corrects the other, so audio
-across a link drifts. One produces blocks slightly faster than the other plays
-them, and sooner or later a block has to give.
+Two machines keep their own time, so audio across a link drifts. One produces
+blocks slightly faster than the other plays them, and sooner or later a block
+has to give. livemix lets it, and the gap shows up in the health reading like
+any other dropout.
 
-livemix lets it give, and says so. A block is dropped or a block is missing, and
-it shows up in the health reading like any other dropout. The previous block is
-not repeated to cover the gap, since that would be audio the far machine never
-sent.
-
-How often this happens depends on how far apart the two clocks are, which is a
+How often that happens depends on how far apart the two clocks are, which is a
 property of the machines rather than of livemix. On a link being monitored
 through, wire both machines to the same clock where possible.
 
@@ -94,7 +90,7 @@ machine a satellite. It opens on the wiring rather than on a mixer, since a
 machine whose job is to carry what is plugged into it has no mix of its own to
 make.
 
-It is the same server either way. Nothing is turned off and the toolbar still
+It is the same livemix either way. Nothing is turned off and the toolbar still
 opens a mixer on request; only what is shown first changes. Like the address on
 the same page, it takes effect when livemix restarts.
 

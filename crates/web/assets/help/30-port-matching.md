@@ -9,9 +9,8 @@ with new identifiers, and a restarted application is a new node again. The only
 thing that survives is what an object says about itself: its PipeWire
 properties.
 
-A **rule** is a true-or-false expression over those properties. It is stored as
-JSON, being a tree, and written in a small language, since a tree of JSON is not
-something to type by hand:
+A **rule** is a true-or-false expression over those properties, written in a
+small language:
 
 ```text
 node.name = "Firefox" and port.name ~ "^output_"
@@ -82,12 +81,10 @@ time.
 
 They are written in the **rules window**, reached from the button in a links
 window's titlebar. Each rule is a line of text. Under it is the error, if the
-line does not parse, and under that the ports it matches *right now*. That is
-re-evaluated on every keystroke, against the same model and by the same
-`Rule::is_match` the server uses to decide what to connect. A rule that lists
-nothing is not necessarily wrong, since naming a currently unplugged device is
-the whole point of writing one, but it is the fastest way to spot a typo in a
-pattern.
+line does not parse, and under that the ports it matches right now, re-checked
+on every keystroke. A rule that lists nothing is not necessarily wrong, since
+naming a currently unplugged device is the whole point of writing one, but it is
+the fastest way to spot a typo in a pattern.
 
 A rule can be turned off without being unwritten. Removing it removes every link
 it made.
@@ -99,20 +96,16 @@ and a press on a cell it wrote takes it away again. A cell reached by a
 connection names other ports too, and quietly deleting or narrowing it is not
 something a checkbox should do. Pressing it opens the rules window instead.
 
-## Where the properties come from
+## What the matrix leaves out
 
-livemix keeps a model of the graph around it: every node, every port, and the
-whole set of properties each announced itself with. It sends that model to every
-browser connected to it, node before port, as the graph changes. That is how the
-surface answers, on each keystroke, which ports a rule currently matches.
+Two kinds of port are missing, and only two. livemix's own ports, since those
+are the strips being patched rather than something to patch them to. And ports
+carrying what a desk cannot take: a PipeWire graph holds video and control ports
+as well.
 
-Two things are left out of that model, and only two. livemix's own ports, since
-those are the strips being patched rather than something to patch them to. And
-anything carrying what this desk cannot: a graph holds video and control ports
-as well, and a desk cannot be wired to either. **MIDI is carried**, because a
-keyboard or a control surface is exactly what the matrix exists to find. Every
-port that is audio or MIDI and is not livemix's own is carried whole, since
-which keys turn out to be worth naming is not the server's decision.
+**MIDI is carried**, since a keyboard or a control surface is exactly what the
+matrix exists to find. Everything else that is audio or MIDI appears, with all
+of its properties, whether or not they look useful.
 
 ## Comparisons
 
@@ -208,13 +201,13 @@ A pattern is **unanchored**, so `port.name ~ "capture"` matches
 port.name ~ "^capture_(FL|FR)$"
 ```
 
-A pattern is compiled as the rule is parsed, so one that does not compile is an
-error at the pattern, not a rule that quietly matches nothing.
+A pattern that is not a valid expression is reported as an error, rather than
+leaving a rule that quietly matches nothing.
 
-## The canonical form
+## How a rule is written back
 
-A rule read and written back is not the text that was typed but the text for the
-tree it made. The two differ only in ways that carry no meaning:
+A saved rule is rewritten into one standard spelling, so what comes back is not
+always the text that was typed:
 
 | Typed | Written back |
 | --- | --- |
@@ -223,72 +216,22 @@ tree it made. The two differ only in ways that carry no meaning:
 | `a is not set` | `a is unset` |
 | `a is not unset` | `a is set` |
 | `a = "1" && b = "2"` | `a = "1" and b = "2"` |
-| `(a = "1" and b = "2") and c = "3"` | `a = "1" and b = "2" and c = "3"` |
-| `(a = "1" and b = "2") or c = "3"` | `a = "1" and b = "2" or c = "3"` |
 | `a = 'say "hi"'` | `a = "say \"hi\""` |
 
-Parentheses survive only where they change the reading:
+Redundant parentheses are dropped. The ones that change the reading stay:
 
 ```text
 (a = "1" or b = "2") and c = "3"
 ```
 
-Writing a rule out and reading it back gives the same rule, both ways round,
-which is what makes the language safe as an editing surface for something stored
-as a tree.
-
-## The stored form
-
-A rule is stored in the `rules` column of `graph_links`, as JSON: one object
-per node of the tree, tagged by `type`:
-
-| `type` | Fields | Written |
-| --- | --- | --- |
-| `all` | `rules` | `a and b` |
-| `any` | `rules` | `a or b` |
-| `not` | `rule` | `not a` |
-| `eq` | `property`, `value` | `a = "1"` |
-| `match` | `property`, `pattern` | `a ~ "1"` |
-| `set` | `property` | `a is set` |
-
-There are no separate nodes for `!=`, `!~` or `is unset`. Each is a `not` around
-the thing it denies, which is what they mean, and the compact spelling is what
-they are written back in.
-
-`rules` is omitted when it is empty, so `{"type":"all"}` is `true` and
-`{"type":"any"}` is `false`.
-
-```json
-{
-  "type": "all",
-  "rules": [
-    { "type": "eq", "property": "node.name", "value": "Firefox" },
-    {
-      "type": "not",
-      "rule": { "type": "match", "property": "port.name", "pattern": "^monitor_" }
-    }
-  ]
-}
-```
-
-A stored tree is normalized as it is read: a group holding one rule *is* that
-rule, nested groups of the same kind are flattened, and a double negation
-collapses. So one rule has one tree however the JSON was written, and everything
-downstream has one shape to deal with.
-
 ## Errors
 
-A parse failure names the byte range of the text it is about, so a surface
-parsing a rule on each keystroke can underline the part that is wrong rather
-than reporting that the line is:
+A rule that does not parse is marked underneath, at the part that is wrong:
 
 ```text
 node.name ~ "(unclosed"
             ^^^^^^^^^^^ invalid regular expression: unclosed group
 ```
-
-An error at the end of the input (a rule that stops after `and`, an unclosed
-parenthesis) carries an empty range at the place the next thing was expected.
 
 ## Useful properties
 

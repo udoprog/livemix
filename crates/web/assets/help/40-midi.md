@@ -42,16 +42,15 @@ destination are *interleaved* by arrival time rather than summed.
 
 ### Notes that were started
 
-A note-on is a latch, and only a note-off clears it. livemix tracks what each
-route has started and finishes those notes when the path closes, whether by a
-mute, a route unticked, or a channel deleted.
+A note goes on sounding until something sends a note-off. So when a path closes,
+whether by a mute, a route unticked or a channel deleted, livemix finishes the
+notes it started there. Without that, muting mid-chord would leave every note
+sounding on the far synth.
 
-Without that, muting mid-chord would leave every note sounding on the far synth.
-
-It can never be complete, since a device can be unplugged mid-note. So the
-transport bar has a **panic** button: all notes off, all sound off and pedal
-released, on every open MIDI destination. It is an ordinary control, so it can
-be mapped to a surface or a physical button.
+That cannot catch everything, since a device can be unplugged mid-note. The
+transport bar has a **panic** button for the rest: all notes off, all sound off
+and pedal released, on every open MIDI destination. It is an ordinary control,
+so it can be mapped to a surface or a physical button.
 
 ## Control surfaces
 

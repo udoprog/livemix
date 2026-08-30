@@ -46,36 +46,28 @@ window has been pointed.
 
 ## Installing into the desktop
 
-`livemix --install` writes a desktop entry, an icon and a D-Bus service file
-under `$XDG_DATA_HOME` (`~/.local/share` by default), plus livemix's own GNOME
-Shell extension. `livemix --uninstall` removes them, and removing nothing counts
-as success.
+`livemix --install` writes a desktop entry, an icon and the file that lets the
+desktop start livemix by name, all under `$XDG_DATA_HOME` (`~/.local/share` by
+default), plus livemix's own GNOME Shell extension. `livemix --uninstall`
+removes them, and removing nothing counts as success.
 
-The service file makes livemix **D-Bus activatable**. The entry is named
-`se.tedro.Livemix.desktop`, because the specification says an activatable
-application's bus name is its desktop file name. Installing also asks the
-session bus to re-read its services, so livemix is startable by name straight
-away rather than after the next login.
-
-A launcher, a shortcut bound to `livemix`, or `gapplication launch
-se.tedro.Livemix` then all open the mixer, starting it first if it is not
-running. Nothing needs to know the address.
+After installing, a launcher, a shortcut bound to `livemix`, or `gapplication
+launch se.tedro.Livemix` all open the mixer, starting it first if it is not
+running. None of them needs to know the address, and none needs a login first.
 
 Autostart is separate: another desktop entry, in `$XDG_CONFIG_HOME/autostart/`,
 switched on from Settings or from the session's own startup settings. livemix
 reads those back rather than caching them.
 
-## The audio thread
+## Realtime priority
 
-The mixer runs on its own thread, and asks the system to let that thread
-interrupt other work so it can meet its deadline while the machine is busy. It
-uses `SCHED_FIFO` where the kernel allows and `rtkit` where it does not.
+livemix asks the system for realtime priority, so that mixing keeps up while the
+machine is busy. The graph clock page in Settings says whether it got it.
 
-Being refused is normal. An unprivileged process only gets realtime scheduling
-on a machine set up for it, usually by the PAM limits drop-in that ships with
-PipeWire. livemix logs what it got, reports it on the graph clock page in
-Settings, and mixes either way.
+Being refused is normal, and livemix mixes either way. Granting it is a matter
+of how the machine is set up, usually by the limits drop-in that ships with
+PipeWire.
 
-`--no-realtime` starts at ordinary priority instead, trading the deadline for
-staying out of everything else's way. The switch on the same settings page
-overrules it either way, without a restart.
+The switch on that same page turns realtime off and on without a restart, and
+`--no-realtime` starts with it off. Off trades the deadline for staying out of
+everything else's way.

@@ -10,10 +10,8 @@ something else on the machine, an output port feeds something else. Each is mono
 or stereo, with a fader, a meter, an analyzer tap and a chain of effects.
 
 A port carries either **audio or MIDI**, chosen when it is made and fixed
-afterwards. What a port carries decides what gets negotiated on it, and changing
-that under a running graph would drag every route through it along. A MIDI strip
-has no fader, trim or effects, since none of those mean anything to a message.
-See [MIDI](midi).
+afterwards. A MIDI strip has no fader, trim or effects, since none of those mean
+anything to a message. See [MIDI](midi).
 
 **Buses** are mixes. Everything feeding a bus is added together at the bus's own
 channel width, run through one master strip, and handed to each destination. A
