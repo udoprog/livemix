@@ -2748,6 +2748,52 @@ impl ws::Handler for MyHandler {
                 shared.cut_snippet(request.snippet_id, request.at);
                 outgoing.write(api::Empty);
             }
+            api::Request::JoinSnippets => {
+                let Some(request) = incoming.read::<api::JoinSnippetsRequest>() else {
+                    return Ok(());
+                };
+
+                shared.join_snippets(request.snippet_id, request.onto, request.shape);
+                outgoing.write(api::Empty);
+            }
+            api::Request::PartSnippet => {
+                let Some(request) = incoming.read::<api::PartSnippetRequest>() else {
+                    return Ok(());
+                };
+
+                shared.part_snippet(request.snippet_id);
+                outgoing.write(api::Empty);
+            }
+            api::Request::ShapeSnippet => {
+                let Some(request) = incoming.read::<api::ShapeSnippetRequest>() else {
+                    return Ok(());
+                };
+
+                shared.shape_snippet(request.snippet_id, request.part as usize, request.shape);
+                outgoing.write(api::Empty);
+            }
+            api::Request::FadeSnippet => {
+                let Some(request) = incoming.read::<api::FadeSnippetRequest>() else {
+                    return Ok(());
+                };
+
+                shared.fade_snippet(
+                    request.snippet_id,
+                    request.part as usize,
+                    request.tail,
+                    request.frames,
+                );
+
+                outgoing.write(api::Empty);
+            }
+            api::Request::SlidePart => {
+                let Some(request) = incoming.read::<api::SlidePartRequest>() else {
+                    return Ok(());
+                };
+
+                shared.slide_part(request.snippet_id, request.part as usize, request.start);
+                outgoing.write(api::Empty);
+            }
             api::Request::RemoveSnippet => {
                 let Some(request) = incoming.read::<api::RemoveSnippetRequest>() else {
                     return Ok(());

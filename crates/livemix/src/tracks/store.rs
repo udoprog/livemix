@@ -1215,6 +1215,207 @@ mod tests {
         }
     }
 
+    /// Two takes on one lane, the second starting inside the first, which is the
+    /// arrangement a crossfade is made from.
+    fn overlapping(
+        state: &crate::shared::SharedState<'_>,
+        track_id: TrackId,
+    ) -> (api::SnippetId, api::SnippetId) {
+        let imported = crate::tracks::import::Imported {
+            rate: 48_000,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: 1_000,
+        };
+
+        let first = state
+            .import_recording(api::RecordingId::random(), track_id, 0, &imported, 0)
+            .expect("the first take");
+
+        let second = state
+            .import_recording(api::RecordingId::random(), track_id, 800, &imported, 0)
+            .expect("the second take");
+
+        (first, second)
+    }
+
+    /// What one take on a lane is playing, as `(start, len)` per part.
+    fn parts(
+        state: &crate::shared::SharedState<'_>,
+        snippet_id: api::SnippetId,
+    ) -> Vec<(u64, u64)> {
+        state
+            .tracks()
+            .lock()
+            .values()
+            .flat_map(|t| t.snippets.values())
+            .find(|s| s.id == snippet_id)
+            .map(|s| s.parts.iter().map(|p| (p.start, p.len)).collect())
+            .unwrap_or_default()
+    }
+
+    /// **Two overlapping takes become one take of two parts**, and what they
+    /// share is the crossfade. The one that starts first keeps its identity, so
+    /// afterwards there is one row where there were two -- which is what makes
+    /// the pair one thing to select, drag and open a menu on.
+    #[tokio::test]
+    async fn joining_two_takes_leaves_one_take_of_two_parts() -> anyhow::Result<()> {
+        let rig = Rig::new()?;
+        let (track_id, _producer) = rig.track()?;
+        let state = rig.shared.shared();
+
+        let (first, second) = overlapping(&state, track_id);
+
+        let kept = state
+            .join_snippets(second, first, api::FadeShape::EqualPower)
+            .expect("the two to join");
+
+        assert_eq!(kept, first, "the take that starts first keeps its identity");
+
+        // One row, and the other is gone from the lane entirely.
+        assert!(parts(&state, second).is_empty());
+
+        // Two parts, the second placed where its take began: the 200 they share
+        // is the crossfade, and it is not stored anywhere.
+        assert_eq!(parts(&state, kept), [(0, 1_000), (800, 1_000)]);
+
+        let held = state.tracks().lock();
+
+        let snippet = held
+            .values()
+            .flat_map(|t| t.snippets.values())
+            .find(|s| s.id == kept)
+            .expect("the joined take");
+
+        assert_eq!(snippet.len(), 1_800, "the two share what they overlap on");
+        assert_eq!(api::parts::crossings(&snippet.parts).count(), 1);
+
+        Ok(())
+    }
+
+    /// **A join of a join is a chain**, which is what makes three takes work
+    /// without a case of its own: the parts of the take being consumed are
+    /// carried across and placed, however many it has.
+    #[tokio::test]
+    async fn joining_a_third_take_makes_a_chain() -> anyhow::Result<()> {
+        let rig = Rig::new()?;
+        let (track_id, _producer) = rig.track()?;
+        let state = rig.shared.shared();
+
+        let (first, second) = overlapping(&state, track_id);
+
+        let imported = crate::tracks::import::Imported {
+            rate: 48_000,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: 1_000,
+        };
+
+        let third = state
+            .import_recording(api::RecordingId::random(), track_id, 1_600, &imported, 0)
+            .expect("the third take");
+
+        let kept = state
+            .join_snippets(second, first, api::FadeShape::EqualPower)
+            .expect("the first pair to join");
+
+        let kept = state
+            .join_snippets(third, kept, api::FadeShape::Linear)
+            .expect("the third to join the chain");
+
+        assert_eq!(
+            parts(&state, kept),
+            [(0, 1_000), (800, 1_000), (1_600, 1_000)]
+        );
+
+        let held = state.tracks().lock();
+
+        let snippet = held
+            .values()
+            .flat_map(|t| t.snippets.values())
+            .find(|s| s.id == kept)
+            .expect("the chain");
+
+        assert_eq!(
+            api::parts::crossings(&snippet.parts).count(),
+            2,
+            "a chain of three has two seams"
+        );
+
+        Ok(())
+    }
+
+    /// **Takes that do not reach each other cannot be joined.** A crossfade
+    /// between them would have to invent the audio it fades across.
+    #[tokio::test]
+    async fn takes_with_a_gap_between_them_do_not_join() -> anyhow::Result<()> {
+        let rig = Rig::new()?;
+        let (track_id, _producer) = rig.track()?;
+        let state = rig.shared.shared();
+
+        let imported = crate::tracks::import::Imported {
+            rate: 48_000,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: 100,
+        };
+
+        let first = state
+            .import_recording(api::RecordingId::random(), track_id, 0, &imported, 0)
+            .expect("the first take");
+
+        let far = state
+            .import_recording(api::RecordingId::random(), track_id, 5_000, &imported, 0)
+            .expect("a take well past it");
+
+        assert!(
+            state
+                .join_snippets(far, first, api::FadeShape::EqualPower)
+                .is_none()
+        );
+
+        // And both are still there, which is what says the refusal cost nothing.
+        assert_eq!(parts(&state, first).len(), 1);
+        assert_eq!(parts(&state, far).len(), 1);
+
+        Ok(())
+    }
+
+    /// **Taking a crossfade apart leaves a take where each part played**, back
+    /// where they were: a join and a split are each other's undoing.
+    #[tokio::test]
+    async fn parting_a_crossfade_puts_the_takes_back() -> anyhow::Result<()> {
+        let rig = Rig::new()?;
+        let (track_id, _producer) = rig.track()?;
+        let state = rig.shared.shared();
+
+        let (first, second) = overlapping(&state, track_id);
+
+        let kept = state
+            .join_snippets(second, first, api::FadeShape::EqualPower)
+            .expect("the two to join");
+
+        let made = state.part_snippet(kept).expect("the take to come apart");
+
+        assert_eq!(made.len(), 2);
+        assert_eq!(parts(&state, made[0]), [(0, 1_000)]);
+        assert_eq!(parts(&state, made[1]), [(0, 1_000)]);
+
+        let held = state.tracks().lock();
+
+        let at = |id: api::SnippetId| {
+            held.values()
+                .flat_map(|t| t.snippets.values())
+                .find(|s| s.id == id)
+                .map(|s| s.at)
+        };
+
+        assert_eq!(at(made[0]), Some(0));
+        assert_eq!(at(made[1]), Some(800), "and back where it was playing");
+
+        Ok(())
+    }
+
     /// A lane tapping and feeding one stereo strip, which is what the control
     /// plane provisions for a track nobody has repointed.
     fn stereo() -> Formats {

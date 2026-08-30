@@ -782,6 +782,60 @@ pub struct ResizeSnippetRequest {
     pub len: u64,
 }
 
+/// **Join two takes into one, crossfading where they overlap.**
+///
+/// The two must be on one lane and must reach each other; what they share
+/// becomes the crossfade, and its length is that overlap. The take that starts
+/// first keeps its identity and the other is consumed, which is what makes the
+/// pair one take everywhere afterwards - one row, one context menu, one thing to
+/// drag.
+#[derive(Debug, Encode, Decode)]
+pub struct JoinSnippetsRequest {
+    pub snippet_id: SnippetId,
+    pub onto: SnippetId,
+    pub shape: FadeShape,
+}
+
+/// **Take a crossfaded take apart again**, leaving one take per part where each
+/// part played.
+#[derive(Debug, Encode, Decode)]
+pub struct PartSnippetRequest {
+    pub snippet_id: SnippetId,
+}
+
+/// How a fade travels, on one seam of one take. `part` is the part being
+/// crossed *into*, or the part whose own head or tail fade is being shaped.
+#[derive(Debug, Encode, Decode)]
+pub struct ShapeSnippetRequest {
+    pub snippet_id: SnippetId,
+    pub part: u32,
+    pub shape: FadeShape,
+}
+
+/// **How long the fade at one end of a take is**, in frames.
+///
+/// Only for a fade with nothing to cross into: the head of the first part and
+/// the tail of the last. A crossfade's length is the overlap, and is changed by
+/// moving the parts rather than by saying a number.
+#[derive(Debug, Encode, Decode)]
+pub struct FadeSnippetRequest {
+    pub snippet_id: SnippetId,
+    pub part: u32,
+    /// Which end of the part: its head, or its tail.
+    pub tail: bool,
+    pub frames: u64,
+}
+
+/// **Where one part of a take sits inside it**, which is what dragging a
+/// crossfade's control points moves: sliding the later part against the earlier
+/// is how the overlap - and so the crossfade - is made longer or shorter.
+#[derive(Debug, Encode, Decode)]
+pub struct SlidePartRequest {
+    pub snippet_id: SnippetId,
+    pub part: u32,
+    pub start: u64,
+}
+
 /// Copy a take.
 #[derive(Debug, Encode, Decode)]
 pub struct CopySnippetRequest {

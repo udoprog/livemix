@@ -2834,9 +2834,8 @@ impl<'a> SharedState<'a> {
             track_id,
             snippet_id,
             at: snippet.at,
-            offset: snippet.offset(),
-            len: snippet.len(),
             ord: snippet.ord,
+            parts: snippet.parts.clone(),
         })
     }
 
@@ -2932,9 +2931,8 @@ impl<'a> SharedState<'a> {
                 track_id,
                 snippet_id,
                 at,
-                offset,
-                len,
                 ord,
+                parts,
             } => {
                 let back = self.placed(snippet_id)?;
 
@@ -2945,8 +2943,8 @@ impl<'a> SharedState<'a> {
                     let mut snippet = tracks.get_mut(&from)?.snippets.remove(&snippet_id)?;
 
                     snippet.at = at;
-                    snippet.set_stretch(offset, len);
                     snippet.ord = ord;
+                    snippet.parts = parts;
 
                     // Back onto the lane it was on, which for a take dragged
                     // across lanes is not the one it is on now.
@@ -3125,6 +3123,301 @@ impl<'a> SharedState<'a> {
             }
 
             snippet.muted = muted;
+        }
+
+        self.notify(ClientEvent::SnippetUpdated(snippet_id));
+    }
+
+    /// **Join two takes into one, crossfading where they overlap.**
+    ///
+    /// The take that starts first keeps its identity and the other is consumed:
+    /// afterwards there is one row, one context menu and one thing to drag,
+    /// which is what "represented as a single take" means. What the two share
+    /// becomes the crossfade, and its length is that overlap -- so a pair that
+    /// only just touch get a crossfade of nothing, which is a join that changes
+    /// what is heard not at all until somebody slides them together.
+    ///
+    /// Refused where the two are on different lanes or do not reach each other:
+    /// a crossfade between takes with a gap between them would have to invent
+    /// audio to fade across.
+    pub(crate) fn join_snippets(
+        &self,
+        snippet_id: SnippetId,
+        onto: SnippetId,
+        shape: api::FadeShape,
+    ) -> Option<SnippetId> {
+        if snippet_id == onto {
+            return None;
+        }
+
+        let steps = vec![self.placed(snippet_id)?, self.placed(onto)?];
+
+        let (kept, track_id) = {
+            let mut tracks = self.inner.tracks.lock();
+
+            let track_id = Self::track_of(&tracks, snippet_id)?;
+
+            // One lane. Two takes on different lanes are not overlapping, they
+            // are two lanes' worth of audio playing at once.
+            if Self::track_of(&tracks, onto)? != track_id {
+                return None;
+            }
+
+            let track = tracks.get_mut(&track_id)?;
+
+            let a = track.snippets.get(&snippet_id)?;
+            let b = track.snippets.get(&onto)?;
+
+            // A take still being written has no settled end to cross into.
+            if a.recording || b.recording {
+                return None;
+            }
+
+            // Whichever starts first keeps its identity, so the join reads the
+            // same however the pair were picked.
+            let (first, second) = match (a.at, a.id) <= (b.at, b.id) {
+                true => (snippet_id, onto),
+                false => (onto, snippet_id),
+            };
+
+            let taken = track.snippets.remove(&second)?;
+            let kept = track.snippets.get_mut(&first)?;
+
+            // Where the second take begins, counted from the first's start.
+            // They have to reach each other: what they share is the crossfade,
+            // and takes with a gap between them share nothing.
+            let Some(start) = taken.at.checked_sub(kept.at) else {
+                track.snippets.insert(second, taken);
+                return None;
+            };
+
+            if start > kept.len() {
+                track.snippets.insert(second, taken);
+                return None;
+            }
+
+            // Every part of the take being consumed, carried across and placed
+            // against the take that is keeping its identity. A join of two
+            // crossfades is a chain of all their parts, which is what makes
+            // three or more takes possible without a case of its own.
+            //
+            // The shape belongs to the part being crossed *into*, which is the
+            // first one carried over; the rest keep the shapes they had, being
+            // seams somebody has already shaped.
+            for (at, mut part) in taken.parts.into_iter().enumerate() {
+                part.start = part.start.saturating_add(start);
+                part.fade_in = 0;
+
+                if at == 0 {
+                    part.shape = shape;
+                }
+
+                kept.parts.push(part);
+            }
+
+            kept.parts.sort_by_key(|part| part.start);
+            (first, track_id)
+        };
+
+        self.remember(Undo::Batch(steps));
+        self.restate_lane(track_id);
+        self.notify(ClientEvent::SnippetUpdated(kept));
+        Some(kept)
+    }
+
+    /// **Take a crossfaded take apart**, leaving one take where each part
+    /// played. The take keeps its identity for its first part; the rest are
+    /// minted, as a cut mints the half it makes.
+    pub(crate) fn part_snippet(&self, snippet_id: SnippetId) -> Option<Vec<SnippetId>> {
+        let step = self.placed(snippet_id)?;
+
+        let (made, track_id) = {
+            let mut tracks = self.inner.tracks.lock();
+            let track_id = Self::track_of(&tracks, snippet_id)?;
+            let track = tracks.get_mut(&track_id)?;
+            let snippet = track.snippets.get_mut(&snippet_id)?;
+
+            if snippet.parts.len() < 2 {
+                return None;
+            }
+
+            let at = snippet.at;
+            let ord = snippet.ord;
+            let muted = snippet.muted;
+
+            // The first stays where it is, and the rest become takes of their
+            // own placed where they were playing.
+            let rest = snippet.parts.split_off(1);
+
+            if let Some(part) = snippet.parts.first_mut() {
+                part.fade_out = 0;
+            }
+
+            let mut made = vec![snippet_id];
+
+            for mut part in rest {
+                let id = SnippetId::random();
+                let start = part.start;
+
+                part.start = 0;
+                part.fade_in = 0;
+                part.fade_out = 0;
+
+                track.snippets.insert(
+                    id,
+                    Snippet {
+                        id,
+                        at: at.saturating_add(start),
+                        ord,
+                        recording: false,
+                        muted,
+                        parts: vec![part],
+                    },
+                );
+
+                made.push(id);
+            }
+
+            (made, track_id)
+        };
+
+        self.remember(step);
+        self.restate_lane(track_id);
+
+        for id in &made {
+            self.notify_created(ClientEvent::SnippetUpdated(*id));
+        }
+
+        Some(made)
+    }
+
+    /// How a fade travels, on one seam of one take.
+    pub(crate) fn shape_snippet(&self, snippet_id: SnippetId, part: usize, shape: api::FadeShape) {
+        let step = self.placed(snippet_id);
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
+                return;
+            };
+
+            let Some(part) = tracks
+                .get_mut(&track_id)
+                .and_then(|t| t.snippets.get_mut(&snippet_id))
+                .and_then(|s| s.parts.get_mut(part))
+            else {
+                return;
+            };
+
+            if part.shape == shape {
+                return;
+            }
+
+            part.shape = shape;
+        }
+
+        if let Some(step) = step {
+            self.remember(step);
+        }
+
+        self.notify(ClientEvent::SnippetUpdated(snippet_id));
+    }
+
+    /// **How long the fade at one end of a take is.** Only for a fade with
+    /// nothing to cross into; a crossfade takes its length from the overlap, and
+    /// is changed by sliding the parts.
+    pub(crate) fn fade_snippet(&self, snippet_id: SnippetId, part: usize, tail: bool, frames: u64) {
+        let step = self.placed(snippet_id);
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
+                return;
+            };
+
+            let Some(part) = tracks
+                .get_mut(&track_id)
+                .and_then(|t| t.snippets.get_mut(&snippet_id))
+                .and_then(|s| s.parts.get_mut(part))
+            else {
+                return;
+            };
+
+            // Never longer than the audio it is fading, or the level would still
+            // be climbing when the part ran out.
+            let frames = frames.min(part.len);
+
+            let was = match tail {
+                true => &mut part.fade_out,
+                false => &mut part.fade_in,
+            };
+
+            if *was == frames {
+                return;
+            }
+
+            *was = frames;
+        }
+
+        if let Some(step) = step {
+            self.remember(step);
+        }
+
+        self.notify(ClientEvent::SnippetUpdated(snippet_id));
+    }
+
+    /// **Where one part sits inside its take**, which is what dragging a
+    /// crossfade's control points moves: sliding the later part against the
+    /// earlier is how the overlap, and so the crossfade, is lengthened.
+    ///
+    /// The first part cannot be slid -- it is what the take's own position
+    /// means -- and no part may be slid past its neighbours, which would reorder
+    /// what is played without saying so.
+    pub(crate) fn slide_part(&self, snippet_id: SnippetId, part: usize, start: u64) {
+        if part == 0 {
+            return;
+        }
+
+        let step = self.placed(snippet_id);
+
+        {
+            let mut tracks = self.inner.tracks.lock();
+
+            let Some(track_id) = Self::track_of(&tracks, snippet_id) else {
+                return;
+            };
+
+            let Some(snippet) = tracks
+                .get_mut(&track_id)
+                .and_then(|t| t.snippets.get_mut(&snippet_id))
+            else {
+                return;
+            };
+
+            // Between where the part before it starts and where the one after it
+            // does, so the parts keep their order.
+            let after = snippet.parts.get(part.saturating_sub(1)).map(|p| p.start);
+            let before = snippet.parts.get(part + 1).map(|p| p.start);
+
+            let Some(held) = snippet.parts.get_mut(part) else {
+                return;
+            };
+
+            let start = start
+                .max(after.map(|at| at.saturating_add(1)).unwrap_or(0))
+                .min(before.unwrap_or(u64::MAX));
+
+            if held.start == start {
+                return;
+            }
+
+            held.start = start;
+        }
+
+        if let Some(step) = step {
+            self.remember(step);
         }
 
         self.notify(ClientEvent::SnippetUpdated(snippet_id));
@@ -3459,9 +3752,8 @@ impl<'a> SharedState<'a> {
                         track_id,
                         snippet_id: s.id,
                         at: s.at,
-                        offset: s.offset(),
-                        len: s.len(),
                         ord: s.ord,
+                        parts: s.parts.clone(),
                     }),
             );
 
@@ -5122,13 +5414,19 @@ pub(crate) enum Undo {
         track_id: TrackId,
         snippet: Box<Snippet>,
     },
+    /// Where a take was and what it played, which is one step for every edit
+    /// that moves or changes a take.
+    ///
+    /// **The parts and not a length**: what a take plays is the thing an edit
+    /// changes, and a join or a split changes nothing else. A step carrying an
+    /// offset and a length could put a take back where it was and not put back
+    /// what it was playing.
     PlaceSnippet {
         track_id: TrackId,
         snippet_id: SnippetId,
         at: u64,
-        offset: u64,
-        len: u64,
         ord: u32,
+        parts: Vec<Part>,
     },
     DropSnippet {
         snippet_id: SnippetId,

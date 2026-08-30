@@ -579,6 +579,36 @@ api::define! {
         type Response<'de> = Empty;
     }
 
+    pub type JoinSnippets;
+    impl Endpoint for JoinSnippets {
+        impl Request for JoinSnippetsRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type PartSnippet;
+    impl Endpoint for PartSnippet {
+        impl Request for PartSnippetRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type ShapeSnippet;
+    impl Endpoint for ShapeSnippet {
+        impl Request for ShapeSnippetRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type FadeSnippet;
+    impl Endpoint for FadeSnippet {
+        impl Request for FadeSnippetRequest;
+        type Response<'de> = Empty;
+    }
+
+    pub type SlidePart;
+    impl Endpoint for SlidePart {
+        impl Request for SlidePartRequest;
+        type Response<'de> = Empty;
+    }
+
     pub type RemoveSnippet;
     impl Endpoint for RemoveSnippet {
         impl Request for RemoveSnippetRequest;
