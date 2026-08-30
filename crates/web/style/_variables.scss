@@ -501,11 +501,6 @@ $meter-midi-color: #ffe14a;
 // they are on screen together and so it sits beside `$meter-midi-color` as the
 // other half of a pair rather than as a warning beside a reading.
 $meter-midi-out-color: #f2603c;
-// How wide each of a MIDI mapping's two fields stands. Wide enough for the
-// longest answer either offers — "Encoder (sign and magnitude)" — because a
-// closed choice that elides its own answer is a control that cannot be read
-// without opening it.
-$midi-field-width: 16em;
 // How far a matrix header will grow to fit its longest name. A vertical header
 // is as tall as what it says, which is the point of it, but a PipeWire port
 // name runs to sixty characters and a header that honoured one of those would

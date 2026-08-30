@@ -1444,6 +1444,8 @@ impl Session {
                 },
                 mode: api::MidiMode::Absolute,
                 takeover: api::Takeover::default(),
+                range: None,
+                enabled: true,
             },
         )]
     }

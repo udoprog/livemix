@@ -1,4 +1,4 @@
-//! Every MIDI mapping there is, in one list.
+//! Every MIDI mapping there is, as a table.
 //!
 //! **This is the only place a mapping made by learning can be understood.**
 //! Learning says "this knob, that control" and never says *which* knob: the
@@ -7,8 +7,22 @@
 //! controller on the same channel, at which point the desk does something
 //! inexplicable and there is nowhere to look.
 //!
-//! So the row says all four things: the control it drives, the device it
-//! listens to, the message it answers, and how it reads that message.
+//! # A table, and a form somewhere else
+//!
+//! It was a row of eight controls per mapping, which is a form standing where a
+//! row goes: every field of every mapping was on screen at once, so nothing
+//! could be compared down a column and the one thing somebody opens this to find
+//! -- *what else answers to this knob* -- was the hardest thing on it to see.
+//!
+//! So the row is what a row is for: what it moves, what it listens to, and
+//! whether it is on. Everything else is a press away, in
+//! [`crate::components::MidiMappingConfig`], which has the room to lay it out as
+//! the form it is.
+//!
+//! **Both halves of what a row says are named.** The control has a name *and* an
+//! address: the name says which fader on which channel, and the address is what
+//! is compared against a cell, a log line or another mapping when two of them
+//! disagree.
 //!
 //! # It reads and writes the setting directly
 //!
@@ -18,23 +32,14 @@
 //! either: the row is decoded, the field is moved, and the whole mapping is
 //! written back the way any other setting is. The server acts on what it reads
 //! from the table, so it needs no telling.
-//!
-//! # The mode is the one field worth editing here
-//!
-//! Learning cannot tell an endless encoder from a knob with a stop — both send
-//! a controller message, and the difference is what the numbers *mean* — so it
-//! assumes the commoner one and this is where that is corrected. Take-over is
-//! beside it for a related reason: pickup never moves anything unexpectedly,
-//! which also means it feels broken until you know why, and somebody who does
-//! not want it needs to be able to see that it is on.
 
 use web_sys::MouseEvent;
 use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Choice, Confirm, ControlAddress, ControlAddressExt, Note, NumberField, Select, controllers,
-    mcu, named,
+    Choice, Confirm, ControlAddress, ControlAddressExt, Note, Select, Switch, controllers, mcu,
+    midi_mapping_config,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -118,9 +123,8 @@ const POLL_MS: i32 = 100;
 
 pub(crate) enum Msg {
     Changed,
-    SetMode(api::MidiBindingId, api::MidiMode),
-    SetTakeover(api::MidiBindingId, api::Takeover),
-    SetTrigger(api::MidiBindingId, api::Trigger),
+    SetEnabled(api::MidiBindingId, bool),
+    Configure(api::MidiBindingId),
     ArmClear(Option<api::MidiBindingId>),
     Clear(api::MidiBindingId),
     Reattach(api::ControllerId, api::ControllerId),
@@ -272,20 +276,18 @@ impl Component for MidiMappings {
             }
             // Read, moved and written whole. A mapping is one stored value, so
             // writing back a field of it would mean the browser holding a
-            // second, partial idea of what a mapping is.
-            Msg::SetMode(id, mode) => {
-                self.write(id, |mapping| mapping.mode = mode);
+            // second, partial idea of what a mapping is. The write comes back
+            // as a config change and redraws then, so saying yes here would
+            // draw the row once against what it used to say.
+            Msg::SetEnabled(id, enabled) => {
+                edit(&self.global, id, |mapping| mapping.enabled = enabled);
                 false
             }
-            Msg::SetTrigger(id, trigger) => {
-                self.write(id, |mapping| mapping.trigger = trigger);
-                // As with the two above: the write comes back as a config change
-                // and redraws then, so saying yes here would draw the row once
-                // against what it used to say.
-                false
-            }
-            Msg::SetTakeover(id, takeover) => {
-                self.write(id, |mapping| mapping.takeover = takeover);
+            // **A window per mapping, keyed by it.** The form is aimed at one
+            // row and is a different form for each, so two of them open at once
+            // is two windows rather than one that changes what it is about.
+            Msg::Configure(id) => {
+                self.open_windows.show(WindowKind::MidiMapping(id));
                 false
             }
             Msg::ArmClear(armed) => {
@@ -294,8 +296,10 @@ impl Component for MidiMappings {
             }
             Msg::Clear(id) => {
                 self.confirm_clear = None;
-                self.global
-                    .remove_config(api::MidiMapping::key(id), api::MidiMapping::SCOPE);
+                clear(&self.global, id);
+                // The form aimed at it goes too: a window over a row that no
+                // longer exists has nothing to say.
+                self.open_windows.close(WindowKind::MidiMapping(id));
                 false
             }
             Msg::Reattach(dead, to) => {
@@ -311,7 +315,7 @@ impl Component for MidiMappings {
                     .collect::<Vec<_>>();
 
                 for id in orphans {
-                    self.write(id, |mapping| mapping.controller = to);
+                    edit(&self.global, id, |mapping| mapping.controller = to);
                 }
 
                 true
@@ -324,7 +328,8 @@ impl Component for MidiMappings {
         let mappings = self.mappings();
 
         let rows = mappings.into_iter().map(|(id, mapping)| {
-            let control = self.control_name(mapping.control);
+            let address = mapping.control;
+            let control = self.control_name(address);
 
             // The question this row's trash press puts up, drawn only by the
             // row that armed it: `Confirm` places itself against the button, so
@@ -336,107 +341,39 @@ impl Component for MidiMappings {
                     <Confirm
                         prompt={self.l10n.text("midi-clear-prompt")}
                         cost={self.l10n.msg(
-                            "midi-clear-cost",
+                            "midi-clear-cost-of",
                             &args([("control", control.to_string())]),
                         )}
-                        action={self.l10n.text("midi-clear")}
+                        action={self.l10n.text("midi-clear-action")}
                         anchor={self.clear_anchor.clone()}
-                        onconfirm={link.callback(move |()| Msg::Clear(id))}
-                        oncancel={link.callback(|()| Msg::ArmClear(None))}
                         test="midi-clear-confirm"
-                    />
+                        onconfirm={link.callback(move |()| Msg::Clear(id))}
+                        oncancel={link.callback(|()| Msg::ArmClear(None))} />
                 }
             });
 
-            let modes = api::MidiMode::ALL
-                .iter()
-                .map(|&mode| {
-                    Choice::new(mode, self.l10n.text(mode_key(mode)))
-                        .key(mode.short())
-                        // **The label names the encoding; the hint says what to
-                        // look for.** Three of these are encoder dialects whose
-                        // names are a manufacturer's word for how a step is
-                        // spelled, which is not something anybody can read off
-                        // the knob in front of them.
-                        .hint(self.l10n.text(mode_hint_key(mode)))
-                })
-                .collect::<Vec<_>>();
-
-            let takeovers = api::Takeover::ALL
-                .iter()
-                .map(|&takeover| {
-                    Choice::new(takeover, self.l10n.text(takeover_key(takeover)))
-                        .key(takeover.short())
-                })
-                .collect::<Vec<_>>();
-
-            // Only where the mode has two positions to be between. A switch is
-            // pressed and a control with no travel has nothing to catch up to,
-            // so offering a take-over rule for one would be a control that does
-            // nothing whichever way it is set.
-            let sweeping = matches!(mapping.mode, api::MidiMode::Absolute);
-
-            // Copied out so each press can send the whole trigger with one field
-            // moved: a `Trigger` is a handful of fields and setting one means
-            // saying what the others still are.
-            let trigger = mapping.trigger;
-
-            // **The MCU vocabulary, offered as the surface is laid out.** Sixty
-            // six controls is not a menu -- `Select` says so of itself -- so
-            // the block of the surface is asked first and the controls on that
-            // block are what the second offers. Built per row rather than
-            // once, which is what every other `Select` on this row already
-            // does: the options carry the row's own callbacks.
-            let groups = api::McuGroup::ALL
-                .into_iter()
-                .map(|group| Choice::new(group, self.l10n.text(mcu::group_key(group))))
-                .collect::<Vec<_>>();
-
-            let group = mapping.trigger.mcu.map(|mcu| mcu.kind.group());
-
-            let kinds = group
-                .into_iter()
-                .flat_map(api::McuGroup::kinds)
-                .map(|kind| Choice::new(kind, self.l10n.text(mcu::kind_key(kind))))
-                .collect::<Vec<_>>();
-
-            // **As many as the protocol has of this control**, which is nine
-            // for a fader because the ninth is the master, eight for a run
-            // across the strips, and none at all for a key that is simply a
-            // key. A controller with fewer strips than the protocol has simply
-            // never sends the ones it has not got, so this is not the window
-            // deciding what hardware somebody owns; a control that is not one
-            // of a run has no strip to be wrong about, and used to be offered
-            // eight anyway.
-            let count = mapping.trigger.mcu.map(|mcu| mcu.kind.count()).unwrap_or(0);
-
-            let strips = (0..count)
-                .map(|strip| {
-                    let label = match strip == api::McuControl::MASTER {
-                        true => self.l10n.text("midi-mcu-master-strip"),
-                        false => AttrValue::from((strip + 1).to_string()),
-                    };
-
-                    Choice::new(strip, label)
-                })
-                .collect::<Vec<_>>();
+            let enabled = mapping.enabled;
 
             html! {
                 <div
-                    class="entity-row"
+                    class="entity-row midi-row"
                     key={id.to_string()}
+                    data-test="midi-row"
                     data-touched={self.touched(&mapping).to_string()}
+                    data-enabled={enabled.to_string()}
                 >
-                    <div class="entity-name" data-test="midi-control">{control}</div>
+                    <div class="entity-name midi-subject">
+                        <span class="midi-subject-name" data-test="midi-control">{control}</span>
+                        <span
+                            class="midi-subject-address"
+                            data-test="midi-address"
+                            title={address.to_string()}
+                        >
+                            {address.to_string()}
+                        </span>
+                    </div>
+
                     <div class="entity-cell midi-mapping">
-                        // **One mark with one meaning: this will never receive
-                        // anything.** The reasons differ -- the controller is
-                        // gone, it is joined to nothing on the way in, or it
-                        // has no connection left speaking this mapping's own
-                        // protocol -- and a state per reason would be three
-                        // marks to learn for one answer somebody can act on.
-                        // What they have in common is that the row is dead and
-                        // the controller is where it is brought back.
                         if let Some(why) = self.deaf(&mapping) {
                             <button
                                 type="button"
@@ -449,154 +386,49 @@ impl Component for MidiMappings {
                             </button>
                         }
 
-                        // The controller's own pair, beside what this row listens
-                        // for: a mapping that is not moving is either a wrong
-                        // number or a controller saying nothing, and until these
-                        // were here the row could not tell somebody which.
                         <controllers::ControllerMeters controller={mapping.controller} />
 
                         <span class="midi-listens" data-test="midi-listens">
                             {self.listens(&mapping)}
                         </span>
+                    </div>
 
-                        // **What it listens for, by hand.** Learning needs the
-                        // device in your hands and a control to arm on; somebody
-                        // reading a controller's manual, or fixing a mapping that
-                        // answers to the wrong thing, has neither. Until now the
-                        // only way to change this was to make the mapping again.
-                        //
-                        // **A named control is picked, not typed**, which is the
-                        // whole difference MCU makes: the assignment is the
-                        // protocol's, so there is no channel and no number to
-                        // get wrong -- there is a kind and a strip, and every
-                        // pairing of those is a control that exists.
-                        if let Some(mcu) = mapping.trigger.mcu {
-                            <Select<api::McuGroup>
-                                current={mcu.kind.group()}
-                                options={groups}
-                                prompt={self.l10n.text("midi-trigger-mcu-group")}
-                                test="midi-trigger-mcu-group"
-                                onchange={link.callback(move |group: api::McuGroup| {
-                                    // The first control of the block, because
-                                    // a block is chosen to get at what is on
-                                    // it: leaving the old control standing
-                                    // would be a press that changed nothing
-                                    // and said nothing about why.
-                                    let kind = group.kinds().next().unwrap_or(mcu.kind);
+                    <div class="entity-cell midi-reading" data-test="midi-reading">
+                        <span>{self.l10n.text(mode_key(mapping.mode))}</span>
 
-                                    Msg::SetTrigger(id, api::Trigger {
-                                        mcu: Some(mcu::clamped(api::McuControl { kind, ..mcu })),
-                                        ..trigger
-                                    })
-                                })} />
-
-                            <Select<api::McuKind>
-                                current={mcu.kind}
-                                options={kinds}
-                                prompt={self.l10n.text("midi-trigger-mcu-kind")}
-                                test="midi-trigger-mcu-kind"
-                                onchange={link.callback(move |kind| {
-                                    // Brought back into range, since the run
-                                    // moved to may be shorter than the one
-                                    // moved from: strip 6 of the play key is a
-                                    // mapping that answers to nothing.
-                                    Msg::SetTrigger(id, api::Trigger {
-                                        mcu: Some(mcu::clamped(api::McuControl { kind, ..mcu })),
-                                        ..trigger
-                                    })
-                                })} />
-
-                            // Only where there is a run to be somewhere in.
-                            if mcu.numbered() {
-                                <Select<u8>
-                                    current={mcu.strip}
-                                    options={strips}
-                                    prompt={self.l10n.text("midi-trigger-mcu-strip")}
-                                    test="midi-trigger-mcu-strip"
-                                    onchange={link.callback(move |strip| {
-                                        Msg::SetTrigger(id, api::Trigger {
-                                            mcu: Some(api::McuControl { strip, ..mcu }),
-                                            ..trigger
-                                        })
-                                    })} />
-                            }
-                        } else {
-                            // Note or controller first, because it decides what
-                            // the number beside it *means*: the same 7 is a
-                            // middle-ish key or the volume controller depending
-                            // on this, and a number field with no answer to that
-                            // is a field nobody can fill in correctly.
-                            <button
-                                type="button"
-                                class="btn"
-                                data-test="midi-trigger-note"
-                                aria-pressed={mapping.trigger.note.to_string()}
-                                title={self.l10n.text("midi-trigger-note-hint")}
-                                onclick={link.callback(move |_: MouseEvent| {
-                                    Msg::SetTrigger(id, api::Trigger {
-                                        note: !trigger.note,
-                                        ..trigger
-                                    })
-                                })}
+                        if let Some(range) = mapping.range {
+                            <span
+                                class="midi-narrowed"
+                                data-test="midi-narrowed"
+                                title={self.l10n.text("midi-narrowed-hint")}
                             >
-                                {self.l10n.text(if mapping.trigger.note {
-                                    "midi-trigger-note"
-                                } else {
-                                    "midi-trigger-controller"
-                                })}
-                            </button>
-
-                            // **Counted from one, as every controller's manual
-                            // counts them**, and from zero on the wire. This
-                            // window is the one place that has to translate.
-                            <NumberField<u8>
-                                value={Some(mapping.trigger.channel + 1)}
-                                min={1u8}
-                                max={16u8}
-                                title={self.l10n.text("midi-trigger-channel-hint")}
-                                test="midi-trigger-channel"
-                                on_commit={link.callback(move |channel: u8| {
-                                    Msg::SetTrigger(id, api::Trigger {
-                                        channel: channel.saturating_sub(1),
-                                        ..trigger
-                                    })
-                                })} />
-
-                            <NumberField<u8>
-                                value={Some(mapping.trigger.controller)}
-                                min={0u8}
-                                max={127u8}
-                                title={self.l10n.text("midi-trigger-number-hint")}
-                                test="midi-trigger-number"
-                                on_commit={link.callback(move |number: u8| {
-                                    Msg::SetTrigger(id, api::Trigger {
-                                        controller: number,
-                                        ..trigger
-                                    })
-                                })} />
-                        }
-
-                        <Select<api::MidiMode>
-                            current={mapping.mode}
-                            options={modes}
-                            prompt={self.l10n.text("midi-mode")}
-                            test="midi-mode"
-                            onchange={link.callback(move |mode| Msg::SetMode(id, mode))} />
-
-                        if sweeping {
-                            <Select<api::Takeover>
-                                current={mapping.takeover}
-                                options={takeovers}
-                                prompt={self.l10n.text("midi-takeover")}
-                                test="midi-takeover"
-                                onchange={link.callback(move |t| Msg::SetTakeover(id, t))} />
+                                {self.l10n.msg("midi-narrowed", &args([
+                                    ("low", range.low.to_string()),
+                                    ("high", range.high.to_string()),
+                                ]))}
+                            </span>
                         }
                     </div>
+
+                    <div class="entity-cell midi-switch">
+                        <Switch
+                            on={enabled}
+                            test="midi-enabled"
+                            title={self.l10n.text("midi-enabled-hint")}
+                            onchange={link.callback(move |on| Msg::SetEnabled(id, on))} />
+                    </div>
+
                     <div class="entity-actions">
-                        // **Asked before it happens.** A learned mapping is a
-                        // manual read and numbers typed, or a knob swept with
-                        // the window armed; forgetting one costs that again,
-                        // and there is nothing to press to get it back.
+                        <button
+                            type="button"
+                            class="entity-action entity-action-primary"
+                            title={self.l10n.text("midi-configure-hint")}
+                            data-test="midi-configure"
+                            onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
+                        >
+                            <span class="icon adjustments-horizontal" />
+                        </button>
+
                         <button
                             ref={armed.then(|| self.clear_anchor.clone()).unwrap_or_default()}
                             type="button"
@@ -686,7 +518,16 @@ impl Component for MidiMappings {
                     </div>
                 }
 
-                <div class="entity-table form-wide" data-test="midi-table">
+                <div
+                    class="entity-table form-wide"
+                    data-test="midi-table"
+                    // What it moves, what it listens to, how it is read, the
+                    // switch, and the presses. Only the first two are allowed
+                    // to give: a mode is a word, a switch is a switch, and a
+                    // column of presses that moves is a column that stops being
+                    // one.
+                    style="--entity-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto auto auto;"
+                >
                     if empty {
                         <span class="entity-empty">{self.l10n.text("midi-mappings-empty")}</span>
                     } else {
@@ -701,22 +542,7 @@ impl Component for MidiMappings {
 impl MidiMappings {
     /// Every mapping this desk holds, in a stable order.
     fn mappings(&self) -> Vec<(api::MidiBindingId, api::MidiMapping)> {
-        let mut mappings = self
-            .global
-            .configs()
-            .borrow()
-            .iter()
-            .filter_map(|(key, payload)| {
-                Some((
-                    api::MidiMapping::id_of(key)?,
-                    api::MidiMapping::decode(payload)?,
-                ))
-            })
-            .collect::<Vec<_>>();
-
-        mappings.sort_by_key(|&(id, _)| id);
-
-        mappings
+        mappings(&self.global)
     }
 
     /// Why this mapping can never receive anything, or `None` where it can.
@@ -791,46 +617,13 @@ impl MidiMappings {
         dead
     }
 
-    /// Move one field of one mapping and write the whole thing back.
-    fn write(&self, id: api::MidiBindingId, edit: impl FnOnce(&mut api::MidiMapping)) {
-        let key = api::MidiMapping::key(id);
-
-        let Some(mut mapping) = self
-            .global
-            .configs()
-            .borrow()
-            .get(&key)
-            .and_then(api::MidiMapping::decode)
-        else {
-            return;
-        };
-
-        edit(&mut mapping);
-
-        if let Some(payload) = mapping.encode() {
-            self.global
-                .set_config(key, payload, api::MidiMapping::SCOPE);
-        }
-    }
-
     /// What the control this drives is called.
     fn control_name(&self, address: ControlAddress) -> AttrValue {
         let Some(reading) = address.read(&self.global) else {
             return AttrValue::from(address.to_string());
         };
 
-        let named = named(address, &reading, &self.l10n);
-
-        match address.strip() {
-            Some(_) => AttrValue::from(self.l10n.msg(
-                "control-subject",
-                &args([
-                    ("control", named.name.to_string()),
-                    ("strip", reading.label.clone()),
-                ]),
-            )),
-            None => named.name,
-        }
+        midi_mapping_config::control_name(&self.global, address, &reading, &self.l10n)
     }
 
     /// The message this mapping answers, as a person would read it off a
@@ -933,7 +726,7 @@ impl MidiMappings {
 /// The l10n key naming one mode. A `match` rather than a formatted key, so a
 /// mode added later is a compile error here rather than a missing string.
 /// What each mode does, for the hover; see [`Choice::hint`].
-fn mode_hint_key(mode: api::MidiMode) -> &'static str {
+pub(crate) fn mode_hint_key(mode: api::MidiMode) -> &'static str {
     match mode {
         api::MidiMode::Absolute => "midi-mode-absolute-hint",
         api::MidiMode::Toggle => "midi-mode-toggle-hint",
@@ -944,7 +737,7 @@ fn mode_hint_key(mode: api::MidiMode) -> &'static str {
     }
 }
 
-fn mode_key(mode: api::MidiMode) -> &'static str {
+pub(crate) fn mode_key(mode: api::MidiMode) -> &'static str {
     match mode {
         api::MidiMode::Absolute => "midi-mode-absolute",
         api::MidiMode::RelativeTwos => "midi-mode-relative-twos",
@@ -955,7 +748,7 @@ fn mode_key(mode: api::MidiMode) -> &'static str {
     }
 }
 
-fn takeover_key(takeover: api::Takeover) -> &'static str {
+pub(crate) fn takeover_key(takeover: api::Takeover) -> &'static str {
     match takeover {
         api::Takeover::Now => "midi-takeover-now",
         api::Takeover::Pickup => "midi-takeover-pickup",

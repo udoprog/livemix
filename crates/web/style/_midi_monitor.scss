@@ -339,26 +339,90 @@
 // One MIDI mapping's value column: what it listens to, then the two fields that
 // say how the message is read.
 //
-// **A grid with the same tracks on every row, which is what a flex row could not
-// give.** The two fields are `Select`s and a select fills what it is put in, so
-// laid out as a flex row they each took half the window — and a row with only
-// one of them stretched that one across both places, so the column a reader was
-// following down the table moved. Fixed tracks put every row's mode in the same
-// place whether or not the row beside it offers a take-over.
-//
-// The message itself takes the slack, since it is the part whose length is not
-// this component's to decide: a device can be called anything.
+// **The cell that says what a row listens to**, which is a mark, the
+// controller's own meters, and the sentence saying what it sent. A flex row and
+// not a grid now: the row's own columns are the table's, and the three things in
+// here are read left to right as one sentence rather than as three fields to
+// line up against the row below.
 .midi-mapping {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) $midi-field-width $midi-field-width;
+    display: flex;
+    flex-direction: row;
     align-items: center;
-    gap: $text-gap-sm $padding-sm;
+    gap: $text-gap-sm;
     min-width: 0;
 }
 
-// What the controller actually sent. Dimmed and not monospaced: it is the sentence
-// the row is read as, where the control's own name in the column beside it is
-// the thing being looked up.
+// **What the row is about, said twice.** The name is what a person reads; the
+// address under it is what is compared against a cell, a log line or another
+// mapping when two of them disagree, so it is monospaced and dimmed -- present
+// to be checked against, not to be read every time.
+.midi-subject {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    min-width: 0;
+}
+
+.midi-subject-name {
+    min-width: 0;
+    overflow: hidden;
+    // The name is a sentence and the column is not wide; cut it here rather than
+    // let it wrap, since the address under it is what makes the row unambiguous
+    // anyway.
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: $heading-color;
+}
+
+.midi-subject-address {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: $hint-color;
+    font-family: $monospace-font;
+    font-size: $font-size-sm;
+}
+
+// How the message is read, and how much of the travel it reaches. Two readings
+// rather than two fields: what they say is changed in the mapping's own window,
+// which is what the button at the end of the row opens.
+.midi-reading {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    min-width: 0;
+    white-space: nowrap;
+}
+
+.midi-narrowed {
+    color: $primary-color;
+    font-size: $font-size-sm;
+}
+
+// The switch sits in its own column and is not a field to be filled, so it takes
+// its own width rather than the column's.
+.midi-switch {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+// **A mapping switched off is dimmed, not hidden.** It is still a row: it is
+// kept precisely so it can be switched back on, and a row that vanished when it
+// was silenced would be indistinguishable from one that was forgotten.
+.midi-row[data-enabled='false'] > .entity-name,
+.midi-row[data-enabled='false'] > .entity-cell {
+    opacity: 0.5;
+}
+
+// The strip on the mapping's own window, which has no control under it to lie
+// along -- so it is given a line of its own to stand on.
+.midi-range-preview {
+    position: relative;
+    height: $padding-lg;
+}
+
 .midi-listens {
     min-width: 0;
     overflow: hidden;

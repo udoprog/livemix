@@ -22,8 +22,8 @@ use crate::components::{
     AnalyzerConfig, Attack, Config, ConfigTarget, Confirm, Controllers, Dsp, DspView, FIRST_VIEW,
     Feeding, Flow, Inspector, Logs, MeterConfig, MidiMappings, MidiMonitor, Mix, MixView,
     MixViewId, Plugins, PluginsMode, Raw, Release, Routing, Rta, RtaView, Rules, Section,
-    SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceView, Tracks, Wired,
-    nodes,
+    MidiMappingConfig, SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId,
+    SurfaceView, Tracks, Wired, nodes,
 };
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
@@ -51,6 +51,10 @@ pub(crate) enum WindowKind {
     Dsp,
     Logs,
     Midi,
+    /// One mapping, with room to say all of it. Keyed by the mapping, so two
+    /// open at once is two windows rather than one that changes what it is
+    /// about; the list next door is where they are opened from.
+    MidiMapping(api::MidiBindingId),
     MidiMonitor,
     Controllers,
     Session,
@@ -1231,6 +1235,7 @@ impl WindowKind {
             WindowKind::Inspector => (560.0, 720.0),
             WindowKind::Logs => (896.0, 560.0),
             WindowKind::Midi => (896.0, 480.0),
+            WindowKind::MidiMapping(_) => (480.0, 640.0),
             WindowKind::MidiMonitor => (896.0, 640.0),
             WindowKind::Controllers => (720.0, 560.0),
             WindowKind::Raw(_) => (672.0, 720.0),
@@ -1271,6 +1276,7 @@ impl WindowKind {
             WindowKind::Inspector => AttrValue::Static("inspector"),
             WindowKind::Logs => AttrValue::Static("logs"),
             WindowKind::Midi => AttrValue::Static("midi"),
+            WindowKind::MidiMapping(id) => AttrValue::from(format!("midi-mapping:{id}")),
             WindowKind::MidiMonitor => AttrValue::Static("midi-monitor"),
             WindowKind::Controllers => AttrValue::Static("controllers"),
             WindowKind::Raw(target) => AttrValue::from(format!("raw:{}", raw_token(target))),
@@ -1350,6 +1356,7 @@ impl WindowKind {
             WindowKind::Inspector => "list-bullet",
             WindowKind::Logs => "document-text",
             WindowKind::Midi => "musical-note",
+            WindowKind::MidiMapping(_) => "adjustments-horizontal",
             WindowKind::MidiMonitor => "signal",
             WindowKind::Controllers => "adjustments-horizontal",
             WindowKind::Raw(_) => "circle-stack",
@@ -1378,6 +1385,7 @@ impl WindowKind {
             WindowKind::Inspector => l10n.text("window-inspector"),
             WindowKind::Logs => l10n.text("window-logs"),
             WindowKind::Midi => l10n.text("window-midi"),
+            WindowKind::MidiMapping(_) => l10n.text("window-midi-mapping"),
             WindowKind::MidiMonitor => l10n.text("window-midi-monitor"),
             WindowKind::Controllers => l10n.text("window-controllers"),
             WindowKind::Raw(target) => match raw_subject(target, global, l10n) {
@@ -1741,6 +1749,7 @@ enum StoredWindowKind {
     Rules,
     Inspector,
     Midi,
+    MidiMapping,
     Raw,
     Logs,
     MidiMonitor,
@@ -1952,6 +1961,9 @@ impl StoredWindow {
             WindowKind::Inspector => (StoredWindowKind::Inspector, None),
             WindowKind::Logs => (StoredWindowKind::Logs, None),
             WindowKind::Midi => (StoredWindowKind::Midi, None),
+            WindowKind::MidiMapping(id) => {
+                (StoredWindowKind::MidiMapping, Some(id.to_string()))
+            }
             WindowKind::MidiMonitor => (StoredWindowKind::MidiMonitor, None),
             WindowKind::Controllers => (StoredWindowKind::Controllers, None),
             WindowKind::Raw(target) => {
@@ -2070,6 +2082,11 @@ impl StoredWindow {
             StoredWindowKind::Inspector => WindowKind::Inspector,
             StoredWindowKind::Logs => WindowKind::Logs,
             StoredWindowKind::Midi => WindowKind::Midi,
+            // No fallback: the window is *about* one mapping, and one with no
+            // mapping named would be a form over nothing.
+            StoredWindowKind::MidiMapping => {
+                WindowKind::MidiMapping(self.view.as_deref()?.parse().ok()?)
+            }
             StoredWindowKind::MidiMonitor => WindowKind::MidiMonitor,
             StoredWindowKind::Controllers => WindowKind::Controllers,
             // An unaimed row is the machine's own settings.
@@ -4296,6 +4313,7 @@ impl WindowManager {
             },
             WindowKind::Logs => html! { <Logs /> },
             WindowKind::Midi => html! { <MidiMappings /> },
+            WindowKind::MidiMapping(id) => html! { <MidiMappingConfig {id} /> },
             WindowKind::MidiMonitor => html! { <MidiMonitor /> },
             WindowKind::Controllers => html! { <Controllers /> },
             WindowKind::Rules(rules) => html! { <Rules filter={rules} /> },

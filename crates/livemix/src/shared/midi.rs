@@ -134,6 +134,11 @@ impl SharedState<'_> {
                 continue;
             }
 
+            // Switched off without being forgotten; see `api::MidiMapping`.
+            if !mapping.enabled {
+                continue;
+            }
+
             let Some(value) = mapping.trigger.matches(data) else {
                 continue;
             };
@@ -211,6 +216,8 @@ impl SharedState<'_> {
             // and one message cannot say how far of a fader somebody wants; the
             // range is narrowed afterwards, on the strip beside the mapping.
             range: None,
+            // A mapping made by learning is one somebody just made on purpose.
+            enabled: true,
         };
 
         if let Some(payload) = mapping.encode() {

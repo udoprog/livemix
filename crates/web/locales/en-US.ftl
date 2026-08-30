@@ -1286,7 +1286,21 @@ midi-takeover-scale = Close the gap, so the two move together until they meet
 midi-clear = Clear
 midi-clear-hint = Forget this mapping. The control stays where it is; nothing on the controller moves it any more.
 midi-clear-prompt = Forget this mapping?
-midi-clear-cost = Nothing on the controller moves { $control } after this, and the mapping comes back only by learning it again.
+midi-clear-cost-of = Nothing on the controller moves { $control } after this, and the mapping comes back only by learning it again.
+midi-clear-action = Forget it
+# The same cost said without naming the control, for the window that is already
+# headed by it.
+midi-clear-cost = Nothing on the controller moves this control after this, and the mapping comes back only by learning it again.
+# The switch on a mapping's row. A mapping fighting another one is a thing to
+# try rather than a thing to commit to by deleting the work it took to make.
+midi-enabled-hint = Whether this mapping answers at all. A mapping switched off is kept and stops moving anything.
+# The press that opens one mapping's own form.
+midi-configure-hint = Open this mapping's settings.
+# Shown on a row whose mapping reaches only part of its control's travel. The
+# two numbers are on the control's own scale, which is what the strip under the
+# control is drawn against.
+midi-narrowed = { $low } to { $high }
+midi-narrowed-hint = This mapping reaches only part of the control's travel. The blue strip on the control itself is the same range, and can be scrolled to change it.
 midi-orphaned = { $count } mappings to a device that is no longer here ({ $device })
 midi-orphaned-hint = Some mappings name a device this desk no longer has.
 midi-orphaned-hint-detail = These were made before removing a device kept its row, so the record of which hardware they meant is gone and the desk cannot work it out. Point each group at the device it used to be and they work again. This cannot happen to new mappings: removing a device now keeps it, and restoring one brings its mappings back with it.
@@ -1316,6 +1330,7 @@ window-raw-recording = recording { $id }
 window-raw-open = Show what is actually stored
 window-logs = Log
 window-midi = MIDI mappings
+window-midi-mapping = MIDI mapping
 window-midi-monitor = MIDI traffic
 window-controllers = Controllers
 controllers-hint = The controllers this desk answers to.
@@ -1828,3 +1843,28 @@ retired-remove-prompt = Remove `{ $name }` from disk?
 retired-remove-cost = The audio is deleted for good and cannot be brought back.
 retired-remove-all-action = Remove all from disk
 retired-remove-all-prompt = Remove all { $count } set-aside takes from disk?
+
+# One mapping's own window: the form the row is too narrow to hold.
+midi-config-control = Moves
+midi-config-enabled = Answers
+midi-config-address = Address
+midi-config-show-hint = Open the window this control is in.
+midi-config-missing = Nothing on this desk answers to that address any more. The mapping is kept, since the thing it named may come back.
+midi-config-gone = This mapping has been forgotten.
+midi-config-listens = Listens to
+midi-config-controller = Controller
+midi-config-kind = Message
+midi-config-channel = Channel
+midi-config-number = Number
+midi-config-reading = Read as
+# How much of the control's travel the mapping reaches. The numbers are on the
+# control's own scale rather than on the controller's, because that is the scale
+# the strip under the control is drawn against.
+midi-config-range = Reaches
+midi-config-range-low = From
+midi-config-range-high = To
+midi-config-range-low-hint = Where the bottom of the hardware puts this control.
+midi-config-range-high-hint = Where the top of the hardware puts this control.
+midi-config-range-whole = Use the whole travel
+midi-config-invert = Inverted
+midi-config-invert-hint = The two ends the other way round, so the control closes as the hardware opens.

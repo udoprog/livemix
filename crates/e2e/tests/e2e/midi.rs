@@ -6,9 +6,16 @@ use e2e::prelude::*;
 const MIDI_ENTRY: &str = "toolbar-midi";
 const MIDI_WINDOW: &str = "[data-window='midi']";
 
-/// The table, and what stands in it when there is nothing to list.
+/// The table, a row of it, and what stands in it when there is nothing to list.
 const MIDI_TABLE: &str = "[data-test='midi-table']";
 const MIDI_EMPTY: &str = "[data-test='midi-table'] .entity-empty";
+const MIDI_ROW: &str = "[data-test='midi-row']";
+
+/// One mapping's own form, and the press on its row that opens it. The window
+/// is keyed by the mapping, so it is matched by the prefix rather than whole.
+const MIDI_CONFIGURE: &str = "[data-test='midi-configure']";
+const MIDI_CONFIG: &str = "[data-test='midi-config']";
+const MIDI_CONFIG_WINDOW: &str = "[data-window^='midi-mapping:']";
 
 /// The two rows of the control menu this window is reached from.
 const CONTROL_LEARN: &str = "[data-test='control-midi-learn']";
@@ -94,9 +101,14 @@ pub async fn a_learned_control_ends_up_mapped(
     driver.open_window(MIDI_ENTRY).await?;
     driver.wait_count(MIDI_WINDOW, 1).await?;
     driver.wait_count(MIDI_EMPTY, 0).await?;
-    driver.wait_count(TRIGGER_CHANNEL, 1).await?;
+    driver.wait_count(MIDI_ROW, 1).await?;
 
-    // What it listens for is what was sent: controller 7 on channel 1.
+    // What it listens for is what was sent: controller 7 on channel 1. The row
+    // says which control it moves and whether it is on; what *message* it
+    // answers to is a form, and the form is a press away.
+    driver.press_nth(MIDI_CONFIGURE, 0).await?;
+    driver.wait_count(MIDI_CONFIG_WINDOW, 1).await?;
+
     let number = driver.find_one_by(TRIGGER_NUMBER).await?.value().await?;
     ensure!(number == "7", "it learned controller {number:?}");
 
@@ -184,7 +196,7 @@ pub async fn a_mapping_that_can_never_fire_says_so(
 
     driver.open_window(MIDI_ENTRY).await?;
     driver.wait_count(MIDI_WINDOW, 1).await?;
-    driver.wait_count(TRIGGER_CHANNEL, 1).await?;
+    driver.wait_count(MIDI_ROW, 1).await?;
 
     // **Unmarked while the controller can still hear it**, which is what makes the
     // count below mean something: a mark that were always there would say
@@ -244,7 +256,13 @@ pub async fn a_mapping_is_told_what_to_listen_for(
     // There is one, which is the fixture doing its job: every other test of this
     // window has only ever seen the empty state.
     driver.wait_count(MIDI_EMPTY, 0).await?;
-    driver.wait_count(TRIGGER_CHANNEL, 1).await?;
+    driver.wait_count(MIDI_ROW, 1).await?;
+
+    // The fields are in the mapping's own window, which is what the row's
+    // configure press opens.
+    driver.press_nth(MIDI_CONFIGURE, 0).await?;
+    driver.wait_count(MIDI_CONFIG_WINDOW, 1).await?;
+    driver.wait_count(MIDI_CONFIG, 1).await?;
 
     // Seeded on channel 1, counted from one the way a manual counts it and from
     // zero on the wire.
@@ -252,7 +270,7 @@ pub async fn a_mapping_is_told_what_to_listen_for(
     let before = channel.value().await?;
     ensure!(before == "1", "the seeded mapping read channel {before:?}");
 
-    // Moved to a channel it was not on, which is the assertion: the row commits
+    // Moved to a channel it was not on, which is the assertion: the form commits
     // what was typed rather than redrawing what it already said.
     channel.clear().await?;
     channel.send_keys("10\n").await?;
@@ -280,7 +298,7 @@ pub async fn a_mapping_lights_up_while_its_control_moves(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
     driver.open_window(MIDI_ENTRY).await?;
-    driver.wait_count(TRIGGER_CHANNEL, 1).await?;
+    driver.wait_count(MIDI_ROW, 1).await?;
 
     // Dark to begin with, which is what makes the wait below mean something.
     driver.wait_count(TOUCHED, 0).await?;

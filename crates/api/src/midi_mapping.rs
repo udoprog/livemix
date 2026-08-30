@@ -112,6 +112,11 @@ struct Stored<'de> {
     takeover: Takeover,
     #[musli(default, skip_encoding_if = Option::is_none)]
     range: Option<MidiRange>,
+    /// Stored inverted, so a row written before this existed reads as a mapping
+    /// that works. The alternative is every mapping on every desk going silent
+    /// on the build that added the switch.
+    #[musli(default, skip_encoding_if = is_default)]
+    muted: bool,
 }
 
 /// One mapping, as the model holds it.
@@ -122,6 +127,11 @@ struct Stored<'de> {
 /// parameter's travel is comes off its descriptor, and the descriptor tables are
 /// the browser's. So "no answer" has to survive a round trip, and it means the
 /// same thing wherever it is read.
+///
+/// `enabled` is a mapping switched off without being forgotten. Mapping a
+/// surface is a manual read and numbers typed, and the reason to stop one
+/// answering is usually that it is fighting another one -- which is a thing to
+/// try, not a thing to commit to by deleting the work.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MidiMapping {
     pub controller: ControllerId,
@@ -130,6 +140,7 @@ pub struct MidiMapping {
     pub mode: MidiMode,
     pub takeover: Takeover,
     pub range: Option<MidiRange>,
+    pub enabled: bool,
 }
 
 impl MidiMapping {
@@ -180,6 +191,7 @@ impl MidiMapping {
             mode: stored.mode,
             takeover: stored.takeover,
             range: stored.range,
+            enabled: !stored.muted,
         })
     }
 
@@ -195,6 +207,7 @@ impl MidiMapping {
             mode: self.mode,
             takeover: self.takeover,
             range: self.range,
+            muted: !self.enabled,
         })
     }
 }
@@ -226,6 +239,7 @@ mod tests {
                 low: 200,
                 high: 800,
             }),
+            enabled: false,
         }
     }
 
@@ -260,6 +274,7 @@ mod tests {
                 mode: MidiMode::default(),
                 takeover: Takeover::default(),
                 range: None,
+                muted: false,
             })
             .unwrap();
 

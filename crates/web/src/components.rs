@@ -18,6 +18,9 @@ pub(crate) use self::midi_mappings::MidiMappings;
 mod range_strip;
 pub(crate) use self::range_strip::RangeStrip;
 
+pub(crate) mod midi_mapping_config;
+pub(crate) use self::midi_mapping_config::MidiMappingConfig;
+
 /// What a named Mackie Control control is called, shared by the mapping window
 /// and the traffic window; see the module's own note.
 pub(crate) mod mcu;

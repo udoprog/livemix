@@ -1,0 +1,724 @@
+//! **One mapping, with room to say all of it.**
+//!
+//! The list next door is a table: a row per mapping, the few things worth
+//! comparing down a column, and the switch worth flipping without opening
+//! anything. Everything else is here, because everything else is a *form* --
+//! which message, read how, over how much of the travel -- and a form standing
+//! in a row is what turned that list into a wall of controls nobody could read
+//! across.
+//!
+//! # What it edits and how
+//!
+//! A mapping is a keyed row in the global config table, so this reads and writes
+//! the setting directly (`midi_mappings::edit`): the row is decoded, the field
+//! is moved, and the whole mapping goes back the way any other setting does. The
+//! server acts on what it reads from the table, so it needs no telling.
+//!
+//! # The range wants the control, not the mapping
+//!
+//! How far a mapping reaches is a fraction of a travel that belongs to the
+//! *control*, and what that travel is is only knowable from the address: a fader
+//! is a thousand steps, a trim is six hundred tenths of a decibel, and a plugin
+//! parameter's is its descriptor's. So the range half of this form is drawn only
+//! where the control it names can still be read, and it says so rather than
+//! offering two number fields against a travel nobody knows.
+
+use web_sys::MouseEvent;
+use yew::prelude::*;
+
+use crate::Global;
+use crate::components::{
+    Choice, Confirm, ControlAddress, ControlAddressExt, NumberField, RangeStrip, Select, Switch,
+    controllers, mcu, midi_mappings, named,
+};
+use crate::l10n::{L10n, args};
+use crate::state::{Change, Listener};
+use crate::ui::{OpenWindows, WindowKind, copy};
+
+pub(crate) enum Msg {
+    Changed,
+    SetEnabled(bool),
+    SetController(api::ControllerId),
+    SetTrigger(api::Trigger),
+    SetMode(api::MidiMode),
+    SetTakeover(api::Takeover),
+    SetRange(Option<api::MidiRange>),
+    Copy,
+    ShowControl,
+    ArmClear(bool),
+    Clear,
+    SetGlobal(Global),
+    SetL10n(L10n),
+    SetOpenWindows(OpenWindows),
+}
+
+#[derive(Properties, Clone, PartialEq)]
+pub(crate) struct Props {
+    pub(crate) id: api::MidiBindingId,
+}
+
+pub(crate) struct MidiMappingConfig {
+    global: Global,
+    _global_handle: ContextHandle<Global>,
+    l10n: L10n,
+    _l10n_handle: ContextHandle<L10n>,
+    open_windows: OpenWindows,
+    _open_windows_handle: ContextHandle<OpenWindows>,
+    _configs: Listener<Change<api::ConfigKey>>,
+    _ports: Listener<Change<api::PortId>>,
+    _buses: Listener<Change<api::BusId>>,
+    confirm_clear: bool,
+    clear_anchor: NodeRef,
+}
+
+impl Component for MidiMappingConfig {
+    type Message = Msg;
+    type Properties = Props;
+
+    fn create(ctx: &Context<Self>) -> Self {
+        let link = ctx.link();
+
+        let (global, _global_handle) = link
+            .context::<Global>(link.callback(Msg::SetGlobal))
+            .expect("missing global");
+
+        let (l10n, _l10n_handle) = link
+            .context::<L10n>(link.callback(Msg::SetL10n))
+            .expect("missing l10n");
+
+        let (open_windows, _open_windows_handle) = link
+            .context::<OpenWindows>(link.callback(Msg::SetOpenWindows))
+            .expect("missing open windows");
+
+        // The mapping is a config row; the control it names is a port or a bus,
+        // and what that control is called and how far it travels is what half
+        // this form is drawn against.
+        let _configs = global.on_config(link.callback(|_| Msg::Changed));
+        let _ports = global.on_ports(link.callback(|_| Msg::Changed));
+        let _buses = global.on_buses(link.callback(|_| Msg::Changed));
+
+        Self {
+            global,
+            _global_handle,
+            l10n,
+            _l10n_handle,
+            open_windows,
+            _open_windows_handle,
+            _configs,
+            _ports,
+            _buses,
+            confirm_clear: false,
+            clear_anchor: NodeRef::default(),
+        }
+    }
+
+    fn update(&mut self, ctx: &Context<Self>, msg: Msg) -> bool {
+        let id = ctx.props().id;
+
+        // Written whole and redrawn by the config topic coming back, which is
+        // why none of these say yes: saying yes here would draw the form once
+        // against what it used to say. See `midi_mappings::edit`.
+        match msg {
+            Msg::Changed => true,
+            Msg::SetGlobal(global) => {
+                self.global = global;
+                true
+            }
+            Msg::SetL10n(l10n) => {
+                self.l10n = l10n;
+                true
+            }
+            Msg::SetOpenWindows(open_windows) => {
+                self.open_windows = open_windows;
+                false
+            }
+            Msg::SetEnabled(enabled) => {
+                midi_mappings::edit(&self.global, id, |m| m.enabled = enabled);
+                false
+            }
+            Msg::SetController(controller) => {
+                midi_mappings::edit(&self.global, id, |m| m.controller = controller);
+                false
+            }
+            Msg::SetTrigger(trigger) => {
+                midi_mappings::edit(&self.global, id, |m| m.trigger = trigger);
+                false
+            }
+            Msg::SetMode(mode) => {
+                midi_mappings::edit(&self.global, id, |m| m.mode = mode);
+                false
+            }
+            Msg::SetTakeover(takeover) => {
+                midi_mappings::edit(&self.global, id, |m| m.takeover = takeover);
+                false
+            }
+            Msg::SetRange(range) => {
+                midi_mappings::edit(&self.global, id, |m| m.range = range);
+                false
+            }
+            Msg::Copy => {
+                if let Some(mapping) = self.mapping(ctx) {
+                    copy(&mapping.control.to_string());
+                }
+
+                false
+            }
+            // The window the control lives in, so a mapping answering to the
+            // wrong thing can be looked at rather than only read about.
+            Msg::ShowControl => {
+                let Some(mapping) = self.mapping(ctx) else {
+                    return false;
+                };
+
+                if let Some(kind) = window_of(mapping.control) {
+                    self.open_windows.show(kind);
+                }
+
+                false
+            }
+            Msg::ArmClear(armed) => {
+                self.confirm_clear = armed;
+                true
+            }
+            // The window goes with the mapping: it is a form aimed at one row,
+            // and a form over a row that no longer exists has nothing to say.
+            Msg::Clear => {
+                self.confirm_clear = false;
+                midi_mappings::clear(&self.global, id);
+                self.open_windows.close(WindowKind::MidiMapping(id));
+                false
+            }
+        }
+    }
+
+    fn view(&self, ctx: &Context<Self>) -> Html {
+        let Some(mapping) = self.mapping(ctx) else {
+            return html! {
+                <p class="config-empty">{self.l10n.text("midi-config-gone")}</p>
+            };
+        };
+
+        html! {
+            <div class="form" data-test="midi-config">
+                {self.subject(ctx, &mapping)}
+                {self.listens(ctx, &mapping)}
+                {self.reading(ctx, &mapping)}
+                {self.range(ctx, &mapping)}
+                {self.actions(ctx)}
+            </div>
+        }
+    }
+}
+
+impl MidiMappingConfig {
+    /// The mapping this form is aimed at, or nothing where it has been forgotten
+    /// since the window was opened.
+    fn mapping(&self, ctx: &Context<Self>) -> Option<api::MidiMapping> {
+        self.global
+            .configs()
+            .borrow()
+            .get(&api::MidiMapping::key(ctx.props().id))
+            .and_then(api::MidiMapping::decode)
+    }
+
+    /// **What it moves, and the address it moves it by.**
+    ///
+    /// Both, because they answer different questions: the name says which fader
+    /// on which channel, and the address is what is compared against a cell, a
+    /// log line or another mapping when two of them disagree. It is monospaced
+    /// and it can be copied, for the same reason the control menu's own *copy
+    /// address* exists.
+    fn subject(&self, ctx: &Context<Self>, mapping: &api::MidiMapping) -> Html {
+        let link = ctx.link();
+        let address = mapping.control;
+
+        let (name, gone) = match address.read(&self.global) {
+            Some(reading) => (control_name(&self.global, address, &reading, &self.l10n), false),
+            None => (AttrValue::from(address.to_string()), true),
+        };
+
+        html! {
+            <>
+            <div class="form-field">
+                <span class="form-label">{self.l10n.text("midi-config-control")}</span>
+                <span class="form-value" data-test="midi-config-control">{name}</span>
+            </div>
+
+            <div class="form-field">
+                <span class="form-label">{self.l10n.text("midi-config-address")}</span>
+
+                <span class="segmented">
+                    <input
+                        class="input-text"
+                        data-test="midi-config-address"
+                        readonly=true
+                        value={address.to_string()}
+                    />
+
+                    <button
+                        type="button"
+                        class="btn"
+                        data-test="midi-config-copy"
+                        title={self.l10n.text("control-copy-address")}
+                        onclick={link.callback(|_: MouseEvent| Msg::Copy)}
+                    >
+                        <span class="icon clipboard" />
+                    </button>
+
+                    if window_of(address).is_some() {
+                        <button
+                            type="button"
+                            class="btn"
+                            data-test="midi-config-show"
+                            title={self.l10n.text("midi-config-show-hint")}
+                            onclick={link.callback(|_: MouseEvent| Msg::ShowControl)}
+                        >
+                            <span class="icon arrow-top-right-on-square" />
+                        </button>
+                    }
+                </span>
+            </div>
+
+            if gone {
+                <span class="form-mistake" data-test="midi-config-missing">
+                    {self.l10n.text("midi-config-missing")}
+                </span>
+            }
+
+            // The same switch the row carries, here because this is the form
+            // that says all of a mapping and leaving one field out of it would
+            // make the two disagree about what a mapping is.
+            <div class="form-field">
+                <span class="form-label">{self.l10n.text("midi-config-enabled")}</span>
+                <Switch
+                    on={mapping.enabled}
+                    test="midi-config-enabled"
+                    title={self.l10n.text("midi-enabled-hint")}
+                    onchange={link.callback(Msg::SetEnabled)} />
+            </div>
+            </>
+        }
+    }
+
+    /// **Which controller, and which message of it.**
+    fn listens(&self, ctx: &Context<Self>, mapping: &api::MidiMapping) -> Html {
+        let link = ctx.link();
+        let trigger = mapping.trigger;
+
+        let devices = controllers::controllers(&self.global)
+            .into_iter()
+            .map(|(id, held)| {
+                Choice::new(id, AttrValue::from(controllers::label(id, &held))).key(id.to_string())
+            })
+            .collect::<Vec<_>>();
+
+        html! {
+            <>
+            <span class="form-heading">{self.l10n.text("midi-config-listens")}</span>
+
+            <div class="form-field">
+                <span class="form-label">{self.l10n.text("midi-config-controller")}</span>
+                <Select<api::ControllerId>
+                    current={mapping.controller}
+                    options={devices}
+                    prompt={self.l10n.text("midi-config-controller")}
+                    test="midi-config-controller"
+                    onchange={link.callback(Msg::SetController)} />
+            </div>
+
+            if let Some(mcu) = trigger.mcu {
+                {self.mcu_trigger(ctx, trigger, mcu)}
+            } else {
+                {self.raw_trigger(ctx, trigger)}
+            }
+            </>
+        }
+    }
+
+    /// **A named control is picked, not typed**, which is the whole difference
+    /// MCU makes: the assignment is the protocol's, so there is no channel and
+    /// no number to get wrong. There is a block, a control on it, and -- where
+    /// the control is one of a run -- which of the run.
+    fn mcu_trigger(
+        &self,
+        ctx: &Context<Self>,
+        trigger: api::Trigger,
+        mcu: api::McuControl,
+    ) -> Html {
+        let link = ctx.link();
+
+        let groups = api::McuGroup::ALL
+            .into_iter()
+            .map(|group| Choice::new(group, self.l10n.text(mcu::group_key(group))))
+            .collect::<Vec<_>>();
+
+        let kinds = mcu
+            .kind
+            .group()
+            .kinds()
+            .map(|kind| Choice::new(kind, self.l10n.text(mcu::kind_key(kind))))
+            .collect::<Vec<_>>();
+
+        // As many as the protocol has of this control, which is nine for a
+        // fader because the ninth is the master. A control that is not one of a
+        // run has no strip to be wrong about.
+        let strips = (0..mcu.kind.count())
+            .map(|strip| {
+                let label = match strip == api::McuControl::MASTER {
+                    true => self.l10n.text("midi-mcu-master-strip"),
+                    false => AttrValue::from((strip + 1).to_string()),
+                };
+
+                Choice::new(strip, label)
+            })
+            .collect::<Vec<_>>();
+
+        html! {
+            <>
+            <div class="form-field">
+                <span class="form-label">{self.l10n.text("midi-trigger-mcu-group")}</span>
+                <Select<api::McuGroup>
+                    current={mcu.kind.group()}
+                    options={groups}
+                    prompt={self.l10n.text("midi-trigger-mcu-group")}
+                    test="midi-trigger-mcu-group"
+                    onchange={link.callback(move |group: api::McuGroup| {
+                        // The first control of the block, because a block is
+                        // chosen to get at what is on it: leaving the old
+                        // control standing would be a press that changed
+                        // nothing and said nothing about why.
+                        let kind = group.kinds().next().unwrap_or(mcu.kind);
+
+                        Msg::SetTrigger(api::Trigger {
+                            mcu: Some(mcu::clamped(api::McuControl { kind, ..mcu })),
+                            ..trigger
+                        })
+                    })} />
+            </div>
+
+            <div class="form-field">
+                <span class="form-label">{self.l10n.text("midi-trigger-mcu-kind")}</span>
+                <Select<api::McuKind>
+                    current={mcu.kind}
+                    options={kinds}
+                    prompt={self.l10n.text("midi-trigger-mcu-kind")}
+                    test="midi-trigger-mcu-kind"
+                    onchange={link.callback(move |kind| {
+                        // Brought back into range, since the run moved to may be
+                        // shorter than the one moved from: strip 6 of the play
+                        // key is a mapping that answers to nothing.
+                        Msg::SetTrigger(api::Trigger {
+                            mcu: Some(mcu::clamped(api::McuControl { kind, ..mcu })),
+                            ..trigger
+                        })
+                    })} />
+            </div>
+
+            if mcu.numbered() {
+                <div class="form-field">
+                    <span class="form-label">{self.l10n.text("midi-trigger-mcu-strip")}</span>
+                    <Select<u8>
+                        current={mcu.strip}
+                        options={strips}
+                        prompt={self.l10n.text("midi-trigger-mcu-strip")}
+                        test="midi-trigger-mcu-strip"
+                        onchange={link.callback(move |strip| {
+                            Msg::SetTrigger(api::Trigger {
+                                mcu: Some(api::McuControl { strip, ..mcu }),
+                                ..trigger
+                            })
+                        })} />
+                </div>
+            }
+            </>
+        }
+    }
+
+    /// **What it listens for, by hand.** Learning needs the device in your hands
+    /// and a control to arm on; somebody reading a controller's manual, or
+    /// fixing a mapping that answers to the wrong thing, has neither.
+    fn raw_trigger(&self, ctx: &Context<Self>, trigger: api::Trigger) -> Html {
+        let link = ctx.link();
+
+        html! {
+            <>
+            // Note or controller first, because it decides what the number
+            // beside it *means*: the same 7 is a middle-ish key or the volume
+            // controller depending on this.
+            <div class="form-field">
+                <span class="form-label">{self.l10n.text("midi-config-kind")}</span>
+                <Switch
+                    on={trigger.note}
+                    check=true
+                    test="midi-trigger-note"
+                    title={self.l10n.text("midi-trigger-note-hint")}
+                    label={self.l10n.text(if trigger.note {
+                        "midi-trigger-note"
+                    } else {
+                        "midi-trigger-controller"
+                    })}
+                    onchange={link.callback(move |note| {
+                        Msg::SetTrigger(api::Trigger { note, ..trigger })
+                    })} />
+            </div>
+
+            // Counted from one, as every controller's manual counts them, and
+            // from zero on the wire. This window is the one place that has to
+            // translate.
+            <div class="form-field">
+                <span class="form-label">{self.l10n.text("midi-config-channel")}</span>
+                <NumberField<u8>
+                    value={Some(trigger.channel + 1)}
+                    min={1u8}
+                    max={16u8}
+                    title={self.l10n.text("midi-trigger-channel-hint")}
+                    test="midi-trigger-channel"
+                    on_commit={link.callback(move |channel: u8| {
+                        Msg::SetTrigger(api::Trigger {
+                            channel: channel.saturating_sub(1),
+                            ..trigger
+                        })
+                    })} />
+            </div>
+
+            <div class="form-field">
+                <span class="form-label">{self.l10n.text("midi-config-number")}</span>
+                <NumberField<u8>
+                    value={Some(trigger.controller)}
+                    min={0u8}
+                    max={127u8}
+                    title={self.l10n.text("midi-trigger-number-hint")}
+                    test="midi-trigger-number"
+                    on_commit={link.callback(move |number: u8| {
+                        Msg::SetTrigger(api::Trigger {
+                            controller: number,
+                            ..trigger
+                        })
+                    })} />
+            </div>
+            </>
+        }
+    }
+
+    /// **How the number is read.** Learning cannot tell an endless encoder from
+    /// a knob with a stop -- both send a controller message, and the difference
+    /// is what the numbers *mean* -- so it assumes the commoner one and this is
+    /// where that is corrected.
+    fn reading(&self, ctx: &Context<Self>, mapping: &api::MidiMapping) -> Html {
+        let link = ctx.link();
+
+        let modes = api::MidiMode::ALL
+            .into_iter()
+            .map(|mode| {
+                Choice::new(mode, self.l10n.text(midi_mappings::mode_key(mode)))
+                    .hint(self.l10n.text(midi_mappings::mode_hint_key(mode)))
+                    .key(mode.short())
+            })
+            .collect::<Vec<_>>();
+
+        let takeovers = api::Takeover::ALL
+            .into_iter()
+            .map(|takeover| {
+                Choice::new(
+                    takeover,
+                    self.l10n.text(midi_mappings::takeover_key(takeover)),
+                )
+                .key(takeover.short())
+            })
+            .collect::<Vec<_>>();
+
+        // Only where the mode has two positions to be between. A switch is
+        // pressed and a control with no travel has nothing to catch up to, so
+        // offering a take-over rule for one would be a control that does nothing
+        // whichever way it is set.
+        let sweeping = mapping.mode.is_absolute();
+
+        html! {
+            <>
+            <span class="form-heading">{self.l10n.text("midi-config-reading")}</span>
+
+            <div class="form-field">
+                <span class="form-label">{self.l10n.text("midi-mode")}</span>
+                <Select<api::MidiMode>
+                    current={mapping.mode}
+                    options={modes}
+                    prompt={self.l10n.text("midi-mode")}
+                    test="midi-mode"
+                    onchange={link.callback(Msg::SetMode)} />
+            </div>
+
+            if sweeping {
+                <div class="form-field">
+                    <span class="form-label">{self.l10n.text("midi-takeover")}</span>
+                    <Select<api::Takeover>
+                        current={mapping.takeover}
+                        options={takeovers}
+                        prompt={self.l10n.text("midi-takeover")}
+                        test="midi-takeover"
+                        onchange={link.callback(Msg::SetTakeover)} />
+                </div>
+            }
+            </>
+        }
+    }
+
+    /// **How much of the control's travel it reaches.**
+    ///
+    /// Drawn against the control rather than in the abstract: the two ends are
+    /// numbers on that control's own travel, and the strip is the same one the
+    /// control itself carries -- one drawing, so what is set here is what is
+    /// seen there.
+    fn range(&self, ctx: &Context<Self>, mapping: &api::MidiMapping) -> Html {
+        let link = ctx.link();
+        let address = mapping.control;
+
+        let Some(reading) = address.read(&self.global) else {
+            return Html::default();
+        };
+
+        // A switch has one step of travel and nothing to narrow.
+        if reading.max.saturating_sub(reading.min) <= 1 {
+            return Html::default();
+        }
+
+        let span = (reading.min, reading.max);
+        let range = mapping.range.unwrap_or(api::MidiRange::whole(span));
+        let (low, high) = range.within(span);
+        let narrowed = mapping.range.is_some();
+
+        html! {
+            <>
+            <span class="form-heading">{self.l10n.text("midi-config-range")}</span>
+
+            <div class="form-field">
+                <span class="form-label">{self.l10n.text("midi-config-range-low")}</span>
+                <NumberField<i32>
+                    value={Some(low)}
+                    min={span.0}
+                    max={span.1}
+                    title={self.l10n.text("midi-config-range-low-hint")}
+                    test="midi-range-low"
+                    on_commit={link.callback(move |low| {
+                        Msg::SetRange(Some(api::MidiRange { low, high }))
+                    })} />
+            </div>
+
+            <div class="form-field">
+                <span class="form-label">{self.l10n.text("midi-config-range-high")}</span>
+                <NumberField<i32>
+                    value={Some(high)}
+                    min={span.0}
+                    max={span.1}
+                    title={self.l10n.text("midi-config-range-high-hint")}
+                    test="midi-range-high"
+                    on_commit={link.callback(move |high| {
+                        Msg::SetRange(Some(api::MidiRange { low, high }))
+                    })} />
+            </div>
+
+            <div class="form-wide midi-range-preview" data-test="midi-range-preview">
+                <RangeStrip {address} min={span.0} max={span.1} />
+            </div>
+
+            <div class="form-field">
+                <span class="form-label">{self.l10n.text("midi-config-invert")}</span>
+                <Switch
+                    on={high < low}
+                    test="midi-range-invert"
+                    title={self.l10n.text("midi-config-invert-hint")}
+                    onchange={link.callback(move |_| {
+                        // The two ends swapped rather than a flag set: which way
+                        // round they are *is* the inversion, which is what makes
+                        // it one fact rather than two that can disagree.
+                        Msg::SetRange(Some(api::MidiRange {
+                            low: high,
+                            high: low,
+                        }))
+                    })} />
+            </div>
+
+            if narrowed {
+                <button
+                    type="button"
+                    class="btn form-wide"
+                    data-test="midi-range-whole"
+                    onclick={link.callback(|_: MouseEvent| Msg::SetRange(None))}
+                >
+                    {self.l10n.text("midi-config-range-whole")}
+                </button>
+            }
+            </>
+        }
+    }
+
+    /// Forgetting the mapping, asked about first.
+    fn actions(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+
+        html! {
+            <>
+            <button
+                ref={self.clear_anchor.clone()}
+                type="button"
+                class="btn btn-danger form-wide"
+                data-test="midi-config-clear"
+                onclick={link.callback(|_: MouseEvent| Msg::ArmClear(true))}
+            >
+                <span class="icon trash" />
+                <span>{self.l10n.text("midi-clear")}</span>
+            </button>
+
+            if self.confirm_clear {
+                <Confirm
+                    prompt={self.l10n.text("midi-clear")}
+                    cost={self.l10n.text("midi-clear-cost")}
+                    action={self.l10n.text("midi-clear-action")}
+                    anchor={self.clear_anchor.clone()}
+                    test="midi-clear-confirm"
+                    onconfirm={link.callback(|()| Msg::Clear)}
+                    oncancel={link.callback(|()| Msg::ArmClear(false))} />
+            }
+            </>
+        }
+    }
+}
+
+/// **What a mapping's control is called**, said the way the control menu heads
+/// itself: what it is, then which strip it is on.
+pub(crate) fn control_name(
+    global: &Global,
+    address: ControlAddress,
+    reading: &crate::components::control::Reading,
+    l10n: &L10n,
+) -> AttrValue {
+    let _ = global;
+    let named = named(address, reading, l10n);
+
+    match address.strip() {
+        Some(_) => AttrValue::from(l10n.msg(
+            "control-subject",
+            &args([
+                ("control", named.name.to_string()),
+                ("strip", reading.label.clone()),
+            ]),
+        )),
+        // A parameter, a lane, an effect and a crossing all name themselves
+        // fully already -- there is no strip to add.
+        None => named.name,
+    }
+}
+
+/// The window a control is looked at in, where there is one to open. A crossing
+/// is the routing matrix, an effect and its parameters are the effect's own
+/// window, and a lane is the track editor.
+fn window_of(address: ControlAddress) -> Option<WindowKind> {
+    Some(match address {
+        ControlAddress::Route { .. } => WindowKind::Routing(Default::default()),
+        ControlAddress::Track { .. } => WindowKind::Tracks,
+        ControlAddress::Param { host, plugin, .. }
+        | ControlAddress::Plugin { host, plugin, .. } => WindowKind::Plugin(host, plugin),
+        // A strip is drawn on every mixer there is, so there is no one window
+        // that is *the* place it lives; the desk is already showing it.
+        ControlAddress::Strip { .. } | ControlAddress::Global { .. } => return None,
+    })
+}
