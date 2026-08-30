@@ -50,7 +50,9 @@ use wasm_bindgen::JsCast;
 use web_sys::{Element, HtmlElement};
 use yew::prelude::*;
 
+use crate::Global;
 use crate::components::{ControlAddress, RangeStrip};
+use crate::state::Listener;
 use crate::gain;
 use crate::knob::Knob;
 use crate::ui::SizeWatch;
@@ -353,6 +355,8 @@ pub(crate) enum Msg {
     Release,
     Nudge(i32),
     Reset,
+    LearnChanged,
+    SetGlobal(Global),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -379,6 +383,16 @@ pub(crate) struct Props {
 }
 
 pub(crate) struct Slider {
+    /// **Whether this is the control livemix is waiting to learn.**
+    ///
+    /// Watched here rather than handed down, the way `Block` is handed it: a
+    /// fader is drawn by four different components and a `Look` in each of them
+    /// would be four places to forget. The listener is per fader and fires only
+    /// when something is armed, which is a press rather than a frame.
+    learning: bool,
+    global: Global,
+    _global_handle: ContextHandle<Global>,
+    _midi_learn: Listener<()>,
     knob: Knob<i32>,
     node: NodeRef,
     size: SizeWatch,
@@ -528,8 +542,20 @@ impl Component for Slider {
 
     fn create(ctx: &Context<Self>) -> Self {
         let props = ctx.props();
+        let link = ctx.link();
+
+        let (global, _global_handle) = link
+            .context::<Global>(link.callback(Msg::SetGlobal))
+            .expect("missing global");
+
+        let _midi_learn = global.on_midi_learn(link.callback(|()| Msg::LearnChanged));
+        let learning = learning(&global, props.address);
 
         Self {
+            learning,
+            global,
+            _global_handle,
+            _midi_learn,
             knob: Knob::new(props.value.clamp(props.min, props.max)),
             node: NodeRef::default(),
             size: SizeWatch::new(),
@@ -549,7 +575,14 @@ impl Component for Slider {
         // Offered rather than assigned: a position of ours coming back is the
         // model catching up, and anything else arriving mid-drag is somewhere
         // the control has already been.
-        let moved = self.knob.offer(props.value.clamp(props.min, props.max));
+        let mut moved = self.knob.offer(props.value.clamp(props.min, props.max));
+
+        // A fader handed a different address is a different control, so what it
+        // says about being learned has to move with it.
+        if props.address != old.address {
+            self.learning = learning(&self.global, props.address);
+            moved = true;
+        }
 
         if props.scale != old.scale
             || props.min != old.min
@@ -572,6 +605,11 @@ impl Component for Slider {
         let props = ctx.props();
 
         let value = match msg {
+            Msg::SetGlobal(global) => {
+                self.global = global;
+                return self.reread_learning(ctx);
+            }
+            Msg::LearnChanged => return self.reread_learning(ctx),
             // **A resize is answered only if it would draw something else.**
             // The observer reports every frame a window edge is being dragged,
             // and a mixer has one of these per strip; see [`Drawn`].
@@ -656,7 +694,7 @@ impl Component for Slider {
         html! {
             <fader
                 ref={&self.node}
-                class={props.class.clone()}
+                class={classes!(props.class.clone(), self.learning.then_some("learning"))}
                 role="slider"
                 aria-orientation="vertical"
                 aria-valuemin={props.min.to_string()}
@@ -667,6 +705,7 @@ impl Component for Slider {
                 tabindex={(!props.disabled).then_some("0")}
                 title={props.title.clone()}
                 data-control={props.address.map(|a| a.to_string())}
+                data-learning={self.learning.then(|| "true".to_string())}
                 ondblclick={presses.reset.clone()}
                 onwheel={presses.wheel.clone()}
                 onkeydown={presses.key.clone()}
@@ -686,6 +725,19 @@ impl Component for Slider {
 }
 
 impl Slider {
+    /// Re-read whether this is the control being learned, reporting whether the
+    /// answer moved.
+    fn reread_learning(&mut self, ctx: &Context<Self>) -> bool {
+        let learning = learning(&self.global, ctx.props().address);
+
+        if self.learning == learning {
+            return false;
+        }
+
+        self.learning = learning;
+        true
+    }
+
     /// What the position says out loud, for anything reading the control rather
     /// than looking at it. A thousand steps of travel is not an answer.
     fn reading(&self, ctx: &Context<Self>) -> Option<AttrValue> {
@@ -924,4 +976,10 @@ mod tests {
             assert!(mark.rank <= MINOR_RANK);
         }
     }
+}
+
+/// Whether what livemix is waiting to learn is the control this is drawn for. A
+/// fader with no address is never it, there being nothing to compare.
+fn learning(global: &Global, address: Option<ControlAddress>) -> bool {
+    address.is_some() && *global.midi_learn().borrow() == address
 }

@@ -290,6 +290,209 @@ pub async fn a_mapping_is_told_what_to_listen_for(
     Ok(())
 }
 
+/// **A row says both what it moves and the address it moves it by.**
+///
+/// The name says which control on which strip; the address is the token that is
+/// compared against a cell, a log line or another mapping when two of them
+/// disagree. A row carrying only the name is a list that cannot settle an
+/// argument about what a knob is actually bound to, which is the argument this
+/// window exists to settle.
+#[tracing::instrument(skip_all)]
+pub async fn a_row_says_what_it_moves_and_the_address_it_moves(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(MIDI_ENTRY).await?;
+    driver.wait_count(MIDI_WINDOW, 1).await?;
+    driver.wait_count(MIDI_ROW, 1).await?;
+
+    driver.wait_count(MIDI_ADDRESS, 1).await?;
+
+    // The fixture maps the panic, which is the one control whose address is the
+    // same on every desk -- so this can assert the text rather than merely that
+    // there is some.
+    let address = driver.find_one_by(MIDI_ADDRESS).await?.text().await?;
+    ensure!(
+        address == "g/midi-panic",
+        "the row said its address was {address:?}"
+    );
+
+    // And the name beside it is a name rather than the address said twice.
+    let name = driver.find_one_by(MIDI_CONTROL).await?.text().await?;
+    ensure!(!name.is_empty(), "the row named no control at all");
+    ensure!(name != address, "the row said the address where a name goes");
+
+    driver.snapshot("midi-table").await?;
+
+    Ok(())
+}
+
+/// **A mapping is switched off without being forgotten.**
+///
+/// The row stays, dimmed, because it is kept precisely so it can be switched
+/// back on: a row that vanished when it was silenced would be indistinguishable
+/// from one that had been deleted, which is the thing the prompt beside it
+/// exists to make hard.
+#[tracing::instrument(skip_all)]
+pub async fn a_mapping_is_silenced_without_being_forgotten(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(MIDI_ENTRY).await?;
+    driver.wait_count(MIDI_ROW, 1).await?;
+
+    // On to begin with, which is what makes the count below mean something.
+    driver.wait_count(MIDI_ENABLED_ROW, 1).await?;
+    driver.wait_count(MIDI_DISABLED_ROW, 0).await?;
+
+    driver.press_nth(MIDI_ENABLE, 0).await?;
+
+    // Still a row, and now a silent one.
+    driver.wait_count(MIDI_ROW, 1).await?;
+    driver.wait_count(MIDI_DISABLED_ROW, 1).await?;
+
+    // And back, from the same switch: this is a state rather than a way out.
+    driver.press_nth(MIDI_ENABLE, 0).await?;
+    driver.wait_count(MIDI_ENABLED_ROW, 1).await?;
+
+    Ok(())
+}
+
+/// **Forgetting a mapping is asked about, and the question names what it
+/// costs.**
+///
+/// A learned mapping is a manual read and numbers typed, or a knob swept with
+/// the window armed; there is nothing to press to get one back. So the trash is
+/// armed and answered rather than acted on, which is the rule every irreversible
+/// press on this desk follows.
+#[tracing::instrument(skip_all)]
+pub async fn forgetting_a_mapping_is_asked_about_first(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    driver.open_window(MIDI_ENTRY).await?;
+    driver.wait_count(MIDI_ROW, 1).await?;
+
+    // Nothing is up to begin with, and the press alone does not remove the row.
+    driver.wait_count(MIDI_CLEAR_CONFIRM, 0).await?;
+    driver.press_nth(MIDI_CLEAR, 0).await?;
+    driver.wait_count(MIDI_CLEAR_CONFIRM, 1).await?;
+    driver.wait_count(MIDI_ROW, 1).await?;
+
+    // Answered, and only then is it gone.
+    driver.find_one_by(MIDI_CLEAR_CONFIRM).await?.click().await?;
+    driver.wait_count(MIDI_ROW, 0).await?;
+    driver.wait_count(MIDI_EMPTY, 1).await?;
+
+    Ok(())
+}
+
+/// **The transport can be learned**, which is the case the whole address
+/// vocabulary was widened for: play, stop and the arm are what somebody reaches
+/// for without looking, and looking is what a pointer costs.
+#[tracing::instrument(skip_all)]
+pub async fn a_transport_control_can_be_learned(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // Every transport button says which control it is, which is the whole of
+    // what puts one under the menu; the play key is the one asserted on.
+    driver.wait_count(TRANSPORT_PLAY, 1).await?;
+
+    driver.find_one_by(TRANSPORT_PLAY).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.find_one_by(CONTROL_LEARN).await?.click().await?;
+    driver.wait_count(LEARNING, 1).await?;
+
+    session.send_midi(Session::KEYS, &[0xb0, 12, 64]).await?;
+    driver.wait_count(LEARNING, 0).await?;
+
+    // And it is in the window, naming the transport rather than a strip.
+    driver.open_window(MIDI_ENTRY).await?;
+    driver.wait_count(MIDI_WINDOW, 1).await?;
+
+    let addresses = driver.find_all(By::Css(MIDI_ADDRESS)).await?;
+    let mut found = false;
+
+    for address in addresses {
+        if address.text().await? == "g/play" {
+            found = true;
+        }
+    }
+
+    ensure!(found, "no row named the play key");
+
+    Ok(())
+}
+
+/// **A control's blue strip is its mapping's range, and it is only there when
+/// there is a mapping.**
+///
+/// The strip is drawn on every mappable control, which is only affordable
+/// because a control nothing is mapped to draws nothing at all. Both halves are
+/// asserted, because the cheap half is the one that silently stops being true.
+#[tracing::instrument(skip_all)]
+pub async fn a_ranged_control_carries_a_strip_and_an_unmapped_one_does_not(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // Nothing is mapped, so nothing draws a strip. This is the half that pays
+    // for the strip being on every control there is.
+    driver.wait_count(PORT_FADER, 1).await?;
+    driver.wait_count(RANGE_STRIP, 0).await?;
+
+    driver.find_one_by(PORT_FADER).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.find_one_by(CONTROL_LEARN).await?.click().await?;
+    driver.wait_count(LEARNING, 1).await?;
+
+    session.send_midi(Session::KEYS, &[0xb0, 11, 64]).await?;
+    driver.wait_count(LEARNING, 0).await?;
+
+    // Learned, so the fader now says how much of itself the mapping reaches --
+    // which is the whole travel until somebody narrows it.
+    driver.wait_count(RANGE_STRIP, 1).await?;
+    driver.wait_count(PORT_FADER_STRIP, 1).await?;
+
+    driver.snapshot("midi-range-strip").await?;
+
+    Ok(())
+}
+
+/// The strip a range is drawn as, and the fader it is drawn on.
+const RANGE_STRIP: &str = "[data-test='range-strip']";
+const PORT_FADER: &str = "strip[data-target-type='port'] fader";
+const PORT_FADER_STRIP: &str = "strip[data-target-type='port'] fader [data-test='range-strip']";
+
+/// The play key of the transport bar, which carries its address like every
+/// other control that can be put on a surface.
+const TRANSPORT_PLAY: &str = "[data-test='play']";
+
+/// What a row says it moves, and the token it moves it by.
+const MIDI_CONTROL: &str = "[data-test='midi-row'] [data-test='midi-control']";
+const MIDI_ADDRESS: &str = "[data-test='midi-address']";
+
+/// The row's switch, and the two states a row is drawn in.
+const MIDI_ENABLE: &str = "[data-test='midi-enabled']";
+const MIDI_ENABLED_ROW: &str = "[data-test='midi-row'][data-enabled='true']";
+const MIDI_DISABLED_ROW: &str = "[data-test='midi-row'][data-enabled='false']";
+
+/// The trash on a row, and the one button of the question it puts up.
+const MIDI_CLEAR: &str = "[data-test='midi-clear']";
+const MIDI_CLEAR_CONFIRM: &str = "[data-test='midi-clear-confirm']";
+
 /// **A mapping lights up while the control it listens for is being touched.**
 #[tracing::instrument(skip_all)]
 pub async fn a_mapping_lights_up_while_its_control_moves(

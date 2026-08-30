@@ -320,7 +320,12 @@ block.record {
 // mute is red and a solo is amber — and repainting one to say something about
 // the desk would be the block lying about itself for as long as the arming
 // lasts. It pulses because armed is a state with a clock on it: it times out.
+// A fader and a knob mark themselves the same way, and for the same reason they
+// carry their own address: a control that can be learned has to be able to say
+// that it is being learned, wherever on the desk it is drawn.
 block.learning,
+fader.learning,
+.rotary.learning,
 .control.learning {
     outline: 1px solid $meter-midi-color;
     outline-offset: 1px;

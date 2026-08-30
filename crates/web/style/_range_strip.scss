@@ -81,6 +81,19 @@ range-span {
     }
 }
 
+// **A range narrower than the travel can be slid along it**, both ends at once,
+// with the middle button held. Marked by the cursor, which is the only place a
+// gesture with no visible control of its own can say it is there -- and only
+// where there is room to slide, since a range that is the whole travel has
+// nowhere to go.
+range-strip[data-movable='true'] {
+    cursor: grab;
+
+    &:active {
+        cursor: grabbing;
+    }
+}
+
 // **A range whose ends are the other way round**, which is a mapping inverted on
 // purpose: the hardware opens as the control closes. Drawn as the same strip
 // striped, rather than in a second colour -- it is the same fact about the same

@@ -4,7 +4,9 @@ use wasm_bindgen::UnwrapThrowExt;
 use web_sys::Element;
 use yew::prelude::*;
 
+use crate::Global;
 use crate::components::{ControlAddress, RangeStrip};
+use crate::state::Listener;
 use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
@@ -73,6 +75,8 @@ struct Drag {
 }
 
 pub(crate) enum Msg {
+    LearnChanged,
+    SetGlobal(Global),
     Down(PointerEvent),
     Move(PointerEvent),
     Up(PointerEvent),
@@ -107,6 +111,12 @@ pub(crate) struct Props {
 }
 
 pub(crate) struct Rotary {
+    /// Whether this is the control livemix is waiting to learn. Watched here
+    /// rather than handed down, for the reason `Slider` gives.
+    learning: bool,
+    global: Global,
+    _global_handle: ContextHandle<Global>,
+    _midi_learn: Listener<()>,
     knob: Knob<i32>,
     drag: Option<Drag>,
     l10n: L10n,
@@ -126,7 +136,20 @@ impl Component for Rotary {
             .context(ctx.link().callback(Msg::SetL10n))
             .expect_throw("missing l10n");
 
+        let link = ctx.link();
+
+        let (global, _global_handle) = link
+            .context::<Global>(link.callback(Msg::SetGlobal))
+            .expect_throw("missing global");
+
+        let _midi_learn = global.on_midi_learn(link.callback(|()| Msg::LearnChanged));
+        let learning = learning(&global, ctx.props().address);
+
         Self {
+            learning,
+            global,
+            _global_handle,
+            _midi_learn,
             knob: Knob::new(ctx.props().value),
             drag: None,
             l10n,
@@ -152,6 +175,11 @@ impl Component for Rotary {
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
+            Msg::SetGlobal(global) => {
+                self.global = global;
+                self.reread_learning(ctx)
+            }
+            Msg::LearnChanged => self.reread_learning(ctx),
             Msg::Down(event) => {
                 if ctx.props().disabled {
                     return false;
@@ -246,7 +274,14 @@ impl Component for Rotary {
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
         let moved = self.knob.offer(ctx.props().value);
 
-        moved || ctx.props().disabled != old.disabled || ctx.props().class != old.class
+        // A knob handed a different address is a different control, so what it
+        // says about being learned has to move with it.
+        let relearned = ctx.props().address != old.address && self.reread_learning(ctx);
+
+        moved
+            || relearned
+            || ctx.props().disabled != old.disabled
+            || ctx.props().class != old.class
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
@@ -293,11 +328,13 @@ impl Component for Rotary {
                     self.drag.is_some().then_some("turning"),
                     props.disabled.then_some("unavailable"),
                     props.fill.then_some("rotary-fill"),
+                    self.learning.then_some("learning"),
                     props.class.clone(),
                 )}
                 style={size}
                 data-test="rotary"
                 data-control={props.address.map(|a| a.to_string())}
+                data-learning={self.learning.then(|| "true".to_string())}
                 title={self.l10n.msg(
                     "rotary-hint",
                     &args([
@@ -338,6 +375,19 @@ impl Component for Rotary {
 }
 
 impl Rotary {
+    /// Re-read whether this is the control being learned, reporting whether the
+    /// answer moved.
+    fn reread_learning(&mut self, ctx: &Context<Self>) -> bool {
+        let learning = learning(&self.global, ctx.props().address);
+
+        if self.learning == learning {
+            return false;
+        }
+
+        self.learning = learning;
+        true
+    }
+
     /// Take a position the pointer has landed on, clamped to the travel.
     fn set(&mut self, ctx: &Context<Self>, value: i32) -> bool {
         let props = ctx.props();
@@ -430,4 +480,10 @@ mod tests {
         assert_eq!(Readout::TrimDb.text(0), "+0.0 dB");
         assert_eq!(Readout::TrimDb.text(-35), "-3.5 dB");
     }
+}
+
+/// Whether what livemix is waiting to learn is the control this is drawn for. A
+/// knob with no address is never it, there being nothing to compare.
+fn learning(global: &Global, address: Option<ControlAddress>) -> bool {
+    address.is_some() && *global.midi_learn().borrow() == address
 }

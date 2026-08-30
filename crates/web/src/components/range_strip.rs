@@ -24,12 +24,16 @@
 //! the point: the strip has to be on every mappable control or it is a feature
 //! that only exists where somebody remembered to put it.
 
-use web_sys::WheelEvent;
+use wasm_bindgen::JsCast;
+use web_sys::{Element, PointerEvent, WheelEvent};
 use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{ControlAddress, ControlAddressExt, midi_mappings};
 use crate::state::{Change, Listener};
+
+/// The button a mouse reports for its wheel pressed down.
+const MIDDLE_BUTTON: i16 = 1;
 
 /// The smallest a range is allowed to get, in the control's own steps. A range
 /// collapsed to nothing is a mapping that cannot move anything, which reads as
@@ -40,7 +44,28 @@ pub(crate) enum Msg {
     Changed,
     /// One end of one mapping's range, moved by so many steps.
     Nudge(api::MidiBindingId, End, i32),
+    /// The middle button gone down on one mapping's strip, and where.
+    Grab(api::MidiBindingId, PointerEvent),
+    /// The pointer moved while a strip is held.
+    Slide(PointerEvent),
+    Release(PointerEvent),
     SetGlobal(Global),
+}
+
+/// A shift in progress: which mapping, where the pointer went down, how long the
+/// strip is, and where the range stood when it was grabbed.
+///
+/// The ends are held from the moment of the grab rather than read back each
+/// move, so the drag is measured against one origin: reading them back
+/// accumulates the clamp at either end, and a range dragged into the bottom and
+/// out again comes back narrower than it went in.
+#[derive(Clone, Copy)]
+struct Drag {
+    id: api::MidiBindingId,
+    pointer: i32,
+    origin: f64,
+    length: f64,
+    from: (i32, i32),
 }
 
 /// Which end of a range the pointer is nearer.
@@ -66,6 +91,7 @@ pub(crate) struct RangeStrip {
     global: Global,
     _global_handle: ContextHandle<Global>,
     _configs: Listener<Change<api::ConfigKey>>,
+    drag: Option<Drag>,
 }
 
 impl Component for RangeStrip {
@@ -86,6 +112,7 @@ impl Component for RangeStrip {
             global,
             _global_handle,
             _configs,
+            drag: None,
         }
     }
 
@@ -133,6 +160,93 @@ impl Component for RangeStrip {
                 // brings this back round; see `Global::set_config`.
                 false
             }
+            // **Only a range that is narrower than the travel can be moved.** A
+            // range that is the whole travel has nowhere to go, and a drag that
+            // does nothing is worse than one that is refused: it reads as a
+            // control that has stopped answering.
+            Msg::Grab(id, event) => {
+                if event.button() != MIDDLE_BUTTON {
+                    return false;
+                }
+
+                let span = (ctx.props().min, ctx.props().max);
+
+                let Some(mapping) = midi_mappings::mappings(&self.global)
+                    .into_iter()
+                    .find(|&(held, _)| held == id)
+                    .map(|(_, mapping)| mapping)
+                else {
+                    return false;
+                };
+
+                let Some(range) = mapping.range.filter(|range| range.narrows(span)) else {
+                    return false;
+                };
+
+                let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok())
+                else {
+                    return false;
+                };
+
+                // The middle button is the browser's autoscroll, and the strip
+                // is inside a fader that would otherwise take the press too.
+                event.prevent_default();
+                event.stop_propagation();
+
+                // Held, so the drag keeps arriving after the pointer has left
+                // the three pixels the strip is wide.
+                let _ = target.set_pointer_capture(event.pointer_id());
+
+                let (origin, length) = match ctx.props().vertical {
+                    true => (
+                        f64::from(event.client_y()),
+                        f64::from(target.client_height()),
+                    ),
+                    false => (
+                        f64::from(event.client_x()),
+                        f64::from(target.client_width()),
+                    ),
+                };
+
+                self.drag = Some(Drag {
+                    id,
+                    pointer: event.pointer_id(),
+                    origin,
+                    length: length.max(1.0),
+                    from: (range.low, range.high),
+                });
+
+                false
+            }
+            Msg::Slide(event) => {
+                let Some(drag) = self.drag.filter(|d| d.pointer == event.pointer_id()) else {
+                    return false;
+                };
+
+                let span = (ctx.props().min, ctx.props().max);
+
+                let moved = match ctx.props().vertical {
+                    // Up is more, which is the way the strip is drawn and the
+                    // way every control on a console goes.
+                    true => drag.origin - f64::from(event.client_y()),
+                    false => f64::from(event.client_x()) - drag.origin,
+                };
+
+                let steps = (moved / drag.length * f64::from(span.1 - span.0)).round() as i32;
+
+                midi_mappings::edit(&self.global, drag.id, |mapping| {
+                    mapping.range = Some(shifted(drag.from, steps, span));
+                });
+
+                false
+            }
+            Msg::Release(event) => {
+                if self.drag.is_some_and(|d| d.pointer == event.pointer_id()) {
+                    self.drag = None;
+                }
+
+                false
+            }
         }
     }
 
@@ -175,6 +289,18 @@ impl Component for RangeStrip {
                 false => format!("left:{from:.3}%;width:{size:.3}%"),
             };
 
+            let onpointerdown = ctx.link().callback(move |e: PointerEvent| Msg::Grab(id, e));
+            let onpointermove = ctx.link().callback(Msg::Slide);
+            let onpointerup = ctx.link().callback(Msg::Release);
+
+            // The middle button's other half. Without this Firefox opens a link
+            // or pastes on release, having had its own gesture taken on press.
+            let onauxclick = Callback::from(|e: web_sys::MouseEvent| {
+                if e.button() == MIDDLE_BUTTON {
+                    e.prevent_default();
+                }
+            });
+
             let onwheel = ctx.link().batch_callback(move |e: WheelEvent| {
                 let steps = notch.steps(&e)?;
 
@@ -191,7 +317,12 @@ impl Component for RangeStrip {
                     class={classes!(vertical.then_some("vertical"))}
                     data-test="range-strip"
                     data-inverted={(high < low).then(|| "true".to_string())}
+                    data-movable={range.narrows(span).then(|| "true".to_string())}
                     {onwheel}
+                    {onpointerdown}
+                    {onpointermove}
+                    {onpointerup}
+                    {onauxclick}
                 >
                     <range-span style={style} data-test="range-span" />
                 </range-strip>
@@ -199,6 +330,27 @@ impl Component for RangeStrip {
         });
 
         html! { <>{for strips}</> }
+    }
+}
+
+/// **The same range, `steps` further along**, held to `span` without changing
+/// how wide it is.
+///
+/// Clamped as a window rather than end by end: clamping each end on its own
+/// squeezes the range against the end of the travel, so a range dragged into the
+/// bottom and back out comes back narrower than it went in. The width is what a
+/// shift is *not* allowed to change, so it is the thing the clamp preserves.
+fn shifted(from: (i32, i32), steps: i32, span: (i32, i32)) -> api::MidiRange {
+    let (low, high) = from;
+    let (bottom, top) = (low.min(high), low.max(high));
+
+    // How far it can go each way before an end of the window leaves the travel.
+    let room = (span.0 - bottom, span.1 - top);
+    let steps = steps.clamp(room.0, room.1);
+
+    api::MidiRange {
+        low: low + steps,
+        high: high + steps,
     }
 }
 
@@ -228,5 +380,59 @@ fn aimed(event: &WheelEvent, vertical: bool) -> End {
     match f64::from(event.offset_x()) < width / 2.0 {
         true => End::Low,
         false => End::High,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shifted;
+
+    /// **A shift moves the window and does not resize it**, which is the whole
+    /// of what makes it a different gesture from moving one end.
+    #[test]
+    fn a_shift_keeps_the_range_as_wide_as_it_was() {
+        let width = |r: api::MidiRange| r.high - r.low;
+
+        let from = (250, 750);
+        assert_eq!(width(shifted(from, 100, (0, 1000))), 500);
+        assert_eq!(width(shifted(from, -100, (0, 1000))), 500);
+
+        let moved = shifted(from, 100, (0, 1000));
+        assert_eq!((moved.low, moved.high), (350, 850));
+    }
+
+    /// **Driven into an end and back out, it is the range it started as.**
+    ///
+    /// The clamp is on the window rather than on each end, because clamping the
+    /// ends separately squeezes the range flat against the end of the travel and
+    /// there is nothing to open it back up with -- the width having been lost on
+    /// the way in.
+    #[test]
+    fn a_shift_into_an_end_and_back_is_where_it_started() {
+        let span = (0, 1000);
+        let from = (250, 750);
+
+        let bottom = shifted(from, -5000, span);
+        assert_eq!((bottom.low, bottom.high), (0, 500));
+
+        let top = shifted(from, 5000, span);
+        assert_eq!((top.low, top.high), (500, 1000));
+
+        // And a shift of nothing is exactly what it was.
+        let still = shifted(from, 0, span);
+        assert_eq!((still.low, still.high), from);
+    }
+
+    /// **An inverted range shifts as the window it is**, rather than being
+    /// quietly sorted on the way through: which way round the ends are is what
+    /// the mapping does with them, and a shift is not the gesture that decides
+    /// it.
+    #[test]
+    fn an_inverted_range_stays_inverted() {
+        let moved = shifted((750, 250), 100, (0, 1000));
+        assert_eq!((moved.low, moved.high), (850, 350));
+
+        let clamped = shifted((750, 250), 5000, (0, 1000));
+        assert_eq!((clamped.low, clamped.high), (1000, 500));
     }
 }
