@@ -4,14 +4,14 @@ kind: reference
 version: 0.0.0
 
 A graph link names *what to connect to*, and that name has to outlive the port
-it was written against. Unplug an interface and plug it back in and it is a new
-node with new identifiers. Restart an application and it is a new node again.
-The only thing that survives is what an object says about itself, which is its
-PipeWire properties.
+it was written against. An interface unplugged and plugged back in is a new node
+with new identifiers, and a restarted application is a new node again. The only
+thing that survives is what an object says about itself: its PipeWire
+properties.
 
 A **rule** is a true-or-false expression over those properties. It is stored as
-JSON, because it is a tree, and you write it in a small language, because nobody
-wants to type a tree of JSON:
+JSON, being a tree, and written in a small language, since a tree of JSON is not
+something to type by hand:
 
 ```text
 node.name = "Firefox" and port.name ~ "^output_"
@@ -37,8 +37,8 @@ inspector
 ## Try writing one
 
 This is livemix's own rules window, on the desk above. **Add** a rule to a
-channel, write it, and watch what it matches as you type. Nothing here touches
-the mixer you are running.
+channel, write it, and watch what it matches on each keystroke. Nothing here
+touches the mixer running on this machine.
 
 ```livemix
 rules
@@ -51,11 +51,11 @@ on the matrix, made when something the rule names appears and taken down when it
 goes. Below is the same made-up machine, wired to livemix's inputs, since a rule
 naming Firefox is a rule about something feeding livemix.
 
-Each device is a row, and the ticks along it are the links themselves. What a
-rule does by itself is what your hand does here.
+Each device is a row, and the ticks along it are the links themselves. A rule
+makes those same ticks with nobody pressing them.
 
-Both sides collapse. A device is one row until you open it into the ports it
-publishes, and one of livemix's strips is one column until you open it into its
+Both sides collapse. A device is one row until it is opened into the ports it
+publishes, and one of livemix's strips is one column until it is opened into its
 channels. Press the name at the head of either to open it. A tick where two
 collapsed things meet wires them the obvious way: a stereo device into a stereo
 strip puts FL on the left and FR on the right, and either side on its own
@@ -77,10 +77,10 @@ link is livemix's, and it comes back on its own.
 There is one rule per link, and a link is one channel of one livemix port. So a
 stereo port has two sets of rules, exactly as its two sides are two ports
 everywhere else. A press on the collapsed column writes one rule on each of
-them, and opening the column out is how you read them back and edit them one at
-a time.
+them, and opening the column out is how they are read back and edited one at a
+time.
 
-You write them in the **rules window**, reached from the button in a links
+They are written in the **rules window**, reached from the button in a links
 window's titlebar. Each rule is a line of text. Under it is the error, if the
 line does not parse, and under that the ports it matches *right now*. That is
 re-evaluated on every keystroke, against the same model and by the same
@@ -89,8 +89,8 @@ nothing is not necessarily wrong, since naming a currently unplugged device is
 the whole point of writing one, but it is the fastest way to spot a typo in a
 pattern.
 
-You can turn a rule off without unwriting it. Removing it removes every link it
-made.
+A rule can be turned off without being unwritten. Removing it removes every link
+it made.
 
 The matrix still ticks one cell at a time. A press on an empty cell writes the
 rule that names exactly that port (`node.name = "..." and port.name = "..."`),
@@ -104,7 +104,7 @@ something a checkbox should do. Pressing it opens the rules window instead.
 livemix keeps a model of the graph around it: every node, every port, and the
 whole set of properties each announced itself with. It sends that model to every
 browser connected to it, node before port, as the graph changes. That is how the
-surface can tell you on each keystroke which ports a rule currently matches.
+surface answers, on each keystroke, which ports a rule currently matches.
 
 Two things are left out of that model, and only two. livemix's own ports, since
 those are the strips being patched rather than something to patch them to. And
@@ -112,7 +112,7 @@ anything carrying what this desk cannot: a graph holds video and control ports
 as well, and a desk cannot be wired to either. **MIDI is carried**, because a
 keyboard or a control surface is exactly what the matrix exists to find. Every
 port that is audio or MIDI and is not livemix's own is carried whole, since
-which keys turn out to be worth naming is your business, not the server's.
+which keys turn out to be worth naming is not the server's decision.
 
 ## Comparisons
 
@@ -213,8 +213,8 @@ error at the pattern, not a rule that quietly matches nothing.
 
 ## The canonical form
 
-A rule read and written back is not the text you typed but the text for the tree
-it made. The two differ only in ways that carry no meaning:
+A rule read and written back is not the text that was typed but the text for the
+tree it made. The two differ only in ways that carry no meaning:
 
 | Typed | Written back |
 | --- | --- |
@@ -233,8 +233,8 @@ Parentheses survive only where they change the reading:
 (a = "1" or b = "2") and c = "3"
 ```
 
-Writing a rule out and reading it back gives you the same rule, both ways round.
-That is what makes the language safe as an editing surface for something stored
+Writing a rule out and reading it back gives the same rule, both ways round,
+which is what makes the language safe as an editing surface for something stored
 as a tree.
 
 ## The stored form

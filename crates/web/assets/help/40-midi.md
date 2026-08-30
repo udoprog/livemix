@@ -5,18 +5,18 @@ version: 0.0.0
 
 livemix handles MIDI in two unrelated ways.
 
-A **MIDI channel** is a channel of the desk carrying notes instead of audio. You
-patch, route and meter it like any other. A **control surface** is hardware that
-drives the mixer, such as a knob that moves a fader. It is not on the desk at
-all.
+A **MIDI channel** is a channel of the desk carrying notes instead of audio,
+patched, routed and metered like any other. A **control surface** is hardware
+that drives the mixer, such as a knob that moves a fader. It is not on the desk
+at all.
 
 Neither has to be plugged into this machine. See [Peers](peers).
 
 ## MIDI channels
 
-Add one the way you add any channel; the button offers audio or MIDI. You get a
-strip with no fader, no trim, no polarity and no effects, because none of those
-mean anything to a message. A note is not a level.
+Add one the way any channel is added; the button offers audio or MIDI. The strip
+has no fader, no trim, no polarity and no effects, since none of those mean
+anything to a message. A note is not a level.
 
 Here is one channel of each kind, running. The audio strip is on the left.
 
@@ -29,8 +29,8 @@ is yellow. The yellow bar says that something went past and roughly how hard,
 not how loud the channel is. Velocity is how hard a key was struck, and a
 controller message has no loudness at all.
 
-The same two meters turn up wherever channels are named away from the mixer,
-such as on the routing matrix:
+The same two meters appear wherever channels are named away from the mixer, such
+as on the routing matrix:
 
 ```livemix
 midi-channel
@@ -42,34 +42,32 @@ destination are *interleaved* by arrival time rather than summed.
 
 ### Notes that were started
 
-A note-on is a latch, and only a note-off clears it. So livemix tracks what each
-route has started, and finishes those notes when the path closes, whether by a
+A note-on is a latch, and only a note-off clears it. livemix tracks what each
+route has started and finishes those notes when the path closes, whether by a
 mute, a route unticked, or a channel deleted.
 
-Without that, muting mid-chord would be the one gesture on a mixing desk that
-makes things *louder*: every note would go on sounding on the far synth until
-somebody found it.
+Without that, muting mid-chord would leave every note sounding on the far synth.
 
 It can never be complete, since a device can be unplugged mid-note. So the
-transport bar has a **panic** button: all notes off, all sound off, pedal
-released, on every open MIDI destination. It is an ordinary control, so you can
-put it on a surface or under a physical button, which is where a panic wants to
-be.
+transport bar has a **panic** button: all notes off, all sound off and pedal
+released, on every open MIDI destination. It is an ordinary control, so it can
+be mapped to a surface or a physical button.
 
 ## Control surfaces
 
-You make a **controller** in the **Controllers** window. It is named rather than
+A **controller** is made in the **Controllers** window. It is named rather than
 discovered: make it, call it something, and it exists before its hardware is
 plugged in.
 
 A controller **owns its ports**. Making one gives it a MIDI input for its
 controls to arrive on, and switching **feedback** on gives it an output for
-livemix to answer through. You neither make nor name those ports, and they are
-ports rather than channels, so nothing can reroute what your mappings depend on.
+livemix to answer through. Those ports are neither made nor named by hand, and
+they are ports rather than channels, so nothing can reroute what a mapping
+depends on.
 
-Join it to the hardware in the routing matrix, where it appears under its own
-name on the Inputs page, and on Outputs once it has feedback. Patch it as you
-patch anything else. See [Port matching](port-matching).
+The routing matrix joins it to the hardware, where the controller stands under
+its own name on the Inputs page, and on Outputs once it has feedback. It is
+patched like anything else. See [Port matching](port-matching).
 
 **Protocol** says how its controls are read and how feedback is written back:
 ordinary MIDI, or **MCU** for a surface that speaks Mackie Control.
@@ -80,29 +78,26 @@ new controller rather than dropping them.
 
 ### Learning
 
-Right-click any control, choose **MIDI learn**, then move the knob you want on
-it. The control pulses while it waits and gives up after half a minute, because
-a desk left armed binds the next stray message to whatever you last
-right-clicked.
+Right-click any control, choose **MIDI learn**, then move the knob it should sit
+on. The control pulses while it waits and gives up after half a minute, since a
+desk left armed binds the next stray message to whatever was last right-clicked.
 
 Nearly everything can be learned: a fader, a mute, a trim, a tap point, a plugin
 parameter, the panic.
 
 Only a *gesture* is learned. A clock tick arrives twenty-four times a beat and
-active sensing every three hundred milliseconds, so a mapping on one of those
-would be a control that moved in time with the music. livemix answers only to a
-controller message or a note.
+active sensing every three hundred milliseconds, so a mapping on either would
+move in time with the music. livemix answers only to a controller message or a
+note.
 
 ### Mappings
 
 **MIDI mappings** in the windows menu lists every mapping: the control it
 drives, the controller it listens to, the message it answers, and the press that
-clears it. It is the only place a mapping can be *understood*, since learning
-never tells you which controller number it picked. That is fine until two knobs
-send the same one.
+clears it. Learning never says which controller number it picked, which only
+matters once two knobs send the same one.
 
-Two things there are worth correcting, because one message cannot tell them
-apart.
+Two things there are worth correcting, since one message cannot tell them apart.
 
 **How the message is read.** A knob with a stop sends a position. An endless
 encoder sends "one step that way", in one of three dialects. Learning assumes a
@@ -110,9 +105,9 @@ position, so an encoder left that way runs to one end and stays there.
 
 **What happens when the two disagree.** The fader on screen and the fader on the
 desk are rarely in the same place. *Wait to catch up* leaves the control dead
-until the hardware passes where the mix is, which never moves anything
-unexpectedly and feels broken until you know why. *Close the gap* moves by a
-share of what is left, so the two converge without either jumping.
+until the hardware passes where the mix already is, which never moves anything
+unexpectedly and feels broken until the reason is known. *Close the gap* moves
+by a share of what is left, so the two converge without either jumping.
 
 ### Sharing a surface
 
@@ -120,30 +115,30 @@ share of what is left, so the two converge without either jumping.
 machine takes it up itself, and it arrives there with its name attached, so it
 can be mapped over there exactly as here.
 
-That is what separates sharing from wiring a MIDI channel to a peer. A wire
-carries the *events* and nothing about where they came from, and you cannot map
-anything against a wire. Sharing carries the *controller*, which is the only
-thing a mapping can name. It is also one-to-many: two mixers can listen to one
-surface, which is the point on a desk with a monitor engineer.
+Wiring a MIDI channel to a peer is not the same thing. A wire carries the
+*events* and nothing about where they came from, and nothing can be mapped
+against a wire. Sharing carries the *controller*, which is the only thing a
+mapping can name. It is also one-to-many, so two mixers can listen to one
+surface.
 
-An instrument crossing a link is wired in the matrix instead, because its notes
+An instrument crossing a link is wired in the matrix instead, since its notes
 are a signal and a signal already has somewhere to arrive. See [Peers](peers).
 
-Nothing is carried for a controller nobody took up.
+Nothing is carried for a controller nobody has taken up.
 
 ### Taking one up
 
-Look under **Shared by other machines**. **Listen** takes the controller up,
-after which it behaves like any other, except that you give it no ports: what
-feeds it arrives over the link.
+Shared controllers are listed under **Shared by other machines**. **Listen**
+takes one up, after which it behaves like any other, except that it is given no
+ports: what feeds it arrives over the link.
 
 **Drive** is separate, and only one machine may have it. It tells a motorised
 fader where the mix is, and two mixers with different mixes would make one
-surface's faders fight. Whoever asked first holds it, everybody sees which, and
-it is released when that machine stops asking or its link goes.
+surface's faders fight. Whichever machine asked first holds it, everybody sees
+which, and it is released when that machine stops asking or its link goes.
 
-A controller you took up stays in your list when its machine goes, drawn as
-unavailable, the same as a local one whose cable is out.
+A controller taken up stays in the list when the machine it lives on goes away,
+drawn as unavailable, the same as a local one whose cable is out.
 
 ### Motorised faders
 
@@ -153,4 +148,4 @@ tell it through.
 
 Leave feedback off for a surface with nothing to move, and for one that echoes
 back what it is sent, since that one will fight the mix it is driving. Only the
-hardware knows which it is, which is why livemix asks rather than guessing.
+hardware knows which it is, so livemix asks rather than guessing.

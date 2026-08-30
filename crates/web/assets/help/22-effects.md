@@ -17,38 +17,37 @@ effects
 
 A chain is a single run in signal order, with the fader in the middle. An effect
 goes either **before the fader** or **after** it, and that is the only thing its
-position decides. Drag a slot across the fader to change sides.
+position decides. Dragging a slot across the fader moves it to the other side.
 
 An effect can be **bypassed** instead of removed. It keeps its settings and its
-place, and the signal passes it by, which is the difference between turning
-something off and deciding you do not want it.
+place, and the signal passes it by.
 
 ## Opening one
 
-Press a slot to open it. You get its parameters and, where the effect has one, a
-picture of what those parameters add up to. This is the compressor from the
-chain above:
+Press a slot to open it. Inside are its parameters and, where the effect has
+one, a picture of what those parameters add up to. This is the compressor from
+the chain above:
 
 ```livemix
 compressor
 ```
 
 The curve maps input level to output level. The straight part is where the
-compressor is doing nothing and the bend is the threshold. Move the ratio or the
-threshold and the shape follows.
+compressor is doing nothing and the bend is the threshold. Moving the ratio or
+the threshold moves the shape.
 
 ## What a detector listens to
 
-Effects that watch a level rather than only shaping one, meaning the compressor,
-the expander and the gate, have a **detector**. What it hears is not always what
-the effect is processing.
+The effects that watch a level rather than only shaping one, meaning the
+compressor, the expander and the gate, have a **detector**. What it hears is not
+always what the effect is processing.
 
 By default it hears **its own input**, the signal the effect is sitting in.
-**Key from** points it at another strip instead, which is how you make one
-channel duck under another. **Tapped at** says where on that other strip it
-listens, in the same terms as any other tap.
+**Key from** points it at another strip, which is how one channel is made to
+duck under another. **Tapped at** says where on that other strip it listens, in
+the same terms as any other tap.
 
-A detector is a destination on the routing matrix, so you can make a key there
+A detector is a destination on the routing matrix, so a key can be made there
 too. See [The mixer](mixer).
 
 ## Outputs
@@ -56,12 +55,12 @@ too. See [The mixer](mixer).
 Some effects produce one signal and some several. Where there are several, two
 separate questions get asked:
 
-- **Chain carries** is the output the rest of the strip reads. It is what
-  reaches the fader and everything after it.
+- **Chain carries** is the output the rest of the strip reads. It reaches the
+  fader and everything after it.
 - A **tap** sends an output to a port of its own, whether or not the chain
-  carries it. That is how you get a detector's sidechain, or the wet half of a
-  reverb, out somewhere else without disturbing the strip it was made on.
+  carries it. A detector's sidechain, or the wet half of a reverb, goes
+  somewhere else this way without disturbing the strip it was made on.
 
-Each output is metered where it is drawn, so you can read what it is producing
-before anything is wired to it. On the routing matrix an effect's outputs appear
-as sources, which is where you make a tap.
+Each output is metered where it is drawn, so what it produces can be read before
+anything is wired to it. On the routing matrix an effect's outputs stand as
+sources, which is where a tap is made.
