@@ -3350,7 +3350,7 @@ impl Global {
         from: u32,
         to: u32,
         bucket: u32,
-        on_peaks: Callback<PeaksTail>,
+        on_peaks: Callback<Option<PeaksTail>>,
     ) {
         self.when_open(move |state| {
             let key = state.next_request.get();
@@ -3378,16 +3378,23 @@ impl Global {
 
                         match result.and_then(|packet| packet.decode::<api::SnippetPeaksResponse>())
                         {
-                            Ok(response) => on_peaks.emit(PeaksTail {
+                            Ok(response) => on_peaks.emit(Some(PeaksTail {
                                 first: response.first as usize,
                                 bucket: response.bucket,
                                 channels: response.channels,
                                 origin: response.origin,
                                 min: response.min,
                                 max: response.max,
-                            }),
+                            })),
+                            // **Answered either way.** A lane keeps one ask in
+                            // flight per take, and it is the reply that lets the
+                            // next one go: a request that failed silently left
+                            // that take unable to ask again for the rest of the
+                            // session, which reads as a waveform that has stopped
+                            // following its take.
                             Err(error) => {
-                                state.errors.emit(Error::new(Message::UpdatingMix, error))
+                                state.errors.emit(Error::new(Message::UpdatingMix, error));
+                                on_peaks.emit(None);
                             }
                         }
                     },

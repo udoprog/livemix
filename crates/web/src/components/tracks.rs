@@ -499,7 +499,7 @@ pub(crate) enum Msg {
     },
     Released,
     Seek(f64),
-    Peaks(SnippetId, PeaksTail),
+    Peaks(SnippetId, Option<PeaksTail>),
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -1862,6 +1862,15 @@ impl Component for Tracks {
             }
             Msg::Peaks(snippet_id, tail) => {
                 self.asking.remove(&snippet_id);
+
+                // A request that came back with nothing is one that failed. The
+                // ask it was for is forgotten so the next pass makes it again,
+                // rather than the take being left holding a summary of a stretch
+                // it no longer plays.
+                let Some(tail) = tail else {
+                    self.drawn.remove(&snippet_id);
+                    return false;
+                };
 
                 // `make_mut` is what publishes the change: a summary that grows
                 // moves to a new address, which is precisely what `Waveform`
