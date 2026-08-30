@@ -2796,83 +2796,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                let from = request.from as usize;
-
-                // `0` is the end of the take, which is what a lane drawing a
-                // short one asks for and what the growth of a take being
-                // recorded is followed with.
-                let to = match request.to {
-                    0 => usize::MAX,
-                    to => to as usize,
-                };
-
-                let want = request.bucket;
-
-                // A take with no placement has gone since the lane asked, which
-                // answers an empty waveform rather than an error. Two sources and no
-                // third: a take still being written has its waveform in shared state,
-                // and everything else is the disk through `tracks::peaks::Cache`.
-                let answer = match shared.snippet_placement(request.snippet_id) {
-                    Some(placement) if placement.recording => {
-                        // A take being written starts at the beginning of its
-                        // own recording, so the bucket it begins at is the one
-                        // it was asked from.
-                        shared.live_peaks(request.snippet_id, want, from, to).map(
-                            |(bucket, channels, min, max)| {
-                                let origin = from as u64 * u64::from(bucket.max(1));
-                                (bucket, channels, origin, min, max)
-                            },
-                        )
-                    }
-                    Some(placement) => {
-                        let files = shared.track_files();
-
-                        self.peaks
-                            .window(
-                                files.storage.clone(),
-                                files.directory(),
-                                &placement,
-                                want,
-                                from,
-                                to,
-                            )
-                            .await
-                            .map(|window| {
-                                (
-                                    window.bucket,
-                                    window.channels,
-                                    window.origin,
-                                    window.min,
-                                    window.max,
-                                )
-                            })
-                    }
-                    None => None,
-                };
-
-                // A take with no audio answers an empty waveform rather than an
-                // error: it is still there, still placed and still removable. The
-                // bucket is the one that was asked for, resolved as a real answer
-                // resolves it — a client compares the two and starts again when they
-                // differ, so a stand-in would have every empty take re-asked.
-                let (bucket, channels, origin, min, max) = answer.unwrap_or_else(|| {
-                    use crate::tracks::file::{PEAK_BUCKET, level_for};
-
-                    let bucket = PEAK_BUCKET
-                        .checked_shl(level_for(PEAK_BUCKET, want) as u32)
-                        .unwrap_or(u32::MAX);
-
-                    (bucket, 0, 0, Vec::new(), Vec::new())
-                });
-
-                outgoing.write(api::SnippetPeaksResponse {
-                    bucket,
-                    channels,
-                    first: request.from,
-                    origin,
-                    min,
-                    max,
-                });
+                outgoing.write(snippet_peaks(&shared, &self.peaks, &request).await);
             }
             api::Request::Unknown(_) => {}
         }
@@ -2881,9 +2805,214 @@ impl ws::Handler for MyHandler {
     }
 }
 
+/// **One take's waveform, over the stretch the lane asked about.**
+///
+/// The stretch is the request's and not the desk's. A connection's requests are
+/// handled a task each and in no particular order, so the resize that prompted
+/// this ask may not have been applied when this runs -- and reading the take's
+/// placement here would then answer about where the take was *before* the
+/// gesture. The lane knows what it is drawing; taking its word is what makes the
+/// answer about a question rather than about a moment. Everything the lane
+/// cannot know -- which file, in what format, whether it is still being written
+/// -- is still the desk's.
+///
+/// A take that has gone, or one with nothing summarised yet, answers an empty
+/// waveform rather than an error: it is still there, still placed and still
+/// removable. The bucket is the one that was asked for, resolved as a real
+/// answer resolves it, since a client compares the two and starts again when
+/// they differ.
+async fn snippet_peaks(
+    shared: &crate::shared::SharedState<'_>,
+    cache: &crate::tracks::peaks::Cache,
+    request: &api::SnippetPeaksRequest,
+) -> api::SnippetPeaksResponse {
+    let from = request.from as usize;
+
+    // `0` is the end of the take, which is what a lane drawing a short one asks
+    // for and what the growth of a take being recorded is followed with.
+    let to = match request.to {
+        0 => usize::MAX,
+        to => to as usize,
+    };
+
+    let want = request.bucket;
+
+    // Two sources and no third: a take still being written has its waveform in
+    // shared state, and everything else is the disk through `tracks::peaks::Cache`.
+    let answer = match shared.snippet_placement(request.snippet_id) {
+        Some(placement) if placement.recording => {
+            // A take being written starts at the beginning of its own recording,
+            // so the bucket it begins at is the one it was asked from -- and its
+            // stretch is not something a resize can be racing, since it is being
+            // written rather than edited.
+            shared.live_peaks(request.snippet_id, want, from, to).map(
+                |(bucket, channels, min, max)| {
+                    let origin = from as u64 * u64::from(bucket.max(1));
+                    (bucket, channels, origin, min, max)
+                },
+            )
+        }
+        Some(placement) => {
+            let files = shared.track_files();
+
+            let placement = crate::shared::Placement {
+                offset: request.offset,
+                len: request.len,
+                ..placement
+            };
+
+            cache
+                .window(
+                    files.storage.clone(),
+                    files.directory(),
+                    &placement,
+                    want,
+                    from,
+                    to,
+                )
+                .await
+                .map(|window| {
+                    (
+                        window.bucket,
+                        window.channels,
+                        window.origin,
+                        window.min,
+                        window.max,
+                    )
+                })
+        }
+        None => None,
+    };
+
+    let (bucket, channels, origin, min, max) = answer.unwrap_or_else(|| {
+        use crate::tracks::file::{PEAK_BUCKET, level_for};
+
+        let bucket = PEAK_BUCKET
+            .checked_shl(level_for(PEAK_BUCKET, want) as u32)
+            .unwrap_or(u32::MAX);
+
+        (bucket, 0, 0, Vec::new(), Vec::new())
+    });
+
+    api::SnippetPeaksResponse {
+        bucket,
+        channels,
+        first: request.from,
+        origin,
+        min,
+        max,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Export;
+
+    /// **A waveform answers about the stretch that was asked for, not the one
+    /// the desk happens to be holding.**
+    ///
+    /// A connection's requests are handled a task each and in no order anyone
+    /// promised: `musli_web`'s `handle_request` spawns per request, and a
+    /// multi-threaded runtime polls the *later* spawn first out of its LIFO
+    /// slot. So a resize and the waveform ask the lane sends straight after it
+    /// are routinely applied the other way round, and the answer then describes
+    /// the take as it was before the gesture. The lane draws it faithfully, sees
+    /// its own ask already recorded, and never asks again -- which is a take
+    /// that keeps its old drawing through every resize.
+    ///
+    /// The race is what makes this expensive to see and cheap to state: the
+    /// stale placement is simply *given* here. The browser suite cannot express
+    /// it at all -- `e2e`'s harness runs the desk on a `new_current_thread`
+    /// runtime, which polls spawned tasks in order and always applies the resize
+    /// first.
+    #[tokio::test]
+    async fn a_waveform_answers_about_the_stretch_that_was_asked_for() {
+        use crate::shared::Shared;
+        use crate::storage::Memory;
+        use crate::tracks::file::{self, PeakWriter};
+        use crate::tracks::peaks::Cache;
+
+        const RATE: u64 = 44_100;
+        const BUCKET: u32 = 64;
+        const DIRECTORY: &str = "/takes";
+
+        let config = crate::config::Config::new();
+        let shared = Shared::from_config(&config).expect("a desk");
+        let state = shared.shared();
+
+        let memory = std::sync::Arc::new(Memory::new());
+        let storage: std::sync::Arc<dyn crate::Storage> = memory.clone();
+
+        state.set_storage(storage);
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
+
+        // A summary for the whole recording, so that what comes back is decided
+        // by the stretch asked for rather than by what has been written.
+        let mut writer = PeakWriter::new(1);
+
+        for frame in 0..RATE {
+            let ramp = ((frame % 2_000) as f32 / 1_000.0) - 1.0;
+            writer.push(&[ramp]);
+        }
+
+        let peaks = writer.finish();
+
+        let track_id = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane to put it on");
+
+        let recording_id = api::RecordingId::random();
+        let started = 0;
+
+        let imported = crate::tracks::import::Imported {
+            rate: RATE as u32,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: RATE,
+        };
+
+        let snippet_id = state
+            .import_recording(recording_id, track_id, 0, &imported, started)
+            .expect("a take on the lane");
+
+        file::store_peaks(
+            &*memory,
+            std::path::Path::new(DIRECTORY),
+            &file::stem(started, recording_id),
+            &peaks,
+        )
+        .expect("a summary on the disk");
+
+        // **The take as the desk still has it**, which is the state the racing
+        // resize has not yet reached: a short take at the head of the recording.
+        let short = 6_400u64;
+        state.resize_snippet(snippet_id, 0, 0, short);
+
+        // **And the take as the lane has it**, which is what the lane is drawing
+        // and therefore what it asks about: the same take, grown.
+        let grown = 12_800u64;
+
+        let request = api::SnippetPeaksRequest {
+            snippet_id,
+            offset: 0,
+            len: grown,
+            from: 0,
+            to: (grown / u64::from(BUCKET)) as u32,
+            bucket: BUCKET,
+        };
+
+        let cache = Cache::default();
+        let answer = super::snippet_peaks(&state, &cache, &request).await;
+
+        let covered = answer.origin + answer.min.len() as u64 * u64::from(answer.bucket.max(1));
+
+        assert!(
+            covered >= grown,
+            "the lane asked about {grown} frames and was answered {covered}, which \
+             is the take as the desk still had it -- so the drawing it makes has \
+             no points across the stretch it was resized into"
+        );
+    }
 
     /// The export query is two repeated keys, and **that is the whole reason it
     /// is parsed by hand.**

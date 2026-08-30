@@ -809,6 +809,16 @@ pub struct SnippetPeaksRequest {
     pub to: u32,
     pub snippet_id: SnippetId,
     pub bucket: u32,
+    /// **The stretch the answer is to be about**, rather than whatever the desk
+    /// holds for this take when the request is finally polled.
+    ///
+    /// A connection's requests are handled one task each and in no particular
+    /// order, so a resize and the waveform ask that follows it can be applied
+    /// the other way round -- and the answer then describes the take as it was
+    /// before the gesture. The lane knows which stretch it is drawing; saying so
+    /// is what makes the answer about a question rather than about a moment.
+    pub offset: u64,
+    pub len: u64,
 }
 
 /// How many frames one bucket of the **finest** waveform summary covers.

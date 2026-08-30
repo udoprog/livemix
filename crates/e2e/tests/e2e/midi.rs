@@ -1265,7 +1265,6 @@ async fn one_row(driver: &TestDriver, by: &str) -> Result<String> {
 
 /// The row in a MIDI channel's own menu that attaches this window to it, and
 /// the press in this window that lets go again.
-const WATCH: &str = "watch-midi";
 const WATCH_ROW: &str = "[data-test='watch-midi']";
 const WATCH_ON: &str = "[data-test='watch-midi'].active";
 const DETACH: &str = "[data-test='midi-devices-detach']";
