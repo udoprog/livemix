@@ -44,7 +44,10 @@ struct Lane {
     generation: u32,
     played: u64,
     read_to: u64,
-    reader: Option<(SnippetId, file::Reader)>,
+    /// **The file most recently read, kept open across ticks**, keyed by name
+    /// rather than by take: a crossfade reads two files in one tick, and a cache
+    /// of one keyed by the take would have each evict the other every time.
+    readers: HashMap<String, file::Reader>,
 }
 
 /// The disk side of every track.
@@ -59,6 +62,10 @@ pub(crate) struct Store {
 #[derive(Default)]
 struct Scratchpad {
     samples: Vec<f32>,
+    /// One part, read on its own before it is laid over the lane. Kept here for
+    /// the reason everything else is: a crossfade would otherwise allocate one
+    /// of these per part per tick.
+    faded: Vec<f32>,
     planar: [Vec<f32>; MAX_CHANNELS],
     folding: Vec<f32>,
     plan: HashMap<TrackId, LanePlan>,
@@ -229,7 +236,7 @@ impl Store {
                 // transport by the very comparison this feeds.
                 played: 0,
                 read_to: 0,
-                reader: None,
+                readers: HashMap::new(),
             });
 
             if lane.capture.is_none() || lane.playback.is_none() {
@@ -614,9 +621,17 @@ struct LanePlan {
 
 /// One take, as the reader needs it: where it sits, what it plays, and what to
 /// open.
+/// **One stretch of one recording to render**, which is one part of one take.
+///
+/// A take of one part is one of these, which is what nearly every take is. A
+/// crossfade is two that overlap on the transport, and the pair carry the fade
+/// between them: `fade_in` on the later, `fade_out` on the earlier, each the
+/// length of the overlap. See `shared::Part`.
 struct TakePlan {
     id: SnippetId,
     file: String,
+    /// Where this part begins on the transport: the take's own start plus where
+    /// the part sits inside it.
     at: u64,
     offset: u64,
     len: u64,
@@ -624,6 +639,38 @@ struct TakePlan {
     channels: u8,
     format: api::SampleFormat,
     ord: u32,
+    /// How many frames the level takes to arrive at this part's head and to
+    /// leave at its tail, and the shape it travels by. Zero is no fade, which is
+    /// every take nobody has faded.
+    fade_in: u64,
+    fade_out: u64,
+    shape_in: api::FadeShape,
+    shape_out: api::FadeShape,
+}
+
+impl TakePlan {
+    /// **What one frame of this part is worth**, `at` frames from its start.
+    /// One for a part with no fades, which is the ordinary take and the path
+    /// that must stay cheap.
+    fn level(&self, at: u64) -> f32 {
+        let mut level = 1.0;
+
+        if self.fade_in > 0 && at < self.fade_in {
+            level *= self.shape_in.level(at as f32 / self.fade_in as f32);
+        }
+
+        // Where the tail fade begins, which is nothing to do with the head one:
+        // a part shorter than both fades is faded by both, and the two multiply.
+        let tail = self.len.saturating_sub(self.fade_out);
+
+        if self.fade_out > 0 && at >= tail {
+            level *= self
+                .shape_out
+                .opposite((at - tail) as f32 / self.fade_out as f32);
+        }
+
+        level
+    }
 }
 
 /// Top every playback ring up from wherever the playhead is.
@@ -696,19 +743,55 @@ fn play(
                     // A take whose recording this build has never heard of plays
                     // nothing, which is what an absent row has to mean: the
                     // alternative is a take pointed at a file nobody can name.
-                    .filter_map(|s| {
-                        let (file, rate, channels, format) = recordings.get(&s.recording_id())?;
+                    // **A part at a time**, since that is what is read: a take
+                    // of one part is one of these and a crossfade is two that
+                    // overlap. The fade between two of them is the overlap, so
+                    // it is worked out here rather than stored; see
+                    // `shared::Part`.
+                    .flat_map(|s| {
+                        let parts = &s.parts;
+                        let recordings = &recordings;
 
-                        Some(TakePlan {
-                            id: s.id,
-                            file: file.clone(),
-                            at: s.at,
-                            offset: s.offset(),
-                            len: s.len(),
-                            rate: *rate,
-                            channels: *channels,
-                            format: *format,
-                            ord: s.ord,
+                        parts.iter().enumerate().filter_map(move |(at, part)| {
+                            let (file, rate, channels, format) =
+                                recordings.get(&part.recording_id)?;
+
+                            // How far this part reaches back over the one before
+                            // it, and forward over the one after: that overlap
+                            // *is* the crossfade.
+                            let over_before = at
+                                .checked_sub(1)
+                                .and_then(|before| parts.get(before))
+                                .map(|before| before.end().saturating_sub(part.start))
+                                .unwrap_or(0);
+
+                            let over_after = parts
+                                .get(at + 1)
+                                .map(|after| part.end().saturating_sub(after.start))
+                                .unwrap_or(0);
+
+                            // A crossing's shape belongs to the part being
+                            // crossed *into*, and the other side is its mirror.
+                            let shape_out = match parts.get(at + 1) {
+                                Some(after) if over_after > 0 => after.shape,
+                                _ => part.shape,
+                            };
+
+                            Some(TakePlan {
+                                id: s.id,
+                                file: file.clone(),
+                                at: s.at.saturating_add(part.start),
+                                offset: part.offset,
+                                len: part.len,
+                                rate: *rate,
+                                channels: *channels,
+                                format: *format,
+                                ord: s.ord,
+                                fade_in: over_before.max(part.fade_in).min(part.len),
+                                fade_out: over_after.max(part.fade_out).min(part.len),
+                                shape_in: part.shape,
+                                shape_out,
+                            })
                         })
                     }),
             );
@@ -728,6 +811,7 @@ fn play(
     // below reads one while it writes the others.
     let Scratchpad {
         samples,
+        faded,
         planar,
         folding,
         plan,
@@ -753,7 +837,7 @@ fn play(
             lane.generation = transport.generation;
             lane.played = track.arrangement;
             lane.read_to = transport.position;
-            lane.reader = None;
+            lane.readers.clear();
         }
 
         // A stopped transport is still topped up, from where the playhead is:
@@ -779,6 +863,11 @@ fn play(
         let frames = room / channels;
         samples.clear();
         samples.resize(frames * channels, 0.0);
+
+        // Which take the last part written belonged to, which is what tells a
+        // second part of the same take (sum: they are a crossfade) from the
+        // first part of the next one (write over: the top of the stack wins).
+        let mut last: Option<SnippetId> = None;
 
         // Silence where no take covers the transport, which is most of it: the
         // gaps between takes are as much a part of a lane as the takes are.
@@ -811,12 +900,7 @@ fn play(
 
             // Kept open across ticks: a minute of playback is one open rather
             // than two hundred and forty.
-            let held = match lane.reader.take() {
-                Some((id, reader)) if id == snippet.id => Some(reader),
-                _ => None,
-            };
-
-            let mut reader = match held {
+            let mut reader = match lane.readers.remove(&snippet.file) {
                 Some(reader) => reader,
                 None => {
                     let path = files.directory().join(&snippet.file);
@@ -833,7 +917,15 @@ fn play(
 
             let offset = snippet.offset + (from - snippet.at);
 
-            if let Some(out) = samples.get_mut(into..into + len) {
+            // **Read apart from the lane, then laid over it.** Where two parts
+            // of one take overlap they are a crossfade and have to *sum*; where
+            // two takes overlap the top of the stack is the one heard, which is
+            // a write over. So a part is read here and mixed below, which is the
+            // one place that tells those two apart.
+            faded.clear();
+            faded.resize(len, 0.0);
+
+            if let Some(out) = faded.get_mut(..len) {
                 let read = if width == channels {
                     file::read_frames(&mut reader, offset, snippet.format, out)
                 } else {
@@ -849,8 +941,53 @@ fn play(
                 }
             }
 
-            lane.reader = Some((snippet.id, reader));
+            // Where the level is unity all the way across -- every take nobody
+            // has faded -- this is the write it always was, and the arithmetic
+            // below is skipped entirely.
+            let plain = snippet.fade_in == 0 && snippet.fade_out == 0;
+
+            // Which frame of the part the first frame read is, since a fade is
+            // measured from the part's own start and this is a window into it.
+            let began = from - snippet.at;
+
+            if let Some(out) = samples.get_mut(into..into + len) {
+                if plain && last != Some(snippet.id) {
+                    out.copy_from_slice(&faded[..len]);
+                } else {
+                    for (frame, block) in faded[..len].chunks_exact(channels).enumerate() {
+                        let level = match plain {
+                            true => 1.0,
+                            false => snippet.level(began + frame as u64),
+                        };
+
+                        let at = frame * channels;
+
+                        for (c, sample) in block.iter().enumerate() {
+                            let Some(into) = out.get_mut(at + c) else {
+                                break;
+                            };
+
+                            // Summed with what is already there where this is a
+                            // second part of the same take, written over where
+                            // it is a different take: the first part of a take
+                            // clears what the take below it left.
+                            *into = match last == Some(snippet.id) {
+                                true => *into + sample * level,
+                                false => sample * level,
+                            };
+                        }
+                    }
+                }
+            }
+
+            last = Some(snippet.id);
+            lane.readers.insert(snippet.file.clone(), reader);
         }
+
+        // Nothing is kept open for a take that has stopped being played, or a
+        // lane would hold every file it had ever touched.
+        lane.readers
+            .retain(|file, _| track.takes.iter().any(|take| take.file == *file));
 
         // De-interleaved here rather than on the audio thread, this being the side
         // allowed to spend the time. Into buffers kept between ticks and a fixed
@@ -974,6 +1111,94 @@ mod tests {
 
     use super::super::{Format, Formats, RING_SECONDS, Ring};
     use super::{PeakWriter, Store, file};
+
+    /// One part to render, with no fades on it: the ordinary take, and the
+    /// thing the two sides of a crossing are built from below.
+    fn plan(at: u64, len: u64) -> super::TakePlan {
+        super::TakePlan {
+            id: api::SnippetId::new(1),
+            file: String::new(),
+            at,
+            offset: 0,
+            len,
+            rate: 48_000,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            ord: 0,
+            fade_in: 0,
+            fade_out: 0,
+            shape_in: api::FadeShape::default(),
+            shape_out: api::FadeShape::default(),
+        }
+    }
+
+    /// **A take nobody has faded is at unity all the way across.** The path that
+    /// skips the arithmetic entirely reads this, so if it ever stopped being
+    /// true every ordinary take would be played through a fade of ones.
+    #[test]
+    fn a_take_with_no_fade_is_at_unity() {
+        let take = plan(0, 1_000);
+
+        for at in [0, 1, 500, 999] {
+            assert_eq!(take.level(at), 1.0, "at {at}");
+        }
+    }
+
+    /// **The two sides of a crossing sum to a steady power**, which is the whole
+    /// of what an equal-power crossfade is for and the one thing a listener
+    /// would notice if it were wrong: a dip in the middle of every seam.
+    ///
+    /// Built the way the plan builds them -- the overlap is the fade, the later
+    /// part rises across it and the earlier one falls -- so this pins the
+    /// arithmetic that decides what a crossfade sounds like rather than the
+    /// shape function on its own.
+    #[test]
+    fn the_two_sides_of_a_crossing_hold_their_power() {
+        const OVER: u64 = 400;
+
+        // One part ending at 1000, and one starting 400 frames before it does.
+        let mut leaving = plan(0, 1_000);
+        leaving.fade_out = OVER;
+
+        let mut arriving = plan(1_000 - OVER, 1_000);
+        arriving.fade_in = OVER;
+
+        for step in 0..=OVER {
+            // The same instant, counted from each part's own start.
+            let out = leaving.level(1_000 - OVER + step);
+            let into = arriving.level(step);
+
+            let power = out * out + into * into;
+
+            assert!(
+                (power - 1.0).abs() < 1e-4,
+                "the crossing summed to {power} at {step} of {OVER}"
+            );
+        }
+
+        // And outside the crossing each part is simply itself.
+        assert_eq!(leaving.level(0), 1.0);
+        assert_eq!(arriving.level(OVER + 1), 1.0);
+    }
+
+    /// **A part shorter than its own fades is faded by both**, which is what
+    /// dragging a crossfade wider than the audio it joins would otherwise turn
+    /// into a level above unity.
+    #[test]
+    fn a_part_shorter_than_its_fades_is_faded_by_both() {
+        let mut take = plan(0, 100);
+        take.fade_in = 100;
+        take.fade_out = 100;
+
+        for at in 0..100 {
+            let level = take.level(at);
+
+            assert!(
+                (0.0..=1.0).contains(&level),
+                "a doubly faded part reached {level} at {at}"
+            );
+        }
+    }
 
     /// A lane tapping and feeding one stereo strip, which is what the control
     /// plane provisions for a track nobody has repointed.
