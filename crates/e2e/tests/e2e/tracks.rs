@@ -1292,6 +1292,25 @@ fn silent_columns(points: &str) -> (usize, Vec<usize>) {
     (columns, silent)
 }
 
+/// **The take furthest along the tape**, chosen by where it is drawn.
+///
+/// `find_all` answers in document order, which is the order takes are held in --
+/// by identifier, and an identifier is random. Anything picking "the second
+/// take" out of that is picking one of the two at random.
+async fn rightmost(driver: &e2e::TestDriver) -> Result<e2e::TestElement> {
+    let mut found = Vec::new();
+
+    for take in driver.find_all(By::Css(TAKE)).await? {
+        let left = take.prop("offsetLeft").await?.parse::<f64>()?;
+        found.push((left, take));
+    }
+
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let (_, take) = found.pop().context("there is no take on the lane")?;
+    Ok(take)
+}
+
 /// Where the first take is and how wide, which is what says a gesture landed.
 async fn take_rect(driver: &e2e::TestDriver) -> Result<(f64, f64)> {
     let rect = driver.find_one_by(TAKE).await?.rect().await?;
@@ -1388,9 +1407,14 @@ pub async fn both_halves_of_a_cut_take_draw_their_waveforms(
 
     // The second half along the tape, which changes where it sits and not what
     // it plays. Let go of, as every drag here is; see `pull`.
-    driver.find_all(By::Css(TAKE)).await?[1]
-        .drag_by(70, 0)
-        .await?;
+    //
+    // **Picked by where it is drawn and not by where it sits in the document.**
+    // Takes are held by identifier and an identifier is random, so `[1]` is a
+    // coin toss between the two halves -- and dragging the *left* one rightwards
+    // carries it over the right one. That was harmless while overlapping takes
+    // only stacked; a take dropped over another now crossfades with it, so the
+    // toss is the difference between moving a take and joining two.
+    rightmost(driver).await?.drag_by(70, 0).await?;
     driver.drop_held().await?;
 
     waves_drawn(driver, 2, "was moved along").await?;
@@ -1544,6 +1568,90 @@ pub async fn the_razor_says_where_it_would_cut(
     driver.wait_count(GHOST, 0).await?;
 
     driver.snapshot("tracks-razor-mark").await?;
+
+    Ok(())
+}
+
+/// The crossfade drawn between two parts of one take, and the menu it opens on
+/// itself.
+const CROSSING: &str = "[data-test='crossing']";
+const CROSSING_SHAPE: &str = "[data-test='crossing-shape']";
+/// The row in a take's own menu that takes a crossfade apart. Named apart from
+/// the `take-part` spans that draw a take's parts, which it would otherwise
+/// match as well.
+const TAKE_SEPARATE: &str = "[data-test='take-separate']";
+
+/// **Two takes dragged together become one, crossfading where they overlap.**
+///
+/// The whole of the gesture: a take dropped over another in the middle of a
+/// lane's height joins it, the crossing is drawn over the stretch the two share,
+/// its own menu shapes it, and Separate takes it apart. What is asserted
+/// throughout is that the pair read as *one take* -- one box, one set of edges --
+/// since that is what the model says they are.
+///
+/// The take is picked by where it is drawn; see [`rightmost`]. Dragged *left*,
+/// so it lands over the take before it rather than away from it.
+#[tracing::instrument(skip_all)]
+pub async fn two_takes_dragged_together_crossfade(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take_of(driver, session, 44_100 * 4).await?;
+    fit(driver).await?;
+
+    // Two takes to work with, made by cutting the one.
+    driver.find_one_by(TOOL_CUT).await?.click().await?;
+    driver.find_one_by(TAKE).await?.click().await?;
+    driver.wait_count(TAKE, 2).await?;
+    driver.find_one_by(TOOL_HAND).await?.click().await?;
+
+    // They meet; they do not overlap, so nothing crosses yet.
+    driver.wait_count(CROSSING, 0).await?;
+
+    // **The later half dragged back over the earlier**, let go of at the height
+    // it was already at -- the middle of the lane, which is what says crossfade
+    // rather than stack.
+    rightmost(driver).await?.drag_by(-160, 0).await?;
+    driver.drop_held().await?;
+
+    // One take where there were two, and a crossing over what they share.
+    driver.wait_count(TAKE, 1).await?;
+    driver.wait_count(CROSSING, 1).await?;
+
+    // **The crossing carries its own menu**, which is where its shape is chosen:
+    // a different question from what the take is, asked of the thing it is about.
+    driver.find_one_by(CROSSING).await?.context_click().await?;
+    driver.wait_count(CROSSING_SHAPE, 4).await?;
+
+    // Equal power is what a join reaches for, so linear is a change.
+    driver
+        .find_one_by("[data-test='crossing-shape'][data-shape='linear']")
+        .await?
+        .click()
+        .await?;
+
+    driver
+        .wait_count("[data-test='crossing'][data-shape='linear']", 1)
+        .await?;
+
+    // **And it comes apart again**, a take where each part played. Aimed at the
+    // first part rather than at the take's middle, which after a join is inside
+    // the crossing -- and the crossing answers a right-click with its own menu,
+    // which is the whole point of it having one.
+    driver
+        .find_all(By::Css("[data-test='take-part']"))
+        .await?
+        .first()
+        .context("the take draws no parts")?
+        .context_click()
+        .await?;
+    driver.wait_count(TAKE_SEPARATE, 1).await?;
+    driver.find_one_by(TAKE_SEPARATE).await?.click().await?;
+
+    driver.wait_count(TAKE, 2).await?;
+    driver.wait_count(CROSSING, 0).await?;
+
+    driver.snapshot("tracks-crossfade").await?;
 
     Ok(())
 }

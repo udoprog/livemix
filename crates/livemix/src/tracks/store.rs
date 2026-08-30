@@ -1293,6 +1293,48 @@ mod tests {
         Ok(())
     }
 
+    /// **Moved together, then joined**, which is the order the drop gesture does
+    /// it in: the browser moves the take and then asks for the join, and the two
+    /// arrive as separate requests. If the join were read against where the take
+    /// was *before* the move it would find a gap and refuse.
+    #[tokio::test]
+    async fn a_take_moved_into_another_can_then_be_joined() -> anyhow::Result<()> {
+        let rig = Rig::new()?;
+        let (track_id, _producer) = rig.track()?;
+        let state = rig.shared.shared();
+
+        let imported = crate::tracks::import::Imported {
+            rate: 48_000,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: 1_000,
+        };
+
+        let first = state
+            .import_recording(api::RecordingId::random(), track_id, 0, &imported, 0)
+            .expect("the first take");
+
+        // Butted up against it, as the two halves of a cut are.
+        let second = state
+            .import_recording(api::RecordingId::random(), track_id, 1_000, &imported, 0)
+            .expect("the second take");
+
+        // Dragged back over the first, which is what the gesture does.
+        state.move_snippet(second, 800, None);
+
+        let kept = state
+            .join_snippets(second, first, api::FadeShape::EqualPower)
+            .expect("the two to join once they overlap");
+
+        assert_eq!(parts(&state, kept), [(0, 1_000), (800, 1_000)]);
+
+        // And apart again, which is the other half of the gesture.
+        let made = state.part_snippet(kept).expect("the take to come apart");
+        assert_eq!(made.len(), 2);
+
+        Ok(())
+    }
+
     /// **A join of a join is a chain**, which is what makes three takes work
     /// without a case of its own: the parts of the take being consumed are
     /// carried across and placed, however many it has.

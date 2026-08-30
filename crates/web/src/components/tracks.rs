@@ -2026,8 +2026,20 @@ impl Component for Tracks {
                 self.menu = None;
                 true
             }
+            // **The take whose menu is open**, and not the selection: a
+            // right-click opens a menu without selecting anything, so a
+            // Separate that read the selection did nothing at all on the one
+            // gesture that reaches it.
             Msg::PartSelected => {
-                for snippet_id in self.selected.iter().copied().collect::<Vec<_>>() {
+                let aimed = self.menu.map(|m| m.at);
+
+                for snippet_id in aimed.into_iter().chain(
+                    self.selected
+                        .iter()
+                        .copied()
+                        .filter(|id| Some(*id) != aimed)
+                        .collect::<Vec<_>>(),
+                ) {
                     self.global.part_snippet(snippet_id);
                 }
 
@@ -5179,7 +5191,7 @@ impl Tracks {
                         if faded {
                             {menu_item(
                                 "source",
-                                "take-part",
+                                "take-separate",
                                 self.l10n.text("tracks-part").to_string(),
                                 self.l10n.text("tracks-part-label").to_string(),
                                 icon("arrows-pointing-out"),
