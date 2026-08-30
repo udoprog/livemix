@@ -6,11 +6,11 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{ControlAddress, RangeStrip};
-use crate::state::Listener;
 use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
 use crate::param;
+use crate::state::Listener;
 use crate::ui::SizeWatch;
 use crate::wheel::Notch;
 
@@ -278,10 +278,7 @@ impl Component for Rotary {
         // says about being learned has to move with it.
         let relearned = ctx.props().address != old.address && self.reread_learning(ctx);
 
-        moved
-            || relearned
-            || ctx.props().disabled != old.disabled
-            || ctx.props().class != old.class
+        moved || relearned || ctx.props().disabled != old.disabled || ctx.props().class != old.class
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {

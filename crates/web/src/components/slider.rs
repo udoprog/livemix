@@ -52,9 +52,9 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{ControlAddress, RangeStrip};
-use crate::state::Listener;
 use crate::gain;
 use crate::knob::Knob;
+use crate::state::Listener;
 use crate::ui::SizeWatch;
 use crate::wheel::Notch;
 

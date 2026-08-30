@@ -1032,8 +1032,12 @@ impl Config {
         let mut out = Vec::new();
 
         for (id, node) in graph_nodes.iter() {
-            let endpoints =
-                graph::endpoints(&graph_ports, &graph_nodes, Endpoints::Node { id: *id }, direction);
+            let endpoints = graph::endpoints(
+                &graph_ports,
+                &graph_nodes,
+                Endpoints::Node { id: *id },
+                direction,
+            );
 
             if endpoints.is_empty() {
                 continue;

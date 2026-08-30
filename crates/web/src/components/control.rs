@@ -195,7 +195,10 @@ impl ControlAddressExt for ControlAddress {
             // from, so a cell and a mapping cannot disagree about it.
             ControlAddress::Route { route } => {
                 let on = crate::components::routing::route_on(global, route)?;
-                Some(switch(on, crate::components::routing::route_label(global, route)))
+                Some(switch(
+                    on,
+                    crate::components::routing::route_label(global, route),
+                ))
             }
             ControlAddress::Param {
                 host,
@@ -269,9 +272,12 @@ impl ControlAddressExt for ControlAddress {
                 // Read out and the borrow given up before writing, since the
                 // mutator applies to the same model: the three ride together in
                 // one setter, so each of them is the other two as they are.
-                let Some(held) = global.tracks().borrow().get(&track).map(|t| {
-                    (t.gain, t.muted, t.soloed)
-                }) else {
+                let Some(held) = global
+                    .tracks()
+                    .borrow()
+                    .get(&track)
+                    .map(|t| (t.gain, t.muted, t.soloed))
+                else {
                     return;
                 };
 
@@ -559,15 +565,12 @@ fn route_ports(route: api::RouteAddress) -> Vec<PortId> {
         | api::RouteAddress::Deliver { port, .. }
         | api::RouteAddress::Link { port, .. } => vec![port],
         api::RouteAddress::Direct { source, port, .. } => vec![source, port],
-        api::RouteAddress::Key {
-            host, port, ..
+        api::RouteAddress::Key { host, port, .. } | api::RouteAddress::Tap { host, port, .. } => {
+            match host {
+                ChainHost::Port { id } => vec![id, port],
+                ChainHost::Bus { .. } => vec![port],
+            }
         }
-        | api::RouteAddress::Tap {
-            host, port, ..
-        } => match host {
-            ChainHost::Port { id } => vec![id, port],
-            ChainHost::Bus { .. } => vec![port],
-        },
     }
 }
 
@@ -1025,14 +1028,15 @@ pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Nam
 
             return Named {
                 caption: Some(l10n.text(key)),
-                name: l10n.msg(
-                    "control-subject",
-                    &args([
-                        ("control", l10n.text(key).to_string()),
-                        ("strip", look.label.clone()),
-                    ]),
-                )
-                .into(),
+                name: l10n
+                    .msg(
+                        "control-subject",
+                        &args([
+                            ("control", l10n.text(key).to_string()),
+                            ("strip", look.label.clone()),
+                        ]),
+                    )
+                    .into(),
                 hint: l10n.text("control-track-hint"),
             };
         }

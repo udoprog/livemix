@@ -76,7 +76,6 @@ impl SharedState<'_> {
             ControlAddress::Param { .. } => return None,
         };
 
-
         let target = strip.target();
         let fader = self.fader_of(target)?;
 
@@ -202,9 +201,7 @@ impl SharedState<'_> {
             GlobalControl::Play => (i32::from(transport.playing), (0, 1)),
             GlobalControl::Stop => (i32::from(!transport.playing), (0, 1)),
             GlobalControl::Record => (i32::from(transport.armed), (0, 1)),
-            GlobalControl::ReturnOnStop => {
-                (i32::from(self.tracks_config().return_on_stop), (0, 1))
-            }
+            GlobalControl::ReturnOnStop => (i32::from(self.tracks_config().return_on_stop), (0, 1)),
         })
     }
 
@@ -374,9 +371,7 @@ impl SharedState<'_> {
                 let widths = (port.kind.channels(), bus.kind.channels());
 
                 let map = match bus.inputs.get(&port.id) {
-                    Some(input) if input.enabled => {
-                        input.channels.resolve(widths.0, widths.1)
-                    }
+                    Some(input) if input.enabled => input.channels.resolve(widths.0, widths.1),
                     _ => ChannelMap::NONE,
                 };
 
@@ -511,7 +506,11 @@ impl SharedState<'_> {
             return;
         };
 
-        let channels = self.ports().lock().get(&port).map_or(1, |p| p.kind.channels());
+        let channels = self
+            .ports()
+            .lock()
+            .get(&port)
+            .map_or(1, |p| p.kind.channels());
 
         let acted = {
             let graph_ports = self.graph_ports().lock();
@@ -617,9 +616,7 @@ impl SharedState<'_> {
                     TrackControl::Arm => self.set_track_arm(track, on),
                     // The three ride together in one setter, so each of them is
                     // "the other two as they are, and this one moved".
-                    TrackControl::Mute => {
-                        self.set_track_state(track, state.gain, on, state.soloed)
-                    }
+                    TrackControl::Mute => self.set_track_state(track, state.gain, on, state.soloed),
                     TrackControl::Solo => self.set_track_state(track, state.gain, state.muted, on),
                     TrackControl::Gain => {
                         let knob = position.clamp(0, api::fader::FADER_MAX as i32) as u32;
@@ -1090,12 +1087,21 @@ mod tests {
 
         // Stopped: play is dark and stop is lit, which is what a controller
         // with lamps on both is told.
-        assert_eq!(state.control_position(at(GlobalControl::Play)), Some((0, (0, 1))));
-        assert_eq!(state.control_position(at(GlobalControl::Stop)), Some((1, (0, 1))));
+        assert_eq!(
+            state.control_position(at(GlobalControl::Play)),
+            Some((0, (0, 1)))
+        );
+        assert_eq!(
+            state.control_position(at(GlobalControl::Stop)),
+            Some((1, (0, 1)))
+        );
 
         state.apply_control(at(GlobalControl::Play), 1);
         assert!(state.transport().load().playing);
-        assert_eq!(state.control_position(at(GlobalControl::Play)), Some((1, (0, 1))));
+        assert_eq!(
+            state.control_position(at(GlobalControl::Play)),
+            Some((1, (0, 1)))
+        );
 
         // A release is not a second press, so it does not stop what the press
         // started.
@@ -1125,7 +1131,10 @@ mod tests {
         assert_eq!(state.control_position(record), Some((1, (0, 1))));
 
         state.apply_control(record, 0);
-        assert!(!state.transport().load().armed, "the arm would not come off");
+        assert!(
+            !state.transport().load().armed,
+            "the arm would not come off"
+        );
     }
 
     /// **A lane of the track editor answers to an address**, one control at a
@@ -1162,7 +1171,10 @@ mod tests {
             "the mute restated a stale gain"
         );
 
-        assert_eq!(state.control_position(at(TrackControl::Mute)), Some((1, (0, 1))));
+        assert_eq!(
+            state.control_position(at(TrackControl::Mute)),
+            Some((1, (0, 1)))
+        );
         assert_eq!(
             state.control_position(at(TrackControl::Gain)),
             Some((500, (0, api::fader::FADER_MAX as i32)))
@@ -1258,8 +1270,16 @@ mod tests {
             .position
         };
 
-        assert_eq!(at(0), Some(250), "the bottom of the hardware is the low end");
-        assert_eq!(at(127), Some(750), "the top of the hardware is the high end");
+        assert_eq!(
+            at(0),
+            Some(250),
+            "the bottom of the hardware is the low end"
+        );
+        assert_eq!(
+            at(127),
+            Some(750),
+            "the top of the hardware is the high end"
+        );
 
         // And a mapping with no range still reaches everything.
         assert_eq!(MidiRange::whole(span).within(span), span);

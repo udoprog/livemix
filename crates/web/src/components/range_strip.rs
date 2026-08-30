@@ -303,8 +303,7 @@ impl Component for RangeStrip {
                     return false;
                 };
 
-                let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok())
-                else {
+                let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok()) else {
                     return false;
                 };
 

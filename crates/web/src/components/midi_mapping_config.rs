@@ -233,7 +233,10 @@ impl MidiMappingConfig {
         let address = mapping.control;
 
         let (name, gone) = match address.read(&self.global) {
-            Some(reading) => (control_name(&self.global, address, &reading, &self.l10n), false),
+            Some(reading) => (
+                control_name(&self.global, address, &reading, &self.l10n),
+                false,
+            ),
             None => (AttrValue::from(address.to_string()), true),
         };
 

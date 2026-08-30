@@ -321,7 +321,10 @@ pub async fn a_row_says_what_it_moves_and_the_address_it_moves(
     // And the name beside it is a name rather than the address said twice.
     let name = driver.find_one_by(MIDI_CONTROL).await?.text().await?;
     ensure!(!name.is_empty(), "the row named no control at all");
-    ensure!(name != address, "the row said the address where a name goes");
+    ensure!(
+        name != address,
+        "the row said the address where a name goes"
+    );
 
     driver.snapshot("midi-table").await?;
 
@@ -383,7 +386,11 @@ pub async fn forgetting_a_mapping_is_asked_about_first(
     driver.wait_count(MIDI_ROW, 1).await?;
 
     // Answered, and only then is it gone.
-    driver.find_one_by(MIDI_CLEAR_CONFIRM).await?.click().await?;
+    driver
+        .find_one_by(MIDI_CLEAR_CONFIRM)
+        .await?
+        .click()
+        .await?;
     driver.wait_count(MIDI_ROW, 0).await?;
     driver.wait_count(MIDI_EMPTY, 1).await?;
 
@@ -404,7 +411,11 @@ pub async fn a_transport_control_can_be_learned(
     // what puts one under the menu; the play key is the one asserted on.
     driver.wait_count(TRANSPORT_PLAY, 1).await?;
 
-    driver.find_one_by(TRANSPORT_PLAY).await?.context_click().await?;
+    driver
+        .find_one_by(TRANSPORT_PLAY)
+        .await?
+        .context_click()
+        .await?;
     driver.wait_count(MENU, 1).await?;
     driver.find_one_by(CONTROL_LEARN).await?.click().await?;
     driver.wait_count(LEARNING, 1).await?;
@@ -453,7 +464,11 @@ pub async fn a_ranged_control_carries_a_strip_and_an_unmapped_one_does_not(
     driver.wait_count(PORT_FADER, 1).await?;
     driver.wait_count(RANGE_STRIP, 0).await?;
 
-    driver.find_one_by(PORT_FADER).await?.context_click().await?;
+    driver
+        .find_one_by(PORT_FADER)
+        .await?
+        .context_click()
+        .await?;
     driver.wait_count(MENU, 1).await?;
     driver.find_one_by(CONTROL_LEARN).await?.click().await?;
     driver.wait_count(LEARNING, 1).await?;
@@ -492,7 +507,11 @@ pub async fn a_range_is_edited_only_when_it_is_asked_for(
 
     // Nothing is mapped, so there is no range to offer: the row is absent
     // rather than present and inert.
-    driver.find_one_by(PORT_FADER).await?.context_click().await?;
+    driver
+        .find_one_by(PORT_FADER)
+        .await?
+        .context_click()
+        .await?;
     driver.wait_count(MENU, 1).await?;
     driver.wait_count(CONTROL_RANGE, 0).await?;
 
@@ -506,7 +525,11 @@ pub async fn a_range_is_edited_only_when_it_is_asked_for(
     driver.wait_count(RANGE_EDITING, 0).await?;
 
     // And the offer is there, because a fader has a travel to narrow.
-    driver.find_one_by(PORT_FADER).await?.context_click().await?;
+    driver
+        .find_one_by(PORT_FADER)
+        .await?
+        .context_click()
+        .await?;
     driver.wait_count(MENU, 1).await?;
     driver.wait_count(CONTROL_RANGE, 1).await?;
     driver.find_one_by(CONTROL_RANGE).await?.click().await?;

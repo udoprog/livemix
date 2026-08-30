@@ -20,10 +20,10 @@ use yew::prelude::*;
 use crate::components::controllers;
 use crate::components::{
     AnalyzerConfig, Attack, Config, ConfigTarget, Confirm, Controllers, Dsp, DspView, FIRST_VIEW,
-    Feeding, Flow, Inspector, Logs, MeterConfig, MidiMappings, MidiMonitor, Mix, MixView,
-    MixViewId, Plugins, PluginsMode, Raw, Release, Routing, Rta, RtaView, Rules, Section,
-    MidiMappingConfig, SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId,
-    SurfaceView, Tracks, Wired, nodes,
+    Feeding, Flow, Inspector, Logs, MeterConfig, MidiMappingConfig, MidiMappings, MidiMonitor, Mix,
+    MixView, MixViewId, Plugins, PluginsMode, Raw, Release, Routing, Rta, RtaView, Rules, Section,
+    SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceView, Tracks, Wired,
+    nodes,
 };
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
@@ -1961,9 +1961,7 @@ impl StoredWindow {
             WindowKind::Inspector => (StoredWindowKind::Inspector, None),
             WindowKind::Logs => (StoredWindowKind::Logs, None),
             WindowKind::Midi => (StoredWindowKind::Midi, None),
-            WindowKind::MidiMapping(id) => {
-                (StoredWindowKind::MidiMapping, Some(id.to_string()))
-            }
+            WindowKind::MidiMapping(id) => (StoredWindowKind::MidiMapping, Some(id.to_string())),
             WindowKind::MidiMonitor => (StoredWindowKind::MidiMonitor, None),
             WindowKind::Controllers => (StoredWindowKind::Controllers, None),
             WindowKind::Raw(target) => {

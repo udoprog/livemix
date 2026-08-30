@@ -12,8 +12,7 @@ use yew::prelude::*;
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::{
     Channel, ControlAddress, PluginOutsWatch, PluginPicker, RangeStrip, SampleSource, Switch,
-    TapSelect,
-    plugin_curve, plugin_icon, tap_glyph,
+    TapSelect, plugin_curve, plugin_icon, tap_glyph,
 };
 use crate::l10n::L10n;
 use crate::param::{STEPS, format_value, from_slider, label_of, to_slider};
@@ -1581,12 +1580,7 @@ impl Plugins {
     /// that is what a mapping moves: a parameter logarithmic in the middle is
     /// swept in slider positions, and a range in the parameter's unit would not
     /// be a straight strip.
-    fn range_strip(
-        &self,
-        ctx: &Context<Self>,
-        param: &'static ParamDesc,
-        id: PluginId,
-    ) -> Html {
+    fn range_strip(&self, ctx: &Context<Self>, param: &'static ParamDesc, id: PluginId) -> Html {
         let Some(key) = param.key.parse().ok() else {
             return Html::default();
         };
@@ -1644,18 +1638,14 @@ impl Plugins {
         // the mappings that move it. Parsed, since a plugin's key is text in its
         // descriptor and an address holds a `ConfigKey`, so an unknown field
         // carries no address rather than a half-read one.
-        let address = param
-            .key
-            .parse()
-            .ok()
-            .map(|key| {
-                ControlAddress::Param {
-                    host: ctx.props().host,
-                    plugin: id,
-                    key,
-                }
-                .to_string()
-            });
+        let address = param.key.parse().ok().map(|key| {
+            ControlAddress::Param {
+                host: ctx.props().host,
+                plugin: id,
+                key,
+            }
+            .to_string()
+        });
 
         let body = match param.unit {
             Unit::Bool => {

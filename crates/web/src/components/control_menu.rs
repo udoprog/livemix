@@ -286,8 +286,7 @@ impl ControlMenu {
             // menu closes, since what happens next is the pointer on the strip.
             Msg::EditRange(armed) => {
                 if let Some(address) = aimed {
-                    self.global
-                        .set_midi_range_edit((!armed).then_some(address));
+                    self.global.set_midi_range_edit((!armed).then_some(address));
                 }
 
                 self.aim = None;

@@ -338,7 +338,10 @@ mod tests {
         }
 
         for text in ["", "gp", "gx:1", "gp:notanumber"] {
-            assert!(text.parse::<Endpoints>().is_err(), "{text} was read as an end");
+            assert!(
+                text.parse::<Endpoints>().is_err(),
+                "{text} was read as an end"
+            );
         }
     }
 }
