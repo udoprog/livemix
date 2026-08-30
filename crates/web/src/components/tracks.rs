@@ -2374,7 +2374,7 @@ impl Tracks {
         // carries no styling for the `tool` purpose, so both stood unlit and
         // the mode was named nowhere on screen.
         let tools = html! {
-            <span class="segmented" data-test="tracks-tools">
+            <span class="segmented tracks-tools" data-test="tracks-tools">
                 {for [
                     (Tool::Hand, "tool-hand", "hand-raised", "tracks-tool-hand"),
                     (Tool::Cut, "tool-cut", "scissors", "tracks-tool-cut"),

@@ -884,3 +884,24 @@ span.tracks-name {
         fill: theme.lift($primary-color, 30%);
     }
 }
+
+// **A toggle whose whole label is a glyph.**
+//
+// `.form-toggle` is built for a form, where it carries a word and divides the
+// row it stands in. Both of those assumptions fail in a toolbar, and the second
+// one fails silently: `.icon` is `height: 100%` with `aspect-ratio: 1`, so an
+// icon alone in a button takes its size *from* the button and gives it no
+// intrinsic width back. The pair collapsed to their padding and the glyphs
+// painted outside them - the hand ended up over the cut, and a press aimed at
+// the cut was caught by the hand's icon rather than by the cut.
+//
+// So the glyph is given a height of its own, which `aspect-ratio` then turns
+// into a width the button can be sized by. The same answer `.menu-item > .icon`
+// gives in `_context_menu.scss`, and for the same reason.
+.tracks-tools > .form-toggle {
+    flex: 0 0 auto;
+
+    > .icon {
+        height: 1.1em;
+    }
+}
