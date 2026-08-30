@@ -2215,8 +2215,8 @@ fn track_ops(t: &crate::shared::Track, ops: &mut Vec<Op>) {
 pub(crate) fn snippet_value(s: &crate::shared::Snippet, field: ConfigField) -> Option<Value> {
     Some(match field {
         ConfigField::At => Value::i64(s.at as i64),
-        ConfigField::Offset => Value::i64(s.offset as i64),
-        ConfigField::Len => Value::i64(s.len as i64),
+        ConfigField::Offset => Value::i64(s.offset() as i64),
+        ConfigField::Len => Value::i64(s.len() as i64),
         ConfigField::Ord => Value::i64(i64::from(s.ord)),
         ConfigField::Mute => Value::i64(i64::from(s.muted)),
         _ => return None,
@@ -2230,7 +2230,7 @@ fn snippet_ops(track_id: TrackId, s: &crate::shared::Snippet, ops: &mut Vec<Op>)
     ops.push(Op::UpsertSnippet {
         id: s.id,
         track_id,
-        recording_id: s.recording_id,
+        recording_id: s.recording_id(),
     });
 
     for field in ConfigField::SNIPPET_ROW {
@@ -2238,6 +2238,38 @@ fn snippet_ops(track_id: TrackId, s: &crate::shared::Snippet, ops: &mut Vec<Op>)
             ops.push(Op::UpsertSnippetConfig {
                 id: s.id,
                 key: field.key(),
+                value,
+            });
+        }
+    }
+
+    // **And what it plays, a row per field per part.** Written for every take,
+    // one part or many: a take that is written as parts is read back as parts,
+    // and the older shape above is what a take written before this build left
+    // behind. The two agree for a take of one part, which is what makes it safe
+    // for both to stand.
+    for (at, part) in s.parts.iter().enumerate() {
+        let key = |field| {
+            ConfigKey::field(ConfigField::Part)
+                .with_index(at)
+                .with_field(field)
+        };
+
+        for (field, value) in [
+            (
+                ConfigField::Recording,
+                Value::from(part.recording_id.to_string()),
+            ),
+            (ConfigField::Start, Value::i64(part.start as i64)),
+            (ConfigField::Offset, Value::i64(part.offset as i64)),
+            (ConfigField::Len, Value::i64(part.len as i64)),
+            (ConfigField::FadeIn, Value::i64(part.fade_in as i64)),
+            (ConfigField::FadeOut, Value::i64(part.fade_out as i64)),
+            (ConfigField::Shape, Value::from(part.shape.key().to_owned())),
+        ] {
+            ops.push(Op::UpsertSnippetConfig {
+                id: s.id,
+                key: key(field),
                 value,
             });
         }
@@ -2948,6 +2980,7 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 len: 0,
                 ord: 0,
                 muted: false,
+                parts: Vec::new(),
             },
         );
 

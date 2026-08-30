@@ -38,7 +38,7 @@ pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Render
             .snippets
             .values()
             .filter(|s| !s.recording)
-            .map(|s| (s.recording_id, s.at, s.offset, s.len, s.ord, s.id))
+            .map(|s| (s.recording_id(), s.at, s.offset(), s.len(), s.ord, s.id))
             .collect::<Vec<_>>();
 
         // The same order playback uses, and it has to be the same: the walk

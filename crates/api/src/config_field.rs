@@ -135,6 +135,12 @@ fields! {
     Height = "height",
     Tutorial = "tutorial",
     MidiWatch = "midi-watch",
+    Part = "part",
+    Start = "start",
+    Shape = "shape",
+    FadeIn = "fade-in",
+    FadeOut = "fade-out",
+    Recording = "recording",
 }
 
 /// A field name no [`ConfigField`] answers to.

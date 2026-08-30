@@ -958,7 +958,32 @@ impl Track {
     }
 }
 
+/// The most parts one take is read as having. A take is one part or a handful;
+/// this is only here so that a row naming `part[4000000000]` cannot ask for a
+/// table that size.
+const MAX_PARTS: usize = 64;
+
+/// One part of a take as it was stored, under `part[0].offset` and its
+/// fellows. See [`shared::Part`].
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Part {
+    pub(crate) recording_id: Option<RecordingId>,
+    pub(crate) start: u64,
+    pub(crate) offset: u64,
+    pub(crate) len: u64,
+    pub(crate) fade_in: u64,
+    pub(crate) fade_out: u64,
+    pub(crate) shape: api::FadeShape,
+}
+
 /// One take as it was stored.
+///
+/// **The old shape is still read.** A take written before a take could play
+/// more than one recording has its stretch in `offset` and `len` and its
+/// recording in the `snippets` row, and no `part[..]` rows at all -- so that is
+/// what it comes back as: one part, playing what it always played. Dropping
+/// those rows would be dropping somebody's takes, which is not the same kind of
+/// thing as dropping a stored setting.
 #[derive(Clone, Debug)]
 pub(crate) struct Snippet {
     pub(crate) id: SnippetId,
@@ -968,6 +993,9 @@ pub(crate) struct Snippet {
     pub(crate) len: u64,
     pub(crate) ord: u32,
     pub(crate) muted: bool,
+    /// What it plays, where the rows say so. Empty for a take of the older
+    /// shape, which `to_shared` reads as the one part it is.
+    pub(crate) parts: Vec<Part>,
 }
 
 /// One recording as it was stored.
@@ -1041,6 +1069,19 @@ impl Recording {
 impl Snippet {
     /// Apply one stored configuration value. See [`Port::set_config`].
     pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) {
+        // **What the take plays, a part at a time**: `part[0].offset` and its
+        // fellows. Taken before the fields below, which are the older shape of
+        // the same facts and are still read for a take written then.
+        if let [
+            api::ConfigSegment::Field(ConfigField::Part),
+            api::ConfigSegment::Index(at),
+            api::ConfigSegment::Field(field),
+        ] = key.as_slice()
+        {
+            self.set_part(*at, *field, value);
+            return;
+        }
+
         let Some(field) = ConfigField::from_key(&key) else {
             return;
         };
@@ -1075,14 +1116,99 @@ impl Snippet {
         }
     }
 
-    #[inline]
+    /// One field of one part, grown to fit: the rows arrive in whatever order
+    /// the query hands them over, so a part is made where it is first named
+    /// rather than in a pass of its own.
+    fn set_part(&mut self, at: usize, field: ConfigField, value: &Value) {
+        // A ceiling, so a row naming a part far out of range cannot make a
+        // table of millions of empty ones.
+        if at >= MAX_PARTS {
+            return;
+        }
+
+        if self.parts.len() <= at {
+            self.parts.resize_with(at + 1, Part::default);
+        }
+
+        let Some(part) = self.parts.get_mut(at) else {
+            return;
+        };
+
+        match field {
+            ConfigField::Recording => {
+                part.recording_id = value.as_string().and_then(|id| id.parse().ok());
+            }
+            ConfigField::Start => {
+                if let Some(start) = value.as_i64() {
+                    part.start = start.max(0) as u64;
+                }
+            }
+            ConfigField::Offset => {
+                if let Some(offset) = value.as_i64() {
+                    part.offset = offset.max(0) as u64;
+                }
+            }
+            ConfigField::Len => {
+                if let Some(len) = value.as_i64() {
+                    part.len = len.max(0) as u64;
+                }
+            }
+            ConfigField::FadeIn => {
+                if let Some(frames) = value.as_i64() {
+                    part.fade_in = frames.max(0) as u64;
+                }
+            }
+            ConfigField::FadeOut => {
+                if let Some(frames) = value.as_i64() {
+                    part.fade_out = frames.max(0) as u64;
+                }
+            }
+            ConfigField::Shape => {
+                if let Some(shape) = value
+                    .as_string()
+                    .as_deref()
+                    .and_then(api::FadeShape::of_key)
+                {
+                    part.shape = shape;
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(crate) fn to_shared(&self) -> shared::Snippet {
+        // Every part that named a recording, in the order the rows numbered
+        // them. A part naming none is a row this build could not read, and is
+        // dropped rather than played as silence.
+        let mut parts = self
+            .parts
+            .iter()
+            .filter_map(|part| {
+                Some(shared::Part {
+                    recording_id: part.recording_id?,
+                    start: part.start,
+                    offset: part.offset,
+                    len: part.len,
+                    fade_in: part.fade_in,
+                    fade_out: part.fade_out,
+                    shape: part.shape,
+                })
+            })
+            .collect::<Vec<_>>();
+
+        // A take of the older shape, which is every take written before one
+        // could play more than one recording: what it plays is the row itself.
+        if parts.is_empty() {
+            parts.push(shared::Part::whole(
+                self.recording_id,
+                self.offset,
+                self.len,
+            ));
+        }
+
         shared::Snippet {
             id: self.id,
-            recording_id: self.recording_id,
             at: self.at,
-            offset: self.offset,
-            len: self.len,
             ord: self.ord,
             muted: self.muted,
             // Nothing loaded from the database is still being written: a take
@@ -1090,6 +1216,7 @@ impl Snippet {
             // way out, or was cut short by a crash and is whatever reached the
             // disk. Either way it has stopped growing.
             recording: false,
+            parts,
         }
     }
 }
@@ -1115,5 +1242,111 @@ impl GraphLink {
             rule: self.rule.clone(),
             enabled: self.enabled,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use api::{ConfigField, ConfigKey, RecordingId, SnippetId, Value};
+
+    use super::Snippet;
+
+    /// A stored take with nothing said about it, which is what the `snippets`
+    /// row alone leaves standing.
+    fn stored(recording_id: RecordingId) -> Snippet {
+        Snippet {
+            id: SnippetId::new(1),
+            recording_id,
+            at: 0,
+            offset: 0,
+            len: 0,
+            ord: 0,
+            muted: false,
+            parts: Vec::new(),
+        }
+    }
+
+    /// **A take written before a take could play more than one recording still
+    /// comes back playing it.**
+    ///
+    /// Its stretch is in `offset` and `len` and its recording is the `snippets`
+    /// row; there are no `part[..]` rows at all. Read as nothing, that is
+    /// somebody's takes gone -- which is not the same kind of thing as a stored
+    /// setting this build cannot read.
+    #[test]
+    fn a_take_of_the_older_shape_is_read_as_the_one_part_it_is() {
+        let recording_id = RecordingId::new(7);
+        let mut snippet = stored(recording_id);
+
+        snippet.set_config(ConfigField::At.key(), &Value::i64(1_000));
+        snippet.set_config(ConfigField::Offset.key(), &Value::i64(64));
+        snippet.set_config(ConfigField::Len.key(), &Value::i64(4_096));
+
+        let shared = snippet.to_shared();
+
+        assert_eq!(shared.at, 1_000);
+        assert_eq!(shared.len(), 4_096);
+
+        let [part] = &shared.parts[..] else {
+            panic!("expected one part, got {}", shared.parts.len());
+        };
+
+        assert_eq!(part.recording_id, recording_id);
+        assert_eq!(part.start, 0);
+        assert_eq!(part.offset, 64);
+        assert_eq!(part.len, 4_096);
+    }
+
+    /// **And a take that plays two comes back playing two**, in the order the
+    /// rows number them and with the overlap that is its crossfade.
+    ///
+    /// The rows are applied out of order here on purpose: they arrive however
+    /// the query hands them over, so a part is made where it is first named
+    /// rather than in a pass of its own.
+    #[test]
+    fn a_take_of_two_parts_keeps_its_overlap() {
+        let first = RecordingId::new(7);
+        let second = RecordingId::new(9);
+
+        let mut snippet = stored(first);
+
+        let key = |at: usize, field| {
+            ConfigKey::field(ConfigField::Part)
+                .with_index(at)
+                .with_field(field)
+        };
+
+        // The second part first, which is what makes this about the order.
+        snippet.set_config(
+            key(1, ConfigField::Recording),
+            &Value::from(second.to_string()),
+        );
+        snippet.set_config(key(1, ConfigField::Start), &Value::i64(3_000));
+        snippet.set_config(key(1, ConfigField::Len), &Value::i64(5_000));
+        snippet.set_config(
+            key(1, ConfigField::Shape),
+            &Value::from("linear".to_owned()),
+        );
+
+        snippet.set_config(
+            key(0, ConfigField::Recording),
+            &Value::from(first.to_string()),
+        );
+        snippet.set_config(key(0, ConfigField::Len), &Value::i64(4_000));
+
+        let shared = snippet.to_shared();
+
+        let [a, b] = &shared.parts[..] else {
+            panic!("expected two parts, got {}", shared.parts.len());
+        };
+
+        assert_eq!(a.recording_id, first);
+        assert_eq!(b.recording_id, second);
+        assert_eq!(b.shape, api::FadeShape::Linear);
+
+        // The take reaches as far as its longest part, and the two overlap by
+        // 1000 frames -- which is the crossfade, and is not stored anywhere.
+        assert_eq!(shared.len(), 8_000);
+        assert_eq!(a.end().saturating_sub(b.start), 1_000);
     }
 }

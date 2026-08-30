@@ -2514,16 +2514,7 @@ impl<'a> SharedState<'a> {
 
             track.snippets.insert(
                 snippet_id,
-                Snippet {
-                    id: snippet_id,
-                    recording_id,
-                    at,
-                    offset: 0,
-                    len: 0,
-                    ord,
-                    recording: true,
-                    muted: false,
-                },
+                Snippet::one(snippet_id, recording_id, at, 0, 0, ord, true),
             );
         }
 
@@ -2578,16 +2569,7 @@ impl<'a> SharedState<'a> {
 
             track.snippets.insert(
                 snippet_id,
-                Snippet {
-                    id: snippet_id,
-                    recording_id,
-                    at,
-                    offset: 0,
-                    len: imported.frames,
-                    ord,
-                    recording: false,
-                    muted: false,
-                },
+                Snippet::one(snippet_id, recording_id, at, 0, imported.frames, ord, false),
             );
         }
 
@@ -2668,11 +2650,11 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            if snippet.len == frames && snippet.recording == writing {
+            if snippet.len() == frames && snippet.recording == writing {
                 return;
             }
 
-            snippet.len = frames;
+            snippet.set_recorded_len(frames);
             snippet.recording = writing;
         }
 
@@ -2703,7 +2685,7 @@ impl<'a> SharedState<'a> {
                 return;
             }
 
-            let recording_id = snippet.recording_id;
+            let recording_id = snippet.recording_id();
 
             // The take's own numbers first, then clamped against the recording:
             // that lock is separate and nothing here may hold two at once.
@@ -2739,13 +2721,12 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            if snippet.at == want_at && snippet.offset == offset && snippet.len == len {
+            if snippet.at == want_at && snippet.offset() == offset && snippet.len() == len {
                 return;
             }
 
             snippet.at = want_at;
-            snippet.offset = offset;
-            snippet.len = len;
+            snippet.set_stretch(offset, len);
         }
 
         if let Some(step) = step {
@@ -2782,16 +2763,16 @@ impl<'a> SharedState<'a> {
 
             let copy = Snippet {
                 id: copy_id,
-                recording_id: snippet.recording_id,
                 at,
-                offset: snippet.offset,
-                len: snippet.len,
                 // On top of the one it came from, where a copy dropped over
                 // something is expected to be.
                 ord: snippet.ord.saturating_add(1),
                 recording: false,
                 // A copy of a silenced take is silenced.
                 muted: snippet.muted,
+                // Everything it plays, fades and all: a copy of a crossfade is a
+                // crossfade.
+                parts: snippet.parts.clone(),
             };
 
             tracks.get_mut(&to)?.snippets.insert(copy_id, copy);
@@ -2853,8 +2834,8 @@ impl<'a> SharedState<'a> {
             track_id,
             snippet_id,
             at: snippet.at,
-            offset: snippet.offset,
-            len: snippet.len,
+            offset: snippet.offset(),
+            len: snippet.len(),
             ord: snippet.ord,
         })
     }
@@ -2964,8 +2945,7 @@ impl<'a> SharedState<'a> {
                     let mut snippet = tracks.get_mut(&from)?.snippets.remove(&snippet_id)?;
 
                     snippet.at = at;
-                    snippet.offset = offset;
-                    snippet.len = len;
+                    snippet.set_stretch(offset, len);
                     snippet.ord = ord;
 
                     // Back onto the lane it was on, which for a take dragged
@@ -3178,10 +3158,7 @@ impl<'a> SharedState<'a> {
             // two rows where there was one, and the audio is untouched.
             let tail = Snippet {
                 id: tail_id,
-                recording_id: snippet.recording_id,
                 at,
-                offset: snippet.offset.saturating_add(head),
-                len: snippet.len.saturating_sub(head),
                 // The half cut off keeps the stack position it came from: a cut
                 // divides a take, it does not restack the lane.
                 ord: snippet.ord,
@@ -3189,9 +3166,11 @@ impl<'a> SharedState<'a> {
                 // Both halves of a cut are the take that was cut, silenced or
                 // not.
                 muted: snippet.muted,
+                // What is after the cut, which the head gives up in the same
+                // pass; see `Snippet::split_parts`.
+                parts: snippet.split_parts(head),
             };
 
-            snippet.len = head;
             track.snippets.insert(tail_id, tail);
         }
 
@@ -3321,9 +3300,9 @@ impl<'a> SharedState<'a> {
             let snippet = tracks.values().find_map(|t| t.snippets.get(&snippet_id))?;
 
             (
-                snippet.recording_id,
-                snippet.offset,
-                snippet.len,
+                snippet.recording_id(),
+                snippet.offset(),
+                snippet.len(),
                 snippet.recording,
             )
         };
@@ -3374,9 +3353,9 @@ impl<'a> SharedState<'a> {
             (
                 track.id,
                 index,
-                snippet.recording_id,
-                snippet.offset,
-                snippet.len,
+                snippet.recording_id(),
+                snippet.offset(),
+                snippet.len(),
             )
         };
 
@@ -3480,8 +3459,8 @@ impl<'a> SharedState<'a> {
                         track_id,
                         snippet_id: s.id,
                         at: s.at,
-                        offset: s.offset,
-                        len: s.len,
+                        offset: s.offset(),
+                        len: s.len(),
                         ord: s.ord,
                     }),
             );
@@ -3507,7 +3486,7 @@ impl<'a> SharedState<'a> {
             tracks
                 .values()
                 .flat_map(|t| t.snippets.values())
-                .map(|s| s.recording_id)
+                .map(|s| s.recording_id())
                 .collect()
         };
 
@@ -3533,7 +3512,7 @@ impl<'a> SharedState<'a> {
             tracks
                 .values()
                 .flat_map(|t| t.snippets.values())
-                .map(|s| s.recording_id)
+                .map(|s| s.recording_id())
                 .collect()
         };
 
@@ -5122,10 +5101,10 @@ fn arrangement_of(snippets: &BTreeMap<SnippetId, Snippet>) -> u64 {
         }
 
         snippet.id.hash(&mut hasher);
-        snippet.recording_id.hash(&mut hasher);
+        snippet.recording_id().hash(&mut hasher);
         snippet.at.hash(&mut hasher);
-        snippet.offset.hash(&mut hasher);
-        snippet.len.hash(&mut hasher);
+        snippet.offset().hash(&mut hasher);
+        snippet.len().hash(&mut hasher);
         snippet.ord.hash(&mut hasher);
         // Silencing a take is an edit to what the lane plays, and the read-ahead
         // is from before it.
@@ -5257,7 +5236,7 @@ impl History {
         fn walk(step: &Undo, into: &mut std::collections::HashSet<RecordingId>) {
             match step {
                 Undo::RestoreSnippet { snippet, .. } => {
-                    into.insert(snippet.recording_id);
+                    into.insert(snippet.recording_id());
                 }
                 Undo::Batch(steps) => {
                     for step in steps {
@@ -5266,7 +5245,7 @@ impl History {
                 }
                 Undo::RestoreTrack { track } => {
                     for snippet in &track.snippets {
-                        into.insert(snippet.recording_id);
+                        into.insert(snippet.recording_id());
                     }
                 }
                 Undo::PlaceSnippet { .. } | Undo::DropSnippet { .. } | Undo::DropTrack { .. } => {}
@@ -5443,9 +5422,57 @@ impl Track {
     pub(crate) fn end(&self) -> u64 {
         self.snippets
             .values()
-            .map(|s| s.at.saturating_add(s.len))
+            .map(|s| s.at.saturating_add(s.len()))
             .max()
             .unwrap_or(0)
+    }
+}
+
+/// **One stretch of one recording, inside a take.**
+///
+/// A take used to be exactly this and no more, which is why so much still reads
+/// as though it were: one part is the ordinary case and the one nearly every
+/// take is. Two parts that *overlap* are a crossfade, and the overlap is the
+/// crossfade -- its length is not stored, because a length beside the overlap is
+/// a second answer to a settled question and the only thing a second answer can
+/// do is disagree.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+pub struct Part {
+    pub(crate) recording_id: RecordingId,
+    /// Where this part begins inside the take, in frames. Zero for the first.
+    pub(crate) start: u64,
+    /// Where it begins inside the recording it names.
+    pub(crate) offset: u64,
+    pub(crate) len: u64,
+    /// **A fade with nothing to cross into**, in frames: the head of the first
+    /// part and the tail of the last. These carry a length because there is no
+    /// overlap to take one from, unlike a crossfade.
+    pub(crate) fade_in: u64,
+    pub(crate) fade_out: u64,
+    /// How the level travels across this part's fades, and across the crossing
+    /// into it. One shape answers for both sides of a crossing; see
+    /// [`api::FadeShape`].
+    pub(crate) shape: api::FadeShape,
+}
+
+impl Part {
+    /// The whole of one recording, as a take that has never been faded plays it.
+    pub(crate) fn whole(recording_id: RecordingId, offset: u64, len: u64) -> Self {
+        Self {
+            recording_id,
+            start: 0,
+            offset,
+            len,
+            fade_in: 0,
+            fade_out: 0,
+            shape: api::FadeShape::default(),
+        }
+    }
+
+    /// Where this part ends inside the take.
+    #[inline]
+    pub(crate) fn end(&self) -> u64 {
+        self.start.saturating_add(self.len)
     }
 }
 
@@ -5453,13 +5480,14 @@ impl Track {
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 pub struct Snippet {
     pub(crate) id: SnippetId,
-    pub(crate) recording_id: RecordingId,
     pub(crate) at: u64,
-    pub(crate) offset: u64,
-    pub(crate) len: u64,
     pub(crate) ord: u32,
     pub(crate) recording: bool,
     pub(crate) muted: bool,
+    /// **What this take plays, in the order it plays it.** Never empty: a take
+    /// with nothing to play is not a take, which is why every path that could
+    /// empty it removes it instead.
+    pub(crate) parts: Vec<Part>,
 }
 
 /// One recording: a file on the disk, and what it holds.
@@ -5475,16 +5503,159 @@ pub struct Recording {
 }
 
 impl Snippet {
+    /// One take of one recording, which is what everything that is not a
+    /// crossfade makes.
+    pub(crate) fn one(
+        id: SnippetId,
+        recording_id: RecordingId,
+        at: u64,
+        offset: u64,
+        len: u64,
+        ord: u32,
+        recording: bool,
+    ) -> Self {
+        Self {
+            id,
+            at,
+            ord,
+            recording,
+            muted: false,
+            parts: vec![Part::whole(recording_id, offset, len)],
+        }
+    }
+
+    /// **How long the take is**, which is how far its longest part reaches.
+    /// Derived rather than kept: a length stored beside the parts is a length
+    /// that can disagree with them, and a crossfade moves parts about.
+    #[inline]
+    pub(crate) fn len(&self) -> u64 {
+        self.parts.iter().map(Part::end).max().unwrap_or(0)
+    }
+
+    /// The recording this take plays, where it plays only one. The first part's
+    /// otherwise, which is what names a take that has been crossfaded: it is the
+    /// one the take begins in.
+    #[inline]
+    pub(crate) fn recording_id(&self) -> RecordingId {
+        self.parts
+            .first()
+            .map(|part| part.recording_id)
+            .unwrap_or_default()
+    }
+
+    /// Where the take begins inside the recording it begins in.
+    #[inline]
+    pub(crate) fn offset(&self) -> u64 {
+        self.parts.first().map(|part| part.offset).unwrap_or(0)
+    }
+
     /// Where this take ends on the transport, in frames.
     #[inline]
     pub(crate) fn end(&self) -> u64 {
-        self.at.saturating_add(self.len)
+        self.at.saturating_add(self.len())
     }
 
     /// Whether this take covers `position` on the transport.
     #[inline]
     pub(crate) fn covers(&self, position: u64) -> bool {
         position >= self.at && position < self.end()
+    }
+
+    /// **How long the take being written has got to.** A take is one part while
+    /// it is being recorded -- there is nothing to cross it with until it has
+    /// stopped -- so this is that part's length and nothing else's.
+    pub(crate) fn set_recorded_len(&mut self, frames: u64) {
+        if let Some(part) = self.parts.first_mut() {
+            part.len = frames;
+        }
+    }
+
+    /// **Divide what the take plays at `at` frames from its start**, keeping the
+    /// head and answering what the tail plays.
+    ///
+    /// A part the cut falls inside is divided in two; the parts either side of
+    /// it go whole to one half or the other. So a razor through the middle of a
+    /// crossfade leaves the crossfade on whichever side still holds both of its
+    /// parts, and the other side keeps what is left.
+    ///
+    /// **The cut is a hard edge.** The head gives up its closing fade and the
+    /// tail its opening one: a fade is a way of arriving at or leaving audio,
+    /// and there is none at a cut -- what is on the other side is the same
+    /// waveform, sample for sample.
+    pub(crate) fn split_parts(&mut self, at: u64) -> Vec<Part> {
+        let mut tail = Vec::new();
+        let mut head = Vec::new();
+
+        for mut part in self.parts.drain(..) {
+            // Wholly before the cut, or wholly after it.
+            if part.end() <= at {
+                head.push(part);
+                continue;
+            }
+
+            if part.start >= at {
+                part.start -= at;
+                tail.push(part);
+                continue;
+            }
+
+            // Divided: the cut falls inside this part.
+            let over = at - part.start;
+
+            tail.push(Part {
+                recording_id: part.recording_id,
+                start: 0,
+                offset: part.offset.saturating_add(over),
+                len: part.len.saturating_sub(over),
+                fade_in: 0,
+                fade_out: part.fade_out,
+                shape: part.shape,
+            });
+
+            part.len = over;
+            part.fade_out = 0;
+            head.push(part);
+        }
+
+        self.parts = head;
+        tail
+    }
+
+    /// **What the take plays, moved and trimmed as one.** The head part gives up
+    /// or takes back frames of its own recording and the tail part's length
+    /// follows, so a crossfade in the middle keeps its overlap and the parts
+    /// stay in step with each other.
+    pub(crate) fn set_stretch(&mut self, offset: u64, len: u64) {
+        let one = self.parts.len() == 1;
+
+        let Some(first) = self.parts.first_mut() else {
+            return;
+        };
+
+        // How far the head moved, which every part after it is carried by: they
+        // are placed relative to the take's start.
+        let was = first.offset;
+        first.offset = offset;
+
+        let forward = offset.saturating_sub(was);
+        let back = was.saturating_sub(offset);
+
+        // One part is the ordinary take, and then this is its whole stretch.
+        if one {
+            first.len = len;
+            return;
+        }
+
+        first.len = first.len.saturating_add(back).saturating_sub(forward);
+
+        for part in self.parts.iter_mut().skip(1) {
+            part.start = part.start.saturating_add(back).saturating_sub(forward);
+        }
+
+        // And the tail reaches exactly as far as the take now does.
+        if let Some(last) = self.parts.last_mut() {
+            last.len = len.saturating_sub(last.start);
+        }
     }
 }
 
@@ -6809,9 +6980,9 @@ mod tests {
 
         let back = take(&state).expect("back");
         assert_eq!(back.at, was.at);
-        assert_eq!(back.offset, was.offset);
-        assert_eq!(back.len, was.len);
-        assert_eq!(back.recording_id, was.recording_id);
+        assert_eq!(back.offset(), was.offset());
+        assert_eq!(back.len(), was.len());
+        assert_eq!(back.recording_id(), was.recording_id());
 
         // And forward again, because a redo is the same list read the other way.
         assert!(state.redo());
@@ -6880,7 +7051,7 @@ mod tests {
         assert_eq!(takes(), 1, "one press puts both back");
 
         let whole = state.tracks().lock().get(&track_id).unwrap().snippets[&snippet_id].clone();
-        assert_eq!(whole.len, 4_800, "at its full length");
+        assert_eq!(whole.len(), 4_800, "at its full length");
     }
 
     /// **A removed lane comes back with everything on it.**

@@ -94,6 +94,9 @@ pub use self::controller::{Controller, MidiProtocol};
 mod midi_watch;
 pub use self::midi_watch::MidiWatch;
 
+mod fade;
+pub use self::fade::FadeShape;
+
 mod node;
 pub use self::node::Node;
 

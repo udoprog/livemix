@@ -697,14 +697,14 @@ fn play(
                     // nothing, which is what an absent row has to mean: the
                     // alternative is a take pointed at a file nobody can name.
                     .filter_map(|s| {
-                        let (file, rate, channels, format) = recordings.get(&s.recording_id)?;
+                        let (file, rate, channels, format) = recordings.get(&s.recording_id())?;
 
                         Some(TakePlan {
                             id: s.id,
                             file: file.clone(),
                             at: s.at,
-                            offset: s.offset,
-                            len: s.len,
+                            offset: s.offset(),
+                            len: s.len(),
                             rate: *rate,
                             channels: *channels,
                             format: *format,
@@ -1064,7 +1064,7 @@ mod tests {
                 .tracks()
                 .lock()
                 .get(&track_id)
-                .and_then(|t| t.snippets.values().next().map(|s| (s.len, s.recording)))
+                .and_then(|t| t.snippets.values().next().map(|s| (s.len(), s.recording)))
         }
 
         /// How many takes are on the lane.
@@ -1205,7 +1205,7 @@ mod tests {
             .tracks()
             .lock()
             .get(&track_id)
-            .and_then(|t| t.snippets.values().next().map(|s| s.len))
+            .and_then(|t| t.snippets.values().next().map(|s| s.len()))
             .expect("a take on the armed track");
 
         assert_eq!(
@@ -1425,7 +1425,7 @@ mod tests {
             .map(|t| {
                 t.snippets
                     .values()
-                    .map(|s| (s.at, s.len, s.recording))
+                    .map(|s| (s.at, s.len(), s.recording))
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
