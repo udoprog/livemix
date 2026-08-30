@@ -44,11 +44,28 @@ wants to be.
 
 ## Control surfaces
 
-Name the device once, in **Settings → MIDI**. What names it is a rule over what
-the hardware says about itself, the same as a graph link, so unplugging it and
-plugging it back in is the same device. Give it the **Surface** role and livemix
-listens to it on a port of its own — not a channel, so nobody can reroute the
-thing your mappings depend on.
+A **controller** is made in the **Controllers** window, and it is named rather
+than found: make it, call it something, and it exists before its hardware has
+been plugged in.
+
+A controller **owns its ports**. Making one gives it a MIDI input that its
+controls arrive on, and switching **feedback** on gives it an output that livemix
+answers through. Nobody makes those ports and nobody names them, and they are
+ports rather than channels, so nothing can reroute the thing your mappings depend
+on.
+
+What joins it to the hardware is the routing matrix, where the controller stands
+under its own name on the Inputs page, and on the Outputs page once it has
+feedback. It is patched to the device exactly as anything else is, which is
+[Port matching](port-matching) doing its ordinary job.
+
+**Protocol** says how a controller's controls are read and how feedback is
+written back to it: ordinary MIDI, or **MCU** for a surface that speaks Mackie
+Control.
+
+Unmaking a controller takes its ports with it. Mappings learned against it are
+left naming a controller that is not there, and the mappings window offers them
+a new one rather than dropping them.
 
 ### Learning
 
@@ -69,7 +86,7 @@ to a controller or a note and nothing else.
 ### Mappings
 
 **MIDI mappings** in the windows menu lists every one: the control it drives,
-the device it listens to, the message it answers, and the press that clears it.
+the controller it listens to, the message it answers, and the press that clears it.
 It is the only place a mapping can be *understood* — learning never says which
 controller number it picked, which is fine until two knobs send the same one.
 
@@ -87,27 +104,28 @@ share of what is left, so the two converge without either jumping.
 
 ### Sharing a surface with another machine
 
-**Share**, beside the role, lets livemix on another machine listen to this
-surface. That machine takes it up itself — nothing here names it — and it arrives
-over there with its name still on it, so it can be mapped exactly as it is here.
+**Share**, on the controller, lets livemix on another machine listen to it. That
+machine takes it up itself - nothing here names it - and it arrives over there
+with its name still on it, so it can be mapped exactly as it is here.
 
 That is what makes sharing different from wiring a MIDI channel to a peer. A
 wire carries the *events* and nothing about where they came from, and nothing
-can be mapped against a wire. Sharing carries the *device*, which is the only
-form a mapping can name. It is also one-to-many: two mixers can listen to one
+can be mapped against a wire. Sharing carries the *controller*, which is the
+only form a mapping can name. It is also one-to-many: two mixers can listen to one
 surface, which is the point on a desk with a monitor engineer on it.
 
 Sharing is for surfaces. An instrument crossing a link is wired in the matrix
 instead — see [Peers](peers) — because its notes are a signal and a signal has
 somewhere to arrive already.
 
-Nothing is carried for a device nobody has taken up, so a machine sharing a
+Nothing is carried for a controller nobody has taken up, so a machine sharing a
 surface nobody wants spends nothing on it.
 
 ### Taking one up
 
-Under **Shared by other machines** in the same tab. **Listen** takes the device
-up; it then behaves like anything else in the list above.
+Under **Shared by other machines**, in the same window. **Listen** takes the
+controller up; it then behaves like anything else in the list above, except that
+it can be given no ports of its own - what feeds it arrives over the link.
 
 **Drive** is a second thing to ask for, and only one machine may have it: it is
 what tells a motorised fader where the mix is, and two mixers with different
@@ -115,15 +133,15 @@ mixes feeding one surface make its faders fight. The machine that asked first
 holds it, everybody sees who, and it is let go when that machine stops asking or
 its link goes away.
 
-A device you have taken up stays in your list when the machine it is on goes,
-drawn as unavailable — the same as a local device whose cable is out, and for the
+A controller you have taken up stays in your list when the machine it is on goes,
+drawn as unavailable - the same as a local one whose cable is out, and for the
 same reason.
 
-### Motors
+### Motorised faders
 
 A surface with motorised faders has to be told where things are, or it is wrong
-the moment the mix moves without it. **Motors**, beside the role, switches that
-on per device.
+the moment the mix moves without it. **Feedback**, on the controller, is what
+gives livemix an output to tell it through.
 
 Leave it off for a surface with nothing to move, and for one that echoes what it
 is sent: that one will fight the mix it is driving. Only the hardware knows which
