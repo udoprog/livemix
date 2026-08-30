@@ -177,10 +177,12 @@ pub async fn the_manual_is_a_rail_of_pages_that_link_to_each_other(
 
     driver.snapshot("help-manual").await?;
 
-    // Both of the pages it points at, in the order the prose reaches them —
-    // which is also what says a page can carry more than one link without the
-    // two being told apart by luck.
-    driver.wait_texts(LINK, ["MIDI", "Port matching"]).await?;
+    // Every page it points at, in the order the prose reaches them — which is
+    // also what says a page can carry more than one link without them being
+    // told apart by luck.
+    driver
+        .wait_texts(LINK, ["MIDI", "Port matching", "Effects"])
+        .await?;
     driver.press_nth(LINK, 1).await?;
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
@@ -1418,20 +1420,16 @@ pub async fn the_solo_lamp_arrives_on_a_press_and_leaves_on_one(
     // warn about and it is not drawn at all.
     driver.wait_count(SOLO_LAMP, 0).await?;
 
+    // One per strip on the demo desk. Named as a run rather than as one press,
+    // since soloing *any* of them is what the lamp answers to, and a selector
+    // wanting exactly one would break on the demo growing a strip.
+    driver.wait_count(SOLO_PRESS, 3).await?;
+
     let solos = driver.find_all(By::Css(SOLO_PRESS)).await?;
+    let solo = solos.first().context("a strip to solo")?;
 
-    ensure!(
-        !solos.is_empty(),
-        "the solo demo drew no strip with a solo on it"
-    );
-
-    solos
-        .first()
-        .context("a strip to solo")?
-        .scroll_into_view()
-        .await?;
-
-    driver.find_one_by(SOLO_PRESS).await?.click().await?;
+    solo.scroll_into_view().await?;
+    solo.click().await?;
 
     // The lamp is the demo's own: it reads the desk this demo seeded, not the
     // mixer behind the panel, which has nothing soloed either.
