@@ -1441,6 +1441,7 @@ impl Session {
                     controller: 7,
                     note: false,
                     mcu: None,
+                    raw: false,
                 },
                 mode: api::MidiMode::Absolute,
                 takeover: api::Takeover::default(),

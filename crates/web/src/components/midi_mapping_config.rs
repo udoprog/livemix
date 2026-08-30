@@ -28,8 +28,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Choice, Confirm, ControlAddress, ControlAddressExt, NumberField, RangeStrip, Select, Switch,
-    controllers, mcu, midi_mappings, named,
+    AddressField, Choice, Confirm, ControlAddress, ControlAddressExt, NumberField, RangeStrip,
+    Select, Switch, controllers, mcu, midi_mappings, named,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -43,6 +43,9 @@ pub(crate) enum Msg {
     SetMode(api::MidiMode),
     SetTakeover(api::Takeover),
     SetRange(Option<api::MidiRange>),
+    /// What is in the address field, which is text: half an address is a
+    /// perfectly good thing to be holding while one is being typed.
+    TypeAddress(String),
     Copy,
     ShowControl,
     ArmClear(bool),
@@ -69,6 +72,13 @@ pub(crate) struct MidiMappingConfig {
     _buses: Listener<Change<api::BusId>>,
     confirm_clear: bool,
     clear_anchor: NodeRef,
+    /// **What is being typed into the address field**, or `None` where it is
+    /// showing the mapping's own address.
+    ///
+    /// Held rather than written straight through, because most of what a person
+    /// types on the way to an address is not one -- and a mapping rewritten at
+    /// every keystroke would be pointed at nothing for as long as it took.
+    typing: Option<AttrValue>,
 }
 
 impl Component for MidiMappingConfig {
@@ -109,6 +119,7 @@ impl Component for MidiMappingConfig {
             _buses,
             confirm_clear: false,
             clear_anchor: NodeRef::default(),
+            typing: None,
         }
     }
 
@@ -155,6 +166,26 @@ impl Component for MidiMappingConfig {
             Msg::SetRange(range) => {
                 midi_mappings::edit(&self.global, id, |m| m.range = range);
                 false
+            }
+            // **Written only when it is an address that names something.** Most
+            // of what is typed on the way to one is not, and a mapping rewritten
+            // at every keystroke would be pointed at nothing for as long as it
+            // took to finish. What is held meanwhile is the text.
+            Msg::TypeAddress(text) => {
+                match text.parse::<ControlAddress>() {
+                    Ok(control) if control.read(&self.global).is_some() => {
+                        midi_mappings::edit(&self.global, id, |m| m.control = control);
+
+                        // The field goes back to showing the mapping's own
+                        // address, which is now this one -- so a picked address
+                        // is drawn the way the desk spells it rather than the
+                        // way it was typed.
+                        self.typing = None;
+                    }
+                    _ => self.typing = Some(text.into()),
+                }
+
+                true
             }
             Msg::Copy => {
                 if let Some(mapping) = self.mapping(ctx) {
@@ -251,11 +282,16 @@ impl MidiMappingConfig {
                 <span class="form-label">{self.l10n.text("midi-config-address")}</span>
 
                 <span class="segmented">
-                    <input
-                        class="input-text"
-                        data-test="midi-config-address"
-                        readonly=true
-                        value={address.to_string()}
+                    // **Typed rather than read-only**, which is what lets a
+                    // mapping be built by hand rather than only learned: a
+                    // mapping made from the ghost has no control until one is
+                    // named here. It offers what the desk actually holds and
+                    // marks an address that names nothing; see
+                    // `components::address_field`.
+                    <AddressField
+                        value={self.typing.clone().unwrap_or_else(|| address.to_string().into())}
+                        test="midi-config-address"
+                        onchange={link.callback(Msg::TypeAddress)}
                     />
 
                     <button
@@ -329,7 +365,45 @@ impl MidiMappingConfig {
                     onchange={link.callback(Msg::SetController)} />
             </div>
 
-            if let Some(mcu) = trigger.mcu {
+            // **Which of the two halves is in force, and it can be changed.**
+            // A mapping learned from an MCU surface used to be stuck in MCU for
+            // good: the form picked its half from `trigger.mcu` and nothing
+            // moved it. Both halves are kept either way, so flipping to look and
+            // flipping back loses nothing; see `api::Trigger::raw`.
+            <div class="form-field">
+                <span class="form-label">
+                    {self.l10n.text("midi-trigger-mode")}
+                    <Help text={self.l10n.text("midi-trigger-mode-hint")} />
+                </span>
+                <Switch
+                    on={!trigger.raw}
+                    check=true
+                    test="midi-trigger-mode"
+                    title={self.l10n.text("midi-trigger-mode-hint")}
+                    label={self.l10n.text(if trigger.raw {
+                        "midi-trigger-mode-raw"
+                    } else {
+                        "midi-trigger-mode-mcu"
+                    })}
+                    onchange={link.callback(move |mcu: bool| {
+                        Msg::SetTrigger(api::Trigger {
+                            raw: !mcu,
+                            // **Given one the first time it is asked for.** A
+                            // mapping that has only ever been raw has no MCU
+                            // control remembered, and a trigger naming none is
+                            // one that listens to nothing. The first fader is
+                            // the plainest thing to land on, and every part of
+                            // it is then pickable from the rows below.
+                            mcu: trigger.mcu.or(mcu.then_some(api::McuControl {
+                                kind: api::McuKind::Fader,
+                                strip: 0,
+                            })),
+                            ..trigger
+                        })
+                    })} />
+            </div>
+
+            if let Some(mcu) = trigger.mcu() {
                 {self.mcu_trigger(ctx, trigger, mcu)}
             } else {
                 {self.raw_trigger(ctx, trigger)}

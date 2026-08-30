@@ -1271,6 +1271,7 @@ toolbar-controllers = Set up the controllers this desk answers to
 # The mapping window. What a row says, and the two fields it lets you correct.
 midi-mappings-hint = To add one, right-click the control you want moved and choose MIDI learn.
 midi-mappings-hint-detail = Move the knob you want it on and it is bound. Learning takes whatever a controller sends next and never says which message it picked. This is where that can be read, where a mapping that answers to the wrong knob can be cleared, and where one can be told what to listen for by hand instead.
+midi-add-hint = Build a mapping by hand, for a control that is awkward to right-click or a knob that is not to hand. It moves nothing until it is told what to move.
 midi-mappings-empty = Nothing is mapped yet. Right-click a control and choose MIDI learn, then move the knob you want it on.
 # A person's channel numbers start at one. Livemix's start at zero, because that
 # is what is on the wire; this is the one place the two are reconciled, and it is
@@ -1531,6 +1532,14 @@ midi-mcu-group-navigation = Navigation
 midi-mcu-strip = { $kind } { $strip }
 midi-mcu-master = Master { $kind }
 midi-mcu-master-strip = Master
+# Which of the two vocabularies a mapping listens in. A mapping learned from an
+# MCU surface used to be stuck in MCU, the form having no way to say otherwise.
+# The address field, which completes and says when what is typed names nothing.
+address-field-hint = The control this moves. Type or paste an address, or pick one from the list; an address that names nothing on this desk is marked.
+midi-trigger-mode = Reads as
+midi-trigger-mode-hint = Whether this mapping listens for a named MCU control or for a raw MIDI message. Both are remembered, so switching between them and back loses nothing.
+midi-trigger-mode-mcu = MCU control
+midi-trigger-mode-raw = Raw message
 midi-trigger-mcu-group = Block
 midi-trigger-mcu-group-hint = Which part of the controller this listens to: the strips, the transport, or the keys beside them.
 midi-trigger-mcu-kind = Control

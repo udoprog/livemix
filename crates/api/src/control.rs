@@ -92,14 +92,14 @@ impl fmt::Display for ControlStrip {
             ControlStrip::Port {
                 direction: Direction::Input,
                 port: id,
-            } => write!(f, "pi:{id}"),
+            } => write!(f, "in:{id}"),
             ControlStrip::Port {
                 direction: Direction::Output,
                 port: id,
-            } => write!(f, "po:{id}"),
-            ControlStrip::Send { bus, port } => write!(f, "s:{bus}:{port}"),
-            ControlStrip::Bus { bus: id } => write!(f, "b:{id}"),
-            ControlStrip::Dca { dca: id } => write!(f, "d:{id}"),
+            } => write!(f, "out:{id}"),
+            ControlStrip::Send { bus, port } => write!(f, "send:{bus}:{port}"),
+            ControlStrip::Bus { bus: id } => write!(f, "bus:{id}"),
+            ControlStrip::Dca { dca: id } => write!(f, "dca:{id}"),
         }
     }
 }
@@ -113,21 +113,21 @@ impl FromStr for ControlStrip {
         };
 
         let strip = match kind {
-            "pi" => ControlStrip::Port {
+            "in" => ControlStrip::Port {
                 direction: Direction::Input,
                 port: PortId::new(id(rest).ok_or(ParseControlError)?),
             },
-            "po" => ControlStrip::Port {
+            "out" => ControlStrip::Port {
                 direction: Direction::Output,
                 port: PortId::new(id(rest).ok_or(ParseControlError)?),
             },
-            "b" => ControlStrip::Bus {
+            "bus" => ControlStrip::Bus {
                 bus: BusId::new(id(rest).ok_or(ParseControlError)?),
             },
-            "d" => ControlStrip::Dca {
+            "dca" => ControlStrip::Dca {
                 dca: DcaId::new(id(rest).ok_or(ParseControlError)?),
             },
-            "s" => {
+            "send" => {
                 let (bus, port) = rest.split_once(':').ok_or(ParseControlError)?;
 
                 ControlStrip::Send {
@@ -311,16 +311,44 @@ pub enum StripControl {
     Record,
 }
 
+impl StripControl {
+    /// **Every control a strip can carry that needs nothing else said about
+    /// it**, in the order a list offers them: what a hand reaches for first,
+    /// then the rest.
+    ///
+    /// **[`StripControl::Polarity`] is deliberately not here.** It names a
+    /// channel, so there is no single value standing for "the polarity control"
+    /// -- how many there are is a fact about the strip, not about this enum. A
+    /// caller offering a choice has to ask the strip its width and build those
+    /// itself, and one that forgets is not silently offering a wrong answer.
+    ///
+    /// Not every one of these is carried by every strip: a monitor is an
+    /// output's and a polarity an input's, and `SharedState::control_position`
+    /// answers `None` where a strip does not have one. This is what *exists*,
+    /// not what a given strip offers.
+    pub const ALL: [StripControl; 9] = [
+        StripControl::Gain,
+        StripControl::Mute,
+        StripControl::Solo,
+        StripControl::SoloSafe,
+        StripControl::Trim,
+        StripControl::Balance,
+        StripControl::Analyze,
+        StripControl::Monitor,
+        StripControl::Record,
+    ];
+}
+
 impl fmt::Display for StripControl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
             StripControl::Gain => f.write_str("gain"),
             StripControl::Mute => f.write_str("mute"),
             StripControl::Solo => f.write_str("solo"),
-            StripControl::SoloSafe => f.write_str("safe"),
+            StripControl::SoloSafe => f.write_str("solo-safe"),
             StripControl::Trim => f.write_str("trim"),
-            StripControl::Balance => f.write_str("bal"),
-            StripControl::Polarity { channel } => write!(f, "pol:{channel}"),
+            StripControl::Balance => f.write_str("balance"),
+            StripControl::Polarity { channel } => write!(f, "polarity:{channel}"),
             StripControl::Analyze => f.write_str("analyze"),
             StripControl::Tap => f.write_str("tap"),
             StripControl::Monitor => f.write_str("monitor"),
@@ -340,15 +368,15 @@ impl FromStr for StripControl {
             "gain" => StripControl::Gain,
             "mute" => StripControl::Mute,
             "solo" => StripControl::Solo,
-            "safe" => StripControl::SoloSafe,
+            "solo-safe" => StripControl::SoloSafe,
             "trim" => StripControl::Trim,
-            "bal" => StripControl::Balance,
+            "balance" => StripControl::Balance,
             "analyze" => StripControl::Analyze,
             "tap" => StripControl::Tap,
             "monitor" => StripControl::Monitor,
             "record" => StripControl::Record,
             other => {
-                let channel = other.strip_prefix("pol:").ok_or(ParseControlError)?;
+                let channel = other.strip_prefix("polarity:").ok_or(ParseControlError)?;
                 StripControl::Polarity {
                     channel: channel.parse().map_err(|_| ParseControlError)?,
                 }
@@ -682,9 +710,9 @@ impl fmt::Display for ControlAddress {
                 plugin,
                 control,
             } => write!(f, "fxs:{}:{plugin}/{control}", host_of(host)),
-            ControlAddress::Track { track, control } => write!(f, "t:{track}/{control}"),
-            ControlAddress::Route { route } => write!(f, "r/{route}"),
-            ControlAddress::Global { control } => write!(f, "g/{control}"),
+            ControlAddress::Track { track, control } => write!(f, "track:{track}/{control}"),
+            ControlAddress::Route { route } => write!(f, "route/{route}"),
+            ControlAddress::Global { control } => write!(f, "global/{control}"),
         }
     }
 }
@@ -698,19 +726,19 @@ impl FromStr for ControlAddress {
         // The two heads with no identifier after them: there is one desk, and a
         // crossing spells the whole of itself in the tail rather than being
         // split across the slash, its own grammar having colons of its own.
-        if head == "g" {
+        if head == "global" {
             return Ok(ControlAddress::Global {
                 control: tail.parse()?,
             });
         }
 
-        if head == "r" {
+        if head == "route" {
             return Ok(ControlAddress::Route {
                 route: tail.parse()?,
             });
         }
 
-        if let Some(track) = head.strip_prefix("t:") {
+        if let Some(track) = head.strip_prefix("track:") {
             return Ok(ControlAddress::Track {
                 track: TrackId::new(id(track).ok_or(ParseControlError)?),
                 control: tail.parse()?,
@@ -749,8 +777,8 @@ impl FromStr for ControlAddress {
 /// is being parsed back.
 fn host_of(host: ChainHost) -> String {
     match host {
-        ChainHost::Port { id } => format!("p:{id}"),
-        ChainHost::Bus { id } => format!("b:{id}"),
+        ChainHost::Port { id } => format!("port:{id}"),
+        ChainHost::Bus { id } => format!("bus:{id}"),
     }
 }
 
@@ -759,10 +787,10 @@ fn host_from(input: &str) -> Result<ChainHost, ParseControlError> {
     let raw = id(raw).ok_or(ParseControlError)?;
 
     Ok(match kind {
-        "p" => ChainHost::Port {
+        "port" => ChainHost::Port {
             id: PortId::new(raw),
         },
-        "b" => ChainHost::Bus {
+        "bus" => ChainHost::Bus {
             id: BusId::new(raw),
         },
         _ => return Err(ParseControlError),
@@ -941,9 +969,91 @@ mod tests {
 
         assert_eq!(
             address.to_string(),
-            format!("pi:{}/gain", PortId::new(17)),
+            format!("in:{}/gain", PortId::new(17)),
             "an identifier in an address is not the identifier"
         );
+    }
+
+    /// **Every word an address is spelled with, written out once.**
+    ///
+    /// The vocabulary was abbreviated -- `pi:`, `po:`, `b:`, `d:`, `s:`, `t:`,
+    /// `g/`, `r/`, `pol:`, `bal`, `safe` -- and is now spelled. This is the list
+    /// so that a later hand cannot shorten one of them back without a test
+    /// saying so, and so that the words can be read in one place: a completing
+    /// address field has to offer exactly these.
+    ///
+    /// **A hard break, deliberately.** Nothing reads the old spellings; a stored
+    /// mapping or surface written by an older build no longer resolves, which
+    /// the user chose with that cost stated.
+    #[test]
+    fn an_address_is_spelled_in_words() {
+        // Written with decimal identifiers, which parse but are *printed* as
+        // base64 -- so what is compared is the vocabulary word and the value,
+        // not the whole spelling.
+        let round = |text: &str, word: &str| {
+            let parsed = text
+                .parse::<ControlAddress>()
+                .unwrap_or_else(|_| panic!("{text} does not parse"));
+
+            let printed = parsed.to_string();
+
+            assert!(
+                printed.starts_with(word),
+                "{text} prints as {printed}, which does not begin {word}"
+            );
+
+            assert_eq!(
+                printed.parse(),
+                Ok(parsed),
+                "{printed} does not read back as itself"
+            );
+        };
+
+        for (text, word) in [
+            ("in:7/gain", "in:"),
+            ("out:7/mute", "out:"),
+            ("bus:3/solo", "bus:"),
+            ("dca:4/solo-safe", "dca:"),
+            ("send:3:9/balance", "send:"),
+            ("in:7/polarity:1", "in:"),
+            ("track:4/arm", "track:"),
+            ("global/play", "global/"),
+            ("fx:port:7:12/mix", "fx:port:"),
+            ("fx:bus:3:12/mix", "fx:bus:"),
+            ("fxs:port:7:12/enabled", "fxs:port:"),
+        ] {
+            round(text, word);
+        }
+
+        // And the tail words are spelled too, which the prefix check above says
+        // nothing about.
+        for (text, tail) in [
+            ("dca:4/solo-safe", "/solo-safe"),
+            ("send:3:9/balance", "/balance"),
+            ("in:7/polarity:1", "/polarity:1"),
+        ] {
+            let printed = text.parse::<ControlAddress>().unwrap().to_string();
+
+            assert!(printed.ends_with(tail), "{printed} does not end {tail}");
+        }
+
+        // And the short forms are gone rather than merely unused.
+        for text in [
+            "pi:7/gain",
+            "po:7/mute",
+            "b:3/solo",
+            "d:4/safe",
+            "s:3:9/bal",
+            "in:7/pol:1",
+            "t:4/arm",
+            "g/play",
+            "fx:p:7:12/mix",
+        ] {
+            assert!(
+                text.parse::<ControlAddress>().is_err(),
+                "{text} still reads, so the break is not a break"
+            );
+        }
     }
 
     /// **A surface stored by an older build still reads**, decimal identifiers
@@ -952,7 +1062,7 @@ mod tests {
     #[test]
     fn a_decimal_identifier_still_reads() {
         assert_eq!(
-            "pi:7/gain".parse(),
+            "in:7/gain".parse(),
             Ok(ControlAddress::Strip {
                 strip: ControlStrip::Port {
                     direction: Direction::Input,
@@ -963,7 +1073,7 @@ mod tests {
         );
 
         assert_eq!(
-            "s:3:9/mute".parse(),
+            "send:3:9/mute".parse(),
             Ok(ControlAddress::Strip {
                 strip: ControlStrip::Send {
                     bus: BusId::new(3),
@@ -974,7 +1084,7 @@ mod tests {
         );
 
         assert_eq!(
-            "fx:p:7:12/mix".parse(),
+            "fx:port:7:12/mix".parse(),
             Ok(ControlAddress::Param {
                 host: ChainHost::Port { id: PortId::new(7) },
                 plugin: PluginId::new(12),
@@ -1010,31 +1120,31 @@ mod tests {
     fn unreadable_text_is_refused() {
         for text in [
             "",
-            "pi:1",
-            "pi:1/nonesuch",
+            "in:1",
+            "in:1/nonesuch",
             "q:1/gain",
-            "pi:notanumber/gain",
+            "in:notanumber/gain",
             // A port with no side to it. There is no such thing here, and
             // guessing at one would be a mapping onto whichever port happened
             // to share the number.
             "p:1/gain",
-            "s:1/gain",
+            "send:1/gain",
             "/gain",
-            "g/nonesuch",
+            "global/nonesuch",
             "g:1/midi-panic",
-            "fx:p:7:12/nonesuch",
-            "fx:x:7:12/mix",
-            "fx:p:7/mix",
-            "fxs:p:7:12/nonesuch",
-            "t:4/nonesuch",
-            "t:/arm",
+            "fx:port:7:12/nonesuch",
+            "fx:nope:7:12/mix",
+            "fx:port:7/mix",
+            "fxs:port:7:12/nonesuch",
+            "track:4/nonesuch",
+            "track:/arm",
             // A crossing missing an end, missing a channel, or naming a kind
             // this build has no crossing for.
-            "r/send:3:9:*",
-            "r/send:3:9:*:*:*",
-            "r/nonesuch:3:9:*:*",
-            "r/key:x:7:12:9:*:*",
-            "r/tap:p:7:12:notanumber:9:*:*",
+            "route/send:3:9:*",
+            "route/send:3:9:*:*:*",
+            "route/nonesuch:3:9:*:*",
+            "route/key:nope:7:12:9:*:*",
+            "route/tap:port:7:12:notanumber:9:*:*",
             "r/send:3:9:half:*",
             "r/link:gn:42:9",
             "r/link:gx:42:9:*",

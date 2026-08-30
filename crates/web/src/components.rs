@@ -156,6 +156,11 @@ pub(crate) use self::kind_select::KindSelect;
 mod midi_select;
 pub(crate) use self::midi_select::MidiSelect;
 
+/// Typing a *control* address. Not `address_menu`, which is about network
+/// addresses; the two share a word and nothing else.
+mod address_field;
+pub(crate) use self::address_field::AddressField;
+
 mod channel_select;
 pub(crate) use self::channel_select::ChannelSelect;
 

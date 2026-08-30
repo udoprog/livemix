@@ -125,6 +125,9 @@ pub(crate) enum Msg {
     Changed,
     SetEnabled(api::MidiBindingId, bool),
     Configure(api::MidiBindingId),
+    /// Make a mapping by hand: one that names nothing yet and is switched off
+    /// until it does.
+    Add,
     ArmClear(Option<api::MidiBindingId>),
     Clear(api::MidiBindingId),
     Reattach(api::ControllerId, api::ControllerId),
@@ -287,6 +290,50 @@ impl Component for MidiMappings {
             // row and is a different form for each, so two of them open at once
             // is two windows rather than one that changes what it is about.
             Msg::Configure(id) => {
+                self.open_windows.show(WindowKind::MidiMapping(id));
+                false
+            }
+            // **A mapping is a config row, so making one needs no endpoint.**
+            // The identifier is drawn here rather than handed out by the desk,
+            // exactly as `write_mapping` draws one when learning.
+            //
+            // It arrives naming nothing and **switched off**: it cannot move
+            // anything until it is told what to move, and a half-built mapping
+            // that was live would be one waiting to answer the first message
+            // that happened to match its empty trigger. Learning sets `enabled`
+            // because a mapping made by learning is finished the moment it is
+            // made; this one is not.
+            Msg::Add => {
+                let id = api::MidiBindingId::new(crate::ui::random_u64());
+
+                let mapping = api::MidiMapping {
+                    // The first controller there is, which is the right guess
+                    // on a desk with one and a starting point on a desk with
+                    // several. The form's own picker is where it is corrected.
+                    controller: controllers::controllers(&self.global)
+                        .first()
+                        .map(|&(id, _)| id)
+                        .unwrap_or_default(),
+                    control: api::ControlAddress::Global {
+                        control: api::GlobalControl::Play,
+                    },
+                    trigger: api::Trigger::default(),
+                    mode: api::MidiMode::Absolute,
+                    takeover: api::Takeover::default(),
+                    range: None,
+                    enabled: false,
+                };
+
+                if let Some(payload) = mapping.encode() {
+                    self.global.set_config(
+                        api::MidiMapping::key(id),
+                        payload,
+                        api::MidiMapping::SCOPE,
+                    );
+                }
+
+                // Straight into the form, which is where the two things it does
+                // not yet know are said.
                 self.open_windows.show(WindowKind::MidiMapping(id));
                 false
             }
@@ -545,6 +592,23 @@ impl Component for MidiMappings {
                     } else {
                         { for rows }
                     }
+
+                    // **Where the next mapping goes.** Learning is still the
+                    // ordinary way to make one -- point at a control and move a
+                    // knob -- and this is the other way: a mapping built by
+                    // hand, for a control that is awkward to right-click or a
+                    // knob that is not to hand. It arrives naming nothing and
+                    // switched off, and the form is where it is told what to
+                    // move and what to listen for.
+                    <button
+                        type="button"
+                        class="entity-ghost"
+                        data-test="midi-add"
+                        title={self.l10n.text("midi-add-hint")}
+                        onclick={link.callback(|_: MouseEvent| Msg::Add)}
+                    >
+                        <span class="icon plus" />
+                    </button>
                 </div>
             </div>
         }
@@ -585,7 +649,7 @@ impl MidiMappings {
         // And it has to be read in the language this row is written in. A
         // mapping learned over MCU names a fader, and a controller switched back to
         // raw has nothing that will ever say so.
-        let wanted = match mapping.trigger.mcu.is_some() {
+        let wanted = match mapping.trigger.mcu().is_some() {
             true => api::MidiProtocol::Mcu,
             false => api::MidiProtocol::Raw,
         };
@@ -652,7 +716,7 @@ impl MidiMappings {
         // and neither does an MCU trigger: the channel *is* the strip on a
         // fader and is not part of the address anywhere else. So the channel is
         // compared only where the raw form puts one there.
-        let wanted = match mapping.trigger.mcu {
+        let wanted = match mapping.trigger.mcu() {
             Some(mcu) => mcu.control(),
             None => api::MidiControl {
                 channel: mapping.trigger.channel,
@@ -667,7 +731,8 @@ impl MidiMappings {
         // A bend is one control per channel, so the channel is its address; a
         // note and a controller are numbered and MCU does not use the channel
         // to tell two of them apart.
-        let by_channel = wanted.kind == api::MidiControlKind::Bend || mapping.trigger.mcu.is_none();
+        let by_channel =
+            wanted.kind == api::MidiControlKind::Bend || mapping.trigger.mcu().is_none();
 
         // **The controller's own row**, which is what a source is now: a mapping
         // names a controller, and the fold is grouped by the controller that read the
@@ -706,7 +771,7 @@ impl MidiMappings {
         // fader out as "bend on channel 4" would be the address it was decoded
         // *from*, which is the thing this window exists to stop somebody having
         // to read.
-        if let Some(mcu) = mapping.trigger.mcu {
+        if let Some(mcu) = mapping.trigger.mcu() {
             return self.l10n.msg(
                 "midi-listens-mcu",
                 &args([("device", device), ("control", mcu::name(&self.l10n, mcu))]),

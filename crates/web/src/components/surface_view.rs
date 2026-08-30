@@ -758,9 +758,9 @@ mod tests {
         let payload = r#"{
             "version": 1,
             "cells": [
-                { "address": "pi:1/gain" },
+                { "address": "in:1/gain" },
                 { "address": "nonesuch:9/gain" },
-                { "address": "pi:2/mute", "widget": "holograph" }
+                { "address": "in:2/mute", "widget": "holograph" }
             ]
         }"#;
 

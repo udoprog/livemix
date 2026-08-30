@@ -209,6 +209,78 @@ pub async fn a_controls_mappings_are_cleared_from_its_own_menu(
     Ok(())
 }
 
+/// The ghost where the next mapping goes, and the field it arrives wanting
+/// filled in.
+const MIDI_ADD: &str = "[data-test='midi-add']";
+const CONFIG_ADDRESS: &str = "[data-test='midi-config-address']";
+const CONFIG_ENABLED: &str = "[data-test='midi-config-enabled']";
+
+/// **A mapping can be built by hand**, which until now it could not: every
+/// mapping came from learning, so a control awkward to right-click -- or a knob
+/// that is not to hand -- had no way to be bound at all.
+///
+/// It arrives naming nothing and switched off, because a half-built mapping that
+/// was live would answer the first message that happened to match its empty
+/// trigger. The address field is where it is told what to move, and it offers
+/// what the desk actually holds.
+#[tracing::instrument(skip_all)]
+pub async fn a_mapping_is_built_by_hand_from_the_ghost(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // One strip, so there is a control for the field to find.
+    let before_strips = driver.find_all(By::Css(PORT_STRIP)).await?.len();
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIP, before_strips + 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.open_window(MIDI_ENTRY).await?;
+    driver.wait_count(MIDI_WINDOW, 1).await?;
+
+    // Nothing is mapped, and the ghost stands where the first row would.
+    driver.wait_count(MIDI_EMPTY, 1).await?;
+    driver.wait_count(MIDI_ADD, 1).await?;
+
+    driver.find_one_by(MIDI_ADD).await?.click().await?;
+
+    // A row exists, and its form is open on it.
+    driver.wait_count(MIDI_ROW, 1).await?;
+    driver.wait_count(MIDI_CONFIG_WINDOW, 1).await?;
+
+    // **Switched off**, which is the half that keeps a half-built mapping from
+    // acting. Read off the switch's own state rather than a class.
+    let enabled = driver
+        .find_one_by(CONFIG_ENABLED)
+        .await?
+        .attr("aria-pressed")
+        .await?;
+
+    ensure!(
+        enabled == "false",
+        "a mapping built by hand arrived live: {enabled:?}"
+    );
+
+    // **And the address is the completing field rather than the read-only box
+    // it used to be**, which is what makes the mapping buildable at all.
+    // `data-standing` is the field's own -- and `readonly` cannot be asked,
+    // since an absent attribute and a present boolean one both read as empty.
+    let standing = driver
+        .find_one_by(CONFIG_ADDRESS)
+        .await?
+        .attr("data-standing")
+        .await?;
+
+    ensure!(
+        !standing.is_empty(),
+        "the address is not the field that can be typed into"
+    );
+
+    Ok(())
+}
+
 /// The pair of meters a controller carries, and the two colours that tell them
 /// apart.
 const METERS: &str = "[data-test='controller-meters']";
@@ -408,7 +480,7 @@ pub async fn a_row_says_what_it_moves_and_the_address_it_moves(
     // there is some.
     let address = driver.find_one_by(MIDI_ADDRESS).await?.text().await?;
     ensure!(
-        address == "g/midi-panic",
+        address == "global/midi-panic",
         "the row said its address was {address:?}"
     );
 
@@ -525,7 +597,7 @@ pub async fn a_transport_control_can_be_learned(
     let mut found = false;
 
     for address in addresses {
-        if address.text().await? == "g/play" {
+        if address.text().await? == "global/play" {
             found = true;
         }
     }

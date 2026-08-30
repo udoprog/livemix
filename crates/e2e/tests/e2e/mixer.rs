@@ -380,7 +380,7 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
         .await?;
 
     ensure!(
-        control.starts_with("po:") && control.ends_with("/gain"),
+        control.starts_with("out:") && control.ends_with("/gain"),
         "a direct out read from the source's side rides the destination \
              port's own fader, and says so: {control}"
     );

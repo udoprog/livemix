@@ -63,16 +63,38 @@ pub struct Trigger {
     pub note: bool,
     #[musli(default, skip_encoding_if = Option::is_none)]
     pub mcu: Option<McuControl>,
+    /// **Read the raw half even though an MCU control is remembered.**
+    ///
+    /// A trigger is raw or it is MCU and the two describe different messages, so
+    /// something has to say which is in force. That used to be `mcu.is_some()`
+    /// alone, which meant switching a mapping from MCU to raw had to *throw the
+    /// MCU control away* -- and there was no way to switch at all, so a mapping
+    /// learned from an MCU surface was stuck in MCU for good.
+    ///
+    /// With this, both halves are kept and the switch only moves which one
+    /// answers. Default `false`, so a row written before it existed means what
+    /// it always meant: an MCU control present is an MCU trigger.
+    #[musli(default, skip_encoding_if = is_default)]
+    pub raw: bool,
 }
 
 impl Trigger {
+    /// The MCU control this listens for, or `None` where it listens raw.
+    ///
+    /// **Not the same question as `mcu.is_some()`**, which asks only whether one
+    /// is *remembered*; see [`Trigger::raw`].
+    #[inline]
+    pub fn mcu(&self) -> Option<McuControl> {
+        self.mcu.filter(|_| !self.raw)
+    }
+
     /// Whether one raw MIDI 1.0 message is the one this listens for, and what
     /// value it carries.
     pub fn matches(&self, data: &[u8]) -> Option<i32> {
         // The named control first and on its own, because it is not a
         // narrowing of the raw match below it: an MCU fader is a pitch bend,
         // which the raw arm does not read at all.
-        if let Some(mcu) = self.mcu {
+        if let Some(mcu) = self.mcu() {
             return mcu.matches(data);
         }
 
@@ -232,6 +254,7 @@ mod tests {
                 controller: 7,
                 note: false,
                 mcu: None,
+                raw: false,
             },
             mode: MidiMode::Absolute,
             takeover: Takeover::Pickup,
@@ -284,6 +307,63 @@ mod tests {
 
     /// **A controller message is matched on its channel and its number**, and
     /// nothing else is. A desk with a clock running sees twenty-four messages a
+    /// **A trigger holds both halves and `raw` says which answers.**
+    ///
+    /// A mapping learned from an MCU surface used to be stuck in MCU: the only
+    /// thing saying which vocabulary was in force was whether an MCU control was
+    /// present, so putting one back to raw meant throwing that control away --
+    /// and nothing offered to. Flipping it now moves which half answers and
+    /// keeps the other, so flipping to look and flipping back loses nothing.
+    #[test]
+    fn a_trigger_keeps_the_half_it_is_not_listening_with() {
+        // Both halves set: an MCU fader on strip three, and a raw controller 7
+        // on channel 2. They name different messages on purpose.
+        let both = Trigger {
+            channel: 2,
+            controller: 7,
+            note: false,
+            mcu: Some(McuControl {
+                kind: crate::McuKind::Fader,
+                strip: 3,
+            }),
+            raw: false,
+        };
+
+        // As MCU it hears the fader and not the controller.
+        assert_eq!(both.mcu(), both.mcu);
+        assert!(both.matches(&[0xe3, 0x00, 0x40]).is_some(), "the fader");
+        assert!(both.matches(&[0xb2, 7, 64]).is_none(), "not the controller");
+
+        // Flipped, it hears the controller and not the fader -- and the MCU
+        // control is still there to flip back to.
+        let raw = Trigger { raw: true, ..both };
+
+        assert_eq!(raw.mcu(), None, "raw does not listen with the MCU half");
+        assert_eq!(raw.mcu, both.mcu, "but it still remembers it");
+        assert!(raw.matches(&[0xb2, 7, 64]).is_some(), "the controller");
+        assert!(raw.matches(&[0xe3, 0x00, 0x40]).is_none(), "not the fader");
+
+        // And back again, unchanged.
+        assert_eq!(Trigger { raw: false, ..raw }, both);
+    }
+
+    /// **A mapping written before `raw` existed still means what it meant.**
+    /// An MCU control present and nothing said about `raw` is an MCU trigger,
+    /// which is what `mcu.is_some()` alone used to decide.
+    #[test]
+    fn a_trigger_stored_without_the_flag_reads_as_it_did() {
+        let stored = Trigger {
+            mcu: Some(McuControl {
+                kind: crate::McuKind::Fader,
+                strip: 3,
+            }),
+            ..Trigger::default()
+        };
+
+        assert!(!stored.raw, "the flag defaults to what it always meant");
+        assert_eq!(stored.mcu(), stored.mcu);
+    }
+
     /// beat, and a mapping that answered one of those would be a fader that
     /// moves in time with the music.
     #[test]
@@ -293,6 +373,7 @@ mod tests {
             controller: 7,
             note: false,
             mcu: None,
+            raw: false,
         };
 
         // The one it wants: channel 2, controller 7, value 64.
@@ -320,6 +401,7 @@ mod tests {
             controller: 36,
             note: true,
             mcu: None,
+            raw: false,
         };
 
         assert_eq!(trigger.matches(&[0x90, 36, 100]), Some(100));

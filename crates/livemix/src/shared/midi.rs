@@ -170,7 +170,7 @@ impl SharedState<'_> {
             // first hundredth of an inch.
             let full = mapping
                 .trigger
-                .mcu
+                .mcu()
                 .map(|mcu| mcu.span())
                 .unwrap_or(api::midi_binding::MIDI_MAX);
 
@@ -623,12 +623,14 @@ fn learnable(protocol: MidiProtocol, data: &[u8]) -> Option<Trigger> {
             controller: *a,
             note: false,
             mcu: None,
+            raw: false,
         }),
         0x90 => Some(Trigger {
             channel,
             controller: *a,
             note: true,
             mcu: None,
+            raw: false,
         }),
         _ => None,
     }
@@ -742,6 +744,7 @@ mod tests {
                 controller: 7,
                 note: false,
                 mcu: None,
+                raw: false,
             })
         );
 
@@ -752,6 +755,7 @@ mod tests {
                 controller: 36,
                 note: true,
                 mcu: None,
+                raw: false,
             })
         );
 
@@ -890,7 +894,7 @@ mod tests {
         let (_, mapping) = &mappings[0];
 
         assert_eq!(
-            mapping.trigger.mcu,
+            mapping.trigger.mcu(),
             Some(McuControl {
                 kind: api::McuKind::Fader,
                 strip: 3,

@@ -67,6 +67,7 @@ mod tests {
                     controller: 7,
                     note: false,
                     mcu: None,
+                    raw: false,
                 },
                 mode: MidiMode::Absolute,
                 takeover: Takeover::Pickup,

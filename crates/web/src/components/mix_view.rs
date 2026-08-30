@@ -269,10 +269,10 @@ impl StripKey {
     /// in a stored payload is a second thing to keep in step with the tables.
     pub(crate) fn to_token(self) -> String {
         match self {
-            StripKey::Port(Direction::Input, id) => format!("pi:{}", id.get()),
-            StripKey::Port(Direction::Output, id) => format!("po:{}", id.get()),
-            StripKey::Bus(id) => format!("b:{}", id.get()),
-            StripKey::Dca(id) => format!("d:{}", id.get()),
+            StripKey::Port(Direction::Input, id) => format!("in:{}", id.get()),
+            StripKey::Port(Direction::Output, id) => format!("out:{}", id.get()),
+            StripKey::Bus(id) => format!("bus:{}", id.get()),
+            StripKey::Dca(id) => format!("dca:{}", id.get()),
         }
     }
 
@@ -284,10 +284,10 @@ impl StripKey {
         let raw = raw.parse::<u64>().ok()?;
 
         Some(match kind {
-            "pi" => StripKey::Port(Direction::Input, PortId::new(raw)),
-            "po" => StripKey::Port(Direction::Output, PortId::new(raw)),
-            "b" => StripKey::Bus(BusId::new(raw)),
-            "d" => StripKey::Dca(DcaId::new(raw)),
+            "in" => StripKey::Port(Direction::Input, PortId::new(raw)),
+            "out" => StripKey::Port(Direction::Output, PortId::new(raw)),
+            "bus" => StripKey::Bus(BusId::new(raw)),
+            "dca" => StripKey::Dca(DcaId::new(raw)),
             _ => return None,
         })
     }
@@ -883,6 +883,70 @@ mod tests {
     use api::{Direction, MixId, PortId, ValueExt};
 
     use super::{FIRST_VIEW, Flow, Group, MixConfig, MixConfigs, PAGE_ALL, StripKey};
+
+    /// **A strip is spelled the same way here as in an address**, which
+    /// [`StripKey::to_token`] says it is and nothing checked.
+    ///
+    /// The two are hand-written in different files, and they drifted the moment
+    /// the address vocabulary was spelled out -- `pi:` became `in:` in `api` and
+    /// stayed `pi:` here. A stored payload then held two spellings of one port.
+    /// This is the guard that comment always implied.
+    #[test]
+    fn a_strip_token_is_spelled_as_an_address_spells_it() {
+        use api::{ControlAddress, ControlStrip, StripControl};
+
+        let cases = [
+            (
+                StripKey::Port(Direction::Input, PortId::new(7)),
+                ControlStrip::Port {
+                    direction: Direction::Input,
+                    port: PortId::new(7),
+                },
+            ),
+            (
+                StripKey::Port(Direction::Output, PortId::new(7)),
+                ControlStrip::Port {
+                    direction: Direction::Output,
+                    port: PortId::new(7),
+                },
+            ),
+            (
+                StripKey::Bus(api::BusId::new(3)),
+                ControlStrip::Bus {
+                    bus: api::BusId::new(3),
+                },
+            ),
+            (
+                StripKey::Dca(api::DcaId::new(4)),
+                ControlStrip::Dca {
+                    dca: api::DcaId::new(4),
+                },
+            ),
+        ];
+
+        for (key, strip) in cases {
+            // The address's own spelling of the strip half, which is everything
+            // before the slash.
+            let address = ControlAddress::Strip {
+                strip,
+                control: StripControl::Gain,
+            }
+            .to_string();
+
+            let word = address.split(':').next().expect("a kind");
+
+            assert!(
+                key.to_token().starts_with(&format!("{word}:")),
+                "{} is spelled {} where an address spells it {word}:",
+                key.to_token(),
+                key.to_token()
+            );
+
+            // And it reads back, so the pair is a round trip and not just two
+            // strings that happen to start alike.
+            assert_eq!(StripKey::from_token(&key.to_token()), Some(key));
+        }
+    }
 
     /// A stored payload, as the column holds it. Written out as JSON in these
     /// tests because that is what livemix left behind and what this has to go on

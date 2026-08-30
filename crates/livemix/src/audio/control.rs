@@ -733,7 +733,7 @@ pub(crate) fn deliver_feedback(
         // fader is the one a strip always has, and eight names taken off
         // whichever control happened to be mapped would be a scribble row that
         // changed meaning as mappings were added.
-        if let Some(mcu) = mapping.trigger.mcu
+        if let Some(mcu) = mapping.trigger.mcu()
             && mcu.kind == api::McuKind::Fader
             && mcu.strip < api::mcu::STRIPS
             && let api::ControlAddress::Strip { strip, .. } = mapping.control
@@ -760,7 +760,7 @@ pub(crate) fn deliver_feedback(
         // to the connection: an MCU fader's pitch bend down a raw connection is
         // three bytes read as a pitch wheel. A controller joined on both is told on
         // the connection the mapping was learned over.
-        let wanted = match mapping.trigger.mcu.is_some() {
+        let wanted = match mapping.trigger.mcu().is_some() {
             true => api::MidiProtocol::Mcu,
             false => api::MidiProtocol::Raw,
         };
@@ -1029,7 +1029,7 @@ fn scaled(position: i32, min: i32, max: i32, full: i32) -> i32 {
 /// listening for: a pad is told with the note it sends, a knob with the
 /// controller it sends, and a named MCU control with its own message.
 fn message(trigger: &api::Trigger, value: i32) -> Option<[u8; 3]> {
-    if let Some(mcu) = trigger.mcu {
+    if let Some(mcu) = trigger.mcu() {
         return mcu.feedback(value);
     }
 
@@ -1656,10 +1656,12 @@ mod tests {
         // *was* unity; on the desk's own fader law unity is `FADER_UNITY` of
         // `FADER_MAX`, which is a little over three quarters of a controller's
         // throw.
-        let unity = i32::from(u8::try_from(
-            i64::from(api::fader::FADER_UNITY) * 127 / i64::from(api::fader::FADER_MAX),
-        )
-        .expect("a seven-bit reading"));
+        let unity = i32::from(
+            u8::try_from(
+                i64::from(api::fader::FADER_UNITY) * 127 / i64::from(api::fader::FADER_MAX),
+            )
+            .expect("a seven-bit reading"),
+        );
 
         assert_eq!(
             settle(&mut rig),
@@ -1964,8 +1966,8 @@ mod tests {
         // stopped at unity however far it was pushed. Unity is `FADER_UNITY` of
         // `FADER_MAX` along the travel, and the message says that fraction of
         // fourteen bits, fine half first.
-        let unity = (i64::from(api::fader::FADER_UNITY) * 16383
-            / i64::from(api::fader::FADER_MAX)) as u16;
+        let unity =
+            (i64::from(api::fader::FADER_UNITY) * 16383 / i64::from(api::fader::FADER_MAX)) as u16;
 
         assert_eq!(
             settle(&mut rig),
