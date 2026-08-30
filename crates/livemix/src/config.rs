@@ -1199,11 +1199,7 @@ impl Snippet {
         // A take of the older shape, which is every take written before one
         // could play more than one recording: what it plays is the row itself.
         if parts.is_empty() {
-            parts.push(shared::Part::whole(
-                self.recording_id,
-                self.offset,
-                self.len,
-            ));
+            parts.push(api::parts::whole(self.recording_id, self.offset, self.len));
         }
 
         shared::Snippet {

@@ -318,17 +318,65 @@ impl Track {
     }
 }
 
+/// **One stretch of one recording inside a take.**
+///
+/// The wire's own type, used here rather than mirrored: this browser applies an
+/// edit the moment a hand finishes it and the desk applies the same edit when it
+/// hears about it, so a second definition would be a second thing to keep in
+/// step. What a part means, and every edit that moves one, is in [`api::parts`].
+pub(crate) use api::SnippetPart as Part;
+
 /// One take, or one piece of one.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Snippet {
     pub(crate) id: SnippetId,
-    pub(crate) recording_id: RecordingId,
     pub(crate) at: u64,
-    pub(crate) offset: u64,
-    pub(crate) len: u64,
     pub(crate) ord: u32,
     pub(crate) recording: bool,
     pub(crate) muted: bool,
+    /// What it plays, in order. Never empty; see [`api::SnippetUpdatedEvent`].
+    pub(crate) parts: Vec<Part>,
+}
+
+impl Snippet {
+    /// **How long the take is**, which is how far its longest part reaches.
+    /// Derived rather than kept, exactly as it is on the desk: a length beside
+    /// the parts is a length that can disagree with them.
+    #[inline]
+    pub(crate) fn len(&self) -> u64 {
+        api::parts::len(&self.parts)
+    }
+
+    /// The recording the take begins in, which for a take of one part is the
+    /// only one it plays.
+    #[inline]
+    pub(crate) fn recording_id(&self) -> RecordingId {
+        self.parts
+            .first()
+            .map(|part| part.recording_id)
+            .unwrap_or_default()
+    }
+
+    /// Where the take begins inside the recording it begins in.
+    #[inline]
+    pub(crate) fn offset(&self) -> u64 {
+        self.parts.first().map(|part| part.offset).unwrap_or(0)
+    }
+
+    /// **Whether this take is a crossfade**, which is what more than one part
+    /// means: two recordings heard at once over the stretch they share.
+    #[inline]
+    pub(crate) fn is_faded(&self) -> bool {
+        self.parts.len() > 1
+    }
+
+    /// **Where two parts cross**, as `(from, to)` frames inside the take, for
+    /// each seam that has an overlap. The crossfade *is* the overlap, so this is
+    /// read rather than stored -- and a seam the parts have been pulled apart at
+    /// answers nothing, which is what makes a gap a gap.
+    pub(crate) fn crossings(&self) -> impl Iterator<Item = (usize, u64, u64)> + '_ {
+        api::parts::crossings(&self.parts)
+    }
 }
 
 /// Where a take lands in its lane's run when it is pushed `delta` places.
@@ -438,7 +486,7 @@ impl Snippet {
     /// Where this take ends on the transport, in frames.
     #[inline]
     pub(crate) fn end(&self) -> u64 {
-        self.at.saturating_add(self.len)
+        self.at.saturating_add(self.len())
     }
 
     /// Whether this take covers `position`.
@@ -3205,13 +3253,12 @@ impl Global {
                 .get_mut(&track_id)
                 .and_then(|t| t.snippets.get_mut(&snippet_id))
                 .is_some_and(|s| {
-                    if s.recording || (s.at == at && s.offset == offset && s.len == len) {
+                    if s.recording || (s.at == at && s.offset() == offset && s.len() == len) {
                         return false;
                     }
 
                     s.at = at;
-                    s.offset = offset;
-                    s.len = len;
+                    api::parts::set_stretch(&mut s.parts, offset, len);
                     true
                 });
 
@@ -3308,7 +3355,11 @@ impl Global {
                         return false;
                     }
 
-                    s.len = at - s.at;
+                    // The head of the cut, worked out by the same arithmetic the
+                    // desk will use on it; what the tail plays is dropped, since
+                    // the take it belongs to arrives from the desk with an
+                    // identifier only it can mint.
+                    api::parts::split(&mut s.parts, at - s.at);
                     true
                 });
 
@@ -4479,7 +4530,7 @@ impl Global {
             .tracks()
             .borrow()
             .values()
-            .find_map(|t| t.snippets.get(&snippet_id).map(|s| s.recording_id))?;
+            .find_map(|t| t.snippets.get(&snippet_id).map(|s| s.recording_id()))?;
 
         self.recordings().borrow().get(&recording_id).cloned()
     }
@@ -4515,7 +4566,7 @@ impl Global {
             .tracks
             .borrow()
             .values()
-            .find_map(|t| t.snippets.get(&snippet_id).map(|s| (s.at, s.len)))
+            .find_map(|t| t.snippets.get(&snippet_id).map(|s| (s.at, s.len())))
     }
 
     #[inline]

@@ -382,7 +382,7 @@ impl Placed<'_> {
     /// takes can share a row.
     #[inline]
     fn span(&self) -> (u64, u64) {
-        (self.at, self.at.saturating_add(self.snippet.len))
+        (self.at, self.at.saturating_add(self.snippet.len()))
     }
 
     /// Whether two takes are drawn over the same stretch, and so cannot share a
@@ -1441,7 +1441,7 @@ impl Component for Tracks {
                     .tracks()
                     .borrow()
                     .values()
-                    .find_map(|t| t.snippets.get(&snippet).map(|s| s.offset))
+                    .find_map(|t| t.snippets.get(&snippet).map(|s| s.offset()))
                 else {
                     return false;
                 };
@@ -1621,7 +1621,7 @@ impl Component for Tracks {
                     .borrow()
                     .values()
                     .flat_map(|t| t.snippets.values())
-                    .map(|s| s.at.saturating_add(s.len))
+                    .map(|s| s.at.saturating_add(s.len()))
                     .max()
                     .unwrap_or(0);
 
@@ -2329,7 +2329,7 @@ impl Tracks {
                 }
 
                 offer(snippet.at);
-                offer(snippet.at.saturating_add(snippet.len));
+                offer(snippet.at.saturating_add(snippet.len()));
             }
         }
 
@@ -2570,7 +2570,7 @@ impl Tracks {
         tracks
             .values()
             .find_map(|t| t.snippets.get(&snippet_id))
-            .map(|s| (s.at, s.offset, s.len))
+            .map(|s| (s.at, s.offset(), s.len()))
     }
 
     /// How wide a lane's head is, drag included.
@@ -3729,7 +3729,7 @@ impl Tracks {
         // already carries, snapped delta included, from the same pass that packed
         // the rows. See [`Tracks::arranged`].
         let left = self.percent_of(at);
-        let width = (self.percent_of(at + snippet.len) - left).max(0.2);
+        let width = (self.percent_of(at + snippet.len()) - left).max(0.2);
 
         // A take that is not on screen has no waveform drawn for it: the timeline
         // clips, but the polygon would be built anyway — thousands of coordinates
@@ -3743,7 +3743,7 @@ impl Tracks {
             .global
             .recordings()
             .borrow()
-            .get(&snippet.recording_id)
+            .get(&snippet.recording_id())
             .cloned();
         let graph = self.samples.samples().borrow().sample_rate();
 
@@ -3820,7 +3820,7 @@ impl Tracks {
             &args([
                 ("track", track.name.clone()),
                 ("at", timecode(at as f64 / self.rate())),
-                ("len", timecode(snippet.len as f64 / self.rate())),
+                ("len", timecode(snippet.len() as f64 / self.rate())),
             ]),
         );
 
@@ -3877,10 +3877,10 @@ impl Tracks {
                     // the answer and the edit cross on the wire.
                     from={
                         self.peaks.get(&snippet_id).map_or(0, |p| {
-                            p.origin as i64 - snippet.offset as i64
+                            p.origin as i64 - snippet.offset() as i64
                         })
                     }
-                    len={snippet.len} />
+                    len={snippet.len()} />
                 }
                 {self.take_menu(ctx, track, snippet)}
                 // The two edges, pulled to play more or less of the recording:
@@ -4388,7 +4388,7 @@ impl Tracks {
             .values()
             .flat_map(|t| t.snippets.values())
             .find(|s| s.id == snippet_id)
-            .map(|s| s.recording_id)
+            .map(|s| s.recording_id())
         else {
             return false;
         };
@@ -4396,7 +4396,7 @@ impl Tracks {
         tracks
             .values()
             .flat_map(|t| t.snippets.values())
-            .filter(|s| s.recording_id == recording)
+            .filter(|s| s.recording_id() == recording)
             .count()
             <= 1
     }
@@ -4409,7 +4409,7 @@ impl Tracks {
         let link = ctx.link();
         let snippet_id = snippet.id;
         let start = snippet.at;
-        let end = snippet.at.saturating_add(snippet.len);
+        let end = snippet.at.saturating_add(snippet.len());
         let icon = |name: &'static str| html! { <span class={classes!("icon", name)} /> };
 
         // The widths that do not agree, if they do not; which way the fold goes
@@ -4441,7 +4441,7 @@ impl Tracks {
         // before removing one (`tracks::store::reap`).
         let recordings = self.global.recordings();
         let recordings = recordings.borrow();
-        let recording = recordings.get(&snippet.recording_id);
+        let recording = recordings.get(&snippet.recording_id());
 
         let takes = self
             .global
@@ -4449,7 +4449,7 @@ impl Tracks {
             .borrow()
             .values()
             .flat_map(|t| t.snippets.values())
-            .filter(|s| s.recording_id == snippet.recording_id)
+            .filter(|s| s.recording_id() == snippet.recording_id())
             .count();
 
         html! {
@@ -4750,13 +4750,13 @@ impl Tracks {
         let far = ((self.start + self.span * (1.0 + VIEW_MARGIN)) - at).max(0.0) * rate;
 
         let stride = u64::from(bucket.max(1));
-        let len = snippet.len;
+        let len = snippet.len();
 
         let from = (near as u64).min(len) / stride;
         let to = (far as u64).min(len).div_ceil(stride);
 
         Ask {
-            offset: snippet.offset,
+            offset: snippet.offset(),
             len,
             bucket,
             from: from.min(u64::from(u32::MAX)) as u32,
@@ -4820,7 +4820,7 @@ impl Tracks {
 
         let recordings = self.global.recordings();
         let recordings = recordings.borrow();
-        let take = usize::from(recordings.get(&snippet.recording_id)?.channels.max(1));
+        let take = usize::from(recordings.get(&snippet.recording_id())?.channels.max(1));
 
         (take != feed).then_some((take, feed))
     }
@@ -4885,7 +4885,7 @@ impl Tracks {
             .borrow()
             .values()
             .flat_map(|track| track.snippets.values())
-            .map(|snippet| snippet.at.saturating_add(snippet.len))
+            .map(|snippet| snippet.at.saturating_add(snippet.len()))
             .max()
             .unwrap_or(0)
     }
@@ -5375,13 +5375,11 @@ mod tests {
 
         let take = |id: u64, at: u64, len: u64, ord: u32| Snippet {
             id: SnippetId::new(id),
-            recording_id: RecordingId::new(1),
             at,
-            offset: 0,
-            len,
             ord,
             recording: false,
             muted: false,
+            parts: vec![api::parts::whole(RecordingId::new(1), 0, len)],
         };
 
         // Three in a row, none touching: one row.

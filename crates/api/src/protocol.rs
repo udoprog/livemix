@@ -2028,13 +2028,30 @@ pub struct TracksOrderedEvent {
 pub struct SnippetUpdatedEvent {
     pub snippet_id: SnippetId,
     pub track_id: TrackId,
-    pub recording_id: RecordingId,
     pub at: u64,
-    pub offset: u64,
-    pub len: u64,
     pub ord: u32,
     pub recording: bool,
     pub muted: bool,
+    /// **What the take plays, in order.** One part is the ordinary take; two
+    /// that overlap are a crossfade, and the overlap is its length. Never empty.
+    pub parts: Vec<SnippetPart>,
+}
+
+/// One stretch of one recording inside a take, as it crosses the wire. See
+/// `shared::Part`, which is the same thing where it is kept.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+pub struct SnippetPart {
+    pub recording_id: RecordingId,
+    /// Where this part begins inside the take, in frames.
+    pub start: u64,
+    /// Where it begins inside the recording it names.
+    pub offset: u64,
+    pub len: u64,
+    /// A fade with nothing to cross into: the head of the first part and the
+    /// tail of the last. A crossfade takes its length from the overlap instead.
+    pub fade_in: u64,
+    pub fade_out: u64,
+    pub shape: FadeShape,
 }
 
 /// One recording: a file on the disk, and what it holds.

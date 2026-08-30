@@ -5430,51 +5430,11 @@ impl Track {
 
 /// **One stretch of one recording, inside a take.**
 ///
-/// A take used to be exactly this and no more, which is why so much still reads
-/// as though it were: one part is the ordinary case and the one nearly every
-/// take is. Two parts that *overlap* are a crossfade, and the overlap is the
-/// crossfade -- its length is not stored, because a length beside the overlap is
-/// a second answer to a settled question and the only thing a second answer can
-/// do is disagree.
-#[derive(Debug, Clone, PartialEq, Encode, Decode)]
-pub struct Part {
-    pub(crate) recording_id: RecordingId,
-    /// Where this part begins inside the take, in frames. Zero for the first.
-    pub(crate) start: u64,
-    /// Where it begins inside the recording it names.
-    pub(crate) offset: u64,
-    pub(crate) len: u64,
-    /// **A fade with nothing to cross into**, in frames: the head of the first
-    /// part and the tail of the last. These carry a length because there is no
-    /// overlap to take one from, unlike a crossfade.
-    pub(crate) fade_in: u64,
-    pub(crate) fade_out: u64,
-    /// How the level travels across this part's fades, and across the crossing
-    /// into it. One shape answers for both sides of a crossing; see
-    /// [`api::FadeShape`].
-    pub(crate) shape: api::FadeShape,
-}
-
-impl Part {
-    /// The whole of one recording, as a take that has never been faded plays it.
-    pub(crate) fn whole(recording_id: RecordingId, offset: u64, len: u64) -> Self {
-        Self {
-            recording_id,
-            start: 0,
-            offset,
-            len,
-            fade_in: 0,
-            fade_out: 0,
-            shape: api::FadeShape::default(),
-        }
-    }
-
-    /// Where this part ends inside the take.
-    #[inline]
-    pub(crate) fn end(&self) -> u64 {
-        self.start.saturating_add(self.len)
-    }
-}
+/// The wire's own type, used here rather than mirrored: the browser applies an
+/// edit the moment a hand finishes it and this side applies the same edit when
+/// it hears about it, so a second definition would be a second thing to keep in
+/// step. What a part means, and every edit that moves one, is in [`api::parts`].
+pub use api::SnippetPart as Part;
 
 /// One take, or one piece of one.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
@@ -5520,7 +5480,7 @@ impl Snippet {
             ord,
             recording,
             muted: false,
-            parts: vec![Part::whole(recording_id, offset, len)],
+            parts: vec![api::parts::whole(recording_id, offset, len)],
         }
     }
 
@@ -5529,7 +5489,7 @@ impl Snippet {
     /// that can disagree with them, and a crossfade moves parts about.
     #[inline]
     pub(crate) fn len(&self) -> u64 {
-        self.parts.iter().map(Part::end).max().unwrap_or(0)
+        api::parts::len(&self.parts)
     }
 
     /// The recording this take plays, where it plays only one. The first part's
@@ -5583,42 +5543,7 @@ impl Snippet {
     /// and there is none at a cut -- what is on the other side is the same
     /// waveform, sample for sample.
     pub(crate) fn split_parts(&mut self, at: u64) -> Vec<Part> {
-        let mut tail = Vec::new();
-        let mut head = Vec::new();
-
-        for mut part in self.parts.drain(..) {
-            // Wholly before the cut, or wholly after it.
-            if part.end() <= at {
-                head.push(part);
-                continue;
-            }
-
-            if part.start >= at {
-                part.start -= at;
-                tail.push(part);
-                continue;
-            }
-
-            // Divided: the cut falls inside this part.
-            let over = at - part.start;
-
-            tail.push(Part {
-                recording_id: part.recording_id,
-                start: 0,
-                offset: part.offset.saturating_add(over),
-                len: part.len.saturating_sub(over),
-                fade_in: 0,
-                fade_out: part.fade_out,
-                shape: part.shape,
-            });
-
-            part.len = over;
-            part.fade_out = 0;
-            head.push(part);
-        }
-
-        self.parts = head;
-        tail
+        api::parts::split(&mut self.parts, at)
     }
 
     /// **What the take plays, moved and trimmed as one.** The head part gives up
@@ -5626,36 +5551,7 @@ impl Snippet {
     /// follows, so a crossfade in the middle keeps its overlap and the parts
     /// stay in step with each other.
     pub(crate) fn set_stretch(&mut self, offset: u64, len: u64) {
-        let one = self.parts.len() == 1;
-
-        let Some(first) = self.parts.first_mut() else {
-            return;
-        };
-
-        // How far the head moved, which every part after it is carried by: they
-        // are placed relative to the take's start.
-        let was = first.offset;
-        first.offset = offset;
-
-        let forward = offset.saturating_sub(was);
-        let back = was.saturating_sub(offset);
-
-        // One part is the ordinary take, and then this is its whole stretch.
-        if one {
-            first.len = len;
-            return;
-        }
-
-        first.len = first.len.saturating_add(back).saturating_sub(forward);
-
-        for part in self.parts.iter_mut().skip(1) {
-            part.start = part.start.saturating_add(back).saturating_sub(forward);
-        }
-
-        // And the tail reaches exactly as far as the take now does.
-        if let Some(last) = self.parts.last_mut() {
-            last.len = len.saturating_sub(last.start);
-        }
+        api::parts::set_stretch(&mut self.parts, offset, len);
     }
 }
 

@@ -97,6 +97,8 @@ pub use self::midi_watch::MidiWatch;
 mod fade;
 pub use self::fade::FadeShape;
 
+pub mod parts;
+
 mod node;
 pub use self::node::Node;
 

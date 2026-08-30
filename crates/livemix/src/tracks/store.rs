@@ -787,8 +787,23 @@ fn play(
                                 channels: *channels,
                                 format: *format,
                                 ord: s.ord,
-                                fade_in: over_before.max(part.fade_in).min(part.len),
-                                fade_out: over_after.max(part.fade_out).min(part.len),
+                                // **The overlap wins where there is one.** A
+                                // part with a neighbour takes its fade from the
+                                // overlap and its own stored length is not
+                                // consulted -- taking the longer of the two
+                                // would let a fade left over from before the
+                                // parts were moved outlast the crossing it was
+                                // made for.
+                                fade_in: match over_before {
+                                    0 => part.fade_in,
+                                    over => over,
+                                }
+                                .min(part.len),
+                                fade_out: match over_after {
+                                    0 => part.fade_out,
+                                    over => over,
+                                }
+                                .min(part.len),
                                 shape_in: part.shape,
                                 shape_out,
                             })

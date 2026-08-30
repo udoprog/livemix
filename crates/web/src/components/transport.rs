@@ -525,7 +525,7 @@ impl TransportBar {
             .borrow()
             .values()
             .flat_map(|track| track.snippets.values())
-            .map(|snippet| snippet.at.saturating_add(snippet.len))
+            .map(|snippet| snippet.at.saturating_add(snippet.len()))
             .max()
             .unwrap_or(0)
     }

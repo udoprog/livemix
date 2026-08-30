@@ -1289,13 +1289,23 @@ async fn handler(
         api::StateEvent::SnippetUpdated(api::SnippetUpdatedEvent {
             snippet_id: s.id,
             track_id,
-            recording_id: s.recording_id(),
             at: s.at,
-            offset: s.offset(),
-            len: s.len(),
             ord: s.ord,
             recording: s.recording,
             muted: s.muted,
+            parts: s
+                .parts
+                .iter()
+                .map(|part| api::SnippetPart {
+                    recording_id: part.recording_id,
+                    start: part.start,
+                    offset: part.offset,
+                    len: part.len,
+                    fade_in: part.fade_in,
+                    fade_out: part.fade_out,
+                    shape: part.shape,
+                })
+                .collect(),
         })
     }
 

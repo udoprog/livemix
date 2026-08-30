@@ -1556,13 +1556,11 @@ impl Component for App {
                     api::StateEvent::SnippetUpdated(api::SnippetUpdatedEvent {
                         snippet_id,
                         track_id,
-                        recording_id,
                         at,
-                        offset,
-                        len,
                         ord,
                         recording,
                         muted,
+                        parts,
                     }) => {
                         let mut tracks = self.global.tracks().borrow_mut();
 
@@ -1572,13 +1570,11 @@ impl Component for App {
 
                         let snippet = state::Snippet {
                             id: snippet_id,
-                            recording_id,
                             at,
-                            offset,
-                            len,
                             ord,
                             recording,
                             muted,
+                            parts,
                         };
 
                         // A take that is still being written restates its length
