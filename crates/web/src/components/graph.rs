@@ -13,7 +13,7 @@ use api::{
     AudioBackendKind, Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, PortId, crossing,
 };
 
-pub(crate) use api::crossing::{Action, Endpoint, Endpoints, Linked, folds, span};
+pub(crate) use api::crossing::{Action, Endpoint, Endpoints, Linked};
 
 use crate::state::GraphLink;
 
@@ -67,24 +67,6 @@ pub(crate) fn endpoints<'a>(
     direction: Direction,
 ) -> Vec<Endpoint<'a>> {
     crossing::endpoints(graph_ports, graph_nodes, row, direction)
-}
-
-/// What one cell of the matrix currently says: the first link on this channel
-/// whose rule reaches this endpoint.
-pub(crate) fn cell_at(
-    graph_links: &BTreeMap<GraphLinkId, GraphLink>,
-    foreign: &HashMap<(PortId, u32, GlobalId), GlobalId>,
-    endpoint: &Endpoint<'_>,
-    port: PortId,
-    channel: u32,
-) -> Linked {
-    crossing::cell_at(
-        &links(graph_links),
-        &|port, channel, id| foreign.contains_key(&(port, channel, id)),
-        endpoint,
-        port,
-        channel,
-    )
 }
 
 /// What one cell says over everything it covers: every port of the row against

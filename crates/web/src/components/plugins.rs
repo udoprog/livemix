@@ -919,6 +919,14 @@ impl Plugins {
             Msg::Remove(id)
         });
 
+        // The same address the strip's own chain slot carries, so the switch is
+        // one control wherever it is drawn.
+        let power = ControlAddress::Plugin {
+            host: ctx.props().host,
+            plugin: id,
+            control: api::PluginControl::Enabled,
+        };
+
         html! {
             <li
                 {class}
@@ -936,6 +944,7 @@ impl Plugins {
                 <button
                     class="plugin-power"
                     onclick={ontoggle}
+                    data-control={power.to_string()}
                     title={self.l10n.text(if enabled { "fx-bypass" } else { "fx-engage" })}
                 >
                     <span class="icon power" />

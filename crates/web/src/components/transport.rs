@@ -381,8 +381,13 @@ impl Component for TransportBar {
         let link = ctx.link();
         let t = self.global.transport().borrow().transport;
 
+        // **Every one of these carries its address**, which is what puts it on
+        // a surface and under MIDI learn. A transport worked from a controller
+        // is the case this whole bar exists for: a hand on the desk pressing
+        // play is not a hand reaching for a pointer.
         let rewind = Block::new("rewind", "rewind", self.l10n.text("tracks-rewind"))
             .icon("backward")
+            .address(self.control(api::GlobalControl::Rewind), &self.global)
             .onclick(
                 link.callback(|_: MouseEvent| Msg::Command(TransportCommand::Seek { position: 0 })),
             );
@@ -397,11 +402,13 @@ impl Component for TransportBar {
             // was most obviously running. The two buttons say two different
             // things, and both are true at once.
             .pressed(t.playing)
+            .address(self.control(api::GlobalControl::Play), &self.global)
             .onclick(link.callback(|_: MouseEvent| Msg::Command(TransportCommand::Play)));
 
         let stop = Block::new("stop", "stop", self.l10n.text("tracks-stop"))
             .icon("stop")
             .pressed(!t.playing)
+            .address(self.control(api::GlobalControl::Stop), &self.global)
             .onclick(link.callback(|_: MouseEvent| Msg::Command(TransportCommand::Stop)));
 
         let record = Block::new("record", "record", self.l10n.text("tracks-record"))
@@ -420,6 +427,7 @@ impl Component for TransportBar {
             // next pass is a take" and "on tape right now" are told apart at a
             // glance rather than by watching the clock beside it.
             .extra(if t.captures() { "capturing" } else { "" })
+            .address(self.control(api::GlobalControl::Record), &self.global)
             .onclick(link.callback(|_: MouseEvent| Msg::Command(TransportCommand::Record)));
 
         // Whether stopping comes back to where the pass began.
@@ -437,6 +445,7 @@ impl Component for TransportBar {
         )
         .icon("arrow-uturn-left")
         .pressed(self.global.tracks_config().return_on_stop)
+        .address(self.control(api::GlobalControl::ReturnOnStop), &self.global)
         .onclick(link.callback(|_: MouseEvent| Msg::ToggleReturn));
 
         let rate = self.samples.samples().borrow().sample_rate();
@@ -466,6 +475,11 @@ impl Component for TransportBar {
 }
 
 impl TransportBar {
+    /// One control of the desk, as an address.
+    fn control(&self, control: api::GlobalControl) -> ControlAddress {
+        ControlAddress::Global { control }
+    }
+
     /// **Where the playhead is, said in bars and beats**, beside the clock and
     /// only while there is a tempo to say it in.
     fn panic(&self, ctx: &Context<Self>) -> Html {

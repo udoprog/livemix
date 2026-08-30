@@ -2217,6 +2217,15 @@ impl Component for Strip {
 
                 let ondragend = presses.chain_drag_end.clone();
 
+                // The address goes on the power button rather than on the slot:
+                // what is learnable here is the switch, and a right-click on the
+                // slot itself opens the effect the way a press does.
+                let power = ControlAddress::Plugin {
+                    host,
+                    plugin: id,
+                    control: api::PluginControl::Enabled,
+                };
+
                 html! {
                     <chain-slot
                         key={format!("{id}")}
@@ -2231,7 +2240,12 @@ impl Component for Strip {
                         {ondragstart}
                         {ondragend}
                     >
-                        <button type="button" class="chain-power icon power" onclick={onpower} />
+                        <button
+                            type="button"
+                            class="chain-power icon power"
+                            data-control={power.to_string()}
+                            onclick={onpower}
+                        />
                         <span class="chain-name">{plugin.kind.tag()}</span>
                     </chain-slot>
                 }

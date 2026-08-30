@@ -2,7 +2,7 @@
 
 use api::{
     BusId, ChainHost, ControlAddress, ControlStrip, DcaId, Direction, Insertion, PluginKind,
-    PortId, StripControl,
+    PortId, StripControl, TrackControl,
 };
 use dsp::Unit;
 use wasm_bindgen::UnwrapThrowExt;
@@ -129,23 +129,74 @@ impl ControlAddressExt for ControlAddress {
             ControlAddress::Strip { strip, control } => {
                 read_strip(global, strip_target(strip), control)
             }
-            // Always there and never lit: a panic is a press rather than a state, and
-            // what it puts right is on the far side of a cable livemix cannot see.
-            // It reads the same whether or not livemix believes a note is playing,
-            // since it is reached for when the tracker is what broke.
-            ControlAddress::Global { control } => Some(Reading {
-                position: 0,
-                min: 0,
-                max: 1,
-                detent: 0,
-                text: String::new(),
-                on: false,
-                label: global_label(control).to_owned(),
-                channels: 0,
-                midi: false,
-                audio: false,
-                readout: None,
-            }),
+            ControlAddress::Global { control } => {
+                let label = global_label(control).to_owned();
+
+                // **The transport reads its lit state; a press reads as off.**
+                // The pair matters: a `Toggle` mapping asks what the control is
+                // before it decides what to ask for, so play pressed while
+                // stopped reaches for a one and pressed while rolling reaches
+                // for a zero and is ignored -- which is what the desk does with
+                // play while rolling anyway. The server says the same in
+                // `SharedState::global_position`, and the two must agree.
+                //
+                // A panic and a rewind are never lit: a panic is a press rather
+                // than a state, and what it puts right is on the far side of a
+                // cable livemix cannot see.
+                let on = match control {
+                    api::GlobalControl::MidiPanic | api::GlobalControl::Rewind => false,
+                    api::GlobalControl::Play => global.transport().borrow().transport.playing,
+                    api::GlobalControl::Stop => !global.transport().borrow().transport.playing,
+                    api::GlobalControl::Record => global.transport().borrow().transport.armed,
+                    api::GlobalControl::ReturnOnStop => global.tracks_config().return_on_stop,
+                };
+
+                Some(switch(on, label))
+            }
+            ControlAddress::Track { track, control } => {
+                let tracks = global.tracks().borrow();
+                let held = tracks.get(&track)?;
+                let label = held.name.clone();
+
+                Some(match control {
+                    TrackControl::Arm => switch(held.armed, label),
+                    TrackControl::Mute => switch(held.muted, label),
+                    TrackControl::Solo => switch(held.soloed, label),
+                    // The lane's own knob rides the same travel a strip's fader
+                    // does, which is what `fader_reading` is: a lane is trimmed
+                    // rather than mixed, but the numbers are the numbers.
+                    TrackControl::Gain => Reading {
+                        position: gain::from_gain(held.gain, gain::FADER_STEPS) as i32,
+                        min: 0,
+                        max: gain::FADER_MAX as i32,
+                        detent: gain::UNARY as i32,
+                        text: format!("{} dB", gain::to_db(held.gain)),
+                        on: !held.muted,
+                        label,
+                        channels: 0,
+                        midi: false,
+                        audio: false,
+                        readout: None,
+                    },
+                })
+            }
+            ControlAddress::Plugin {
+                host,
+                plugin: plugin_id,
+                control: api::PluginControl::Enabled,
+            } => {
+                let plugins = global.plugins().borrow();
+                let plugin = plugins.chain(host).iter().find(|p| p.id == plugin_id)?;
+
+                Some(switch(plugin.enabled, plugin.kind.label().to_owned()))
+            }
+            // **A crossing is on or it is off**, and what it is called is what it
+            // joins. Resolved through the same reading the matrix draws itself
+            // from, so a cell and a mapping cannot disagree about it.
+            ControlAddress::Route { route } => {
+                let on = crate::components::routing::route_on(global, route)?;
+                Some(switch(on, crate::components::routing::route_label(global, route)))
+            }
             ControlAddress::Param {
                 host,
                 plugin: plugin_id,
@@ -187,16 +238,7 @@ impl ControlAddressExt for ControlAddress {
             ControlAddress::Strip { strip, control } => {
                 write_strip(global, strip_target(strip), control, position)
             }
-            // On the way down and not on the way back up, which is the same
-            // rule the server applies to a pad's note-off: see
-            // `livemix::shared::control`.
-            ControlAddress::Global {
-                control: api::GlobalControl::MidiPanic,
-            } => {
-                if position != 0 {
-                    global.midi_panic();
-                }
-            }
+            ControlAddress::Global { control } => write_global(global, control, position),
             ControlAddress::Param {
                 host,
                 plugin: plugin_id,
@@ -223,6 +265,38 @@ impl ControlAddressExt for ControlAddress {
                 let value = param::value_at(desc, position);
                 global.set_plugin_setting(host, plugin_id, desc.key, desc.encode(value));
             }
+            ControlAddress::Track { track, control } => {
+                // Read out and the borrow given up before writing, since the
+                // mutator applies to the same model: the three ride together in
+                // one setter, so each of them is the other two as they are.
+                let Some(held) = global.tracks().borrow().get(&track).map(|t| {
+                    (t.gain, t.muted, t.soloed)
+                }) else {
+                    return;
+                };
+
+                let (gain, muted, soloed) = held;
+                let on = position != 0;
+
+                match control {
+                    TrackControl::Arm => global.set_track_arm(track, on),
+                    TrackControl::Mute => global.set_track_state(track, gain, on, soloed),
+                    TrackControl::Solo => global.set_track_state(track, gain, muted, on),
+                    TrackControl::Gain => {
+                        let knob = position.clamp(0, gain::FADER_MAX as i32) as u32;
+                        let moved = gain::to_gain(knob, gain::FADER_STEPS);
+                        global.set_track_state(track, moved, muted, soloed)
+                    }
+                }
+            }
+            ControlAddress::Plugin {
+                host,
+                plugin,
+                control: api::PluginControl::Enabled,
+            } => global.set_plugin_enabled(host, plugin, position != 0),
+            ControlAddress::Route { route } => {
+                _ = crate::components::routing::write_route(global, route, position != 0);
+            }
         }
     }
 
@@ -241,9 +315,19 @@ impl ControlAddressExt for ControlAddress {
                 | StripControl::Record
                 | StripControl::Monitor => Widget::Toggle,
             },
-            // A press, so a button. A toggle would draw a state it does not
-            // have; see [`Self::read`].
-            ControlAddress::Global { control: _ } => Widget::Button,
+            // A press, so a button; a transport control reports a state, so a
+            // switch. See [`Self::read`].
+            ControlAddress::Global {
+                control: api::GlobalControl::MidiPanic | api::GlobalControl::Rewind,
+            } => Widget::Button,
+            ControlAddress::Global { control: _ } => Widget::Toggle,
+            ControlAddress::Track {
+                track: _,
+                control: TrackControl::Gain,
+            } => Widget::Knob,
+            ControlAddress::Track { .. }
+            | ControlAddress::Plugin { .. }
+            | ControlAddress::Route { .. } => Widget::Toggle,
             ControlAddress::Param { .. } => match self.unit() {
                 Some(Unit::Bool) => Widget::Toggle,
                 Some(Unit::Choice(_)) => Widget::Button,
@@ -285,7 +369,19 @@ impl ControlAddressExt for ControlAddress {
             ControlAddress::Strip { .. } => SWITCHING,
             // Pressed and nothing else. A readout of a control that never
             // reports anything would be a cell drawn permanently blank.
-            ControlAddress::Global { control: _ } => PRESSING,
+            ControlAddress::Global {
+                control: api::GlobalControl::MidiPanic | api::GlobalControl::Rewind,
+            } => PRESSING,
+            ControlAddress::Global { control: _ } => SWITCHING,
+            // A lane has no signal of its own to meter beside its knob: what
+            // there is to look at is the strip it taps.
+            ControlAddress::Track {
+                track: _,
+                control: TrackControl::Gain,
+            } => SWEEPING_DRY,
+            ControlAddress::Track { .. }
+            | ControlAddress::Plugin { .. }
+            | ControlAddress::Route { .. } => SWITCHING,
             ControlAddress::Param { .. } => match self.unit() {
                 Some(Unit::Bool) => SWITCHING,
                 // A choice has names too, but a count is a number on a travel.
@@ -308,8 +404,16 @@ impl ControlAddressExt for ControlAddress {
                 strip: _,
                 control: StripControl::Trim,
             } => TRIM_NOTCH,
+            ControlAddress::Track {
+                track: _,
+                control: TrackControl::Gain,
+            } => FINE_NOTCH,
             // A switch and a tap point count places, and there are never many.
-            ControlAddress::Strip { .. } | ControlAddress::Global { control: _ } => STEP_NOTCH,
+            ControlAddress::Strip { .. }
+            | ControlAddress::Global { control: _ }
+            | ControlAddress::Track { .. }
+            | ControlAddress::Plugin { .. }
+            | ControlAddress::Route { .. } => STEP_NOTCH,
             ControlAddress::Param { .. } => match self.unit() {
                 Some(Unit::Bool | Unit::Choice(_) | Unit::Count) => STEP_NOTCH,
                 _ => FINE_NOTCH,
@@ -322,7 +426,11 @@ impl ControlAddressExt for ControlAddress {
     fn strip(self) -> Option<StripTarget> {
         match self {
             ControlAddress::Strip { strip, control: _ } => Some(strip_target(strip)),
-            ControlAddress::Param { .. } | ControlAddress::Global { control: _ } => None,
+            ControlAddress::Param { .. }
+            | ControlAddress::Plugin { .. }
+            | ControlAddress::Track { .. }
+            | ControlAddress::Route { .. }
+            | ControlAddress::Global { control: _ } => None,
         }
     }
 
@@ -364,8 +472,19 @@ impl ControlAddressExt for ControlAddress {
             ControlAddress::Param {
                 host: ChainHost::Port { id: host },
                 ..
+            }
+            | ControlAddress::Plugin {
+                host: ChainHost::Port { id: host },
+                ..
             } => host == id,
-            ControlAddress::Param { .. } | ControlAddress::Global { control: _ } => false,
+            // Every crossing names at least one of this desk's ports, and most
+            // name two. Answering for both ends rather than one is what stops a
+            // cell going stale when the *other* end is renamed or removed.
+            ControlAddress::Route { route } => route_ports(route).contains(&id),
+            ControlAddress::Param { .. }
+            | ControlAddress::Plugin { .. }
+            | ControlAddress::Track { .. }
+            | ControlAddress::Global { control: _ } => false,
         }
     }
 
@@ -389,8 +508,16 @@ impl ControlAddressExt for ControlAddress {
             ControlAddress::Param {
                 host: ChainHost::Bus { id: host },
                 ..
+            }
+            | ControlAddress::Plugin {
+                host: ChainHost::Bus { id: host },
+                ..
             } => host == id,
-            ControlAddress::Param { .. } | ControlAddress::Global { control: _ } => false,
+            ControlAddress::Route { route } => route_buses(route).contains(&id),
+            ControlAddress::Param { .. }
+            | ControlAddress::Plugin { .. }
+            | ControlAddress::Track { .. }
+            | ControlAddress::Global { control: _ } => false,
         }
     }
 
@@ -404,14 +531,55 @@ impl ControlAddressExt for ControlAddress {
         matches!(self, ControlAddress::Strip { strip: ControlStrip::Dca { dca }, control: _ } if dca == id)
     }
 
-    /// Whether a change to one chain is one this control draws from. Only a
-    /// parameter is: a strip's own controls are not in its chain.
+    /// Whether a change to one chain is one this control draws from. A strip's
+    /// own controls are not in its chain, so what watches a chain is what is
+    /// *in* one: a parameter, an effect's power switch, and the two crossings
+    /// that name an effect.
     fn watches_plugins(self, change: Change<ChainHost>) -> bool {
-        let Change::One(host) = change else {
-            return matches!(self, ControlAddress::Param { .. });
+        let mine = match self {
+            ControlAddress::Param { host, .. } | ControlAddress::Plugin { host, .. } => host,
+            ControlAddress::Route {
+                route: api::RouteAddress::Key { host, .. } | api::RouteAddress::Tap { host, .. },
+            } => host,
+            _ => return false,
         };
 
-        matches!(self, ControlAddress::Param { host: mine, .. } if mine == host)
+        let Change::One(host) = change else {
+            return true;
+        };
+
+        mine == host
+    }
+}
+
+/// This desk's own ports one crossing names, of which there are at most two.
+fn route_ports(route: api::RouteAddress) -> Vec<PortId> {
+    match route {
+        api::RouteAddress::Send { port, .. }
+        | api::RouteAddress::Deliver { port, .. }
+        | api::RouteAddress::Link { port, .. } => vec![port],
+        api::RouteAddress::Direct { source, port, .. } => vec![source, port],
+        api::RouteAddress::Key {
+            host, port, ..
+        }
+        | api::RouteAddress::Tap {
+            host, port, ..
+        } => match host {
+            ChainHost::Port { id } => vec![id, port],
+            ChainHost::Bus { .. } => vec![port],
+        },
+    }
+}
+
+/// The buses one crossing names. See [`route_ports`].
+fn route_buses(route: api::RouteAddress) -> Vec<BusId> {
+    match route {
+        api::RouteAddress::Send { bus, .. } | api::RouteAddress::Deliver { bus, .. } => vec![bus],
+        api::RouteAddress::Key { host, .. } | api::RouteAddress::Tap { host, .. } => match host {
+            ChainHost::Bus { id } => vec![id],
+            ChainHost::Port { .. } => Vec::new(),
+        },
+        api::RouteAddress::Direct { .. } | api::RouteAddress::Link { .. } => Vec::new(),
     }
 }
 
@@ -840,9 +1008,59 @@ pub(crate) fn named(address: ControlAddress, look: &Reading, l10n: &L10n) -> Nam
             return Named {
                 caption: Some(name.clone()),
                 name,
-                hint: l10n.text(match control {
-                    api::GlobalControl::MidiPanic => "control-midi-panic-hint",
-                }),
+                hint: l10n.text(global_hint(control)),
+            };
+        }
+        // **A lane, an effect and a crossing are named by what they are**, which
+        // the reading already carries: the lane's name, the effect's, the two
+        // ends a crossing joins. What the string table answers for is which
+        // *control* of it, which is the caption.
+        ControlAddress::Track { track: _, control } => {
+            let key = match control {
+                api::TrackControl::Arm => "control-track-arm",
+                api::TrackControl::Mute => "control-track-mute",
+                api::TrackControl::Solo => "control-track-solo",
+                api::TrackControl::Gain => "control-track-gain",
+            };
+
+            return Named {
+                caption: Some(l10n.text(key)),
+                name: l10n.msg(
+                    "control-subject",
+                    &args([
+                        ("control", l10n.text(key).to_string()),
+                        ("strip", look.label.clone()),
+                    ]),
+                )
+                .into(),
+                hint: l10n.text("control-track-hint"),
+            };
+        }
+        ControlAddress::Plugin {
+            control: api::PluginControl::Enabled,
+            ..
+        } => {
+            return Named {
+                caption: Some(l10n.text("control-effect-enabled")),
+                name: l10n
+                    .msg(
+                        "control-subject",
+                        &args([
+                            ("control", l10n.text("control-effect-enabled").to_string()),
+                            ("strip", look.label.clone()),
+                        ]),
+                    )
+                    .into(),
+                hint: l10n.text("control-effect-enabled-hint"),
+            };
+        }
+        ControlAddress::Route { .. } => {
+            let name = AttrValue::from(look.label.clone());
+
+            return Named {
+                caption: Some(l10n.text("control-crossing")),
+                name,
+                hint: l10n.text("control-crossing-hint"),
             };
         }
     };
@@ -1423,10 +1641,81 @@ fn learning(global: &Global, address: ControlAddress) -> bool {
     *global.midi_learn().borrow() == Some(address)
 }
 
+/// **Work a control of the desk itself.** The browser's half of
+/// `SharedState::apply_global`, and it has to reach the same place: a mapping
+/// and a press on the toolbar are one decision made against two copies.
+fn write_global(global: &Global, control: api::GlobalControl, position: i32) {
+    let on = position != 0;
+
+    match control {
+        // On the way down and not on the way back up, which is the same rule
+        // the server applies to a pad's note-off.
+        api::GlobalControl::MidiPanic => {
+            if on {
+                global.midi_panic();
+            }
+        }
+        api::GlobalControl::Play => {
+            if on {
+                global.set_transport(api::TransportCommand::Play);
+            }
+        }
+        api::GlobalControl::Stop => {
+            if on {
+                global.set_transport(api::TransportCommand::Stop);
+            }
+        }
+        api::GlobalControl::Rewind => {
+            if on {
+                global.set_transport(api::TransportCommand::Seek { position: 0 });
+            }
+        }
+        // Asked for a state, not a press: the command is itself a flip, so
+        // firing it only on the way down would arm from a toggle and never
+        // disarm. See `SharedState::apply_global`.
+        api::GlobalControl::Record => {
+            if global.transport().borrow().transport.armed != on {
+                global.set_transport(api::TransportCommand::Record);
+            }
+        }
+        api::GlobalControl::ReturnOnStop => {
+            let mut config = global.tracks_config();
+
+            if config.return_on_stop == on {
+                return;
+            }
+
+            config.return_on_stop = on;
+
+            if let Some(payload) = config.encode() {
+                global.set_config(api::TracksConfig::KEY, payload, api::TracksConfig::SCOPE);
+            }
+        }
+    }
+}
+
 /// What a control of the desk is called.
 pub(crate) fn global_label(control: api::GlobalControl) -> &'static str {
     match control {
         api::GlobalControl::MidiPanic => "Panic",
+        api::GlobalControl::Play => "Play",
+        api::GlobalControl::Stop => "Stop",
+        api::GlobalControl::Record => "Record",
+        api::GlobalControl::Rewind => "Rewind",
+        api::GlobalControl::ReturnOnStop => "Return on stop",
+    }
+}
+
+/// The hint behind a desk control's name, which is the one half of it the
+/// string table does answer for; see [`global_label`].
+fn global_hint(control: api::GlobalControl) -> &'static str {
+    match control {
+        api::GlobalControl::MidiPanic => "control-midi-panic-hint",
+        api::GlobalControl::Play => "control-play-hint",
+        api::GlobalControl::Stop => "control-stop-hint",
+        api::GlobalControl::Record => "control-transport-record-hint",
+        api::GlobalControl::Rewind => "control-rewind-hint",
+        api::GlobalControl::ReturnOnStop => "control-return-on-stop-hint",
     }
 }
 

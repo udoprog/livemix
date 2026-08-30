@@ -344,6 +344,29 @@ control-copy-address = Copy address
 # The panic, as the control menu heads it. The bar's own hint says the same
 # thing at length; this is the one line a menu has room for.
 control-midi-panic-hint = Tells every MIDI destination to stop. It is a control like any other, so it can go on a controller or under a button on a desk, which is where a panic is most use.
+# The transport, as the control menu heads each of its buttons. Play and stop
+# report which of the two the desk is in, so a button on a controller can be lit
+# by it; a rewind is a press and has nothing to report.
+control-play-hint = Starts the transport rolling. It reports whether the desk is rolling, so a lit button on a controller says so.
+control-stop-hint = Stops the transport, and returns to where the pass began when that is switched on.
+control-transport-record-hint = Arms the next pass as a take. A mode rather than a press: it stays armed across a stop, and switching it while rolling punches in or out.
+control-rewind-hint = Sends the playhead back to the start.
+control-return-on-stop-hint = Whether stopping comes back to where the pass began. Switched as often as the transport is worked, which is why it is a button and not only a setting.
+# One lane of the track editor. The lane's own mute and solo are about the takes
+# on it and reach no strip.
+control-track-arm = Arm
+control-track-mute = Mute
+control-track-solo = Solo
+control-track-gain = Level
+control-track-hint = A control of one lane of the track editor. Its mute and solo are the lane's own and are about the takes, not about the strip it taps.
+# An effect's power switch, wherever it is drawn: the strip's chain rail, the
+# effects editor, and the effect's own line on the routing matrix.
+control-effect-enabled = Engaged
+control-effect-enabled-hint = Whether the effect is in the signal or bypassed. The same switch wherever it is drawn.
+# One crossing of the routing matrix. Named by what it joins rather than by a
+# word, since that is the only thing that tells one crossing from the next.
+control-crossing = Crossing
+control-crossing-hint = One crossing of the routing matrix, which is on or off. A crossing held by a rule wider than itself is changed in the rules window rather than here.
 # On a control that already answers to something. The count is the point of the
 # row: two knobs bound to one fader is what somebody opens the window to find.
 control-midi-mappings = { $count ->

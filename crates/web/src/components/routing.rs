@@ -97,17 +97,6 @@ fn any(map: ChannelMap, from: Option<usize>, to: Option<usize>, widths: (usize, 
     map.covers(from, to, widths)
 }
 
-/// The map a press on one tick writes, read against what that route is
-/// delivering now.
-fn toggled(
-    shown: ChannelMap,
-    from: Option<usize>,
-    to: Option<usize>,
-    widths: (usize, usize),
-) -> ChannelMap {
-    shown.toggled(from, to, widths)
-}
-
 /// One end of a route: something the matrix gives an axis entry to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum End {
@@ -603,6 +592,393 @@ fn key_delivery(effect: &Effect, port: PortId, width: usize) -> ChannelMap {
     effect.sidechain.channels.resolve(width, effect.width)
 }
 
+/// **A crossing, as an address that can be stored and learned.**
+///
+/// The matrix works in [`Cell`], which is what the pointer is over; a mapping
+/// holds an [`api::RouteAddress`], which is the same crossing said in `api`'s
+/// own vocabulary. One conversion rather than two models: a press and a mapping
+/// have to reach the same crossing, or a learned cell moves a different one.
+impl Cell {
+    pub(crate) fn address(self) -> api::RouteAddress {
+        match self {
+            Cell::Input {
+                bus,
+                port,
+                from,
+                to,
+            } => api::RouteAddress::Send {
+                bus,
+                port,
+                from,
+                to,
+            },
+            Cell::Output {
+                bus,
+                port,
+                from,
+                to,
+            } => api::RouteAddress::Deliver {
+                bus,
+                port,
+                from,
+                to,
+            },
+            Cell::Direct {
+                source,
+                port,
+                from,
+                to,
+            } => api::RouteAddress::Direct {
+                source,
+                port,
+                from,
+                to,
+            },
+            Cell::Key {
+                host,
+                plugin,
+                port,
+                from,
+                to,
+            } => api::RouteAddress::Key {
+                host,
+                plugin,
+                port,
+                from,
+                to,
+            },
+            Cell::Tap {
+                host,
+                plugin,
+                output,
+                port,
+                from,
+                to,
+            } => api::RouteAddress::Tap {
+                host,
+                plugin,
+                output,
+                port,
+                from,
+                to,
+            },
+            Cell::Link { row, port, channel } => api::RouteAddress::Link { row, port, channel },
+        }
+    }
+}
+
+/// What one assignment crossing is delivering now, and the two widths its map
+/// runs between. `None` where either end has gone, or where the crossing is one
+/// with the machine and holds a rule rather than a map.
+fn route_delivery(
+    global: &Global,
+    route: api::RouteAddress,
+) -> Option<(ChannelMap, (usize, usize))> {
+    let ports = global.ports().borrow();
+    let buses = global.buses().borrow();
+
+    match route {
+        api::RouteAddress::Send { bus, port, .. } => {
+            let (bus, port) = (buses.get(&bus)?, ports.get(&port)?);
+
+            Some((
+                bus.input_delivery(port),
+                (port.kind.channels(), bus.kind.channels()),
+            ))
+        }
+        api::RouteAddress::Deliver { bus, port, .. } => {
+            let (bus, port) = (buses.get(&bus)?, ports.get(&port)?);
+
+            Some((
+                bus.output_delivery(port),
+                (bus.kind.channels(), port.kind.channels()),
+            ))
+        }
+        api::RouteAddress::Direct { source, port, .. } => {
+            let (source, port) = (ports.get(&source)?, ports.get(&port)?);
+
+            Some((
+                source.direct_delivery(port),
+                (source.kind.channels(), port.kind.channels()),
+            ))
+        }
+        api::RouteAddress::Key {
+            host, plugin, port, ..
+        } => {
+            let width = chain_width(&ports, &buses, host)?;
+            let source = ports.get(&port)?.kind.channels();
+
+            let plugins = global.plugins().borrow();
+            let effect = plugins.chain(host).iter().find(|p| p.id == plugin)?;
+
+            // A detector reads one port, so a crossing on any other is off
+            // rather than a map with nothing set.
+            let map = if effect.sidechain.port == port {
+                effect.sidechain.channels.resolve(source, width)
+            } else {
+                ChannelMap::NONE
+            };
+
+            Some((map, (source, width)))
+        }
+        api::RouteAddress::Tap {
+            host,
+            plugin,
+            output,
+            port,
+            ..
+        } => {
+            let width = chain_width(&ports, &buses, host)?;
+            let destination = ports.get(&port)?.kind.channels();
+
+            let plugins = global.plugins().borrow();
+            let effect = plugins.chain(host).iter().find(|p| p.id == plugin)?;
+
+            let map = match effect
+                .taps
+                .iter()
+                .find(|tap| tap.output == output && tap.port == port)
+            {
+                Some(tap) => tap.channels.resolve(width, destination),
+                None => ChannelMap::NONE,
+            };
+
+            Some((map, (width, destination)))
+        }
+        // Answered against the graph instead; see `route_on`.
+        api::RouteAddress::Link { .. } => None,
+    }
+}
+
+/// How wide the signal running through one chain is, which is the width of the
+/// strip hosting it.
+fn chain_width(
+    ports: &ById<PortId, Port>,
+    buses: &ById<BusId, Bus>,
+    host: ChainHost,
+) -> Option<usize> {
+    Some(match host {
+        ChainHost::Port { id } => ports.get(&id)?.kind.channels(),
+        ChainHost::Bus { id } => buses.get(&id)?.kind.channels(),
+    })
+}
+
+/// **Whether one crossing is carrying anything**, whichever of the six kinds it
+/// is. What a mapping naming a crossing is read as.
+pub(crate) fn route_on(global: &Global, route: api::RouteAddress) -> Option<bool> {
+    if let api::RouteAddress::Link { row, port, channel } = route {
+        let (direction, channels) = {
+            let ports = global.ports().borrow();
+            let livemix = ports.get(&port)?;
+            (livemix.direction, livemix.kind.channels())
+        };
+
+        let graph_ports = global.graph_ports().borrow();
+        let graph_nodes = global.graph_nodes().borrow();
+        let graph_links = global.graph_links().borrow();
+        let foreign = global.foreign_links().borrow();
+
+        let endpoints = graph::endpoints(&graph_ports, &graph_nodes, row, direction);
+
+        if endpoints.is_empty() {
+            return None;
+        }
+
+        let held = graph::cell_over(&graph_links, &foreign, &endpoints, port, channel, channels);
+        return Some(held.is_on());
+    }
+
+    let (map, widths) = route_delivery(global, route)?;
+    let (from, to) = route.channels();
+
+    Some(map.covers(from, to, widths))
+}
+
+/// **Set one crossing, on or off.**
+///
+/// Answers with a rule to *show* rather than a change made, which is the one
+/// outcome a press has that a mapping cannot act on: a crossing held by a rule
+/// wider than itself is not unticked here, it is taken to the rules window. A
+/// mapping has no window to open, so it ignores the answer.
+pub(crate) fn write_route(
+    global: &Global,
+    route: api::RouteAddress,
+    on: bool,
+) -> Option<GraphLinkId> {
+    if route_on(global, route) == Some(on) {
+        return None;
+    }
+
+    if let api::RouteAddress::Link { row, port, channel } = route {
+        let (direction, channels) = {
+            let ports = global.ports().borrow();
+            let livemix = ports.get(&port)?;
+            (livemix.direction, livemix.kind.channels())
+        };
+
+        let acted = {
+            let graph_ports = global.graph_ports().borrow();
+            let graph_nodes = global.graph_nodes().borrow();
+            let graph_links = global.graph_links().borrow();
+            let foreign = global.foreign_links().borrow();
+
+            graph::action(
+                &graph_ports,
+                &graph_nodes,
+                &graph_links,
+                &foreign,
+                row,
+                direction,
+                port,
+                channel,
+                channels,
+            )
+        };
+
+        match acted? {
+            Action::Remove(ids) => {
+                for id in ids {
+                    global.remove_graph_link(id);
+                }
+            }
+            Action::Add(writes) => {
+                for (rule, channel) in writes {
+                    global.add_graph_link(port, channel, rule);
+                }
+            }
+            Action::Show(link) => return Some(link),
+        }
+
+        return None;
+    }
+
+    let (map, widths) = route_delivery(global, route)?;
+    let (from, to) = route.channels();
+    let channels = map.toggled(from, to, widths);
+
+    match route {
+        api::RouteAddress::Send { bus, port, .. } => {
+            global.set_bus_input_channels(bus, port, channels)
+        }
+        api::RouteAddress::Deliver { bus, port, .. } => {
+            global.set_bus_output_channels(bus, port, channels)
+        }
+        api::RouteAddress::Direct { source, port, .. } => {
+            global.set_port_output_channels(source, port, channels)
+        }
+        api::RouteAddress::Key {
+            host, plugin, port, ..
+        } => {
+            let insertion = global
+                .plugins()
+                .borrow()
+                .chain(host)
+                .iter()
+                .find(|p| p.id == plugin)
+                .map(|p| p.sidechain.insertion)?;
+
+            // Keyed off this port already, so the crossing edits the fold.
+            // Keyed off another, or off none, and it *moves* the key: one
+            // detector has one source, so this crossing is the whole of the new
+            // one. See `Cell::Key`.
+            let channels = if map != ChannelMap::NONE {
+                channels
+            } else if from.is_none() && to.is_none() {
+                ChannelMap::AUTO
+            } else {
+                ChannelMap::NONE.crossed(from, to, widths, true)
+            };
+
+            // Unticking the last cell is how a key is broken. Asked of the
+            // *resolved* map: `AUTO` has no bits set and is the natural fold,
+            // so an unresolved one reads as silence and would break the key the
+            // press had just made.
+            let sidechain = if channels
+                .resolve(widths.0, widths.1)
+                .is_empty(widths.0, widths.1)
+            {
+                Sidechain::NONE
+            } else {
+                Sidechain::new(port, insertion, channels)
+            };
+
+            global.set_plugin_sidechain(host, plugin, sidechain)
+        }
+        api::RouteAddress::Tap {
+            host,
+            plugin,
+            output,
+            port,
+            ..
+        } => global.set_plugin_tap(host, plugin, output, port, channels),
+        api::RouteAddress::Link { .. } => {}
+    }
+
+    None
+}
+
+/// The token a crossing carries in the DOM, which is how a right-click on one
+/// resolves to the control it is.
+fn address(cell: Cell) -> String {
+    api::ControlAddress::Route {
+        route: cell.address(),
+    }
+    .to_string()
+}
+
+/// **What a crossing is called**, which is what it joins: the source, then the
+/// destination. Read wherever a mapping has to say what it moves.
+pub(crate) fn route_label(global: &Global, route: api::RouteAddress) -> String {
+    let ports = global.ports().borrow();
+    let buses = global.buses().borrow();
+
+    let port = |id: PortId| {
+        ports
+            .get(&id)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| id.to_string())
+    };
+
+    let bus = |id: BusId| {
+        buses
+            .get(&id)
+            .map(|b| b.name.clone())
+            .unwrap_or_else(|| id.to_string())
+    };
+
+    let host = |host: ChainHost| match host {
+        ChainHost::Port { id } => port(id),
+        ChainHost::Bus { id } => bus(id),
+    };
+
+    let (from, to) = match route {
+        api::RouteAddress::Send { bus: b, port: p, .. } => (port(p), bus(b)),
+        api::RouteAddress::Deliver { bus: b, port: p, .. } => (bus(b), port(p)),
+        api::RouteAddress::Direct { source, port: p, .. } => (port(source), port(p)),
+        api::RouteAddress::Key {
+            host: h, port: p, ..
+        } => (port(p), host(h)),
+        api::RouteAddress::Tap {
+            host: h, port: p, ..
+        } => (host(h), port(p)),
+        api::RouteAddress::Link { row, port: p, .. } => {
+            let nodes = global.graph_nodes().borrow();
+            let graph_ports = global.graph_ports().borrow();
+
+            let out = match row {
+                api::Endpoints::Node { id } => {
+                    nodes.get(&id).and_then(|node| node.name()).map(str::to_owned)
+                }
+                api::Endpoints::Port { id } => graph_ports.get(&id).map(|gp| gp.label().to_owned()),
+            };
+
+            (out.unwrap_or_else(|| row.to_string()), port(p))
+        }
+    };
+
+    format!("{from} -> {to}")
+}
+
 pub(crate) enum Msg {
     SetL10n(L10n),
     SetOpenWindows(OpenWindows),
@@ -955,221 +1331,25 @@ impl Component for Routing {
             // What the assignment *is* is read here rather than carried here:
             // the press names its cell, and the map it edits is whatever the
             // model says the moment it arrives. See [`Cell`].
+            // **A press and a mapping reach the same crossing.** What a press
+            // means is `write_route`, which is what a learned mapping goes
+            // through too, so the arithmetic behind a crosspoint is written
+            // once and the two cannot drift.
+            //
+            // The one outcome only a press can act on is a crossing held by a
+            // rule wider than itself: it is not unticked here, it is taken to
+            // the rules window, opened on the rule that answers for it.
             Msg::Toggle(cell) => {
-                let buses = self.global.buses().borrow();
-                let ports = self.global.ports().borrow();
+                let route = cell.address();
 
-                // **A crossing with the machine is not an assignment**, so it
-                // is resolved before any of the maps below are asked: what it
-                // holds is a rule over what a device publishes, and what a
-                // press on it means is read off the graph at the moment of the
-                // press; see `graph::action`.
-                if let Cell::Link { row, port, channel } = cell {
-                    let Some(direction) = ports.get(&port).map(|p| p.direction) else {
-                        return false;
-                    };
-
-                    let channels = ports.get(&port).map_or(1, |p| p.kind.channels());
-
-                    let graph_ports = self.global.graph_ports().borrow();
-                    let graph_nodes = self.global.graph_nodes().borrow();
-                    let graph_links = self.global.graph_links().borrow();
-                    let foreign = self.global.foreign_links().borrow();
-
-                    let acted = graph::action(
-                        &graph_ports,
-                        &graph_nodes,
-                        &graph_links,
-                        &foreign,
-                        row,
-                        direction,
-                        port,
-                        channel,
-                        channels,
-                    );
-
-                    drop(graph_ports);
-                    drop(graph_nodes);
-                    drop(graph_links);
-                    drop(foreign);
-                    drop(buses);
-                    drop(ports);
-
-                    match acted {
-                        Some(Action::Remove(ids)) => {
-                            for id in ids {
-                                self.global.remove_graph_link(id);
-                            }
-                        }
-                        // The rule that made this connection names other ports
-                        // too, so it is not undone by unticking one of them.
-                        // The rules window is where that is done.
-                        Some(Action::Show(link)) => {
-                            self.open_windows
-                                .show(WindowKind::Rules(RulesFilter::Link(link)));
-
-                            return false;
-                        }
-                        Some(Action::Add(writes)) => {
-                            for (rule, channel) in writes {
-                                self.global.add_graph_link(port, channel, rule);
-                            }
-                        }
-                        None => return false,
-                    }
-
-                    return true;
-                }
-
-                // A direct out joins two ports, so it is resolved on its own
-                // rather than through the bus the other two share.
-                if let Cell::Direct {
-                    source,
-                    port,
-                    from,
-                    to,
-                } = cell
-                {
-                    let (Some(source), Some(port)) = (ports.get(&source), ports.get(&port)) else {
-                        return false;
-                    };
-
-                    let widths = (source.kind.channels(), port.kind.channels());
-                    let channels = toggled(source.direct_delivery(port), from, to, widths);
-                    let (source_id, port_id) = (source.id, port.id);
-
-                    drop(buses);
-                    drop(ports);
-
-                    self.global
-                        .set_port_output_channels(source_id, port_id, channels);
-                    return true;
-                }
-
-                // An effect's two sides are resolved on their own too: a key
-                // names a plugin and a port, and a tap names a plugin's output
-                // and a port, so neither has a bus to be read through.
-                if let Cell::Key {
-                    host,
-                    plugin,
-                    port,
-                    from,
-                    to,
-                } = cell
-                {
-                    let (Some(source), Some(effect)) =
-                        (ports.get(&port), self.effect_of(host, plugin))
-                    else {
-                        return false;
-                    };
-
-                    let width = source.kind.channels();
-                    let widths = (width, effect.width);
-
-                    drop(buses);
-                    drop(ports);
-
-                    // Keyed off this port already, so the tick edits the fold.
-                    // Keyed off another, or not at all, and the tick *moves* the
-                    // key: one detector has one source, so this cell is the
-                    // whole of the new one. See `Cell::Key`.
-                    let channels = if effect.sidechain.port == port {
-                        toggled(
-                            effect.sidechain.channels.resolve(width, effect.width),
-                            from,
-                            to,
-                            widths,
-                        )
-                    } else if from.is_none() && to.is_none() {
-                        ChannelMap::AUTO
-                    } else {
-                        ChannelMap::NONE.crossed(from, to, widths, true)
-                    };
-
-                    // Unticking the last cell is how a key is broken, exactly as
-                    // it is for every other route here. Asked of the *resolved*
-                    // map: `AUTO` has no bits set and is the natural fold, so an
-                    // unresolved one reads as silence and would break the key
-                    // the press had just made.
-                    let sidechain = if channels
-                        .resolve(width, effect.width)
-                        .is_empty(width, effect.width)
-                    {
-                        Sidechain::NONE
-                    } else {
-                        Sidechain::new(port, effect.sidechain.insertion, channels)
-                    };
-
-                    self.global.set_plugin_sidechain(host, plugin, sidechain);
-                    return true;
-                }
-
-                if let Cell::Tap {
-                    host,
-                    plugin,
-                    output,
-                    port,
-                    from,
-                    to,
-                } = cell
-                {
-                    let (Some(to_port), Some(effect)) =
-                        (ports.get(&port), self.effect_of(host, plugin))
-                    else {
-                        return false;
-                    };
-
-                    let widths = (effect.width, to_port.kind.channels());
-
-                    drop(buses);
-                    drop(ports);
-
-                    let shown = tap_delivery(&effect, output, port, widths.1);
-                    let channels = toggled(shown, from, to, widths);
-
-                    self.global
-                        .set_plugin_tap(host, plugin, output, port, channels);
-                    return true;
-                }
-
-                let (bus, port) = match cell {
-                    Cell::Input { bus, port, .. } | Cell::Output { bus, port, .. } => (bus, port),
-                    _ => return false,
-                };
-
-                let (Some(bus), Some(port)) = (buses.get(&bus), ports.get(&port)) else {
+                let Some(on) = route_on(&self.global, route) else {
                     return false;
                 };
 
-                let (shown, widths) = match cell {
-                    Cell::Input { .. } => (
-                        bus.input_delivery(port),
-                        (port.kind.channels(), bus.kind.channels()),
-                    ),
-                    _ => (
-                        bus.output_delivery(port),
-                        (bus.kind.channels(), port.kind.channels()),
-                    ),
-                };
-
-                let (from, to) = match cell {
-                    Cell::Input { from, to, .. } | Cell::Output { from, to, .. } => (from, to),
-                    _ => return false,
-                };
-
-                let channels = toggled(shown, from, to, widths);
-                let (bus_id, port_id) = (bus.id, port.id);
-
-                drop(buses);
-                drop(ports);
-
-                match cell {
-                    Cell::Input { .. } => self
-                        .global
-                        .set_bus_input_channels(bus_id, port_id, channels),
-                    _ => self
-                        .global
-                        .set_bus_output_channels(bus_id, port_id, channels),
+                if let Some(link) = write_route(&self.global, route, !on) {
+                    self.open_windows
+                        .show(WindowKind::Rules(RulesFilter::Link(link)));
+                    return false;
                 }
 
                 true
@@ -1950,6 +2130,11 @@ impl Routing {
     }
 
     /// One crosspoint: the route it makes, or the grey saying there is none.
+    ///
+    /// **The crossing carries its address**, which is what puts it under MIDI
+    /// learn. It goes on the cell rather than on the  inside it for the
+    /// reason the surface puts one on its own cell: the menu walks up from
+    /// wherever the pointer was, and the grey of a void is part of the cell too.
     #[allow(clippy::too_many_arguments)]
     fn tick(
         &self,
@@ -1977,7 +2162,11 @@ impl Routing {
                 let unadopted = matches!(held, Linked::Foreign);
 
                 html! {
-                    <section class="matrix-cell route" data-test={cell.test()}>
+                    <section
+                        class="matrix-cell route"
+                        data-test={cell.test()}
+                        data-control={address(cell)}
+                    >
                         <Toggle
                             {checked}
                             {by_rule}
@@ -1990,7 +2179,11 @@ impl Routing {
                 let checked = self.ticked(cell, from, to, ports, buses, effects);
 
                 html! {
-                    <section class="matrix-cell route" data-test={cell.test()}>
+                    <section
+                        class="matrix-cell route"
+                        data-test={cell.test()}
+                        data-control={address(cell)}
+                    >
                         <Toggle {checked} onclick={self.press(ctx, cell)} />
                     </section>
                 }
@@ -2377,6 +2570,14 @@ impl Routing {
             Msg::ToggleInChain(host, plugin)
         });
 
+        // The same switch the strip's chain slot and the effects editor carry,
+        // so an effect's power is one control wherever it is drawn.
+        let engaged = api::ControlAddress::Plugin {
+            host,
+            plugin,
+            control: api::PluginControl::Enabled,
+        };
+
         let title = self.l10n.msg(
             if enabled {
                 "strip-chain-slot-engaged"
@@ -2400,6 +2601,7 @@ impl Routing {
                     type="button"
                     class="chain-power icon power"
                     data-test="routing-power"
+                    data-control={engaged.to_string()}
                     aria-pressed={enabled.to_string()}
                     onclick={power}
                 />

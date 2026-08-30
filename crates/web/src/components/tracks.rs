@@ -14,8 +14,8 @@ use musli_web::web03::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Block, GridMenu, Readout, Rotary, Swatch, TextInput, TransportBar, Waveform, insertion_toggle,
-    row, tap_glyph, timecode,
+    Block, ControlAddress, GridMenu, Readout, Rotary, Swatch, TextInput, TransportBar, Waveform,
+    insertion_toggle, row, tap_glyph, timecode,
 };
 use crate::gain;
 use crate::l10n::{L10n, args};
@@ -3755,9 +3755,19 @@ impl Tracks {
         );
 
         // The same circle the strip's arm and the transport wear.
+        //
+        // **The three carry their addresses**, which is what puts a lane under
+        // MIDI learn: arming the lane you are about to play is the press that
+        // most wants to be a button under a hand rather than a pointer.
+        let at = |control| ControlAddress::Track {
+            track: track_id,
+            control,
+        };
+
         let arm = Block::new("record", "arm", self.l10n.text("tracks-arm"))
             .icon("record-circle")
             .pressed(track.armed)
+            .address(at(api::TrackControl::Arm), &self.global)
             .onclick(link.callback(move |_: MouseEvent| Msg::ToggleArm(track_id)));
 
         // Mute and solo are the lane's own and are about the takes; neither
@@ -3768,6 +3778,7 @@ impl Tracks {
             Block::new("mute", "mute", self.l10n.text("tracks-mute"))
                 .body(html! { { self.l10n.text("strip-mute-label") } })
                 .pressed(track.muted)
+                .address(at(api::TrackControl::Mute), &self.global)
                 .onclick(link.callback(move |_: MouseEvent| Msg::ToggleMute(track_id))),
         );
 
@@ -3775,6 +3786,7 @@ impl Tracks {
             Block::new("solo", "solo", self.l10n.text("tracks-solo"))
                 .body(html! { { self.l10n.text("strip-solo-label") } })
                 .pressed(track.soloed)
+                .address(at(api::TrackControl::Solo), &self.global)
                 .onclick(link.callback(move |_: MouseEvent| Msg::ToggleSolo(track_id))),
         );
 
@@ -3999,6 +4011,7 @@ impl Tracks {
                                 // A thousand steps is too fine to aim a wheel with,
                                 // so a notch is a hundredth of the throw.
                                 step={10}
+                                address={at(api::TrackControl::Gain)}
                                 onchange={ongain} />
                         </div>
                     } else {
@@ -4654,12 +4667,20 @@ impl Tracks {
         let track_id = track.id;
         let icon = |name: &'static str| html! { <span class={classes!("icon", name)} /> };
 
+        let at = |control| ControlAddress::Track {
+            track: track_id,
+            control,
+        };
+
         // Literally the head's own three: same element, tint, pressed state and
-        // order, so what is learned here is where to press on the head.
+        // order, so what is learned here is where to press on the head. The
+        // address comes with them, so the menu copy can be right-clicked to
+        // learn exactly as the head can.
         let mute = Some(
             Block::new("mute", "lane-menu-mute", self.l10n.text("tracks-mute"))
                 .body(html! { { self.l10n.text("strip-mute-label") } })
                 .pressed(track.muted)
+                .address(at(api::TrackControl::Mute), &self.global)
                 .onclick(link.callback(move |_: MouseEvent| Msg::ToggleMute(track_id))),
         );
 
@@ -4667,12 +4688,14 @@ impl Tracks {
             Block::new("solo", "lane-menu-solo", self.l10n.text("tracks-solo"))
                 .body(html! { { self.l10n.text("strip-solo-label") } })
                 .pressed(track.soloed)
+                .address(at(api::TrackControl::Solo), &self.global)
                 .onclick(link.callback(move |_: MouseEvent| Msg::ToggleSolo(track_id))),
         );
 
         let arm = Block::new("record", "lane-menu-arm", self.l10n.text("tracks-arm"))
             .icon("record-circle")
             .pressed(track.armed)
+            .address(at(api::TrackControl::Arm), &self.global)
             .onclick(link.callback(move |_: MouseEvent| Msg::ToggleArm(track_id)));
 
         let ongain = link.callback(move |knob: i32| {
@@ -4740,6 +4763,7 @@ impl Tracks {
                             max={gain::FADER_MAX as i32}
                             detent={gain::UNARY as i32}
                             step={10}
+                            address={at(api::TrackControl::Gain)}
                             onchange={ongain} />
                     </div>
                 }
