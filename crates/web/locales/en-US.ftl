@@ -1678,8 +1678,8 @@ logs-folder-hint = Show the log files in a file browser, on the machine the serv
 ##
 ## Two halves: what every source is doing now, and every message it has sent.
 
-midi-monitor-hint = Every MIDI message this desk is listening to, and what each controller is doing now.
-midi-monitor-hint-detail = Grouped by the device it came from. The table is where each control stands; the list under it is the messages themselves, as they arrived. A knob that does nothing here is a knob livemix is not hearing at all, which is a different fault from one nothing is mapped to. This is the controllers only. A device in the Port role is a channel of the desk rather than something livemix listens to, so what it plays is mixed and none of it appears here however well it is working. To see whether a channel is receiving, read the MIDI meter on its own strip.
+midi-monitor-hint = Every MIDI message this desk is listening to, and what each source is doing now.
+midi-monitor-hint-detail = Grouped by the source it came from. The table is where each control stands; the list under it is the messages themselves, as they arrived. A knob that does nothing here is a knob livemix is not hearing at all, which is a different fault from one nothing is mapped to. A controller is here because it owns the port it is heard on. An ordinary MIDI channel is here once somebody watches it, from Watch MIDI on the channel's own strip; until then its traffic is mixed and none of it reaches this window. A watched channel is read as bytes, having no controller to say what its numbers mean.
 # The device list at the head of the traffic window. What is *there*, as
 # against the traffic below it, which is what has *arrived*.
 # The one control for naming a device, used by the settings page and by the
