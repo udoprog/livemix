@@ -318,13 +318,13 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
         driver.wait_count("[data-test='receives']", 1).await?;
         driver
             .wait_count(
-                "[data-test='sends'].unavailable",
+                "[data-test='sends'][disabled]",
                 usize::from(empty == "sends"),
             )
             .await?;
         driver
             .wait_count(
-                "[data-test='receives'].unavailable",
+                "[data-test='receives'][disabled]",
                 usize::from(empty == "receives"),
             )
             .await?;
@@ -1341,9 +1341,20 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
 
     driver.press_nth("[data-test='toolbar-windows']", 0).await?;
 
-    // Three sections, and routing is one of them by itself.
+    // Five sections, each named for what its rows have in common. It was three:
+    // a heading over the desk, a heading over a single row, and a heading over
+    // everything else livemix had.
     driver
-        .wait_texts("menu menu-label", ["Worked on", "Routing", "About livemix"])
+        .wait_texts(
+            "menu menu-label",
+            [
+                "The desk",
+                "Routing",
+                "Control surfaces",
+                "Underneath",
+                "livemix",
+            ],
+        )
         .await?;
 
     // Every row, in the order the sections above put them. Read down, routing
@@ -1360,8 +1371,9 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
     // a row saying "New mixer" is a row with no way back to the mixer built
     // yesterday.
     //
-    // The last section is three answers about livemix itself, in that order:
-    // what it knows, what it stored, and what it has been saying.
+    // *Underneath* is three answers about what is really there, in that order:
+    // what the graph publishes, what livemix stored, and what it has been
+    // saying. The section after it is livemix itself.
     //
     // Help is last and is the one row here that is not a window: there is no
     // panel to open, so nothing marks it and pressing it puts the manual over
@@ -1375,13 +1387,13 @@ pub async fn the_status_bar_opens_every_window_from_one_menu(
                 "Tracks",
                 "Routing",
                 "Rules",
-                "Inspector",
-                "Settings",
-                "Stored settings",
-                "Log",
+                "Controllers",
                 "MIDI mappings",
                 "MIDI traffic",
-                "Controllers",
+                "Inspector",
+                "Stored settings",
+                "Log",
+                "Settings",
                 "Help",
             ],
         )

@@ -641,13 +641,17 @@ pub async fn the_matrix_reaches_the_inspector_by_a_rule(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    // The inspector press stands in the run's own band, so it is scoped the way
-    // `OPEN_NODE` is: both axes draw one, and the four this page is about are
-    // the machine's devices down the side.
-    let inspect = format!(
+    // The inspector is a row of the device's own line menu now, rather than a
+    // press of its own on the head. The ellipsis that opens that menu is what is
+    // scoped the way `OPEN_NODE` is: both axes draw one, and the four this page
+    // is about are the machine's devices down the side. The menu itself is drawn
+    // through the portal, so the row inside it is not under the demo at all.
+    let ellipsis = format!(
         "{MATRIX_DEMO} [data-test='routing-actions'][data-axis='from'][data-kind='device'] \
-         [data-test='routing-inspect']"
+         [data-test='routing-line-menu']"
     );
+
+    let inspect = "[data-test='routing-inspect']";
     let filter = "[data-test='inspector-filter']";
 
     driver.wait_page("page-mix").await?;
@@ -665,10 +669,13 @@ pub async fn the_matrix_reaches_the_inspector_by_a_rule(
         .click()
         .await?;
 
-    // One press per device the demo graph publishes into this side, and the
+    // One menu per device the demo graph publishes into this side, and the
     // first of them is Firefox: the rows are in the order their names read in.
-    driver.wait_count(&inspect, 4).await?;
-    driver.press_nth(&inspect, 0).await?;
+    driver.wait_count(&ellipsis, 4).await?;
+    driver.press_nth(&ellipsis, 0).await?;
+
+    driver.wait_count(inspect, 1).await?;
+    driver.find_one_by(inspect).await?.click().await?;
 
     // The window is the application's, so it is behind the manual until the
     // manual is put away. Reading the manual answers nothing, so it carries no

@@ -711,7 +711,12 @@ pub async fn neither_desk_is_one_flat_sheet(
     const TITLEBAR: &str = ".window-title";
     const CONTROL: &str = "strip [data-test='strip-menu']";
     const MENU: &str = "menu";
-    const MENU_ROW: &str = "menu block.config";
+    // A control standing in the menu, rather than one of the rows above it: the
+    // presses that *open* something are `.menu-item`s now and a menu row has no
+    // ground of its own until it is under the pointer, which is what every menu
+    // in the application does. What still stands on a ground in here is the
+    // controls - polarity, the knobs, the taps.
+    const MENU_ROW: &str = "menu block";
 
     /// The first thing matching, which for a desk full of strips is as good as
     /// any: they are all drawn by the one component.

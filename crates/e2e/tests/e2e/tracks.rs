@@ -862,7 +862,8 @@ pub async fn a_closed_window_leaves_no_callback_behind(
 /// The two tools, and the group they stand in.
 const TOOL_HAND: &str = "[data-test='tool-hand']";
 const TOOL_CUT: &str = "[data-test='tool-cut']";
-const TOOLS_GROUPED: &str = "row > [data-test='tool-hand'] + [data-test='tool-cut']";
+const TOOLS_GROUPED: &str =
+    ".segmented > [data-test='tool-hand'] + [data-test='tool-cut']";
 
 /// **The tools are one group, and exactly one of them is lit.** A mode nothing
 /// on screen names is a window that has stopped answering presses for no reason
