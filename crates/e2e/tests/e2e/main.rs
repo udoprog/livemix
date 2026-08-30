@@ -194,6 +194,7 @@ e2e::harness! {
         an_outputs_two_presses_are_the_mirror_of_an_inputs(graph),
         a_buss_two_presses_stay_inside_the_desk(graph),
         a_wiring_press_asks_the_machine_for_what_this_end_carries(graph),
+        the_edit_window_asks_the_same_two_questions(graph),
     },
     rules::{
         a_rule_can_be_asked_for_again,

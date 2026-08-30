@@ -999,7 +999,10 @@ config-dcas = DCAs
 config-dcas-hint = Click a DCA to put this strip under it or take it back out. A DCA leaves this fader where it is and scales what passes it, and its mute and solo become this strip's.
 config-dca-rides = Riding
 config-dca-rides-hint = The strips this DCA is riding. Click one to take it back out; adding one is done from that strip's own settings.
-config-routes-hint = See routes for this { $noun }
+# The pair the strip's own menu carries, asked of whatever the edit window is
+# aimed at: one question per axis of the matrix.
+config-routes-in-hint = See what feeds this { $noun }
+config-routes-out-hint = See what this { $noun } feeds
 config-remove = Remove
 config-remove-prompt = Remove?
 config-remove-hint = Remove this { $noun } (requires confirmation)

@@ -184,7 +184,7 @@ impl StripTarget {
     /// **The end of the desk this strip's routing presses pin**, or `None` for
     /// a strip with no wiring of its own to show. See [`Wired`].
     #[inline]
-    fn wired(self) -> Option<Wired> {
+    pub(crate) fn wired(self) -> Option<Wired> {
         match self {
             StripTarget::Port(direction, id) => Some(Wired::Port(direction, id)),
             // A send is one port's way into one bus, and the end a hand is
@@ -262,7 +262,7 @@ impl StripTarget {
 /// The two questions are asked of the end and not of the strip, so a route
 /// strip and the port it names open the same pair of windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Wired {
+pub(crate) enum Wired {
     Port(Direction, PortId),
     Bus(BusId),
 }
@@ -280,7 +280,7 @@ impl Wired {
     ///
     /// `signal` is the end's own, and narrows the machine to the half of it
     /// that could carry this: an audio port has no use for the MIDI devices.
-    fn matrix(self, axis: RoutingAxis, signal: Signal) -> RoutingFilter {
+    pub(crate) fn matrix(self, axis: RoutingAxis, signal: Signal) -> RoutingFilter {
         let ports = RoutingKind::Ports(Direction::Input);
         let outputs = RoutingKind::Ports(Direction::Output);
         let carried = RoutingSignal::of(signal);

@@ -2314,3 +2314,62 @@ pub async fn a_wiring_press_asks_the_machine_for_what_this_end_carries(
 
     Ok(())
 }
+
+/// The same two presses in the edit window's titlebar, which is the other place
+/// a port or a bus is asked where it is wired.
+const CONFIG_ROUTES_IN: &str = "[data-test='config-routes-in']";
+const CONFIG_ROUTES_OUT: &str = "[data-test='config-routes-out']";
+
+/// **The edit window asks the same two questions the strip's menu does.**
+///
+/// It carried one press, which opened the port pinned on whichever axis its
+/// direction put it on. Two now, and they are the strip's own: the edit window
+/// is aimed at the same end and has no third reading of the question.
+///
+/// The second press is made with the matrix already up, so this is also the one
+/// test that watches a seed land on a window being retargeted rather than
+/// opened.
+#[tracing::instrument(skip_all)]
+pub async fn the_edit_window_asks_the_same_two_questions(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_midi_ports(driver, 1, 1).await?;
+
+    driver.strip_menu(PORT_MENU_BUTTON, 0, "config").await?;
+
+    driver.wait_count(CONFIG_ROUTES_IN, 1).await?;
+    driver.wait_count(CONFIG_ROUTES_OUT, 1).await?;
+
+    driver.press_nth(CONFIG_ROUTES_IN, 0).await?;
+    driver.wait_count(MATRIX, 1).await?;
+
+    driver.wait_count(TO_CHIP, 1).await?;
+    driver.wait_count(FROM_CHIP, 0).await?;
+
+    driver
+        .wait_until("the machine to be all there is to pick from", async || {
+            let rows = driver.find_all(By::Css(FROM_LINE)).await?.len();
+            let devices = driver.find_all(By::Css(FROM_DEVICE_LINE)).await?.len();
+            Ok(devices > 0 && rows == devices)
+        })
+        .await?;
+
+    switch(driver, FROM_MIDI, true).await?;
+    switch(driver, TO_INPUTS, true).await?;
+
+    // And the other way, onto the window that is already up.
+    driver.press_nth(CONFIG_ROUTES_OUT, 0).await?;
+
+    driver.wait_count(FROM_CHIP, 1).await?;
+    driver.wait_count(TO_CHIP, 0).await?;
+    driver.wait_count(TO_DEVICE_LINE, 0).await?;
+
+    switch(driver, TO_BUSES, true).await?;
+    switch(driver, TO_OUTPUTS, true).await?;
+    switch(driver, TO_MIDI, false).await?;
+    switch(driver, FROM_INPUTS, true).await?;
+
+    Ok(())
+}

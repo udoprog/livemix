@@ -22,7 +22,8 @@ use crate::components::{
     AnalyzerConfig, Attack, Config, ConfigTarget, Confirm, Controllers, Dsp, DspView, FIRST_VIEW,
     Feeding, Flow, Inspector, Logs, MeterConfig, MidiMappings, MidiMonitor, Mix, MixView,
     MixViewId, Plugins, PluginsMode, Raw, Release, Routing, Rta, RtaView, Rules, Section,
-    SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceView, Tracks, nodes,
+    SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceView, Tracks, Wired,
+    nodes,
 };
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
@@ -681,18 +682,6 @@ impl RoutingFilter {
                 to: end,
                 ..Self::default()
             },
-        }
-    }
-
-    /// Everything routed through one bus, which is both sides of it: a bus
-    /// stands on either axis, and a press from outside the matrix asking for
-    /// one is asking what feeds it *and* where it goes. A press on the bus's
-    /// own head asks the narrower question and says which axis it means.
-    pub(crate) fn bus(bus_id: BusId) -> Self {
-        Self {
-            from: RoutingEnd::Bus(bus_id),
-            to: RoutingEnd::Bus(bus_id),
-            ..Self::default()
         }
     }
 
@@ -4722,23 +4711,35 @@ impl WindowManager {
         Some(AttrValue::from(session.name.clone()))
     }
 
-    /// What the edit window's own buttons act on: the routes of whatever it is
-    /// aimed at, and the noun to call it when asking whether to delete it.
-    fn config_actions(&self, target: ConfigTarget) -> Option<(RoutingFilter, AttrValue)> {
+    /// What the edit window's own buttons act on: the end whose wiring it can
+    /// follow, what that end carries, and the noun to call it when asking
+    /// whether to delete it.
+    ///
+    /// The same end a strip's own two presses pin, so the edit window opens the
+    /// same two views rather than a third reading of the question; see
+    /// [`Wired::matrix`].
+    fn config_actions(&self, target: ConfigTarget) -> Option<(Wired, Signal, AttrValue)> {
         match target {
             ConfigTarget::Port(port_id) => {
                 let ports = self.global.ports().borrow();
-                let direction = ports.get(&port_id)?.direction;
+                let port = ports.get(&port_id)?;
 
                 Some((
-                    RoutingFilter::port(direction, port_id),
+                    Wired::Port(port.direction, port_id),
+                    port.signal,
                     self.l10n.text("config-noun-port"),
                 ))
             }
-            ConfigTarget::Bus(bus_id) => Some((
-                RoutingFilter::bus(bus_id),
-                self.l10n.text("config-noun-bus"),
-            )),
+            ConfigTarget::Bus(bus_id) => {
+                let buses = self.global.buses().borrow();
+                let bus = buses.get(&bus_id)?;
+
+                Some((
+                    Wired::Bus(bus_id),
+                    bus.signal,
+                    self.l10n.text("config-noun-bus"),
+                ))
+            }
             // A DCA carries no signal, so it has no routes to show; deleting
             // one is the strip's own danger button. A controller has no line on
             // the matrix of its own, being reached through the port it owns.
@@ -4886,11 +4887,11 @@ impl WindowManager {
             return self.clear_filter(ctx, id, whole);
         }
 
-        // The edit window's two acts that are not edits: following the strip to
-        // its routes, and deleting it.
+        // The edit window's acts that are not edits: following the strip to its
+        // wiring, either way along it, and deleting it.
         if id == WindowKind::Config
             && let Some(target) = self.config_aim()
-            && let Some((routes, noun)) = self.config_actions(target)
+            && let Some((wired, signal, noun)) = self.config_actions(target)
         {
             // The same [`Confirm`] every other removal puts up.
             let confirm = self.confirm_remove.then(|| {
@@ -4910,21 +4911,39 @@ impl WindowManager {
                 }
             });
 
-            return html! {
-                <>
+            // The same pair the strip's own menu carries, wearing the same two
+            // arrows in the same order: what feeds this, and what it feeds.
+            let wiring = |axis: RoutingAxis, test, hint, icon| {
+                let routes = wired.matrix(axis, signal);
+
+                html! {
                     <span
                         class="window-btn"
-                        title={self.l10n.msg(
-                            "config-routes-hint",
-                            &args([("noun", noun.as_str())]),
-                        )}
-                        data-test="config-routes"
+                        title={self.l10n.msg(hint, &args([("noun", noun.as_str())]))}
+                        data-test={test}
                         onclick={link.callback(move |_: MouseEvent| {
                             Msg::Press(WindowKind::Routing(routes), Press::Show)
                         })}
                     >
-                        <span class={classes!("icon", WindowKind::Routing(routes).icon())} />
+                        <span class={classes!("icon", icon)} />
                     </span>
+                }
+            };
+
+            return html! {
+                <>
+                    {wiring(
+                        RoutingAxis::To,
+                        "config-routes-in",
+                        "config-routes-in-hint",
+                        "arrow-right-end-on-rectangle",
+                    )}
+                    {wiring(
+                        RoutingAxis::From,
+                        "config-routes-out",
+                        "config-routes-out-hint",
+                        "arrow-right-start-on-rectangle",
+                    )}
                     <span
                         ref={self.remove_anchor.clone()}
                         class={classes!("window-btn", self.confirm_remove.then_some("active"))}

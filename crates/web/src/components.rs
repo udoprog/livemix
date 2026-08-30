@@ -1,5 +1,5 @@
 mod strip;
-pub(crate) use self::strip::{Flow, Strip, StripTarget};
+pub(crate) use self::strip::{Flow, Strip, StripTarget, Wired};
 
 mod rotary;
 pub(crate) use self::rotary::{Readout, Rotary};
