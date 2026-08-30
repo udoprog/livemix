@@ -687,36 +687,21 @@ span.tracks-name {
 // and only the first column — the timeline beside it has nothing to show for a
 // lane that does not exist.
 //
-// A ghost: an outline rather than a fill, because it is not a lane yet. It fills
-// in under the pointer, which is the whole of what says it can be pressed.
+// A ghost: an outline rather than a fill, because it is not a lane yet.
+//
+// **It used to be the odd one out.** It drew its own dashes with a different
+// border colour, its own hint colour and its own hover, and on hover it set
+// `border-style: solid` — the one thing the other three ghosts spell out as
+// wrong, because an outline that stops being dashed under the pointer stops
+// saying a lane could go here. It shares `ghost-add` now and cannot drift again.
 .tracks-add {
-    grid-column: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    @include ghost-add(1.25em);
 
+    grid-column: 1;
     min-height: $input-height * 1.5;
     margin: $padding-sm;
     padding: 0;
-
-    background: transparent;
-    border: 1px dashed $border-color;
     border-radius: $border-radius;
-    color: $hint-color;
-    cursor: pointer;
-
-    > .icon {
-        height: 1.25em;
-    }
-
-    &:hover,
-    &:focus-visible {
-        background: $hover-background-color;
-        border-color: $primary-color;
-        border-style: solid;
-        color: $text-color;
-        outline: none;
-    }
 }
 
 // The seam between the heads and the timelines, along a head's right edge.

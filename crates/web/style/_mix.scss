@@ -404,36 +404,19 @@ page {
 // strip would. It is outlined rather than filled so it reads as somewhere a
 // strip could go rather than as a strip that is already there.
 add-strip {
-    display: flex;
+    @include ghost-add(1.5em);
+
+    // A column rather than a row: this one carries a word under its glyph, where
+    // the others are a glyph alone.
     flex-direction: column;
-    align-items: center;
-    justify-content: center;
     gap: $padding;
 
     width: $strip-width;
     min-height: 6em;
 
     border-radius: $border-radius;
-    color: theme.sink($text-color, 20%);
     font-size: $font-size-sm;
-    cursor: pointer;
     user-select: none;
-
-    @include dashed-ring(theme.fade($text-color, 60%));
-
-    .icon {
-        height: 1.5em;
-        --icon-color: currentColor;
-    }
-
-    // Lit by what it says and by a wash behind it, not by its outline hardening
-    // from dashed to solid: the dashes are what say a strip could *go* here
-    // rather than that one already has, and a slot that stops being dashed under
-    // the pointer is a slot that stops saying so at the moment it is aimed at.
-    &:hover {
-        background: rgba($primary-color, 0.12);
-        color: $primary-color;
-    }
 }
 
 // A level, drawn as a ladder of rungs lit from the bottom.

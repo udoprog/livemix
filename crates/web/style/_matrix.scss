@@ -582,8 +582,7 @@ run-name > .name {
 // not a name and has no length to line up, and left to `flex-end` its glyph sat
 // on the bottom edge of a cell as tall as the longest band in the header.
 .matrix-cell.matrix-ghost {
-    align-items: center;
-    justify-content: center;
+    @include ghost-add;
 
     // **A press, so it is sized as one.** It spans the whole heading of its axis
     // now, which is as wide as the names beside it and no wider - and a matrix
@@ -593,26 +592,7 @@ run-name > .name {
     min-block-size: $input-height;
 
     padding: $padding-xs;
-    border: 0;
     border-radius: $border-radius-sm;
-    background: none;
-    color: theme.sink($text-color, 20%);
-    cursor: pointer;
-
-    @include dashed-ring(theme.fade($text-color, 60%));
-
-    // Lit by a wash rather than by its outline hardening from dashed to solid:
-    // an outline that stops being dashed under the pointer stops saying "a line
-    // could go here" at the moment it is aimed at.
-    &:hover {
-        background: rgba($primary-color, 0.12);
-        color: $primary-color;
-    }
-
-    .icon {
-        --icon-color: currentColor;
-        height: 1em;
-    }
 }
 
 // A crosspoint the model has no route for: a bus into a bus, an effect's output

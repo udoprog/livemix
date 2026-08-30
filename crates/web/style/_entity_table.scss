@@ -50,48 +50,16 @@
     gap: $text-gap-sm;
 }
 
-// Where the next row goes.
-//
-// **Drawn as the place rather than as a press somewhere else that says a row
-// will appear**, which is the rule `add-strip` follows at the end of the
-// mixer's run and `.chip-dashed` in a run of chips: dashes say a thing could
-// *go* here, so they go where it would go. A button in a heading has to be read
-// to find out what it does to the list under it.
+// Where the next row goes. The look is `ghost-add`'s, shared with every other
+// ghost on the desk; what is here is only what makes it a *row*.
 //
 // Across the whole width, because that is the row it stands in for.
 .entity-ghost {
+    @include ghost-add;
+
     grid-column: 1 / -1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-
     padding: $padding-xs;
-    border: 0;
     border-radius: $border-radius-sm;
-    background: none;
-    color: theme.sink($text-color, 20%);
-    cursor: pointer;
-
-    @include dashed-ring(theme.fade($text-color, 60%));
-
-    // Lit by a wash rather than by its outline hardening from dashed to solid,
-    // for the reason `add-strip` gives: an outline that stops being dashed under
-    // the pointer is one that stops saying "a row could go here" at the moment
-    // it is aimed at.
-    &:hover {
-        background: rgba($primary-color, 0.12);
-        color: $primary-color;
-    }
-
-    // **A height, or there is no plus.** `.icon` is `height: 100%` and sized
-    // entirely by what holds it (`_icons.scss`), and a flex item's percentage
-    // height against an auto-height line resolves to nothing — so a ghost that
-    // only set the colour drew a dashed strip with an invisible glyph in it.
-    // The same 1em `.matrix-ghost` gives its own.
-    .icon {
-        --icon-color: currentColor;
-        height: 1em;
-    }
 }
 
 // What stands where the rows would, in a table with nothing in it yet. Across

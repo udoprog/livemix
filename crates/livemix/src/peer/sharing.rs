@@ -574,7 +574,10 @@ mod tests {
         // Put the fader somewhere that is not where it ships, so what is
         // asserted below is a move and not the default.
         here.apply_control(control, 500);
-        assert_eq!(here.ports().lock()[&port].state.gain, 0.25);
+        assert_eq!(
+            here.ports().lock()[&port].state.gain,
+            api::fader::to_gain(500, api::fader::FADER_STEPS)
+        );
 
         // **The first message drives.** A learned mapping takes over at once
         // (`Takeover::Now`), so a knob in another room moves this fader from the
@@ -584,7 +587,7 @@ mod tests {
         turn(127);
         assert_eq!(
             here.ports().lock()[&port].state.gain,
-            1.0,
+            api::fader::to_gain(api::fader::FADER_MAX, api::fader::FADER_STEPS),
             "the fader did not follow the knob"
         );
 

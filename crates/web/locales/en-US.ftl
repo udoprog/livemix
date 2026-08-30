@@ -335,8 +335,10 @@ control-record-hint = Whether this strip is armed for recording. It has no state
 control-param-hint = A parameter of an effect in this strip's chain. What its travel means is the plugin's, and is read from the live plugin rather than from a copy, since two plugins spell a key the same and mean different ranges by it.
 control-add-to = Add to { $name }
 control-add-to-new = Add to a new controller
+control-add-to-new-hint = Make a controller and put this control on it.
 control-remove-from = Remove from { $name }
 control-reset = Reset to default
+control-reset-hint = Put this control back where it starts.
 control-copy-address = Copy address
 # Arming, and the same button once it is armed. Learning waits for a control
 # controller to send something and binds that to this control; it times out on its
@@ -371,17 +373,35 @@ control-crossing-hint = One crossing of the routing matrix, which is on or off. 
 # row: two knobs bound to one fader is what somebody opens the window to find.
 # Handing the range strip over to be edited, and giving it back. A range is only
 # offered where the control has a travel and something is mapped to it.
-control-midi-range = Edit range
-control-midi-range-done = Done editing range
+control-midi-range = Range
+control-midi-range-hint = Choose how much of this control a mapping reaches, on the strip beside it.
+control-midi-range-done = Done
+control-midi-range-done-hint = Stop editing the range and give the wheel back to the control.
 # The strip itself, in the two states it has.
 midi-range-hint = How much of this control a MIDI mapping reaches. Right-click the control and choose Edit range to change it.
 midi-range-editing-hint = Scroll either half to move that end, drag with the middle button to slide the whole range, and click anywhere else when you are done.
 control-midi-mappings = { $count ->
-    [one] MIDI mapping
-   *[other] { $count } MIDI mappings
+    [one] Mapping
+   *[other] { $count } mappings
 }
-control-midi-learn = MIDI learn
-control-midi-learn-cancel = Stop MIDI learn
+control-midi-mappings-hint = Open the mappings window and read what already moves this control.
+control-midi-learn = Learn
+control-midi-learn-hint = Wait for a controller to send something, and bind whatever arrives to this control.
+control-midi-learn-cancel = Stop
+control-midi-learn-cancel-hint = Stop waiting, and leave this control bound to whatever it was.
+# The heading the MIDI rows sit under, which is what lets each of them drop the
+# word from its own label.
+control-midi = MIDI
+# Clearing takes every mapping on this control rather than one of them, so it
+# asks first the way the mappings window does.
+control-midi-clear = Clear
+control-midi-clear-hint = Forget every mapping that moves this control.
+control-midi-clear-prompt = Forget what moves this control?
+control-midi-clear-cost = { $count ->
+    [one] Its mapping is forgotten and the control stops answering the controller.
+   *[other] All { $count } of its mappings are forgotten and the control stops answering the controller.
+}
+control-midi-clear-action = Clear
 # What a cell draws the control as. "Default" is not a seventh kind: it clears
 # the cell's own choice, so the control goes back to answering for itself.
 control-widget-default = Default
@@ -1249,8 +1269,8 @@ toolbar-midi = Show every MIDI mapping: which knob moves which control
 toolbar-midi-monitor = Show what the controllers are actually sending, as they send it
 toolbar-controllers = Set up the controllers this desk answers to
 # The mapping window. What a row says, and the two fields it lets you correct.
-midi-mappings-hint = Every MIDI mapping this desk holds.
-midi-mappings-hint-detail = To add one, right-click the control you want moved, choose MIDI learn, and move the knob you want it on. Learning binds a control to whatever a controller sends next and never says which message it picked. This is where that can be read, where a mapping that answers to the wrong knob can be cleared, and where one can be told what to listen for by hand instead.
+midi-mappings-hint = To add one, right-click the control you want moved and choose MIDI learn.
+midi-mappings-hint-detail = Move the knob you want it on and it is bound. Learning takes whatever a controller sends next and never says which message it picked. This is where that can be read, where a mapping that answers to the wrong knob can be cleared, and where one can be told what to listen for by hand instead.
 midi-mappings-empty = Nothing is mapped yet. Right-click a control and choose MIDI learn, then move the knob you want it on.
 # A person's channel numbers start at one. Livemix's start at zero, because that
 # is what is on the wire; this is the one place the two are reconciled, and it is
@@ -1286,7 +1306,8 @@ midi-mode-relative-offset-hint = For a knob that turns forever. It rests at 64 a
 # Only offered where the control has a travel to catch up across. Both of these
 # are answers to the same question: the controller and the mix disagree about where
 # the control is, and something has to give.
-midi-takeover = When the fader and the mix disagree
+midi-takeover = Takeover
+midi-takeover-hint = What happens when the fader on the controller and the level in the mix disagree, which they do the moment a mapping is made or a mix is loaded.
 midi-takeover-now = Take over now, so the mix jumps to where the fader is
 midi-takeover-pickup = Wait to catch up, so the fader does nothing until it passes the mix
 midi-takeover-scale = Close the gap, so the two move together until they meet
@@ -1340,7 +1361,7 @@ window-midi = MIDI mappings
 window-midi-mapping = MIDI mapping
 window-midi-monitor = MIDI traffic
 window-controllers = Controllers
-controllers-hint = The controllers this desk answers to.
+controllers-hint = A controller is named here, then patched to the hardware it stands for.
 controllers-hint-detail = A controller owns its ports: making one gives it a MIDI input its controls arrive on, and switching feedback on gives it an output livemix answers through. Nobody makes those ports and nobody names them. Patch a controller to the hardware it stands for on the Inputs page, where it appears under its own name, and on the Outputs page once it has feedback.
 controllers-local = On this desk
 controllers-local-hint = Add a controller, name it, and join MIDI ports to its two sides. A controller can be set up before its hardware is plugged in, since it is named rather than found.
@@ -1510,8 +1531,10 @@ midi-mcu-group-navigation = Navigation
 midi-mcu-strip = { $kind } { $strip }
 midi-mcu-master = Master { $kind }
 midi-mcu-master-strip = Master
-midi-trigger-mcu-group = Which part of the controller
-midi-trigger-mcu-kind = Which control on the controller
+midi-trigger-mcu-group = Block
+midi-trigger-mcu-group-hint = Which part of the controller this listens to: the strips, the transport, or the keys beside them.
+midi-trigger-mcu-kind = Control
+midi-trigger-mcu-kind-hint = Which control on that part of the controller. Named rather than numbered, because on an MCU surface the assignment is the protocol's.
 midi-trigger-mcu-strip = Which strip it is on
 routing-add = What goes here
 routing-add-input = Input

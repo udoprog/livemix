@@ -1061,7 +1061,10 @@ mod tests {
         // Put the fader somewhere that is not where it ships, so what is
         // asserted below is a move and not the default.
         state.apply_control(control, 500);
-        assert_eq!(state.ports().lock()[&port].state.gain, 0.25);
+        assert_eq!(
+            state.ports().lock()[&port].state.gain,
+            api::fader::to_gain(500, api::fader::FADER_STEPS)
+        );
 
         // The knob is at the top and the fader is half way, so the first message
         // moves nothing — a knob untouched since the mapping was made says where

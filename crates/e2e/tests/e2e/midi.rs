@@ -115,6 +115,100 @@ pub async fn a_learned_control_ends_up_mapped(
     Ok(())
 }
 
+/// The row that forgets every mapping on a control, and the question it asks
+/// before it does.
+const CONTROL_CLEAR: &str = "[data-test='control-midi-clear']";
+const CONTROL_CLEAR_CONFIRM: &str = "[data-test='control-midi-clear-confirm']";
+
+/// **A control's mappings are cleared from the control's own menu**, and the
+/// press asks first.
+///
+/// The clear existed only in the mappings window, which had to be found before
+/// a mapping could be undone -- and it clears one mapping at a time, where this
+/// takes every mapping on the control at one press. That is the reason it asks:
+/// a control can answer to more than one knob.
+///
+/// **The rows are counted before and after rather than just at the end.** A
+/// clear that never ran and a clear that ran against nothing both leave an empty
+/// table, and only the count before tells them apart.
+#[tracing::instrument(skip_all)]
+pub async fn a_controls_mappings_are_cleared_from_its_own_menu(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    let before_strips = driver.find_all(By::Css(PORT_STRIP)).await?.len();
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIP, before_strips + 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // **Looked up again each time rather than held.** Opening a window and
+    // closing a menu both redraw the mixer under them, and an element handle
+    // taken before that is stale by the time it is pressed -- which is what this
+    // test failed on first, with `Element is stale` and nothing about which
+    // press.
+    let aim = async || {
+        let mutes = driver.find_all(By::Css(PORT_MUTE)).await?;
+
+        mutes
+            .get(before_strips)
+            .context("the strip this test made had no mute")?
+            .context_click()
+            .await?;
+
+        driver.wait_count(MENU, 1).await
+    };
+
+    // Learned first, because there is nothing to clear otherwise -- and the row
+    // is not offered at all until something is mapped.
+    aim().await?;
+    driver.wait_count(CONTROL_CLEAR, 0).await?;
+    driver.find_one_by(CONTROL_LEARN).await?.click().await?;
+    driver.wait_count(LEARNING, 1).await?;
+
+    session.send_midi(Session::KEYS, &[0xb0, 7, 64]).await?;
+    driver.wait_count(LEARNING, 0).await?;
+
+    // **The menu is the evidence, not the mappings window.** Opening that window
+    // puts it over the mixer and the strips go with it, so a test that opened it
+    // here could not find its own mute again afterwards -- which is how this
+    // failed on its second run. The row is offered only where something is
+    // mapped, so its presence says the learn landed.
+    driver.close_menu().await?;
+    aim().await?;
+    driver.wait_count(CONTROL_CLEAR, 1).await?;
+
+    // Which asks rather than answering: the press arms the question.
+    driver.find_one_by(CONTROL_CLEAR).await?.click().await?;
+    driver.wait_count(CONTROL_CLEAR_CONFIRM, 1).await?;
+    driver
+        .find_one_by(CONTROL_CLEAR_CONFIRM)
+        .await?
+        .click()
+        .await?;
+
+    // **The control stops offering the row**, which is the same test that said
+    // the mapping was there -- so the two readings are the same question asked
+    // twice, once with an answer and once without.
+    driver.close_menu().await?;
+    aim().await?;
+    driver.wait_count(CONTROL_CLEAR, 0).await?;
+
+    // And it is gone from the window that lists them, which is the half the menu
+    // cannot show: the table says it holds nothing rather than merely drawing no
+    // rows. Left until last because this window covers the mixer.
+    driver.close_menu().await?;
+    driver.open_window(MIDI_ENTRY).await?;
+    driver.wait_count(MIDI_WINDOW, 1).await?;
+    driver.wait_count(MIDI_ROW, 0).await?;
+    driver.wait_count(MIDI_EMPTY, 1).await?;
+
+    Ok(())
+}
+
 /// The pair of meters a controller carries, and the two colours that tell them
 /// apart.
 const METERS: &str = "[data-test='controller-meters']";

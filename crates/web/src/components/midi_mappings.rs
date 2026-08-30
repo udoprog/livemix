@@ -418,27 +418,39 @@ impl Component for MidiMappings {
                             onchange={link.callback(move |on| Msg::SetEnabled(id, on))} />
                     </div>
 
+                    // **One run, the way the controllers page draws its row's
+                    // presses.** Two loose buttons here read as two separate
+                    // things to aim at; the same pair on a controller is a
+                    // segmented group, and a row of one kind of table should
+                    // not be built differently from a row of another.
+                    //
+                    // The cog is the settings glyph everywhere on this desk --
+                    // the controllers row uses `cog-6-tooth` for the same act --
+                    // and it was `adjustments-horizontal` here, which reads as
+                    // "levels" and is wanted by the control menu's range row.
                     <div class="entity-actions">
-                        <button
-                            type="button"
-                            class="entity-action entity-action-primary"
-                            title={self.l10n.text("midi-configure-hint")}
-                            data-test="midi-configure"
-                            onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
-                        >
-                            <span class="icon adjustments-horizontal" />
-                        </button>
+                        <div class="segmented">
+                            <button
+                                type="button"
+                                class="btn"
+                                title={self.l10n.text("midi-configure-hint")}
+                                data-test="midi-configure"
+                                onclick={link.callback(move |_: MouseEvent| Msg::Configure(id))}
+                            >
+                                <span class="icon cog-6-tooth" />
+                            </button>
 
-                        <button
-                            ref={armed.then(|| self.clear_anchor.clone()).unwrap_or_default()}
-                            type="button"
-                            class="entity-action"
-                            title={self.l10n.text("midi-clear-hint")}
-                            data-test="midi-clear"
-                            onclick={link.callback(move |_: MouseEvent| Msg::ArmClear(Some(id)))}
-                        >
-                            <span class="icon trash" />
-                        </button>
+                            <button
+                                ref={armed.then(|| self.clear_anchor.clone()).unwrap_or_default()}
+                                type="button"
+                                class="btn"
+                                title={self.l10n.text("midi-clear-hint")}
+                                data-test="midi-clear"
+                                onclick={link.callback(move |_: MouseEvent| Msg::ArmClear(Some(id)))}
+                            >
+                                <span class="icon trash" />
+                            </button>
+                        </div>
                     </div>
 
                     {confirm}

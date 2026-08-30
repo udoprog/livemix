@@ -341,6 +341,7 @@ e2e::harness! {
         a_control_with_no_mapping_offers_only_to_learn,
         the_control_being_learned_is_the_one_that_is_marked,
         a_learned_control_ends_up_mapped(controllers),
+        a_controls_mappings_are_cleared_from_its_own_menu(controllers),
         a_mapping_that_can_never_fire_says_so(controllers),
         a_controller_carries_two_meters(midi),
         a_bridged_keyboard_is_offered_by_its_own_name(graph),

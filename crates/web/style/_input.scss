@@ -349,12 +349,31 @@ input[type='range']::-moz-range-thumb {
 // Headings take `$font-size-xl` from the element (`style.scss`), which is a page
 // title's size — right for a page title and absurd inside a panel, where *On
 // this machine* took two lines of a dock and outweighed everything it was
-// naming. What sets it apart from the fields under it is its weight and its
-// colour, which it already had.
+// naming.
+//
+// **Told apart from the labels under it, which it was not.** Weight and colour
+// were said to be what set it apart, and they are what set it apart from the
+// *controls*; against `.form-label` beside it those three declarations were
+// identical, so a form read as one flat run of bold text with no groups in it.
+// Letter-spacing and a rule beneath are what say "a group starts here" without
+// going back to the page-title size that made *On this machine* take two lines
+// of a dock.
 .form-heading {
-    font-size: $font-size;
+    font-size: $font-size-sm;
     font-weight: bold;
     color: $heading-color;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+
+    padding-bottom: $padding-xs;
+    border-bottom: 1px solid $border-color;
+
+    // Clear of the field above, so the rule reads as the head of what follows
+    // rather than as the foot of what came before. Nothing on the first one:
+    // the form's own padding already stands there.
+    &:not(:first-child) {
+        margin-top: $padding;
+    }
 
     @include helped;
 }

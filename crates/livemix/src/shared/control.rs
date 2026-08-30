@@ -20,8 +20,12 @@ use api::{
 
 use super::SharedState;
 
-/// The full travel of a fader, in the integer steps an address is moved in.
-pub(crate) const FADER_STEPS: u32 = 1000;
+// **There is no `FADER_STEPS` here any more, and that is the point.** A local
+// constant of 1000 sat beside `api::fader::FADER_STEPS` -- which is a *table of
+// curve points*, not a count -- and the collision is most of how a strip's gain
+// came to be read on a scale of its own whose top was unity rather than the top
+// of the travel; see `gain_at`. `api::fader::FADER_MAX` is the top of a fader,
+// and it is the only name for it.
 
 /// Trim runs from -20 dB to +40 dB in tenths of a decibel; see
 /// `web::gain::TRIM_MIN`.
@@ -47,8 +51,8 @@ impl SharedState<'_> {
                     TrackControl::Mute => (i32::from(state.muted), (0, 1)),
                     TrackControl::Solo => (i32::from(state.soloed), (0, 1)),
                     // A lane's own trim, on the travel the knob beside it is
-                    // drawn on -- which is the decibel table in `api::fader`
-                    // rather than the squared curve a strip's fader rides.
+                    // drawn on -- the decibel table in `api::fader`, which a
+                    // strip's fader now rides too.
                     TrackControl::Gain => (
                         api::fader::from_gain(state.gain, api::fader::FADER_STEPS) as i32,
                         (0, api::fader::FADER_MAX as i32),
@@ -80,7 +84,7 @@ impl SharedState<'_> {
         let fader = self.fader_of(target)?;
 
         Some(match control {
-            StripControl::Gain => (position_of(fader.gain), (0, FADER_STEPS as i32)),
+            StripControl::Gain => (position_of(fader.gain), (0, api::fader::FADER_MAX as i32)),
             StripControl::Mute => (i32::from(fader.mute), (0, 1)),
             StripControl::Solo => (i32::from(fader.solo), (0, 1)),
             // These five are read, and reading them is the whole of what a toggle
@@ -747,15 +751,32 @@ fn ordered_links(
     out
 }
 
+/// The decibels a linear gain is, for tests that care where a fader ended up.
+#[cfg(test)]
+fn db_of(gain: f32) -> f32 {
+    20.0 * gain.log10()
+}
+
 /// A fader position as a linear gain.
+///
+/// **The desk's own fader law, which is the one the fader is drawn with.** This
+/// was `(position / 1000)²` and its inverse, a curve of its own whose top --
+/// position 1000 -- is a gain of exactly 1.0, or 0 dBFS. A strip's fader travels
+/// to +10 dB, so on that curve there was no position meaning the top of it and a
+/// mapping could not ask for one however wide its range: a fader that visibly
+/// went further than anything could drive it, topping out a truncation under
+/// unity at -0.1 dB.
+///
+/// A track's gain a few lines up never had this, because it was already asking
+/// `api::fader`. Both ask it now.
 fn gain_at(position: i32) -> f32 {
-    let t = (position.clamp(0, FADER_STEPS as i32) as f32) / FADER_STEPS as f32;
-    t * t
+    let knob = position.clamp(0, api::fader::FADER_MAX as i32) as u32;
+    api::fader::to_gain(knob, api::fader::FADER_STEPS)
 }
 
 /// The inverse of [`gain_at`]: where a linear gain sits on the travel.
 fn position_of(gain: f32) -> i32 {
-    (gain.max(0.0).sqrt() * FADER_STEPS as f32) as i32
+    api::fader::from_gain(gain, api::fader::FADER_STEPS) as i32
 }
 
 /// The inverse of [`trim_to_gain`]: a linear gain as a knob position.
@@ -780,6 +801,87 @@ mod tests {
     use crate::config::Config;
     use crate::shared::Shared;
 
+    /// **A mapping reaches the whole of a strip fader's travel**, which is to
+    /// say the top of it is +10 dB and not unity.
+    ///
+    /// Reported as "you can't map the full range of the fader in MCU mode -- it
+    /// tops out at -0.1dBFS". It was not MCU's: a strip's gain was read on a
+    /// curve of its own, `(position / 1000)²`, whose top is a gain of exactly
+    /// 1.0. There was no position on it meaning +10 dB, so no mapping of any
+    /// width could ask for one, and truncation just under unity is where the
+    /// -0.1 came from.
+    ///
+    /// **Both widths, because the report blamed the wide one.** A 7-bit
+    /// controller and a 14-bit MCU fader must land in the same place at the same
+    /// fraction of their travel; running only one of them would leave the
+    /// accusation untested.
+    #[test]
+    fn a_mapping_reaches_the_top_of_a_strip_fader() {
+        use api::midi_binding::apply_wide;
+        use api::{Grip, MidiMode, Takeover};
+
+        let config = Config::new();
+        let shared = Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let port = *state.ports().lock().keys().next().unwrap();
+
+        let gain = ControlAddress::Strip {
+            strip: ControlStrip::Port {
+                direction: api::Direction::Input,
+                port,
+            },
+            control: StripControl::Gain,
+        };
+
+        let (_, span) = state.control_position(gain).expect("the fader is there");
+
+        // 127 for a raw controller, 16383 for an MCU fader.
+        for full in [127, 16383] {
+            let top = apply_wide(
+                MidiMode::Absolute,
+                Takeover::Now,
+                Grip::Held,
+                full,
+                full,
+                0,
+                span,
+            )
+            .position
+            .expect("a fader pushed to the top moves");
+
+            state.apply_control(gain, top);
+            let held = super::db_of(state.fader_of(gain.target().unwrap()).unwrap().gain);
+
+            assert!(
+                held > 9.0,
+                "a {full}-step mapping at full reached {held:.2} dB, not the top of the travel"
+            );
+
+            // And the other end is silence, so this is a travel and not an
+            // offset.
+            let bottom = apply_wide(
+                MidiMode::Absolute,
+                Takeover::Now,
+                Grip::Held,
+                0,
+                full,
+                top,
+                span,
+            )
+            .position
+            .expect("a fader pulled down moves");
+
+            state.apply_control(gain, bottom);
+            let held = state.fader_of(gain.target().unwrap()).unwrap().gain;
+            assert_eq!(
+                held, 0.0,
+                "a {full}-step mapping at zero did not reach silence"
+            );
+        }
+    }
+
     /// **An address moves the control it names**, which is the whole of what the
     /// server needs from one: a MIDI mapping is a stored token, and a fader
     /// moved on a desk has to move the mix with no browser connected.
@@ -796,18 +898,40 @@ mod tests {
             port,
         };
 
-        // Full travel, which is unity.
+        // **Full travel, which is +10 dB and not unity.** This asserted 1.0
+        // while a strip's gain rode a curve of its own topping out at exactly
+        // unity -- which is the fault that made a mapping unable to reach the
+        // top of a fader at all; see `gain_at`.
         state.apply_control(
             ControlAddress::Strip {
                 strip: target,
                 control: StripControl::Gain,
             },
-            1000,
+            api::fader::FADER_MAX as i32,
         );
-        assert_eq!(state.ports().lock()[&port].state.gain, 1.0);
+        assert!(
+            (super::db_of(state.ports().lock()[&port].state.gain) - 10.0).abs() < 0.05,
+            "the top of the travel is +10 dB"
+        );
 
-        // Half way, which is a quarter of the power: the travel is squared, so a
-        // MIDI fader lands where the one on screen does.
+        // And unity is where the fader law says it is, part way up rather than
+        // at the end.
+        state.apply_control(
+            ControlAddress::Strip {
+                strip: target,
+                control: StripControl::Gain,
+            },
+            api::fader::FADER_UNITY as i32,
+        );
+        assert!(
+            (state.ports().lock()[&port].state.gain - 1.0).abs() < 0.01,
+            "unity sits at FADER_UNITY"
+        );
+
+        // Half way up. **What the gain is there is the fader law's business and
+        // not this test's** -- the curve is a table in `api::fader` and may be
+        // retuned -- so this asks only that a MIDI fader lands exactly where the
+        // one on screen would, which is the property that matters.
         state.apply_control(
             ControlAddress::Strip {
                 strip: target,
@@ -815,7 +939,11 @@ mod tests {
             },
             500,
         );
-        assert_eq!(state.ports().lock()[&port].state.gain, 0.25);
+        assert_eq!(
+            state.ports().lock()[&port].state.gain,
+            api::fader::to_gain(500, api::fader::FADER_STEPS),
+            "a MIDI fader half way up is not where the screen's is"
+        );
 
         // And nothing at all.
         state.apply_control(
@@ -858,7 +986,11 @@ mod tests {
         );
 
         let held = state.ports().lock()[&port].state;
-        assert_eq!(held.gain, 0.25, "the mute restated a stale gain");
+        assert_eq!(
+            held.gain,
+            api::fader::to_gain(500, api::fader::FADER_STEPS),
+            "the mute restated a stale gain"
+        );
         assert!(held.mute);
 
         // And unmuting leaves it where it was.
@@ -871,7 +1003,7 @@ mod tests {
         );
 
         let held = state.ports().lock()[&port].state;
-        assert_eq!(held.gain, 0.25);
+        assert_eq!(held.gain, api::fader::to_gain(500, api::fader::FADER_STEPS));
         assert!(!held.mute);
     }
 

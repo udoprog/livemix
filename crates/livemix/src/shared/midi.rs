@@ -907,8 +907,16 @@ mod tests {
         // **The top of the throw, said in fourteen bits.** Read as seven this
         // is `0x7f` out of `0x7f` at both ends of the travel, so the assertion
         // below passes either way; what tells them apart is the *middle*.
+        //
+        // The top of a fader is +10 dB. This asserted unity, which is where a
+        // strip's gain used to stop however far the fader was pushed -- the
+        // fault this test's own name says it is guarding against.
         state.on_controller_message(device, MidiProtocol::Mcu, &[0xe3, 0x7f, 0x7f]);
-        assert_eq!(state.ports().lock()[&port].state.gain, 1.0);
+        assert_eq!(
+            state.ports().lock()[&port].state.gain,
+            api::fader::to_gain(api::fader::FADER_MAX, api::fader::FADER_STEPS),
+            "an MCU fader at the top did not reach the top of the travel"
+        );
 
         // Two messages differing only in the fine half, which is the one pair that
         // can tell the readings apart: a seven-bit reader takes the coarse byte as
@@ -1389,9 +1397,14 @@ mod tests {
             "the fader did not follow the knob"
         );
 
-        // And it goes on driving from wherever it is asked to.
+        // And it goes on driving from wherever it is asked to -- all the way to
+        // the top of the travel, which is +10 dB rather than unity.
         state.on_controller_message(device, MidiProtocol::Raw, &[0xb0, 7, 127]);
-        assert_eq!(state.ports().lock()[&port].state.gain, 1.0);
+        assert_eq!(
+            state.ports().lock()[&port].state.gain,
+            api::fader::to_gain(api::fader::FADER_MAX, api::fader::FADER_STEPS),
+            "a raw controller at full did not reach the top of the travel"
+        );
     }
     /// **Only a control port is listened to**, which is the whole of what the
     /// flag is for: a MIDI input without it is a channel of the desk, and what

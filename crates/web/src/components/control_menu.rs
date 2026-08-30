@@ -21,7 +21,8 @@ use web_sys::{Element, MouseEvent};
 use yew::prelude::*;
 
 use crate::components::{
-    ControlAddress, ControlAddressExt, SurfaceId, SurfaceView, Swatch, Widget, named,
+    Confirm, ControlAddress, ControlAddressExt, SurfaceId, SurfaceView, Swatch, Widget,
+    midi_mappings, named,
 };
 use crate::l10n::{L10n, args};
 use crate::ui::{ContextMenu, OpenWindows, WindowKind, copy};
@@ -47,6 +48,10 @@ pub(crate) enum Msg {
     Learn(bool),
     EditRange(bool),
     Mappings,
+    /// Ask before clearing, and take the question back down again.
+    ArmClear(bool),
+    /// Forget every mapping that moves this control.
+    ClearMappings,
     SetView(SurfaceView),
     SetL10n(L10n),
 }
@@ -63,6 +68,9 @@ pub(crate) struct ControlMenu {
     aim: Option<Aim>,
     open: std::rc::Rc<std::cell::Cell<bool>>,
     listener: Option<Closure<dyn FnMut(MouseEvent)>>,
+    /// Whether the clear is asking, and the row it hangs its question off.
+    arm_clear: bool,
+    clear_anchor: NodeRef,
 }
 
 impl Component for ControlMenu {
@@ -100,6 +108,8 @@ impl Component for ControlMenu {
             aim: None,
             open: std::rc::Rc::new(std::cell::Cell::new(false)),
             listener: None,
+            arm_clear: false,
+            clear_anchor: NodeRef::default(),
         }
     }
 
@@ -185,8 +195,14 @@ impl ControlMenu {
     /// put the shared open-flag back in step afterwards.
     fn answer(&mut self, msg: Msg, aimed: Option<ControlAddress>) -> bool {
         match msg {
+            // **A question asked of the last control does not carry over.** The
+            // menu is one component reused wherever it is aimed, so a clear left
+            // armed and then dismissed would come back up over the *next*
+            // control the menu opened on, asking about mappings that are not
+            // the ones it named.
             Msg::Open(aim) => {
                 self.aim = Some(aim);
+                self.arm_clear = false;
                 true
             }
             Msg::Close => {
@@ -195,6 +211,7 @@ impl ControlMenu {
                 }
 
                 self.aim = None;
+                self.arm_clear = false;
                 true
             }
             Msg::Ignore => false,
@@ -276,6 +293,41 @@ impl ControlMenu {
             // answers to this knob.
             Msg::Mappings => {
                 self.windows.show(WindowKind::Midi);
+                self.aim = None;
+                true
+            }
+            Msg::ArmClear(armed) => {
+                self.arm_clear = armed;
+                true
+            }
+            // **Every mapping on this control, not one of them.** A control can
+            // answer to more than one knob -- which is what the count on the row
+            // above says -- and a clear that took only the first would leave the
+            // control still moving and look like it had done nothing.
+            Msg::ClearMappings => {
+                let Some(address) = self.aim.as_ref().map(|aim| aim.address) else {
+                    return false;
+                };
+
+                // Collected before any of them is written, since clearing walks
+                // the same configuration this is reading.
+                let doomed = self
+                    .global
+                    .configs()
+                    .borrow()
+                    .iter()
+                    .filter_map(|(key, payload)| {
+                        let id = api::MidiMapping::id_of(key)?;
+                        let mapping = api::MidiMapping::decode(payload)?;
+                        (mapping.control == address).then_some(id)
+                    })
+                    .collect::<Vec<_>>();
+
+                for id in doomed {
+                    midi_mappings::clear(&self.global, id);
+                }
+
+                self.arm_clear = false;
                 self.aim = None;
                 true
             }
@@ -475,9 +527,11 @@ impl ControlMenu {
                     <button
                         class="menu-item"
                         data-test="control-add-new"
+                        title={self.l10n.text("control-add-to-new-hint")}
                         onclick={link.callback(|_: MouseEvent| Msg::AddToNew)}
                     >
-                        {self.l10n.text("control-add-to-new")}
+                        <span class="icon squares-plus" aria-hidden="true" />
+                        <span>{self.l10n.text("control-add-to-new")}</span>
                     </button>
 
                     {for remove}
@@ -511,18 +565,31 @@ impl ControlMenu {
                 if reading.is_some() {
                     <separator />
 
+                    // **The heading is what carries the word MIDI**, so the rows
+                    // under it need not each repeat it: *Learn*, *Range*,
+                    // *Mappings* and *Clear* are unambiguous once something says
+                    // what they are about. The long form each used to wear is
+                    // its `title` now.
+                    <menu-label>{self.l10n.text("control-midi")}</menu-label>
+
                     <menu-group>
                         <button
                             class={classes!("menu-item", armed.then_some("active"))}
                             aria-pressed={armed.to_string()}
                             data-test="control-midi-learn"
+                            title={self.l10n.text(if armed {
+                                "control-midi-learn-cancel-hint"
+                            } else {
+                                "control-midi-learn-hint"
+                            })}
                             onclick={link.callback(move |_: MouseEvent| Msg::Learn(armed))}
                         >
-                            {self.l10n.text(if armed {
+                            <span class="icon signal" aria-hidden="true" />
+                            <span>{self.l10n.text(if armed {
                                 "control-midi-learn-cancel"
                             } else {
                                 "control-midi-learn"
-                            })}
+                            })}</span>
                         </button>
 
                         // **Only where there is a range to edit**, which is a
@@ -534,13 +601,19 @@ impl ControlMenu {
                                 class={classes!("menu-item", editing.then_some("active"))}
                                 aria-pressed={editing.to_string()}
                                 data-test="control-midi-range"
+                                title={self.l10n.text(if editing {
+                                    "control-midi-range-done-hint"
+                                } else {
+                                    "control-midi-range-hint"
+                                })}
                                 onclick={link.callback(move |_: MouseEvent| Msg::EditRange(editing))}
                             >
-                                {self.l10n.text(if editing {
+                                <span class="icon arrows-pointing-out" aria-hidden="true" />
+                                <span>{self.l10n.text(if editing {
                                     "control-midi-range-done"
                                 } else {
                                     "control-midi-range"
-                                })}
+                                })}</span>
                             </button>
                         }
 
@@ -554,12 +627,32 @@ impl ControlMenu {
                             <button
                                 class="menu-item"
                                 data-test="control-midi-mappings"
+                                title={self.l10n.text("control-midi-mappings-hint")}
                                 onclick={link.callback(|_: MouseEvent| Msg::Mappings)}
                             >
-                                {self.l10n.msg(
+                                <span class="icon link" aria-hidden="true" />
+                                <span>{self.l10n.msg(
                                     "control-midi-mappings",
                                     &args([("count", mapped.to_string())]),
-                                )}
+                                )}</span>
+                            </button>
+
+                            // **Clearing takes every mapping on this control**,
+                            // not one of them -- the count above is here
+                            // precisely because a control can answer to more
+                            // than one knob. That is a bigger act than the
+                            // mappings window's own clear, which already asks
+                            // first, so this asks too and borrows that window's
+                            // question rather than writing a second one.
+                            <button
+                                ref={self.clear_anchor.clone()}
+                                class="menu-item danger"
+                                data-test="control-midi-clear"
+                                title={self.l10n.text("control-midi-clear-hint")}
+                                onclick={link.callback(|_: MouseEvent| Msg::ArmClear(true))}
+                            >
+                                <span class="icon backspace" aria-hidden="true" />
+                                <span>{self.l10n.text("control-midi-clear")}</span>
                             </button>
                         }
                     </menu-group>
@@ -572,9 +665,11 @@ impl ControlMenu {
                         <button
                             class="menu-item"
                             data-test="control-reset"
+                            title={self.l10n.text("control-reset-hint")}
                             onclick={link.callback(|_: MouseEvent| Msg::Reset)}
                         >
-                            {self.l10n.text("control-reset")}
+                            <span class="icon arrow-path" aria-hidden="true" />
+                            <span>{self.l10n.text("control-reset")}</span>
                         </button>
                     }
 
@@ -584,9 +679,24 @@ impl ControlMenu {
                         data-test="control-copy-address"
                         onclick={link.callback(|_: MouseEvent| Msg::Copy)}
                     >
-                        {self.l10n.text("control-copy-address")}
+                        <span class="icon clipboard" aria-hidden="true" />
+                        <span>{self.l10n.text("control-copy-address")}</span>
                     </button>
                 </menu-group>
+
+                if self.arm_clear {
+                    <Confirm
+                        prompt={self.l10n.text("control-midi-clear-prompt")}
+                        cost={self.l10n.msg(
+                            "control-midi-clear-cost",
+                            &args([("count", mapped.to_string())]),
+                        )}
+                        action={self.l10n.text("control-midi-clear-action")}
+                        anchor={self.clear_anchor.clone()}
+                        test="control-midi-clear-confirm"
+                        onconfirm={link.callback(|()| Msg::ClearMappings)}
+                        oncancel={link.callback(|()| Msg::ArmClear(false))} />
+                }
             </ContextMenu>
             </>
         }

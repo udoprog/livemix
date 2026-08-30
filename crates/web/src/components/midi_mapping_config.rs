@@ -33,7 +33,7 @@ use crate::components::{
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::ui::{OpenWindows, WindowKind, copy};
+use crate::ui::{Help, OpenWindows, WindowKind, copy};
 
 pub(crate) enum Msg {
     Changed,
@@ -379,7 +379,10 @@ impl MidiMappingConfig {
         html! {
             <>
             <div class="form-field">
-                <span class="form-label">{self.l10n.text("midi-trigger-mcu-group")}</span>
+                <span class="form-label">
+                    {self.l10n.text("midi-trigger-mcu-group")}
+                    <Help text={self.l10n.text("midi-trigger-mcu-group-hint")} />
+                </span>
                 <Select<api::McuGroup>
                     current={mcu.kind.group()}
                     options={groups}
@@ -400,7 +403,10 @@ impl MidiMappingConfig {
             </div>
 
             <div class="form-field">
-                <span class="form-label">{self.l10n.text("midi-trigger-mcu-kind")}</span>
+                <span class="form-label">
+                    {self.l10n.text("midi-trigger-mcu-kind")}
+                    <Help text={self.l10n.text("midi-trigger-mcu-kind-hint")} />
+                </span>
                 <Select<api::McuKind>
                     current={mcu.kind}
                     options={kinds}
@@ -552,7 +558,10 @@ impl MidiMappingConfig {
 
             if sweeping {
                 <div class="form-field">
-                    <span class="form-label">{self.l10n.text("midi-takeover")}</span>
+                    <span class="form-label">
+                        {self.l10n.text("midi-takeover")}
+                        <Help text={self.l10n.text("midi-takeover-hint")} />
+                    </span>
                     <Select<api::Takeover>
                         current={mapping.takeover}
                         options={takeovers}

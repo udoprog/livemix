@@ -1531,7 +1531,10 @@ mod tests {
         // Put the fader somewhere that is not where it ships, so that what is
         // asserted below is a move and not the default.
         state.apply_control(control, 500);
-        assert_eq!(state.ports().lock()[&port].state.gain, 0.25);
+        assert_eq!(
+            state.ports().lock()[&port].state.gain,
+            api::fader::to_gain(500, api::fader::FADER_STEPS)
+        );
 
         // And the same desk as the cycle holds it. Two models on purpose: the
         // rig is the mixer, `shared` is what the control plane writes, and the
@@ -1558,7 +1561,7 @@ mod tests {
         // covered, by its three unit tests in `api::midi_binding`.
         assert_eq!(
             turn(&mut rig, 127),
-            1.0,
+            api::fader::to_gain(api::fader::FADER_MAX, api::fader::FADER_STEPS),
             "the fader did not follow the knob"
         );
 
@@ -1648,16 +1651,26 @@ mod tests {
 
         // The first pass tells it where things are, whatever they are: a controller
         // that has just been plugged in knows nothing.
+        // **The fader ships at unity, which is part way up rather than at the
+        // top.** This expected `127` while a strip's gain rode a curve whose top
+        // *was* unity; on the desk's own fader law unity is `FADER_UNITY` of
+        // `FADER_MAX`, which is a little over three quarters of a controller's
+        // throw.
+        let unity = i32::from(u8::try_from(
+            i64::from(api::fader::FADER_UNITY) * 127 / i64::from(api::fader::FADER_MAX),
+        )
+        .expect("a seven-bit reading"));
+
         assert_eq!(
             settle(&mut rig),
-            Some(vec![(0, vec![0xb0, 7, 127])]),
+            Some(vec![(0, vec![0xb0, 7, unity as u8])]),
             "the controller was never told where the fader was"
         );
 
         assert_eq!(settle(&mut rig), None, "it repeated itself");
 
-        // And then only what moves. Half way up the travel is a quarter of the
-        // power and the middle of the controller's range.
+        // And then only what moves. Half way up the travel is the middle of the
+        // controller's range, whatever gain the law puts there.
         state.apply_control(control, 500);
         assert_eq!(settle(&mut rig), Some(vec![(0, vec![0xb0, 7, 63])]));
         assert_eq!(settle(&mut rig), None, "it repeated itself");
@@ -1946,11 +1959,20 @@ mod tests {
             (!said.is_empty()).then_some(said)
         };
 
-        // The fader ships at unity, and the whole of a fourteen-bit fader's top
-        // is both halves full.
+        // **The fader ships at unity, which is not the top of its throw.** This
+        // expected both halves full -- the top -- back when a strip's gain
+        // stopped at unity however far it was pushed. Unity is `FADER_UNITY` of
+        // `FADER_MAX` along the travel, and the message says that fraction of
+        // fourteen bits, fine half first.
+        let unity = (i64::from(api::fader::FADER_UNITY) * 16383
+            / i64::from(api::fader::FADER_MAX)) as u16;
+
         assert_eq!(
             settle(&mut rig),
-            Some(vec![(0, vec![0xe3, 0x7f, 0x7f])]),
+            Some(vec![(
+                0,
+                vec![0xe3, (unity & 0x7f) as u8, (unity >> 7) as u8]
+            )]),
             "the controller was not told where its fader was, as a fader"
         );
 

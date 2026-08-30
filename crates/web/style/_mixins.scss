@@ -357,6 +357,53 @@
     outline-offset: -$width;
 }
 
+// **The place a new thing would go, drawn as a place.** Every ghost add on the
+// desk wears this: the empty slot at the end of the mixer's run, the next row
+// of an entity table, the matrix's new line, the next lane in the tracks
+// editor.
+//
+// Drawn where the thing *would be* rather than as a press elsewhere that says
+// one will appear — dashes say a thing could go here, so they go where it would
+// go. A button in a heading has to be read to find out what it does to the list
+// under it.
+//
+// **Lit by a wash, never by its outline hardening to solid.** An outline that
+// stops being dashed under the pointer is one that stops saying "a thing could
+// go here" at the moment it is aimed at, which is when it most needs to say it.
+// This was written out three times and contradicted a fourth, in the one ghost
+// that did not share this, so it lives here now and there is nothing to keep in
+// step.
+//
+// `$icon-size` is the caller's because a ghost the size of a strip and a ghost
+// the size of a table row want different glyphs; everything else is the same in
+// all four. **A size at all is not optional**: `.icon` is `height: 100%` sized
+// entirely by what holds it (`_icons.scss`), and a percentage height against an
+// auto-height flex line resolves to nothing — so a ghost that set only the
+// colour drew a dashed box with an invisible glyph in it.
+@mixin ghost-add($icon-size: 1em) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    background: none;
+    border: 0;
+    color: theme.sink($text-color, 20%);
+    cursor: pointer;
+
+    @include dashed-ring(theme.fade($text-color, 60%));
+
+    &:hover,
+    &:focus-visible {
+        background: rgba($primary-color, 0.12);
+        color: $primary-color;
+    }
+
+    .icon {
+        --icon-color: currentColor;
+        height: $icon-size;
+    }
+}
+
 // A run of controls joined into one: a button group, a row of tabs, a segmented
 // toggle. Only the ends of the run are rounded, so what is between them reads as
 // one control divided rather than as several sitting in a row.
