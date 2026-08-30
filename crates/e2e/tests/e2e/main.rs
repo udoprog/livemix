@@ -313,6 +313,8 @@ e2e::harness! {
         a_port_is_one_column_of_the_matrix_until_it_is_opened(tutorial),
         a_node_is_one_row_of_the_matrix_until_it_is_opened(tutorial),
         a_demo_has_something_going_through_it(tutorial),
+        a_midi_channel_in_the_manual_is_metered_as_midi(tutorial),
+        the_solo_lamp_arrives_on_a_press_and_leaves_on_one(tutorial),
     },
     logs::{
         a_line_logged_while_the_window_is_open_arrives_in_it,

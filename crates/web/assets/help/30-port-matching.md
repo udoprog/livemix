@@ -3,32 +3,31 @@ title: Port matching
 kind: reference
 version: 0.0.0
 
-A graph link names *what to connect to*, and what it names has to outlive the
-port it was written against. An interface that is unplugged and plugged back in
-is a new node with new identifiers; an application restarted is a new node
-again. The only thing that survives is what an object says about itself: its
+A graph link names *what to connect to*, and that name has to outlive the port
+it was written against. Unplug an interface and plug it back in and it is a new
+node with new identifiers. Restart an application and it is a new node again.
+The only thing that survives is what an object says about itself, which is its
 PipeWire properties.
 
-A **rule** is a boolean expression over those properties. It is stored as JSON,
-because it is a tree, and it is *written* in a small language, because a tree of
-JSON is not something anyone wants to type:
+A **rule** is a true-or-false expression over those properties. It is stored as
+JSON, because it is a tree, and you write it in a small language, because nobody
+wants to type a tree of JSON:
 
 ```text
 node.name = "Firefox" and port.name ~ "^output_"
 ```
 
 A rule is matched against the properties of a port **and** of the node that owns
-it, taken together, so a rule can name the application and the channel in one
-breath.
+it, together, so one rule can name both the application and the channel.
 
 ## The graph on this page
 
-Everything below is written against a made-up machine that only exists here: a
-built-in output, an audio interface, and two applications playing through it.
-These are the nodes the examples further down name, so anything on this page can
-be typed into the rule under it and seen to match.
+Everything below is written against a made-up machine that only exists on this
+page: a built-in output, an audio interface, and two applications playing
+through it. These are the nodes the examples name, so anything here can be typed
+into the rule below it and seen to match.
 
-Open a node to see the properties it announced itself with, which is where every
+Open a node to see the properties it announced itself with. That is where every
 name a rule uses comes from.
 
 ```livemix
@@ -37,9 +36,9 @@ inspector
 
 ## Try writing one
 
-livemix's own rules window, on the desk above. **Add** a rule to a channel, write
-it, and watch what it matches on each keystroke; nothing here touches the mixer
-you are running.
+This is livemix's own rules window, on the desk above. **Add** a rule to a
+channel, write it, and watch what it matches as you type. Nothing here touches
+the mixer you are running.
 
 ```livemix
 rules
@@ -47,75 +46,73 @@ rules
 
 ## Where the answer shows up
 
-A rule is not a setting that sits somewhere: what it *is* is a link on the
-matrix, made when something the rule names appears and taken down when it goes.
-This is the same made-up machine, wired to livemix's inputs, which is the side the
-examples above are written in, since a rule naming Firefox is a rule about
-something feeding livemix.
+A rule is not a setting that sits somewhere on its own. What it *is* is a link
+on the matrix, made when something the rule names appears and taken down when it
+goes. Below is the same made-up machine, wired to livemix's inputs, since a rule
+naming Firefox is a rule about something feeding livemix.
 
-Each device is a row and the ticks along it are the links themselves: what a
+Each device is a row, and the ticks along it are the links themselves. What a
 rule does by itself is what your hand does here.
 
 Both sides collapse. A device is one row until you open it into the ports it
 publishes, and one of livemix's strips is one column until you open it into its
-channels; the press is on the name at the head of each. A tick where two
-collapsed things meet wires them the obvious way — a stereo device into a stereo
-strip puts FL on the left and FR on the right, and either side standing alone
+channels. Press the name at the head of either to open it. A tick where two
+collapsed things meet wires them the obvious way: a stereo device into a stereo
+strip puts FL on the left and FR on the right, and either side on its own
 reaches the whole of the other. Open a side to be exact about it.
 
 ```livemix
 routing
 ```
 
-A **question mark** is a third answer, and the one worth knowing: something that
-is not livemix has wired that pairing: a patchbay, `pw-link`, a desktop putting
-a device back where it was. The signal really is travelling, and livemix will
-not put it back once that device goes, because nothing here says it should.
-Pressing it writes the rule that says so and hands the link over: from then on
-it is livemix's, and it comes back on its own.
+A **question mark** is a third answer, and the one worth knowing. It means
+something that is not livemix wired that pairing: a patchbay, `pw-link`, or a
+desktop putting a device back where it was. The signal really is travelling, but
+livemix will not restore it once that device goes, because nothing here asked
+for it. Press the question mark to write the rule that does. From then on the
+link is livemix's, and it comes back on its own.
 
 ## Where a rule lives
 
-One rule per link, and a link is one channel of one livemix port. So a stereo
-port is two sets of rules, exactly as its two sides are two ports everywhere
-else; a press on the collapsed column writes one rule on each of them, and
-opening the column out is how they are read back and edited one at a time.
+There is one rule per link, and a link is one channel of one livemix port. So a
+stereo port has two sets of rules, exactly as its two sides are two ports
+everywhere else. A press on the collapsed column writes one rule on each of
+them, and opening the column out is how you read them back and edit them one at
+a time.
 
-They are written in the **rules window**, reached from the button in a links
-window's titlebar. Each rule is a line of text; under it is the error, if the
-line does not parse, and under that the ports it matches *right now*,
+You write them in the **rules window**, reached from the button in a links
+window's titlebar. Each rule is a line of text. Under it is the error, if the
+line does not parse, and under that the ports it matches *right now*. That is
 re-evaluated on every keystroke, against the same model and by the same
 `Rule::is_match` the server uses to decide what to connect. A rule that lists
-nothing is not necessarily wrong, since naming a device that is currently
-unplugged is the whole point of writing one, but it is the fastest way to find
-out that a pattern has a typo in it.
+nothing is not necessarily wrong, since naming a currently unplugged device is
+the whole point of writing one, but it is the fastest way to spot a typo in a
+pattern.
 
-A rule can be turned off without being unwritten, and removing it removes every
-link it made.
+You can turn a rule off without unwriting it. Removing it removes every link it
+made.
 
-The matrix is still there and still ticks one cell at a time: a press
-on an empty cell writes the rule that names exactly that port
-(`node.name = "…" and port.name = "…"`), and a press on a cell it wrote takes it
-away again. A cell reached by a *broader* rule is drawn differently and does not
-untick: what made the connection names other ports too, and quietly deleting or
-narrowing it is not something a checkbox should do. Pressing it opens the rules
-window instead.
+The matrix still ticks one cell at a time. A press on an empty cell writes the
+rule that names exactly that port (`node.name = "..." and port.name = "..."`),
+and a press on a cell it wrote takes it away again. A cell reached by a
+*broader* rule is drawn differently and does not untick: what made that
+connection names other ports too, and quietly deleting or narrowing it is not
+something a checkbox should do. Pressing it opens the rules window instead.
 
 ## Where the properties come from
 
-livemix keeps a model of the graph around it (every node, every port, and the
-whole property set each of them announced itself with) and sends that model on
-to every browser connected to it, node before port, as the graph changes. So the
-surface a rule is written on can answer, on each keystroke, which ports the rule
-currently matches.
+livemix keeps a model of the graph around it: every node, every port, and the
+whole set of properties each announced itself with. It sends that model to every
+browser connected to it, node before port, as the graph changes. That is how the
+surface can tell you on each keystroke which ports a rule currently matches.
 
 Two things are left out of that model, and only two. livemix's own ports, since
-those are the strips being patched rather than something to patch them to; and
-anything carrying what this desk cannot — a graph holds video and control ports
-as well, and neither is something a desk can be wired to. **MIDI is carried**: a
+those are the strips being patched rather than something to patch them to. And
+anything carrying what this desk cannot: a graph holds video and control ports
+as well, and a desk cannot be wired to either. **MIDI is carried**, because a
 keyboard or a control surface is exactly what the matrix exists to find. Every
-port that is audio or MIDI, and is not livemix's own, is carried whole: which
-keys turn out to be worth naming is the user's business, not the server's.
+port that is audio or MIDI and is not livemix's own is carried whole, since
+which keys turn out to be worth naming is your business, not the server's.
 
 ## Comparisons
 
@@ -144,11 +141,10 @@ node.name = "Firefox" and (port.name = "output_FL" or port.name = "output_FR")
 written in any case (`AND` is `and`). A property that happens to be spelled like
 a keyword is written in quotes: `"is" = "1"`.
 
-There are two constants. `true` matches everything and `false` matches nothing;
-they are what an empty conjunction and an empty disjunction mean, and they are
-worth having so that a rule can say either without a placeholder comparison.
+Two constants: `true` matches everything and `false` matches nothing. They let a
+rule say either without a placeholder comparison.
 
-An empty rule is not one of them: text with no rule in it does not parse, since
+An empty rule is not one of them. Text with no rule in it does not parse, since
 a link with nothing said about it would match the entire graph.
 
 ## Absent properties
@@ -200,10 +196,10 @@ written in quotes, exactly like a value:
 
 ## Regular expressions
 
-Patterns are ordinary regular expressions, with two limits worth knowing before
-one surprises you. The character classes are ASCII, so `\d`, `\w` and `\s` match
-what they match in English and `\p{...}` classes are not available. There
-are no backreferences and no lookaround either.
+Patterns are ordinary regular expressions, with two limits. The character
+classes are ASCII, so `\d`, `\w` and `\s` match what they match in English and
+`\p{...}` classes are unavailable. There are no backreferences and no lookaround
+either.
 
 A pattern is **unanchored**, so `port.name ~ "capture"` matches
 `capture_FL`. Use `^` and `$` for a whole-value match.
@@ -217,8 +213,8 @@ error at the pattern, not a rule that quietly matches nothing.
 
 ## The canonical form
 
-A rule read and written back is not the text that was typed but the text for the
-tree it made, and the two differ in exactly the ways that carry no meaning:
+A rule read and written back is not the text you typed but the text for the tree
+it made. The two differ only in ways that carry no meaning:
 
 | Typed | Written back |
 | --- | --- |
@@ -237,9 +233,9 @@ Parentheses survive only where they change the reading:
 (a = "1" or b = "2") and c = "3"
 ```
 
-Writing a rule out and reading it back is the identity, in both directions. That
-is what makes the language safe to use as an editing surface for something
-stored as a tree.
+Writing a rule out and reading it back gives you the same rule, both ways round.
+That is what makes the language safe as an editing surface for something stored
+as a tree.
 
 ## The stored form
 
@@ -255,9 +251,9 @@ per node of the tree, tagged by `type`:
 | `match` | `property`, `pattern` | `a ~ "1"` |
 | `set` | `property` | `a is set` |
 
-There are no separate nodes for `!=`, `!~` or `is unset`: each is a `not` around
-the thing it denies, which is what they mean, and the compact spelling is the
-one they are written back in.
+There are no separate nodes for `!=`, `!~` or `is unset`. Each is a `not` around
+the thing it denies, which is what they mean, and the compact spelling is what
+they are written back in.
 
 `rules` is omitted when it is empty, so `{"type":"all"}` is `true` and
 `{"type":"any"}` is `false`.
@@ -277,9 +273,8 @@ one they are written back in.
 
 A stored tree is normalized as it is read: a group holding one rule *is* that
 rule, nested groups of the same kind are flattened, and a double negation
-collapses. So there is one tree for one rule however the JSON was written, and
-everything downstream (comparison, and writing the rule out as text) has one
-shape to deal with.
+collapses. So one rule has one tree however the JSON was written, and everything
+downstream has one shape to deal with.
 
 ## Errors
 

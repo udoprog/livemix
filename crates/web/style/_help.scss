@@ -401,6 +401,45 @@ help-body {
         @include ring($border-color);
     }
 
+    // A strip is taller than the cap above, and the cap exists to stop a
+    // *window* filling the page. Scrolling a fader in half says nothing about
+    // either, so the demos that draw strips take the room they need.
+    .help-demo[data-demo="solo"],
+    .help-demo[data-demo="midi"] {
+        max-height: none;
+    }
+
+    // The demos that draw strips and bands directly rather than a whole window
+    // still need them laid out. That lives here rather than in `demo.rs` so a
+    // demo stays the application's own component and nothing wrapped around it.
+    .demo-strips,
+    .demo-bands {
+        display: flex;
+        gap: $padding;
+    }
+
+    .demo-strips {
+        align-items: flex-start;
+    }
+
+    // Bands stack, because a band is a row wherever it is drawn: it carries a
+    // line meter beside its name rather than a ladder under it.
+    .demo-bands {
+        flex-direction: column;
+    }
+
+    // The lamp is drawn only while something is soloed, so the row it sits in
+    // holds its height either way. Without that the strips below it jump down
+    // the page on the first press, which reads as the demo breaking rather than
+    // as the toolbar answering.
+    .demo-toolbar {
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        min-height: 2rem;
+        margin-bottom: $padding;
+    }
+
     table {
         border-collapse: collapse;
         // As wide as it needs to be, and the wrapper scrolls: a table squeezed

@@ -1308,3 +1308,139 @@ pub async fn the_presses_that_open_a_run_stand_in_a_column_of_their_own(
 
     Ok(())
 }
+
+/// The MIDI page's demo, and the two kinds of meter standing in it.
+const MIDI_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='midi']";
+const MIDI_BAR: &str = "[data-test='help-body'] .help-demo[data-demo='midi'] \
+                        .meter[data-midi='true']";
+const AUDIO_BAR: &str = "[data-test='help-body'] .help-demo[data-demo='midi'] \
+                         .meter[data-midi='false']";
+
+/// **A MIDI channel in the manual is metered as MIDI**, standing beside an audio
+/// one that is not.
+///
+/// The difference between the two bars is the whole of what that section says,
+/// so a demo that drew one kind twice would teach the opposite of it.
+#[tracing::instrument(skip_all)]
+pub async fn a_midi_channel_in_the_manual_is_metered_as_midi(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(DONE).await?.click().await?;
+    driver.wait_count(HELP, 0).await?;
+
+    driver.find_one_by(WINDOWS).await?.click().await?;
+    driver.find_one_by(SHOW_HELP).await?.click().await?;
+    driver.wait_count(RAIL, 1).await?;
+
+    driver
+        .find_one_by("[data-test='help-page'][data-page='midi']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_texts(TITLE, ["MIDI"]).await?;
+    driver.wait_count(MIDI_DEMO, 1).await?;
+
+    // The desk that demo seeds is one audio channel and two MIDI ones, so both
+    // kinds are on the page at once and each is there to be read against the
+    // other.
+    driver.wait_count(MIDI_BAR, 2).await?;
+
+    ensure!(
+        !driver.find_all(By::Css(AUDIO_BAR)).await?.is_empty(),
+        "the MIDI demo drew no audio meter to read the MIDI ones against"
+    );
+
+    // And something is going past on it. A MIDI bar reads zero between notes, so
+    // what proves the demo is running is that it *leaves* zero.
+    driver
+        .wait_until("a note to arrive on a MIDI meter", async || {
+            for bar in driver.find_all(By::Css(MIDI_BAR)).await? {
+                if bar.attr("data-level").await? != "0" {
+                    return Ok(true);
+                }
+            }
+
+            Ok(false)
+        })
+        .await?;
+
+    driver
+        .find_one_by(MIDI_DEMO)
+        .await?
+        .scroll_into_view()
+        .await?;
+
+    driver.snapshot("help-midi-demo").await?;
+
+    Ok(())
+}
+
+/// The solo demo, the press inside it, and the lamp that answers.
+const SOLO_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='solo']";
+const SOLO_PRESS: &str = "[data-test='help-body'] .help-demo[data-demo='solo'] \
+                          [data-test='solo']";
+const SOLO_LAMP: &str = "[data-test='help-body'] .help-demo[data-demo='solo'] \
+                         [data-test='clear-solo']";
+
+/// **The clear-solo lamp is drawn only while something is soloed.**
+///
+/// That is the whole of what the section says about it, and it is the one thing
+/// a picture of a toolbar could not show: the control is not there to be pointed
+/// at until a press puts it there.
+#[tracing::instrument(skip_all)]
+pub async fn the_solo_lamp_arrives_on_a_press_and_leaves_on_one(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(DONE).await?.click().await?;
+    driver.wait_count(HELP, 0).await?;
+
+    driver.find_one_by(WINDOWS).await?.click().await?;
+    driver.find_one_by(SHOW_HELP).await?.click().await?;
+    driver.wait_count(RAIL, 1).await?;
+
+    driver
+        .find_one_by("[data-test='help-page'][data-page='mixer']")
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_texts(TITLE, ["The mixer"]).await?;
+    driver.wait_count(SOLO_DEMO, 1).await?;
+
+    // Nothing is soloed on the demo desk, so there is nothing for the lamp to
+    // warn about and it is not drawn at all.
+    driver.wait_count(SOLO_LAMP, 0).await?;
+
+    let solos = driver.find_all(By::Css(SOLO_PRESS)).await?;
+
+    ensure!(
+        !solos.is_empty(),
+        "the solo demo drew no strip with a solo on it"
+    );
+
+    solos
+        .first()
+        .context("a strip to solo")?
+        .scroll_into_view()
+        .await?;
+
+    driver.find_one_by(SOLO_PRESS).await?.click().await?;
+
+    // The lamp is the demo's own: it reads the desk this demo seeded, not the
+    // mixer behind the panel, which has nothing soloed either.
+    driver.wait_count(SOLO_LAMP, 1).await?;
+    driver.snapshot("help-solo-demo").await?;
+
+    // And it clears what it warned about, which is the only thing it does.
+    driver.find_one_by(SOLO_LAMP).await?.click().await?;
+    driver.wait_count(SOLO_LAMP, 0).await?;
+
+    Ok(())
+}

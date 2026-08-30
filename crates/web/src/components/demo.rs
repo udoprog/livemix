@@ -27,25 +27,34 @@
 //! stream of made-up `StateEvent`s: what a demo needs is a model with something
 //! in it, and the model is right there.
 //!
-//! Only `Global` is replaced. Help is drawn inside the application's own
-//! providers, so the language, the meters, the portal and the rest are the ones
-//! everything else uses — a demo differs from the desk in exactly one thing, and
-//! that thing is the desk.
+//! Only the desk is replaced: `Global`, and the `MixView` that says which of its
+//! strips are on show. Help is drawn inside the application's own providers, so
+//! the language, the meters, the portal and the rest are the ones everything
+//! else uses.
+//!
+//! The view is in that list because a strip reads out of it whether it is hidden
+//! and whether its mixer is unlocked. Left ambient, a demo would be drawn one way
+//! for a reader who happened to have unlocked their own mixer and another for
+//! everybody else, which is the one thing a manual cannot afford.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 use api::{
-    Channel, Direction, GlobalId, Insertion, Kind, MeterLevels, Polarity, PortId, SampleTarget,
-    Signal, Style,
+    ChainHost, Channel as ChannelLabel, Direction, GlobalId, Insertion, Kind, MeterLevels,
+    PluginId, PluginKind, Polarity, PortId, SampleTarget, Sidechain, Signal, Style,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::Closure;
 use yew::prelude::*;
 
-use crate::components::{Inspector, Routing, Rules};
+use crate::components::{
+    Channel, ClearSolo, Drag, FIRST_VIEW, Inspector, MixConfigs, MixView, MixViewId, Plugins,
+    PluginsMode, Routing, Rules, SampleSource, Strip, StripTarget,
+};
 use crate::error::ErrorSink;
-use crate::state::{Entry, Fader, Global, GlobalSamples, Port};
+use crate::state::{Entry, Fader, Global, GlobalSamples, Plugin, Port};
 
 /// What a page may ask for, by the name it writes in the fence.
 pub(crate) fn demo(name: &str) -> Option<Html> {
@@ -53,6 +62,11 @@ pub(crate) fn demo(name: &str) -> Option<Html> {
         "routing" => Some(html! { <RoutingDemo /> }),
         "rules" => Some(html! { <RulesDemo /> }),
         "inspector" => Some(html! { <InspectorDemo /> }),
+        "solo" => Some(html! { <SoloDemo /> }),
+        "midi" => Some(html! { <MidiDemo /> }),
+        "midi-channel" => Some(html! { <MidiBandsDemo /> }),
+        "effects" => Some(html! { <EffectsDemo /> }),
+        "compressor" => Some(html! { <CompressorDemo /> }),
         _ => None,
     }
 }
@@ -205,6 +219,41 @@ fn graph(global: &Global) {
         .insert((PortId::new(1), 0, GlobalId::new(37)), GlobalId::new(200));
 }
 
+/// One strip of a demo desk. Everything a demo does not care about is the
+/// default, so what each desk below writes down is only what it is teaching.
+fn strip(
+    id: u64,
+    direction: Direction,
+    order: u32,
+    name: &str,
+    kind: Kind,
+    signal: Signal,
+) -> Port {
+    Port {
+        direction,
+        id: PortId::new(id),
+        order,
+        name: name.to_owned(),
+        channel: ChannelLabel::default(),
+        kind,
+        signal,
+        style: Style::default(),
+        analyze: false,
+        meter: Insertion::default(),
+        trim: 1.0,
+        polarity: Polarity::default(),
+        balance: 0.0,
+        monitor: false,
+        solo_safe: false,
+        record: false,
+        fader: Fader::default(),
+        desktop: false,
+        device: false,
+        midi: api::MidiMeter::Auto,
+        outputs: HashMap::new(),
+    }
+}
+
 /// The desk every demo is played on: a few channels and somewhere for them to
 /// go, which is the smallest thing a matrix can be read against.
 fn desk() -> Global {
@@ -237,37 +286,122 @@ fn desk() -> Global {
                 Direction::Output
             };
 
-            let id = PortId::new(n as u64 + 1);
+            let id = n as u64 + 1;
 
-            if let Entry::Vacant(entry) = ports.entry(id) {
-                entry.insert(Port {
-                    direction,
-                    id,
-                    order: n as u32,
-                    name: name.to_owned(),
-                    channel: Channel::default(),
-                    kind,
-                    signal: Signal::Audio,
-                    style: Style::default(),
-                    analyze: false,
-                    meter: Insertion::default(),
-                    trim: 1.0,
-                    polarity: Polarity::default(),
-                    balance: 0.0,
-                    monitor: false,
-                    solo_safe: false,
-                    record: false,
-                    fader: Fader::default(),
-                    desktop: false,
-                    device: false,
-                    midi: api::MidiMeter::Auto,
-                    outputs: HashMap::new(),
-                });
+            if let Entry::Vacant(entry) = ports.entry(PortId::new(id)) {
+                entry.insert(strip(id, direction, n as u32, name, kind, Signal::Audio));
             }
         }
     }
 
     graph(&global);
+    global
+}
+
+/// The desk the MIDI page is drawn on: one audio channel and two MIDI ones.
+///
+/// Both kinds of meter are on the page at once deliberately. The difference
+/// between a green ladder that says *how loud* and a yellow bar that says
+/// *something went past* is the whole of what that section is explaining, and it
+/// is a difference a reader can see in a second and would take a paragraph to be
+/// told.
+fn midi_desk() -> Global {
+    let global = Global::detached(ErrorSink::new(Callback::noop()));
+
+    {
+        let mut ports = global.ports().borrow_mut();
+
+        for (n, (name, signal)) in MIDI_STRIPS.iter().enumerate() {
+            let id = n as u64 + 1;
+
+            if let Entry::Vacant(entry) = ports.entry(PortId::new(id)) {
+                entry.insert(strip(
+                    id,
+                    Direction::Input,
+                    n as u32,
+                    name,
+                    Kind::Mono,
+                    *signal,
+                ));
+            }
+        }
+    }
+
+    global
+}
+
+/// The channels on that desk, in the order they are drawn. Shared with
+/// [`MidiBandsDemo`], which draws the same desk as bands and would otherwise be
+/// restating names it does not own.
+const MIDI_STRIPS: &[(&str, Signal)] = &[
+    ("Vocal", Signal::Audio),
+    ("Keys", Signal::Midi),
+    ("Drum pads", Signal::Midi),
+];
+
+/// The one channel the effects pages are drawn on, and the host its chain hangs
+/// from.
+const EFFECTS_PORT: PortId = PortId::new(1);
+const EFFECTS_HOST: ChainHost = ChainHost::Port { id: EFFECTS_PORT };
+
+/// The compressor in that chain, which is the one the editor opens on.
+const COMPRESSOR: PluginId = PluginId::new(2);
+
+/// The desk the effects pages are drawn on: one channel with a chain already on
+/// it, since an empty chain teaches nothing.
+///
+/// **Both sides of the fader are used.** Which side a plugin runs on is the one
+/// thing its place in the chain decides, so a demo chain that sat entirely on
+/// one side would draw the fader as a line with nothing on the far side of it.
+fn effects_desk() -> Global {
+    let global = Global::detached(ErrorSink::new(Callback::noop()));
+
+    {
+        let mut ports = global.ports().borrow_mut();
+
+        if let Entry::Vacant(entry) = ports.entry(EFFECTS_PORT) {
+            entry.insert(strip(
+                1,
+                Direction::Input,
+                0,
+                "Vocal",
+                Kind::Mono,
+                Signal::Audio,
+            ));
+        }
+    }
+
+    {
+        const CHAIN: &[(PluginKind, Insertion)] = &[
+            (PluginKind::Eq, Insertion::PreFader),
+            (PluginKind::Compressor, Insertion::PreFader),
+            (PluginKind::Reverb, Insertion::PostFader),
+        ];
+
+        let mut plugins = global.plugins().borrow_mut();
+
+        for (n, (kind, insertion)) in CHAIN.iter().enumerate() {
+            plugins.update(
+                EFFECTS_HOST,
+                Plugin {
+                    id: PluginId::new(n as u64 + 1),
+                    kind: *kind,
+                    insertion: *insertion,
+                    order: n as u32,
+                    enabled: true,
+                    // Empty is not unset: a parameter nothing has written reads
+                    // as its descriptor's default, so a seeded plugin is one at
+                    // its factory settings rather than one at zero.
+                    settings: BTreeMap::new(),
+                    sidechain: Sidechain::NONE,
+                    output: 0,
+                    in_chain: true,
+                    taps: Vec::new(),
+                },
+            );
+        }
+    }
+
     global
 }
 
@@ -290,11 +424,60 @@ fn programme(frame: u64, seed: f32) -> f32 {
     crate::gain::from_db(-42.0 + shape * 39.0)
 }
 
+/// What a MIDI meter reads at `frame`: a note now and then, and nothing in
+/// between.
+///
+/// A MIDI bar is driven by velocity rather than by a level, and zero is the
+/// reserved *nothing arrived* — so what makes it look like MIDI is the gaps. A
+/// bar held up continuously would be the audio meter drawn in yellow, which is
+/// exactly the reading the page is trying to talk a reader out of.
+fn note(frame: u64, seed: u64) -> f32 {
+    // Coprime-ish periods, so the two MIDI strips drift against each other
+    // instead of striking together for ever like one part played twice.
+    let period = 13 + seed * 5;
+
+    if frame % period != 0 {
+        return 0.0;
+    }
+
+    // A player's range, not the whole of it: velocities that vary a little are
+    // what a phrase looks like, and a bar that hits the top every time reads as
+    // a stuck meter.
+    let nth = (frame / period + seed) % 5;
+    0.45 + nth as f32 * 0.11
+}
+
+/// Which desk a demo is played on.
+///
+/// A page about strips wants different ports from a page about the matrix, and
+/// seeding the union of them would leave every demo drawing the parts of the
+/// desk that belong to somewhere else.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Desk {
+    #[default]
+    Matrix,
+    Midi,
+    Effects,
+}
+
+impl Desk {
+    fn build(self) -> Global {
+        match self {
+            Desk::Matrix => desk(),
+            Desk::Midi => midi_desk(),
+            Desk::Effects => effects_desk(),
+        }
+    }
+}
+
 /// A desk with something going through it: the demo's model, and a meter frame
 /// stated over it on a timer.
 #[derive(Properties, PartialEq)]
 struct BenchProps {
     children: Html,
+    /// The desk to play on.
+    #[prop_or_default]
+    desk: Desk,
 }
 
 #[function_component]
@@ -302,7 +485,7 @@ fn Bench(props: &BenchProps) -> Html {
     // Built once for the life of the panel, or every render would hand the
     // component a desk with nothing on it and undo whatever had just been
     // pressed.
-    let global = use_memo((), |()| desk());
+    let global = use_memo(props.desk, |desk| desk.build());
     let samples = use_state(GlobalSamples::new);
 
     {
@@ -317,7 +500,7 @@ fn Bench(props: &BenchProps) -> Html {
                 .ports()
                 .borrow()
                 .values()
-                .map(|port| port.id)
+                .map(|port| (port.id, port.signal))
                 .collect::<Vec<_>>();
 
             let frame = Cell::new(0u64);
@@ -329,22 +512,28 @@ fn Bench(props: &BenchProps) -> Html {
                 let levels = targets
                     .iter()
                     .enumerate()
-                    .map(|(n, id)| {
-                        let left = programme(at, n as f32);
-
-                        (
-                            SampleTarget::Port { id: *id },
+                    .map(|(n, (id, signal))| {
+                        let levels = match signal {
+                            // A MIDI strip carries no level at all, so the two
+                            // readings are not two views of one number: a note
+                            // arrives or it does not.
+                            Signal::Midi => MeterLevels {
+                                left: 0.0,
+                                right: 0.0,
+                                midi: note(at, n as u64),
+                            },
                             // The second channel is the same signal a moment
                             // later, which is what two microphones in one room
                             // sound like and what keeps a stereo meter from
                             // reading as one bar drawn twice.
-                            MeterLevels {
-                                left,
+                            Signal::Audio => MeterLevels {
+                                left: programme(at, n as f32),
                                 right: programme(at.wrapping_add(4), n as f32),
-                                // The demo desk is an audio desk.
                                 midi: 0.0,
                             },
-                        )
+                        };
+
+                        (SampleTarget::Port { id: *id }, levels)
                     })
                     .collect::<Vec<_>>();
 
@@ -374,10 +563,50 @@ fn Bench(props: &BenchProps) -> Html {
         });
     }
 
+    // **The view is the demo's own.** A strip reads out of the ambient
+    // `MixView` whether it is on show and whether its mixer is unlocked, so a
+    // demo drawn against the reader's session would come out one way for a
+    // reader who had left their own mixer unlocked and another for everyone
+    // else. It is still the real state, kept here rather than in the session.
+    let configs = use_state(|| Rc::new(MixConfigs::default()));
+    let editing = use_state(|| Rc::new(BTreeSet::<MixViewId>::new()));
+    let drag = use_state(|| Option::<Drag>::None);
+
+    let view = MixView::new(
+        (*configs).clone(),
+        (*editing).clone(),
+        *drag,
+        {
+            let configs = configs.clone();
+            Callback::from(move |next: MixConfigs| configs.set(Rc::new(next)))
+        },
+        {
+            let editing = editing.clone();
+
+            Callback::from(move |(id, unlocked): (MixViewId, bool)| {
+                let mut next = (**editing).clone();
+
+                if unlocked {
+                    next.insert(id);
+                } else {
+                    next.remove(&id);
+                }
+
+                editing.set(Rc::new(next));
+            })
+        },
+        {
+            let drag = drag.clone();
+            Callback::from(move |next: Option<Drag>| drag.set(next))
+        },
+    );
+
     html! {
         <ContextProvider<Global> context={(*global).clone()}>
             <ContextProvider<GlobalSamples> context={(*samples).clone()}>
-                {props.children.clone()}
+                <ContextProvider<MixView> context={view}>
+                    {props.children.clone()}
+                </ContextProvider<MixView>>
             </ContextProvider<GlobalSamples>>
         </ContextProvider<Global>>
     }
@@ -410,4 +639,102 @@ fn RulesDemo() -> Html {
 #[function_component]
 fn InspectorDemo() -> Html {
     html! { <Bench><Inspector /></Bench> }
+}
+
+/// Three channels and the warning that one of them is soloed.
+///
+/// The lamp is the point. `ClearSolo` draws nothing at all until something on
+/// the desk is soloed, so a page that only described it would be describing a
+/// control the reader cannot find, and the way to find it is to press solo and
+/// watch it arrive.
+#[function_component]
+fn SoloDemo() -> Html {
+    html! {
+        <Bench>
+            <div class="demo-toolbar">
+                <ClearSolo ready={true} />
+            </div>
+            <div class="demo-strips">
+                {
+                    for [1u64, 2, 3].into_iter().map(|id| html! {
+                        <Strip
+                            key={id}
+                            target={StripTarget::Port(Direction::Input, PortId::new(id))}
+                            view={FIRST_VIEW} />
+                    })
+                }
+            </div>
+        </Bench>
+    }
+}
+
+/// An audio channel and two MIDI ones, metered side by side.
+#[function_component]
+fn MidiDemo() -> Html {
+    html! {
+        <Bench desk={Desk::Midi}>
+            <div class="demo-strips">
+                {
+                    for [1u64, 2, 3].into_iter().map(|id| html! {
+                        <Strip
+                            key={id}
+                            target={StripTarget::Port(Direction::Input, PortId::new(id))}
+                            view={FIRST_VIEW} />
+                    })
+                }
+            </div>
+        </Bench>
+    }
+}
+
+/// The same two MIDI channels as bands rather than as strips, which is the shape
+/// they take everywhere they are named away from the mixer.
+#[function_component]
+fn MidiBandsDemo() -> Html {
+    html! {
+        <Bench desk={Desk::Midi}>
+            <div class="demo-bands">
+                {
+                    for MIDI_STRIPS.iter().enumerate().map(|(n, (name, signal))| {
+                        let id = PortId::new(n as u64 + 1);
+
+                        html! {
+                            <Channel
+                                key={n}
+                                class="demo-band"
+                                source={SampleSource::Port(id)}
+                                midi={signal.is_midi()}
+                            >
+                                <span>{ *name }</span>
+                            </Channel>
+                        }
+                    })
+                }
+            </div>
+        </Bench>
+    }
+}
+
+/// A chain with something in it, on both sides of the fader.
+#[function_component]
+fn EffectsDemo() -> Html {
+    html! {
+        <Bench desk={Desk::Effects}>
+            <Plugins host={EFFECTS_HOST} mode={PluginsMode::Chain} />
+        </Bench>
+    }
+}
+
+/// The compressor out of that chain, opened: its parameters and the transfer
+/// curve they add up to.
+#[function_component]
+fn CompressorDemo() -> Html {
+    html! {
+        <Bench desk={Desk::Effects}>
+            <Plugins
+                host={EFFECTS_HOST}
+                mode={PluginsMode::Editor}
+                focus={COMPRESSOR} />
+        </Bench>
+    }
 }
