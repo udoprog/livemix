@@ -2271,6 +2271,22 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
+                // **Dropped where this client has already written past it.**
+                // Two writes to one key are two tasks and are applied in no
+                // order anyone promised, so the older can land last and leave
+                // the desk holding a value the browser has moved past -- which
+                // nothing reports back, the write being attributed. See
+                // `api::SetConfigRequest::seq`.
+                if !shared.config_write_is_current(
+                    self.client.index(),
+                    request.scope,
+                    request.key,
+                    request.seq,
+                ) {
+                    outgoing.write(api::Empty);
+                    return Ok(());
+                }
+
                 // Nothing left to validate here: a value that arrived is a
                 // value that decoded, where a payload used to be text somebody
                 // had to check was JSON before it could be let near the flush.
@@ -2308,6 +2324,18 @@ impl ws::Handler for MyHandler {
                 let Some(request) = incoming.read::<api::RemoveConfigRequest>() else {
                     return Ok(());
                 };
+
+                // A removal is a write to the key like any other; see
+                // `SetConfig` above.
+                if !shared.config_write_is_current(
+                    self.client.index(),
+                    request.scope,
+                    request.key,
+                    request.seq,
+                ) {
+                    outgoing.write(api::Empty);
+                    return Ok(());
+                }
 
                 match request.scope {
                     api::ConfigScope::Global => {

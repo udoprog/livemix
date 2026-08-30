@@ -222,6 +222,7 @@ impl Shared {
                 monitor: Mutex::new(super::Monitor::new()),
                 plugins: Mutex::new(plugins),
                 analyzer_views: Mutex::new(HashMap::new()),
+                config_seq: Mutex::new(HashMap::new()),
                 plugin_out_views: Mutex::new(HashMap::new()),
                 tracks: Mutex::new(
                     config
@@ -296,6 +297,32 @@ pub struct SharedState<'a> {
 }
 
 impl<'a> SharedState<'a> {
+    /// **Whether a configuration write is the newest this client has sent for
+    /// this key**, recording it where it is.
+    ///
+    /// Compared and recorded under one lock, since the two requests racing here
+    /// are two tasks: checking and then writing would let both read the same
+    /// number and both decide they were newest. See [`Inner::config_seq`].
+    pub(crate) fn config_write_is_current(
+        &self,
+        client: usize,
+        scope: api::ConfigScope,
+        key: ConfigKey,
+        seq: u64,
+    ) -> bool {
+        let mut held = self.inner.config_seq.lock();
+
+        match held.get(&(client, scope, key)) {
+            // Behind what this client has already sent for this key, so it is a
+            // write it has itself replaced.
+            Some(&had) if seq <= had => false,
+            _ => {
+                held.insert((client, scope, key), seq);
+                true
+            }
+        }
+    }
+
     #[inline]
     pub(super) fn new(inner: &'a Inner, origin: ChannelId) -> Self {
         Self { inner, origin }
@@ -4908,6 +4935,19 @@ pub(super) struct Inner {
     monitor: Mutex<super::Monitor>,
     plugins: Mutex<HashMap<ChainHost, Vec<Plugin>>>,
     analyzer_views: Mutex<HashMap<(usize, u32), AnalyzerView>>,
+    /// **The last configuration write applied for one client and one key.**
+    ///
+    /// A connection's requests are handled a task each and in no order anyone
+    /// promised, so two writes to one key can be applied the wrong way round and
+    /// leave the desk holding a value the browser has already moved past. A
+    /// client numbers its own writes per key; anything arriving behind what is
+    /// held here is one the client has already replaced.
+    ///
+    /// **Per client**, because two browsers writing one key are not racing --
+    /// they are genuinely concurrent, and last arrival is the right answer
+    /// there. One counter across all of them would let a busy client silence a
+    /// quiet one. Pruned with the client, as the analyzer views above are.
+    config_seq: Mutex<HashMap<(usize, api::ConfigScope, ConfigKey), u64>>,
     plugin_out_views: Mutex<HashMap<(usize, u32), (ChainHost, PluginId)>>,
     tracks: Mutex<HashMap<TrackId, Track>>,
     undo: Mutex<History>,
@@ -4934,6 +4974,13 @@ impl Inner {
     #[inline]
     pub(super) fn remove_client(&self, index: usize) {
         self.clients.lock().remove(index);
+
+        // What it had numbered goes with it: the counters are that client's own,
+        // and an index the allocator hands out again would otherwise inherit
+        // them and have its first writes read as stale.
+        self.config_seq
+            .lock()
+            .retain(|(client, _, _), _| *client != index);
 
         let removed = {
             let mut views = self.analyzer_views.lock();
@@ -6714,6 +6761,62 @@ mod tests {
 
     use super::{AtomicMeter, AtomicState, Plugin, State};
     use crate::plugins::ConfigKey;
+
+    /// **A settings write that arrives behind one already taken is dropped**,
+    /// which is what keeps two writes to one key from being applied the wrong
+    /// way round when they are handled a task each.
+    ///
+    /// And what is counted is one client's own writes to one key in one scope:
+    /// two browsers moving the same fader are not racing, and a counter they
+    /// shared would let a busy one silence a quiet one.
+    #[test]
+    fn a_settings_write_the_client_has_moved_past_is_dropped() {
+        use api::ConfigScope::{Global, Session};
+
+        let config = crate::config::Config::new();
+        let shared = std::sync::Arc::new(super::Shared::from_config(&config).unwrap());
+        let state = shared.shared();
+
+        let one = shared.notify_client();
+        let two = shared.notify_client();
+        let (a, b) = (one.index(), two.index());
+
+        let key = ConfigKey::field(api::ConfigField::Trim);
+
+        assert!(state.config_write_is_current(a, Global, key, 1));
+        assert!(state.config_write_is_current(a, Global, key, 2));
+
+        // The one that was overtaken, arriving late.
+        assert!(!state.config_write_is_current(a, Global, key, 1));
+
+        // Nor is a number taken twice: a repeat is not a later write.
+        assert!(!state.config_write_is_current(a, Global, key, 2));
+        assert!(state.config_write_is_current(a, Global, key, 3));
+
+        // A second client counts from its own one, and is not behind anybody.
+        assert!(state.config_write_is_current(b, Global, key, 1));
+
+        // As does the same key in the other scope, which is a different row.
+        assert!(state.config_write_is_current(a, Session, key, 1));
+
+        // And another key of the same client, so that a setting nobody is
+        // racing on never waits on one that is.
+        assert!(state.config_write_is_current(
+            a,
+            Global,
+            ConfigKey::field(api::ConfigField::Balance),
+            1
+        ));
+
+        // What a client had counted goes when it does, or an index handed out
+        // again would inherit it and have its first writes read as stale.
+        drop(one);
+        assert!(state.config_write_is_current(a, Global, key, 1));
+        assert!(
+            !state.config_write_is_current(b, Global, key, 1),
+            "kept 2's"
+        );
+    }
 
     /// **A client walk must not be holding the slab when a handle it upgraded
     /// goes.**

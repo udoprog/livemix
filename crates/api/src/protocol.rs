@@ -1263,11 +1263,22 @@ pub struct SetConfigRequest {
     pub key: ConfigKey,
     pub value: Value,
     pub scope: ConfigScope,
+    /// **Which write this is, counted by the client per key.**
+    ///
+    /// A connection's requests are handled a task each and in no order anyone
+    /// promised, so two writes to one key can be applied the wrong way round and
+    /// leave the desk holding a value the browser has already moved past. A
+    /// write arriving behind one the desk has already taken from this client is
+    /// dropped. Counted per key, and only against this client's own writes.
+    pub seq: u64,
 }
 
 /// Forget one application-level configuration value.
 #[derive(Debug, Encode, Decode)]
 pub struct RemoveConfigRequest {
+    /// Which write this is; see [`SetConfigRequest::seq`]. A removal is a write
+    /// to the key like any other, and races a set for it the same way.
+    pub seq: u64,
     pub key: ConfigKey,
     pub scope: ConfigScope,
 }

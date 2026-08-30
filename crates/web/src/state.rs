@@ -1407,6 +1407,15 @@ impl GlobalTimings {
 struct GlobalState {
     configs: RefCell<BTreeMap<ConfigKey, api::Value>>,
     session_configs: RefCell<BTreeMap<ConfigKey, api::Value>>,
+    /// **How many settings writes this client has sent for each key.**
+    ///
+    /// The desk handles a connection's requests a task each and in no order
+    /// anyone promised, so two writes to one key can be applied the wrong way
+    /// round and leave it holding a value this client has already moved past.
+    /// The number travels with the write and the desk drops anything behind
+    /// what it has already taken. Per key and per scope, so that settings
+    /// nobody is racing on never wait on each other.
+    config_seq: RefCell<BTreeMap<(api::ConfigScope, ConfigKey), u64>>,
     sessions: RefCell<BTreeMap<SessionId, Session>>,
     session_presence: RefCell<BTreeMap<SessionId, u32>>,
     ports: RefCell<ById<PortId, Port>>,
@@ -1539,6 +1548,7 @@ impl GlobalState {
             errors,
             configs: RefCell::new(BTreeMap::new()),
             session_configs: RefCell::new(BTreeMap::new()),
+            config_seq: RefCell::new(BTreeMap::new()),
             sessions: RefCell::new(BTreeMap::new()),
             session_presence: RefCell::new(BTreeMap::new()),
             ports: RefCell::new(ById::new()),
@@ -4197,6 +4207,15 @@ impl Global {
         self.send(Message::UpdatingBus, api::RemoveBusRequest { bus_id });
     }
 
+    /// **The number to travel with the next write to one setting**, counting it
+    /// as sent. See [`State::config_seq`].
+    fn next_config_seq(&self, scope: api::ConfigScope, key: ConfigKey) -> u64 {
+        let mut seqs = self.state.config_seq.borrow_mut();
+        let seq = seqs.entry((scope, key)).or_default();
+        *seq += 1;
+        *seq
+    }
+
     /// Store one application-level setting, for the machine or for the session
     /// this client has joined.
     pub(crate) fn set_config(&self, key: ConfigKey, value: api::Value, scope: api::ConfigScope) {
@@ -4213,7 +4232,12 @@ impl Global {
 
         self.send(
             Message::UpdatingConfig,
-            api::SetConfigRequest { key, value, scope },
+            api::SetConfigRequest {
+                key,
+                value,
+                scope,
+                seq: self.next_config_seq(scope, key),
+            },
         );
     }
 
@@ -4230,7 +4254,11 @@ impl Global {
 
         self.send(
             Message::UpdatingConfig,
-            api::RemoveConfigRequest { key, scope },
+            api::RemoveConfigRequest {
+                key,
+                scope,
+                seq: self.next_config_seq(scope, key),
+            },
         );
     }
 
