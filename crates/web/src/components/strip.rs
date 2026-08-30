@@ -1625,24 +1625,22 @@ impl Component for Strip {
         // strip**: it is a decision about the arrangement, made once and left,
         // and the column is for what a hand goes to while a mix is running.
         let visibility = look.shown.map(|shown| {
-            let block = Block::new(
-                "shown",
+            MenuRow::new(
                 "strip-shown",
+                if shown { "eye" } else { "eye-slash" },
                 self.l10n.text(if shown {
                     "strip-hide-hint"
                 } else {
                     "strip-show-hint"
                 }),
+                self.l10n.text("strip-shown-name"),
+                presses.shown.clone(),
             )
-            .icon(if shown { "eye" } else { "eye-slash" })
-            .pressed(shown)
-            .onclick(presses.shown.clone());
-
-            // The eye carries the warning colour rather than the block being tinted,
-            // or the button reads as the thing that is wrong.
-            let block = if shown { block } else { block.extra("hidden") };
-
-            named(block, self.l10n.text("strip-shown-name"))
+            .active(shown)
+            // The eye carries the warning colour rather than the row being
+            // tinted, or the row reads as the thing that is wrong.
+            .extra((!shown).then_some("strip-hidden"))
+            .render()
         });
 
         // Taking the strip off the desk. Last in the menu and on its own, being the
@@ -1650,19 +1648,18 @@ impl Component for Strip {
         // says what it costs (see [`Confirm`]). Not behind the edit lock — the
         // prompt is the guard; see [`Look::removable`].
         let remove = look.removable.then(|| {
-            named(
-                Block::new(
-                    "remove",
-                    "strip-remove",
-                    self.l10n
-                        .msg("strip-remove-hint", &args([("name", look.name.as_str())])),
-                )
-                .icon("trash")
-                .active(self.confirm_remove)
-                .anchor(self.remove_anchor.clone())
-                .onclick(presses.arm_remove.clone()),
+            MenuRow::new(
+                "strip-remove",
+                "trash",
+                self.l10n
+                    .msg("strip-remove-hint", &args([("name", look.name.as_str())])),
                 self.l10n.text("strip-remove"),
+                presses.arm_remove.clone(),
             )
+            .active(self.confirm_remove)
+            .danger()
+            .anchor(self.remove_anchor.clone())
+            .render()
         });
 
         // What the strip is and where it is wired: both open a window about this
@@ -2167,11 +2164,19 @@ impl Component for Strip {
             html! { <chain class="empty" /> }
         };
 
-        let classes = classes!(match look.reorder {
-            Some(Reorder::Source) => Some("dragging"),
-            Some(Reorder::Target) => Some("drop-target"),
-            Some(Reorder::Idle) | None => None,
-        });
+        // The second of these is the strip's own state and not the eye's.
+        // `_mix.scss` used to read it off the eye with `:has(block.shown.hidden)`,
+        // which stopped matching the day the eye moved into the menu: a
+        // `ContextMenu` draws through the portal, so the eye is not inside the
+        // strip in the DOM at all and a hidden strip quietly stopped being faded.
+        let classes = classes!(
+            match look.reorder {
+                Some(Reorder::Source) => Some("dragging"),
+                Some(Reorder::Target) => Some("drop-target"),
+                Some(Reorder::Idle) | None => None,
+            },
+            look.shown.is_some_and(|shown| !shown).then_some("hidden"),
+        );
 
         // One name per strip, of the thing being worked. A send is the one
         // ambiguous case, being a fader belonging to neither strip it names, so it
@@ -2482,7 +2487,7 @@ impl Component for Strip {
                         <separator />
 
                         <menu-group>
-                            {row(visibility.into_iter().chain(remove))}
+                            {for visibility.into_iter().chain(remove)}
                         </menu-group>
                     }
                 </ContextMenu>
@@ -2627,20 +2632,18 @@ impl Component for Strip {
     }
 }
 
-/// The same block, carrying its name beside its glyph.
-fn named(block: Block, name: AttrValue) -> Block {
-    block
-        .body(html! { <span class="fill">{name}</span> })
-        .fill()
-}
-
-/// **One row of a menu that opens something.**
+/// **One row of a strip's menu.**
 ///
 /// A `Block` is the rail's widget: it brings the rail's ground, its own fill
 /// and a glyph sized for a column one control wide, so a run of them inside a
 /// menu reads as a strip of toolbar pasted into it. A menu row is a row - an
 /// icon, a name, and the width of the menu to press on - and `.menu-item` is
 /// what every other menu in the application is already built out of.
+///
+/// What is drawn this way is the presses: the six that open something, the eye,
+/// and the bin. The controls below them stay blocks, because they are the same
+/// controls the rail carries with more room and their names - a polarity is a
+/// switch and a trim is a knob, and neither is a row of a list.
 struct MenuRow {
     test: &'static str,
     icon: &'static str,
@@ -2648,23 +2651,31 @@ struct MenuRow {
     label: AttrValue,
     onclick: Callback<MouseEvent>,
     disabled: bool,
+    active: bool,
+    danger: bool,
+    extra: Option<&'static str>,
+    anchor: Option<NodeRef>,
 }
 
 impl MenuRow {
     fn new(
         test: &'static str,
         icon: &'static str,
-        title: AttrValue,
-        label: AttrValue,
+        title: impl Into<AttrValue>,
+        label: impl Into<AttrValue>,
         onclick: Callback<MouseEvent>,
     ) -> Self {
         Self {
             test,
             icon,
-            title,
-            label,
+            title: title.into(),
+            label: label.into(),
             onclick,
             disabled: false,
+            active: false,
+            danger: false,
+            extra: None,
+            anchor: None,
         }
     }
 
@@ -2672,6 +2683,31 @@ impl MenuRow {
     /// menu is the same shape on a strip that has one; see [`Look::receives`].
     fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Lit: the state this row stands for is the one in force.
+    fn active(mut self, active: bool) -> Self {
+        self.active = active;
+        self
+    }
+
+    /// The one press in a menu that cannot be pressed again to undo it. It is
+    /// said in the colour rather than as a fill, this still being a row of a
+    /// list; see `.menu-item.danger`.
+    fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+
+    fn extra(mut self, extra: Option<&'static str>) -> Self {
+        self.extra = extra;
+        self
+    }
+
+    /// Where a prompt opened by this row stands.
+    fn anchor(mut self, anchor: NodeRef) -> Self {
+        self.anchor = Some(anchor);
         self
     }
 
@@ -2683,12 +2719,22 @@ impl MenuRow {
             label,
             onclick,
             disabled,
+            active,
+            danger,
+            extra,
+            anchor,
         } = self;
 
         html! {
             <button
+                ref={anchor.unwrap_or_default()}
                 type="button"
-                class="menu-item"
+                class={classes!(
+                    "menu-item",
+                    extra,
+                    active.then_some("active"),
+                    danger.then_some("danger"),
+                )}
                 data-test={test}
                 disabled={disabled}
                 {title}

@@ -481,8 +481,8 @@ block.shown {
 
 // A strip hidden in this view is still drawn while the surface is unlocked, and
 // says so by being faded: it is here to be brought back, not to be mixed on. The
-// eye carries the warning, not the block behind it.
-block.shown.hidden > .icon {
+// eye carries the warning, not the row behind it.
+.menu-item.strip-hidden > .icon {
     --icon-color: #{$warning-color};
 }
 

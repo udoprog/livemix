@@ -115,12 +115,18 @@ pub async fn what_a_view_shows_is_said_only_while_unlocked(
 
     driver.wait_count(EDIT_BAR, 0).await?;
 
-    // Locked, the menu already offers both of them, and they are buttons like
-    // everything else in there.
+    // Locked, the menu already offers both of them, and they are rows like
+    // everything else in there. A bus menu is now *all* rows: it has no polarity
+    // and no taps, so the presses are the whole of it.
     driver.press_nth(BUS_MENU, 0).await?;
     driver.wait_count(STRIP_SHOWN, 1).await?;
     driver.wait_count("[data-test='strip-remove']", 1).await?;
-    every_block_is_a_button(driver).await?;
+    driver
+        .wait_count("menu .menu-item[data-test='strip-shown']", 1)
+        .await?;
+    driver
+        .wait_count("menu .menu-item[data-test='strip-remove']", 1)
+        .await?;
     driver.close_menu().await?;
 
     // The row that says what the view shows is the lock's, and only it.
@@ -673,15 +679,24 @@ pub async fn hiding_a_strip_shows_on_the_controller_that_asked(
 
     driver.wait_count(STRIP_SHOWN, 1).await?;
     driver
-        .wait_count("[data-test='strip-shown'].hidden", 0)
+        .wait_count("[data-test='strip-shown'].strip-hidden", 0)
         .await?;
+    driver.wait_count("strip.hidden", 0).await?;
     driver.find_one_by(STRIP_SHOWN).await?.click().await?;
 
     // Marked here and now, without waiting for a report that is never coming.
     // The menu stays up: a press that *sets* something leaves it standing.
     driver
-        .wait_count("[data-test='strip-shown'].hidden", 1)
+        .wait_count("[data-test='strip-shown'].strip-hidden", 1)
         .await?;
+
+    // **And the strip itself says so**, which is what actually fades it. Read
+    // off the strip rather than off the eye: `_mix.scss` asked
+    // `strip:has(block.shown.hidden)` until the eye moved into the menu, and a
+    // menu is drawn through the portal - so the eye is not inside the strip in
+    // the DOM, the rule matched nothing, and a hidden strip stopped fading with
+    // no test to notice. This is that test.
+    driver.wait_count("strip.hidden", 1).await?;
     Ok(())
 }
 
@@ -1966,9 +1981,15 @@ pub async fn a_strips_settings_are_behind_its_menu(
 }
 
 /// **Every block in the open menu is drawn as a button.**
+///
+/// The menu being open is asked of its rows rather than of its blocks: what is
+/// left as a block is the controls, and a menu can honestly hold none of them -
+/// a bus has no polarity and no taps, so its menu is presses all the way down.
 async fn every_block_is_a_button(driver: &TestDriver) -> Result<()> {
+    let rows = driver.find_all(By::Css("menu .menu-item")).await?;
+    ensure!(!rows.is_empty(), "the menu is not open");
+
     let blocks = driver.find_all(By::Css("menu block")).await?;
-    ensure!(!blocks.is_empty(), "the menu is not open");
 
     for block in blocks {
         let ground = block.css("background-color").await?;

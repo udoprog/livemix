@@ -929,8 +929,13 @@ mix-edit-bar {
 
 // A strip hidden in this view is still drawn while the surface is unlocked, and
 // says so by being faded: it is here to be brought back, not to be mixed on.
-// The eye that says so is one row down, inside a row of its own.
-strip:has(block.shown.hidden) {
+//
+// **Read off the strip, not off the eye.** This asked
+// `:has(block.shown.hidden)` until the eye moved into the strip's menu, and a
+// `ContextMenu` draws through the portal - so the eye stopped being a descendant
+// of the strip, this matched nothing, and hidden strips silently stopped fading.
+// The state belongs to the strip, so the strip carries it; see `strip::view`.
+strip.hidden {
     opacity: 0.55;
 }
 
