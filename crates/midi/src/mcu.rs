@@ -755,6 +755,44 @@ impl McuGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::MidiMessage;
+
+    /// **The two readings of one message agree, whatever channel it came on.**
+    ///
+    /// The log decodes from the wire and the live table folds from a
+    /// [`MidiControl`], and they are two halves of one window: a message the
+    /// log calls "V-pot press 5" and the table calls "Ch 2, Note 36" is a
+    /// window arguing with itself.
+    ///
+    /// The channel is the part that had it wrong. [`McuControl::decode`]
+    /// matches on the status nibble alone, so a button on channel two decodes;
+    /// folding insisted on channel one, so the same message named itself two
+    /// ways depending on which half of the window was asked.
+    #[test]
+    fn a_message_folds_the_way_it_decodes() {
+        // A button, a V-pot and a fader, each on a channel that is not the
+        // first -- which is the case the two readings used to differ on.
+        for data in [
+            [0x91, 0x24, 0x7f],
+            [0x82, 0x1a, 0x00],
+            [0xb3, 0x13, 0x41],
+            [0xe3, 0x00, 0x40],
+        ] {
+            let Some((decoded, _)) = McuControl::decode(&data) else {
+                continue;
+            };
+
+            let MidiMessage::Voice { control, .. } = MidiMessage::read(&data) else {
+                panic!("{data:02x?} is not a voice message, so nothing folds it");
+            };
+
+            assert_eq!(
+                McuControl::of_control(control),
+                Some(decoded),
+                "{data:02x?} decodes as {decoded:?} and folds as something else"
+            );
+        }
+    }
 
     /// **A fader is fourteen bits, which is the whole reason this module
     /// exists.** A trigger reads the second data byte and calls it the value;
