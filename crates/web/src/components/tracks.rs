@@ -1192,11 +1192,14 @@ impl Component for Tracks {
 
                 // Whatever the other tool had begun goes with it: a half-finished
                 // sweep left standing would be a rubber band the razor cannot
-                // release.
+                // release. The razor's own mark goes the same way -- it says where
+                // a cut would land, and the tool that would make it is being put
+                // down.
                 self.tool = tool;
                 self.pressed = None;
                 self.band = None;
                 self.drag = None;
+                self.hovering = None;
                 true
             }
             Msg::CutAt(at) => {
@@ -1597,6 +1600,13 @@ impl Component for Tracks {
                 true
             }
             Msg::LeftTimeline => {
+                // Not while the playhead is being dragged. The ghost *is* that
+                // drag, and a hand dragging it is free to wander off the ruler and
+                // back without the mark it is placing disappearing under it.
+                if self.grabbing {
+                    return false;
+                }
+
                 if self.hovering.take().is_none() {
                     return false;
                 }
@@ -1652,6 +1662,21 @@ impl Component for Tracks {
                 shifted,
             } => {
                 self.shifted = shifted;
+
+                // **The razor shows where it would land, before it lands.** A cut
+                // goes in on the press and is over, so without this the only way
+                // to find out where it would fall is to make it and undo it -- and
+                // it does not fall under the pointer, it falls where the snap puts
+                // it. Placed by `hover_playhead`, which is the same landing
+                // `Msg::CutAt` uses, so the mark is where the cut goes rather than
+                // an approximation of it.
+                //
+                // Not while anything is being dragged: the middle button pans with
+                // the razor in hand, and a ghost following that would be marking a
+                // cut the gesture is not going to make.
+                if matches!(self.tool, Tool::Cut) && self.pressed.is_none() && self.drag.is_none() {
+                    return self.hover_playhead(at);
+                }
 
                 // The hand let go off the page; finish as if it had let go here.
                 // Asked against what is actually held, since a pointer merely
@@ -2099,6 +2124,10 @@ impl Component for Tracks {
                     {onpointermove}
                     {onpointerup}
                     onpointercancel={link.callback(|_: PointerEvent| Msg::Released)}
+                    // So the razor's mark goes when the pointer does. The ruler
+                    // has said this for the playhead's ghost all along; the razor
+                    // is hovered over the lanes rather than over the ruler.
+                    onpointerleave={link.callback(|_: PointerEvent| Msg::LeftTimeline)}
                     {onkeydown}
                 >
                     {self.ruler(ctx)}

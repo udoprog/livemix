@@ -292,6 +292,7 @@ e2e::harness! {
         removing_a_lane_is_asked_about_before_it_happens,
         a_lane_and_a_take_are_silenced_on_their_own,
         one_tool_is_lit_and_the_two_stand_together,
+        the_razor_says_where_it_would_cut,
         the_cut_tool_splits_a_take_and_leaves_the_playhead_in_the_cut,
     },
     help::{

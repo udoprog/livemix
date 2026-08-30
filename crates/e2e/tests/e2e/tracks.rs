@@ -1488,3 +1488,62 @@ pub async fn a_grown_take_asks_for_what_it_grew_into(
 
     Ok(())
 }
+
+/// The mark that says where a cut would land, which is the playhead's own ghost.
+const GHOST: &str = ".tracks-ghost";
+
+/// **The razor says where it would cut, while it is being aimed.**
+///
+/// A cut goes in on the press and is over. Without a mark, the only way to find
+/// out where one would land is to make it and undo it - and it does not land
+/// under the pointer, it lands where the snap puts it, which is exactly the
+/// thing a hand cannot guess.
+///
+/// The mark is the ghost the playhead already uses when it is dragged, so this
+/// is the same drawing put where the razor is aimed rather than a second one.
+#[tracing::instrument(skip_all)]
+pub async fn the_razor_says_where_it_would_cut(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    import_take(driver, session).await?;
+    fit(driver).await?;
+
+    // Nothing is aimed yet, so there is nothing to say.
+    driver.wait_count(GHOST, 0).await?;
+
+    driver.find_one_by(TOOL_CUT).await?.click().await?;
+
+    // **Parked off the lanes first.** A press does not move the pointer, so
+    // hovering a thing it is already sitting on produces no movement and no
+    // event: every hover below has to be a move from somewhere else. Leaving the
+    // lanes also clears any mark, which is what makes the count that follows
+    // mean something.
+    driver.find_one_by(TOOL_CUT).await?.hover().await?;
+    driver.wait_count(GHOST, 0).await?;
+
+    // Aimed at a take, the razor says where it would fall.
+    driver.find_one_by(TAKE).await?.hover().await?;
+
+    driver
+        .wait_until("the razor to mark where it would cut", async || {
+            Ok(driver.find_all(By::Css(GHOST)).await?.len() > 0)
+        })
+        .await?;
+
+    // **And it is put away with the tool.** A mark left by a razor no longer in
+    // the hand says a press would cut where it would select.
+    driver.find_one_by(TOOL_HAND).await?.click().await?;
+    driver.wait_count(GHOST, 0).await?;
+
+    // **The hand marks nothing**, which is the contrast that makes the mark
+    // above the razor's rather than something every pointer draws. Out and back
+    // again, so this is a real move over the lanes.
+    driver.find_one_by(TOOL_HAND).await?.hover().await?;
+    driver.find_one_by(TAKE).await?.hover().await?;
+    driver.wait_count(GHOST, 0).await?;
+
+    driver.snapshot("tracks-razor-mark").await?;
+
+    Ok(())
+}
