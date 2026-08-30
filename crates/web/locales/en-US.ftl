@@ -1538,6 +1538,8 @@ routing-line-config = Settings
 # catches it, which may be written on any number of ports.
 routing-line-rules = Rules on this port
 routing-line-rules-device = Rules on device
+routing-watch-midi-on = Watch this device in the MIDI monitor
+routing-watch-midi-off = Stop watching this device in the MIDI monitor
 routing-line-inspect = Inspect device
 routing-line-remove = Remove
 # Asked before a line is unmade, which cannot be pressed again to undo.

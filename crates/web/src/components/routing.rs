@@ -379,7 +379,9 @@ fn probes(kind: RoutingKind) -> Vec<Line> {
 
     match kind {
         RoutingKind::Devices => vec![line(
-            End::Graph(Endpoints::Node { id: GlobalId::new(1) }),
+            End::Graph(Endpoints::Node {
+                id: GlobalId::new(1),
+            }),
             None,
             false,
         )],
@@ -476,6 +478,46 @@ fn end_name(global: &Global, end: End) -> Option<String> {
         End::Graph(row) => published_name(global, row),
         End::Out(..) | End::Key(..) => None,
     }
+}
+
+/// **The desk port a device line is heard on**, or nothing where the line is
+/// wired to none of them.
+///
+/// livemix hears a device through the port it arrives at, so a watch attached
+/// from a device's own line is a watch on that port. Which port that is comes
+/// from the links the graph actually holds -- the same question the matrix
+/// answers when it draws a tick on this row -- and not from matching the
+/// device against the rules on each port. A rule says what *should* be wired
+/// and outlives the device it names; the ear has to follow what is.
+///
+/// An input, since an ear reads what arrives, and MIDI, since a watch shows
+/// messages.
+fn heard_on<'a>(
+    graphs: &Graphs<'_>,
+    ports: impl IntoIterator<Item = &'a Port>,
+    row: Endpoints,
+) -> Option<PortId> {
+    ports.into_iter().find_map(|port| {
+        if port.direction != Direction::Input || !port.signal.is_midi() {
+            return None;
+        }
+
+        let endpoints = graph::endpoints(graphs.ports, graphs.nodes, row, port.direction);
+
+        // Every channel of the port rather than one of them: a device is wired
+        // into whichever it was given, and what is being asked is whether this
+        // is the port the traffic arrives on at all.
+        graph::cell_over(
+            graphs.links,
+            graphs.foreign,
+            &endpoints,
+            port.id,
+            None,
+            port.kind.channels(),
+        )
+        .is_on()
+        .then_some(port.id)
+    })
 }
 
 /// The name the device behind one line of the graph publishes.
@@ -952,9 +994,15 @@ pub(crate) fn route_label(global: &Global, route: api::RouteAddress) -> String {
     };
 
     let (from, to) = match route {
-        api::RouteAddress::Send { bus: b, port: p, .. } => (port(p), bus(b)),
-        api::RouteAddress::Deliver { bus: b, port: p, .. } => (bus(b), port(p)),
-        api::RouteAddress::Direct { source, port: p, .. } => (port(source), port(p)),
+        api::RouteAddress::Send {
+            bus: b, port: p, ..
+        } => (port(p), bus(b)),
+        api::RouteAddress::Deliver {
+            bus: b, port: p, ..
+        } => (bus(b), port(p)),
+        api::RouteAddress::Direct {
+            source, port: p, ..
+        } => (port(source), port(p)),
         api::RouteAddress::Key {
             host: h, port: p, ..
         } => (port(p), host(h)),
@@ -966,9 +1014,10 @@ pub(crate) fn route_label(global: &Global, route: api::RouteAddress) -> String {
             let graph_ports = global.graph_ports().borrow();
 
             let out = match row {
-                api::Endpoints::Node { id } => {
-                    nodes.get(&id).and_then(|node| node.name()).map(str::to_owned)
-                }
+                api::Endpoints::Node { id } => nodes
+                    .get(&id)
+                    .and_then(|node| node.name())
+                    .map(str::to_owned),
                 api::Endpoints::Port { id } => graph_ports.get(&id).map(|gp| gp.label().to_owned()),
             };
 
@@ -1002,6 +1051,9 @@ pub(crate) enum Msg {
     /// What one device publishes, opened in the inspector by a rule naming it —
     /// the press the patchbay's rows carried, on the runs that were its rows.
     Inspect(Rc<str>),
+    /// Attach the traffic window to the desk port a device line is heard on, or
+    /// let go of it again. See [`heard_on`].
+    ToggleWatch(PortId),
     AddPort(Direction, api::Signal),
     AddBus(api::Signal),
     AddMenu(Option<(f64, f64, RoutingAxis)>),
@@ -1184,6 +1236,26 @@ impl Component for Routing {
             Msg::Inspect(rule) => {
                 self.open_windows.inspect_rule(rule);
                 false
+            }
+            // **Listening to a device from its own line.** A watch is a row on
+            // the desk rather than something this browser holds: what it opens
+            // is an ear, and an ear is the mixer's. The same press both ways,
+            // like the strip's. See `api::MidiWatch`.
+            Msg::ToggleWatch(port) => {
+                let key = api::MidiWatch::key(port);
+
+                if self.watched(port) {
+                    self.global.remove_config(key, api::MidiWatch::SCOPE);
+                } else if let Some(payload) = api::MidiWatch.encode() {
+                    self.global.set_config(key, payload, api::MidiWatch::SCOPE);
+
+                    // Attached and then shown: the answer is what somebody
+                    // asked for, not the fact of asking.
+                    self.open_windows.show(WindowKind::MidiMonitor);
+                }
+
+                self.line_at = None;
+                true
             }
             Msg::ArmRemove(armed) => {
                 self.arm_remove = armed;
@@ -2656,6 +2728,16 @@ impl Routing {
         }
     }
 
+    /// Whether the desk is already listening on this port.
+    fn watched(&self, port: PortId) -> bool {
+        self.global
+            .configs()
+            .borrow()
+            .get(&api::MidiWatch::key(port))
+            .and_then(api::MidiWatch::decode)
+            .is_some()
+    }
+
     /// of, and the press that takes it off the desk.
     fn line_menu(&self, ctx: &Context<Self>) -> Html {
         let Some((x, y, end)) = self.line_at else {
@@ -2812,6 +2894,41 @@ impl Routing {
             (onclick, self.l10n.text(key), icon)
         });
 
+        // **The ear, opened on the device's own line.** livemix hears a device
+        // through the desk port it is wired into, so what this watches is that
+        // port -- found from the links the graph holds rather than from the
+        // rules written on each port, since a rule says what should be wired
+        // and outlives the device it names. See `heard_on`.
+        //
+        // Nothing where the line is wired to no MIDI input: there is no ear to
+        // open, and a row that answers nothing is worse than no row.
+        let watch = match end {
+            End::Graph(row) => {
+                let ports = self.global.ports().borrow();
+                let graph_nodes = self.global.graph_nodes().borrow();
+                let graph_ports = self.global.graph_ports().borrow();
+                let graph_links = self.global.graph_links().borrow();
+                let foreign = self.global.foreign_links().borrow();
+
+                let graphs = Graphs {
+                    nodes: &graph_nodes,
+                    ports: &graph_ports,
+                    links: &graph_links,
+                    foreign: &foreign,
+                };
+
+                heard_on(&graphs, ports.values(), row).map(|port| {
+                    let watched = self.watched(port);
+
+                    let onclick =
+                        link.batch_callback(move |_: MouseEvent| vec![Msg::ToggleWatch(port)]);
+
+                    (onclick, watched)
+                })
+            }
+            End::Port(_) | End::Bus(_) | End::Out(..) | End::Key(..) => None,
+        };
+
         // **The inspector, reached from the device's own line.** It was a press
         // of its own on the head, which is a per-line action standing outside
         // the menu every other per-line action is in. Left out where the device
@@ -2866,6 +2983,24 @@ impl Routing {
                         >
                             <span class={classes!("icon", icon)} aria-hidden="true" />
                             <span>{label}</span>
+                        </button>
+                    }
+                    if let Some((onclick, watched)) = watch {
+                        <button
+                            type="button"
+                            class="menu-item"
+                            data-test="routing-watch-midi"
+                            aria-pressed={watched.to_string()}
+                            {onclick}
+                        >
+                            <span
+                                class={classes!("icon", WindowKind::MidiMonitor.icon())}
+                                aria-hidden="true"
+                            />
+                            <span>{self.l10n.text(match watched {
+                                true => "routing-watch-midi-off",
+                                false => "routing-watch-midi-on",
+                            })}</span>
                         </button>
                     }
                     if let Some(onclick) = inspect {
@@ -3458,14 +3593,145 @@ impl Routing {
 
 #[cfg(test)]
 mod tests {
-    use api::{BusId, Direction, GlobalId, PortId, Signal};
+    use std::collections::{BTreeMap, HashMap};
+
+    use api::{
+        BusId, Channel, Direction, GlobalId, GraphLinkId, GraphNode, GraphPort, Insertion, Kind,
+        MidiMeter, Polarity, PortId, Props, Rule, Signal, Style,
+    };
 
     use super::{
-        Cell, Crossing, End, Line, SampleSource, ever_reachable, offered, reachable, reaches,
-        showing,
+        Cell, Crossing, End, Graphs, Line, SampleSource, ever_reachable, heard_on, offered,
+        reachable, reaches, showing,
     };
     use crate::components::graph::Endpoints;
+    use crate::state::{Fader, GraphLink, Port};
     use crate::ui::{RoutingAxis, RoutingKind, RoutingKinds};
+
+    /// One of this desk's ports, as the browser holds it.
+    fn desk_port(id: u64, direction: Direction, signal: Signal) -> Port {
+        Port {
+            direction,
+            id: PortId::new(id),
+            order: 0,
+            name: String::new(),
+            channel: Channel::default(),
+            kind: Kind::Mono,
+            signal,
+            style: Style::default(),
+            analyze: false,
+            meter: Insertion::default(),
+            trim: 1.0,
+            polarity: Polarity::default(),
+            balance: 0.0,
+            monitor: false,
+            solo_safe: false,
+            record: false,
+            desktop: false,
+            device: false,
+            midi: MidiMeter::Auto,
+            fader: Fader::default(),
+            outputs: HashMap::new(),
+        }
+    }
+
+    /// **A device line answers with the desk port its traffic arrives on**,
+    /// which is what a watch opened from that line has to listen to.
+    ///
+    /// The resolution the device half of the monitor was taken back out over.
+    /// It failed while it asked whether a *stored device rule* matched the
+    /// device's merged properties; it works asking what `heard_on` asks, which
+    /// is whether the graph holds a link -- the same question the matrix
+    /// answers when it draws a tick on this very row.
+    #[test]
+    fn a_device_line_is_heard_on_the_port_it_is_wired_to() {
+        let node_id = GlobalId::new(10);
+        let out_id = GlobalId::new(11);
+
+        let mut node_props = Props::new();
+        node_props.insert("node.name", "Minilab3");
+
+        let nodes = BTreeMap::from([(
+            node_id,
+            GraphNode {
+                id: node_id,
+                props: node_props,
+            },
+        )]);
+
+        // The device's own output, which is the side a desk input captures from.
+        let mut port_props = Props::new();
+        port_props.insert("port.alias", "Minilab3:MIDI");
+
+        let graph_ports = BTreeMap::from([(
+            out_id,
+            GraphPort {
+                id: out_id,
+                node: node_id,
+                direction: Direction::Output,
+                props: port_props,
+            },
+        )]);
+
+        let midi_in = PortId::new(1);
+
+        let links = BTreeMap::from([(
+            GraphLinkId::new(1),
+            GraphLink {
+                port: midi_in,
+                channel: 0,
+                rule: Rule::equals("node.name", "Minilab3"),
+                enabled: true,
+            },
+        )]);
+
+        let foreign = HashMap::new();
+
+        let graphs = Graphs {
+            nodes: &nodes,
+            ports: &graph_ports,
+            links: &links,
+            foreign: &foreign,
+        };
+
+        // Three ports, only one of which an ear can be opened on: the MIDI
+        // input the device is wired to.
+        let ports = [
+            desk_port(2, Direction::Input, Signal::Audio),
+            desk_port(3, Direction::Output, Signal::Midi),
+            desk_port(1, Direction::Input, Signal::Midi),
+        ];
+
+        let row = Endpoints::Node { id: node_id };
+
+        assert_eq!(heard_on(&graphs, ports.iter(), row), Some(midi_in));
+
+        // The endpoint on its own resolves the same way, since a line is an
+        // endpoint as often as it is a whole device.
+        assert_eq!(
+            heard_on(&graphs, ports.iter(), Endpoints::Port { id: out_id }),
+            Some(midi_in)
+        );
+
+        // **And a device the desk is not wired to has no ear to open.** This is
+        // the half a rule match got wrong in the other direction: a rule that
+        // names a device says what should be wired, and outlives the wiring.
+        let bare = BTreeMap::new();
+
+        let unwired = Graphs {
+            nodes: &nodes,
+            ports: &graph_ports,
+            links: &bare,
+            foreign: &foreign,
+        };
+
+        assert_eq!(heard_on(&unwired, ports.iter(), row), None);
+
+        // Nor is one offered where the desk has no MIDI input at all, however
+        // the device is wired.
+        let audio_only = [desk_port(2, Direction::Input, Signal::Audio)];
+        assert_eq!(heard_on(&graphs, audio_only.iter(), row), None);
+    }
 
     /// A bar with these kinds shown on the rows and the rest turned off. Every
     /// switch starts on, so the narrowing is written as what was pressed away.
@@ -3507,7 +3773,12 @@ mod tests {
     }
 
     fn device() -> Line {
-        line(End::Graph(Endpoints::Node { id: GlobalId::new(7) }), None)
+        line(
+            End::Graph(Endpoints::Node {
+                id: GlobalId::new(7),
+            }),
+            None,
+        )
     }
 
     fn bus() -> Line {

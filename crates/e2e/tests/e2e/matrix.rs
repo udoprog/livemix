@@ -321,6 +321,163 @@ pub async fn a_device_is_wired_to_this_desk_from_the_matrix(
     Ok(())
 }
 
+/// The ellipsis a device run carries, and the ear it offers once the device is
+/// wired to something on this desk.
+///
+/// **On the run's actions and not on its lines.** An ordinary line draws a void
+/// where an effect's line draws this press, so the menu is one per run and
+/// opens on the run's first line -- and a selector aimed at `routing-line`
+/// finds nothing at all under it, silently.
+const DEVICE_LINE_MENU: &str = "[data-test='routing-actions'][data-axis='from'][data-kind='device'] \
+     [data-test='routing-line-menu']";
+const WATCH: &str = "[data-test='routing-watch-midi']";
+const WATCH_ON: &str = "[data-test='routing-watch-midi'][aria-pressed='true']";
+/// The window the ear opens, and the press that puts it away again -- it stands
+/// over the matrix, and the line menu has to be reachable underneath it.
+const MONITOR: &str = "[data-window='midi-monitor']";
+const MONITOR_CLOSE: &str = "//*[@data-window='midi-monitor']//*[@data-test='window-close']";
+
+/// **Which device runs offer the ear**, by their place on the axis.
+///
+/// One run at a time, because the menu is drawn once for whichever ellipsis was
+/// pressed last -- and it is put down between presses rather than pressed
+/// through: a menu that is up covers the page with a catcher, so the press
+/// meant for the next ellipsis would be swallowed closing this one. That is
+/// worth stating because the failure is silent: every run after the first
+/// would answer "no ear" without ever having been asked.
+async fn ears(driver: &TestDriver) -> Result<Vec<usize>> {
+    let menus = driver.find_all(By::Css(DEVICE_LINE_MENU)).await?.len();
+    let mut found = Vec::new();
+
+    for index in 0..menus {
+        driver.close_menu().await?;
+        driver.press_nth(DEVICE_LINE_MENU, index).await?;
+
+        // The catcher is what says a menu is up, so this is the wait that makes
+        // the question below a real one.
+        driver
+            .wait_until("the line's menu to open", async || {
+                Ok(!driver
+                    .find_all(By::Css(".context-catcher"))
+                    .await?
+                    .is_empty())
+            })
+            .await?;
+
+        if !driver.find_all(By::Css(WATCH)).await?.is_empty() {
+            found.push(index);
+        }
+    }
+
+    driver.close_menu().await?;
+    Ok(found)
+}
+
+/// **The traffic window is attached to a device from the device's own line**,
+/// and only where the device is wired to something this desk can hear it on.
+///
+/// livemix hears a device through the port it arrives at, so the ear a device
+/// line opens is an ear on that port -- and *which* port is read off the links
+/// the graph holds, which is the same question this matrix answers when it
+/// draws a tick on the row. That is the whole point of the pairing below: the
+/// row is offered exactly where a tick is, so the two can never disagree.
+///
+/// **This is the half that was written and taken back out once**, unverified,
+/// because it decided which port a line reached by matching the device against
+/// the *rules* stored for it. A rule says what should be wired and outlives the
+/// device it names, so it answered for lines with nothing behind them and --
+/// where the stored rule was not the one the offer had built -- for no line at
+/// all. Hence the count before the wiring as well as after it: a build that
+/// offers the ear everywhere passes the second check and fails the first.
+#[tracing::instrument(skip_all)]
+pub async fn a_device_is_watched_from_its_own_line(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+    add_midi_ports(driver).await?;
+
+    driver.open_window("toolbar-routing").await?;
+    driver
+        .wait_until("the machine to stand on the rows", async || {
+            Ok(!driver.find_all(By::Css(FROM_LINE)).await?.is_empty())
+        })
+        .await?;
+
+    // **Nothing to listen to on a desk nobody has wired.** Every device is
+    // published and every crossing is drawn, and not one of them is carrying
+    // anything yet -- so not one line has a port its traffic arrives on.
+    driver.wait_count(LINK_ON, 0).await?;
+
+    let before = ears(driver).await?;
+    ensure!(
+        before.is_empty(),
+        "{} device line(s) offered an ear before anything was wired",
+        before.len()
+    );
+
+    // **Every crossing, rather than the first one.** Both axes carry this
+    // desk's own ports as well as the machine's devices, so a link cell is as
+    // likely to be an output of ours reaching a device as it is a device
+    // reaching an input -- and only the second gives a device line a port its
+    // traffic arrives on. Wiring the lot means the one that matters is in
+    // there without this test having to know the grid's order.
+    let cells = driver.find_all(By::Css(LINK_CELL)).await?.len();
+    ensure!(cells > 0, "the matrix drew no crossings to wire");
+
+    for index in 0..cells {
+        driver.press_nth(LINK_CELL, index).await?;
+    }
+
+    driver
+        .wait_until("the crossings to carry their links", async || {
+            Ok(!driver.find_all(By::Css(LINK_ON)).await?.is_empty())
+        })
+        .await?;
+
+    let after = ears(driver).await?;
+
+    let Some(&line) = after.first() else {
+        bail!("a device wired to this desk offered no ear");
+    };
+
+    // And the press does what it says: it writes the watch and shows the
+    // answer.
+    driver.press_nth(DEVICE_LINE_MENU, line).await?;
+    driver
+        .wait_until("the ear on the line that offered it", async || {
+            Ok(!driver.find_all(By::Css(WATCH)).await?.is_empty())
+        })
+        .await?;
+
+    driver.find_one_by(WATCH).await?.click().await?;
+    driver.wait_count(MONITOR, 1).await?;
+
+    // Put the window away before asking the line again: it stands over the
+    // matrix, and the ellipsis underneath it is not something a hand could
+    // reach either.
+    driver
+        .find_one_by_xpath(MONITOR_CLOSE)
+        .await?
+        .click()
+        .await?;
+    driver.wait_count(MONITOR, 0).await?;
+
+    // The row now offers to let go, which is the sticky state every other one
+    // on this desk wears.
+    driver.close_menu().await?;
+    driver.press_nth(DEVICE_LINE_MENU, line).await?;
+    driver
+        .wait_until("the row to read as attached", async || {
+            Ok(!driver.find_all(By::Css(WATCH_ON)).await?.is_empty())
+        })
+        .await?;
+
+    driver.snapshot("matrix-device-watch").await?;
+
+    Ok(())
+}
+
 /// **The pairings the machine takes no part in are drawn, greyed, and say
 /// why.**
 ///

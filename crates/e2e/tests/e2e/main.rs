@@ -154,6 +154,7 @@ e2e::harness! {
     },
     matrix::{
         a_device_is_wired_to_this_desk_from_the_matrix(graph),
+        a_device_is_watched_from_its_own_line(graph),
         the_crossings_the_machine_takes_no_part_in_say_why(graph),
         a_bridges_endpoints_fold_away_and_come_back(graph),
         each_filter_narrows_its_own_axis_and_stands_the_way_back(graph),
