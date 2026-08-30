@@ -862,8 +862,7 @@ pub async fn a_closed_window_leaves_no_callback_behind(
 /// The two tools, and the group they stand in.
 const TOOL_HAND: &str = "[data-test='tool-hand']";
 const TOOL_CUT: &str = "[data-test='tool-cut']";
-const TOOLS_GROUPED: &str =
-    ".segmented > [data-test='tool-hand'] + [data-test='tool-cut']";
+const TOOLS_GROUPED: &str = ".segmented > [data-test='tool-hand'] + [data-test='tool-cut']";
 
 /// **The tools are one group, and exactly one of them is lit.** A mode nothing
 /// on screen names is a window that has stopped answering presses for no reason
@@ -1061,12 +1060,16 @@ const CUT: &str = "[data-test='cut']";
 /// **Wait for every take on screen to be drawing a summary across the whole of
 /// itself**, rather than the bar that stands in for one.
 ///
-/// **Asked of the audio and not of the geometry**; see [`silent_columns`]. A count
-/// of polygons says only that the component took the drawing branch, and the
-/// `rect` it draws instead is reached only when there is *no* summary at all --
-/// a take whose summary covers half of it draws the other half at the mid-line,
-/// which is what missing peaks look like and is exactly the fault being looked
-/// for.
+/// **Two things, because a drawing falls short in two different ways.** Every
+/// column it has must carry audio (see [`silent_columns`]), *and* the columns
+/// must reach the end of the take (see [`bare_tail`]).
+///
+/// The second was missing, and this helper claimed it was not needed: it said a
+/// take whose summary covers half of it draws the other half at the mid-line.
+/// It does not. `waveform::drawn_buckets` caps the drawing at the buckets the
+/// browser is holding, so a short summary emits *fewer columns* and the rest of
+/// the take is bare -- no points at all, which is what the fault actually looks
+/// like and what no assertion here could see.
 ///
 /// Waited for rather than read: a resize is answered by the desk and the new
 /// summary is asked for once the answer lands, so the drawing settles a round
@@ -1084,9 +1087,10 @@ async fn waves_drawn(driver: &e2e::TestDriver, takes: usize, after: &str) -> Res
                 }
 
                 for polygon in &drawn {
-                    let (columns, silent) = silent_columns(&polygon.attr("points").await?);
+                    let points = polygon.attr("points").await?;
+                    let (columns, silent) = silent_columns(&points);
 
-                    if columns == 0 || !silent.is_empty() {
+                    if columns == 0 || !silent.is_empty() || bare_tail(&points) {
                         return Ok(false);
                     }
                 }
@@ -1105,15 +1109,18 @@ async fn waves_drawn(driver: &e2e::TestDriver, takes: usize, after: &str) -> Res
     let mut drawn = Vec::new();
 
     for polygon in driver.find_all(By::Css(WAVE_DRAWN)).await? {
-        drawn.push(silent_columns(&polygon.attr("points").await?));
+        let points = polygon.attr("points").await?;
+        let (columns, silent) = silent_columns(&points);
+        drawn.push((columns, silent, reach(&points)));
     }
 
     let waiting = driver.find_all(By::Css(WAVE_WAITING)).await?.len();
 
     anyhow::bail!(
-        "{takes} takes should draw audio in every column once one {after}, and they \
-         drew (columns, silent) {drawn:?}, with {waiting} takes drawing no summary \
-         at all"
+        "{takes} takes should draw audio in every column of the whole of themselves \
+         once one {after}, and they drew (columns, silent, first x, last x) \
+         {drawn:?} against a box running 0 to 100, with {waiting} takes drawing no \
+         summary at all"
     );
 }
 
@@ -1195,6 +1202,50 @@ pub async fn a_takes_waveform_is_drawn_after_either_edge_is_pulled(
     waves_drawn(driver, 1, "was pulled back out to the right").await?;
 
     Ok(())
+}
+
+/// **How far across the take a drawing actually reaches**, as `(first, last)` in
+/// the `viewBox`'s own units: the take's box is 0 to 100 whatever it is playing.
+fn reach(points: &str) -> (f64, f64) {
+    let xs = points
+        .split_whitespace()
+        .filter_map(|point| point.split_once(',')?.0.parse::<f64>().ok())
+        .collect::<Vec<_>>();
+
+    let first = xs.iter().copied().fold(f64::INFINITY, f64::min);
+    let last = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+
+    (first, last)
+}
+
+/// **Whether a take is bare at either end**, which is the fault this file could
+/// not see: the columns that are drawn are all loud, and they stop before the
+/// take does.
+///
+/// Measured against a column's own width rather than a fixed slice of the box. A
+/// column's `x` is where it *begins*, so a complete drawing legitimately stops
+/// one column short of 100 -- and at the coarse zoom these tests open at a
+/// column is a large share of a short take, so a fixed tolerance either passes
+/// everything or fails a healthy drawing.
+fn bare_tail(points: &str) -> bool {
+    let (columns, _) = silent_columns(points);
+
+    if columns == 0 {
+        return true;
+    }
+
+    let (first, last) = reach(points);
+
+    // One column, plus a little: the width between two columns' starts, or the
+    // whole box where there is only one column to measure with.
+    let width = match columns > 1 {
+        true => (last - first) / (columns - 1) as f64,
+        false => 100.0,
+    };
+
+    let slack = width * 1.5;
+
+    first > slack || last < 100.0 - slack
 }
 
 /// **Which columns of a drawing carry nothing**, as `(columns, silent)`.
