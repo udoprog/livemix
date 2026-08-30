@@ -2716,6 +2716,7 @@ impl Routing {
                             type="button"
                             class="menu-item"
                             data-test="routing-inspect"
+                            title={self.l10n.text("graph-inspect")}
                             {onclick}
                         >
                             <span

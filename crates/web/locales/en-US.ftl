@@ -1514,7 +1514,6 @@ graph-signals-audio-short = Audio
 graph-signals-midi-short = MIDI
 
 graph-inspect = What this device publishes, and a rule that names it
-graph-inspect-none = Nothing to inspect: this device publishes no name, so there is nothing a rule could be written against
 
 ## Link rules (rules.rs)
 
