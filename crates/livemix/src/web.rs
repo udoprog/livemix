@@ -2521,7 +2521,7 @@ impl ws::Handler for MyHandler {
                 // numbering has not moved and there is nothing for the window
                 // to go on from. What it asked for is read back on the next
                 // poll like everything else in this window.
-                shared.clear_controller_state(request.controller);
+                shared.clear_controller_state(request.subject);
                 outgoing.write(api::Empty);
             }
             // **The takes the reaping pass set aside, and the two ways to be

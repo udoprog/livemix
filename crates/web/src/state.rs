@@ -4314,11 +4314,11 @@ impl Global {
         });
     }
 
-    /// Forget where one surface's controls are, and nothing else.
-    pub(crate) fn clear_controller_state(&self, controller: api::ControllerId) {
+    /// Forget where one source's controls are, and nothing else.
+    pub(crate) fn clear_controller_state(&self, subject: api::MidiSubject) {
         self.send(
             Message::ReadingMidi,
-            api::ClearControllerStateRequest { controller },
+            api::ClearControllerStateRequest { subject },
         );
     }
 

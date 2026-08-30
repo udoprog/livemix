@@ -181,6 +181,28 @@ impl StripTarget {
         }
     }
 
+    /// **The port the traffic window can be attached to**, or `None` for a strip
+    /// there is nothing to listen to on.
+    ///
+    /// An ear reads what *arrives*, so this is an input and never an output: an
+    /// output carries what this desk is sending, which the desk already knows.
+    /// And a MIDI channel, since what a watch shows is messages. A bus is
+    /// neither - it is a mix inside the desk and has no end out in the graph for
+    /// anything to arrive from.
+    fn watchable(self, global: &Global) -> Option<PortId> {
+        let id = match self {
+            StripTarget::Port(Direction::Input, id) => id,
+            StripTarget::Send(_, port) => port,
+            StripTarget::Direct(from, _, Flow::Receives) => from,
+            _ => return None,
+        };
+
+        let ports = global.ports().borrow();
+        let port = ports.get(&id)?;
+
+        (port.direction == Direction::Input && port.signal.is_midi()).then_some(id)
+    }
+
     /// **The end of the desk this strip's routing presses pin**, or `None` for
     /// a strip with no wiring of its own to show. See [`Wired`].
     #[inline]
@@ -346,6 +368,7 @@ pub(crate) enum Msg {
     SetMeter(Insertion),
     OpenConfig,
     OpenRoutes(RoutingAxis),
+    ToggleWatch,
     OpenRules,
     OpenRaw,
     ShowRoutes(Flow),
@@ -886,6 +909,7 @@ struct Presses {
     config: Callback<MouseEvent>,
     routes_in: Callback<MouseEvent>,
     routes_out: Callback<MouseEvent>,
+    watch: Callback<MouseEvent>,
     rules: Callback<MouseEvent>,
     raw: Callback<MouseEvent>,
     receives: Callback<MouseEvent>,
@@ -923,6 +947,7 @@ impl Presses {
             config: link.callback(|_: MouseEvent| Msg::OpenConfig),
             routes_in: link.callback(|_: MouseEvent| Msg::OpenRoutes(RoutingAxis::To)),
             routes_out: link.callback(|_: MouseEvent| Msg::OpenRoutes(RoutingAxis::From)),
+            watch: link.callback(|_: MouseEvent| Msg::ToggleWatch),
             rules: link.callback(|_: MouseEvent| Msg::OpenRules),
             raw: link.callback(|_: MouseEvent| Msg::OpenRaw),
             receives: link.callback(|_: MouseEvent| Msg::ShowRoutes(Flow::Receives)),
@@ -968,6 +993,16 @@ impl Presses {
 }
 
 impl Strip {
+    /// Whether the traffic window is listening to this port.
+    fn watched(&self, port: PortId) -> bool {
+        self.global
+            .configs()
+            .borrow()
+            .get(&api::MidiWatch::key(port))
+            .and_then(api::MidiWatch::decode)
+            .is_some()
+    }
+
     /// **The matrix one of this strip's two routing presses opens**, or `None`
     /// where the strip has no wiring of its own. See [`Wired::matrix`].
     ///
@@ -1343,6 +1378,31 @@ impl Component for Strip {
 
                 // A press that opens a window takes the menu with it, the window
                 // being behind it. The settings it holds leave it standing.
+                self.menu_open = false;
+                true
+            }
+            // **Attaching the traffic window to this channel, and letting go
+            // again.** A watch is a row on the desk rather than something this
+            // browser holds: what it opens is an ear, and an ear is the mixer's.
+            // See `api::MidiWatch`.
+            Msg::ToggleWatch => {
+                let Some(port) = target.watchable(&self.global) else {
+                    return false;
+                };
+
+                let key = api::MidiWatch::key(port);
+
+                if self.watched(port) {
+                    self.global.remove_config(key, api::MidiWatch::SCOPE);
+                } else if let Some(payload) = api::MidiWatch.encode() {
+                    self.global.set_config(key, payload, api::MidiWatch::SCOPE);
+
+                    // Attached and then shown, which is the order a press that
+                    // opens a window has everywhere else on the desk: the answer
+                    // is what somebody asked for, not the fact of asking.
+                    self.windows.show(WindowKind::MidiMonitor);
+                }
+
                 self.menu_open = false;
                 true
             }
@@ -1816,6 +1876,31 @@ impl Component for Strip {
 
         let routes_in = wiring(RoutingAxis::To);
         let routes_out = wiring(RoutingAxis::From);
+
+        // **What this channel is sending, in the traffic window.** Only where
+        // there is something to listen to (see `watchable`), and it says which
+        // way it goes: attached, it offers to let go, and the row is lit the way
+        // every other sticky state on this desk is.
+        //
+        // It wears the window it opens, which is the rule the openers above
+        // keep. What it does before opening is write the watch that makes the
+        // window able to show anything at all.
+        let watch = target.watchable(&self.global).map(|port| {
+            let watched = self.watched(port);
+
+            MenuRow::new(
+                "watch-midi",
+                WindowKind::MidiMonitor.icon(),
+                self.l10n.text(match watched {
+                    true => "strip-watch-midi-off",
+                    false => "strip-watch-midi-on",
+                }),
+                self.l10n.text("strip-watch-midi-name"),
+                presses.watch.clone(),
+            )
+            .active(watched)
+            .render()
+        });
 
         // And the rules behind those links, under the button that shows the links:
         // what a port is wired to now, and what it asks to be wired to. A rule
@@ -2539,6 +2624,7 @@ impl Component for Strip {
                         {config}
                         {for routes_in}
                         {for routes_out}
+                        {for watch}
                         {for rules}
                         {for receives}
                         {for sends}

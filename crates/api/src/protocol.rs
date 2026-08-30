@@ -1381,12 +1381,43 @@ pub struct LogsResponse {
 /// How many bytes of one message are kept.
 pub const MIDI_EVENT_BYTES: usize = 16;
 
+/// **What a line of MIDI traffic is filed under.**
+///
+/// A controller reading a port it owns is what the monitor was built for, and a
+/// message is filed once per controller that read it: a port two controllers are
+/// joined to is two lines, each read in its own vocabulary.
+///
+/// A port on its own is what it was widened to. An ordinary MIDI channel has no
+/// controller to be read by and nothing to read it *as*, so its traffic is filed
+/// under the port and drawn raw, which is the whole of what somebody watching a
+/// strip is asking for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
+#[musli(Text, tag = "type", name_all = "kebab-case")]
+pub enum MidiSubject {
+    Controller { id: ControllerId },
+    Port { id: PortId },
+}
+
+impl MidiSubject {
+    /// The controller this is, where it is one. What reads a message in a
+    /// vocabulary rather than as bytes; a port has none and is drawn raw.
+    #[inline]
+    pub fn controller(self) -> Option<ControllerId> {
+        match self {
+            MidiSubject::Controller { id } => Some(id),
+            MidiSubject::Port { .. } => None,
+        }
+    }
+}
+
 /// One MIDI message a device on this desk sent.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 pub struct MidiEvent {
     pub seq: u64,
     pub at: u64,
-    pub controller: ControllerId,
+    pub subject: MidiSubject,
+    /// Which port it arrived on, which the subject does not always say: a
+    /// controller may own one port and be heard on another.
     pub port: PortId,
     pub data: Vec<u8>,
     pub len: u32,
@@ -1405,7 +1436,7 @@ pub struct MidiState {
 /// One source, and what it is doing.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 pub struct MidiSource {
-    pub controller: ControllerId,
+    pub subject: MidiSubject,
     pub label: String,
     pub count: u64,
     pub at: u64,
@@ -1418,11 +1449,11 @@ pub struct MidiMonitorRequest {
     pub after: u64,
 }
 
-/// Forget where one controller's controls are, leaving every message it sent in
-/// the log.
+/// Forget where one source's controls are, leaving every message it sent in the
+/// log.
 #[derive(Debug, Encode, Decode)]
 pub struct ClearControllerStateRequest {
-    pub controller: ControllerId,
+    pub subject: MidiSubject,
 }
 
 /// Throw away everything the desk has kept about what its devices have sent.

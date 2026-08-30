@@ -91,6 +91,9 @@ pub use midi::{Grip, MidiMode, Takeover, binding as midi_binding};
 mod controller;
 pub use self::controller::{Controller, MidiProtocol};
 
+mod midi_watch;
+pub use self::midi_watch::MidiWatch;
+
 mod node;
 pub use self::node::Node;
 

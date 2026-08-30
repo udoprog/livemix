@@ -134,6 +134,7 @@ fields! {
     Tracks = "tracks",
     Height = "height",
     Tutorial = "tutorial",
+    MidiWatch = "midi-watch",
 }
 
 /// A field name no [`ConfigField`] answers to.

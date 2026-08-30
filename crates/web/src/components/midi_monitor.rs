@@ -68,6 +68,16 @@ use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::Ticker;
 
+/// **A stable word for one source**, which is what a browser test finds a row
+/// by and what a key is built from. Not what a person reads: that is the port's
+/// or the controller's own name, which somebody can change.
+fn subject_key(subject: api::MidiSubject) -> String {
+    match subject {
+        api::MidiSubject::Controller { id } => format!("controller:{id}"),
+        api::MidiSubject::Port { id } => format!("port:{id}"),
+    }
+}
+
 /// How often the traffic is asked for, in milliseconds.
 const POLL_MS: i32 = 100;
 
@@ -87,11 +97,12 @@ pub(crate) enum Msg {
     Poll,
     Arrived(api::MidiMonitorResponse),
     Reconnected,
-    Only(Option<api::ControllerId>),
+    Only(Option<api::MidiSubject>),
     Clear,
     Cleared(api::ClearMidiMonitorResponse),
     ToggleRaw,
-    ClearState(api::ControllerId),
+    ClearState(api::MidiSubject),
+    Detach(api::PortId),
     SetFollow(bool),
     Scrolled,
     Changed,
@@ -115,7 +126,7 @@ pub(crate) struct MidiMonitor {
     after: u64,
     missed: u64,
     now: u64,
-    only: Option<api::ControllerId>,
+    only: Option<api::MidiSubject>,
     follow: bool,
     raw: bool,
     list: NodeRef,
@@ -143,15 +154,21 @@ impl Component for MidiMonitor {
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _graph = global.on_graph(ctx.link().callback(|()| Msg::Changed));
 
-        // Only the controller rows, because every other config write on the
-        // desk would redraw this window for nothing. `Change::All` is
+        // Only the rows this window draws, because every other config write on
+        // the desk would redraw it for nothing: the controllers, and the
+        // watches that are the other thing opening an ear. `Change::All` is
         // everything restated at once, which the list has to read again
         // whatever it holds.
         let _config =
             global.on_config(
                 ctx.link()
                     .callback(|change: Change<api::ConfigKey>| match &change {
-                        Change::One(key) if api::Controller::id_of(key).is_none() => Msg::Ignore,
+                        Change::One(key)
+                            if api::Controller::id_of(key).is_none()
+                                && api::MidiWatch::port_of(key).is_none() =>
+                        {
+                            Msg::Ignore
+                        }
                         _ => Msg::Changed,
                     }),
             );
@@ -236,11 +253,21 @@ impl Component for MidiMonitor {
                     .clear_midi_monitor(ctx.link().callback(Msg::Cleared));
                 false
             }
-            Msg::ClearState(controller) => {
+            // Letting go of a watch, which closes the ear the desk opened for
+            // it. What it has already heard stays in the log: the traffic is
+            // what somebody was chasing, and losing it on the press that stops
+            // listening would be the one moment it matters.
+            Msg::Detach(port) => {
+                self.global
+                    .remove_config(api::MidiWatch::key(port), api::MidiWatch::SCOPE);
+
+                false
+            }
+            Msg::ClearState(subject) => {
                 // Nothing is thrown away here either, and for the reason the
                 // log's own clear gives: the desk holds the fold, and the next
                 // poll is what says it has gone.
-                self.global.clear_controller_state(controller);
+                self.global.clear_controller_state(subject);
                 false
             }
             Msg::Cleared(response) => {
@@ -333,7 +360,7 @@ impl Component for MidiMonitor {
         let listed = self
             .sources
             .iter()
-            .filter(|source| self.only.is_none_or(|only| source.controller == only))
+            .filter(|source| self.only.is_none_or(|only| source.subject == only))
             .collect::<Vec<_>>();
 
         let sources = if listed.is_empty() {
@@ -352,7 +379,7 @@ impl Component for MidiMonitor {
         let shown = self
             .events
             .iter()
-            .filter(|event| self.only.is_none_or(|only| event.controller == only))
+            .filter(|event| self.only.is_none_or(|only| event.subject == only))
             .collect::<Vec<_>>();
 
         // What the count is a count *of*, said before the list rather than as a
@@ -585,9 +612,12 @@ impl MidiMonitor {
         now: u64,
         named: &[api::ControllerId],
     ) -> Html {
-        let device = source.controller;
+        let device = source.subject;
         let only = self.only == Some(device);
-        let named = named.contains(&device);
+
+        // Only a controller is read in a vocabulary. A watched port has nobody
+        // to say what its numbers mean, which is what makes it raw.
+        let named = device.controller().is_some_and(|id| named.contains(&id));
 
         // A press narrows the log to this source, and a second press takes the
         // narrowing off — the same gesture both ways, since what it means is
@@ -619,14 +649,30 @@ impl MidiMonitor {
         // row, so a colour on the wire would be a second copy to keep in step.
         // A controller that has been removed keeps its name, which the server
         // resolved, and wears the default.
-        let style = controllers::controllers(&self.global)
-            .into_iter()
-            .find(|&(id, _)| id == device)
-            .map(|(_, held)| held.style())
-            .unwrap_or_default();
+        // A watched port wears its own colour, which is the row the desk holds
+        // for it: a port is drawn in that colour everywhere else on the desk.
+        let style = match device {
+            api::MidiSubject::Controller { id } => controllers::controllers(&self.global)
+                .into_iter()
+                .find(|&(held, _)| held == id)
+                .map(|(_, held)| held.style())
+                .unwrap_or_default(),
+            api::MidiSubject::Port { id } => self
+                .global
+                .ports()
+                .borrow()
+                .get(&id)
+                .map(|port| port.style)
+                .unwrap_or_default(),
+        };
 
         html! {
-            <div class="midi-source" data-test="midi-source" key={device.to_string()}>
+            <div
+                class="midi-source"
+                data-test="midi-source"
+                data-subject={subject_key(device)}
+                key={subject_key(device)}
+            >
                 <div class="columns columns-center">
                     <button
                         type="button"
@@ -637,7 +683,7 @@ impl MidiMonitor {
                         title={self.l10n.text("midi-monitor-only-hint")}
                         {onclick}
                     >
-                        <span class="midi-source-name">{source.label.clone()}</span>
+                        <span class="midi-source-name">{self.label(device)}</span>
                         <span class="midi-source-count">
                             {self.l10n.msg(
                                 "midi-monitor-source-count",
@@ -650,7 +696,12 @@ impl MidiMonitor {
                     // the reading this window is for: a row that has gone quiet
                     // and one that never spoke look the same in a table of
                     // numbers.
-                    <controllers::ControllerMeters controller={device} />
+                    // Only a controller has a pair of these: they are what it
+                    // is saying and what it is being told, and a watched channel
+                    // is not told anything.
+                    if let api::MidiSubject::Controller { id } = device {
+                        <controllers::ControllerMeters controller={id} />
+                    }
 
                     // **This controller's state, and nothing else's.** The log is
                     // cleared by the press in the titlebar; this forgets where
@@ -677,8 +728,10 @@ impl MidiMonitor {
 
     /// Every control port on the desk, and what each of them is doing.
     fn device_list(&self, ctx: &Context<Self>) -> Html {
-        let _ = ctx;
-
+        // **Both things that open an ear**, in one list, because the list
+        // answers one question: what is this window listening to. A control
+        // port is a controller's and a watched channel is somebody's press on a
+        // strip, and either is a port whose traffic turns up above.
         let ports = self
             .global
             .ports()
@@ -686,7 +739,7 @@ impl MidiMonitor {
             .values()
             .filter(|port| {
                 port.direction == api::Direction::Input
-                    && controllers::is_connected(&self.global, port.id)
+                    && (controllers::is_connected(&self.global, port.id) || self.watched(port.id))
             })
             .map(|port| (port.id, port.name.clone()))
             .collect::<Vec<_>>();
@@ -736,16 +789,45 @@ impl MidiMonitor {
                     ("silent", "midi-devices-silent-port")
                 };
 
+                // **A watch is let go of from the list that says it is held.**
+                // A controller's port has no such press: what holds that ear is
+                // the controller, and taking it away is done where controllers
+                // are. So the row says which of the two it is rather than
+                // offering a press that would mean different things per row.
+                let watched = self.watched(id);
+
+                let detach = watched.then(|| {
+                    html! {
+                        <button
+                            type="button"
+                            class="btn"
+                            data-test="midi-devices-detach"
+                            data-port={id.to_string()}
+                            title={self.l10n.text("midi-devices-detach-hint")}
+                            onclick={ctx.link().callback(move |_: MouseEvent| {
+                                Msg::Detach(id)
+                            })}
+                        >
+                            <span class="icon x-mark" />
+                        </button>
+                    }
+                });
+
                 html! {
                     <div
                         class="form-field"
                         data-test="midi-devices-row"
                         data-state={state}
+                        data-held={match watched {
+                            true => "watch",
+                            false => "controller",
+                        }}
                         key={id.to_string()}
                     >
                         <span class="form-label">{name.clone()}</span>
-                        <span class="form-value">
-                            <span class="form-hint">{self.l10n.text(hint)}</span>
+                        <span class="form-value columns columns-center">
+                            <span class="form-hint fill">{self.l10n.text(hint)}</span>
+                            {detach}
                         </span>
                     </div>
                 }
@@ -879,10 +961,11 @@ impl MidiMonitor {
         // the raw reading rather than to nothing: an MCU surface is sent a
         // clock like any other, and "not in the vocabulary" is a worse answer
         // than "system message f8", which is true whatever the connection is.
-        let mcu = named
-            .contains(&event.controller)
-            .then(|| api::McuControl::decode(&event.data))
-            .flatten();
+        let mcu = event
+            .subject
+            .controller()
+            .filter(|id| named.contains(id))
+            .and_then(|_| api::McuControl::decode(&event.data));
 
         let message = api::MidiMessage::read(&event.data);
 
@@ -920,7 +1003,7 @@ impl MidiMonitor {
             <div
                 class="midi-line"
                 data-test="midi-line"
-                data-device={event.controller.to_string()}
+                data-device={subject_key(event.subject)}
                 // The named control this line was read as, for the reader that
                 // must not depend on what language the page is in; see the
                 // fold's own.
@@ -928,7 +1011,7 @@ impl MidiMonitor {
                 key={event.seq.to_string()}
             >
                 <span class="midi-at">{clock(event.at)}</span>
-                <span class="midi-device">{self.label(event.controller)}</span>
+                <span class="midi-device">{self.label(event.subject)}</span>
                 // Which of the controller's ears spoke, beside the name rather
                 // than instead of it: the controller is what a mapping names and
                 // the port is what answers "why is nothing arriving" on a
@@ -948,12 +1031,38 @@ impl MidiMonitor {
     }
 
     /// What to call one controller on a log line.
-    fn label(&self, controller: api::ControllerId) -> String {
+    fn label(&self, subject: api::MidiSubject) -> String {
+        // A watched port is named by the desk's own row for it, which is what it
+        // is called everywhere else. The server's label for one is its
+        // identifier, which is the answer for a port that has since gone.
+        if let api::MidiSubject::Port { id } = subject
+            && let Some(name) = self
+                .global
+                .ports()
+                .borrow()
+                .get(&id)
+                .map(|p| p.name.clone())
+            && !name.is_empty()
+        {
+            return name;
+        }
+
         self.sources
             .iter()
-            .find(|source| source.controller == controller)
+            .find(|source| source.subject == subject)
             .map(|source| source.label.clone())
-            .unwrap_or_else(|| controller.to_string())
+            .unwrap_or_else(|| subject_key(subject))
+    }
+
+    /// Whether this window has been asked to listen to one port; see
+    /// [`api::MidiWatch`].
+    fn watched(&self, port: api::PortId) -> bool {
+        self.global
+            .configs()
+            .borrow()
+            .get(&api::MidiWatch::key(port))
+            .and_then(api::MidiWatch::decode)
+            .is_some()
     }
 
     /// What to call the port one line came in on, or nothing where it came over

@@ -402,6 +402,14 @@ strip-routes-out-name = Route out
 # now, and what it asks to be wired to. A rule outlives the device it names, so
 # the case that most wants this is the one where the patchbay has nothing to
 # show — and reaching it meant opening the patchbay anyway.
+# Attaching the traffic window to a MIDI channel, which is what lets it show
+# anything about one: an ordinary channel has no controller reading it, so its
+# traffic is drawn as bytes. Worded as what the press does rather than as a
+# state, the row being lit while it is on.
+strip-watch-midi-on = Watch this channel in the MIDI monitor
+strip-watch-midi-off = Stop watching this channel in the MIDI monitor
+strip-watch-midi-name = Watch MIDI
+
 strip-rules = Show the rules behind this channel's links
 strip-rules-name = Rules
 strip-raw = Show what livemix has actually stored about this strip
@@ -1618,8 +1626,11 @@ midi-add-device = Add device
 midi-add-device-hint = Name a device this machine is offering, and the rule that reaches it is written here.
 midi-add-device-none = Everything this machine offers is already named here. A device that is not listed can still be reached by writing the rule yourself.
 
-midi-devices-title = Control ports
-midi-devices-none = No control port yet. Join a MIDI input to a controller and it becomes one.
+# What this window is listening to, which is now two things: the ports
+# controllers own, and the channels somebody attached from a strip.
+midi-devices-title = Listening to
+midi-devices-none = Nothing to listen to yet. Join a MIDI input to a controller, or watch a MIDI channel from its strip.
+midi-devices-detach-hint = Stop watching this channel
 midi-devices-listening = Listening, and something has arrived
 midi-devices-silent-port = Patched, and nothing has arrived yet
 midi-devices-unplugged = Its rule names hardware that is not plugged in

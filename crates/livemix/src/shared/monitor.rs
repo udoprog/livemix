@@ -21,7 +21,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use api::{ControllerId, MidiControl, MidiMessage, PortId};
+use api::{MidiControl, MidiMessage, MidiSubject, PortId};
 
 use super::SharedState;
 
@@ -34,7 +34,7 @@ pub(crate) struct Monitor {
     events: VecDeque<api::MidiEvent>,
     next: u64,
     oldest: u64,
-    sources: HashMap<ControllerId, Source>,
+    sources: HashMap<MidiSubject, Source>,
 }
 
 impl Monitor {
@@ -87,7 +87,7 @@ impl SharedState<'_> {
     /// Widening it is now a decision rather than a wall: a source is keyed by the
     /// port, and messages are already buffered per channel in
     /// `PortChannel::events`.
-    pub(crate) fn note_midi(&self, controller: ControllerId, port: PortId, data: &[u8]) {
+    pub(crate) fn note_midi(&self, subject: MidiSubject, port: PortId, data: &[u8]) {
         let at = now_ms();
         let mut monitor = self.inner_monitor().lock();
 
@@ -110,7 +110,7 @@ impl SharedState<'_> {
         monitor.events.push_back(api::MidiEvent {
             seq,
             at,
-            controller,
+            subject,
             port,
             data: data
                 .iter()
@@ -120,7 +120,7 @@ impl SharedState<'_> {
             len: data.len() as u32,
         });
 
-        let source = monitor.sources.entry(controller).or_default();
+        let source = monitor.sources.entry(subject).or_default();
         source.count = source.count.saturating_add(1);
         source.at = at;
 
@@ -171,22 +171,22 @@ impl SharedState<'_> {
         let heard = monitor
             .events
             .iter()
-            .map(|event| event.controller)
+            .map(|event| event.subject)
             .collect::<std::collections::HashSet<_>>();
 
         monitor
             .sources
-            .retain(|id, source| !source.state.is_empty() || heard.contains(id));
+            .retain(|subject, source| !source.state.is_empty() || heard.contains(subject));
     }
 
-    /// Forget where one controller's controls are, and nothing else.
-    pub(crate) fn clear_controller_state(&self, controller: ControllerId) {
+    /// Forget where one source's controls are, and nothing else.
+    pub(crate) fn clear_controller_state(&self, subject: MidiSubject) {
         let mut monitor = self.inner_monitor().lock();
 
-        // Removed rather than emptied: an empty row is one that says a controller
-        // has been heard from and shows nothing, which is the reading a controller
+        // Removed rather than emptied: an empty row is one that says a source
+        // has been heard from and shows nothing, which is the reading a source
         // that has gone quiet already has. It comes back on the next message.
-        monitor.sources.remove(&controller);
+        monitor.sources.remove(&subject);
     }
 
     /// Throw away the log, and only the log.
@@ -226,18 +226,25 @@ impl SharedState<'_> {
         let mut sources = monitor
             .sources
             .iter()
-            .map(|(&controller, source)| {
+            .map(|(&subject, source)| {
                 // A source whose controller livemix no longer holds is still a
                 // source, and what it can be called then is what it is keyed
                 // by: the row says *something was sending and this desk does
                 // not know what it was*, which is worth more than hiding it.
-                let label = named
-                    .get(&controller)
-                    .cloned()
-                    .unwrap_or_else(|| controller.to_string());
+                //
+                // A port names itself the same way. What a watched channel is
+                // called is the browser's to draw, which holds the ports; what
+                // is wanted here is something that reads as an identifier when
+                // the port has gone.
+                let label = match subject {
+                    MidiSubject::Controller { id } => {
+                        named.get(&id).cloned().unwrap_or_else(|| id.to_string())
+                    }
+                    MidiSubject::Port { id } => id.to_string(),
+                };
 
                 api::MidiSource {
-                    controller,
+                    subject,
                     label,
                     count: source.count,
                     at: source.at,
@@ -262,7 +269,7 @@ impl SharedState<'_> {
         sources.sort_by(|a, b| {
             a.label
                 .cmp(&b.label)
-                .then_with(|| a.controller.cmp(&b.controller))
+                .then_with(|| a.subject.cmp(&b.subject))
         });
 
         api::MidiMonitorResponse {
@@ -290,7 +297,7 @@ fn now_ms() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use api::{ControllerId, MidiControlKind, PortId};
+    use api::{ControllerId, MidiControlKind, MidiSubject, PortId};
 
     use crate::shared::Shared;
 
@@ -303,6 +310,14 @@ mod tests {
     /// A controller joined to one port that need not be on the desk.
     fn heard_on(state: &crate::shared::SharedState<'_>, port: PortId) -> ControllerId {
         crate::shared::midi_testing::own(state, api::MidiProtocol::Raw, Some(port), None)
+    }
+
+    /// Ask the traffic window to listen to one port, which is what a press on a
+    /// strip writes.
+    fn watch(state: &crate::shared::SharedState<'_>, port: PortId) {
+        if let Some(payload) = api::MidiWatch.encode() {
+            state.set_config(api::MidiWatch::key(port), payload);
+        }
     }
 
     /// A desk with nothing on it, since everything here is about what arrives
@@ -346,7 +361,7 @@ mod tests {
             panic!("expected one source, got {}", answer.sources.len());
         };
 
-        assert_eq!(source.controller, controller);
+        assert_eq!(source.subject, MidiSubject::Controller { id: controller });
         assert_eq!(source.count, 3);
 
         let [state] = &source.state[..] else {
@@ -356,6 +371,76 @@ mod tests {
         assert_eq!(state.control.kind, MidiControlKind::Controller);
         assert_eq!(state.control.number, 7);
         assert_eq!(state.value, 100, "the table is where the knob is now");
+    }
+
+    /// **A watched port is heard, and is heard as itself.**
+    ///
+    /// The window could only ever show a control port: the mixer's ears are made
+    /// to match the ports controllers own, and `on_midi_message` filed a message
+    /// once per controller that read it, so a channel with no controller wrote
+    /// nothing down. A watch is the other thing that opens an ear, and what
+    /// arrives on it is filed under the port -- there is no controller to read
+    /// it in a vocabulary, which is what "raw" means here.
+    #[test]
+    fn a_watched_port_is_a_source_of_its_own() {
+        let shared = desk();
+        let state = shared.shared();
+        let port = PortId::new(9);
+
+        // Nothing is listening yet, so nothing is written down. This is the half
+        // that must keep working: an unwatched channel costs the monitor
+        // nothing.
+        state.on_midi_message(port, &[0xb0, 7, 64]);
+        assert!(state.midi_monitor(0).sources.is_empty());
+        assert!(!state.is_watched(port));
+
+        watch(&state, port);
+
+        assert!(state.is_watched(port));
+        assert_eq!(state.control_ports(), [port], "the watch opens the ear");
+
+        state.on_midi_message(port, &[0xb0, 7, 100]);
+
+        let answer = state.midi_monitor(0);
+
+        let [source] = &answer.sources[..] else {
+            panic!("expected one source, got {}", answer.sources.len());
+        };
+
+        assert_eq!(source.subject, MidiSubject::Port { id: port });
+        assert_eq!(source.count, 1, "and only what arrived after it");
+    }
+
+    /// **A control port is not written down twice.** A watch on a port a
+    /// controller already reads would file every message once in the
+    /// controller's vocabulary and once as bytes, which is one message drawn as
+    /// two and a count that says the desk heard twice what it heard.
+    #[test]
+    fn a_watch_on_a_control_port_does_not_double_it() {
+        let shared = desk();
+        let state = shared.shared();
+        let port = PortId::new(3);
+        let controller = heard_on(&state, port);
+
+        watch(&state, port);
+        state.on_midi_message(port, &[0xb0, 7, 64]);
+
+        let answer = state.midi_monitor(0);
+
+        assert_eq!(answer.events.len(), 1, "one message, one line");
+
+        let [source] = &answer.sources[..] else {
+            panic!("expected one source, got {}", answer.sources.len());
+        };
+
+        assert_eq!(
+            source.subject,
+            MidiSubject::Controller { id: controller },
+            "the controller reads it, so it is filed as read"
+        );
+
+        // And the ear is opened once, however many things want it open.
+        assert_eq!(state.control_ports(), [port]);
     }
 
     /// **Grouped by source**, which is the whole of what a monitor is for on a
@@ -381,12 +466,15 @@ mod tests {
         let mut counts = answer
             .sources
             .iter()
-            .map(|source| (source.controller, source.count, source.state.len()))
+            .map(|source| (source.subject, source.count, source.state.len()))
             .collect::<Vec<_>>();
 
         counts.sort();
 
-        let mut wanted = vec![(one, 1, 1), (two, 2, 2)];
+        let mut wanted = vec![
+            (MidiSubject::Controller { id: one }, 1, 1),
+            (MidiSubject::Controller { id: two }, 2, 2),
+        ];
         wanted.sort();
 
         assert_eq!(counts, wanted);
@@ -418,12 +506,16 @@ mod tests {
         let mut read = answer
             .events
             .iter()
-            .map(|event| event.controller)
+            .map(|event| event.subject)
             .collect::<Vec<_>>();
 
         read.sort();
 
-        let mut wanted = vec![one, two];
+        let mut wanted = vec![
+            MidiSubject::Controller { id: one },
+            MidiSubject::Controller { id: two },
+        ];
+
         wanted.sort();
 
         assert_eq!(read, wanted);
@@ -465,7 +557,7 @@ mod tests {
         state.on_midi_message(port, &[0xb0, 7, 100]);
 
         // The state alone. Every message it sent is still in the log.
-        state.clear_controller_state(controller);
+        state.clear_controller_state(MidiSubject::Controller { id: controller });
 
         let answer = state.midi_monitor(next - 1);
 
@@ -604,12 +696,14 @@ mod tests {
         let devices = answer
             .sources
             .iter()
-            .map(|source| source.controller)
+            .map(|source| source.subject)
             .collect::<Vec<_>>();
 
         assert_eq!(
             devices,
-            [staying_controller],
+            [MidiSubject::Controller {
+                id: staying_controller
+            }],
             "the deleted device's row is gone"
         );
 
@@ -651,12 +745,14 @@ mod tests {
         let devices = answer
             .sources
             .iter()
-            .map(|source| source.controller)
+            .map(|source| source.subject)
             .collect::<Vec<_>>();
 
         assert_eq!(
             devices,
-            [unknown_controller],
+            [MidiSubject::Controller {
+                id: unknown_controller
+            }],
             "a device nobody configured is still sending and still says so"
         );
     }

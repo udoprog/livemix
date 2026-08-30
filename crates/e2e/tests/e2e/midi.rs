@@ -1262,3 +1262,137 @@ async fn one_row(driver: &TestDriver, by: &str) -> Result<String> {
     let row = driver.find_one_by(by).await?;
     row.attr("data-node").await
 }
+
+/// The row in a MIDI channel's own menu that attaches this window to it, and
+/// the press in this window that lets go again.
+const WATCH: &str = "watch-midi";
+const WATCH_ROW: &str = "[data-test='watch-midi']";
+const WATCH_ON: &str = "[data-test='watch-midi'].active";
+const DETACH: &str = "[data-test='midi-devices-detach']";
+const WATCHED_ROW: &str = "[data-test='midi-devices-row'][data-held='watch']";
+/// A strip's menu while it is up, so a press that closes one is waited for
+/// rather than raced.
+const STRIP_MENU_OPEN: &str = ".context-catcher";
+/// The traffic window's own close, which has to be used between presses on a
+/// strip: the window docks over the mixer.
+const TRAFFIC_CLOSE: &str = "//*[@data-window='midi-monitor']//*[@data-test='window-close']";
+
+/// **The traffic window is attached to a MIDI channel from the channel's own
+/// menu, and says so.**
+///
+/// The window could only ever show a control port. The mixer's ears are made to
+/// match the ports controllers own, so an ordinary MIDI channel was mixed on the
+/// audio thread and its traffic passed nothing that could write it down - the
+/// window stayed empty for a strip that was working perfectly. A watch is the
+/// other thing that opens an ear.
+///
+/// What it must *not* offer is a watch on something there is nothing to hear on:
+/// an output carries what this desk is sending, and an audio channel carries no
+/// messages at all.
+#[tracing::instrument(skip_all)]
+pub async fn a_midi_channel_is_watched_from_its_own_menu(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    // An audio input, which must not be offered a watch, and a MIDI one, which
+    // must.
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth(ADD_INPUT, 0).await?;
+    driver.wait_count(PORT_STRIPS, 1).await?;
+
+    driver.find_one_by(ADD_INPUT).await?.context_click().await?;
+    driver.wait_count(ADD_MIDI, 1).await?;
+    driver.find_one_by(ADD_MIDI).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 2).await?;
+
+    // And a MIDI output, which carries what this desk sends and so has nothing
+    // arriving to listen to.
+    driver
+        .find_one_by(ADD_OUTPUT)
+        .await?
+        .context_click()
+        .await?;
+    driver.wait_count(ADD_MIDI, 1).await?;
+    driver.find_one_by(ADD_MIDI).await?.click().await?;
+    driver.wait_count(PORT_STRIPS, 3).await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // The audio input's menu offers nothing, which is the half that says the row
+    // is drawn from what can be heard rather than on every strip. Escape closes
+    // it: a menu lays a catcher over the page, so the press that opened it
+    // cannot be the press that closes it.
+    driver.press_nth(PORT_MENU, 0).await?;
+    driver.wait_count(STRIP_MENU_OPEN, 1).await?;
+    driver.wait_count(WATCH_ROW, 0).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(STRIP_MENU_OPEN, 0).await?;
+
+    // Nor does the MIDI output's.
+    driver.press_nth(PORT_MENU, 2).await?;
+    driver.wait_count(STRIP_MENU_OPEN, 1).await?;
+    driver.wait_count(WATCH_ROW, 0).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(STRIP_MENU_OPEN, 0).await?;
+
+    // The MIDI input's does, and pressing it opens the window it attaches.
+    driver.press_nth(PORT_MENU, 1).await?;
+    driver.wait_count(WATCH_ROW, 1).await?;
+    driver.press_nth(WATCH_ROW, 0).await?;
+
+    driver.wait_count(TRAFFIC_WINDOW, 1).await?;
+
+    // **And the window says what it is holding**, in the same list a control
+    // port is named in, marked as the kind of hold it is.
+    driver.wait_count(WATCHED_ROW, 1).await?;
+    driver.wait_count(TRAFFIC_NONE, 0).await?;
+    driver.wait_count(DETACH, 1).await?;
+
+    // **The menu row says so too**, lit the way every other sticky state on this
+    // desk is. The window is put away first: it docks over the mixer, so the
+    // strip it was attached from is behind it.
+    driver
+        .find_one_by(By::XPath(TRAFFIC_CLOSE))
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(TRAFFIC_WINDOW, 0).await?;
+
+    driver.press_nth(PORT_MENU, 1).await?;
+    driver.wait_count(WATCH_ON, 1).await?;
+    driver.press_key(Key::Escape).await?;
+    driver.wait_count(STRIP_MENU_OPEN, 0).await?;
+
+    // **And it is let go of from the row that says it is held.**
+    driver.open_window(TRAFFIC_ENTRY).await?;
+    driver.wait_count(WATCHED_ROW, 1).await?;
+
+    driver.press_nth(DETACH, 0).await?;
+    driver.wait_count(WATCHED_ROW, 0).await?;
+    driver.wait_count(DETACH, 0).await?;
+    driver.wait_count(TRAFFIC_NONE, 1).await?;
+
+    // Which the menu agrees with, so the two cannot drift.
+    driver
+        .find_one_by(By::XPath(TRAFFIC_CLOSE))
+        .await?
+        .click()
+        .await?;
+
+    driver.wait_count(TRAFFIC_WINDOW, 0).await?;
+
+    driver.press_nth(PORT_MENU, 1).await?;
+    driver.wait_count(WATCH_ROW, 1).await?;
+    driver.wait_count(WATCH_ON, 0).await?;
+
+    // And the same row attaches it again: one press meaning both ways round.
+    driver.press_nth(WATCH_ROW, 0).await?;
+    driver.wait_count(WATCHED_ROW, 1).await?;
+
+    driver.snapshot("midi-watch-a-channel").await?;
+
+    Ok(())
+}

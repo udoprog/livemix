@@ -338,6 +338,7 @@ e2e::harness! {
         a_udp_address_that_cannot_be_opened_says_so,
         the_traffic_window_says_when_nothing_has_been_heard,
         the_traffic_window_lists_the_ports_it_listens_on(graph),
+        a_midi_channel_is_watched_from_its_own_menu,
         traffic_is_grouped_by_the_device_that_sent_it(midi),
         an_mcu_surface_is_read_in_its_own_vocabulary(mcu),
         the_log_narrows_to_one_source_and_back(midi),

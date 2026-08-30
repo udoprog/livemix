@@ -801,7 +801,12 @@ impl MidiMappings {
         // the port list used to reach for by hand.
         self.sources
             .iter()
-            .filter(|source| source.controller == mapping.controller)
+            .filter(|source| {
+                source.subject
+                    == api::MidiSubject::Controller {
+                        id: mapping.controller,
+                    }
+            })
             .any(|source| {
                 source.state.iter().any(|state| {
                     state.control.kind == wanted.kind

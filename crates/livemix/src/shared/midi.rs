@@ -65,16 +65,33 @@ impl SharedState<'_> {
         Some(current.control)
     }
 
-    /// One raw MIDI 1.0 message, and the control port it arrived on.
+    /// One raw MIDI 1.0 message, and the port it arrived on.
     pub(crate) fn on_midi_message(&self, port: PortId, data: &[u8]) {
+        let mut read = false;
+
         for (controller, protocol) in self.controllers_of(port) {
             // Written down once per controller that read it, here where both halves
             // are in hand: a port joined to two controllers is two lines, each
             // reading it its own way. Before it is acted on, since a message that
             // matched no mapping is the one somebody has the window open to find.
             // See `super::monitor`.
-            self.note_midi(controller, port, data);
+            self.note_midi(api::MidiSubject::Controller { id: controller }, port, data);
             self.on_controller_message(controller, protocol, data);
+
+            read = true;
+        }
+
+        // **And a port nobody reads is written down as itself.** An ordinary
+        // MIDI channel has no controller and nothing to be read *as*, so it is
+        // filed under the port and drawn raw, which is what somebody watching a
+        // strip is asking for. Only where a watch opened the ear that got us
+        // here: a port with neither is not being listened to at all.
+        //
+        // Not also done for a port a controller reads, or a watch on a control
+        // port would draw every message twice - once in the controller's
+        // vocabulary and once as bytes.
+        if !read && self.is_watched(port) {
+            self.note_midi(api::MidiSubject::Port { id: port }, port, data);
         }
     }
 
@@ -384,7 +401,36 @@ impl SharedState<'_> {
     /// Every control port on this desk: what a controller is heard on, and what a
     /// message is attributed by.
     pub(crate) fn control_ports(&self) -> Vec<PortId> {
-        self.owned_ports(Direction::Input)
+        let mut ports = self.owned_ports(Direction::Input);
+
+        // **And every port a watch names**, which is the other thing that opens
+        // an ear. A control port already has one and must not get a second; see
+        // `on_midi_message` for the other half of that rule.
+        ports.extend(self.watched_ports());
+        ports.sort();
+        ports.dedup();
+        ports
+    }
+
+    /// Every port the traffic window has been asked to listen to.
+    pub(crate) fn watched_ports(&self) -> Vec<PortId> {
+        self.config()
+            .lock()
+            .iter()
+            .filter_map(|(key, value)| {
+                let port = api::MidiWatch::port_of(key)?;
+                api::MidiWatch::decode(value).map(|_| port)
+            })
+            .collect()
+    }
+
+    /// Whether the traffic window is listening to this port.
+    pub(crate) fn is_watched(&self, port: PortId) -> bool {
+        self.config()
+            .lock()
+            .get(&api::MidiWatch::key(port))
+            .and_then(api::MidiWatch::decode)
+            .is_some()
     }
 
     /// And every feedback port: what a motorised controller is told on.
