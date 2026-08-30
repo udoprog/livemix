@@ -406,6 +406,24 @@ strip-routes-out-name = Route out
 # anything about one: an ordinary channel has no controller reading it, so its
 # traffic is drawn as bytes. Worded as what the press does rather than as a
 # state, the row being lit while it is on.
+# Crossfading. Two takes that overlap become one take playing both across what
+# they share, which is what the words below have to say without turning into a
+# lecture: the menu that makes one is on the takes, and the menu that shapes one
+# is on the crossfade itself.
+tracks-join = Join these two into one take, crossfading where they overlap
+tracks-join-label = Crossfade
+tracks-part = Take this crossfade apart, leaving a take where each part played
+tracks-part-label = Separate
+tracks-crossing = Crossfade
+tracks-crossing-shape = Shape
+# What each shape does, in the fewest words that distinguish them. Equal power is
+# the one a desk reaches for and is named for what it holds steady rather than
+# for its arithmetic.
+tracks-shape-equal-power = Equal power
+tracks-shape-linear = Linear
+tracks-shape-exponential = Exponential
+tracks-shape-s-curve = S-curve
+
 strip-watch-midi-on = Watch this channel in the MIDI monitor
 strip-watch-midi-off = Stop watching this channel in the MIDI monitor
 strip-watch-midi-name = Watch MIDI

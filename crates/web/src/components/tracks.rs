@@ -117,6 +117,11 @@ struct Drag {
     from_lane: usize,
     to_lane: usize,
     restack: i32,
+    /// **Whether letting go here crossfades rather than stacks.** Dropped into
+    /// the middle of a lane's height two takes are joined; the top and bottom
+    /// thirds stack them, which is what a drop has always done. See
+    /// [`Tracks::joining`].
+    joining: bool,
 }
 
 /// A menu that was asked for by pointing: what it is about, and where the
@@ -220,6 +225,35 @@ enum Landing {
     Playhead,
 }
 
+/// What a fade shape is called on the menu that picks it.
+fn shape_key(shape: api::FadeShape) -> &'static str {
+    match shape {
+        api::FadeShape::Linear => "tracks-shape-linear",
+        api::FadeShape::EqualPower => "tracks-shape-equal-power",
+        api::FadeShape::Exponential => "tracks-shape-exponential",
+        api::FadeShape::SCurve => "tracks-shape-s-curve",
+    }
+}
+
+/// A head or tail fade being dragged. See [`Tracks::fade`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Fading {
+    snippet_id: SnippetId,
+    part: usize,
+    tail: bool,
+    anchor: Option<f64>,
+    frames: u64,
+}
+
+/// A crossfade being dragged. See [`Tracks::seam`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Seam {
+    snippet_id: SnippetId,
+    part: usize,
+    anchor: Option<f64>,
+    start: u64,
+}
+
 /// What a lane last asked for a take's waveform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Ask {
@@ -310,6 +344,10 @@ fn pushed_to(column: &[usize], from: usize, want: usize) -> i32 {
 
     target as i32 - from as i32
 }
+
+/// How much of a lane's height, top and bottom, stacks a take dropped into it
+/// rather than crossfading it. A third each way, so the middle third joins.
+const THIRD: f64 = 1.0 / 3.0;
 
 /// How far a selection may travel, given where its earliest take starts.
 fn held_delta(delta: i64, earliest: u64) -> i64 {
@@ -501,7 +539,20 @@ pub(crate) enum Msg {
     },
     Released,
     Seek(f64),
-    Peaks(SnippetId, Option<PeaksTail>),
+    Peaks((SnippetId, usize), Option<PeaksTail>),
+    /// A press on a crossfade, which drags the later part against the earlier
+    /// and so lengthens or shortens the overlap that *is* the crossfade.
+    GrabSeam(SnippetId, usize),
+    /// The menu that shapes one seam, at the pointer.
+    SeamMenu(Option<(SnippetId, usize, (f64, f64))>),
+    /// A shape picked from that menu.
+    SetShape(SnippetId, usize, api::FadeShape),
+    /// A press on the fade handle at one end of a take, which drags the fade
+    /// longer or shorter.
+    GrabFade(SnippetId, usize, bool),
+    /// Join what is selected into one crossfaded take, and take one apart.
+    JoinSelected,
+    PartSelected,
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -536,6 +587,19 @@ pub(crate) struct Tracks {
     shifted: bool,
     drafts: HashMap<TrackId, String>,
     hovering: Option<u64>,
+    /// The seam being dragged: which take, which part, where across the lane the
+    /// drag was anchored, and where the part started when it was taken hold of.
+    ///
+    /// The anchor is filled in by the first movement rather than by the press: a
+    /// press lands on the crossing itself and knows nothing of where that is
+    /// across the ruler, where every movement is given exactly that.
+    seam: Option<Seam>,
+    /// The fade handle being dragged: which take, which part, which end, where
+    /// the drag was anchored, and how long the fade was when it was taken hold
+    /// of. Anchored on the first movement, exactly as a seam is.
+    fade: Option<Fading>,
+    /// The seam a menu is open on, and where it was opened.
+    seam_menu: Option<(SnippetId, usize, (f64, f64))>,
     grabbing: bool,
     errors: ErrorSink,
     _errors_handle: ContextHandle<ErrorSink>,
@@ -559,14 +623,16 @@ pub(crate) struct Tracks {
     lane_drag: Option<LaneDrag>,
     anchors: RefCell<HashMap<TrackId, (NodeRef, NodeRef)>>,
     ruler: NodeRef,
-    peaks: HashMap<SnippetId, Rc<Peaks>>,
+    /// **One summary per part**, not per take: each part plays a recording of
+    /// its own, so a crossfade has a waveform for each side of it.
+    peaks: HashMap<(SnippetId, usize), Rc<Peaks>>,
     /// **The ask in flight for each take, as the handle that owns it.** One per
     /// take by construction rather than by a set kept beside the requests: a
     /// second ask about a take replaces this, which drops the first and cancels
     /// it, and a take that goes away drops its own. See
     /// [`Global::snippet_peaks`].
-    asking: HashMap<SnippetId, ws::Request>,
-    drawn: HashMap<SnippetId, Ask>,
+    asking: HashMap<(SnippetId, usize), ws::Request>,
+    drawn: HashMap<(SnippetId, usize), Ask>,
 }
 
 impl Component for Tracks {
@@ -646,6 +712,9 @@ impl Component for Tracks {
             shifted: false,
             drafts: HashMap::new(),
             hovering: None,
+            seam: None,
+            fade: None,
+            seam_menu: None,
             grabbing: false,
             snap_open: false,
             snap_anchor: NodeRef::default(),
@@ -747,9 +816,9 @@ impl Component for Tracks {
 
                     // And the waveform of a take that has gone, which is tens of
                     // kilobytes and nothing else would drop.
-                    self.peaks.retain(|id, _| alive(id));
-                    self.drawn.retain(|id, _| alive(id));
-                    self.asking.retain(|id, _| alive(id));
+                    self.peaks.retain(|(id, _), _| alive(id));
+                    self.drawn.retain(|(id, _), _| alive(id));
+                    self.asking.retain(|(id, _), _| alive(id));
                 }
 
                 // The one place a waveform is asked for. A take being recorded
@@ -1663,6 +1732,70 @@ impl Component for Tracks {
             } => {
                 self.shifted = shifted;
 
+                // **A crossfade being dragged.** The seam is held by the pointer
+                // rather than by the lane's own gesture: it moves one part
+                // inside its take, which is not a thing any other drag does.
+                if let Some(seam) = self.seam {
+                    if !held {
+                        self.seam = None;
+                        return true;
+                    }
+
+                    // The first movement is what says where the drag began, the
+                    // press having landed on the crossing rather than on the
+                    // ruler.
+                    let Some(anchor) = seam.anchor else {
+                        self.seam = Some(Seam {
+                            anchor: Some(at),
+                            ..seam
+                        });
+
+                        return false;
+                    };
+
+                    // How far the pointer has travelled, in frames of the lane's
+                    // own scale, so a seam follows the hand at any zoom.
+                    let moved = (at - anchor) * self.span * self.rate();
+                    let start = (seam.start as f64 + moved).max(0.0) as u64;
+
+                    self.global.slide_part(seam.snippet_id, seam.part, start);
+                    return true;
+                }
+
+                // **A head or tail fade being dragged.** Pulled inward from the
+                // end it belongs to, so the hand moves the way the fade grows.
+                if let Some(fading) = self.fade {
+                    if !held {
+                        self.fade = None;
+                        return true;
+                    }
+
+                    let Some(anchor) = fading.anchor else {
+                        self.fade = Some(Fading {
+                            anchor: Some(at),
+                            ..fading
+                        });
+
+                        return false;
+                    };
+
+                    let moved = (at - anchor) * self.span * self.rate();
+
+                    // A tail fade grows as the pointer travels *back* along the
+                    // take, a head fade as it travels forward.
+                    let moved = match fading.tail {
+                        true => -moved,
+                        false => moved,
+                    };
+
+                    let frames = (fading.frames as f64 + moved).max(0.0) as u64;
+
+                    self.global
+                        .fade_snippet(fading.snippet_id, fading.part, fading.tail, frames);
+
+                    return true;
+                }
+
                 // **The razor shows where it would land, before it lands.** A cut
                 // goes in on the press and is over, so without this the only way
                 // to find out where it would fall is to make it and undo it -- and
@@ -1708,6 +1841,7 @@ impl Component for Tracks {
                             from_lane: lane,
                             to_lane: lane,
                             restack: 0,
+                            joining: false,
                         });
 
                         // Where it lands is settled before where it stands in the
@@ -1718,6 +1852,7 @@ impl Component for Tracks {
                             to,
                             to_lane: over.unwrap_or(was.to_lane),
                             restack: 0,
+                            joining: false,
                             ..was
                         };
 
@@ -1727,7 +1862,18 @@ impl Component for Tracks {
                         // means nothing until the lane is known. Worked out from
                         // where the pointer is rather than accumulated, so a drag
                         // pulled back the way it came puts everything back.
-                        drag.restack = self.pushed(drag, y);
+                        // **The middle of a lane crossfades; its edges stack.**
+                        // One question about where down the lane the pointer is,
+                        // answered before the row is worked out -- a drop that is
+                        // going to join takes is not also choosing a place in the
+                        // stack.
+                        drag.joining = self.joining(drag, y);
+
+                        drag.restack = match drag.joining {
+                            true => 0,
+                            false => self.pushed(drag, y),
+                        };
+
                         self.drag = Some(drag);
 
                         // Only on a change, so a drag costs a render per place aimed
@@ -1802,9 +1948,101 @@ impl Component for Tracks {
                     None => false,
                 }
             }
+            // **Taking hold of a crossfade.** What moves is the later part: the
+            // earlier one is where the take begins, and the overlap between them
+            // is the crossfade, so sliding one against the other is how it is
+            // made longer or shorter.
+            Msg::GrabSeam(snippet_id, part) => {
+                let start = self
+                    .global
+                    .tracks()
+                    .borrow()
+                    .values()
+                    .find_map(|t| t.snippets.get(&snippet_id))
+                    .and_then(|s| s.parts.get(part))
+                    .map(|p| p.start);
+
+                let Some(start) = start else {
+                    return false;
+                };
+
+                self.seam = Some(Seam {
+                    snippet_id,
+                    part,
+                    anchor: None,
+                    start,
+                });
+
+                true
+            }
+            Msg::SeamMenu(at) => {
+                self.seam_menu = at;
+                true
+            }
+            Msg::GrabFade(snippet_id, part, tail) => {
+                let frames = self
+                    .global
+                    .tracks()
+                    .borrow()
+                    .values()
+                    .find_map(|t| t.snippets.get(&snippet_id))
+                    .and_then(|s| s.parts.get(part))
+                    .map(|p| match tail {
+                        true => p.fade_out,
+                        false => p.fade_in,
+                    });
+
+                let Some(frames) = frames else {
+                    return false;
+                };
+
+                self.fade = Some(Fading {
+                    snippet_id,
+                    part,
+                    tail,
+                    anchor: None,
+                    frames,
+                });
+
+                true
+            }
+            Msg::SetShape(snippet_id, part, shape) => {
+                self.global.shape_snippet(snippet_id, part, shape);
+                self.seam_menu = None;
+                true
+            }
+            // **Two takes become one, crossfading where they overlap.** Offered
+            // on a selection of two on one lane; the desk refuses a pair that do
+            // not reach each other, and says so by leaving them as they were.
+            Msg::JoinSelected => {
+                let mut selected = self.selected.iter().copied().collect::<Vec<_>>();
+                selected.sort();
+
+                if let [first, second] = selected[..] {
+                    self.global
+                        .join_snippets(second, first, api::FadeShape::default());
+                }
+
+                self.menu = None;
+                true
+            }
+            Msg::PartSelected => {
+                for snippet_id in self.selected.iter().copied().collect::<Vec<_>>() {
+                    self.global.part_snippet(snippet_id);
+                }
+
+                self.menu = None;
+                true
+            }
             Msg::Released => {
                 let pressed = self.pressed.take();
                 let band = self.band.take();
+
+                // A seam or a fade let go of is simply let go of: every frame of
+                // the drag has already been sent, so there is nothing to settle.
+                if self.seam.take().is_some() || self.fade.take().is_some() {
+                    return true;
+                }
 
                 // The one request a resize makes: the take has followed the pointer
                 // locally all along, so this sends where it ended up — one edit on
@@ -1855,6 +2093,16 @@ impl Component for Tracks {
                 }
 
                 if delta == 0 && lanes == 0 {
+                    // Dropped where it already was, which is still a join if the
+                    // pointer was in the middle of the lane: two takes that
+                    // already overlap are joined without being moved at all.
+                    if drag.joining
+                        && let Some(onto) = self.landed_on(drag)
+                    {
+                        self.global
+                            .join_snippets(drag.snippet, onto, api::FadeShape::default());
+                    }
+
                     return true;
                 }
 
@@ -1890,17 +2138,28 @@ impl Component for Tracks {
                     self.global.move_snippet(snippet_id, at, to);
                 }
 
+                // **And then the join, if that is what the drop meant.** After
+                // the move, so the two overlap by however far the gesture
+                // carried the take: what they share is the crossfade, and this
+                // is the moment that stretch is settled.
+                if drag.joining
+                    && let Some(onto) = self.landed_on(drag)
+                {
+                    self.global
+                        .join_snippets(drag.snippet, onto, api::FadeShape::default());
+                }
+
                 true
             }
-            Msg::Peaks(snippet_id, tail) => {
-                self.asking.remove(&snippet_id);
+            Msg::Peaks(key, tail) => {
+                self.asking.remove(&key);
 
                 // A request that came back with nothing is one that failed. The
                 // ask it was for is forgotten so the next pass makes it again,
                 // rather than the take being left holding a summary of a stretch
                 // it no longer plays.
                 let Some(tail) = tail else {
-                    self.drawn.remove(&snippet_id);
+                    self.drawn.remove(&key);
                     return false;
                 };
 
@@ -1910,7 +2169,7 @@ impl Component for Tracks {
                 // four times a second on the one take being recorded, against
                 // rebuilding a thousand polygons sixty times a second on every
                 // take on screen.
-                let peaks = Rc::make_mut(self.peaks.entry(snippet_id).or_default());
+                let peaks = Rc::make_mut(self.peaks.entry(key).or_default());
 
                 // A reply that does not carry straight on replaces what is held
                 // rather than being glued onto a summary of something else: a take
@@ -2492,6 +2751,7 @@ impl Tracks {
                 {self.snap_menu(ctx)}
                 <section class="tracks-zoom">{zoom}</section>
                 {self.zoom_menu(ctx)}
+                {self.seam_menu(ctx)}
                 {self.picker(ctx)}
                 {self.point_picker(ctx)}
             </section>
@@ -2834,6 +3094,97 @@ impl Tracks {
 
     /// How far a drag is pushing its take through the stack of the lane it is
     /// over, in the places [`api::ReorderSnippetRequest`] counts.
+    /// **Whether letting go here joins two takes rather than stacking them.**
+    ///
+    /// The middle third of a lane's height crossfades and the outer thirds
+    /// stack, which is what a drop has always done. The thirds are the lane's
+    /// own height rather than the row's: what is being aimed at is the lane, and
+    /// a row is what a *stack* is measured in.
+    ///
+    /// Only where the take would land over exactly one other on the same lane.
+    /// Two takes make a crossfade; a take dropped over three of them is a
+    /// question nobody asked, and one dropped over nothing has nothing to cross
+    /// into.
+    fn joining(&self, drag: Drag, y: f64) -> bool {
+        if drag.to_lane != drag.from_lane || self.selected.len() > 1 {
+            return false;
+        }
+
+        let tracks = self.global.tracks().borrow();
+
+        let Some(track) = tracks.values().nth(drag.to_lane) else {
+            return false;
+        };
+
+        // Where this lane begins and how tall it is; see [`Tracks::pushed`],
+        // which measures the same way.
+        let mut top = self
+            .ruler
+            .cast::<web_sys::Element>()
+            .map(|ruler| ruler.get_bounding_client_rect().height())
+            .unwrap_or_default();
+
+        for other in tracks.values().take(drag.to_lane) {
+            top += f64::from(self.lane_height(other.id));
+        }
+
+        let height = f64::from(self.lane_height(track.id));
+
+        if height <= 0.0 {
+            return false;
+        }
+
+        let over = (y - top) / height;
+
+        if !(THIRD..1.0 - THIRD).contains(&over) {
+            return false;
+        }
+
+        // Where it would land, and what it would land on.
+        let run = track.snippets.values().map(placed_at).collect::<Vec<_>>();
+
+        let Some(from) = run.iter().position(|p| p.snippet.id == drag.snippet) else {
+            return false;
+        };
+
+        let span = Placed {
+            at: run[from].at.saturating_add_signed(self.snapped(drag)),
+            ..run[from]
+        }
+        .span();
+
+        run.iter()
+            .enumerate()
+            .filter(|(index, p)| *index != from && p.overlaps(span))
+            .count()
+            == 1
+    }
+
+    /// **The one take a drop would land on**, or nothing where it would land on
+    /// none or on several. What [`Tracks::joining`] counted, named.
+    fn landed_on(&self, drag: Drag) -> Option<SnippetId> {
+        let tracks = self.global.tracks().borrow();
+        let track = tracks.values().nth(drag.to_lane)?;
+
+        let run = track.snippets.values().map(placed_at).collect::<Vec<_>>();
+        let from = run.iter().position(|p| p.snippet.id == drag.snippet)?;
+
+        let span = Placed {
+            at: run[from].at.saturating_add_signed(self.snapped(drag)),
+            ..run[from]
+        }
+        .span();
+
+        let mut under = run
+            .iter()
+            .enumerate()
+            .filter(|(index, p)| *index != from && p.overlaps(span))
+            .map(|(_, p)| p.snippet.id);
+
+        let onto = under.next()?;
+        under.next().is_none().then_some(onto)
+    }
+
     fn pushed(&self, drag: Drag, y: f64) -> i32 {
         // Across lanes the vertical axis already says which lane; see
         // [`Drag::restack`].
@@ -3869,18 +4220,50 @@ impl Tracks {
                 {title}
             >
                 if seen {
-                <Waveform
-                    peaks={self.peaks.get(&snippet_id).cloned()}
-                    // Where the held summary's first bucket sits, relative to this
-                    // take's start. Against what the answer says it is about, never
-                    // what was asked for: the take may have been resized since, and
-                    // the answer and the edit cross on the wire.
-                    from={
-                        self.peaks.get(&snippet_id).map_or(0, |p| {
-                            p.origin as i64 - snippet.offset() as i64
-                        })
-                    }
-                    len={snippet.len()} />
+                    // **A drawing per part.** Each plays a recording of its own,
+                    // so a crossfade has a waveform on each side of it, and each
+                    // is placed and sized by the stretch of the take its part
+                    // covers. A take of one part is the whole box, as it always
+                    // was.
+                    {for snippet.parts.iter().enumerate().map(|(at, part)| {
+                        let held = self.peaks.get(&(snippet_id, at));
+                        let take = snippet.len().max(1) as f64;
+
+                        html! {
+                            <span
+                                class="tracks-part"
+                                data-test="take-part"
+                                key={at}
+                                style={format!(
+                                    "left: {:.4}%; width: {:.4}%",
+                                    part.start as f64 / take * 100.0,
+                                    part.len as f64 / take * 100.0,
+                                )}
+                            >
+                                <Waveform
+                                    peaks={held.cloned()}
+                                    // Where the held summary's first bucket sits,
+                                    // relative to this part's start. Against what
+                                    // the answer says it is about, never what was
+                                    // asked for: the take may have been resized
+                                    // since, and the answer and the edit cross on
+                                    // the wire.
+                                    from={held.map_or(0, |p| p.origin as i64 - part.offset as i64)}
+                                    len={part.len} />
+                            </span>
+                        }
+                    })}
+                }
+                // What the level does across each seam, drawn over the parts it
+                // joins; see `Tracks::crossing`.
+                {for snippet.crossings().map(|(at, from, to)| {
+                    self.crossing(ctx, snippet, at, from, to)
+                })}
+                // And the fades at the two ends, which have no neighbour to
+                // cross into and so carry a length of their own.
+                if !recording {
+                    {self.fade_handle(ctx, snippet, false)}
+                    {self.fade_handle(ctx, snippet, true)}
                 }
                 {self.take_menu(ctx, track, snippet)}
                 // The two edges, pulled to play more or less of the recording:
@@ -3892,6 +4275,224 @@ impl Tracks {
                     {self.edge(ctx, snippet_id, true)}
                 }
             </section>
+        }
+    }
+
+    /// **What the level does across one seam**, drawn over the two parts it
+    /// joins: one line falling and one rising, which is the pair of levels the
+    /// mixer is about to read.
+    ///
+    /// Drawn from `api::FadeShape::level` -- the same function the mixer
+    /// multiplies frames by -- so the picture cannot come to disagree with the
+    /// sound. The two ends carry a handle each: dragging one slides the later
+    /// part against the earlier, and the overlap *is* the crossfade, so that is
+    /// how one is made longer or shorter.
+    fn crossing(
+        &self,
+        ctx: &Context<Self>,
+        snippet: &Snippet,
+        at: usize,
+        from: u64,
+        to: u64,
+    ) -> Html {
+        let take = snippet.len().max(1) as f64;
+
+        let Some(part) = snippet.parts.get(at) else {
+            return Html::default();
+        };
+
+        let shape = part.shape;
+        let snippet_id = snippet.id;
+        let link = ctx.link();
+
+        // A run of points across the crossing, which is what a level looks like:
+        // enough of them that a curve reads as a curve at any width the box
+        // takes, and few enough that a lane of them is not a thousand nodes.
+        const STEPS: usize = 24;
+
+        let line = |rising: bool| {
+            let mut points = String::new();
+
+            for step in 0..=STEPS {
+                let over = step as f32 / STEPS as f32;
+
+                let level = match rising {
+                    true => shape.level(over),
+                    false => shape.opposite(over),
+                };
+
+                use std::fmt::Write;
+                let _ = write!(points, "{:.3},{:.3} ", over * 100.0, 100.0 - level * 100.0);
+            }
+
+            points
+        };
+
+        let left = from as f64 / take * 100.0;
+        let width = (to.saturating_sub(from)) as f64 / take * 100.0;
+
+        // The press that drags the seam. It is the *later* part that moves, the
+        // earlier one being where the take begins.
+        let ondragstart = link.callback(move |e: PointerEvent| {
+            e.stop_propagation();
+            Msg::GrabSeam(snippet_id, at)
+        });
+
+        let onmenu = link.callback(move |e: MouseEvent| {
+            e.prevent_default();
+            e.stop_propagation();
+            Msg::SeamMenu(Some((
+                snippet_id,
+                at,
+                (f64::from(e.client_x()), f64::from(e.client_y())),
+            )))
+        });
+
+        html! {
+            <span
+                class="tracks-crossing"
+                data-test="crossing"
+                data-part={at.to_string()}
+                data-shape={shape.key()}
+                style={format!("left: {left:.4}%; width: {width:.4}%")}
+                onpointerdown={ondragstart}
+                oncontextmenu={onmenu}
+            >
+                <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+                    <polyline class="tracks-crossing-out" points={line(false)} />
+                    <polyline class="tracks-crossing-in" points={line(true)} />
+                </svg>
+            </span>
+        }
+    }
+
+    /// **The fade at one end of a take**: the level it travels, and the handle
+    /// that lengthens it.
+    ///
+    /// Only the ends, since every other fade in a take is a crossing and takes
+    /// its length from the overlap. Drawn from the same `level` the mixer
+    /// multiplies by, exactly as a crossing is.
+    fn fade_handle(&self, ctx: &Context<Self>, snippet: &Snippet, tail: bool) -> Html {
+        let at = match tail {
+            true => snippet.parts.len().saturating_sub(1),
+            false => 0,
+        };
+
+        let Some(part) = snippet.parts.get(at) else {
+            return Html::default();
+        };
+
+        let frames = match tail {
+            true => part.fade_out,
+            false => part.fade_in,
+        };
+
+        let take = snippet.len().max(1) as f64;
+        let snippet_id = snippet.id;
+        let shape = part.shape;
+
+        let onpointerdown = ctx.link().callback(move |e: PointerEvent| {
+            e.stop_propagation();
+            Msg::GrabFade(snippet_id, at, tail)
+        });
+
+        // The level across it, where there is one to draw. A fade of nothing is
+        // the handle alone, which is what there is to take hold of to make one.
+        let line = (frames > 0).then(|| {
+            const STEPS: usize = 16;
+            let mut points = String::new();
+
+            for step in 0..=STEPS {
+                let over = step as f32 / STEPS as f32;
+
+                let level = match tail {
+                    true => shape.opposite(over),
+                    false => shape.level(over),
+                };
+
+                use std::fmt::Write;
+                let _ = write!(points, "{:.3},{:.3} ", over * 100.0, 100.0 - level * 100.0);
+            }
+
+            html! {
+                <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+                    <polyline class="tracks-fade-line" points={points} />
+                </svg>
+            }
+        });
+
+        // Placed against the take, since that is the box it is drawn in.
+        let width = frames as f64 / take * 100.0;
+
+        let style = match tail {
+            true => format!("right: 0; width: {width:.4}%"),
+            false => format!("left: 0; width: {width:.4}%"),
+        };
+
+        html! {
+            <span
+                class={classes!("tracks-fade", tail.then_some("tracks-fade-tail"))}
+                data-test="take-fade"
+                data-tail={tail.to_string()}
+                style={style}
+                {onpointerdown}
+            >
+                {line}
+                <span class="tracks-fade-grip" />
+            </span>
+        }
+    }
+
+    /// **The menu a crossfade opens on itself**, which is where its shape is
+    /// chosen. Opened by a right-click on the crossing rather than on the take,
+    /// so the two questions -- what this take is, and how this seam travels --
+    /// are asked of the thing each is about.
+    fn seam_menu(&self, ctx: &Context<Self>) -> Html {
+        let Some((snippet_id, part, at)) = self.seam_menu else {
+            return Html::default();
+        };
+
+        let link = ctx.link();
+
+        let held = self
+            .global
+            .tracks()
+            .borrow()
+            .values()
+            .find_map(|t| t.snippets.get(&snippet_id))
+            .and_then(|s| s.parts.get(part))
+            .map(|p| p.shape);
+
+        let shapes = api::FadeShape::ALL.into_iter().map(|shape| {
+            let on = held == Some(shape);
+
+            html! {
+                <button
+                    key={shape.key()}
+                    type="button"
+                    class={classes!("menu-item", on.then_some("active"))}
+                    data-test="crossing-shape"
+                    data-shape={shape.key()}
+                    aria-pressed={on.to_string()}
+                    onclick={link.callback(move |_: MouseEvent| {
+                        Msg::SetShape(snippet_id, part, shape)
+                    })}
+                >
+                    {self.l10n.text(shape_key(shape))}
+                </button>
+            }
+        });
+
+        html! {
+            <ContextMenu
+                icon="arrows-right-left"
+                prompt={self.l10n.text("tracks-crossing")}
+                {at}
+                on_close={link.callback(|()| Msg::SeamMenu(None))}
+            >
+                <menu-label>{self.l10n.text("tracks-crossing-shape")}</menu-label>
+                <menu-group>{for shapes}</menu-group>
+            </ContextMenu>
         }
     }
 
@@ -4419,6 +5020,13 @@ impl Tracks {
         let widths = self.widths(track, snippet);
         let mismatch = widths.and_then(|_| self.mismatch(track, snippet));
 
+        // A crossfade is between a pair, so the join is offered where exactly
+        // two are picked and this is one of them. Taking one apart is offered on
+        // a take that has more than one part -- which is what being a crossfade
+        // *is*.
+        let joinable = self.selected.len() == 2 && self.selected.contains(&snippet_id);
+        let faded = snippet.is_faded();
+
         // Named for the case rather than the setting: the two widths decide which
         // way it goes.
         let (fold_title, fold_label, fold_icon) = if widths.is_some_and(|(t, f)| t > f) {
@@ -4552,6 +5160,36 @@ impl Tracks {
                     </menu-group>
                 }
 
+                // **Joining two takes, and taking one apart.** Offered where the
+                // selection is exactly the two, since a crossfade is between a
+                // pair; taking one apart is offered on a take that is one.
+                if joinable || faded {
+                    <menu-group>
+                        if joinable {
+                            {menu_item(
+                                "source",
+                                "take-join",
+                                self.l10n.text("tracks-join").to_string(),
+                                self.l10n.text("tracks-join-label").to_string(),
+                                icon("arrows-pointing-in"),
+                                None,
+                                link.callback(|_: MouseEvent| Msg::JoinSelected),
+                            )}
+                        }
+                        if faded {
+                            {menu_item(
+                                "source",
+                                "take-part",
+                                self.l10n.text("tracks-part").to_string(),
+                                self.l10n.text("tracks-part-label").to_string(),
+                                icon("arrows-pointing-out"),
+                                None,
+                                link.callback(|_: MouseEvent| Msg::PartSelected),
+                            )}
+                        }
+                    </menu-group>
+                }
+
                 // Whether this take is heard at all — the take's own switch, not the
                 // lane's. Silencing it stops the file being read rather than pulling
                 // a fader down, so it costs nothing. First among the acts, being the
@@ -4641,79 +5279,78 @@ impl Tracks {
 
             for track in tracks.values() {
                 for snippet in track.snippets.values() {
-                    // One ask in flight per take: requests are answered in order, so
-                    // a stretch that has since changed is asked about once the reply
-                    // lands, which is what `Msg::Peaks` does.
-                    if self.asking.contains_key(&snippet.id) || Some(snippet.id) == dragging {
-                        continue;
+                    // **A question per part.** Each plays a recording of its own,
+                    // so a crossfade is two waveforms to ask for and a take of
+                    // one part is the single question it always was.
+                    for (at, part) in snippet.parts.iter().enumerate() {
+                        let key = (snippet.id, at);
+
+                        // One ask in flight per part: requests are answered in
+                        // order, so a stretch that has since changed is asked
+                        // about once the reply lands, which is what `Msg::Peaks`
+                        // does.
+                        if self.asking.contains_key(&key) || Some(snippet.id) == dragging {
+                            continue;
+                        }
+
+                        let ask = self.ask_for(snippet, part, bucket);
+
+                        // Nothing is asked twice, which is what stops this being
+                        // a request loop: a short answer leaves the ask
+                        // unchanged, so it is not repeated until something in
+                        // `Ask` moves.
+                        if self.drawn.get(&key) == Some(&ask) {
+                            continue;
+                        }
+
+                        // A part entirely off screen is not drawn. Recorded all
+                        // the same, so scrolling back to it asks once rather
+                        // than per tick.
+                        if ask.to <= ask.from {
+                            self.drawn.insert(key, ask);
+                            continue;
+                        }
+
+                        // Whether this carries on from what is held; see
+                        // [`continues`]. The held summary has to be at the
+                        // asked-for resolution too.
+                        let held = self.peaks.get(&key);
+
+                        // **Only a take that is being written continues from
+                        // what is held.** That is what the tail exists for: a
+                        // recording restates its length four times a second and
+                        // asks for the piece added since, which is what makes it
+                        // grow as it records. A take that is merely longer than
+                        // it was is a *resize*, and a resize asks afresh.
+                        let carries_on = snippet.recording
+                            && self.drawn.get(&key).is_some_and(|was| {
+                                continues(was, &ask) && held.is_some_and(|p| p.bucket == ask.bucket)
+                            });
+
+                        let from = match (carries_on, held) {
+                            (true, Some(held)) => (held.first + held.len()) as u32,
+                            _ => ask.from,
+                        };
+
+                        if from >= ask.to {
+                            self.drawn.insert(key, ask);
+                            continue;
+                        }
+
+                        wanted.push((key, ask, from));
                     }
-
-                    let ask = self.ask_for(snippet, bucket);
-
-                    // Nothing is asked twice, which is what stops this being a
-                    // request loop: a short answer leaves the ask unchanged, so it
-                    // is not repeated until something in `Ask` moves.
-                    if self.drawn.get(&snippet.id) == Some(&ask) {
-                        continue;
-                    }
-
-                    // A take entirely off screen is not drawn. Recorded all the
-                    // same, so scrolling back to it asks once rather than per tick.
-                    if ask.to <= ask.from {
-                        self.drawn.insert(snippet.id, ask);
-                        continue;
-                    }
-
-                    // Whether this carries on from what is held; see [`continues`].
-                    // The held summary has to be at the asked-for resolution too.
-                    let held = self.peaks.get(&snippet.id);
-
-                    // **Only a take that is being written continues from what is
-                    // held.** That is what the tail exists for: a recording
-                    // restates its length four times a second and asks for the
-                    // piece added since, which is what makes it grow as it
-                    // records. A take that is merely longer than it was is a
-                    // *resize*, and a resize asks afresh.
-                    //
-                    // The tail is counted from the bucket the take begins inside
-                    // and `ask.to` from the take's own start, so on a take whose
-                    // offset is not a whole number of buckets the two differ by
-                    // the part-bucket at the front. That is at most one bucket,
-                    // so what it could cost is a sliver at the far edge rather
-                    // than a stretch -- the blank stretch was
-                    // `api::SnippetPeaksRequest`'s to answer. A take being
-                    // written starts at the beginning of its own recording, so
-                    // its offset is zero and the two counts agree anyway.
-                    let carries_on = snippet.recording
-                        && self.drawn.get(&snippet.id).is_some_and(|was| {
-                            continues(was, &ask) && held.is_some_and(|p| p.bucket == ask.bucket)
-                        });
-
-                    let from = match (carries_on, held) {
-                        (true, Some(held)) => (held.first + held.len()) as u32,
-                        _ => ask.from,
-                    };
-
-                    if from >= ask.to {
-                        self.drawn.insert(snippet.id, ask);
-                        continue;
-                    }
-
-                    wanted.push((snippet.id, ask, from));
                 }
             }
         }
 
-        for (snippet_id, ask, from) in wanted {
-            let on_peaks = ctx
-                .link()
-                .callback(move |tail| Msg::Peaks(snippet_id, tail));
+        for (key, ask, from) in wanted {
+            let on_peaks = ctx.link().callback(move |tail| Msg::Peaks(key, tail));
 
             // **The stretch goes with the question.** The desk may not have
             // applied the resize that prompted this by the time it answers; see
             // `api::SnippetPeaksRequest`.
             let Some(request) = self.global.snippet_peaks(
-                snippet_id, ask.offset, ask.len, from, ask.to, ask.bucket, on_peaks,
+                key.0, key.1, ask.offset, ask.len, from, ask.to, ask.bucket, on_peaks,
             ) else {
                 // Nothing went, so nothing is recorded as having gone. Marking
                 // the ask as made here is what left a take waiting on an answer
@@ -4725,12 +5362,12 @@ impl Tracks {
             // **Held for as long as it is in flight, and dropped when it is
             // not.** Replacing an entry cancels the ask it stood for, which is
             // what keeps one take to one question.
-            self.asking.insert(snippet_id, request);
+            self.asking.insert(key, request);
 
             // What this ask is for, so a later cut, zoom or scroll can tell the
             // answer no longer describes what is on screen. Written only where
             // the question was actually asked.
-            self.drawn.insert(snippet_id, ask);
+            self.drawn.insert(key, ask);
         }
     }
 
@@ -4742,21 +5379,27 @@ impl Tracks {
 
     /// What a take's waveform is wanted at: which stretch it plays, at what
     /// resolution, and which window of it is on screen.
-    fn ask_for(&self, snippet: &Snippet, bucket: u32) -> Ask {
+    fn ask_for(&self, snippet: &Snippet, part: &crate::state::Part, bucket: u32) -> Ask {
         let rate = self.rate();
-        let at = snippet.at as f64 / rate;
+
+        // Where this part begins on the transport, which is the take's own start
+        // plus where the part sits inside it.
+        let at = snippet.at.saturating_add(part.start) as f64 / rate;
 
         let near = ((self.start - self.span * VIEW_MARGIN) - at).max(0.0) * rate;
         let far = ((self.start + self.span * (1.0 + VIEW_MARGIN)) - at).max(0.0) * rate;
 
         let stride = u64::from(bucket.max(1));
-        let len = snippet.len();
+
+        // The part's own stretch, since that is what is being asked for: a
+        // crossfade's two sides are two questions about two recordings.
+        let len = part.len;
 
         let from = (near as u64).min(len) / stride;
         let to = (far as u64).min(len).div_ceil(stride);
 
         Ask {
-            offset: snippet.offset(),
+            offset: part.offset,
             len,
             bucket,
             from: from.min(u64::from(u32::MAX)) as u32,

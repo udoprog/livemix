@@ -3374,6 +3374,190 @@ impl Global {
         );
     }
 
+    /// **Join two overlapping takes into one, crossfading where they share.**
+    ///
+    /// Applied here as well as sent, so the pair reads as one take the moment
+    /// the press lands; the desk answers with the same take and the two agree,
+    /// the arithmetic being `api::parts`' and not this side's own.
+    pub(crate) fn join_snippets(
+        &self,
+        snippet_id: SnippetId,
+        onto: SnippetId,
+        shape: api::FadeShape,
+    ) {
+        if let Some(track_id) = self.track_of(snippet_id) {
+            let joined = {
+                let mut tracks = self.tracks().borrow_mut();
+
+                tracks.get_mut(&track_id).and_then(|track| {
+                    let a = track.snippets.get(&snippet_id)?;
+                    let b = track.snippets.get(&onto)?;
+
+                    let (first, second) = match (a.at, a.id) <= (b.at, b.id) {
+                        true => (snippet_id, onto),
+                        false => (onto, snippet_id),
+                    };
+
+                    let taken = track.snippets.get(&second)?.clone();
+                    let kept = track.snippets.get_mut(&first)?;
+
+                    let start = taken.at.checked_sub(kept.at)?;
+
+                    if start > kept.len() {
+                        return None;
+                    }
+
+                    for (at, mut part) in taken.parts.into_iter().enumerate() {
+                        part.start = part.start.saturating_add(start);
+                        part.fade_in = 0;
+
+                        if at == 0 {
+                            part.shape = shape;
+                        }
+
+                        kept.parts.push(part);
+                    }
+
+                    kept.parts.sort_by_key(|part| part.start);
+                    track.snippets.remove(&second);
+                    Some(())
+                })
+            };
+
+            if joined.is_some() {
+                self.track_changed(Change::One(track_id));
+            }
+        }
+
+        self.send(
+            Message::UpdatingMix,
+            api::JoinSnippetsRequest {
+                snippet_id,
+                onto,
+                shape,
+            },
+        );
+    }
+
+    /// Take a crossfaded take apart, one take per part. The takes it makes are
+    /// the desk's to mint, so what arrives back is what places them.
+    pub(crate) fn part_snippet(&self, snippet_id: SnippetId) {
+        self.send(Message::UpdatingMix, api::PartSnippetRequest { snippet_id });
+    }
+
+    /// How the fade into one part travels.
+    pub(crate) fn shape_snippet(&self, snippet_id: SnippetId, part: usize, shape: api::FadeShape) {
+        self.edit_part(snippet_id, part, |held| {
+            if held.shape == shape {
+                return false;
+            }
+
+            held.shape = shape;
+            true
+        });
+
+        self.send(
+            Message::UpdatingMix,
+            api::ShapeSnippetRequest {
+                snippet_id,
+                part: part as u32,
+                shape,
+            },
+        );
+    }
+
+    /// How long the fade at one end of a part is. Only for a fade with nothing
+    /// to cross into; a crossfade's length is the overlap.
+    pub(crate) fn fade_snippet(&self, snippet_id: SnippetId, part: usize, tail: bool, frames: u64) {
+        self.edit_part(snippet_id, part, |held| {
+            let frames = frames.min(held.len);
+
+            let was = match tail {
+                true => &mut held.fade_out,
+                false => &mut held.fade_in,
+            };
+
+            if *was == frames {
+                return false;
+            }
+
+            *was = frames;
+            true
+        });
+
+        self.send(
+            Message::UpdatingMix,
+            api::FadeSnippetRequest {
+                snippet_id,
+                part: part as u32,
+                tail,
+                frames,
+            },
+        );
+    }
+
+    /// Where one part sits inside its take, which is what lengthens a crossfade.
+    pub(crate) fn slide_part(&self, snippet_id: SnippetId, part: usize, start: u64) {
+        if part == 0 {
+            return;
+        }
+
+        // Between its neighbours, which is the same guard the desk keeps: a part
+        // slid past one of them would reorder what is played without saying so.
+        let bounds = self.tracks().borrow().values().find_map(|track| {
+            let snippet = track.snippets.get(&snippet_id)?;
+
+            Some((
+                snippet.parts.get(part.saturating_sub(1)).map(|p| p.start),
+                snippet.parts.get(part + 1).map(|p| p.start),
+            ))
+        });
+
+        let (after, before) = bounds.unwrap_or((None, None));
+
+        let start = start
+            .max(after.map(|at| at.saturating_add(1)).unwrap_or(0))
+            .min(before.unwrap_or(u64::MAX));
+
+        self.edit_part(snippet_id, part, |held| {
+            if held.start == start {
+                return false;
+            }
+
+            held.start = start;
+            true
+        });
+
+        self.send(
+            Message::UpdatingMix,
+            api::SlidePartRequest {
+                snippet_id,
+                part: part as u32,
+                start,
+            },
+        );
+    }
+
+    /// One part of one take, edited in place and announced where the edit
+    /// changed something. The three above differ only in what they write.
+    fn edit_part(&self, snippet_id: SnippetId, part: usize, edit: impl FnOnce(&mut Part) -> bool) {
+        let Some(track_id) = self.track_of(snippet_id) else {
+            return;
+        };
+
+        let changed = self
+            .tracks()
+            .borrow_mut()
+            .get_mut(&track_id)
+            .and_then(|t| t.snippets.get_mut(&snippet_id))
+            .and_then(|s| s.parts.get_mut(part))
+            .is_some_and(edit);
+
+        if changed {
+            self.track_changed(Change::One(track_id));
+        }
+    }
+
     /// Remove a take.
     pub(crate) fn remove_snippet(&self, snippet_id: SnippetId) {
         if let Some(track_id) = self.track_of(snippet_id) {
@@ -3411,6 +3595,7 @@ impl Global {
     pub(crate) fn snippet_peaks(
         &self,
         snippet_id: SnippetId,
+        part: usize,
         offset: u64,
         len: u64,
         from: u32,
@@ -3431,6 +3616,7 @@ impl Global {
             .request()
             .body(api::SnippetPeaksRequest {
                 snippet_id,
+                part: part as u32,
                 offset,
                 len,
                 from,

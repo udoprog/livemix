@@ -2895,7 +2895,7 @@ async fn snippet_peaks(
 
     // Two sources and no third: a take still being written has its waveform in
     // shared state, and everything else is the disk through `tracks::peaks::Cache`.
-    let answer = match shared.snippet_placement(request.snippet_id) {
+    let answer = match shared.snippet_placement(request.snippet_id, request.part as usize) {
         Some(placement) if placement.recording => {
             // A take being written starts at the beginning of its own recording,
             // so the bucket it begins at is the one it was asked from -- and its
@@ -3050,6 +3050,7 @@ mod tests {
 
         let request = api::SnippetPeaksRequest {
             snippet_id,
+            part: 0,
             offset: 0,
             len: grown,
             from: 0,

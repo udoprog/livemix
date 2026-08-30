@@ -885,6 +885,108 @@ span.tracks-name {
     }
 }
 
+// **One part of a take.** A take of one part is the whole box, which is every
+// take nobody has crossfaded; a crossfade is two of these, overlapping by
+// exactly the stretch they cross over.
+.tracks-part {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    overflow: hidden;
+}
+
+// **The fade at one end of a take**, which has no neighbour to cross into and
+// so carries a length of its own. A fade of nothing is the grip alone, which is
+// what there is to take hold of to make one.
+.tracks-fade {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    min-width: 6px;
+    cursor: ew-resize;
+    z-index: 2;
+
+    svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+        overflow: visible;
+    }
+
+    .tracks-fade-line {
+        fill: none;
+        stroke: $link-color;
+        stroke-width: 1.5;
+        vector-effect: non-scaling-stroke;
+    }
+
+    // The corner a hand reaches for, at the end the fade belongs to.
+    .tracks-fade-grip {
+        position: absolute;
+        top: 0;
+        width: 6px;
+        height: 6px;
+        background: $link-color;
+        opacity: 0.5;
+    }
+
+    &:not(.tracks-fade-tail) .tracks-fade-grip {
+        left: 0;
+    }
+
+    &.tracks-fade-tail .tracks-fade-grip {
+        right: 0;
+    }
+
+    &:hover .tracks-fade-grip {
+        opacity: 1;
+    }
+}
+
+// **What the level does across a seam**, drawn over the two parts it joins.
+//
+// Its own box rather than part of either waveform: the crossing belongs to
+// neither side, it is where they meet, and it is the thing a press has to be
+// able to land on to shape or drag it.
+.tracks-crossing {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    cursor: ew-resize;
+    z-index: 2;
+
+    // The stretch it covers, marked lightly: the lines are the reading, and a
+    // wash behind them is what says which stretch of the take they are about.
+    background: rgba($link-color, 0.12);
+
+    svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+        overflow: visible;
+    }
+
+    polyline {
+        fill: none;
+        stroke-width: 1.5;
+        vector-effect: non-scaling-stroke;
+    }
+
+    // The take that is leaving, and the one arriving. Two colours because the
+    // question a reader has is which of them is which.
+    .tracks-crossing-out {
+        stroke: theme.lift($primary-color, 55%);
+    }
+
+    .tracks-crossing-in {
+        stroke: $link-color;
+    }
+
+    &:hover {
+        background: rgba($link-color, 0.2);
+    }
+}
+
 // **A toggle whose whole label is a glyph.**
 //
 // `.form-toggle` is built for a form, where it carries a word and divides the

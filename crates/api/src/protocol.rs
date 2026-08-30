@@ -862,6 +862,10 @@ pub struct SnippetPeaksRequest {
     pub from: u32,
     pub to: u32,
     pub snippet_id: SnippetId,
+    /// Which part of the take is being asked about. Each plays a recording of
+    /// its own, so a waveform is a question about one part rather than about the
+    /// take; zero is the ordinary take's only part.
+    pub part: u32,
     pub bucket: u32,
     /// **The stretch the answer is to be about**, rather than whatever the desk
     /// holds for this take when the request is finally polled.

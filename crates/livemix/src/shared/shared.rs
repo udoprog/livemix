@@ -3587,17 +3587,21 @@ impl<'a> SharedState<'a> {
 
     /// Where a take sits in the recording it names, and whether it is still
     /// being written.
-    pub(crate) fn snippet_placement(&self, snippet_id: SnippetId) -> Option<Placement> {
+    pub(crate) fn snippet_placement(
+        &self,
+        snippet_id: SnippetId,
+        part: usize,
+    ) -> Option<Placement> {
         let (recording_id, offset, len, writing) = {
             let tracks = self.inner.tracks.lock();
             let snippet = tracks.values().find_map(|t| t.snippets.get(&snippet_id))?;
 
-            (
-                snippet.recording_id(),
-                snippet.offset(),
-                snippet.len(),
-                snippet.recording,
-            )
+            // **The part asked about, and not the take.** Each part plays a
+            // recording of its own, so a waveform is a question about one of
+            // them: asking about the take could only ever answer for the first.
+            let held = snippet.parts.get(part)?;
+
+            (held.recording_id, held.offset, held.len, snippet.recording)
         };
 
         // The file is the recording's, asked after the lock above is dropped.
