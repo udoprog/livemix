@@ -52,6 +52,30 @@ transport bar has a **panic** button for the rest: all notes off, all sound off
 and pedal released, on every open MIDI destination. It is an ordinary control,
 so it can be mapped to a surface or a physical button.
 
+## Watching the traffic
+
+The meter says that something went past. The **MIDI traffic** window says what.
+It is the window to open when a channel is patched and its meter is moving but
+nothing happens at the far end, or when a knob does nothing and it is not clear
+whether livemix heard it at all.
+
+**Watch MIDI**, on a channel's own menu, attaches the window to that channel and
+opens it. The head of the window is a list, **Listening to**, of everything it
+currently hears: every controller, which is always there, and any channel
+somebody has attached. Each row says where it stands, whether that is listening
+with something arrived, patched with nothing arrived yet, naming hardware that
+is not plugged in, or fed from another machine over a link.
+
+A channel is let go of from its row in that list. What it already heard stays in
+the log, since that traffic is usually the thing being chased. **Clear** is what
+throws messages away, and it empties the log on the desk and in every window
+watching it.
+
+A controller's traffic is read in that controller's own vocabulary, because a
+controller says what its numbers mean. A channel has nothing to say what its
+numbers mean, so its traffic is shown raw. Watching a channel some controller
+already reads adds nothing, and no message is drawn twice.
+
 ## Control surfaces
 
 A **controller** is made in the **Controllers** window. It is named rather than
