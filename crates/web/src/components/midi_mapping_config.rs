@@ -617,7 +617,7 @@ impl MidiMappingConfig {
             </div>
 
             <div class="form-wide midi-range-preview" data-test="midi-range-preview">
-                <RangeStrip {address} min={span.0} max={span.1} />
+                <RangeStrip {address} min={span.0} max={span.1} always=true />
             </div>
 
             <div class="form-field">

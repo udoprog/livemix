@@ -1421,6 +1421,12 @@ struct GlobalState {
     timings_first: Cell<u64>,
     clock: RefCell<GlobalClock>,
     midi_learn: RefCell<Option<api::ControlAddress>>,
+    /// **The one control whose mapped range is open for editing.**
+    ///
+    /// Purely the browser's, unlike `midi_learn` beside it: what a range *is*
+    /// is stored on the mapping and the server acts on it, but whether somebody
+    /// is currently aiming at one is a fact about this page. Nothing is told.
+    midi_range_edit: RefCell<Option<api::ControlAddress>>,
     peers: RefCell<Vec<api::PeerLink>>,
     shared_devices: RefCell<Vec<api::SharedDevice>>,
     autostart: RefCell<GlobalAutostart>,
@@ -1449,6 +1455,7 @@ struct GlobalState {
     config_changed: Rc<Topic<Change<ConfigKey>>>,
     clock_changed: Rc<Topic<()>>,
     midi_learn_changed: Rc<Topic<()>>,
+    midi_range_edit_changed: Rc<Topic<()>>,
     peers_changed: Rc<Topic<()>>,
     shared_devices_changed: Rc<Topic<()>>,
     autostart_changed: Rc<Topic<()>>,
@@ -1520,6 +1527,7 @@ impl GlobalState {
             config_changed: Topic::new(),
             clock_changed: Topic::new(),
             midi_learn_changed: Topic::new(),
+            midi_range_edit_changed: Topic::new(),
             peers_changed: Topic::new(),
             shared_devices_changed: Topic::new(),
             autostart_changed: Topic::new(),
@@ -1545,6 +1553,7 @@ impl GlobalState {
             timings_first: Cell::new(0),
             clock: RefCell::new(GlobalClock::default()),
             midi_learn: RefCell::new(None),
+            midi_range_edit: RefCell::new(None),
             peers: RefCell::new(Vec::new()),
             shared_devices: RefCell::new(Vec::new()),
             autostart: RefCell::new(GlobalAutostart::default()),
@@ -1720,6 +1729,12 @@ impl Global {
         self.state.midi_learn_changed.listen(callback)
     }
 
+    /// Watch which control's mapped range is open for editing.
+    #[inline]
+    pub(crate) fn on_midi_range_edit(&self, callback: Callback<()>) -> Listener<()> {
+        self.state.midi_range_edit_changed.listen(callback)
+    }
+
     /// Watch where the links to other livemix instances stand.
     #[inline]
     pub(crate) fn on_peers(&self, callback: Callback<()>) -> Listener<()> {
@@ -1742,6 +1757,27 @@ impl Global {
     #[inline]
     pub(crate) fn midi_learn(&self) -> &RefCell<Option<api::ControlAddress>> {
         &self.state.midi_learn
+    }
+
+    /// Which control's mapped range is open for editing.
+    #[inline]
+    pub(crate) fn midi_range_edit(&self) -> &RefCell<Option<api::ControlAddress>> {
+        &self.state.midi_range_edit
+    }
+
+    /// **Open one control's mapped range for editing, or close it.**
+    ///
+    /// One at a time, which is what makes this an address rather than a flag: a
+    /// strip is a few pixels wide, so aiming at one is a deliberate act and two
+    /// of them live at once would be two things a stray scroll could land on.
+    #[inline]
+    pub(crate) fn set_midi_range_edit(&self, control: Option<api::ControlAddress>) {
+        if *self.state.midi_range_edit.borrow() == control {
+            return;
+        }
+
+        *self.state.midi_range_edit.borrow_mut() = control;
+        self.state.midi_range_edit_changed.emit(());
     }
 
     /// Wait for the next thing a control surface sends and map it onto

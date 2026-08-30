@@ -8,14 +8,29 @@
 //! nobody mixes in. That is worth nothing if it cannot be seen, so it is drawn
 //! where the control is.
 //!
+//! # It is a reading until it is asked for
+//!
+//! **The strip does not take a gesture until somebody says so**, through *Edit
+//! range* on the control's own menu. Until then it is a few pixels of colour
+//! that nothing can land on -- which it has to be, because it lies along a
+//! fader: a strip that took the wheel the moment the pointer crossed it would
+//! turn every scroll past a mixer into a range somebody did not mean to change,
+//! and a range is a thing you notice a week later when a fader stops reaching
+//! the top.
+//!
+//! So it is armed, edited, and let go of. Letting go is losing focus -- clicking
+//! anywhere else, or tabbing away -- because the thing that ends an edit is
+//! going to do something else, and asking for a second press to close what a
+//! first press opened is a step nobody performs.
+//!
 //! # Why it is a strip of its own and not a mark on the widget
 //!
-//! Because it takes the wheel. Scrolling a fader already nudges the fader, and
-//! a modifier would be a second gesture to learn and to document. A strip beside
-//! the travel is its own hit target: the wheel over the strip moves the range
-//! and the wheel over the fader still moves the fader, with nothing to
-//! remember. Which *end* moves is which half of the strip the pointer is over,
-//! which needs no modifier either.
+//! Because it takes the gestures. Scrolling a fader already nudges the fader,
+//! and a modifier would be a second thing to learn and to document. A strip
+//! beside the travel is its own hit target: armed, the wheel over the strip
+//! moves the range and the wheel over the fader still moves the fader. Which
+//! *end* moves is which half of the strip the pointer is over, which needs no
+//! modifier either.
 //!
 //! # It draws nothing until there is something to draw
 //!
@@ -30,6 +45,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{ControlAddress, ControlAddressExt, midi_mappings};
+use crate::l10n::L10n;
 use crate::state::{Change, Listener};
 
 /// The button a mouse reports for its wheel pressed down.
@@ -49,7 +65,13 @@ pub(crate) enum Msg {
     /// The pointer moved while a strip is held.
     Slide(PointerEvent),
     Release(PointerEvent),
+    /// The whole range moved by a keyboard, which has no half of the strip to
+    /// be over and so gets the one gesture that needs no aim.
+    Shift(api::MidiBindingId, i32),
+    ArmedChanged,
+    Done,
     SetGlobal(Global),
+    SetL10n(L10n),
 }
 
 /// A shift in progress: which mapping, where the pointer went down, how long the
@@ -85,12 +107,25 @@ pub(crate) struct Props {
     /// right. A fader is vertical; a knob's strip is drawn under it.
     #[prop_or_default]
     pub(crate) vertical: bool,
+    /// **Editable without being armed**, for the one place where editing the
+    /// range is the whole reason the strip is on screen: the mapping's own
+    /// window. There is no fader under it there to protect from a stray scroll.
+    #[prop_or_default]
+    pub(crate) always: bool,
 }
 
 pub(crate) struct RangeStrip {
     global: Global,
     _global_handle: ContextHandle<Global>,
     _configs: Listener<Change<api::ConfigKey>>,
+    _armed: Listener<()>,
+    l10n: L10n,
+    _l10n_handle: ContextHandle<L10n>,
+    /// Whether this strip is the one open for editing. Held rather than read at
+    /// render so that arming it can also *focus* it, which is what makes losing
+    /// focus the way out.
+    armed: bool,
+    node: NodeRef,
     drag: Option<Drag>,
 }
 
@@ -107,23 +142,108 @@ impl Component for RangeStrip {
 
         // A mapping is a config row, so this is the only thing that moves it.
         let _configs = global.on_config(link.callback(|_| Msg::Changed));
+        let _armed = global.on_midi_range_edit(link.callback(|()| Msg::ArmedChanged));
+
+        let (l10n, _l10n_handle) = link
+            .context::<L10n>(link.callback(Msg::SetL10n))
+            .expect("missing l10n");
+
+        let armed = ctx.props().always || armed(&global, ctx.props().address);
 
         Self {
             global,
             _global_handle,
             _configs,
+            _armed,
+            l10n,
+            _l10n_handle,
+            armed,
+            node: NodeRef::default(),
             drag: None,
+        }
+    }
+
+    /// **Focused as it is armed**, which is what makes losing focus the way out
+    /// of the edit. A strip that has to be aimed at and clicked before the wheel
+    /// worked would be two presses to open one that the menu already opened.
+    fn rendered(&mut self, _: &Context<Self>, _: bool) {
+        if !self.armed {
+            return;
+        }
+
+        let Some(element) = self.node.cast::<web_sys::HtmlElement>() else {
+            return;
+        };
+
+        // Only where it is not already: focusing on every render would take the
+        // caret back off whatever the page moved it to.
+        if let Some(document) = web_sys::window().and_then(|w| w.document())
+            && document.active_element().as_ref() != Some(element.as_ref())
+        {
+            let _ = element.focus();
         }
     }
 
     fn update(&mut self, ctx: &Context<Self>, msg: Msg) -> bool {
         match msg {
             Msg::Changed => true,
+            Msg::ArmedChanged => {
+                let armed = ctx.props().always || armed(&self.global, ctx.props().address);
+
+                if self.armed == armed {
+                    return false;
+                }
+
+                self.armed = armed;
+
+                // A strip let go of mid-drag keeps no grip on the pointer.
+                if !armed {
+                    self.drag = None;
+                }
+
+                true
+            }
+            // Blur, or Escape. Not a second press on the strip: the press that
+            // ends an edit is the press that starts whatever comes next, and it
+            // has already landed somewhere else by the time this arrives.
+            Msg::Done => {
+                if ctx.props().always {
+                    return false;
+                }
+
+                self.global.set_midi_range_edit(None);
+                false
+            }
+            Msg::Shift(id, steps) => {
+                if !self.armed {
+                    return false;
+                }
+
+                let span = (ctx.props().min, ctx.props().max);
+
+                midi_mappings::edit(&self.global, id, |mapping| {
+                    let Some(range) = mapping.range else {
+                        return;
+                    };
+
+                    mapping.range = Some(shifted((range.low, range.high), steps, span));
+                });
+
+                false
+            }
             Msg::SetGlobal(global) => {
                 self.global = global;
                 true
             }
+            Msg::SetL10n(l10n) => {
+                self.l10n = l10n;
+                true
+            }
             Msg::Nudge(id, end, steps) => {
+                if !self.armed {
+                    return false;
+                }
+
                 let span = (ctx.props().min, ctx.props().max);
 
                 midi_mappings::edit(&self.global, id, |mapping| {
@@ -165,7 +285,7 @@ impl Component for RangeStrip {
             // does nothing is worse than one that is refused: it reads as a
             // control that has stopped answering.
             Msg::Grab(id, event) => {
-                if event.button() != MIDDLE_BUTTON {
+                if !self.armed || event.button() != MIDDLE_BUTTON {
                     return false;
                 }
 
@@ -270,6 +390,7 @@ impl Component for RangeStrip {
         // dragging the control cover the same ground per turn of the wheel.
         let notch = props.address.notch();
         let vertical = props.vertical;
+        let armed = self.armed;
 
         let strips = mapped.into_iter().map(|(id, mapping)| {
             let range = mapping.range.unwrap_or(api::MidiRange::whole(span));
@@ -301,6 +422,25 @@ impl Component for RangeStrip {
                 }
             });
 
+            let onblur = ctx.link().callback(|_: FocusEvent| Msg::Done);
+
+            // **The keyboard gets the gesture that needs no aim.** Which end the
+            // wheel moves is which half of the strip the pointer is over, and a
+            // keyboard is over nothing -- so the arrows move the whole window,
+            // which is the one whole-range act there is.
+            let onkeydown = ctx.link().batch_callback(move |e: KeyboardEvent| {
+                let step = match e.key().as_str() {
+                    "Escape" => return Some(Msg::Done),
+                    "ArrowUp" | "ArrowRight" => notch.coarse(),
+                    "ArrowDown" | "ArrowLeft" => -notch.coarse(),
+                    _ => return None,
+                };
+
+                // Or the arrows scroll the panel this is on.
+                e.prevent_default();
+                Some(Msg::Shift(id, step))
+            });
+
             let onwheel = ctx.link().batch_callback(move |e: WheelEvent| {
                 let steps = notch.steps(&e)?;
 
@@ -313,16 +453,28 @@ impl Component for RangeStrip {
 
             html! {
                 <range-strip
+                    ref={armed.then(|| self.node.clone()).unwrap_or_default()}
                     key={id.to_string()}
-                    class={classes!(vertical.then_some("vertical"))}
+                    class={classes!(
+                        vertical.then_some("vertical"),
+                        armed.then_some("editing"),
+                    )}
                     data-test="range-strip"
+                    data-editing={armed.then(|| "true".to_string())}
                     data-inverted={(high < low).then(|| "true".to_string())}
-                    data-movable={range.narrows(span).then(|| "true".to_string())}
+                    data-movable={(armed && range.narrows(span)).then(|| "true".to_string())}
+                    tabindex={armed.then_some("0")}
+                    title={self.l10n.text(match armed {
+                        true => "midi-range-editing-hint",
+                        false => "midi-range-hint",
+                    })}
                     {onwheel}
                     {onpointerdown}
                     {onpointermove}
                     {onpointerup}
                     {onauxclick}
+                    {onblur}
+                    {onkeydown}
                 >
                     <range-span style={style} data-test="range-span" />
                 </range-strip>
@@ -331,6 +483,11 @@ impl Component for RangeStrip {
 
         html! { <>{for strips}</> }
     }
+}
+
+/// Whether this strip is the one open for editing.
+fn armed(global: &Global, address: ControlAddress) -> bool {
+    *global.midi_range_edit().borrow() == Some(address)
 }
 
 /// **The same range, `steps` further along**, held to `span` without changing

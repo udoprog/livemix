@@ -369,6 +369,13 @@ control-crossing = Crossing
 control-crossing-hint = One crossing of the routing matrix, which is on or off. A crossing held by a rule wider than itself is changed in the rules window rather than here.
 # On a control that already answers to something. The count is the point of the
 # row: two knobs bound to one fader is what somebody opens the window to find.
+# Handing the range strip over to be edited, and giving it back. A range is only
+# offered where the control has a travel and something is mapped to it.
+control-midi-range = Edit range
+control-midi-range-done = Done editing range
+# The strip itself, in the two states it has.
+midi-range-hint = How much of this control a MIDI mapping reaches. Right-click the control and choose Edit range to change it.
+midi-range-editing-hint = Scroll either half to move that end, drag with the middle button to slide the whole range, and click anywhere else when you are done.
 control-midi-mappings = { $count ->
     [one] MIDI mapping
    *[other] { $count } MIDI mappings

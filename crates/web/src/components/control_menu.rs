@@ -45,6 +45,7 @@ pub(crate) enum Msg {
     Reset,
     Copy,
     Learn(bool),
+    EditRange(bool),
     Mappings,
     SetView(SurfaceView),
     SetL10n(L10n),
@@ -278,6 +279,20 @@ impl ControlMenu {
                 self.aim = None;
                 true
             }
+            // **Armed here and let go of by looking away.** The strip is a few
+            // pixels along a fader, so it takes no gesture until it is asked
+            // for -- a strip that answered the wheel on the way past would turn
+            // a scroll over a mixer into a range nobody meant to change. The
+            // menu closes, since what happens next is the pointer on the strip.
+            Msg::EditRange(armed) => {
+                if let Some(address) = aimed {
+                    self.global
+                        .set_midi_range_edit((!armed).then_some(address));
+                }
+
+                self.aim = None;
+                true
+            }
             // The menu closes either way: what happens next is a hand on a
             // knob, and a menu standing over the mixer while somebody reaches
             // for the desk is in the way of the only thing left to do.
@@ -310,6 +325,14 @@ impl ControlMenu {
         // what it draws is only ever a moment old, and it closes on the press
         // that would change this.
         let armed = *self.global.midi_learn().borrow() == Some(address);
+        let editing = *self.global.midi_range_edit().borrow() == Some(address);
+
+        // **Only a control with a travel and something mapped to it.** A range
+        // is a part of a travel, so a switch has none; and a range with no
+        // mapping to hold it is a setting with nowhere to be stored.
+        let ranged = reading
+            .as_ref()
+            .is_some_and(|reading| reading.max.saturating_sub(reading.min) > 1);
 
         // How many mappings already move this control. Counted rather than
         // asked as a yes-or-no, because two is the interesting answer: it is
@@ -502,6 +525,25 @@ impl ControlMenu {
                                 "control-midi-learn"
                             })}
                         </button>
+
+                        // **Only where there is a range to edit**, which is a
+                        // control with a travel that something is mapped to.
+                        // The gesture is on the strip; this is what hands it
+                        // over, and what says the strip is there at all.
+                        if mapped > 0 && ranged {
+                            <button
+                                class={classes!("menu-item", editing.then_some("active"))}
+                                aria-pressed={editing.to_string()}
+                                data-test="control-midi-range"
+                                onclick={link.callback(move |_: MouseEvent| Msg::EditRange(editing))}
+                            >
+                                {self.l10n.text(if editing {
+                                    "control-midi-range-done"
+                                } else {
+                                    "control-midi-range"
+                                })}
+                            </button>
+                        }
 
                         // Only where this control already answers to something,
                         // because the window is where a mapping is read and

@@ -471,6 +471,67 @@ pub async fn a_ranged_control_carries_a_strip_and_an_unmapped_one_does_not(
     Ok(())
 }
 
+/// **The range is a reading until it is asked for.**
+///
+/// The strip lies along a fader, so one that answered the wheel on the way past
+/// would turn a scroll over a mixer into a range nobody meant to change. It is
+/// handed over from the control's own menu and given back by looking anywhere
+/// else, and both halves are asserted here: the offer is not made on a control
+/// with nothing mapped to it, and the strip is inert until it is taken up.
+#[tracing::instrument(skip_all)]
+pub async fn a_range_is_edited_only_when_it_is_asked_for(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIP, 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // Nothing is mapped, so there is no range to offer: the row is absent
+    // rather than present and inert.
+    driver.find_one_by(PORT_FADER).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.wait_count(CONTROL_RANGE, 0).await?;
+
+    driver.find_one_by(CONTROL_LEARN).await?.click().await?;
+    driver.wait_count(LEARNING, 1).await?;
+    session.send_midi(Session::KEYS, &[0xb0, 11, 64]).await?;
+    driver.wait_count(LEARNING, 0).await?;
+
+    // Mapped now, and the strip is there -- but not editing.
+    driver.wait_count(RANGE_STRIP, 1).await?;
+    driver.wait_count(RANGE_EDITING, 0).await?;
+
+    // And the offer is there, because a fader has a travel to narrow.
+    driver.find_one_by(PORT_FADER).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.wait_count(CONTROL_RANGE, 1).await?;
+    driver.find_one_by(CONTROL_RANGE).await?.click().await?;
+
+    // Taken up: exactly one strip on the desk is editing, and it is this one.
+    driver.wait_count(RANGE_EDITING, 1).await?;
+
+    driver.snapshot("midi-range-editing").await?;
+
+    // Given back by looking anywhere else, which is what the press that starts
+    // whatever comes next already does.
+    driver.find_one_by(PORT_STRIP).await?.click().await?;
+    driver.wait_count(RANGE_EDITING, 0).await?;
+
+    // The strip itself stays: it is a reading whether or not it is being aimed
+    // at, which is the half that keeps the range visible.
+    driver.wait_count(RANGE_STRIP, 1).await?;
+
+    Ok(())
+}
+
+/// The menu row that hands the strip over, and a strip that has been handed it.
+const CONTROL_RANGE: &str = "[data-test='control-midi-range']";
+const RANGE_EDITING: &str = "[data-test='range-strip'][data-editing='true']";
+
 /// The strip a range is drawn as, and the fader it is drawn on.
 const RANGE_STRIP: &str = "[data-test='range-strip']";
 const PORT_FADER: &str = "strip[data-target-type='port'] fader";
