@@ -10,6 +10,8 @@ use wasm_bindgen::{JsCast, UnwrapThrowExt};
 use yew::prelude::*;
 use yew::virtual_dom::Key;
 
+use musli_web::web03::prelude::*;
+
 use crate::Global;
 use crate::components::{
     Block, GridMenu, Readout, Rotary, Swatch, TextInput, TransportBar, Waveform, insertion_toggle,
@@ -558,7 +560,12 @@ pub(crate) struct Tracks {
     anchors: RefCell<HashMap<TrackId, (NodeRef, NodeRef)>>,
     ruler: NodeRef,
     peaks: HashMap<SnippetId, Rc<Peaks>>,
-    asking: HashSet<SnippetId>,
+    /// **The ask in flight for each take, as the handle that owns it.** One per
+    /// take by construction rather than by a set kept beside the requests: a
+    /// second ask about a take replaces this, which drops the first and cancels
+    /// it, and a take that goes away drops its own. See
+    /// [`Global::snippet_peaks`].
+    asking: HashMap<SnippetId, ws::Request>,
     drawn: HashMap<SnippetId, Ask>,
 }
 
@@ -653,7 +660,7 @@ impl Component for Tracks {
             head_drag: None,
             sizing: None,
             peaks: HashMap::new(),
-            asking: HashSet::new(),
+            asking: HashMap::new(),
             drawn: HashMap::new(),
         }
     }
@@ -742,7 +749,7 @@ impl Component for Tracks {
                     // kilobytes and nothing else would drop.
                     self.peaks.retain(|id, _| alive(id));
                     self.drawn.retain(|id, _| alive(id));
-                    self.asking.retain(alive);
+                    self.asking.retain(|id, _| alive(id));
                 }
 
                 // The one place a waveform is asked for. A take being recorded
@@ -4608,7 +4615,7 @@ impl Tracks {
                     // One ask in flight per take: requests are answered in order, so
                     // a stretch that has since changed is asked about once the reply
                     // lands, which is what `Msg::Peaks` does.
-                    if self.asking.contains(&snippet.id) || Some(snippet.id) == dragging {
+                    if self.asking.contains_key(&snippet.id) || Some(snippet.id) == dragging {
                         continue;
                     }
 
@@ -4636,18 +4643,18 @@ impl Tracks {
                     // held.** That is what the tail exists for: a recording
                     // restates its length four times a second and asks for the
                     // piece added since, which is what makes it grow as it
-                    // records.
+                    // records. A take that is merely longer than it was is a
+                    // *resize*, and a resize asks afresh.
                     //
-                    // A take that is merely longer than it was is a *resize*, and
-                    // a resize must re-ask. The tail is counted from the bucket
-                    // the take begins inside and `ask.to` from the take's own
-                    // start, so on a take whose offset is not a whole number of
-                    // buckets the two differ by the part-bucket at the front --
-                    // enough for the guard below to read a grown take as already
-                    // covered and never fetch, leaving the stretch it was resized
-                    // into with no points on it. A take being written starts at
-                    // the beginning of its own recording, so its offset is zero
-                    // and the two counts agree.
+                    // The tail is counted from the bucket the take begins inside
+                    // and `ask.to` from the take's own start, so on a take whose
+                    // offset is not a whole number of buckets the two differ by
+                    // the part-bucket at the front. That is at most one bucket,
+                    // so what it could cost is a sliver at the far edge rather
+                    // than a stretch -- the blank stretch was
+                    // `api::SnippetPeaksRequest`'s to answer. A take being
+                    // written starts at the beginning of its own recording, so
+                    // its offset is zero and the two counts agree anyway.
                     let carries_on = snippet.recording
                         && self.drawn.get(&snippet.id).is_some_and(|was| {
                             continues(was, &ask) && held.is_some_and(|p| p.bucket == ask.bucket)
@@ -4669,18 +4676,32 @@ impl Tracks {
         }
 
         for (snippet_id, ask, from) in wanted {
-            self.asking.insert(snippet_id);
-
-            // What this ask is for, so a later cut, zoom or scroll can tell the
-            // answer no longer describes what is on screen.
-            self.drawn.insert(snippet_id, ask);
-
             let on_peaks = ctx
                 .link()
                 .callback(move |tail| Msg::Peaks(snippet_id, tail));
 
-            self.global
-                .snippet_peaks(snippet_id, from, ask.to, ask.bucket, on_peaks);
+            // **The stretch goes with the question.** The desk may not have
+            // applied the resize that prompted this by the time it answers; see
+            // `api::SnippetPeaksRequest`.
+            let Some(request) = self.global.snippet_peaks(
+                snippet_id, ask.offset, ask.len, from, ask.to, ask.bucket, on_peaks,
+            ) else {
+                // Nothing went, so nothing is recorded as having gone. Marking
+                // the ask as made here is what left a take waiting on an answer
+                // that was never sent -- and the drawing it happened to be
+                // holding is what it then kept, through every resize.
+                continue;
+            };
+
+            // **Held for as long as it is in flight, and dropped when it is
+            // not.** Replacing an entry cancels the ask it stood for, which is
+            // what keeps one take to one question.
+            self.asking.insert(snippet_id, request);
+
+            // What this ask is for, so a later cut, zoom or scroll can tell the
+            // answer no longer describes what is on screen. Written only where
+            // the question was actually asked.
+            self.drawn.insert(snippet_id, ask);
         }
     }
 

@@ -3344,67 +3344,80 @@ impl Global {
     }
 
     /// Ask for a take's waveform.
+    /// **The caller owns the request.** A handle comes back rather than being
+    /// filed in this browser's own map of them, and dropping it cancels: a lane
+    /// keeping one per take is what makes a second ask about a take *replace*
+    /// the first instead of racing it, and what makes a take that goes away take
+    /// its question with it.
+    ///
+    /// **Nothing is queued for a socket that is not open.** Every other request
+    /// here defers until one is, which is right for a change somebody made and
+    /// wrong for this: a queued ask is one the lane has no handle for and cannot
+    /// take back, and the queue is dropped wholesale when a connection ends. A
+    /// lane that had marked the take as asked would then wait for an answer that
+    /// was never going to come. `None` says nothing went, and the lane asks
+    /// again when the connection is announced.
     pub(crate) fn snippet_peaks(
         &self,
         snippet_id: SnippetId,
+        offset: u64,
+        len: u64,
         from: u32,
         to: u32,
         bucket: u32,
         on_peaks: Callback<Option<PeaksTail>>,
-    ) {
-        self.when_open(move |state| {
-            let key = state.next_request.get();
-            state.next_request.set(key.wrapping_add(1));
+    ) -> Option<ws::Request> {
+        if self.state.channel.borrow().id() == ws::ChannelId::NONE {
+            return None;
+        }
 
-            let weak = Rc::downgrade(state);
+        let state = &self.state;
+        let weak = Rc::downgrade(state);
 
-            let request = state
-                .channel
-                .borrow()
-                .request()
-                .body(api::SnippetPeaksRequest {
-                    snippet_id,
-                    from,
-                    to,
-                    bucket,
-                })
-                .on_raw_packet(Callback::from(
-                    move |result: Result<ws::RawPacket, ws::Error>| {
-                        let Some(state) = weak.upgrade() else {
-                            return;
-                        };
+        let request = state
+            .channel
+            .borrow()
+            .request()
+            .body(api::SnippetPeaksRequest {
+                snippet_id,
+                offset,
+                len,
+                from,
+                to,
+                bucket,
+            })
+            .on_raw_packet(Callback::from(
+                move |result: Result<ws::RawPacket, ws::Error>| {
+                    let Some(state) = weak.upgrade() else {
+                        return;
+                    };
 
-                        state.requests.borrow_mut().remove(&key);
-
-                        match result.and_then(|packet| packet.decode::<api::SnippetPeaksResponse>())
-                        {
-                            Ok(response) => on_peaks.emit(Some(PeaksTail {
-                                first: response.first as usize,
-                                bucket: response.bucket,
-                                channels: response.channels,
-                                origin: response.origin,
-                                min: response.min,
-                                max: response.max,
-                            })),
-                            // **Answered either way.** A lane keeps one ask in
-                            // flight per take, and it is the reply that lets the
-                            // next one go: a request that failed silently left
-                            // that take unable to ask again for the rest of the
-                            // session, which reads as a waveform that has stopped
-                            // following its take.
-                            Err(error) => {
-                                state.errors.emit(Error::new(Message::UpdatingMix, error));
-                                on_peaks.emit(None);
-                            }
+                    match result.and_then(|packet| packet.decode::<api::SnippetPeaksResponse>()) {
+                        Ok(response) => on_peaks.emit(Some(PeaksTail {
+                            first: response.first as usize,
+                            bucket: response.bucket,
+                            channels: response.channels,
+                            origin: response.origin,
+                            min: response.min,
+                            max: response.max,
+                        })),
+                        // **Answered either way.** It is the reply that lets the
+                        // next ask go, so a request that failed silently left
+                        // that take unable to ask again for the rest of the
+                        // session -- a waveform that has stopped following its
+                        // take.
+                        Err(error) => {
+                            state.errors.emit(Error::new(Message::UpdatingMix, error));
+                            on_peaks.emit(None);
                         }
-                    },
-                ))
-                .send();
+                    }
+                },
+            ))
+            .send();
 
-            if request.is_pending() {
-                state.requests.borrow_mut().insert(key, request);
-            }
-        });
+        // Answered already, or never sent: either way there is nothing to hold,
+        // and a lane holding no handle is a lane that will ask again.
+        request.is_pending().then_some(request)
     }
 
     /// Ask what one keyed table's row actually holds.
