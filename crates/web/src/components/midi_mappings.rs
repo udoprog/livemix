@@ -40,6 +40,75 @@ use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{OpenWindows, Ticker, WindowKind};
 
+/// **Every mapping this desk holds, in a stable order.**
+///
+/// A mapping is a keyed row in the global config table, which every browser
+/// already holds and already watches -- so reading them needs no endpoint and
+/// writing one needs none either. Here rather than on the window because three
+/// other things read them now: the strip a ranged control draws, the menu that
+/// counts what answers to a control, and the window itself.
+pub(crate) fn mappings(global: &Global) -> Vec<(api::MidiBindingId, api::MidiMapping)> {
+    let mut out = global
+        .configs()
+        .borrow()
+        .iter()
+        .filter_map(|(key, payload)| {
+            Some((
+                api::MidiMapping::id_of(key)?,
+                api::MidiMapping::decode(payload)?,
+            ))
+        })
+        .collect::<Vec<_>>();
+
+    out.sort_by_key(|&(id, _)| id);
+    out
+}
+
+/// The mappings that move one control. Usually none, occasionally one, and the
+/// case worth drawing for is two.
+pub(crate) fn mappings_of(
+    global: &Global,
+    address: ControlAddress,
+) -> Vec<(api::MidiBindingId, api::MidiMapping)> {
+    mappings(global)
+        .into_iter()
+        .filter(|(_, mapping)| mapping.control == address)
+        .collect()
+}
+
+/// **Move one field of one mapping and write the whole thing back.**
+///
+/// The row is decoded, the field is moved, and the mapping is written the way
+/// any other setting is. The server acts on what it reads from the table, so it
+/// needs no telling.
+pub(crate) fn edit(
+    global: &Global,
+    id: api::MidiBindingId,
+    edit: impl FnOnce(&mut api::MidiMapping),
+) {
+    let key = api::MidiMapping::key(id);
+
+    let Some(mut mapping) = global
+        .configs()
+        .borrow()
+        .get(&key)
+        .and_then(api::MidiMapping::decode)
+    else {
+        return;
+    };
+
+    edit(&mut mapping);
+
+    if let Some(payload) = mapping.encode() {
+        global.set_config(key, payload, api::MidiMapping::SCOPE);
+    }
+}
+
+/// Forget one mapping.
+pub(crate) fn clear(global: &Global, id: api::MidiBindingId) {
+    global.remove_config(api::MidiMapping::key(id), api::MidiMapping::SCOPE);
+}
+
 /// How long after a message a mapping still reads as *being touched*, in
 /// milliseconds.
 const MOVING_MS: u64 = 400;

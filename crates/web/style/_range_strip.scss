@@ -1,0 +1,115 @@
+@use 'theme';
+@use 'variables' as *;
+@use 'mixins' as *;
+
+// **How much of a control's travel a MIDI mapping reaches.**
+//
+// A thin bar laid along the control's own travel, with the mapped part of it
+// filled. It is the only blue on a strip that is not a focus ring, deliberately:
+// blue on this desk means *the desk is telling you something about this control*
+// rather than *this control is on*, which is what every other tint here means.
+//
+// **It is its own hit target, and that is the whole reason it is an element.**
+// The wheel over a fader nudges the fader; the wheel over this moves the range.
+// Two gestures, no modifier to learn, and nothing to explain -- see
+// `components/range_strip.rs`. Which end moves is which half of the strip the
+// pointer is over, so it has to be big enough to aim at, which is what the
+// padded hit area below is for.
+range-strip {
+    position: absolute;
+    display: block;
+    // Under the control by default, which is where a knob's goes. A fader's is
+    // turned by `.vertical` below.
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: $range-strip-size;
+
+    border-radius: $range-strip-size;
+    background: theme.fade($text-color, 85%);
+
+    cursor: ew-resize;
+    // The strip takes the wheel, so the browser must not decide the gesture was
+    // a scroll of the panel behind it.
+    touch-action: none;
+
+    // **A strip is a few pixels tall and a pointer is not.** The bar stays thin
+    // because it is a reading rather than a control to look at, and the thing
+    // that is aimed at is this: an invisible band either side of it, which is
+    // what the wheel actually lands on.
+    &::before {
+        content: '';
+        position: absolute;
+        inset: (-$range-strip-reach) 0;
+    }
+
+    // A fader runs bottom to top, so its strip does too and stands against the
+    // travel rather than under it.
+    &.vertical {
+        top: 0;
+        bottom: 0;
+        left: auto;
+        right: 0;
+        width: $range-strip-size;
+        height: auto;
+
+        cursor: ns-resize;
+
+        &::before {
+            inset: 0 (-$range-strip-reach);
+        }
+    }
+}
+
+// The mapped part of the travel. Positioned by the component in per cent, which
+// is why it says nothing about where it starts here.
+range-span {
+    position: absolute;
+    display: block;
+    border-radius: inherit;
+    background: $primary-color;
+
+    // Horizontal by default; the vertical case swaps which axis is spanned.
+    top: 0;
+    bottom: 0;
+
+    range-strip.vertical > & {
+        left: 0;
+        right: 0;
+        top: auto;
+        bottom: auto;
+    }
+}
+
+// **A range whose ends are the other way round**, which is a mapping inverted on
+// purpose: the hardware opens as the control closes. Drawn as the same strip
+// striped, rather than in a second colour -- it is the same fact about the same
+// mapping, and a colour of its own would read as a different kind of thing.
+range-strip[data-inverted='true'] > range-span {
+    background: repeating-linear-gradient(
+        135deg,
+        $primary-color,
+        $primary-color 3px,
+        theme.fade($primary-color, 45%) 3px,
+        theme.fade($primary-color, 45%) 6px
+    );
+}
+
+// The box one plugin parameter's travel sits in, which exists to hold the strip
+// against it: a native `<input type="range">` has no room inside itself to put
+// anything, and the row's grid has no fourth column to spare.
+param-range {
+    position: relative;
+    display: block;
+    min-width: 0;
+
+    > input {
+        display: block;
+        width: 100%;
+    }
+
+    // Clear of the input's own thumb, which overhangs the track at both ends.
+    > range-strip {
+        bottom: (-$range-strip-size);
+    }
+}

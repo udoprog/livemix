@@ -4,7 +4,7 @@ use wasm_bindgen::UnwrapThrowExt;
 use web_sys::Element;
 use yew::prelude::*;
 
-use crate::components::ControlAddress;
+use crate::components::{ControlAddress, RangeStrip};
 use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
@@ -328,6 +328,10 @@ impl Component for Rotary {
                 // there is no gesture to hang it off but the pointer is on the
                 // knob by definition.
                 <span class="rotary-bubble">{readout}</span>
+
+                if let Some(address) = props.address {
+                    <RangeStrip {address} min={props.min} max={props.max} />
+                }
             </rotary>
         }
     }

@@ -12,8 +12,11 @@ mod control;
 pub(crate) use self::control::{Control, ControlAddressExt, Widget, channel_name, named};
 pub(crate) use api::{ControlAddress, StripControl};
 
-mod midi_mappings;
+pub(crate) mod midi_mappings;
 pub(crate) use self::midi_mappings::MidiMappings;
+
+mod range_strip;
+pub(crate) use self::range_strip::RangeStrip;
 
 /// What a named Mackie Control control is called, shared by the mapping window
 /// and the traffic window; see the module's own note.

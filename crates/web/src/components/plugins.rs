@@ -11,7 +11,8 @@ use yew::prelude::*;
 
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::{
-    Channel, ControlAddress, PluginOutsWatch, PluginPicker, SampleSource, Switch, TapSelect,
+    Channel, ControlAddress, PluginOutsWatch, PluginPicker, RangeStrip, SampleSource, Switch,
+    TapSelect,
     plugin_curve, plugin_icon, tap_glyph,
 };
 use crate::l10n::L10n;
@@ -1572,6 +1573,38 @@ impl Plugins {
         }
     }
 
+    /// **The blue strip under one parameter's travel**, saying how much of it a
+    /// MIDI mapping reaches. Draws nothing where nothing is mapped, which is
+    /// almost everywhere; see [`RangeStrip`].
+    ///
+    /// The travel here is the *slider's* rather than the parameter's own, since
+    /// that is what a mapping moves: a parameter logarithmic in the middle is
+    /// swept in slider positions, and a range in the parameter's unit would not
+    /// be a straight strip.
+    fn range_strip(
+        &self,
+        ctx: &Context<Self>,
+        param: &'static ParamDesc,
+        id: PluginId,
+    ) -> Html {
+        let Some(key) = param.key.parse().ok() else {
+            return Html::default();
+        };
+
+        let address = ControlAddress::Param {
+            host: ctx.props().host,
+            plugin: id,
+            key,
+        };
+
+        let (min, max) = match param.unit {
+            Unit::Count => (param.min as i32, param.max as i32),
+            _ => (0, STEPS as i32),
+        };
+
+        html! { <RangeStrip {address} {min} {max} /> }
+    }
+
     /// One parameter's control, chosen by what the parameter means.
     fn control(
         &self,
@@ -1604,6 +1637,25 @@ impl Plugins {
             event.prevent_default();
             Msg::SetParam(id, param, param.default)
         });
+
+        // **A sweeping parameter says what it is.** The travel is a control like
+        // any other, so it can be learned from the editor rather than only from
+        // a surface cell -- and saying so is also what lets the blue strip find
+        // the mappings that move it. Parsed, since a plugin's key is text in its
+        // descriptor and an address holds a `ConfigKey`, so an unknown field
+        // carries no address rather than a half-read one.
+        let address = param
+            .key
+            .parse()
+            .ok()
+            .map(|key| {
+                ControlAddress::Param {
+                    host: ctx.props().host,
+                    plugin: id,
+                    key,
+                }
+                .to_string()
+            });
 
         let body = match param.unit {
             Unit::Bool => {
@@ -1658,15 +1710,18 @@ impl Plugins {
                 });
 
                 html! {
-                    <input
-                        type="range"
-                        min={param.min.to_string()}
-                        max={param.max.to_string()}
-                        step="1"
-                        value={count.to_string()}
-                        {oninput}
-                        {onwheel}
-                    />
+                    <param-range data-control={address.clone()}>
+                        <input
+                            type="range"
+                            min={param.min.to_string()}
+                            max={param.max.to_string()}
+                            step="1"
+                            value={count.to_string()}
+                            {oninput}
+                            {onwheel}
+                        />
+                        {self.range_strip(ctx, param, id)}
+                    </param-range>
                 }
             }
             _ => {
@@ -1691,15 +1746,18 @@ impl Plugins {
                 });
 
                 html! {
-                    <input
-                        type="range"
-                        min="0"
-                        max={STEPS.to_string()}
-                        value={position.to_string()}
-                        disabled={taken}
-                        {oninput}
-                        {onwheel}
-                    />
+                    <param-range data-control={address.clone()}>
+                        <input
+                            type="range"
+                            min="0"
+                            max={STEPS.to_string()}
+                            value={position.to_string()}
+                            disabled={taken}
+                            {oninput}
+                            {onwheel}
+                        />
+                        {self.range_strip(ctx, param, id)}
+                    </param-range>
                 }
             }
         };

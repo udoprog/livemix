@@ -546,4 +546,15 @@ $knob-width: $strip-width - $padding;
 $fader-height: 400px;
 $fader-height-min: 64px;
 
+// **How much of a control's travel a MIDI mapping reaches**, drawn as a thin bar
+// along that travel; see `_range_strip.scss`.
+//
+// The bar is a reading rather than something to look at, so it is as thin as it
+// can be and still be seen. The *reach* is what the wheel actually lands on -- a
+// band either side of the bar, because a three-pixel target is not one a pointer
+// can be aimed at, and this strip is aimed at by which half of it the pointer is
+// over.
+$range-strip-size: 3px;
+$range-strip-reach: 5px;
+
 $mobile: 768px;

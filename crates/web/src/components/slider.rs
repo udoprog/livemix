@@ -50,7 +50,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{Element, HtmlElement};
 use yew::prelude::*;
 
-use crate::components::ControlAddress;
+use crate::components::{ControlAddress, RangeStrip};
 use crate::gain;
 use crate::knob::Knob;
 use crate::ui::SizeWatch;
@@ -677,6 +677,9 @@ impl Component for Slider {
             >
                 {self.scale.clone()}
                 <fader-thumb style={thumb}></fader-thumb>
+                if let Some(address) = props.address {
+                    <RangeStrip {address} min={props.min} max={props.max} vertical=true />
+                }
             </fader>
         }
     }
