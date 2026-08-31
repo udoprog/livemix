@@ -314,6 +314,18 @@ impl MeterCore {
         (*level, peak)
     }
 
+    /// A reading handed in, placed on the meter's travel as a percentage and
+    /// with no ballistics.
+    ///
+    /// A fed reading is already a fold with a window of its own, and whoever
+    /// feeds it redraws only while that window is open. A fall spread over
+    /// frames would therefore stop wherever the last redraw left it and stand
+    /// there, which is a meter that lies about what is arriving.
+    fn hold(&self, incoming: f32, midi: bool) -> f32 {
+        let floor = self.config.silence.position();
+        above(reading_position(incoming, midi, floor), floor) * 100.0
+    }
+
     /// The same, as percentages of the meter's travel.
     fn advance(
         &self,
@@ -463,9 +475,13 @@ impl Component for Meter {
     }
 }
 
+/// A line meter reads a metering target, or a level handed to it.
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct LineMeterProps {
-    pub(crate) target: SampleTarget,
+    #[prop_or_default]
+    pub(crate) target: Option<SampleTarget>,
+    #[prop_or_default]
+    pub(crate) level: Option<f32>,
     #[prop_or_default]
     pub(crate) with: Rc<[SampleSource]>,
     #[prop_or_default]
@@ -502,37 +518,43 @@ impl Component for LineMeter {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        let levels = self.core.levels(Some(ctx.props().target));
-
-        let level = match ctx.props().channel {
-            Some(channel) => levels.channel(channel),
-            None => levels.peak(),
-        };
-
+        let target = ctx.props().target;
         let midi = ctx.props().midi;
 
-        let level = match midi {
-            true => self.core.midi_level(Some(ctx.props().target), level),
-            false => level,
+        let (bar, peak) = match ctx.props().level {
+            Some(level) => (self.core.hold(level, midi), None),
+            None => {
+                let levels = self.core.levels(target);
+
+                let level = match ctx.props().channel {
+                    Some(channel) => levels.channel(channel),
+                    None => levels.peak(),
+                };
+
+                let level = match midi {
+                    true => self.core.midi_level(target, level),
+                    false => level,
+                };
+
+                let level = ctx
+                    .props()
+                    .with
+                    .iter()
+                    .map(|source| source.target())
+                    .fold(level, |loudest, target| {
+                        let levels = self.core.levels(target);
+
+                        let level = match midi {
+                            true => self.core.midi_level(target, levels.peak()),
+                            false => levels.peak(),
+                        };
+
+                        loudest.max(level)
+                    });
+
+                self.core.advance(target, level, midi)
+            }
         };
-
-        let level =
-            ctx.props()
-                .with
-                .iter()
-                .map(|source| source.target())
-                .fold(level, |loudest, target| {
-                    let levels = self.core.levels(target);
-
-                    let level = match midi {
-                        true => self.core.midi_level(target, levels.peak()),
-                        false => levels.peak(),
-                    };
-
-                    loudest.max(level)
-                });
-
-        let (bar, peak) = self.core.advance(Some(ctx.props().target), level, midi);
 
         html! {
             <line-meter

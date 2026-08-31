@@ -155,18 +155,15 @@
 }
 
 .midi-hit {
-    align-self: stretch;
-    width: $range-strip-size;
-    border-radius: $range-strip-size;
+    grid-column: 1 / -1;
+    display: block;
+    margin-top: -$padding-xs;
+    margin-bottom: $padding-xs;
+    border-radius: $meter-width;
     background: $sunken-deep-color;
     overflow: hidden;
 
-    &::after {
-        content: '';
-        display: block;
+    > line-meter {
         width: 100%;
-        height: calc(var(--midi-hit, 0) * 100%);
-        margin-top: calc((1 - var(--midi-hit, 0)) * 100%);
-        background: $meter-midi-color;
     }
 }

@@ -59,7 +59,7 @@ pub(crate) fn Channel(props: &ChannelProps) -> Html {
                         midi={props.midi} />
                 }
             } else {
-                html! { <LineMeter {target} channel={props.channel} midi={props.midi} /> }
+                html! { <LineMeter target={Some(target)} channel={props.channel} midi={props.midi} /> }
             }
         }),
     };
