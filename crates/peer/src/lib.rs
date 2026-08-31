@@ -1,31 +1,4 @@
 //! The wire between two livemix instances.
-//!
-//! # Why this is not in `api`
-//!
-//! It shares the machinery and deliberately nothing else:
-//!
-//! - `api` is shaped for a browser that redraws — coalesced state, broadcast
-//!   events, a text encoding readable by hand. This carries signal, and nothing
-//!   on it is read by eye.
-//! - A browser is served by the build that talks to it, so `api` needs no version
-//!   handshake. Two livemix instances are routinely not the same build, so this
-//!   opens with an explicit exchange and refuses what it cannot speak.
-//! - Anything reachable on `/ws` is reachable by a page in a browser. This is a
-//!   machine-to-machine link with a credential on it.
-//!
-//! # The link is symmetric
-//!
-//! A peer is configured on one side and the link is one link. Only reconnection
-//! tells the two ends apart: the dialling side retries, the answering side waits.
-//! Which end typed the address is not something anything below may read.
-//!
-//! # The greeting is frozen
-//!
-//! [`Hello`] and [`Greeting`] cannot change incompatibly, ever, including across
-//! a major version: they are how two builds discover that they disagree, so a
-//! build that could not read the other's greeting could not read the explanation
-//! either. Adding a field is fine, since an older build skips what it has no name
-//! for; changing what one means is not.
 
 use core::fmt;
 use core::str::FromStr;
@@ -184,20 +157,6 @@ impl fmt::Display for StreamId {
 }
 
 /// What one stream carried over one wakeup.
-///
-/// # Why a run rather than a message
-///
-/// A note-on and the note-off after it are two messages and one gesture, and a
-/// frame each would be two round trips through every buffer on the way. What is
-/// sent is what accumulated since the last send, which on a quiet link is
-/// nothing at all and on a busy one is a chord.
-///
-/// # Why the messages are one buffer
-///
-/// Length-prefixed, back to back, exactly as the handover ring frames them —
-/// so what crosses the wire is what is already in the buffer and there is no
-/// per-message encode on the way out. A `Vec<Vec<u8>>` would be an allocation
-/// per message on a path whose whole purpose is not to have one.
 #[derive(Debug, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub struct Frame<'de> {
@@ -213,18 +172,6 @@ pub struct Frame<'de> {
 pub struct Sent;
 
 /// One thing this end is sending, or is ready to.
-///
-/// # The numbering is the offering end's
-///
-/// [`Offer::stream`] is allocated by whoever makes the offer, from one, and
-/// means nothing at the far end except together with the fact that *they* made
-/// it. See [`Frame::mine`], which is how a run says which of the two numberings
-/// it is in.
-///
-/// **An offer is a statement, not a request.** The end that made a route says
-/// what it is sending and on which stream; the far end draws it and may wire it
-/// to something or not. Nothing is negotiated, because there is nothing to
-/// negotiate: what is offered is already leaving.
 #[derive(Debug, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub struct Offer<'de> {
@@ -333,23 +280,6 @@ api::define! {
     }
 
     /// A run of signal from the end that *dialled*.
-    ///
-    /// # Why this is a request and its opposite is a broadcast
-    ///
-    /// The link is one socket, and on a websocket the two ends are not the same
-    /// shape however symmetric the link is: the answering end can broadcast and
-    /// the dialling end can only ask. So a run travels one way as a request
-    /// nobody is waiting on the answer to, and the other way as a broadcast.
-    ///
-    /// **That difference must not leak.** It is a fact about websockets, not
-    /// about links: nothing above this decides anything by which end it is, and
-    /// what a stream carries, who may offer one, and what a gap means are the
-    /// same in both directions. Two sockets would have made the mechanisms match
-    /// and would have made the link two links, which is worse.
-    ///
-    /// The answer is not waited for before the next run is *built* — only before
-    /// it is sent, which is the coalescing this path wants anyway: a link under
-    /// load sends bigger runs less often rather than queueing more of them.
     pub type Carry;
     impl Endpoint for Carry {
         impl<'de> Request for Frame<'de>;
@@ -494,9 +424,6 @@ mod tests {
 
         assert_eq!(hello.name, "stage left");
         assert_eq!(hello.key, "hunter2");
-        // And it says so plainly: a machine with no name is one that can be
-        // joined and cannot be subscribed to, which is the honest answer rather
-        // than a name invented here that would change on the next reconnection.
         assert_eq!(hello.machine, None);
     }
 
@@ -520,8 +447,6 @@ mod tests {
         assert_eq!(back.seq, frame.seq);
         assert_eq!(back.messages, messages);
 
-        // The other two that carry one, for the same reason: a device's run and
-        // what a driver tells it are the same shape and the same trap.
         let says = Says {
             device: DeviceId::new(2),
             seq: 4,
