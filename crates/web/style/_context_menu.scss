@@ -365,6 +365,23 @@ menu-hint {
 // dot in it, which read as a caption among the hints around it — and the name,
 // the one part of it somebody wants to *take away*, was the least legible thing
 // in the menu.
+// **A session's own colours, worn rather than only carried.** The element sets
+// `--port-color` and `--port-text-color` from the session's style, and until this
+// no rule read them -- so the swatch was coloured and the name and everything
+// beside it were not.
+//
+// `port-colour` is the mixin that reads them, and it draws glyphs in the text
+// colour as well: a control that takes a colour and forgets its glyph is one with
+// an invisible half. The presses *beside* this span are deliberately untouched --
+// they stand on the panel rather than on the session's colour, and a text colour
+// is for what stands on the colour.
+.session-identity {
+    @include port-colour;
+
+    padding: 0 $padding-sm;
+    border-radius: $border-radius;
+}
+
 menu-identity {
     display: flex;
     flex-direction: row;

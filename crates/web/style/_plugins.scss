@@ -554,7 +554,10 @@
 
 .plugin-params {
     display: grid;
-    grid-template-columns: auto minmax(7rem, 1fr) minmax(4.7rem, max-content);
+    // Name, control, reading, and the press that answers for a control where
+    // one has one. The fourth is empty on almost every row and costs a gap;
+    // see `.plugin-param-beside`.
+    grid-template-columns: auto minmax(7rem, 1fr) minmax(4.7rem, max-content) auto;
     align-items: center;
     gap: $padding-sm $padding;
     font-size: $font-size-detail;
@@ -584,21 +587,18 @@
     color: theme.sink($text-color, 20%);
 }
 
-// **A control and the press that answers for it, in the one cell.** The row's
-// three columns are the panel's grid, so a press given a cell of its own would
-// have moved one row's reading out of the column the rest are read down; and a
-// press *under* the slider would have been the one row of the panel two lines
-// tall. See `Extra`, which is the whole of what stands here: the expander's
-// gate, against the ratio it takes away.
-.plugin-param-run {
+// **The press that answers for a control, in a column of its own.**
+//
+// It shared the control's cell once, and the comment here defended that: a press
+// given its own cell would move one row's reading out of the column the rest are
+// read down, and a press under the control would make one row of the panel two
+// lines tall. Both were true of a *three*-column grid. With a fourth column that
+// every row has and almost every row leaves empty, neither happens -- and the
+// ratio stops being shorter than every fader above and below it.
+.plugin-param-beside {
     display: flex;
     align-items: center;
-    gap: $padding-sm;
     min-width: 0;
-
-    > fader {
-        flex: 1 1 auto;
-    }
 }
 
 // Sized down to the row it stands in, which is the detail size: a `.chip` is

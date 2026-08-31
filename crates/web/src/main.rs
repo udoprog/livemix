@@ -2876,7 +2876,13 @@ fn Toolbar(props: &ToolbarProps) -> Html {
 
                 html! {
                     <menu-identity key={session_id}>
-                        <span class="fill" style={session.style.port_style()}>
+                        // **Wearing the colour, not merely carrying it.** The
+                        // style sets `--port-color` and `--port-text-color`, and
+                        // a rule has to read them or nothing happens; the mixin
+                        // is what reads them, and it draws glyphs in the text
+                        // colour too -- a control that takes a colour and
+                        // forgets its glyph has an invisible half.
+                        <span class="fill session-identity" style={session.style.port_style()}>
                             <Swatch color={session.style.color} label={name.clone()} />
                             <span class="fill">{name.clone()}</span>
                         </span>

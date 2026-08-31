@@ -1724,9 +1724,18 @@ impl Plugins {
         // columns every other row has: `.plugin-params` is one grid and a fourth
         // cell on one line of it would move that line's reading out of the
         // column the rest are read down.
-        let body = match extra.beside {
-            Some(beside) => html! { <div class="plugin-param-run">{body}{beside}</div> },
-            None => body,
+        // **The press gets a column of its own**, empty on every row that has no
+        // press. It shared the control's cell, so the ratio row's fader was
+        // shorter than every other row's by the width of the chip -- reported as
+        // the ratio being squeezed.
+        //
+        // A fourth column answers both costs the sharing was avoiding. Nothing's
+        // reading moves out of the column the rest are read down, because every
+        // row has four cells and the value is the third in all of them; and no
+        // row grows to two lines, because the press is beside the control rather
+        // than under it.
+        let beside = html! {
+            <span class="plugin-param-beside">{extra.beside}</span>
         };
 
         // A cycle button already reads as its own value, so the reading beside
@@ -1741,6 +1750,7 @@ impl Plugins {
                 <span class="plugin-param-value">
                     { if cycling { String::new() } else { format_value(param, shown) } }
                 </span>
+                {beside}
             </>
         };
 
