@@ -7,7 +7,7 @@ use yew::prelude::*;
 
 use crate::components::{
     Confirm, ControlAddress, ControlAddressExt, SurfaceId, SurfaceView, Swatch, Widget,
-    midi_mappings, named,
+    controllers, midi_mappings, named,
 };
 use crate::l10n::{L10n, args};
 use crate::ui::{ContextMenu, OpenWindows, WindowKind, copy};
@@ -31,10 +31,11 @@ pub(crate) enum Msg {
     Reset,
     Copy,
     Learn(bool),
-    EditRange(bool),
-    Mappings,
-    ArmClear(bool),
-    ClearMappings,
+    EditRange(Option<api::MidiBindingId>),
+    OpenMapping(api::MidiBindingId),
+    OpenController(api::ControllerId),
+    ClearMapping(api::MidiBindingId),
+    ArmClear(Option<api::MidiBindingId>),
     SetView(SurfaceView),
     SetL10n(L10n),
 }
@@ -51,7 +52,7 @@ pub(crate) struct ControlMenu {
     aim: Option<Aim>,
     open: std::rc::Rc<std::cell::Cell<bool>>,
     listener: Option<Closure<dyn FnMut(MouseEvent)>>,
-    arm_clear: bool,
+    arm_clear: Option<api::MidiBindingId>,
     clear_anchor: NodeRef,
 }
 
@@ -90,7 +91,7 @@ impl Component for ControlMenu {
             aim: None,
             open: std::rc::Rc::new(std::cell::Cell::new(false)),
             listener: None,
-            arm_clear: false,
+            arm_clear: None,
             clear_anchor: NodeRef::default(),
         }
     }
@@ -170,7 +171,7 @@ impl ControlMenu {
         match msg {
             Msg::Open(aim) => {
                 self.aim = Some(aim);
-                self.arm_clear = false;
+                self.arm_clear = None;
                 true
             }
             Msg::Close => {
@@ -179,7 +180,7 @@ impl ControlMenu {
                 }
 
                 self.aim = None;
-                self.arm_clear = false;
+                self.arm_clear = None;
                 true
             }
             Msg::Ignore => false,
@@ -249,45 +250,29 @@ impl ControlMenu {
                 self.aim = None;
                 true
             }
-            Msg::Mappings => {
-                self.windows.show(WindowKind::Midi);
-                self.aim = None;
-                true
-            }
             Msg::ArmClear(armed) => {
                 self.arm_clear = armed;
                 true
             }
-            Msg::ClearMappings => {
-                let Some(address) = self.aim.as_ref().map(|aim| aim.address) else {
-                    return false;
-                };
-
-                let doomed = self
-                    .global
-                    .configs()
-                    .borrow()
-                    .iter()
-                    .filter_map(|(key, payload)| {
-                        let id = api::MidiMapping::id_of(key)?;
-                        let mapping = api::MidiMapping::decode(payload)?;
-                        (mapping.control == address).then_some(id)
-                    })
-                    .collect::<Vec<_>>();
-
-                for id in doomed {
-                    midi_mappings::clear(&self.global, id);
-                }
-
-                self.arm_clear = false;
+            Msg::EditRange(binding) => {
+                self.global.set_midi_range_edit(binding);
                 self.aim = None;
                 true
             }
-            Msg::EditRange(armed) => {
-                if let Some(address) = aimed {
-                    self.global.set_midi_range_edit((!armed).then_some(address));
-                }
-
+            Msg::OpenMapping(id) => {
+                self.windows.show(WindowKind::MidiMapping(id));
+                self.aim = None;
+                true
+            }
+            Msg::OpenController(id) => {
+                self.global.set_midi_filter(Some(id));
+                self.windows.show(WindowKind::Midi);
+                self.aim = None;
+                true
+            }
+            Msg::ClearMapping(id) => {
+                midi_mappings::clear(&self.global, id);
+                self.arm_clear = None;
                 self.aim = None;
                 true
             }
@@ -317,23 +302,21 @@ impl ControlMenu {
         let holders = self.view.holding(address);
 
         let armed = *self.global.midi_learn().borrow() == Some(address);
-        let editing = *self.global.midi_range_edit().borrow() == Some(address);
+        let editing = crate::components::range_strip::editing_of(&self.global, address);
 
         let ranged = reading
             .as_ref()
             .is_some_and(|reading| reading.max.saturating_sub(reading.min) > 1);
 
-        let mapped = self
-            .global
-            .configs()
-            .borrow()
-            .iter()
-            .filter_map(|(key, payload)| {
-                api::MidiMapping::id_of(key)?;
-                api::MidiMapping::decode(payload)
-            })
-            .filter(|mapping| mapping.control == address)
-            .count();
+        let span = reading
+            .as_ref()
+            .map_or((0, 0), |reading| (reading.min, reading.max));
+
+        let mappings = midi_mappings::mappings_of(&self.global, address);
+
+        let arming = self
+            .arm_clear
+            .filter(|id| mappings.iter().any(|&(held, _)| held == *id));
 
         let (label, help) = match &reading {
             Some(reading) => {
@@ -415,6 +398,56 @@ impl ControlMenu {
             }
         });
 
+        if let Some(id) = editing {
+            let reads = mappings
+                .iter()
+                .find(|(held, _)| *held == id)
+                .map(|(_, mapping)| {
+                    let (low, high) = mapping.span_within(span);
+                    (
+                        midi_mappings::reads_as(&self.l10n, mapping.trigger),
+                        low,
+                        high,
+                    )
+                });
+
+            return html! {
+                <ContextMenu
+                    key={address.to_string()}
+                    icon="arrows-pointing-out"
+                    class="control-menu"
+                    prompt={self.l10n.text("control-midi-range")}
+                    label={label}
+                    {help}
+                    at={(aim.x, aim.y)}
+                    on_close={link.callback(|()| Msg::Close)}
+                >
+                    <menu-group data-test="control-menu-range">
+                        if let Some((reads, low, high)) = reads {
+                            <menu-note>{self.l10n.msg(
+                                "control-midi-range-reading",
+                                &args([
+                                    ("mapping", reads),
+                                    ("low", low.to_string()),
+                                    ("high", high.to_string()),
+                                ]),
+                            )}</menu-note>
+                        }
+
+                        <button
+                            class="menu-item"
+                            data-test="control-midi-range-done"
+                            title={self.l10n.text("control-midi-range-done-hint")}
+                            onclick={link.callback(|_: MouseEvent| Msg::EditRange(None))}
+                        >
+                            <span class="icon arrows-pointing-out" aria-hidden="true" />
+                            <span>{self.l10n.text("control-midi-range-done")}</span>
+                        </button>
+                    </menu-group>
+                </ContextMenu>
+            };
+        }
+
         html! {
             <>
             <ContextMenu
@@ -483,53 +516,96 @@ impl ControlMenu {
                                 "control-midi-learn"
                             })}</span>
                         </button>
+                    </menu-group>
+                }
 
-                        if mapped > 0 && ranged {
-                            <button
-                                class={classes!("menu-item", editing.then_some("active"))}
-                                aria-pressed={editing.to_string()}
-                                data-test="control-midi-range"
-                                title={self.l10n.text(if editing {
-                                    "control-midi-range-done-hint"
-                                } else {
-                                    "control-midi-range-hint"
-                                })}
-                                onclick={link.callback(move |_: MouseEvent| Msg::EditRange(editing))}
-                            >
-                                <span class="icon arrows-pointing-out" aria-hidden="true" />
-                                <span>{self.l10n.text(if editing {
-                                    "control-midi-range-done"
-                                } else {
-                                    "control-midi-range"
-                                })}</span>
-                            </button>
-                        }
+                if !mappings.is_empty() {
+                    <separator />
 
-                        if mapped > 0 {
-                            <button
-                                class="menu-item"
-                                data-test="control-midi-mappings"
-                                title={self.l10n.text("control-midi-mappings-hint")}
-                                onclick={link.callback(|_: MouseEvent| Msg::Mappings)}
-                            >
-                                <span class="icon link" aria-hidden="true" />
-                                <span>{self.l10n.msg(
-                                    "control-midi-mappings",
-                                    &args([("count", mapped.to_string())]),
-                                )}</span>
-                            </button>
+                    <menu-label>{self.l10n.text("control-midi-mappings")}</menu-label>
 
-                            <button
-                                ref={self.clear_anchor.clone()}
-                                class="menu-item danger"
-                                data-test="control-midi-clear"
-                                title={self.l10n.text("control-midi-clear-hint")}
-                                onclick={link.callback(|_: MouseEvent| Msg::ArmClear(true))}
-                            >
-                                <span class="icon backspace" aria-hidden="true" />
-                                <span>{self.l10n.text("control-midi-clear")}</span>
-                            </button>
-                        }
+                    <menu-group>
+                        {for mappings.iter().map(|(id, mapping)| {
+                            let id = *id;
+                            let controller = mapping.controller;
+                            let held = controllers::held(&self.global, controller);
+
+                            let name = held.as_ref().map_or_else(
+                                || self.l10n.text("control-midi-mapping-orphan").to_string(),
+                                |held| controllers::label(controller, held),
+                            );
+
+                            html! {
+                                <menu-identity
+                                    key={id.to_string()}
+                                    data-test="control-midi-mapping"
+                                >
+                                    <button
+                                        type="button"
+                                        class="menu-item"
+                                        data-test="control-midi-controller"
+                                        title={self.l10n.text("control-midi-controller-hint")}
+                                        onclick={link.callback(move |_: MouseEvent| {
+                                            Msg::OpenController(controller)
+                                        })}
+                                    >
+                                        <span class="icon signal" aria-hidden="true" />
+                                        <span
+                                            class="fill midi-device"
+                                            style={held.as_ref().map(|held| {
+                                                held.style().port_style().to_string()
+                                            })}
+                                        >{name}</span>
+                                    </button>
+
+                                    <span class="segmented">
+                                        <button
+                                            type="button"
+                                            class="btn"
+                                            data-test="control-midi-mapping-open"
+                                            title={self.l10n.text("control-midi-mapping-open-hint")}
+                                            onclick={link.callback(move |_: MouseEvent| {
+                                                Msg::OpenMapping(id)
+                                            })}
+                                        >
+                                            <span class="icon cog-6-tooth" aria-hidden="true" />
+                                        </button>
+
+                                        if ranged {
+                                            <button
+                                                type="button"
+                                                class="btn"
+                                                data-test="control-midi-range"
+                                                title={self.l10n.text("control-midi-range-hint")}
+                                                onclick={link.callback(move |_: MouseEvent| {
+                                                    Msg::EditRange(Some(id))
+                                                })}
+                                            >
+                                                <span
+                                                    class="icon arrows-pointing-out"
+                                                    aria-hidden="true"
+                                                />
+                                            </button>
+                                        }
+
+                                        <button
+                                            ref={(self.arm_clear == Some(id))
+                                                .then(|| self.clear_anchor.clone())
+                                                .unwrap_or_default()}
+                                            type="button"
+                                            class="btn btn-danger"
+                                            data-test="control-midi-mapping-clear"
+                                            title={self.l10n.text("control-midi-mapping-clear-hint")}
+                                            onclick={link.callback(move |_: MouseEvent| {
+                                                Msg::ArmClear(Some(id))
+                                            })}
+                                        >
+                                            <span class="icon trash" aria-hidden="true" />
+                                        </button>
+                                    </span>
+                                </menu-identity>
+                            }
+                        })}
                     </menu-group>
                 }
 
@@ -559,18 +635,15 @@ impl ControlMenu {
                     </button>
                 </menu-group>
 
-                if self.arm_clear {
+                if let Some(doomed) = arming {
                     <Confirm
                         prompt={self.l10n.text("control-midi-clear-prompt")}
-                        cost={self.l10n.msg(
-                            "control-midi-clear-cost",
-                            &args([("count", mapped.to_string())]),
-                        )}
+                        cost={self.l10n.text("control-midi-clear-cost")}
                         action={self.l10n.text("control-midi-clear-action")}
                         anchor={self.clear_anchor.clone()}
                         test="control-midi-clear-confirm"
-                        onconfirm={link.callback(|()| Msg::ClearMappings)}
-                        oncancel={link.callback(|()| Msg::ArmClear(false))} />
+                        onconfirm={link.callback(move |()| Msg::ClearMapping(doomed))}
+                        oncancel={link.callback(|()| Msg::ArmClear(None))} />
                 }
             </ContextMenu>
             </>

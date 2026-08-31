@@ -1389,7 +1389,7 @@ struct GlobalState {
     clock: RefCell<GlobalClock>,
     midi_learn: RefCell<Option<api::ControlAddress>>,
     midi_filter: RefCell<Option<api::ControllerId>>,
-    midi_range_edit: RefCell<Option<api::ControlAddress>>,
+    midi_range_edit: RefCell<Option<api::MidiBindingId>>,
     peers: RefCell<Vec<api::PeerLink>>,
     shared_devices: RefCell<Vec<api::SharedDevice>>,
     autostart: RefCell<GlobalAutostart>,
@@ -1718,20 +1718,20 @@ impl Global {
         self.midi_learn_changed();
     }
 
-    /// Which control's mapped range is open for editing.
+    /// Which mapping's range is open for editing.
     #[inline]
-    pub(crate) fn midi_range_edit(&self) -> &RefCell<Option<api::ControlAddress>> {
+    pub(crate) fn midi_range_edit(&self) -> &RefCell<Option<api::MidiBindingId>> {
         &self.state.midi_range_edit
     }
 
-    /// **Open one control's mapped range for editing, or close it.**
+    /// Open one mapping's range for editing, or close it.
     #[inline]
-    pub(crate) fn set_midi_range_edit(&self, control: Option<api::ControlAddress>) {
-        if *self.state.midi_range_edit.borrow() == control {
+    pub(crate) fn set_midi_range_edit(&self, binding: Option<api::MidiBindingId>) {
+        if *self.state.midi_range_edit.borrow() == binding {
             return;
         }
 
-        *self.state.midi_range_edit.borrow_mut() = control;
+        *self.state.midi_range_edit.borrow_mut() = binding;
         self.state.midi_range_edit_changed.emit(());
     }
 

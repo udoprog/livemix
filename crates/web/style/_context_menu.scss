@@ -157,7 +157,11 @@ separator {
         font-weight: bold;
     }
 
+    // The glyph too: an icon is a mask painted with --icon-color, so colouring
+    // the text alone leaves a glyph-only press looking ordinary.
     &.danger {
+        --icon-color: #{$danger-color};
+
         color: $danger-color;
     }
 
@@ -206,6 +210,33 @@ menu-identity {
         border-radius: $border-radius;
 
         @include ring($danger-color);
+    }
+
+    // The first press is what the row is about and takes the room; the rest are
+    // glyphs acting on it.
+    > .menu-item {
+        flex: 0 0 auto;
+    }
+
+    > .menu-item:first-child {
+        flex: 1 1 auto;
+    }
+
+    > .segmented {
+        flex: 0 0 auto;
+    }
+
+    .btn {
+        aspect-ratio: 1;
+        padding-inline: $padding-sm;
+    }
+
+    // A glyph is a mask painted with --icon-color, so it does not follow the
+    // button it stands on unless it is told to.
+    .btn > .icon {
+        height: 1.1em;
+
+        --icon-color: currentColor;
     }
 }
 

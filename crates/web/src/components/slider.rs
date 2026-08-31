@@ -423,12 +423,6 @@ impl Presses {
                     return None;
                 }
 
-                // A press that began on the range strip is the range's, not the
-                // fader's. Checked here rather than left to the strip's
-                // stop_propagation, because the focus below is a side effect of
-                // this closure: it runs before `update` can drop the message,
-                // so the fader would take focus off the strip and the blur that
-                // followed would close the edit.
                 if e.target()
                     .and_then(|t| t.dyn_into::<Element>().ok())
                     .and_then(|t| t.closest("range-strip").ok().flatten())
@@ -549,9 +543,6 @@ impl Component for Slider {
     fn update(&mut self, ctx: &Context<Self>, msg: Msg) -> bool {
         let props = ctx.props();
 
-        // Inert while its own range is being edited, so the range has the whole
-        // gesture. Not `Nudge`, which is the wheel and the arrow keys: those are
-        // how a range is resized, and the arm below answers them.
         if self.editing
             && matches!(
                 msg,
@@ -608,6 +599,11 @@ impl Component for Slider {
 
                 let span = (props.min, props.max);
 
+                let Some(id) = crate::components::range_strip::editing_of(&self.global, address)
+                else {
+                    return false;
+                };
+
                 let own = props.notch.coarse().max(1);
 
                 let scale = (crate::components::range_strip::range_notch(address, span).coarse()
@@ -616,7 +612,7 @@ impl Component for Slider {
 
                 crate::components::range_strip::resize(
                     &self.global,
-                    address,
+                    id,
                     span,
                     steps.saturating_mul(scale),
                 );
@@ -981,5 +977,7 @@ fn learning(global: &Global, address: Option<ControlAddress>) -> bool {
 /// Whether this control's range is the one open for editing, in which case the
 /// control itself does not take a gesture; see `components::range_strip`.
 fn editing(global: &Global, address: Option<ControlAddress>) -> bool {
-    address.is_some() && *global.midi_range_edit().borrow() == address
+    address.is_some_and(|address| {
+        crate::components::range_strip::editing_of(global, address).is_some()
+    })
 }
