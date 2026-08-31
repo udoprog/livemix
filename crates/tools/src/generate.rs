@@ -301,7 +301,6 @@ pub fn iso3166_module(csv: &str, flags_dir: &Path) -> Result<String> {
 
     let mut reader = csv::Reader::from_reader(csv.as_bytes());
 
-    // Keyed by alpha-2 so output is sorted and de-duplicated, like the language maps.
     let mut entries: BTreeMap<String, (String, bool)> = BTreeMap::new();
 
     for (index, row) in reader.deserialize::<RawCountryRow>().enumerate() {
@@ -384,7 +383,6 @@ pub fn svg_names_scss(svg_dir: &Path, with_uppercase: bool) -> Result<String> {
         bail!("SVG directory does not exist: {}", svg_dir.display());
     }
 
-    // BTreeSet keeps the output sorted and de-duplicated.
     let mut names: BTreeSet<String> = BTreeSet::new();
 
     for entry in fs::read_dir(svg_dir)
@@ -482,7 +480,6 @@ pub fn locales_module(
     let raw: Vec<RawLocale> =
         serde_json::from_str(json).context("Parsing SimpleLocalize locales JSON")?;
 
-    // BTreeSet keeps the output sorted and de-duplicated.
     let mut entries: BTreeSet<(String, String)> = BTreeSet::new();
 
     for entry in raw {

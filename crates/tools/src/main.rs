@@ -8,47 +8,26 @@ use clap::{Parser, Subcommand};
 mod generate;
 mod icon;
 
-// 3rdparty submodules and the path probed to confirm each is initialized.
 const FLAG_ICONS_DIR: &str = "3rdparty/flag-icons/flags/4x3";
 const HEROICONS_DIR: &str = "3rdparty/heroicons/optimized/24/solid";
 
-// Bundled ISO datasets (committed inputs).
 const ISO639_TAB: &str = "crates/iso639/data/iso-639-3.tab";
 const ISO639_TO_3166: &str = "crates/iso639/data/to-3166.csv";
 const ISO3166_CSV: &str = "crates/iso3166/data/all.csv";
 const LOCALES_JSON: &str = "crates/locales/data/locales.json";
 
-// Generated, committed source files (formerly produced by each crate's build.rs).
 const ISO639_GENERATED: &str = "crates/iso639/src/generated.rs";
 const ISO3166_GENERATED: &str = "crates/iso3166/src/generated.rs";
 const LOCALES_GENERATED: &str = "crates/locales/src/generated.rs";
 
-// livemix's own glyphs, as opposed to the two vendored sets above: one per
-// point a meter can tap a strip at. Not heroicons, and not going to be (they
-// draw livemix's own signal flow), so they are a directory of their own with a
-// class of their own rather than something dropped into the icon set.
 const TAPS_DIR: &str = "crates/web/taps";
 
-// Generated, committed Sass name lists.
 const FLAGS_SCSS: &str = "crates/web/style/_flags_generated.scss";
 const ICONS_SCSS: &str = "crates/web/style/_icons_generated.scss";
 const TAPS_SCSS: &str = "crates/web/style/_taps_generated.scss";
 
-// The four renderings of livemix's icon: markup for the frontend's favicon, PNG
-// for the tray, embedded into the binary by the module beside it, the same
-// markup again for the desktop entry `livemix --install` writes, and one per
-// level for the GNOME extension, which draws its own panel icon rather than
-// being handed pixmaps over the bus.
-//
-// The desktop copy is written beside the tray's rather than shared with the
-// frontend's because it is embedded into a different binary: the server reaches
-// for `crates/livemix/assets`, and a crate reaching across the tree into another
-// crate's assets for a file at a fixed relative path is a build that breaks the
-// day either of them moves.
 const FAVICON_SVG: &str = "crates/web/assets/favicon.svg";
 const DESKTOP_SVG: &str = "crates/livemix/assets/livemix.svg";
-// The same drawing as a Windows icon file, which `crates/livemix/build.rs` turns
-// into the resource the shell draws the executable with.
 const WINDOWS_ICO: &str = "crates/livemix/assets/livemix.ico";
 const TRAY_ICON_DIR: &str = "crates/livemix/assets/tray";
 const TRAY_ICONS_RS: &str = "crates/livemix/src/tray_icons.rs";
@@ -84,7 +63,6 @@ fn main() -> Result<()> {
 
     match &cli.command {
         None => {
-            // Default: bring every generated artifact up to date.
             generate_iso639(&root, cli.mapping_path.as_deref())?;
             generate_iso3166(&root)?;
             generate_locales(&root)?;
@@ -117,8 +95,6 @@ fn workspace_root() -> Result<PathBuf> {
         }
     }
 
-    // Run directly rather than through cargo, so there is no manifest dir to work back
-    // from.
     let from = std::env::current_dir().context("Locating the current directory")?;
 
     search(&from).with_context(|| {
@@ -167,8 +143,6 @@ fn ensure_submodule(root: &Path, probe: &str) -> Result<PathBuf> {
 fn generate_scss(root: &Path) -> Result<()> {
     let flags_dir = ensure_submodule(root, FLAG_ICONS_DIR)?;
     let icons_dir = ensure_submodule(root, HEROICONS_DIR)?;
-    // Ours rather than a submodule, so a missing directory is a mistake in this
-    // checkout rather than a submodule nobody initialized, and says so.
     let taps_dir = root.join(TAPS_DIR);
 
     if !taps_dir.is_dir() {
@@ -418,8 +392,6 @@ fn stale(inputs: &[&Path], outputs: &[PathBuf]) -> Result<bool> {
         };
 
         written = Some(match written {
-            // The *oldest* of them: one list left behind by an interrupted run
-            // is one list that has to be built again.
             Some(oldest) => oldest.min(at),
             None => at,
         });
@@ -441,8 +413,6 @@ fn stale(inputs: &[&Path], outputs: &[PathBuf]) -> Result<bool> {
 /// Whether `path`, or anything under it, was touched after `written`.
 fn newer_than(path: &Path, written: SystemTime) -> Result<bool> {
     let Ok(meta) = fs::metadata(path) else {
-        // An input that is not there is not a reason to regenerate: the
-        // generators say so themselves, with a better error than this could.
         return Ok(false);
     };
 
@@ -468,8 +438,6 @@ fn write_file(output: &Path, body: &str) -> Result<()> {
 }
 
 fn write_bytes(output: &Path, body: &[u8]) -> Result<()> {
-    // Skip rewriting unchanged content so we don't bump the mtime (which would retrigger
-    // Trunk's file watcher into a rebuild loop) or create needless git churn.
     if fs::read(output).is_ok_and(|existing| existing == body) {
         return Ok(());
     }
@@ -547,8 +515,6 @@ mod tests {
         stamp(&input.join("one.svg"), then);
         stamp(&output, then + Duration::from_secs(1));
 
-        // The directory itself is stamped as well as what is in it, since that
-        // is what says an icon has been *removed*.
         stamp_dir(&input, then);
 
         let inputs = [input.as_path()];
@@ -556,11 +522,9 @@ mod tests {
 
         assert!(!stale(&inputs, &outputs).expect("an answer"));
 
-        // An icon that has been edited.
         stamp(&input.join("one.svg"), then + Duration::from_secs(2));
         assert!(stale(&inputs, &outputs).expect("an answer"));
 
-        // And a list that is simply not there, which is a fresh checkout.
         stamp(&input.join("one.svg"), then);
         fs::remove_file(&output).expect("the generated list");
         assert!(stale(&inputs, &outputs).expect("an answer"));
@@ -587,7 +551,6 @@ mod tests {
         fs::create_dir_all(&deep).expect("making a nested crate");
         assert_eq!(super::search(&deep).as_deref(), Some(at));
 
-        // Standing at the root is not failing to find it.
         assert_eq!(super::search(at).as_deref(), Some(at));
     }
 

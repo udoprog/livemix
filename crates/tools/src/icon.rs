@@ -122,9 +122,6 @@ fn draw(size: i32, level: Level) -> Vec<u8> {
     let mut data = vec![0u8; (size * size * 4) as usize];
     let scale = size as f32;
 
-    // Rectangles are filled by how much of each pixel they cover rather than by
-    // rounding to whole pixels: a 22 pixel icon has no room to spare for a
-    // fader landing half a pixel off its track.
     let mut rect = |x0: f32, y0: f32, x1: f32, y1: f32, alpha: f32| {
         for y in 0..size {
             let cover_y = (y1.min((y + 1) as f32) - y0.max(y as f32)).clamp(0.0, 1.0);
@@ -141,9 +138,6 @@ fn draw(size: i32, level: Level) -> Vec<u8> {
                 }
 
                 let src_a = cover_x * cover_y * alpha;
-                // Alpha trails the colour in RGBA8, so it is read and written at
-                // `i + 3` while the three channels composited against it are
-                // `i`, `i + 1` and `i + 2`.
                 let i = ((y * size + x) * 4) as usize;
                 let dst_a = f32::from(data[i + 3]) / 255.0;
                 let out_a = src_a + dst_a * (1.0 - src_a);
@@ -204,8 +198,6 @@ pub(crate) fn svg(level: Level) -> String {
             num(h)
         );
 
-        // Opacity is the exception rather than the rule here, and an attribute
-        // which is only ever `1` is noise in a file meant to be read.
         if rect.alpha < 1.0 {
             _ = write!(out, " fill-opacity=\"{}\"", num(rect.alpha));
         }
@@ -240,8 +232,6 @@ pub(crate) fn ico(level: Level) -> Result<Vec<u8>> {
         images.push((size, image));
     }
 
-    // The directory is fixed-width, so where each picture lands is known before
-    // any of them are written.
     let mut out = Vec::new();
     out.extend_from_slice(&0u16.to_le_bytes());
     out.extend_from_slice(&1u16.to_le_bytes());
@@ -272,7 +262,6 @@ fn entry(size: i32, len: usize) -> Result<[u8; 12]> {
     let mut out = [0u8; 12];
     out[0] = side;
     out[1] = side;
-    // Colour count and a reserved byte, both zero for a 32-bit picture.
     out[4..6].copy_from_slice(&1u16.to_le_bytes());
     out[6..8].copy_from_slice(&32u16.to_le_bytes());
     out[8..12].copy_from_slice(&len.to_le_bytes());
@@ -283,21 +272,15 @@ fn entry(size: i32, len: usize) -> Result<[u8; 12]> {
 /// the colour rows bottom-up as BGRA, and a one-bit mask after them.
 fn dib(size: i32, rgba: &[u8]) -> Vec<u8> {
     let size = size as usize;
-    // One bit per pixel, rows padded out to whole four-byte words.
     let mask_stride = size.div_ceil(32) * 4;
 
     let mut out = Vec::with_capacity(40 + size * size * 4 + mask_stride * size);
 
-    // BITMAPINFOHEADER. The height is doubled because it counts the mask rows
-    // as well as the colour ones, which is the one thing about this header that
-    // is peculiar to icons.
     out.extend_from_slice(&40u32.to_le_bytes());
     out.extend_from_slice(&(size as i32).to_le_bytes());
     out.extend_from_slice(&((size as i32) * 2).to_le_bytes());
     out.extend_from_slice(&1u16.to_le_bytes());
     out.extend_from_slice(&32u16.to_le_bytes());
-    // Uncompressed, and the remaining fields — image size, both resolutions and
-    // both palette counts — are all zero or unused for a 32-bit bitmap.
     out.extend_from_slice(&[0u8; 24]);
 
     for y in (0..size).rev() {
@@ -336,7 +319,6 @@ mod tests {
         for size in SIZES {
             let data = draw(size, Level::Clear);
             assert_eq!(data.len(), (size * size * 4) as usize);
-            // A blank icon is a bug the host has no way of reporting.
             assert!(data.chunks(4).any(|p| p[3] > 0));
         }
     }
@@ -349,7 +331,6 @@ mod tests {
         assert_eq!(size, SIZES[0]);
         assert!(png.starts_with(b"\x89PNG"));
 
-        // The middle fader's cap, which `CAPS` puts a third of the way down.
         let data = draw(size, Level::Tight);
         let i = (((size / 3) * size + size / 2) * 4) as usize;
         let (r, g, b) = rgb(Level::Tight);
@@ -373,7 +354,6 @@ mod tests {
         assert!(svg.starts_with("<svg "));
         assert!(svg.ends_with("</svg>\n"));
         assert_eq!(svg.matches("<rect ").count(), rects().count());
-        // The tint appears once, on the root, for the rectangles to inherit.
         assert_eq!(svg.matches("#d9a300").count(), 1);
     }
 
@@ -402,7 +382,6 @@ mod tests {
         for (at, size) in ICO_SIZES.into_iter().enumerate() {
             let entry = &ico[6 + at * 16..][..16];
 
-            // A side of 256 is stored as zero, which is what the byte can say.
             assert_eq!(entry[0], (size % 256) as u8);
             assert_eq!(entry[1], (size % 256) as u8);
             assert_eq!(u16::from_le_bytes([entry[6], entry[7]]), 32);
@@ -410,8 +389,6 @@ mod tests {
             let len = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as usize;
             let offset = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
 
-            // Wholly inside the file, which is the fault a hand-built directory
-            // makes and no reader reports.
             let picture = &ico[offset..offset + len];
 
             if size >= ICO_PNG_FROM {
@@ -419,8 +396,6 @@ mod tests {
                 continue;
             }
 
-            // A bitmap, claiming twice its height because the mask rows are
-            // counted with the colour ones.
             let size = size as usize;
             assert_eq!(u32::from_le_bytes(picture[0..4].try_into().unwrap()), 40);
             assert_eq!(
@@ -445,12 +420,10 @@ mod tests {
         let dib = dib(size, &rgba);
         let (r, g, b) = rgb(Level::Over);
 
-        // The middle fader's cap again, at the same place the tray test looks.
         let (x, y) = ((size / 2) as usize, (size / 3) as usize);
         let src = (y * size as usize + x) * 4;
         assert_eq!(rgba[src..src + 4], [r, g, b, 0xff]);
 
-        // Which is this far up from the bottom of the bitmap.
         let row = size as usize - 1 - y;
         let at = 40 + (row * size as usize + x) * 4;
         assert_eq!(dib[at..at + 4], [b, g, r, 0xff]);
