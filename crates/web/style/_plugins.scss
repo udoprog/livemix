@@ -128,7 +128,7 @@
     }
 
     &.dragging {
-        opacity: 0.3;
+        @include carried;
     }
 
     &.pre-fader {

@@ -76,7 +76,7 @@ controller says what its numbers mean. A channel has nothing to say what its
 numbers mean, so its traffic is shown raw. Watching a channel some controller
 already reads adds nothing, and no message is drawn twice.
 
-## Control surfaces
+## Controllers
 
 A **controller** is made in the **Controllers** window. It is named rather than
 discovered: make it, call it something, and it exists before its hardware is

@@ -9,7 +9,7 @@ use yew::prelude::*;
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
     Channel, ChannelSelect, Choice, ColorInput, DcaRides, Dcas, KindSelect, MidiSelect,
-    SampleSource, Select, TapSelect, choices, controllers, nodes,
+    ProtocolSelect, SampleSource, TapSelect, choices, controllers, nodes,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -516,19 +516,12 @@ impl Component for Config {
         });
 
         let controller_fields = self.controller(ctx).map(|(_, held)| {
-            let protocols = MidiProtocol::ALL
-                .into_iter()
-                .map(|protocol| Choice::new(protocol, AttrValue::from(protocol.to_string())))
-                .collect::<Vec<_>>();
-
             let protocol = self.setting(
                 "config-protocol",
                 self.l10n.text("config-protocol-hint"),
                 html! {
-                    <Select<MidiProtocol>
-                        current={held.protocol}
-                        options={protocols}
-                        prompt={self.l10n.text("config-protocol")}
+                    <ProtocolSelect
+                        value={held.protocol}
                         test="config-protocol"
                         onchange={ctx.link().callback(Msg::SetProtocol)} />
                 },

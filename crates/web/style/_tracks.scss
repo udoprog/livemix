@@ -187,13 +187,11 @@
     }
 
     &.dragging {
-        opacity: 0.4;
+        @include carried;
     }
 
     &.drop-target {
-        background-color: theme.fade($primary-color, 85%);
-        outline: 2px solid $primary-color;
-        outline-offset: -2px;
+        @include drop-target($offset: -$focus-ring-width, $radius: 0);
     }
 
     row {

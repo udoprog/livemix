@@ -368,6 +368,7 @@ impl Component for MidiMonitor {
                         if let Some(id) = only.controller() {
                             <controllers::ControllerName
                                 controller={id}
+                                fallback={self.l10n.text("midi-group-gone")}
                                 oncontextmenu={link.callback(move |e: MouseEvent| {
                                     e.prevent_default();
 
@@ -720,6 +721,41 @@ impl MidiMonitor {
                     }
                 });
 
+                let owner = controllers::owner(&self.global, id).map(|(held, _)| held);
+
+                let menu = owner.map(|controller| {
+                    ctx.link().callback(move |e: MouseEvent| {
+                        e.prevent_default();
+                        e.stop_propagation();
+
+                        Msg::ControllerMenu(Some((
+                            controller,
+                            (f64::from(e.client_x()), f64::from(e.client_y())),
+                        )))
+                    })
+                });
+
+                let label = match owner {
+                    Some(controller) => {
+                        let subject = api::MidiSubject::Controller { id: controller };
+                        let only = self.only == Some(subject);
+
+                        html! {
+                            <controllers::ControllerName
+                                {controller}
+                                class="form-label"
+                                test="midi-devices-only"
+                                active={only}
+                                title={self.l10n.text("midi-monitor-only-hint")}
+                                onclick={ctx.link().callback(move |_: MouseEvent| {
+                                    Msg::Only((!only).then_some(subject))
+                                })}
+                            />
+                        }
+                    }
+                    None => html! { <span class="form-label">{name.clone()}</span> },
+                };
+
                 html! {
                     <div
                         class="form-field"
@@ -729,9 +765,12 @@ impl MidiMonitor {
                             true => "watch",
                             false => "controller",
                         }}
+                        data-controller={owner.map(|c| AttrValue::from(c.to_string()))}
+                        oncontextmenu={menu}
+                        title={owner.map(|_| self.l10n.text("controller-menu-open"))}
                         key={id.to_string()}
                     >
-                        <span class="form-label">{name.clone()}</span>
+                        {label}
                         <span class="form-value columns columns-center">
                             <span class="form-hint fill">{self.l10n.text(hint)}</span>
                             {detach}

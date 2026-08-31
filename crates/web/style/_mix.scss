@@ -93,14 +93,11 @@ strip {
     }
 
     &.dragging {
-        opacity: 0.4;
+        @include carried;
     }
 
     &.drop-target {
-        background-color: theme.fade($primary-color, 85%);
-        outline: 2px solid $primary-color;
-        outline-offset: $padding-xs;
-        border-radius: $border-radius;
+        @include drop-target;
     }
 
     .unavailable {
@@ -485,7 +482,7 @@ chain.dragging chain-drop.target {
 
 chain-slot {
     &.dragging {
-        opacity: 0.35;
+        @include carried;
     }
 
     display: flex;

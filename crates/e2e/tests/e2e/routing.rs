@@ -1160,13 +1160,14 @@ pub async fn a_controller_is_made_empty_and_given_its_ports(
 
     driver.wait_count(CONTROLLER_NAME, before + 1).await?;
 
-    driver
-        .find_all(By::Css(CONTROLLER_NAME))
-        .await?
-        .get(mine)
-        .context("the controller just made had no name field")?
-        .send_keys("Minilab\u{e007}")
-        .await?;
+    // The row names a controller without offering to rename it, so the name is
+    // given where everything else about a controller is set.
+    driver.press_nth(CONTROLLER_CONFIG, mine).await?;
+    driver.wait_count(CONFIG_NAME, 1).await?;
+
+    let name = driver.find_one_by(By::Css(CONFIG_NAME)).await?;
+    name.clear().await?;
+    name.send_keys("Minilab\u{e007}").await?;
 
     driver.press_nth(CONTROLLER_FEEDBACK, mine).await?;
 

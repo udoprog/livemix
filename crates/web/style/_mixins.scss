@@ -179,6 +179,17 @@
     outline-offset: -$width;
 }
 
+@mixin carried {
+    opacity: 0.4;
+}
+
+@mixin drop-target($offset: $padding-xs, $radius: $border-radius) {
+    background-color: theme.fade($primary-color, 85%);
+    outline: $focus-ring-width solid $primary-color;
+    outline-offset: $offset;
+    border-radius: $radius;
+}
+
 @mixin ghost-add($icon-size: 1em) {
     display: flex;
     align-items: center;

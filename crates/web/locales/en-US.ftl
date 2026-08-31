@@ -29,7 +29,7 @@ windows-hint = Everything livemix shows is a window. A strip opens its own effec
 # heading over a single row, and a heading over everything else there was.
 windows-desk = The desk
 windows-routing = Routing
-windows-control = Control surfaces
+windows-control = Controllers
 windows-underneath = Underneath
 windows-about = livemix
 # **Neither of these opens a window.** A mixer and a controller are things somebody
@@ -1355,9 +1355,9 @@ window-raw-take = take { $id }
 window-raw-recording = recording { $id }
 window-raw-open = Show what is actually stored
 window-logs = Log
-window-midi = MIDI mappings
+window-midi = Mappings
 window-midi-mapping = MIDI mapping
-window-midi-monitor = MIDI traffic
+window-midi-monitor = Traffic
 window-controllers = Controllers
 controllers-local = On this desk
 controllers-local-hint = Add a controller, name it, and join MIDI ports to its two sides. A controller can be set up before its hardware is plugged in, since it is named rather than found.
@@ -1366,18 +1366,24 @@ controllers-remote-hint = A controller another machine is sharing, taken up here
 controllers-add-hint = Make a controller. It starts empty, so you can name it before joining any ports to it.
 controllers-none = No controllers yet.
 controllers-none-remote = No machine you are joined to is sharing one.
-controllers-name-hint = What to call this controller. Left empty it is drawn by its identifier, which is not a name.
+# The row's own name, which is a press rather than a field: a controller is
+# renamed where everything else about it is set, and named here only to be
+# picked out and gone to.
+controllers-narrow-hint = Show this controller on its own. Press again to show all of them.
 controllers-color = The colour this controller is drawn in, wherever it is named
 # The menu a controller opens wherever it is named: the controllers page, the
-# mappings window's group headings, and the traffic log. Four ways in and no
-# settings: what changes a controller is done in the window that owns it.
-controller-menu-controllers = Show it among the controllers
-controller-menu-config = Open its settings
-controller-menu-mappings = Show its mappings
-controller-menu-traffic = Show what it is sending
+# mappings window's group headings, and the traffic window's list and log. Four
+# ways in and nothing else: every row is somewhere to go, and what changes a
+# controller is changed there. Named for where each one lands, since the
+# controller is already the subject of the menu and saying so again in every
+# row says nothing.
+controller-menu-controllers = In Controllers
+controller-menu-config = Settings
+controller-menu-mappings = In Mappings
+controller-menu-traffic = In Traffic
 controller-menu-open = Open this controller's menu
 controllers-share-hint = Let livemix on other machines listen to this controller. They take it up themselves and it arrives with its name still on it, so it can be mapped over there exactly as it is here.
-controllers-mappings-hint = Show what answers to this controller, in the MIDI mappings window.
+controllers-mappings-hint = Show what answers to this controller, in the Mappings window.
 controllers-config-hint = Open this controller's settings, where each of them is named
 # The two presses that open the matrix with one of a controller's ports already
 # pinned, so the only thing left to pick is the device on the other axis. Named
@@ -1388,7 +1394,7 @@ controllers-remove-hint = Unmake this controller and its ports
 controllers-remove = Remove
 controllers-remove-prompt = Remove this controller?
 controllers-remove-cost = Its ports go with it, and { $mappings } mappings learned against it are left naming a controller that is not there. They are offered a new one in the mappings window.
-controllers-protocol = How this controller's controls are read, and how feedback is written back
+controllers-reorder-hint = Drag to put this controller somewhere else in the list
 controllers-feedback-on = Feedback is enabled on this controller, giving it an output port
 controllers-feedback-off = Feedback is disabled on this controller
 controllers-from = From { $machine }
@@ -1718,7 +1724,7 @@ logs-follow-hint = Stay at the foot of the log as lines arrive. Scrolling away s
 logs-folder = Open folder
 logs-folder-hint = Show the log files in a file browser, on the machine the server is running on
 
-## The MIDI traffic window (midi_monitor.rs)
+## The Traffic window (midi_monitor.rs)
 ##
 ## Two halves: what every source is doing now, and every message it has sent.
 
@@ -1737,20 +1743,20 @@ midi-devices-title = Listening to
 midi-devices-none = Nothing to listen to yet. Join a MIDI input to a controller, or watch a MIDI channel from its strip.
 midi-devices-detach-hint = Stop watching this channel
 midi-devices-listening = Listening
-midi-devices-unplugged = Its rule names hardware that is not plugged in
+midi-devices-unplugged = Not plugged in
 midi-devices-linked = Fed from another machine over a link
 
 midi-monitor-no-controls = Heard from, but nothing that names a control.
-midi-monitor-empty = No messages from this device yet.
-midi-monitor-empty-all = Nothing is being kept. Whatever arrives next will appear here.
-midi-monitor-count = Showing { $shown } of { $kept } messages
+midi-monitor-empty = No events from controller.
+midi-monitor-empty-all = No events.
+midi-monitor-count = Showing { $shown } of { $kept } events
 midi-monitor-missed = { $missed } earlier messages are no longer kept.
 midi-monitor-source-count = { $count } messages
-midi-monitor-only-hint = Make the whole window about this controller, list and log alike. Press again to show all of them.
+midi-monitor-only-hint = Filter on this controller. Press again to clear.
 midi-monitor-clear = Clear log
-midi-monitor-clear-hint = Throw away every message kept so far, on the desk and in every window watching it. Where the controls are is left alone, which is a different question and has a press of its own on each controller.
-midi-monitor-all = All devices
-midi-monitor-all-hint = Stop narrowing the list to one device
+midi-monitor-clear-hint = Clear all events from the log.
+midi-monitor-all = All controllers
+midi-monitor-all-hint = Stop narrowing the list to one controller
 # On a log line, naming what the desk did with the message.
 midi-answered-hint = This message moved this control. Press to open the mapping.
 midi-answered-off-hint = This mapping listens for this message and is switched off, so nothing moved. Press to open it.
