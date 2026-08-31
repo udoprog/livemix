@@ -14,9 +14,6 @@ use crate::{Autostart, Status};
 pub(crate) async fn status(autostart: &Autostart) -> Result<Status> {
     let path = path(autostart)?;
 
-    // Read on the runtime rather than handed to a blocking pool: this is a stat
-    // and at most a few hundred bytes out of the config directory, and it is
-    // polled often enough that a task spawn would cost more than the read does.
     let contents = match fs::read_to_string(&path) {
         Ok(contents) => contents,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -39,15 +36,11 @@ pub(crate) async fn status(autostart: &Autostart) -> Result<Status> {
 pub(crate) async fn set(autostart: &Autostart, enabled: bool) -> Result<()> {
     let path = path(autostart)?;
 
-    // Built before the move so that a failure to name the executable is
-    // reported as itself rather than from inside a blocking task.
     let contents = match enabled {
         true => Some(entry(autostart)?),
         false => None,
     };
 
-    // Unlike the read above, this creates a directory and writes through to
-    // disk, which is worth keeping off the runtime.
     blocking::spawn("autostart-write", move || -> Result<()> {
         match contents {
             Some(contents) => {
@@ -58,10 +51,6 @@ pub(crate) async fn set(autostart: &Autostart, enabled: bool) -> Result<()> {
 
                 fs::write(&path, contents).with_context(|| anyhow!("Writing {}", path.display()))
             }
-            // Removing the entry rather than marking it `Hidden=true`, which is
-            // what a desktop does when unticking an entry it did not write:
-            // this one is livemix's, so taking it away leaves nothing behind to
-            // disagree with.
             None => match fs::remove_file(&path) {
                 Ok(()) => Ok(()),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -112,17 +101,11 @@ fn entry(autostart: &Autostart) -> Result<String> {
 
     writeln!(out, "Exec={}", exec(&argv))?;
 
-    // Only when there is one to name. An entry pointing at an icon that is not
-    // installed draws the broken-image placeholder in a startup-applications
-    // list, which is worse than the generic one an entry with no `Icon` gets.
     if let Some(icon) = autostart.icon() {
         writeln!(out, "Icon={}", escape(&icon))?;
     }
 
     out.push_str("Terminal=false\n");
-    // Written out explicitly so that re-enabling overwrites a `false` left
-    // behind by GNOME, which disables an entry by rewriting this key rather
-    // than by removing the file.
     out.push_str("X-GNOME-Autostart-enabled=true\n");
     Ok(out)
 }

@@ -1,16 +1,4 @@
 //! Starting with the session on Windows.
-//!
-//! The `Run` key, and not the alternatives:
-//! `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` is a value per program,
-//! written with two calls and needing no privilege or COM, and it runs after the
-//! user signs in — which is when a desk that draws a window and opens the sound
-//! card wants to run. A shortcut in the Startup folder is a `.lnk`, so
-//! `IShellLink` and COM; a scheduled task can start before login, which livemix
-//! has no use for, and costs an administrator prompt.
-//!
-//! The value is a command line rather than a path plus arguments, so the
-//! executable carries its own quotes: `C:\Program Files\...` is the ordinary
-//! case, and unquoted it launches `C:\Program`.
 
 use std::io;
 
@@ -40,8 +28,6 @@ impl Key {
         let path = wide(RUN);
         let mut key: HKEY = std::ptr::null_mut();
 
-        // SAFETY: A nul-terminated path that outlives the call, and an output
-        // written before success is returned.
         let status =
             unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, access, &mut key) };
 
@@ -56,7 +42,6 @@ impl Key {
 
 impl Drop for Key {
     fn drop(&mut self) {
-        // SAFETY: Ours since `open`, and nothing reads it after this.
         unsafe {
             RegCloseKey(self.0);
         }
@@ -86,12 +71,6 @@ pub(crate) async fn status(autostart: &Autostart) -> Result<Status> {
     let name = value_name(autostart);
     let mut size = 0;
 
-    // Asked for the size alone: whether the value is *there* is the whole
-    // question, and reading it back would only invite comparing a command line
-    // against one built a different way.
-    //
-    // SAFETY: A live key and a nul-terminated name; every optional output is
-    // null except the size.
     let found = unsafe {
         RegQueryValueExW(
             key.0,
@@ -108,8 +87,6 @@ pub(crate) async fn status(autostart: &Autostart) -> Result<Status> {
             supported: true,
             enabled: true,
         }),
-        // Not being there is an answer rather than a failure: it is what "off"
-        // looks like, and it is the state livemix ships in.
         status if status == ERROR_FILE_NOT_FOUND => Ok(Status {
             supported: true,
             enabled: false,
@@ -124,11 +101,8 @@ pub(crate) async fn set(autostart: &Autostart, enabled: bool) -> Result<()> {
     let name = value_name(autostart);
 
     if !enabled {
-        // SAFETY: A live key opened for writing, and a nul-terminated name.
         let status = unsafe { RegDeleteValueW(key.0, name.as_ptr()) };
 
-        // Already absent is the end state asked for, so it is success. Anything
-        // else would make turning a switch off twice an error the second time.
         if status != 0 && status != ERROR_FILE_NOT_FOUND {
             return Err(io::Error::from_raw_os_error(status as i32))
                 .context("removing livemix from the Run key");
@@ -139,17 +113,8 @@ pub(crate) async fn set(autostart: &Autostart, enabled: bool) -> Result<()> {
 
     let command = wide(&command(autostart)?);
 
-    // Written whether or not it is already there, and deliberately: the path in
-    // an existing value is wherever livemix was installed from *last* time, and
-    // a build run from somewhere else should take the entry over rather than
-    // leave one pointing at a binary that may be gone.
-    //
-    // The length is in bytes and includes the terminator, which is what `REG_SZ`
-    // means by the size of a string.
     let bytes = std::mem::size_of_val(command.as_slice());
 
-    // SAFETY: A live key opened for writing, a nul-terminated name, and a
-    // buffer described by exactly its own length.
     let status = unsafe {
         RegSetValueExW(
             key.0,
@@ -187,7 +152,6 @@ mod tests {
             "arguments came out unquoted: {line}"
         );
 
-        // And the executable, which is the one most likely to have a space.
         assert!(
             line.starts_with('"'),
             "the executable came out unquoted: {line}"

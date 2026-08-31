@@ -25,7 +25,6 @@ where
 
 /// Quote one argument so that the `Exec` parser sees it whole.
 pub fn quote(arg: &str) -> String {
-    // `%` introduces a field code, and is written twice to mean one of itself.
     let arg = arg.replace('%', "%%");
 
     if !arg.is_empty() && !arg.contains(|c: char| RESERVED.contains(c)) {
