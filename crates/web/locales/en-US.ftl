@@ -1550,6 +1550,11 @@ midi-mcu-master-strip = Master
 # Which of the two vocabularies a mapping listens in. A mapping learned from an
 # MCU surface used to be stuck in MCU, the form having no way to say otherwise.
 # The address field, which completes and says when what is typed names nothing.
+# The picker beside the address field, which walks the address a component at a
+# time: which strip, then which of its controls.
+address-field-pick = Pick a control
+address-field-strip = Which strip
+address-field-control = Which control
 address-field-hint = The control this moves. Type or paste an address, or pick one from the list; an address that names nothing on this desk is marked.
 midi-trigger-mode = Protocol
 # What a connection or a trigger speaks. Shared by the controllers page and

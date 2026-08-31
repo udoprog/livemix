@@ -7,6 +7,17 @@
 //!
 //! # It completes a segment at a time, and keeps no list
 //!
+//! **A menu, and not a `datalist`.** The browser's own completion filters on the
+//! option's *value* -- the machine address -- rather than on the name beside it,
+//! groups nothing, and has no notion of one component and then the next. So what
+//! it drew was a column of `in:...` tokens with names attached somewhere the
+//! browser chose, which is a list of everything rather than a way through.
+//!
+//! An address is a strip and a control. This offers the strips by the names
+//! somebody knows them by, appends the one chosen, and then offers the controls
+//! that strip has. Two presses and no typing, and typing still works throughout
+//! for a pasted address.
+//!
 //! There is deliberately no registry of addressable controls anywhere in the
 //! application. The control menu reaches every control by *delegation* and says
 //! so: "the delegation is what makes that true, and there is no list here to
@@ -33,6 +44,7 @@ use yew::prelude::*;
 use crate::Global;
 use crate::components::{ControlAddress, ControlAddressExt};
 use crate::l10n::L10n;
+use crate::ui::ContextMenu;
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
@@ -81,98 +93,16 @@ pub(crate) fn standing(global: &Global, text: &str) -> Standing {
     }
 }
 
-/// **What could come next**, given what has been typed.
-///
-/// Offers whole addresses rather than fragments: a list of endings a person has
-/// to assemble is a puzzle, where a list of addresses is a choice. They are
-/// filtered by what is typed so far, so the field narrows as it is filled in.
-pub(crate) fn offers(global: &Global, text: &str) -> Vec<ControlAddress> {
-    let typed = text.trim();
-
-    let mut out = Vec::new();
-
-    // Every strip the desk holds now, crossed with every control that needs
-    // nothing else said about it. `Polarity` is left out on purpose -- it names
-    // a channel, and how many there are is the strip's business; see
-    // `StripControl::ALL`.
-    let strips = {
-        let ports = global.ports().borrow();
-        let buses = global.buses().borrow();
-        let dcas = global.dcas().borrow();
-
-        let mut strips = Vec::new();
-
-        for port in ports.values() {
-            strips.push(api::ControlStrip::Port {
-                direction: port.direction,
-                port: port.id,
-            });
-        }
-
-        for bus in buses.values() {
-            strips.push(api::ControlStrip::Bus { bus: bus.id });
-        }
-
-        for dca in dcas.values() {
-            strips.push(api::ControlStrip::Dca { dca: dca.id });
-        }
-
-        strips
-    };
-
-    for strip in strips {
-        for control in api::StripControl::ALL {
-            out.push(ControlAddress::Strip { strip, control });
-        }
-    }
-
-    for control in api::GlobalControl::ALL {
-        out.push(ControlAddress::Global { control });
-    }
-
-    // **Only what the desk can actually move.** An address built above out of a
-    // strip that does not carry the control -- a monitor on an input, a take of
-    // a DCA -- reads as nothing, and offering it would be offering a mapping
-    // that never fires.
-    out.retain(|address| address.read(global).is_some());
-
-    // **Narrowed by what somebody would actually type, which is rarely the
-    // address.** An identifier is printed as base64 (`in:AAAAAAAAAAc/gain`), so
-    // matching the printed form alone means typing `in:7` offers nothing at all
-    // -- the field would only complete for a person who already had the answer
-    // on their clipboard. What is worth typing is the *name*: "kick" finds the
-    // Kick channel's controls.
-    //
-    // Both, because pasting an address is the other half of this and has to keep
-    // working; see `control-copy-address`.
-    if !typed.is_empty() {
-        let needle = typed.to_lowercase();
-
-        out.retain(|address| {
-            if address.to_string().starts_with(typed) {
-                return true;
-            }
-
-            address
-                .read(global)
-                .is_some_and(|look| look.label.to_lowercase().contains(&needle))
-        });
-    }
-
-    out.sort();
-    out.dedup();
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
 
     use api::{Channel, Direction, Insertion, Kind, MidiMeter, Polarity, PortId, Signal, Style};
 
-    use super::{Standing, offers, standing};
+    use super::{Standing, controls, standing, step, strips};
     use crate::Global;
     use crate::error::ErrorSink;
+    use crate::l10n::L10n;
     use crate::state::{Fader, Port};
 
     /// A desk with one input port on it, which is enough to have a control that
@@ -264,16 +194,19 @@ mod tests {
     #[test]
     fn nothing_is_offered_that_the_desk_would_not_move() {
         let global = desk();
+        let l10n = L10n::new(crate::l10n::Locale::EN_US);
 
-        let all = offers(&global, "")
+        let strip = strips(&global, &l10n, "")
+            .first()
+            .map(|(strip, _)| *strip)
+            .expect("the desk has a strip");
+
+        let all = controls(&global, strip)
             .into_iter()
-            .map(|address| address.to_string())
+            .map(|(address, _)| address.to_string())
             .collect::<Vec<_>>();
 
         assert!(all.contains(&gain()), "{all:?}");
-
-        // The desk's own controls, which stand on no strip.
-        assert!(all.iter().any(|a| a.starts_with("global/")), "{all:?}");
 
         // And nothing this strip does not carry: a monitor is an output's.
         assert!(
@@ -289,39 +222,205 @@ mod tests {
         }
     }
 
-    /// Typing narrows the list, which is the whole of what makes it usable on a
-    /// desk with a hundred strips.
+    /// Typing narrows the list, which is the whole of what makes a menu usable
+    /// on a desk with a hundred strips.
     #[test]
     fn what_is_typed_narrows_what_is_offered() {
         let global = desk();
+        let l10n = L10n::new(crate::l10n::Locale::EN_US);
 
         // **By name, which is what a person has.** An identifier prints as
-        // base64, so a field that matched only the printed address would
-        // complete for nobody who did not already have it.
-        let by_name = offers(&global, "kick")
-            .into_iter()
-            .map(|address| address.to_string())
-            .collect::<Vec<_>>();
+        // base64, so a list that matched only the printed address would narrow
+        // for nobody who did not already have it.
+        let by_name = strips(&global, &l10n, "kick");
 
-        assert!(by_name.contains(&gain()), "{by_name:?}");
-        assert!(by_name.iter().all(|a| a.starts_with("in:")), "{by_name:?}");
-        assert_eq!(offers(&global, "KICK").len(), by_name.len(), "case");
+        assert!(!by_name.is_empty(), "nothing matched a name that is there");
+
+        assert!(
+            by_name
+                .iter()
+                .all(|(strip, _)| strip.to_string().starts_with("in:")),
+            "{by_name:?}"
+        );
+
+        assert_eq!(
+            strips(&global, &l10n, "KICK").len(),
+            by_name.len(),
+            "matching is case-sensitive"
+        );
 
         // And by the address itself, so a pasted one still narrows.
         let printed = gain();
-        let half = &printed[..printed.len() - 2];
+        let head = printed.split('/').next().expect("an address has a strip");
 
         assert!(
-            offers(&global, half)
+            strips(&global, &l10n, head)
                 .iter()
-                .any(|a| a.to_string() == printed),
+                .any(|(strip, _)| strip.to_string() == head),
             "a pasted address does not narrow to itself"
         );
 
-        // A prefix nothing answers to offers nothing, rather than falling back
-        // to everything.
-        assert!(offers(&global, "nonesuch").is_empty());
+        // A prefix nothing answers to narrows to nothing, rather than falling
+        // back to everything.
+        assert!(strips(&global, &l10n, "nonesuch").is_empty());
     }
+
+    /// **The picker knows which half of an address is done.** Until the strip is
+    /// known there is nothing useful to say about the control, which is the
+    /// whole of what makes this a picker rather than a list.
+    #[test]
+    fn the_step_is_whether_a_strip_has_been_named() {
+        assert_eq!(step(""), None, "nothing typed names no strip");
+        assert_eq!(step("in"), None, "half a strip is not one");
+        assert_eq!(step("nonesuch/gain"), None, "a strip that does not parse");
+
+        let printed = gain();
+        let head = printed.split('/').next().expect("an address has a strip");
+
+        assert_eq!(
+            step(&printed).map(|s| s.to_string()),
+            Some(head.to_owned()),
+            "a whole address names its strip"
+        );
+
+        assert_eq!(
+            step(&format!("{head}/")).map(|s| s.to_string()),
+            Some(head.to_owned()),
+            "a strip and the separator is what a pick writes"
+        );
+    }
+}
+
+/// **One strip the desk holds, and what it is called.**
+///
+/// The identifier prints as base64, so a list of them is a list of nothing a
+/// person recognises; the name is what somebody has. Ports, buses and DCAs are
+/// asked of the live collections rather than of a registry, for the reason the
+/// module header gives.
+pub(crate) fn strips(
+    global: &Global,
+    l10n: &L10n,
+    typed: &str,
+) -> Vec<(api::ControlStrip, String)> {
+    let mut out = Vec::new();
+
+    {
+        let ports = global.ports().borrow();
+
+        for port in ports.values() {
+            let strip = api::ControlStrip::Port {
+                direction: port.direction,
+                port: port.id,
+            };
+
+            out.push((strip, port.name.clone()));
+        }
+    }
+
+    {
+        let buses = global.buses().borrow();
+
+        for bus in buses.values() {
+            out.push((api::ControlStrip::Bus { bus: bus.id }, bus.name.clone()));
+        }
+    }
+
+    {
+        let dcas = global.dcas().borrow();
+
+        for dca in dcas.values() {
+            out.push((api::ControlStrip::Dca { dca: dca.id }, dca.name.clone()));
+        }
+    }
+
+    // A strip nobody has named is drawn by what it is rather than by an empty
+    // row: the identifier is not a name, but it is what there is.
+    for (strip, name) in &mut out {
+        if name.trim().is_empty() {
+            *name = strip.to_string();
+        }
+    }
+
+    let _ = l10n;
+
+    // **Narrowed by what is typed, by name and by address alike.** An identifier
+    // prints as base64, so a list that matched only the printed address would
+    // narrow for nobody who did not already have it -- and a pasted address must
+    // still find itself.
+    //
+    // **Only the head of it**, which is the half this step is about. A field
+    // holding a whole address narrowed by the whole of it matched nothing, and an
+    // empty first step is a picker that cannot be started -- which is what a
+    // mapping arriving on `global/play` did.
+    let typed = typed
+        .trim()
+        .split('/')
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+
+    if !typed.is_empty() {
+        out.retain(|(strip, name)| {
+            name.to_lowercase().contains(&typed)
+                || strip.to_string().to_lowercase().contains(&typed)
+        });
+    }
+
+    out.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+    out
+}
+
+/// **The desk's own controls**, which stand on no strip and so have no first
+/// step to choose: the whole address is one press.
+///
+/// `offers` had these and the picker must not lose them -- a mapping onto the
+/// transport is what a new mapping arrives holding.
+pub(crate) fn globals(global: &Global, typed: &str) -> Vec<ControlAddress> {
+    let typed = typed
+        .trim()
+        .split('/')
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+
+    api::GlobalControl::ALL
+        .into_iter()
+        .map(|control| ControlAddress::Global { control })
+        .filter(|address| address.read(global).is_some())
+        .filter(|address| typed.is_empty() || address.to_string().to_lowercase().contains(&typed))
+        .collect()
+}
+
+/// **What one strip actually carries.**
+///
+/// Not every control that can be spelled: a monitor is an output's, a take is a
+/// lane's, and an address built out of a strip that does not carry the control
+/// reads as nothing. Offering one would be offering a mapping that never fires,
+/// which is what `nothing_is_offered_that_the_desk_would_not_move` is for.
+///
+/// `read` is the existence test, the same question the field's own mark asks --
+/// so a control offered here and a control the desk says is gone cannot
+/// disagree.
+pub(crate) fn controls(
+    global: &Global,
+    strip: api::ControlStrip,
+) -> Vec<(ControlAddress, api::StripControl)> {
+    api::StripControl::ALL
+        .into_iter()
+        .map(|control| (ControlAddress::Strip { strip, control }, control))
+        .filter(|(address, _)| address.read(global).is_some())
+        .collect()
+}
+
+/// **Which half of an address has been typed**, so the picker knows what to
+/// offer next.
+///
+/// This is the whole of what makes it a picker rather than a list: an address is
+/// a strip and a control, and until the strip is known there is nothing useful
+/// to say about the control.
+pub(crate) fn step(text: &str) -> Option<api::ControlStrip> {
+    let (head, _) = text.trim().split_once('/')?;
+    head.parse().ok()
 }
 
 /// A field for typing a control address, which offers what it could be and says
@@ -333,7 +432,6 @@ pub(crate) fn AddressField(props: &Props) -> Html {
 
     let text = props.value.to_string();
     let standing = standing(&global, &text);
-    let offers = offers(&global, &text);
 
     let oninput = {
         let onchange = props.onchange.clone();
@@ -344,13 +442,129 @@ pub(crate) fn AddressField(props: &Props) -> Html {
         })
     };
 
-    // **One list, and the field is what points into it.** A `datalist` is the
-    // browser's own completion: it filters as the field is typed, it is
-    // reachable by keyboard without this component growing a focus model of its
-    // own, and picking from it is an ordinary input event. What it is *not* is a
-    // rich menu -- see the note in TODO.md; the description each row wants is
-    // the reason to grow one.
-    let list = props.test.as_ref().map(|test| format!("{test}-offers"));
+    // **The menu, and where it has got to.** An address is a strip and a
+    // control; until the strip is known there is nothing useful to say about the
+    // control, so `step` is what decides which list is offered.
+    let open = use_state(|| false);
+    let chosen = step(&text);
+
+    let toggle = {
+        let open = open.clone();
+        Callback::from(move |_: MouseEvent| open.set(!*open))
+    };
+
+    let close = {
+        let open = open.clone();
+        Callback::from(move |()| open.set(false))
+    };
+
+    // Picking a strip writes it and the separator, which parses as unfinished --
+    // no mark, and the menu moves on to the controls that strip has.
+    let pick_strip = {
+        let onchange = props.onchange.clone();
+
+        Callback::from(move |strip: api::ControlStrip| {
+            onchange.emit(format!("{strip}/"));
+        })
+    };
+
+    let pick_control = {
+        let onchange = props.onchange.clone();
+        let open = open.clone();
+
+        Callback::from(move |address: ControlAddress| {
+            onchange.emit(address.to_string());
+            open.set(false);
+        })
+    };
+
+    // **A complete address is not a filter.** A field holding one and narrowing
+    // the first step by it shows only what it already says -- and a mapping
+    // arrives holding `global/play`, so the picker opened on nothing but the
+    // desk's own controls. An address that is finished means "start again".
+    let needle = match standing {
+        Standing::Real | Standing::Absent => String::new(),
+        _ => text.clone(),
+    };
+
+    let rows = match chosen {
+        // The second step: what this strip has, by name.
+        Some(strip) => controls(&global, strip)
+            .into_iter()
+            .map(|(address, control)| {
+                let label = address
+                    .read(&global)
+                    .map(|look| crate::components::named(address, &look, &l10n).name)
+                    .unwrap_or_else(|| AttrValue::from(control.to_string()));
+
+                let pick = pick_control.clone();
+
+                html! {
+                    <button
+                        type="button"
+                        class="menu-item"
+                        data-test="address-offer"
+                        data-address={address.to_string()}
+                        onclick={Callback::from(move |_: MouseEvent| pick.emit(address))}
+                    >
+                        {label}
+                    </button>
+                }
+            })
+            .collect::<Html>(),
+        // The first: every strip the desk holds, by the name somebody has for
+        // it rather than by the base64 its identifier prints as -- and the
+        // desk's own controls beside them, which stand on no strip and so are
+        // one press rather than two.
+        None => {
+            let strips = strips(&global, &l10n, &needle)
+                .into_iter()
+                .map(|(strip, name)| {
+                    let pick = pick_strip.clone();
+
+                    html! {
+                        <button
+                            type="button"
+                            class="menu-item"
+                            data-test="address-offer"
+                            data-address={strip.to_string()}
+                            onclick={Callback::from(move |_: MouseEvent| pick.emit(strip))}
+                        >
+                            {name}
+                        </button>
+                    }
+                })
+                .collect::<Html>();
+
+            let globals = globals(&global, &needle)
+                .into_iter()
+                .map(|address| {
+                    let label = address
+                        .read(&global)
+                        .map(|look| crate::components::named(address, &look, &l10n).name)
+                        .unwrap_or_else(|| AttrValue::from(address.to_string()));
+
+                    let pick = pick_control.clone();
+
+                    html! {
+                        <button
+                            type="button"
+                            class="menu-item"
+                            data-test="address-offer"
+                            data-address={address.to_string()}
+                            onclick={Callback::from(move |_: MouseEvent| pick.emit(address))}
+                        >
+                            {label}
+                        </button>
+                    }
+                })
+                .collect::<Html>();
+
+            html! { <>{strips}{globals}</> }
+        }
+    };
+
+    let anchor = use_node_ref();
 
     html! {
         <span class="segmented address-field">
@@ -361,7 +575,6 @@ pub(crate) fn AddressField(props: &Props) -> Html {
                     "fill",
                     matches!(standing, Standing::Absent).then_some("mistake"),
                 )}
-                list={list.clone()}
                 value={props.value.clone()}
                 disabled={props.disabled}
                 data-test={props.test.clone()}
@@ -375,21 +588,30 @@ pub(crate) fn AddressField(props: &Props) -> Html {
                 {oninput}
             />
 
-            if let Some(list) = list {
-                <datalist id={list} data-test="address-field-offers">
-                    { for offers.iter().map(|address| {
-                        let text = address.to_string();
+            <button
+                ref={anchor.clone()}
+                type="button"
+                class="btn"
+                data-test="address-field-open"
+                disabled={props.disabled}
+                title={l10n.text("address-field-pick")}
+                onclick={toggle}
+            >
+                <span class="icon chevron-down" />
+            </button>
 
-                        // The name beside the address, which is what makes this
-                        // a choice rather than a list of tokens. `named` is the
-                        // same naming every other window uses.
-                        let label = address
-                            .read(&global)
-                            .map(|look| crate::components::named(*address, &look, &l10n).name);
-
-                        html! { <option value={text}>{label}</option> }
-                    }) }
-                </datalist>
+            if *open {
+                <ContextMenu
+                    icon="cursor-arrow-rays"
+                    prompt={l10n.text(match chosen {
+                        Some(_) => "address-field-control",
+                        None => "address-field-strip",
+                    })}
+                    anchor={anchor.clone()}
+                    on_close={close}
+                >
+                    <menu-group data-test="address-field-offers">{rows}</menu-group>
+                </ContextMenu>
             }
         </span>
     }

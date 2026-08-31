@@ -308,6 +308,9 @@ pub async fn a_knobs_range_is_edited_on_a_ring_around_it(
 const MIDI_ADD: &str = "[data-test='midi-add']";
 const CONFIG_ADDRESS: &str = "[data-test='midi-config-address']";
 const CONFIG_ENABLED: &str = "[data-test='midi-config-enabled']";
+/// The picker beside the address field, and one thing it offers.
+const ADDRESS_OPEN: &str = "[data-test='address-field-open']";
+const ADDRESS_OFFER: &str = "[data-test='address-offer']";
 
 /// **A mapping can be built by hand**, which until now it could not: every
 /// mapping came from learning, so a control awkward to right-click -- or a knob
@@ -371,6 +374,51 @@ pub async fn a_mapping_is_built_by_hand_from_the_ghost(
         !standing.is_empty(),
         "the address is not the field that can be typed into"
     );
+
+    // **And it is picked a component at a time.** It offered a flat list of whole
+    // addresses through a `datalist`, which filters on the machine address rather
+    // than the name beside it and groups nothing -- so what a person saw was a
+    // column of `in:...` tokens belonging to nothing.
+    //
+    // An address is a strip and a control. The first press offers the strips by
+    // the names somebody knows them by; picking one appends it and the menu moves
+    // on to the controls that strip carries.
+    driver.find_one_by(ADDRESS_OPEN).await?.click().await?;
+
+    let strips = driver.find_all(By::Css(ADDRESS_OFFER)).await?;
+    ensure!(!strips.is_empty(), "the picker offered no strips");
+
+    strips.first().context("no strip offered")?.click().await?;
+
+    // Half an address is not a mistake, which is what `unfinished` says: the
+    // strip is chosen and the control is not.
+    let half = driver
+        .find_one_by(CONFIG_ADDRESS)
+        .await?
+        .attr("data-standing")
+        .await?;
+
+    ensure!(
+        half == "unfinished",
+        "a strip with no control read as {half}, not as unfinished"
+    );
+
+    // The second step, which is now the controls that strip has rather than
+    // every control that can be spelled.
+    let controls = driver.find_all(By::Css(ADDRESS_OFFER)).await?;
+    ensure!(!controls.is_empty(), "the picker offered no controls");
+
+    controls
+        .first()
+        .context("no control offered")?
+        .click()
+        .await?;
+
+    // **And what it wrote names something.** `real` is the field's own reading:
+    // it parses and the desk has it.
+    driver
+        .wait_count("[data-test='midi-config-address'][data-standing='real']", 1)
+        .await?;
 
     Ok(())
 }
