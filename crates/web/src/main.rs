@@ -2570,15 +2570,15 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                     <menu-label>{l10n.text("windows-control")}</menu-label>
                     <menu-group>
                         {window_entry(
-                            WindowKind::Controllers,
+                            WindowKind::Controllers(None),
                             "window-controllers",
                             "toolbar-controllers",
                         )}
 
-                        {window_entry(WindowKind::Midi, "window-midi", "toolbar-midi")}
+                        {window_entry(WindowKind::Midi(None), "window-midi", "toolbar-midi")}
 
                         {window_entry(
-                            WindowKind::MidiMonitor,
+                            WindowKind::MidiMonitor(None),
                             "window-midi-monitor",
                             "toolbar-midi-monitor",
                         )}

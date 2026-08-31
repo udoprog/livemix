@@ -2,6 +2,9 @@
 //! every event the desk broadcasts, and the bodies and responses that go with
 //! them.
 
+use core::fmt;
+use core::str::FromStr;
+
 use musli::{Decode, Encode};
 
 use crate::*;
@@ -1435,6 +1438,46 @@ impl MidiSubject {
         match self {
             MidiSubject::Controller { id } => Some(id),
             MidiSubject::Port { .. } => None,
+        }
+    }
+}
+
+/// Written so a window narrowed to one subject can be stored and read back.
+impl fmt::Display for MidiSubject {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            MidiSubject::Controller { id } => write!(f, "controller:{id}"),
+            MidiSubject::Port { id } => write!(f, "port:{id}"),
+        }
+    }
+}
+
+/// A subject that is not one of the two kinds, or whose id does not parse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParseMidiSubjectError;
+
+impl fmt::Display for ParseMidiSubjectError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("not a MIDI subject")
+    }
+}
+
+impl core::error::Error for ParseMidiSubjectError {}
+
+impl FromStr for MidiSubject {
+    type Err = ParseMidiSubjectError;
+
+    fn from_str(string: &str) -> Result<Self, Self::Err> {
+        let (kind, id) = string.split_once(':').ok_or(ParseMidiSubjectError)?;
+
+        match kind {
+            "controller" => Ok(MidiSubject::Controller {
+                id: id.parse().map_err(|_| ParseMidiSubjectError)?,
+            }),
+            "port" => Ok(MidiSubject::Port {
+                id: id.parse().map_err(|_| ParseMidiSubjectError)?,
+            }),
+            _ => Err(ParseMidiSubjectError),
         }
     }
 }

@@ -1388,7 +1388,6 @@ struct GlobalState {
     timings_first: Cell<u64>,
     clock: RefCell<GlobalClock>,
     midi_learn: RefCell<Option<api::ControlAddress>>,
-    midi_filter: RefCell<Option<api::ControllerId>>,
     midi_range_edit: RefCell<Option<api::MidiBindingId>>,
     peers: RefCell<Vec<api::PeerLink>>,
     shared_devices: RefCell<Vec<api::SharedDevice>>,
@@ -1508,7 +1507,6 @@ impl GlobalState {
             timings_first: Cell::new(0),
             clock: RefCell::new(GlobalClock::default()),
             midi_learn: RefCell::new(None),
-            midi_filter: RefCell::new(None),
             midi_range_edit: RefCell::new(None),
             peers: RefCell::new(Vec::new()),
             shared_devices: RefCell::new(Vec::new()),
@@ -1704,18 +1702,6 @@ impl Global {
     #[inline]
     pub(crate) fn midi_learn(&self) -> &RefCell<Option<api::ControlAddress>> {
         &self.state.midi_learn
-    }
-
-    /// Which controller the mappings window is narrowed to.
-    #[inline]
-    pub(crate) fn midi_filter(&self) -> &RefCell<Option<api::ControllerId>> {
-        &self.state.midi_filter
-    }
-
-    /// Narrow the mappings window to one controller, or widen it to all.
-    pub(crate) fn set_midi_filter(&self, controller: Option<api::ControllerId>) {
-        *self.midi_filter().borrow_mut() = controller;
-        self.midi_learn_changed();
     }
 
     /// Which mapping's range is open for editing.

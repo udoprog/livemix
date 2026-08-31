@@ -1,25 +1,22 @@
-//! **One controller, and everything that can be done to it, wherever it is
-//! named.**
+//! **Where a controller goes, wherever it is named.**
+//!
+//! Four ways in and no settings: this opens wherever a controller is drawn, and
+//! what it offers is navigation. Anything that changes a controller is done in
+//! the window that owns it.
 
 use web_sys::MouseEvent;
 use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{ConfigTarget, controllers};
-use crate::l10n::{L10n, args};
-use crate::ui::{
-    ContextMenu, OpenWindows, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind, RoutingSignal,
-    WindowKind,
-};
+use crate::l10n::L10n;
+use crate::ui::{ContextMenu, OpenWindows, WindowKind};
 
 pub(crate) enum Msg {
-    Wire(api::PortId, api::Direction),
-    Mappings,
+    Controllers,
     Configure,
-    Feedback(bool),
-    Share(bool),
-    ArmRemove(bool),
-    Remove,
+    Mappings,
+    Traffic,
     Close,
     SetGlobal(Global),
     SetL10n(L10n),
@@ -40,7 +37,6 @@ pub(crate) struct ControllerMenu {
     _l10n_handle: ContextHandle<L10n>,
     open_windows: OpenWindows,
     _open_windows_handle: ContextHandle<OpenWindows>,
-    confirming: bool,
 }
 
 impl Component for ControllerMenu {
@@ -69,7 +65,6 @@ impl Component for ControllerMenu {
             _l10n_handle,
             open_windows,
             _open_windows_handle,
-            confirming: false,
         }
     }
 
@@ -89,24 +84,8 @@ impl Component for ControllerMenu {
                 self.open_windows = open_windows;
                 false
             }
-            Msg::Wire(port, direction) => {
-                self.open_windows.show_routing(RoutingFilter::wiring(
-                    match direction {
-                        api::Direction::Input => RoutingAxis::To,
-                        api::Direction::Output => RoutingAxis::From,
-                    },
-                    RoutingEnd::port(port),
-                    RoutingKind::Control(direction),
-                    &[RoutingKind::Devices],
-                    Some(RoutingSignal::Midi),
-                ));
-
-                ctx.props().on_close.emit(());
-                false
-            }
-            Msg::Mappings => {
-                self.global.set_midi_filter(Some(id));
-                self.open_windows.show(WindowKind::Midi);
+            Msg::Controllers => {
+                self.open_windows.show(WindowKind::Controllers(Some(id)));
                 ctx.props().on_close.emit(());
                 false
             }
@@ -115,30 +94,16 @@ impl Component for ControllerMenu {
                 ctx.props().on_close.emit(());
                 false
             }
-            Msg::Feedback(feedback) => {
-                controllers::set_feedback(&self.global, id, feedback);
+            Msg::Mappings => {
+                self.open_windows.show(WindowKind::Midi(Some(id)));
                 ctx.props().on_close.emit(());
                 false
             }
-            Msg::Share(advertise) => {
-                controllers::edit(&self.global, id, |held| {
-                    if held.advertise == advertise {
-                        return false;
-                    }
+            Msg::Traffic => {
+                self.open_windows.show(WindowKind::MidiMonitor(Some(
+                    api::MidiSubject::Controller { id },
+                )));
 
-                    held.advertise = advertise;
-                    true
-                });
-
-                ctx.props().on_close.emit(());
-                false
-            }
-            Msg::ArmRemove(armed) => {
-                self.confirming = armed;
-                true
-            }
-            Msg::Remove => {
-                controllers::remove(&self.global, id);
                 ctx.props().on_close.emit(());
                 false
             }
@@ -157,118 +122,50 @@ impl Component for ControllerMenu {
             return Html::default();
         };
 
-        let name = controllers::label(id, &held);
-
-        let mappings = crate::components::midi_mappings::mappings(&self.global)
-            .into_iter()
-            .filter(|(_, mapping)| mapping.controller == id)
-            .count();
-
-        let row =
-            |test: &'static str, icon: &'static str, label: String, on: Callback<MouseEvent>| {
-                html! {
-                    <button type="button" class="menu-item" data-test={test} onclick={on}>
-                        <span class={classes!("icon", icon)} aria-hidden="true" />
-                        <span>{label}</span>
-                    </button>
-                }
-            };
+        let row = |test: &'static str,
+                   icon: &'static str,
+                   label: &'static str,
+                   on: Callback<MouseEvent>| {
+            html! {
+                <button type="button" class="menu-item" data-test={test} onclick={on}>
+                    <span class={classes!("icon", icon)} aria-hidden="true" />
+                    <span>{self.l10n.text(label)}</span>
+                </button>
+            }
+        };
 
         html! {
             <ContextMenu
                 icon="signal"
-                prompt={name}
+                prompt={controllers::label(id, &held)}
                 at={ctx.props().at}
                 on_close={link.callback(|()| Msg::Close)}
             >
                 <menu-group>
-                    if let Some(port) = controllers::side(&held, api::Direction::Input) {
-                        {row(
-                            "controller-menu-wire-in",
-                            "arrow-right-end-on-rectangle",
-                            self.l10n.text("controllers-set-control-device").to_string(),
-                            link.callback(move |_: MouseEvent| {
-                                Msg::Wire(port, api::Direction::Input)
-                            }),
-                        )}
-                    }
-
-                    if let Some(port) = controllers::side(&held, api::Direction::Output) {
-                        {row(
-                            "controller-menu-wire-out",
-                            "arrow-right-start-on-rectangle",
-                            self.l10n.text("controllers-set-feedback-device").to_string(),
-                            link.callback(move |_: MouseEvent| {
-                                Msg::Wire(port, api::Direction::Output)
-                            }),
-                        )}
-                    }
-                </menu-group>
-
-                <menu-group>
                     {row(
-                        "controller-menu-mappings",
-                        "link",
-                        self.l10n.text("controller-menu-mappings").to_string(),
-                        link.callback(|_: MouseEvent| Msg::Mappings),
+                        "controller-menu-controllers",
+                        "adjustments-horizontal",
+                        "controller-menu-controllers",
+                        link.callback(|_: MouseEvent| Msg::Controllers),
                     )}
                     {row(
                         "controller-menu-config",
                         "cog-6-tooth",
-                        self.l10n.text("controller-menu-config").to_string(),
+                        "controller-menu-config",
                         link.callback(|_: MouseEvent| Msg::Configure),
                     )}
-                </menu-group>
-
-                <menu-group>
-                    <button
-                        type="button"
-                        class={classes!("menu-item", held.feedback.then_some("active"))}
-                        data-test="controller-menu-feedback"
-                        aria-pressed={held.feedback.to_string()}
-                        onclick={link.callback({
-                            let feedback = held.feedback;
-                            move |_: MouseEvent| Msg::Feedback(!feedback)
-                        })}
-                    >
-                        <span class="icon arrow-uturn-left" aria-hidden="true" />
-                        <span>{self.l10n.text("controller-menu-feedback")}</span>
-                    </button>
-                    <button
-                        type="button"
-                        class={classes!("menu-item", held.advertise.then_some("active"))}
-                        data-test="controller-menu-share"
-                        aria-pressed={held.advertise.to_string()}
-                        onclick={link.callback({
-                            let advertise = held.advertise;
-                            move |_: MouseEvent| Msg::Share(!advertise)
-                        })}
-                    >
-                        <span class="icon globe-alt" aria-hidden="true" />
-                        <span>{self.l10n.text("controller-menu-share")}</span>
-                    </button>
-                </menu-group>
-
-                <menu-group>
-                    if self.confirming {
-                        <menu-note>{self.l10n.msg(
-                            "controllers-remove-cost",
-                            &args([("mappings", mappings.to_string())]),
-                        )}</menu-note>
-                        {row(
-                            "controller-menu-remove-confirm",
-                            "trash",
-                            self.l10n.text("controllers-remove-prompt").to_string(),
-                            link.callback(|_: MouseEvent| Msg::Remove),
-                        )}
-                    } else {
-                        {row(
-                            "controller-menu-remove",
-                            "trash",
-                            self.l10n.text("controller-menu-remove").to_string(),
-                            link.callback(|_: MouseEvent| Msg::ArmRemove(true)),
-                        )}
-                    }
+                    {row(
+                        "controller-menu-mappings",
+                        "link",
+                        "controller-menu-mappings",
+                        link.callback(|_: MouseEvent| Msg::Mappings),
+                    )}
+                    {row(
+                        "controller-menu-traffic",
+                        "signal",
+                        "controller-menu-traffic",
+                        link.callback(|_: MouseEvent| Msg::Traffic),
+                    )}
                 </menu-group>
             </ContextMenu>
         }

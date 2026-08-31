@@ -1061,7 +1061,7 @@ impl Component for Routing {
                 } else if let Some(payload) = api::MidiWatch.encode() {
                     self.global.set_config(key, payload, api::MidiWatch::SCOPE);
 
-                    self.open_windows.show(WindowKind::MidiMonitor);
+                    self.open_windows.show(WindowKind::MidiMonitor(None));
                 }
 
                 self.line_at = None;
@@ -2466,7 +2466,7 @@ impl Routing {
                             {onclick}
                         >
                             <span
-                                class={classes!("icon", WindowKind::MidiMonitor.icon())}
+                                class={classes!("icon", WindowKind::MidiMonitor(None).icon())}
                                 aria-hidden="true"
                             />
                             <span>{self.l10n.text(match watched {
@@ -2753,7 +2753,7 @@ impl Routing {
     /// matrix.**
     fn filter_bar(&self, ctx: &Context<Self>) -> Html {
         html! {
-            <section class="matrix-filter-bar" data-test="routing-filter-bar">
+            <section class="filter-bar" data-test="routing-filter-bar">
                 {self.filters(ctx, RoutingAxis::From)}
                 {self.filters(ctx, RoutingAxis::To)}
             </section>

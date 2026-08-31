@@ -9,8 +9,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Choice, ColorInput, ConfigTarget, Confirm, ControllerMenu, LineMeter, Meter, Note,
-    SampleSource, Select,
+    Choice, ColorInput, ConfigTarget, Confirm, ControllerMenu, LineMeter, Meter, SampleSource,
+    Select,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -249,6 +249,7 @@ pub(crate) enum Msg {
     Add,
     Configure(ControllerId),
     Menu(Option<(ControllerId, (f64, f64))>),
+    Narrow(Option<ControllerId>),
     ArmRemove(Option<ControllerId>),
     Remove(ControllerId),
     Rename(ControllerId, String),
@@ -279,9 +280,17 @@ pub(crate) struct Controllers {
     menu: Option<(ControllerId, (f64, f64))>,
 }
 
+#[derive(Properties, PartialEq)]
+pub(crate) struct Props {
+    /// The controller this window is narrowed to. Carried by the window rather
+    /// than held here, so it survives a layout.
+    #[prop_or_default]
+    pub(crate) only: Option<ControllerId>,
+}
+
 impl Component for Controllers {
     type Message = Msg;
-    type Properties = ();
+    type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
         let link = ctx.link();
@@ -336,6 +345,10 @@ impl Component for Controllers {
             }
             Msg::Menu(at) => {
                 self.menu = at;
+                true
+            }
+            Msg::Narrow(only) => {
+                self.open_windows.show(WindowKind::Controllers(only));
                 true
             }
             Msg::Configure(id) => {
@@ -463,9 +476,12 @@ impl Component for Controllers {
 
         let remote = self.subscribed();
 
+        let only = ctx.props().only;
+
         let rows = held
             .iter()
             .filter(|(id, _)| !remote.contains_key(id))
+            .filter(|(id, _)| only.is_none_or(|only| only == *id))
             .map(|(id, one)| self.row(ctx, *id, one))
             .collect::<Vec<_>>();
 
@@ -479,10 +495,37 @@ impl Component for Controllers {
 
         html! {
             <div class="form">
-                <Note
-                    text={self.l10n.text("controllers-hint")}
-                    detail={self.l10n.text("controllers-hint-detail")}
-                />
+                if let Some(only) = only {
+                    <div
+                        class="form-wide filter-bar filter-bar-line"
+                        data-test="controllers-filter"
+                    >
+                        <span>{self.l10n.text("midi-filtered")}</span>
+
+                        <ControllerName
+                            controller={only}
+                            oncontextmenu={link.callback(move |e: MouseEvent| {
+                                e.prevent_default();
+
+                                Msg::Menu(Some((
+                                    only,
+                                    (f64::from(e.client_x()), f64::from(e.client_y())),
+                                )))
+                            })}
+                        />
+
+                        <button
+                            type="button"
+                            class="btn"
+                            data-test="controllers-filter-clear"
+                            title={self.l10n.text("window-clear-filter")}
+                            onclick={link.callback(|_: MouseEvent| Msg::Narrow(None))}
+                        >
+                            <span class="icon backspace" aria-hidden="true" />
+                        </button>
+                    </div>
+                }
+
                 <h3 class="form-heading">
                     {self.l10n.text("controllers-local")}
                     <Help text={self.l10n.text("controllers-local-hint")} />
@@ -709,11 +752,9 @@ impl Controllers {
                         title={self.l10n.text("controllers-mappings-hint")}
                         onclick={
                             let open_windows = self.open_windows.clone();
-                            let global = self.global.clone();
 
                             Callback::from(move |_: MouseEvent| {
-                                global.set_midi_filter(Some(id));
-                                open_windows.show(WindowKind::Midi);
+                                open_windows.show(WindowKind::Midi(Some(id)));
                             })
                         }
                     >
@@ -922,6 +963,64 @@ fn reorder(global: &Global, carried: ControllerId, onto: ControllerId) -> bool {
     }
 
     true
+}
+
+#[derive(Properties, PartialEq)]
+pub(crate) struct ControllerNameProps {
+    pub(crate) controller: ControllerId,
+    #[prop_or_default]
+    pub(crate) class: Classes,
+    /// What to say where the controller is gone, which each window words in its
+    /// own way. Its own id where nothing is given.
+    #[prop_or_default]
+    pub(crate) fallback: Option<AttrValue>,
+    #[prop_or_default]
+    pub(crate) onclick: Option<Callback<MouseEvent>>,
+    #[prop_or_default]
+    pub(crate) oncontextmenu: Option<Callback<MouseEvent>>,
+    #[prop_or_default]
+    pub(crate) test: Option<AttrValue>,
+}
+
+/// A controller named the way it looks, on its own ground and in its own text.
+/// One place decides that, so every window naming a controller agrees.
+#[function_component]
+pub(crate) fn ControllerName(props: &ControllerNameProps) -> Html {
+    let global = use_context::<Global>().expect("missing global");
+    let class = classes!("controller-name", props.class.clone());
+
+    let (style, name) = match held(&global, props.controller) {
+        Some(held) => (
+            Some(held.style().port_style().to_string()),
+            AttrValue::from(label(props.controller, &held)),
+        ),
+        None => (
+            None,
+            props
+                .fallback
+                .clone()
+                .unwrap_or_else(|| AttrValue::from(props.controller.to_string())),
+        ),
+    };
+
+    let oncontextmenu = props.oncontextmenu.clone().unwrap_or_default();
+
+    let Some(onclick) = props.onclick.clone() else {
+        return html! {
+            <span {class} {style} data-test={props.test.clone()} {oncontextmenu}>{name}</span>
+        };
+    };
+
+    html! {
+        <button
+            type="button"
+            class={classes!(class, "controller-name-press")}
+            {style}
+            data-test={props.test.clone()}
+            {onclick}
+            {oncontextmenu}
+        >{name}</button>
+    }
 }
 
 #[derive(Properties, PartialEq)]
