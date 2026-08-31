@@ -1,33 +1,4 @@
 //! One device on another machine that this one listens to.
-//!
-//! # Why the subscriber stores it and the sharer does not
-//!
-//! Sharing a device says *whoever wants it may have it*. It names no machine, so
-//! there is nothing for the sharing end to keep — and a machine that kept a list
-//! of who had taken it up would have to notice them going away, keep that list
-//! across restarts on both sides, and answer what a subscription means while the
-//! subscriber is unreachable. None of those questions has a good answer, and none
-//! of them has to be asked: what is stored is a flag over there and this over
-//! here, and what is on the wire is the two ends restating both while a link is
-//! up.
-//!
-//! # Only a controller is shared
-//!
-//! A shared device arrives with its identity on it, which is the one form a
-//! mapping can be learned against — and that is the whole reason sharing exists
-//! beside wiring. An *instrument* crossing a link is what wiring is for: its
-//! notes are a signal, and a signal has somewhere to arrive already. So there is
-//! no role to choose here: what a shared device is here is what it is over
-//! there, because the only kind that crosses this way is the kind that drives a
-//! mixer.
-//!
-//! # A device that is not currently shared is still subscribed
-//!
-//! A subscription outlives the link, exactly as a [`Rule`](crate::Rule) naming an
-//! unplugged interface outlives the cable. The row stays and the device is drawn
-//! greyed — the same greyed row a named-but-absent local device already is, for
-//! the same reason. Pruning it would be a desk forgetting a controller
-//! because somebody restarted the machine it is plugged into.
 
 use musli::{Decode, Encode};
 
@@ -90,9 +61,6 @@ impl Subscription {
             return None;
         }
 
-        // A subscription with no local name is not one: everything downstream
-        // names a port by it, so a row without it is a device nothing could
-        // deliver to.
         Some(Self {
             local: stored.local?,
             driving: stored.driving,

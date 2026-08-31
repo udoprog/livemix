@@ -1,15 +1,4 @@
 //! One livemix instance this one is joined to.
-//!
-//! A link is one link, not two. A peer is configured on one side, and both sides
-//! have the same rights once it is up; only reconnection tells them apart, the
-//! dialling side retrying and the answering side waiting. Which end was configured
-//! is deliberately not a fact anything downstream reads. So a row here is this
-//! machine's instruction to go and knock on that door, and the far end has no row
-//! for this one.
-//!
-//! Stored: the address and the key, which are what dialling takes. Not whether it
-//! is up — that is a fact about right now, held in shared state and broadcast, and
-//! a stored copy would be a desk claiming a link it has not made yet.
 
 use musli::{Decode, Encode};
 

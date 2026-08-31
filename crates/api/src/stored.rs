@@ -78,9 +78,6 @@ mod tests {
             MidiMapping::decode,
         );
 
-        // The same mapping narrowed. A range is the one part of a mapping that
-        // is a nested struct rather than a scalar or a word, so it is the part
-        // that would go the way the address went; see the case below.
         survives_a_column(
             "MidiMapping (range)",
             MidiMapping {
@@ -126,12 +123,7 @@ mod tests {
                 order: 3,
                 advertise: true,
                 protocol: MidiProtocol::Mcu,
-                // Set, because `skip_encoding_if` means a `false` is not
-                // written at all — a sample left at the default would round-trip
-                // an absent field and prove nothing about this one.
                 feedback: true,
-                // Both, because a controller with feedback has two and they must
-                // not come back the same way round.
                 control: Some(PortId::new(0x1f)),
                 mouth: Some(PortId::new(0x2c)),
             },
@@ -251,21 +243,6 @@ mod tests {
             DevicePeriods::decode,
         );
 
-        // **A polarity mapping, which was broken a whole level deeper than the
-        // rest — and is the one shape since fixed at the source.**
-        // `StripControl` is internally tagged, and `Polarity` used to be a
-        // *tuple* variant, so its payload was written under the numeric key `0`
-        // beside the `"type"` tag — `{"type":"polarity",0:0}` — which does not
-        // read back through `musli::value` **at all**, with no JSON in the
-        // picture. A polarity mapping therefore never existed even in memory:
-        // learning one appeared to work, `encode` succeeded, `decode` returned
-        // nothing and the row was dropped on the spot.
-        //
-        // It carries a named field now, which is the combination measured to
-        // survive both legs. Two things hold it fixed and they are worth
-        // keeping apart: storing the address as text is what rescued the rows,
-        // and the named field is what stops the next type reaching for this
-        // shape and meeting the same fault. This case covers the first.
         survives_a_column(
             "MidiMapping (polarity)",
             MidiMapping {
@@ -325,8 +302,6 @@ mod tests {
             );
         }
 
-        // A unit variant nested in a named field: the shallow case, and the one
-        // most like what already works.
         survives(
             "Address::Strip with a unit control",
             Address::Strip {
@@ -338,9 +313,6 @@ mod tests {
             },
         );
 
-        // **The hard one.** Both fields carry an internally tagged enum, and the
-        // inner one carries a payload of its own -- the shape that used to be a
-        // tuple and failed in `Value` before JSON was reached.
         survives(
             "Address::Strip with a payload-carrying control",
             Address::Strip {
@@ -352,8 +324,6 @@ mod tests {
             },
         );
 
-        // And a variant whose single field is an enum from this crate rather
-        // than a local one, since that is what `Global` actually holds.
         survives(
             "Address::Global",
             Address::Global {

@@ -46,12 +46,8 @@ fn the_language_and_the_tree_are_inverses() {
         let rule = parse(input);
         let written = rule.to_string();
 
-        // Writing a parsed rule out and reading it back is the identity, and
-        // what is written is what a user would have typed.
         assert_eq!(parse(&written), rule, "{input:?}");
 
-        // Everything but the one case that is bracketed for the reader's sake
-        // is already canonical.
         if *input != r#"(node.name = "TEST" and port.name = "TOOT") or node.name is unset"# {
             assert_eq!(written, *input);
         }
@@ -60,8 +56,6 @@ fn the_language_and_the_tree_are_inverses() {
 
 #[test]
 fn parentheses_only_survive_where_they_change_the_reading() {
-    // `and` binds tighter than `or`, so the brackets in the docs' own example
-    // are the ones a reader puts in and the language does not need.
     let rule = parse(r#"(node.name = "TEST" and port.name = "TOOT") or node.name is unset"#);
 
     assert_eq!(
@@ -80,15 +74,12 @@ fn parentheses_only_survive_where_they_change_the_reading() {
         ])
     );
 
-    // Where they do change it, they are put back.
     let rule = parse(r#"(a = "1" or b = "2") and c = "3""#);
     assert_eq!(rule.to_string(), r#"(a = "1" or b = "2") and c = "3""#);
 }
 
 #[test]
 fn one_expression_has_one_tree_however_it_is_written() {
-    // Spellings that differ only in how they are typed land on the same tree, so
-    // nothing downstream has to know which of them was used.
     for (left, right) in [
         (r#"a = "1""#, r#"a == "1""#),
         (r#"a = "1" and b = "2""#, r#"a = "1" && b = "2""#),
@@ -134,15 +125,12 @@ fn a_group_of_one_is_that_rule_and_an_empty_group_is_a_constant() {
     assert_eq!(parse("true"), Rule::always());
     assert_eq!(parse("false"), Rule::never());
 
-    // `true` is the identity of `and` and `false` of `or`, so a group holding
-    // one is the group without it.
     assert_eq!(Rule::all([Rule::always(), one.clone()]), one);
     assert_eq!(Rule::any([Rule::never(), one.clone()]), one);
 }
 
 #[test]
 fn several_expressions_join_into_one_rule() {
-    // What a surface offering a box per expression does with them.
     let lines = [r#"node.name = "TEST""#, r#"port.name ~ "^capture_""#];
 
     let rule = Rule::all(lines.iter().map(|line| parse(line)));
@@ -167,25 +155,19 @@ fn a_rule_is_narrowed_by_building_it_rather_than_by_appending_to_it() {
         r#"node.name = "x" and port.name = "capture_FL""#
     );
 
-    // The one an append gets wrong: without the brackets this reads as
-    // `a or (b and c)`, which still matches everything `a` did.
     assert_eq!(
         narrow(r#"a = "1" or b = "2""#, "c", "3"),
         r#"(a = "1" or b = "2") and c = "3""#
     );
 
-    // A run of conditions stays one flat conjunction, however many are added.
     let once = narrow(r#"a = "1""#, "b", "2");
     assert_eq!(
         narrow(&once, "c", "3"),
         r#"a = "1" and b = "2" and c = "3""#
     );
 
-    // Narrowing what matched everything leaves the condition standing alone,
-    // since that is what `true and x` is.
     assert_eq!(narrow("true", "a", "1"), r#"a = "1""#);
 
-    // And a value is quoted by the writer, whatever is in it.
     assert_eq!(
         narrow("true", "node.description", "Bob's \"Mic\""),
         "node.description = \"Bob's \\\"Mic\\\"\""
@@ -201,21 +183,16 @@ fn strings_carry_what_was_escaped_into_them() {
         Rule::equals("a", "quote \" slash \\ nl \n cr \r tab \t nul \0 u A")
     );
 
-    // Either quote opens a string, so a value holding one of them can be
-    // written without escaping anything. What is written back is always double
-    // quoted.
     let rule = parse(r#"a = 'say "hi"'"#);
 
     assert_eq!(rule, Rule::equals("a", "say \"hi\""));
     assert_eq!(rule.to_string(), r#"a = "say \"hi\"""#);
 
-    // A control character is written as its codepoint rather than as itself.
     let rule = Rule::equals("a", "bell \u{7} and delete \u{7f}");
 
     assert_eq!(rule.to_string(), r#"a = "bell \u{7} and delete \u{7f}""#);
     assert_eq!(parse(&rule.to_string()), rule);
 
-    // Non-ASCII is text, not something to escape.
     let rule = Rule::equals("a", "Ünïcödé");
 
     assert_eq!(rule.to_string(), r#"a = "Ünïcödé""#);
@@ -229,7 +206,6 @@ fn a_property_is_quoted_when_it_has_to_be() {
         ("port.dsp:name", r#"port.dsp:name = "1""#),
         ("text-color", r#"text-color = "1""#),
         ("_private", r#"_private = "1""#),
-        // Reserved words, and anything the lexer would not read as one word.
         ("is", r#""is" = "1""#),
         ("AND", r#""AND" = "1""#),
         ("two words", r#""two words" = "1""#),
@@ -268,8 +244,6 @@ fn a_rule_answers_for_the_properties_of_one_object() {
         (r#"node.name = "Chrome" or port.name = "output_FL""#, true),
         (r#"true"#, true),
         (r#"false"#, false),
-        // An absent property is not an empty one, and a negation is exactly the
-        // negation: neither comparison holds, so both denials do.
         (r#"object.path = """#, false),
         (r#"object.path is set"#, false),
         (r#"object.path != "anything""#, true),
@@ -312,7 +286,6 @@ fn the_stored_form_is_the_tree_written_as_json() {
         )
     );
 
-    // An empty group is the tag alone, and reads back as the constant it is.
     assert_eq!(Rule::always().to_json().unwrap(), r#"{"type":"all"}"#);
     assert_eq!(Rule::never().to_json().unwrap(), r#"{"type":"any"}"#);
 
@@ -326,8 +299,6 @@ fn the_stored_form_is_the_tree_written_as_json() {
 
 #[test]
 fn a_stored_tree_is_normalized_on_the_way_in() {
-    // Nothing this module writes looks like this, but a column holds whatever
-    // was written to it, and a group of one is the rule it holds.
     let json = concat!(
         r#"{"type":"all","rules":[{"type":"all","rules":["#,
         r#"{"type":"eq","property":"a","value":"1"}]}]}"#,
@@ -338,7 +309,6 @@ fn a_stored_tree_is_normalized_on_the_way_in() {
     assert_eq!(rule, Rule::equals("a", "1"));
     assert_eq!(rule.to_string(), r#"a = "1""#);
 
-    // Double negation is a spelling, so it does not survive either.
     let json = concat!(
         r#"{"type":"not","rule":{"type":"not","rule":"#,
         r#"{"type":"set","property":"a"}}}"#,
@@ -349,21 +319,15 @@ fn a_stored_tree_is_normalized_on_the_way_in() {
 
 #[test]
 fn a_stored_rule_that_cannot_be_read_is_an_error_rather_than_a_rule_that_matches() {
-    // A pattern is compiled as it is decoded, so a column holding a regular
-    // expression this build cannot compile fails the load rather than quietly
-    // becoming a rule that matches nothing.
     let json = r#"{"type":"match","property":"a","pattern":"["}"#;
     assert!(Rule::from_json(json).is_err());
 
-    // A rule of a kind this build does not know is not a rule.
     let json = r#"{"type":"unknown","property":"a"}"#;
     assert!(Rule::from_json(json).is_err());
 }
 
 #[test]
 fn an_error_names_the_text_it_is_about() {
-    // Each case in its own scope: the helper and the error it answers with want
-    // the same name, and a `let` would take it from the next case.
     {
         let input = r#"a ~ "[""#;
         let found = error(input);

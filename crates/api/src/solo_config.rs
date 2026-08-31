@@ -112,15 +112,9 @@ impl Default for SoloConfig {
     #[inline]
     fn default() -> Self {
         Self {
-            // The finished signal as it leaves the strip, matching every other
-            // insertion default in livemix: a solo answers "what does this sound
-            // like in the mix" until it is asked to answer something else.
             insertion: Insertion::PostFaderEffects,
             mode: SoloMode::Auto,
             ignores_mute: true,
-            // Full silence: what a monitor did to its own mix, and what an
-            // un-soloed strip did to itself, before either could be told
-            // otherwise.
             dim_db: Self::MIN_DIM_DB,
             exclusive: false,
             level_db: 0.0,
@@ -164,10 +158,6 @@ impl SoloConfig {
 
         let defaults = Self::default();
 
-        // A point this build does not recognize is not a reason to refuse the
-        // whole setting: solo still has to work, so it falls back to the
-        // default tap exactly as an unwritten value does. The mode is read the
-        // same way, and for the same reason.
         let insertion = stored
             .insertion
             .as_deref()
@@ -281,15 +271,9 @@ mod tests {
         let older = format!(r#"{{"version":{VERSION},"insertion":"post"}}"#);
         let read = SoloConfig::decode(&stored(&older)).unwrap();
 
-        // Solo worked out of the box or not at all, depending on whether
-        // anything was a monitor; `Auto` is that, decided rather than suffered.
         assert_eq!(read.mode, SoloMode::Auto);
-        // A monitor replaced its mix outright, so the un-soloed material was
-        // all the way down.
         assert_eq!(read.dim_db, SoloConfig::MIN_DIM_DB);
-        // Solos summed.
         assert!(!read.exclusive);
-        // The cue was handed over untrimmed.
         assert_eq!(read.level_db, 0.0);
     }
 
@@ -299,16 +283,12 @@ mod tests {
         assert_eq!(SoloConfig::decode(&stored(&ahead)), None);
         assert_eq!(SoloConfig::decode(&stored("null")), None);
 
-        // A payload of the right version naming a point this build has never
-        // heard of still yields a working solo.
         let unknown = format!(r#"{{"version":{VERSION},"insertion":"sidechain"}}"#);
         assert_eq!(
             SoloConfig::decode(&stored(&unknown)),
             Some(SoloConfig::default())
         );
 
-        // And the same for a mode: a build that gains one has to be readable by
-        // a build that has not, or a downgrade silences solo outright.
         let unknown = format!(r#"{{"version":{VERSION},"insertion":"post-fx","mode":"afl"}}"#);
         assert_eq!(
             SoloConfig::decode(&stored(&unknown)),

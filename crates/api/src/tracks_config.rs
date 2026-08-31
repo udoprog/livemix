@@ -163,8 +163,6 @@ impl TracksConfig {
 
     /// How far apart the grid lines actually are.
     pub fn grid(&self) -> f64 {
-        // A tempo says how far apart the lines are in beats, which is the same
-        // question answered in the other unit; see `TracksConfig::tempo`.
         if let Some(tempo) = &self.tempo {
             return tempo.beat();
         }
@@ -211,9 +209,6 @@ impl TracksConfig {
     pub fn encode(&self) -> Option<Value> {
         crate::value_of(&Stored {
             version: VERSION,
-            // A path with no text form is dropped rather than refusing the whole
-            // envelope: every other setting in the row is still worth keeping,
-            // and a directory nobody can spell is one nobody chose here.
             directory: self
                 .directory
                 .as_deref()
@@ -253,7 +248,6 @@ mod tests {
     /// would be the one thing on screen disagreeing with the person reading it.
     #[test]
     fn a_moment_is_read_as_a_bar_and_a_beat() {
-        // Four four at 120: half a second to the beat, two seconds to the bar.
         let tempo = Tempo {
             bpm: 120.0,
             beats: 4,
@@ -268,9 +262,6 @@ mod tests {
         assert_eq!(tempo.at(9.0), (5, 3));
         assert_eq!(tempo.label(9.0), "5.3");
 
-        // **The unit is honoured.** At the same tempo in 6/8 the beat is a
-        // quaver, which is half what it is in 6/4 — taking the lower number as
-        // read is how a grid comes out at twice the spacing somebody asked for.
         let eight = Tempo {
             bpm: 120.0,
             beats: 6,
@@ -280,14 +271,8 @@ mod tests {
         assert_eq!(eight.beat(), 0.25);
         assert_eq!(eight.at(1.5), (2, 1), "six quavers to the bar");
 
-        // Rounded rather than truncated: every line this labels is a whole
-        // number of beats from the start, and the arithmetic that put it there
-        // is floating point, so a downbeat arriving a hair under would otherwise
-        // print as the beat before it.
         assert_eq!(tempo.at(2.0 - 1e-9), (2, 1));
 
-        // Nonsense in, something readable out: a ruler with no numbers on it is
-        // worse than one showing the start.
         assert_eq!(tempo.at(f64::NAN), (1, 1));
         assert_eq!(tempo.at(-5.0), (1, 1));
     }
@@ -346,8 +331,6 @@ mod tests {
     /// chose rather than restating what livemix does anyway.
     #[test]
     fn the_default_focus_is_not_written_down() {
-        // Asserted on the JSON rather than on the value, because the whole of
-        // what `skip_encoding_if` is for is what the *row* ends up holding.
         let payload = json(&TracksConfig::default());
         assert!(!payload.contains("zoom-focus"), "{payload}");
 
@@ -371,14 +354,11 @@ mod tests {
             .grid()
         };
 
-        // Not one of `GRIDS`, and kept exactly.
         assert_eq!(of(0.75), 0.75);
 
         assert_eq!(of(1e-9), TracksConfig::MIN_GRID);
         assert_eq!(of(1e9), TracksConfig::MAX_GRID);
 
-        // Zero is *no grid* rather than the finest one there is, which is what
-        // `has_grid` answers; the spacing it would come back to is the default.
         assert!(
             !TracksConfig {
                 grid: Some(0.0),
@@ -390,8 +370,6 @@ mod tests {
         assert_eq!(of(0.0), TracksConfig::DEFAULT_GRID);
         assert_eq!(of(f64::NAN), TracksConfig::DEFAULT_GRID);
 
-        // A tempo answers the same question in the other unit, so it wins
-        // outright; see `TracksConfig::grid`.
         assert_eq!(
             TracksConfig {
                 grid: Some(0.75),

@@ -1,38 +1,4 @@
 //! One controller, as the desk holds it.
-//!
-//! # Three links, and this is the third
-//!
-//! An external MIDI port is found by a [`Rule`](crate::Rule); a rule is written
-//! on an ordinary MIDI port of the desk; and that port is **connected** to a
-//! controller, which is the controller itself. The first two links existed before
-//! this did, and between them they could say what a port listens to and nothing
-//! about what the thing on the other end *is*.
-//!
-//! # A port is a control port because a connection says so
-//!
-//! There is no flag on a port. A port named by no connection is an ordinary
-//! MIDI channel, and one named by a connection is a controller's — which is one
-//! fact in one place rather than a switch and an association that can disagree.
-//!
-//! # A controller is not its ports
-//!
-//! Everything a person says about a controller is said about the whole: what it is
-//! called, what colour it is, whether it is shared, where it sits in their own
-//! order. Said per port instead, each is repeated as many times as the controller
-//! has endpoints and is free to disagree with itself.
-//!
-//! # The protocol is on the connection, not on the controller
-//!
-//! Deliberately, and it was chosen knowing what it allows: one controller may
-//! hear one port as raw MIDI and another as MCU. So the protocol lives on
-//! [`Connection`], and a controller carries none.
-//!
-//! # Which side a connection is on is not stored
-//!
-//! It follows from the port's direction — an input is one of the controller's
-//! **controls**, an output one of its **feedbacks** — and a port's direction is
-//! fixed when it is made. Storing the side as well would be a second answer to
-//! a settled question, and the only thing a second answer can do is disagree.
 
 use musli::{Decode, Encode};
 
@@ -199,11 +165,6 @@ impl Controller {
             return None;
         }
 
-        // **A port this build cannot read is dropped, rather than taking the
-        // controller with it.** A controller that lost the identifier of a port is
-        // still that controller -- the reconcile pass makes it another and it is
-        // whole again -- where one that vanished is a name, a colour and an
-        // arrangement nobody can get back.
         Some(Self {
             name: stored.name.map(str::to_owned),
             color: stored.color,
@@ -293,8 +254,6 @@ mod tests {
         assert_eq!(held.side(Direction::Input), Some(PortId::new(0x1f)));
         assert_eq!(held.side(Direction::Output), Some(PortId::new(0x2c)));
 
-        // A controller with no feedback has nothing on that side, which is what
-        // makes it an input port and not also an output one.
         let deaf = Controller {
             feedback: false,
             mouth: None,
@@ -353,10 +312,6 @@ mod tests {
     fn a_controller_with_no_protocol_is_raw() {
         assert_eq!(MidiProtocol::default(), MidiProtocol::Raw);
 
-        // Written as the text a `PortId` actually prints as, which is URL-safe
-        // base64 rather than a decimal: a hand-written number does not parse,
-        // and a port that does not parse is dropped — so the row would have
-        // arrived without one and this would have proven nothing.
         let port = PortId::new(0x1f).to_string();
 
         let value = crate::value_of(&Stored {

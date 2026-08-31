@@ -83,11 +83,6 @@ pub use self::control::{
     StripControl, TrackControl,
 };
 
-// **The MIDI vocabulary lives in its own crate**, and is restated here because
-// this is where the rest of the desk reads its shared types from. What moved is
-// everything that is an argument about bytes rather than a wire type: the
-// message reader, the Mackie Control assignment, and what a mixer does with a
-// number once it has one. `midi::` is the same items by their own name.
 pub use midi::display as mcu_display;
 pub use midi::mcu::{self, McuControl, McuGroup, McuKind};
 pub use midi::{Grip, MidiMode, MidiRange, Takeover, binding as midi_binding};
@@ -519,10 +514,6 @@ api::define! {
         type Response<'de> = Empty;
     }
 
-    // Recording tracks. Appended rather than filed beside the requests they
-    // resemble: wire identifiers are allocated in declaration order, so inserting
-    // one would renumber every endpoint below it.
-
     pub type AddTrack;
     impl Endpoint for AddTrack {
         impl Request for AddTrackRequest;
@@ -688,8 +679,6 @@ api::define! {
         impl Event for SpectraBody;
     }
 
-    // Appended at the very end, for the reason spelled out above the tracks block.
-
     pub type OpenLogs;
     impl Endpoint for OpenLogs {
         impl Request for OpenLogsRequest;
@@ -719,10 +708,6 @@ api::define! {
         impl Request for ClearControllerStateRequest;
         type Response<'de> = Empty;
     }
-
-    // The takes the reaping pass has set aside, and the two ways to be rid of
-    // them for good. Appended, for the reason spelled out above the tracks
-    // block.
 
     pub type RetiredTakes;
     impl Endpoint for RetiredTakes {
@@ -768,8 +753,6 @@ macro_rules! id {
             {
                 type Encode = Self;
 
-                // `TypeId::of` is not const, so the bitwise fast path cannot be
-                // claimed even for the binary side that would qualify.
                 const IS_BITWISE_ENCODE: bool = false;
 
                 #[inline]
@@ -887,10 +870,6 @@ macro_rules! id {
                     use ::base64::Engine as _;
                     let mut bytes = [0u8; 8];
 
-                    // Exactly eight bytes, or it is not an identifier:
-                    // `decode_slice` fills what it can and leaves the rest zeroed,
-                    // so a short string would decode to a valid identifier that is
-                    // not the one written down.
                     let written = ::base64::engine::general_purpose::URL_SAFE_NO_PAD
                         .decode_slice(s.as_bytes(), &mut bytes)?;
 
@@ -1041,13 +1020,10 @@ impl FromStr for RawId {
     type Err = ParseRawIdError;
 
     fn from_str(input: &str) -> Result<Self, Self::Err> {
-        // The prefix is required rather than merely allowed, or an all-digit hex
-        // identifier would read as an index.
         let Some(hex) = input.strip_prefix("0x") else {
             return Err(ParseRawIdError::MissingPrefix);
         };
 
-        // Lower case only, so two keys naming the same thing compare equal as text.
         if hex.is_empty() || hex.bytes().any(|b| b.is_ascii_uppercase()) {
             return Err(ParseRawIdError::InvalidId);
         }
@@ -2076,8 +2052,6 @@ impl FromStr for Insertion {
             "pre-fx" => Ok(Insertion::PreFaderEffects),
             "post" => Ok(Insertion::PostFader),
             "post-fx" => Ok(Insertion::PostFaderEffects),
-            // The sentinel is what [`Insertion::short`] writes, so it has to read
-            // back rather than fail the load.
             "unknown" => Ok(Insertion::Unknown),
             _ => Err(()),
         }
@@ -2611,8 +2585,6 @@ impl ::sqll::FromColumn<'_> for Polarity {
     #[inline]
     fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
         let value = i64::from_column(stmt, index)?;
-        // A value that does not fit is a corrupt row rather than a reason to
-        // fail the load; it decodes to inverting nothing.
         Ok(Self(u32::try_from(value).unwrap_or(0)))
     }
 }
@@ -2701,9 +2673,6 @@ impl ChannelMap {
             let mut t = 0;
 
             while t < to && t < MAX_CHANNELS {
-                // A mono source reaches every destination channel; a wider one
-                // is summed down when the destination is mono; otherwise the
-                // channels line up one to one.
                 let mapped = if from == 1 || to == 1 { true } else { f == t };
 
                 if mapped && let Some(bit) = Self::bit(f, t) {
@@ -2743,19 +2712,11 @@ impl ChannelMap {
 
     /// **Whether any of the assignments one crosspoint covers is made**, which
     /// is what draws it as connected.
-    ///
-    /// `from` and `to` are which channel of each end the crosspoint names, and
-    /// `None` is the whole of an end that has not been opened out.
     pub fn covers(self, from: Option<usize>, to: Option<usize>, widths: (usize, usize)) -> bool {
         cross_span(from, widths.0).any(|f| cross_span(to, widths.1).any(|t| self.get(f, t)))
     }
 
     /// One crosspoint's rectangle of assignments, written on or off.
-    ///
-    /// Turning a crossing *on* writes only the assignments the natural fold
-    /// would make, where the rectangle has a fold to speak of: pressing the
-    /// whole of a stereo pair against a stereo bus means left to left and right
-    /// to right, not everything to everything.
     pub fn crossed(
         self,
         from: Option<usize>,
@@ -2779,12 +2740,6 @@ impl ChannelMap {
 
     /// **The map a press on one crosspoint writes**, read against what that
     /// route is delivering now.
-    ///
-    /// Both ends whole makes the crosspoint the whole route, and then the answer
-    /// is [`ChannelMap::AUTO`] rather than the fold written out: `AUTO` *is* the
-    /// fold and is also unset, so a port widened later routes its new channel,
-    /// where an explicit map would leave it silent. [`ChannelMap::NONE`] the
-    /// other way, since off here is a chosen zero as it is everywhere else.
     pub fn toggled(self, from: Option<usize>, to: Option<usize>, widths: (usize, usize)) -> Self {
         let on = !self.covers(from, to, widths);
 
@@ -2827,8 +2782,6 @@ impl ::sqll::FromColumn<'_> for ChannelMap {
     #[inline]
     fn from_column(stmt: &::sqll::Statement, index: ::sqll::ty::Integer) -> ::sqll::Result<Self> {
         let value = i64::from_column(stmt, index)?;
-        // A value that does not fit is a corrupt row rather than a reason to
-        // fail the load; it decodes to the automatic map.
         Ok(Self(u16::try_from(value).unwrap_or(0)))
     }
 }
@@ -3286,9 +3239,6 @@ impl Style {
             _ => return false,
         };
 
-        // A colour is stored as the text it prints as, which is exactly what
-        // `Color`'s own `Text` decoder reads; one that will not parse leaves
-        // what is there, like any other value of the wrong shape.
         match value.decode::<Color>() {
             Some(color) if color != *target => {
                 *target = color;
@@ -3306,23 +3256,8 @@ impl Style {
         /// Where the run starts, which is 199°.
         const FIRST: f64 = 199.0 / 360.0;
 
-        // **Stepped in integers, and that is the whole of this.** The step was
-        // `(seed as f64) * GOLDEN`, worked out in floating point — which is
-        // exact for the first handful of small seeds and for nothing else. A
-        // seed is as often as not an identifier with every bit set: the product
-        // is then around 1e19, where a double's steps are a thousand apart and
-        // there is no fractional part left to keep. So `fract()` was *zero*, and
-        // zero is hue zero: every port added to a running desk came out the same
-        // red, however random the identifier it was seeded off.
-        //
-        // Wrapping multiplication is what a golden step means anyway — the
-        // fraction of a turn is what falls off the top, and the whole turns
-        // dropped are the ones the `fract()` was there to drop.
         let turn = seed.wrapping_mul(GOLDEN);
 
-        // The top fifty-three bits of it as a fraction of a whole turn, that
-        // being every bit a double can hold exactly; what is left below them is
-        // worth a ten-thousandth of a degree.
         let turn = (turn >> 11) as f64 / (1u64 << 53) as f64;
 
         Style::of_hue((FIRST + turn).fract() as f32 * 360.0)
@@ -3370,8 +3305,6 @@ impl fmt::Display for PortStyle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Style { color, text_color } = self.0;
 
-        // A colour that was never chosen is left unsaid, so the stylesheet's `var()`
-        // fallback decides what an unstyled band looks like.
         if color != Color::EMPTY {
             write!(f, "--port-color: {color};")?;
         }
@@ -3414,9 +3347,6 @@ impl fmt::Display for IconStyle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Style { text_color, .. } = self.0;
 
-        // Unlike a port's band, an unchosen icon colour is said, as `currentColor`:
-        // custom properties inherit, so a glyph would otherwise take a colour
-        // chosen for its container.
         if text_color != Color::EMPTY {
             write!(f, "--icon-color: {text_color};")
         } else {
@@ -3457,8 +3387,6 @@ impl Color {
     }
 
     /// Returns the red component of the color.
-    // The shift by zero is the first row of a table of four accessors that differ
-    // only in their offset.
     #[allow(clippy::identity_op)]
     #[inline]
     pub fn red(&self) -> u8 {
@@ -3490,8 +3418,6 @@ impl Color {
         let saturation = saturation.clamp(0.0, 1.0);
         let lightness = lightness.clamp(0.0, 1.0);
 
-        // The usual reading of HSL: a chroma from the lightness, a middle value
-        // placing it in a sixth of the wheel, and a lift to the lightness asked for.
         let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
         let sixth = hue / 60.0;
         let middle = chroma * (1.0 - (sixth % 2.0 - 1.0).abs());
@@ -3503,7 +3429,6 @@ impl Color {
             2 => (0.0, chroma, middle),
             3 => (0.0, middle, chroma),
             4 => (middle, 0.0, chroma),
-            // Five, and six only where the hue landed exactly on the wrap.
             _ => (chroma, 0.0, middle),
         };
 
@@ -3538,9 +3463,6 @@ impl FromStr for Color {
         let Some(rest) = s.strip_prefix('#') else {
             return Err(ParseColorError);
         };
-
-        // Parse hex color codes like rgb, rrggbb, rrggbbaa that is compatible
-        // with css and pack them into a u32.
 
         let r;
         let g;
@@ -3727,8 +3649,6 @@ mod tests {
     /// **The colour rule, which is one rule.**
     #[test]
     fn a_seeded_colour_varies_only_in_its_hue() {
-        // The saturation and the lightness of a colour, read back off it the way
-        // `of_hsl` put them in.
         fn hsl(color: Color) -> (f32, f32) {
             let (r, g, b) = (
                 color.red() as f32 / 255.0,
@@ -3758,13 +3678,10 @@ mod tests {
             assert!((saturation - 0.72).abs() < 0.01, "{saturation}");
             assert!((lightness - 0.68).abs() < 0.01, "{lightness}");
 
-            // One ink on all of them, and opaque.
             assert_eq!(style.text_color, Style::INK);
             assert_eq!(style.color.alpha(), 0xff);
         }
 
-        // And no two of a run land on the same colour, which is what the golden
-        // step is for.
         for (i, a) in styles.iter().enumerate() {
             for b in &styles[i + 1..] {
                 assert_ne!(a.color, b.color);
@@ -3773,14 +3690,6 @@ mod tests {
     }
 
     /// **A seed is usually an identifier, and an identifier fills the word.**
-    ///
-    /// Every port and every bus is coloured off its own random `*Id`, which is
-    /// a full-width `u64` — and the step used to be worked out in floating
-    /// point, where a product of that size has no fraction left to take. So the
-    /// turn came out zero for all of them and every channel anybody added was
-    /// the same red, on a desk whose whole point is that a channel is known by
-    /// its colour. The values here are what such an identifier looks like: bits
-    /// near the top set, and nothing small about them.
     #[test]
     fn identifiers_are_coloured_apart_and_not_all_red() {
         let seeds = [
@@ -3794,7 +3703,6 @@ mod tests {
 
         let styles = seeds.map(Style::seeded);
 
-        // Not one of them is hue zero, which is the colour the fault produced.
         let red = Style::of_hue(0.0);
 
         for (seed, style) in seeds.iter().zip(&styles) {
@@ -3821,8 +3729,6 @@ mod tests {
         assert_eq!(hue(360.0), hue(0.0));
         assert_eq!(hue(-120.0), hue(240.0));
 
-        // No colour at all is a grey at whatever lightness was asked for,
-        // whichever hue it was asked with.
         assert_eq!(
             Color::of_hsl(200.0, 0.0, 0.5),
             Color::new(0x80, 0x80, 0x80, 0xff)
@@ -3844,7 +3750,6 @@ mod tests {
         assert_eq!(SessionItem::of(&mix.key()), Some(mix));
         assert_eq!(SessionItem::of(&surface.key()), Some(surface));
 
-        // And nothing else a session stores answers here.
         for key in [
             ConfigField::Layout.key(),
             ConfigField::Window.key(),
@@ -3883,15 +3788,11 @@ mod tests {
         assert_eq!(health.total(), 0);
         assert!(health.is_clean());
 
-        // It still travels, merges and subtracts like every other counter; it is
-        // only the fault reading that leaves it out.
         let mut merged = health;
         merged.merge(&health);
         assert_eq!(merged.input_inactive, 14);
         assert_eq!(merged.since(&health).input_inactive, 7);
 
-        // And the counter beside it, for the same source once it has delivered
-        // at least one block, is a fault as it always was.
         let stalled = HealthEvent {
             input_xruns: 1,
             ..health
@@ -3911,11 +3812,8 @@ mod tests {
         let back: PortId = musli::json::from_str(&json).expect("and decodes");
         assert_eq!(back, id);
 
-        // Text that is not an identifier is refused rather than read as some
-        // other one; see the `FromStr` this goes through.
         assert!(musli::json::from_str::<PortId>("\"nope\"").is_err());
 
-        // And the binary side still carries the number.
         let bytes = musli::descriptive::to_vec(&id).expect("an identifier encodes");
         let back: PortId = musli::descriptive::from_slice(&bytes).expect("and decodes");
         assert_eq!(back, id);
@@ -3948,8 +3846,6 @@ mod tests {
 
             assert_eq!(back.rule, rule);
 
-            // And the same rule the other way: the opening burst states every link
-            // there is, so one that cannot be read costs the whole of it.
             let event = StateEvent::GraphLinkUpdated(GraphLinkUpdatedEvent {
                 id: GraphLinkId::new(1),
                 port: PortId::new(1),
@@ -3991,14 +3887,10 @@ mod tests {
             Some(Color::new(0x33, 0x66, 0x99, 0xff))
         );
 
-        // The scalars are the same door with the type filled in; the reading is what
-        // survives, since JSON cannot tell `120` from `120.0`.
         let whole = value_from_json("120").expect("a stored number");
         assert_eq!(whole.decode::<i64>(), Some(120));
         assert_eq!(whole.as_f64(), Some(120.0));
 
-        // And a value of the wrong shape reads as an absent row rather than as
-        // a default somebody chose.
         assert_eq!(whole.decode::<Channel>(), None);
     }
 
@@ -4016,8 +3908,6 @@ mod tests {
             );
         }
 
-        // A string of the right length that is not this identifier must not answer
-        // as if it were.
         let a = PortId::new(1).to_string();
         let b = PortId::new(2).to_string();
         assert_ne!(a, b);
@@ -4082,12 +3972,8 @@ mod tests {
     fn reports_identifiers_it_cannot_read() {
         assert_eq!("2a".parse::<RawId>(), Err(ParseRawIdError::MissingPrefix));
         assert_eq!("".parse::<RawId>(), Err(ParseRawIdError::MissingPrefix));
-        // `0x` decodes nothing at all, so it is turned away rather than read as
-        // the empty identifier.
         assert_eq!("0x".parse::<RawId>(), Err(ParseRawIdError::InvalidId));
         assert_eq!("0xzz".parse::<RawId>(), Err(ParseRawIdError::InvalidId));
-        // One identifier, one spelling, so two keys naming the same window compare
-        // equal as text.
         assert_eq!("0x2A".parse::<RawId>(), Err(ParseRawIdError::InvalidId));
         assert_eq!(
             "0x11223344556677889".parse::<RawId>(),
@@ -4110,8 +3996,6 @@ mod tests {
 
     #[test]
     fn insertion_points_are_told_apart_by_their_two_halves() {
-        // Every offered point is a distinct combination, which is what lets a
-        // host offer them one at a time and have exactly one answer.
         let halves = Insertion::ALL.map(|i| (i.is_post_fader(), i.has_effects()));
 
         for (index, half) in halves.iter().enumerate() {
@@ -4158,8 +4042,6 @@ mod tests {
 
     impl super::ChainPlugin for Slot {
         fn plugin_id(&self) -> super::PluginId {
-            // Its name, so a chain written as characters is still addressed by
-            // identifier.
             super::PluginId::new(self.name as u64)
         }
 
@@ -4211,12 +4093,9 @@ mod tests {
             (BOTH, POST, 0),
             (BOTH, POST, 1),
             (TWO_PRE, PRE, 1),
-            // Past the end of the side being aimed at, which is what an add
-            // with no particular gap in mind sends.
             (BOTH, PRE, 9),
             (BOTH, POST, 9),
         ] {
-            // What the server does: insert at the gap, then renumber the run.
             let mut server = chain(spec);
             let destination = super::chain_destination(
                 &server,
@@ -4233,7 +4112,6 @@ mod tests {
             );
             super::renumber_chain(&mut server);
 
-            // What the client does: renumber around a gap it leaves empty.
             let mut client = chain(spec);
             let gap = super::open_chain_gap(&mut client, insertion, position);
 
@@ -4286,8 +4164,6 @@ mod tests {
             "the chain it left is not numbered from zero"
         );
 
-        // Dropped at the head of the post-fader side, which is after the whole
-        // of the pre-fader side in the run the two share.
         assert_eq!(
             destination
                 .iter()
@@ -4371,11 +4247,8 @@ mod tests {
     fn auto_is_distinct_from_an_explicitly_empty_map() {
         let auto = ChannelMap::AUTO;
         assert!(auto.is_auto());
-        // An unset map is not silence: it resolves to the natural fold.
         assert_eq!(routing(auto.resolve(2, 2), 2, 2), vec![vec![0], vec![1]]);
 
-        // Ticking a cell and then unticking it leaves an explicit map that
-        // routes nothing, rather than falling back to the fold.
         let empty = auto.with(0, 0, true).with(0, 0, false);
         assert!(!empty.is_auto());
         assert!(empty.is_empty(2, 2));
@@ -4387,10 +4260,8 @@ mod tests {
     fn assignments_round_trip_and_are_independent() {
         let map = ChannelMap::AUTO.with(0, 1, true).with(1, 0, true);
 
-        // A swapped stereo pair: left feeds right and right feeds left.
         assert_eq!(routing(map, 2, 2), vec![vec![1], vec![0]]);
 
-        // Clearing one assignment leaves the other alone.
         let map = map.with(1, 0, false);
         assert_eq!(routing(map, 2, 2), vec![Vec::new(), vec![0]]);
     }
@@ -4479,9 +4350,6 @@ mod tests {
         );
         assert_eq!(peak_bucket(PEAK_BUCKET * 2), PEAK_BUCKET * 2);
 
-        // Bounded by what is kept rather than running off the top, and every
-        // answer is a level: a bucket that is not `PEAK_BUCKET << n` is one no
-        // stored summary has.
         assert_eq!(peak_level(u32::MAX), PEAK_LEVELS - 1);
 
         for want in [1u32, 63, 64, 65, 1_000, 100_000, u32::MAX] {

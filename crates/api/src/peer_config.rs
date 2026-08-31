@@ -1,25 +1,5 @@
 //! What this machine calls itself to another livemix, and what another one has
 //! to present to be let in.
-//!
-//! # Why it is not part of [`ServerConfig`](crate::ServerConfig)
-//!
-//! That row is *where livemix listens*, which is applied once at startup and
-//! never again. This is *who is allowed to arrive*, which is checked on every
-//! connection and can be changed while the desk is running. Sharing a row would
-//! mean a key that could not be rolled without a restart, for no reason beyond
-//! the two both being about the network.
-//!
-//! # What the key is, and is not
-//!
-//! It stops the wrong mixer joining by accident, and it stops a stray process on
-//! the network feeding you signal. It does **not** protect a link crossing an
-//! untrusted network: it travels in the clear, because a box on a stage has no
-//! hostname and nothing to get a certificate for, and a design that required one
-//! would be a design people work around by not using it.
-//!
-//! That has to be said wherever it is shown, too. A credential trusted for more
-//! than it is worth is worse than no credential, because nobody puts a lock on a
-//! door they know is open.
 
 use musli::{Decode, Encode};
 
@@ -132,10 +112,6 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 pub fn generate_key() -> String {
     use base64::Engine as _;
 
-    // Filled a word at a time through the same `random()` every identifier in
-    // this crate is made with, rather than by reaching for a second corner of
-    // `rand`: one source of randomness, and one thing to look at if it is ever
-    // the wrong one.
     let mut bytes = [0u8; KEY_BYTES];
 
     for chunk in bytes.chunks_mut(8) {

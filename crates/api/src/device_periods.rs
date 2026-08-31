@@ -1,36 +1,5 @@
 //! What each device livemix opens is asked to run at, where a backend opens its
 //! own.
-//!
-//! # Why this is not a field of [`GraphConfig`]
-//!
-//! **The cycle length is not per device and cannot be.** The mixer runs one
-//! block per cycle, and its length is a setting of the desk's — one number,
-//! however many devices are open, the one the toolbar shows and latency is
-//! measured in, and what the endpoint the clock is taken from answers only
-//! when the setting is `Auto`. That is [`GraphConfig::quantum`] and it stays
-//! there.
-//!
-//! **Every other endpoint's period is separately real.** A capture endpoint
-//! hands over packets of its own size into a FIFO that is drift-resampled
-//! against the clock, and that packet size is what its share of the latency is
-//! made of. Two devices genuinely differ — a machine's built-in microphone and
-//! the interface somebody plugged in report different minimums, different
-//! maximums and different fundamentals — and until this, livemix asked them all
-//! for the same number and let each land where it landed.
-//!
-//! So: one desk buffer size, plus an optional override per device for the rest.
-//! A map rather than a field, in a row of its own rather than in the desk's
-//! envelope, because it is as long as the machine's device count and changing
-//! one device's answer must not rewrite the desk's.
-//!
-//! # Meaningless where the quantum is negotiated
-//!
-//! Under [`QuantumControl::Negotiated`](crate::QuantumControl::Negotiated) there
-//! is one graph quantum and every device on the machine runs to it: there is
-//! nowhere to put a second answer, and a stored one would describe nothing. The
-//! row is still read on such a machine rather than discarded — the same setting
-//! made on one desk has to survive being read on another, which is the rule the
-//! backend and the buffer size already follow.
 
 use std::collections::BTreeMap;
 
@@ -139,9 +108,6 @@ mod tests {
     fn what_was_asked_of_each_device_survives_the_round_trip() {
         let mut periods = DevicePeriods::default();
         periods.set("{0.0.1.00000000}.{aaaa}", Some(480));
-        // Spelled by the one function that spells it, rather than copied: a
-        // copy here once said `-loopback`, and nothing caught it because
-        // nothing outside the backend knew the spelling.
         periods.set(
             &crate::graph::loopback_name("{0.0.0.00000000}.{bbbb}"),
             Some(144),
@@ -178,8 +144,6 @@ mod tests {
         assert_eq!(periods.get("tiny"), Some(api_min()));
         assert_eq!(periods.get("huge"), Some(api_max()));
 
-        // And on the way back in, so a row written by a build with wider bounds
-        // is not taken at its word.
         let payload = stored(&format!(
             r#"{{"version":{VERSION},"periods":{{"tiny":1,"huge":1000000}}}}"#
         ));
@@ -199,9 +163,6 @@ mod tests {
         let read = DevicePeriods::decode(&payload).expect("a payload this build reads");
         assert!(read.is_empty());
 
-        // And the other way: nothing set writes the field out at all, so the
-        // row an untouched livemix leaves behind is the one above rather than an
-        // empty object somebody has to read past.
         let written = DevicePeriods::default()
             .encode()
             .and_then(|value| crate::ValueExt::to_json(&value))

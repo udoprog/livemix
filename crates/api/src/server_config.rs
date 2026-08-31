@@ -1,16 +1,4 @@
 //! Where livemix listens, and how a browser is meant to find it there.
-//!
-//! Like [`GraphConfig`](crate::GraphConfig) and unlike everything else stored as a
-//! JSON payload, this is not a preference about how something is drawn: the server
-//! acts on it, so both ends read the same envelope out of the `server` config row.
-//!
-//! The address is applied while livemix runs. Moving a listening socket sounds
-//! like letting go of the address the asking browser is connected through, and is
-//! not: a listening socket is only how a connection was made, and closing it does
-//! not touch anything already accepted. See `livemix::web::moving`. An address
-//! that cannot be bound leaves livemix on the one it was serving, which
-//! [`ServerEvent::binding`](crate::ServerEvent::binding) tells apart from a change
-//! that took.
 
 use std::fmt;
 use std::net::IpAddr;
@@ -129,8 +117,6 @@ impl Bind {
 /// what is stored, what is typed and what is logged are one spelling.
 impl fmt::Display for Bind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // An IPv6 literal is bracketed, because the colons in it are otherwise
-        // indistinguishable from the one before the port.
         if self.host.contains(':') {
             write!(f, "[{}]:{}", self.host, self.port)
         } else {
@@ -155,9 +141,6 @@ impl FromStr for Bind {
     type Err = ParseBindError;
 
     fn from_str(input: &str) -> Result<Self, Self::Err> {
-        // The bracketed form is read first and by its brackets, because the
-        // rule below (split at the last colon) is exactly wrong for an IPv6
-        // literal, whose last colon is inside the address.
         let (host, port) = if let Some(rest) = input.strip_prefix('[') {
             let (host, rest) = rest.split_once(']').ok_or(ParseBindError)?;
             (host, rest.strip_prefix(':').ok_or(ParseBindError)?)
@@ -218,9 +201,6 @@ mod tests {
             Some(None)
         );
 
-        // And the other half of the same rule: saying nothing writes nothing, so
-        // the row a default-level server leaves behind has no level in it to be
-        // read back as a decision.
         let quiet = ServerConfig {
             level: None,
             ..ServerConfig::default()
@@ -240,13 +220,7 @@ mod tests {
             ServerConfig::decode(&stored(&payload)),
             Some(ServerConfig {
                 bind: None,
-                // A machine nobody said was a satellite mixes, which is what
-                // livemix is: the other answer would be an upgrade turning a
-                // desk into a bridge without anybody asking.
                 satellite: false,
-                // And one nobody set a level on logs however it was launched,
-                // for the same reason: an upgrade must not quietly decide what
-                // a run writes down.
                 level: None,
             })
         );

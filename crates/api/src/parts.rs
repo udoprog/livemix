@@ -1,13 +1,4 @@
 //! What a take plays, and the edits that change it.
-//!
-//! **One implementation, used from both sides.** The browser applies an edit the
-//! moment a hand finishes it and the desk applies the same edit when it hears
-//! about it, so the two have to agree about what a resize or a cut *means* down
-//! to the frame. Written twice they would agree until one of them was changed;
-//! written here they cannot disagree at all.
-//!
-//! See [`SnippetPart`] for what a part is, and [`crate::FadeShape`] for what its
-//! level does.
 
 use crate::SnippetPart;
 
@@ -34,9 +25,6 @@ pub fn whole(recording_id: crate::RecordingId, offset: u64, len: u64) -> Snippet
 }
 
 /// **How long a take is**: how far its longest part reaches.
-///
-/// Derived rather than stored beside the parts, because a stored length is one
-/// that can disagree with them - and every edit here moves parts about.
 #[inline]
 pub fn len(parts: &[SnippetPart]) -> u64 {
     parts.iter().map(SnippetPart::end).max().unwrap_or(0)
@@ -44,10 +32,6 @@ pub fn len(parts: &[SnippetPart]) -> u64 {
 
 /// **Where two parts cross**, as `(the later part, from, to)` in frames from the
 /// take's start, one for every seam that overlaps.
-///
-/// The crossfade *is* the overlap, so this is read off the parts rather than
-/// stored: a seam whose parts have been pulled apart answers nothing, which is
-/// what makes a gap a gap rather than a crossfade of zero length.
 pub fn crossings(parts: &[SnippetPart]) -> impl Iterator<Item = (usize, u64, u64)> + '_ {
     parts.windows(2).enumerate().filter_map(|(at, pair)| {
         let [before, after] = pair else {
@@ -59,11 +43,6 @@ pub fn crossings(parts: &[SnippetPart]) -> impl Iterator<Item = (usize, u64, u64
 }
 
 /// **What the take plays, moved and trimmed as one.**
-///
-/// The head part gives up or takes back frames of its own recording, and every
-/// part after it is carried by the same amount so that a crossfade in the middle
-/// keeps its overlap. The tail part then reaches exactly as far as the take now
-/// does.
 pub fn set_stretch(parts: &mut [SnippetPart], offset: u64, len: u64) {
     let one = parts.len() == 1;
 
@@ -77,7 +56,6 @@ pub fn set_stretch(parts: &mut [SnippetPart], offset: u64, len: u64) {
     let forward = offset.saturating_sub(was);
     let back = was.saturating_sub(offset);
 
-    // One part is the ordinary take, and then this is the whole of its stretch.
     if one {
         first.len = len;
         return;
@@ -96,15 +74,6 @@ pub fn set_stretch(parts: &mut [SnippetPart], offset: u64, len: u64) {
 
 /// **Divide what a take plays at `at` frames from its start**, leaving the head
 /// in `parts` and answering what the tail plays.
-///
-/// A part the cut falls inside is divided; the parts either side go whole to one
-/// half or the other. So a razor through a crossfade leaves the crossfade on
-/// whichever side still holds both of its parts.
-///
-/// **The cut is a hard edge.** The head gives up its closing fade and the tail
-/// its opening one: a fade is a way of arriving at or leaving audio, and there
-/// is none at a cut - what is on the other side is the same waveform, sample for
-/// sample.
 pub fn split(parts: &mut Vec<SnippetPart>, at: u64) -> Vec<SnippetPart> {
     let mut head = Vec::new();
     let mut tail = Vec::new();
@@ -207,7 +176,6 @@ mod tests {
     fn a_cut_past_a_crossfade_leaves_it_whole() {
         let mut parts = vec![part(0, 0, 1_000), part(800, 0, 1_000)];
 
-        // Well past the overlap, which ends at 1000.
         let tail = split(&mut parts, 1_500);
 
         assert_eq!(parts.len(), 2, "both parts of the crossing stayed");
@@ -222,10 +190,6 @@ mod tests {
     /// because the cut falls inside both: over the overlap the take is playing
     /// two recordings at once, so each side of the razor carries on playing the
     /// piece of each that is on its side.
-    ///
-    /// Neither side keeps a fade at the cut itself. What is on the other side is
-    /// the same pair of waveforms, sample for sample, and a fade there would be
-    /// fading out of audio that continues.
     #[test]
     fn a_cut_through_a_crossfade_divides_both_parts() {
         let mut parts = vec![part(0, 0, 1_000), part(800, 0, 1_000)];
@@ -240,8 +204,6 @@ mod tests {
         assert_eq!(parts[0].fade_out, 0, "the cut is a hard edge");
         assert_eq!(parts[1].fade_out, 0);
 
-        // And what is left of the crossing on the head's side is the 100 frames
-        // of it that were before the cut.
         assert_eq!(crossings(&parts).count(), 1);
 
         assert_eq!(tail.len(), 2, "and the tail keeps the rest of each");

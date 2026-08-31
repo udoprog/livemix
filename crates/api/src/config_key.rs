@@ -71,10 +71,6 @@ impl ConfigKey {
     pub fn as_slice(&self) -> &[ConfigSegment] {
         let initialised = &self.segments[..self.len];
 
-        // SAFETY: `len` only ever advances past an entry that has just been
-        // written, and never past `MAX_SEGMENTS`, so every entry below it is
-        // initialised. `MaybeUninit<T>` is guaranteed to have the same layout as
-        // `T`, so the initialised prefix is a valid `[ConfigSegment]`.
         unsafe { &*(initialised as *const [MaybeUninit<ConfigSegment>] as *const [ConfigSegment]) }
     }
 
@@ -415,10 +411,6 @@ impl<'a> Lexer<'a> {
 
                 let word = &self.input[start..self.at];
 
-                // Three things a word can be, told apart by how it begins and
-                // nothing else. `0x` is an identifier, all digits is an index,
-                // and anything else names a field: no field begins with a
-                // digit, so none of the three can be read as another.
                 if word.starts_with("0x") {
                     let id = word.parse().map_err(|error| {
                         ParseConfigKeyError::new(start, ConfigKeyErrorKind::InvalidId(error))
@@ -521,8 +513,6 @@ impl<'a> Parser<'a> {
     fn index(&mut self) -> Result<(), ParseConfigKeyError> {
         let token = self.next_or(ConfigKeyErrorKind::ExpectedIndex)?;
 
-        // The one operator addresses a member either way: by where it sits, or
-        // by what it is called.
         let segment = match token.kind {
             TokenKind::Index(index) => ConfigSegment::Index(index),
             TokenKind::Id(id) => ConfigSegment::Id(id),
@@ -593,7 +583,6 @@ mod tests {
         let key = "band[0].gain".parse::<ConfigKey>().unwrap();
         let copied = key;
 
-        // Both are usable afterwards, which is only true of a `Copy` type.
         assert_eq!(key, copied);
         assert_eq!(key.to_string(), copied.to_string());
     }
@@ -680,9 +669,6 @@ mod tests {
             ]
         );
 
-        // The kind is not part of the key, so the same number written against
-        // two kinds of thing is the same segment. What it names is decided by
-        // what the key is a path into.
         assert_eq!(RawId::from(BusId::new(1)), RawId::from(PortId::new(1)));
     }
 
@@ -698,9 +684,6 @@ mod tests {
         assert_eq!(id.as_slice()[1], ConfigSegment::Id(RawId::new(16)));
         assert_ne!(index, id);
 
-        // Whitespace around it is insignificant, as it is around an index; the
-        // prefix is part of the word, so inside it there is none to be
-        // insignificant.
         let key = " band [ 0x2a ] ".parse::<ConfigKey>().unwrap();
         assert_eq!(key.to_string(), "band[0x2a]");
     }
@@ -710,8 +693,6 @@ mod tests {
         let cases = [
             ("band[0x]", ParseRawIdError::InvalidId),
             ("band[0xzz]", ParseRawIdError::InvalidId),
-            // Upper case would be a second spelling of one identifier, so two
-            // keys naming the same window would not compare equal as text.
             ("band[0xAB]", ParseRawIdError::InvalidId),
             ("band[0x11223344556677889]", ParseRawIdError::InvalidId),
         ];
@@ -731,8 +712,6 @@ mod tests {
     fn an_identifier_is_addressed_only_through_the_indexing_operator() {
         let id = RawId::from(PortId::new(1));
 
-        // Lexed as the identifier it is, and then refused for standing where a
-        // field has to: it can neither lead a key nor follow a dot.
         let error = id.to_string().parse::<ConfigKey>().unwrap_err();
         assert_eq!(error.kind(), ConfigKeyErrorKind::ExpectedField);
 
@@ -742,7 +721,6 @@ mod tests {
 
     #[test]
     fn refuses_a_key_deeper_than_it_can_hold() {
-        // Four fits; a fifth segment has nowhere to go.
         let key = "band[0].band[1]".parse::<ConfigKey>().unwrap();
         assert_eq!(key.segments().len(), MAX_SEGMENTS);
 

@@ -113,9 +113,6 @@ impl<'a> Lexer<'a> {
             }
             '=' => {
                 self.at += 1;
-                // `==` is the same operator. Nothing else in the language begins
-                // with `=`, so accepting it costs nothing and spares anyone who
-                // types rules the way they write code.
                 self.eat(b'=');
                 TokenKind::Equals
             }
@@ -261,8 +258,6 @@ impl<'a> Lexer<'a> {
 
         let digits = &self.input[start..self.at];
 
-        // Six is every codepoint there is, and a bound is what keeps the parse
-        // from overflowing on a string of digits rather than failing on it.
         if digits.is_empty() || digits.len() > 6 || !self.eat(b'}') {
             return Err(self.invalid_unicode(escape));
         }
@@ -271,7 +266,6 @@ impl<'a> Lexer<'a> {
             return Err(self.invalid_unicode(escape));
         };
 
-        // Surrogates and anything past the last plane have no character.
         let Some(c) = char::from_u32(code) else {
             return Err(self.invalid_unicode(escape));
         };

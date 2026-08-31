@@ -145,8 +145,6 @@ impl Periods {
 
         let up = period + (self.fundamental - over);
 
-        // Past what this device takes, so the multiple below is the only one
-        // left — which is exactly `fit`.
         match up > self.max {
             true => self.fit(period),
             false => up,
@@ -177,9 +175,6 @@ impl Periods {
 
         offered.clear();
 
-        // Snapped rather than filtered: a power of two inside the range is
-        // usually *not* reachable, and dropping those would leave a device
-        // counting in 441s with an empty list.
         for &power in powers {
             if power < self.min || power > self.max {
                 continue;
@@ -516,7 +511,6 @@ mod tests {
     /// way round.
     #[test]
     fn a_loopback_name_says_which_device_it_is() {
-        // The shape a Windows endpoint identifier actually has.
         let id = "{0.0.0.00000000}.{a1b2c3d4-0000-0000-0000-000000000000}";
 
         let decorated = loopback_name(id);
@@ -524,12 +518,8 @@ mod tests {
         assert_eq!(decorated, format!("{id}{LOOPBACK_SUFFIX}"));
         assert_eq!(loopback_of(&decorated), Some(id));
 
-        // And the device's own name is not one: the sink and the source are
-        // two things to patch, and reading one as the other would open the
-        // wrong half of the device.
         assert_eq!(loopback_of(id), None);
 
-        // Nothing real can collide, because no endpoint identifier holds a `#`.
         assert!(!id.contains('#'), "the decoration would be ambiguous");
     }
 
@@ -538,8 +528,6 @@ mod tests {
     /// range or off the fundamental is `AUDCLNT_E_INVALID_DEVICE_PERIOD`.
     #[test]
     fn a_wanted_period_is_brought_within_what_the_device_takes() {
-        // The ordinary shape: a 480-frame fundamental, so 128 is not on offer
-        // and the smallest thing that is comes back instead.
         let ordinary = Periods::checked(480, 480, 480, 4800).expect("a usable answer");
 
         assert_eq!(ordinary.fit(128), 480);
@@ -547,20 +535,12 @@ mod tests {
         assert_eq!(ordinary.fit(1024), 960);
         assert_eq!(ordinary.fit(999_999), 4800);
 
-        // **Down, not to nearest.** 1024 is nearer 1080 than 960 on a 120-frame
-        // fundamental, and answering 1080 would be quietly handing back more
-        // latency than was asked for.
         let fine = Periods::checked(480, 120, 120, 4800).expect("a usable answer");
         assert_eq!(fine.fit(1024), 960);
 
-        // A minimum that is not itself a multiple of the fundamental: rounding
-        // down lands under it, so the multiple above is the first one that
-        // fits.
         let awkward = Periods::checked(512, 128, 400, 4800).expect("a usable answer");
         assert_eq!(awkward.fit(500), 512);
 
-        // A device that answered with nothing usable is one that has not
-        // really answered, and is left to open at its own period.
         assert_eq!(Periods::checked(480, 0, 480, 4800), None);
         assert_eq!(Periods::checked(480, 480, 0, 4800), None);
         assert_eq!(Periods::checked(480, 480, 4800, 480), None);
@@ -574,21 +554,14 @@ mod tests {
     fn a_floor_rounds_up_where_a_request_rounds_down() {
         let fine = Periods::checked(480, 128, 128, 4800).expect("a usable answer");
 
-        // 144 frames is three milliseconds at 48k, and 128 is under it.
         assert_eq!(fine.at_least(144), 256);
         assert_eq!(fine.fit(144), 128);
 
-        // Already on a multiple, so there is nothing to round.
         assert_eq!(fine.at_least(256), 256);
 
-        // Under the minimum is the minimum; over the maximum is the largest
-        // multiple that is still inside it, which 4800 is not.
         assert_eq!(fine.at_least(1), 128);
         assert_eq!(fine.at_least(999_999), 4736);
 
-        // **A maximum that is not itself a multiple** is the one case where
-        // rounding up leaves the range: the multiple below is then all there
-        // is, which is `fit`'s answer.
         let awkward = Periods::checked(512, 128, 128, 500).expect("a usable answer");
         assert_eq!(awkward.at_least(400), 384);
     }
@@ -627,16 +600,12 @@ mod tests {
         let port = port();
         let props = port.matched(&node);
 
-        // Which is what lets one rule name the device and the channel, the way
-        // a person names them.
         let rule = Rule::parse(r#"node.name ~ "^alsa_" and port.name = "capture_FL""#).unwrap();
         assert!(rule.is_match(&props));
 
-        // Where both carry a key, the port's own answer is the one given.
         let rule = Rule::parse(r#"object.path = "alsa:pcm:0:capture_0""#).unwrap();
         assert!(rule.is_match(&props));
 
-        // A key neither of them carries is absent, not empty.
         let rule = Rule::parse("media.class is unset").unwrap();
         assert!(rule.is_match(&props));
     }
@@ -646,8 +615,6 @@ mod tests {
         assert_eq!(node().label(), "Scarlett 2i2");
         assert_eq!(port().label(), "capture_FL");
 
-        // A node with nothing to call it is still a row somebody has to be able
-        // to name, so it falls back to the number `pw-dump` shows.
         let anonymous = GraphNode {
             id: GlobalId::new(41),
             props: Props::new(),
@@ -668,8 +635,6 @@ mod tests {
                 props: [(BACKEND, kind.name())].into_iter().collect(),
             };
 
-            // What is stamped is what a rule matches on, and what it resolves
-            // back to is the same backend the settings page names.
             assert_eq!(node.backend(), Some(kind.name()));
             assert_eq!(node.backend_kind(), Some(kind));
         }
@@ -720,8 +685,6 @@ mod tests {
         );
         assert_eq!(periods.fit(480), 384);
 
-        // And the menu says the same, rather than offering 480 because the
-        // device mentioned it.
         assert_eq!(
             periods.offered(&[16, 32, 64, 128, 256, 512]),
             [128, 256, 384]
@@ -748,7 +711,6 @@ mod tests {
             [128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448, 480]
         );
 
-        // The two the old menu had, and the ten it did not — 480 among them.
         assert!(offered.contains(&128));
         assert!(offered.contains(&256));
         assert!(offered.contains(&480));
@@ -773,13 +735,9 @@ mod tests {
         assert!(offered.contains(&128));
         assert!(offered.contains(&256));
 
-        // Nothing under the floor or over the ceiling, which is what was being
-        // offered and silently corrected.
         assert!(!offered.contains(&16));
         assert!(!offered.contains(&512));
 
-        // The ends and the device's own default, which the powers of two miss
-        // entirely — and 480 is reachable here, unlike above.
         assert!(offered.contains(&480));
         assert!(offered.iter().all(|&size| periods.reaches(size)));
     }

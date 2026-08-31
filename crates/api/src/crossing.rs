@@ -1,29 +1,5 @@
 //! **What a crossing between this desk and the machine holds, and what pressing
 //! it means.**
-//!
-//! A link between livemix and the machine is a [`Rule`] over what a port and its
-//! node publish, so answering *is this crossing wired* means asking that rule
-//! about this endpoint. Both ends of the desk now need that answer: the browser
-//! draws the crossing, and the server has to be able to work one when a mapping
-//! names it.
-//!
-//! It lives here rather than beside either of them because it is not about a
-//! drawing and not about the model: nothing here knows which axis an end stands
-//! on, how wide a run is, or which of the two copies of the mixer is asking. The
-//! same argument `chain_destination` and `place_plugin` are in `api` for -
-//! arrangement arithmetic is shared, not restated.
-//!
-//! # Why the links arrive as a slice
-//!
-//! The two sides hold a link in different shapes: the browser keeps what it was
-//! broadcast, the server keeps that plus the direction it applies to. Rather
-//! than a trait or a third struct they both convert to, each hands in a slice of
-//! [`Link`], which borrows the rule and copies the three small fields.
-//!
-//! **The slice has to be in identifier order**, because [`cell_at`] resolves a
-//! cell to the *last* rule that reaches it and an exact match wins outright. Two
-//! orders would be two answers to "which link is this crossing", and the browser
-//! and the server would disagree about which one a press takes down.
 
 use core::fmt;
 use core::str::FromStr;
@@ -126,9 +102,6 @@ pub enum Action {
 /// off the model at the moment of the press rather than off what was drawn: a
 /// node that has published another port since the grid was laid out is a wider
 /// row, and the press is on the row.
-///
-/// Answering `None` is a press with nothing left to act on -- a row whose ports
-/// have gone, or a rectangle that folds to no writes at all.
 #[allow(clippy::too_many_arguments)]
 pub fn action(
     endpoints: &[Endpoint<'_>],
@@ -143,8 +116,6 @@ pub fn action(
     }
 
     match cell_over(links, foreign, endpoints, port, channel, channels) {
-        // Every exact link the cell covers, since what is being unwired is the
-        // cell: a rectangle that came on with one press goes off with one.
         Linked::Exact(_) => {
             let mut ids = Vec::new();
 
@@ -158,20 +129,8 @@ pub fn action(
 
             Some(Action::Remove(ids))
         }
-        // Not undone here: the rule that made this connection names other ports
-        // too, and unticking one of them would be deleting or narrowing
-        // something somebody wrote. The rules window is where that is done, so
-        // that is where this goes, opened on the rule that answers for this
-        // cell.
         Linked::ByRule(link) => Some(Action::Show(link)),
-        // Adopting is the same press as making one: the rule goes in and the
-        // server takes the hand-made link down. Nothing asks for the removal
-        // from this end, which would undo somebody's wiring on a rule the server
-        // has not accepted. The natural fold over the rectangle; see [`folds`].
         Linked::Open | Linked::Foreign => {
-            // The rectangle is what the two ends *cover*, not how wide they are:
-            // an opened column is one channel of a stereo strip, and pairing
-            // against it is the one-to-one case rather than the stereo one.
             let width = span(channel, channels).len();
             let mut writes = Vec::new();
 
@@ -231,10 +190,6 @@ pub fn endpoints<'a>(
                 return Vec::new();
             };
 
-            // The side this window wires to, which is the opposite of its own:
-            // a livemix input captures from external outputs. The row was drawn
-            // from exactly this set, so the press acts on exactly what is on
-            // screen.
             let wanted = direction.opposite();
 
             let mut ports = graph_ports
@@ -258,8 +213,6 @@ pub fn cell_at(
     port: PortId,
     channel: u32,
 ) -> Linked {
-    // What a rule is asked about: this port's properties over its node's, which
-    // is the same question the server answers when it decides what to connect.
     let props = endpoint.port.matched(endpoint.node);
     let exact = endpoint.exact();
 
@@ -270,8 +223,6 @@ pub fn cell_at(
             continue;
         }
 
-        // An exact match is the most specific thing that can be said about this
-        // cell, so nothing later can improve on it.
         if exact.as_ref() == Some(link.rule) {
             return Linked::Exact(link.id);
         }
@@ -279,11 +230,6 @@ pub fn cell_at(
         cell = Linked::ByRule(link.id);
     }
 
-    // Only where no rule answered for the cell. A rule and a hand-made link on
-    // one pairing is a state the reconciler is already in the middle of ending
-    // — it takes the hand-made one down as it makes the rule's own — so drawing
-    // the question mark there would be offering to adopt something that is
-    // going anyway.
     if let (Linked::Open, true) = (cell, foreign(port, channel, endpoint.port.id)) {
         return Linked::Foreign;
     }

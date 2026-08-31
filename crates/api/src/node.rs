@@ -1,36 +1,4 @@
 //! One device out in the graph, as this desk holds it.
-//!
-//! # What a node is, and what this is
-//!
-//! A node out in the graph is not livemix's. It was published by something else
-//! — an interface, a bridge, another application — and it comes and goes as that
-//! thing is plugged in, started and stopped. Nothing here changes any of that.
-//!
-//! What this holds is what *this desk* says about one: what to call it, and what
-//! colour to draw it. Both are opinions about a thing somebody else owns, which
-//! is why they are stored here rather than asked of the graph.
-//!
-//! # Keyed by an identifier, looked up by name
-//!
-//! The row is `node[<id>]`, as a controller's is, and the identifier is minted
-//! once and never reused. The *name* the device publishes lives inside the row
-//! and is what a newly discovered node is matched against.
-//!
-//! It is done that way round because the two questions have different answers. A
-//! `node.name` is stable across a restart and is the only thing a device can be
-//! recognised by, so it has to be what a lookup goes on; but it is also long,
-//! arbitrary text, where a [`ConfigKey`] segment is a field, an index or an
-//! identifier. Putting the name in the key would mean teaching a `Copy`,
-//! fixed-size key type to carry unbounded text, for no gain over carrying it in
-//! the row.
-//!
-//! # A colour before there is a row
-//!
-//! A device has its colour from the first moment it is drawn, and no row is
-//! written to give it one: [`Node::seed`] hashes the published name and
-//! [`Style::seeded`] turns that into the same band every other coloured thing on
-//! the desk gets. So the row appears only when somebody says something, and what
-//! it starts out holding is exactly what was already on screen.
 
 use musli::{Decode, Encode};
 
@@ -46,9 +14,6 @@ const VERSION: u32 = 1;
 #[musli(Text, name_all = "kebab-case")]
 struct Stored<'de> {
     version: u32,
-    /// The name the device publishes, which is what a discovered node is looked
-    /// up by. Never absent: a row that has lost it names nothing and can never
-    /// be matched to a device again.
     node: &'de str,
     #[musli(default, skip_encoding_if = is_default)]
     name: Option<&'de str>,
@@ -61,9 +26,7 @@ struct Stored<'de> {
 /// What this desk says about one device out in the graph.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Node {
-    /// The `node.name` this row is about.
     pub node: String,
-    /// What to call it instead of what it calls itself, where somebody has said.
     pub name: Option<String>,
     pub color: Color,
     pub text_color: Color,
@@ -94,15 +57,6 @@ impl Node {
 
     /// **The seed a device's colour comes off**, which is its published name and
     /// not its identifier.
-    ///
-    /// The identifier would be the obvious choice and is the wrong one: it is
-    /// minted when somebody first says something about the device, so a colour
-    /// seeded off it would be one colour before that moment and another after —
-    /// the device would change colour the first time you opened its settings,
-    /// which is the one moment you are looking straight at it.
-    ///
-    /// FNV-1a, for no reason beyond being a short hash with well-spread low
-    /// bits; what spreads the *hues* is [`Style::seeded`].
     pub fn seed(node: &str) -> u64 {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
 
@@ -154,8 +108,6 @@ impl Node {
             return None;
         }
 
-        // A row naming no device is dropped: it can never be matched to one
-        // again, so what it holds is a colour for nothing.
         if stored.node.is_empty() {
             return None;
         }
@@ -188,16 +140,11 @@ mod tests {
     /// because the row is minted the moment somebody opens the device's
     /// settings — and a colour that moved then would move while being looked
     /// straight at.
-    ///
-    /// Which is the whole reason the seed is the published name and not the
-    /// identifier: an identifier does not exist yet at the moment the colour is
-    /// first needed.
     #[test]
     fn a_row_starts_out_holding_what_was_already_on_screen() {
         let published = "alsa_input.pci-0000_00_1f.3.analog-stereo";
         let seeded = Node::seeded_style(published);
 
-        // The row as it is first written: the seed, made explicit.
         let held = Node {
             node: published.to_owned(),
             name: None,
@@ -207,9 +154,6 @@ mod tests {
 
         assert_eq!(held.style(), seeded);
 
-        // And a row that has lost a half falls back to the seed for that half
-        // rather than to black, which is what `Color::EMPTY` would otherwise
-        // draw as.
         let bare = Node {
             node: published.to_owned(),
             ..Node::default()
@@ -240,8 +184,6 @@ mod tests {
             }
         }
 
-        // And the same name is the same colour every time, which is what makes
-        // a device recognisable across a restart without anything being stored.
         assert_eq!(
             Node::seeded_style(names[0]),
             Node::seeded_style(names[0]),
@@ -265,9 +207,6 @@ mod tests {
         held.name = Some("Focusrite".to_owned());
         assert_eq!(held.label(published), "Focusrite");
 
-        // Cleared back to nothing by emptying the field, which is what a text
-        // input hands back — rather than leaving the device answering to the
-        // empty string.
         held.name = Some(String::new());
         assert_eq!(held.label(published), published);
     }
@@ -281,8 +220,6 @@ mod tests {
         assert_eq!(Node::id_of(&key), Some(id));
         assert_eq!(key.to_string(), "node[0x1f]");
 
-        // And a key of another shape names no device, so a stray row cannot be
-        // read as one.
         assert_eq!(
             Node::id_of(&ConfigKey::field(crate::ConfigField::Name)),
             None

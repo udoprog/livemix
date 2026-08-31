@@ -77,8 +77,6 @@ pub fn from_gain(gain: f32, steps: &[Step]) -> u32 {
         return 0;
     }
 
-    // Anything at or under the bottom of the travel is the bottom of the travel.
-    // Silence arrives here as `-inf`, which no arithmetic below would survive.
     if db <= first.db.start {
         return first.knob.start;
     }
@@ -122,8 +120,6 @@ mod tests {
     fn the_bottom_of_the_travel_fades_rather_than_falling_off() {
         let db = |knob| to_gain(knob, FADER_STEPS).log10() * 20.0;
 
-        // The end of the travel is silence itself rather than a very small
-        // number, because a muted channel has to be muted.
         assert_eq!(to_gain(0, FADER_STEPS), 0.0);
 
         assert!(
@@ -132,8 +128,6 @@ mod tests {
             db(1)
         );
 
-        // Half the segment is half its decibels, which is the whole of what
-        // "linear" buys and the whole of what was missing.
         let half = (FADER_SILENCE_DB + -60.0) / 2.0;
         assert!(close(db(35).round(), half), "half way is {} dB", db(35));
 

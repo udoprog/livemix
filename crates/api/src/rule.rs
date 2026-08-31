@@ -67,19 +67,6 @@ mod tests;
 pub enum Rule {
     #[musli(Text, name = "all")]
     All {
-        // **An empty list is left out, and reads back as one.** An `all` with no
-        // rules is the identity rather than a special case, so `{"type":"all"}`
-        // and `{"type":"all","rules":[]}` are the same rule — and the shorter of
-        // them is what livemix has always written and what a rule stored by an
-        // older build looks like.
-        //
-        // **`Text` only**, which is the mode the stored JSON is written in, and
-        // deliberately not the wire's. Unqualified, it took the field out of the
-        // *binary* encoding as well — and a variant of a tagged enum whose every
-        // field is skipped is one the descriptive decoder reads off the end of.
-        // What that cost was every request carrying an empty `all` or `any`:
-        // `AddGraphLink` sends `Rule::never()` and nothing else, so adding a
-        // rule was refused by the server without a word.
         #[musli(Text, default, skip_encoding_if = crate::is_default)]
         rules: Vec<Rule>,
     },
@@ -153,10 +140,6 @@ impl Rule {
     }
 
     /// The rule must not match.
-    // Named for the sibling it stands beside (`all`, `any`, `not` are how a
-    // rule is built) rather than for `std::ops::Not`, which this deliberately
-    // is not: `!` promises a wrapper, and the collapse above is the whole point
-    // of the function.
     #[allow(clippy::should_implement_trait)]
     pub fn not(rule: Self) -> Self {
         match rule {
@@ -242,8 +225,6 @@ impl Rule {
                 property: named,
                 value,
             } if named == property => Some(value.as_str()),
-            // Not under a negation: what a rule says a property is *not* is not
-            // a name for anything.
             _ => None,
         }
     }
@@ -311,10 +292,6 @@ impl Rule {
             Rule::Any { rules } if rules.is_empty() => f.write_str("false"),
             Rule::All { rules } => write_group(f, rules, " and ", Binding::And, binding),
             Rule::Any { rules } => write_group(f, rules, " or ", Binding::Or, binding),
-            // The three negations that have a spelling of their own are written
-            // in it. `not` in front of a comparison parses back to exactly this
-            // tree, so the compact form is the canonical one and nothing has to
-            // remember which of the two the user typed.
             Rule::Not { rule } => match &**rule {
                 Rule::Equals { property, value } => {
                     write_property(f, property)?;
@@ -404,9 +381,6 @@ fn write_string(f: &mut fmt::Formatter<'_>, value: &str) -> fmt::Result {
             '\r' => f.write_str("\\r")?,
             '\t' => f.write_str("\\t")?,
             '\0' => f.write_str("\\0")?,
-            // Anything else that cannot be seen is written as its codepoint. A
-            // literal control character in a rule is indistinguishable from a
-            // stray keystroke on the surface that shows it.
             c if c.is_control() => write!(f, "\\u{{{:x}}}", c as u32)?,
             c => f.write_char(c)?,
         }

@@ -19,9 +19,6 @@ impl<'a> Parser<'a> {
     pub(super) fn parse(mut self) -> Result<Rule, ParseRuleError> {
         let rule = self.or()?;
 
-        // A complete rule followed by anything is almost always a missing
-        // operator between two of them, which is what the error says rather
-        // than that the input is long.
         if let Some(token) = self.next()? {
             return Err(ParseRuleError::new(
                 token.span,
@@ -80,8 +77,6 @@ impl<'a> Parser<'a> {
             }
             TokenKind::True => Ok(Rule::always()),
             TokenKind::False => Ok(Rule::never()),
-            // A quoted property is the way out of the keywords being reserved,
-            // so it is a property here exactly as a bare word is.
             TokenKind::Property(property) | TokenKind::String(property) => self.predicate(property),
             _ => Err(ParseRuleError::new(token.span, RuleErrorKind::ExpectedRule)),
         }

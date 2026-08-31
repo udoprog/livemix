@@ -138,8 +138,6 @@ impl Locale {
 
 impl fmt::Display for Locale {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Prefer the 2-letter ISO 639-1 (part1) code, falling back to the
-        // 3-letter ISO 639-3 form.
         match self.language.to_part1() {
             Some(part1) => f.write_str(part1)?,
             None => write!(f, "{}", self.language)?,

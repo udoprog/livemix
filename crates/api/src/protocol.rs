@@ -159,10 +159,6 @@ impl TimingSample {
 
     /// Fold another window into this one, giving the window that spans both.
     pub fn merge(&mut self, other: &TimingSample) {
-        // Ahead of the tests below and outside both early returns: a glitch
-        // counted in a window whose cycles were never timed is still a glitch, and
-        // dropping it is the one way a merged column could report fewer faults
-        // than the windows under it. The devices fold here for the same reason.
         self.health.merge(&other.health);
         self.merge_devices(&other.devices);
 
@@ -170,8 +166,6 @@ impl TimingSample {
             return;
         }
 
-        // An empty window has a `min` of zero, which would win every comparison
-        // and report a fastest cycle that was never measured.
         if self.is_empty() {
             let health = self.health;
             let devices = mem::take(&mut self.devices);
@@ -318,8 +312,6 @@ impl DeviceWindow {
     /// This device's totals relative to where they stood at the end of the last
     /// window, which is what one window's worth of trouble *is*.
     pub fn since(health: &DeviceHealth, baseline: Option<&DeviceHealth>) -> DeviceWindow {
-        // A device opened during this window has no baseline, and its totals are
-        // then already the window's own: it counted nothing before it existed.
         let zero = DeviceHealth {
             device: health.device.clone(),
             role: health.role,
@@ -363,15 +355,10 @@ impl DeviceWindow {
         self.dropped = self.dropped.saturating_add(other.dropped);
         self.starved = self.starved.saturating_add(other.starved);
 
-        // Later wins, and `other` is always later: a merge walks the history
-        // forwards. A size that changed means the device was reopened inside the
-        // column, and what it runs at now is the honest answer.
         self.period = other.period;
         self.buffer = other.buffer;
         self.role = other.role;
 
-        // The worst moment in a stretch is the worst in one of its halves; a
-        // window never served has none and must not win over one that has.
         self.slack = match (self.slack, other.slack) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
@@ -783,27 +770,8 @@ pub struct ResizeSnippetRequest {
 }
 
 /// **Join two takes into one, crossfading where they overlap.**
-///
-/// The two must be on one lane and must reach each other; what they share
-/// becomes the crossfade, and its length is that overlap. The take that starts
-/// first keeps its identity and the other is consumed, which is what makes the
-/// pair one take everywhere afterwards - one row, one context menu, one thing to
-/// drag.
 #[derive(Debug, Encode, Decode)]
 pub struct JoinSnippetsRequest {
-    /// **Every take being joined, in one request.**
-    ///
-    /// It was a pair, and joining a run of them meant one request per pair. The
-    /// desk refuses a join whose takes do not reach each other and judges that
-    /// per request; requests are handled a task each in no order anyone
-    /// promised; and the browser applies each join locally before sending it. So
-    /// a refusal left the browser holding a take with a part the desk had none
-    /// of -- and the lane then asked for a waveform of a part that did not
-    /// exist, which is a flat line, always on the last take of the run.
-    ///
-    /// One request cannot race itself. The desk folds the run in one pass, which
-    /// it was already able to do: a join of two crossfades is a chain of all
-    /// their parts.
     pub snippets: Vec<SnippetId>,
     pub shape: FadeShape,
 }
@@ -822,23 +790,15 @@ pub struct ShapeSnippetRequest {
     pub snippet_id: SnippetId,
     pub part: u32,
     pub shape: FadeShape,
-    /// **Which of the part's two curves this is.** `false` is the crossing into
-    /// it, `true` is its own end fades. They were one setting; see
-    /// [`SnippetPart::fade_shape`].
     #[musli(default, skip_encoding_if = is_default)]
     pub fade: bool,
 }
 
 /// **How long the fade at one end of a take is**, in frames.
-///
-/// Only for a fade with nothing to cross into: the head of the first part and
-/// the tail of the last. A crossfade's length is the overlap, and is changed by
-/// moving the parts rather than by saying a number.
 #[derive(Debug, Encode, Decode)]
 pub struct FadeSnippetRequest {
     pub snippet_id: SnippetId,
     pub part: u32,
-    /// Which end of the part: its head, or its tail.
     pub tail: bool,
     pub frames: u64,
 }
@@ -879,32 +839,10 @@ pub struct SnippetPeaksRequest {
     pub from: u32,
     pub to: u32,
     pub snippet_id: SnippetId,
-    /// **Which recording the answer is to be read out of.**
-    ///
-    /// Carried for the reason the stretch below is: so the answer is about a
-    /// *question* rather than about whatever the desk happens to hold when the
-    /// request is polled. A join is one request and the peaks asks that follow it
-    /// are others; the runtime polls the last-spawned task first, so the ask for
-    /// the newest part could reach a desk that had not applied the join yet --
-    /// and a part that does not exist answered empty, which draws flat.
-    ///
-    /// The lane knows this: a part *is* its recording plus a stretch of it. With
-    /// it the disk can be read without the desk having materialised the part.
     #[musli(default)]
     pub recording_id: RecordingId,
-    /// Which part of the take is being asked about. Each plays a recording of
-    /// its own, so a waveform is a question about one part rather than about the
-    /// take; zero is the ordinary take's only part.
     pub part: u32,
     pub bucket: u32,
-    /// **The stretch the answer is to be about**, rather than whatever the desk
-    /// holds for this take when the request is finally polled.
-    ///
-    /// A connection's requests are handled one task each and in no particular
-    /// order, so a resize and the waveform ask that follows it can be applied
-    /// the other way round -- and the answer then describes the take as it was
-    /// before the gesture. The lane knows which stretch it is drawing; saying so
-    /// is what makes the answer about a question rather than about a moment.
     pub offset: u64,
     pub len: u64,
 }
@@ -1030,8 +968,6 @@ pub const MIN_TRIM_DB: f32 = -24.0;
 pub const MAX_TRIM_DB: f32 = 24.0;
 
 /// [`MIN_TRIM_DB`] as a linear gain.
-// The last digit is beyond what an `f32` distinguishes, and is kept so this can
-// be read against `gain.rs` rather than against a rounding.
 #[allow(clippy::excessive_precision)]
 pub const MIN_TRIM: f32 = 0.063_095_734;
 
@@ -1293,21 +1229,12 @@ pub struct SetConfigRequest {
     pub key: ConfigKey,
     pub value: Value,
     pub scope: ConfigScope,
-    /// **Which write this is, counted by the client per key.**
-    ///
-    /// A connection's requests are handled a task each and in no order anyone
-    /// promised, so two writes to one key can be applied the wrong way round and
-    /// leave the desk holding a value the browser has already moved past. A
-    /// write arriving behind one the desk has already taken from this client is
-    /// dropped. Counted per key, and only against this client's own writes.
     pub seq: u64,
 }
 
 /// Forget one application-level configuration value.
 #[derive(Debug, Encode, Decode)]
 pub struct RemoveConfigRequest {
-    /// Which write this is; see [`SetConfigRequest::seq`]. A removal is a write
-    /// to the key like any other, and races a set for it the same way.
     pub seq: u64,
     pub key: ConfigKey,
     pub scope: ConfigScope,
@@ -1398,13 +1325,6 @@ pub struct ForceQuantumRequest {
 pub struct SetMidiLearnRequest {
     #[musli(default)]
     pub control: Option<ControlAddress>,
-    /// **The mapping being relearned**, where one is.
-    ///
-    /// Arming from a control's own menu makes a mapping; arming from a mapping's
-    /// form replaces what that mapping listens for, and leaves everything else
-    /// about it -- its mode, its takeover, the part of the travel it reaches --
-    /// where it was. Without this the second gesture would quietly make a second
-    /// mapping onto the same control, which is two things answering one knob.
     #[musli(default, skip_encoding_if = Option::is_none)]
     pub binding: Option<MidiBindingId>,
 }
@@ -1500,15 +1420,6 @@ pub struct LogsResponse {
 pub const MIDI_EVENT_BYTES: usize = 16;
 
 /// **What a line of MIDI traffic is filed under.**
-///
-/// A controller reading a port it owns is what the monitor was built for, and a
-/// message is filed once per controller that read it: a port two controllers are
-/// joined to is two lines, each read in its own vocabulary.
-///
-/// A port on its own is what it was widened to. An ordinary MIDI channel has no
-/// controller to be read by and nothing to read it *as*, so its traffic is filed
-/// under the port and drawn raw, which is the whole of what somebody watching a
-/// strip is asking for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 #[musli(Text, tag = "type", name_all = "kebab-case")]
 pub enum MidiSubject {
@@ -1534,8 +1445,6 @@ pub struct MidiEvent {
     pub seq: u64,
     pub at: u64,
     pub subject: MidiSubject,
-    /// Which port it arrived on, which the subject does not always say: a
-    /// controller may own one port and be heard on another.
     pub port: PortId,
     pub data: Vec<u8>,
     pub len: u32,
@@ -2140,8 +2049,6 @@ pub struct SnippetUpdatedEvent {
     pub ord: u32,
     pub recording: bool,
     pub muted: bool,
-    /// **What the take plays, in order.** One part is the ordinary take; two
-    /// that overlap are a crossfade, and the overlap is its length. Never empty.
     pub parts: Vec<SnippetPart>,
 }
 
@@ -2150,25 +2057,12 @@ pub struct SnippetUpdatedEvent {
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 pub struct SnippetPart {
     pub recording_id: RecordingId,
-    /// Where this part begins inside the take, in frames.
     pub start: u64,
-    /// Where it begins inside the recording it names.
     pub offset: u64,
     pub len: u64,
-    /// A fade with nothing to cross into: the head of the first part and the
-    /// tail of the last. A crossfade takes its length from the overlap instead.
     pub fade_in: u64,
     pub fade_out: u64,
-    /// How the crossing *into* this part travels.
     pub shape: FadeShape,
-    /// **How this part's own end fades travel**, which is a different question
-    /// from `shape` and used to be the same one.
-    ///
-    /// One curve governed both, so on a take of several parts the tail fade and
-    /// the last seam were one setting wearing two hats and moving either moved
-    /// both. **A part written before this existed has no value for it**, and is
-    /// read as whatever its `shape` says -- so a take on a desk that predates the
-    /// field goes on fading exactly as it did.
     #[musli(default)]
     pub fade_shape: FadeShape,
 }
@@ -2281,8 +2175,6 @@ pub struct Spectrum {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum RetiredReason {
-    /// The reaping pass found audio in the tracks directory that no take on any
-    /// lane and no step of the undo history names.
     #[default]
     Unnamed,
 }
@@ -2293,15 +2185,8 @@ pub enum RetiredReason {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum RetiredPass {
-    /// At startup, before anything has been played. A whole directory retired
-    /// at once here means the desk came up naming nothing — an empty or
-    /// unexpected database, or a tracks directory pointed somewhere new — and
-    /// not that the takes were unwanted.
     #[default]
     Startup,
-    /// On the falling edge of record, which is the ordinary one: what it
-    /// collects is the audio of a take that was undone or overwritten while the
-    /// desk was running.
     AfterRecording,
 }
 
@@ -2312,13 +2197,9 @@ pub struct RetiredTakesRequest;
 /// One take's audio, set aside rather than deleted.
 #[derive(Debug, Encode, Decode)]
 pub struct RetiredTake {
-    /// The name the audio was kept under, which is what a snippet would have
-    /// named it by.
     pub file: String,
     pub reason: RetiredReason,
     pub pass: RetiredPass,
-    /// Unix seconds. Zero where the clock could not be read, which is drawn as
-    /// unknown rather than as 1970.
     pub at: u64,
     pub bytes: u64,
 }

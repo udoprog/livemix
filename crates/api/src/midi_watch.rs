@@ -1,28 +1,4 @@
 //! What the traffic window has been asked to listen to.
-//!
-//! # A watch is what opens an ear
-//!
-//! The desk hears a MIDI port only where something is listening on it. A
-//! controller is one such thing and was the only one: the mixer's ears are made
-//! to match the ports controllers own, so an ordinary MIDI channel is mixed on
-//! the audio thread and its traffic passes nothing that could write it down.
-//! A watch is the other thing, and it is the same answer given twice for one
-//! reason - a port with either an ear on it is a port the traffic window can
-//! show.
-//!
-//! # It is a row and not a flag on the port
-//!
-//! For the reason a connection is not a flag either: what is watched is a
-//! question about the traffic window, and a port that has been watched, unwatched
-//! and watched again is the same port throughout. A row that exists or does not
-//! cannot disagree with itself the way a switch and an association can.
-//!
-//! # Whose it is, and how long it lasts
-//!
-//! Global scope, like a controller: a watch opens an ear on the desk, which is
-//! not something one browser holds on its own. It outlives the window that made
-//! it, which is deliberate - the traffic somebody is chasing is usually the
-//! traffic that arrived while they were not looking.
 
 use musli::{Decode, Encode};
 

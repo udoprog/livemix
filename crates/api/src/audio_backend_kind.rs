@@ -1,23 +1,4 @@
 //! Which audio stack livemix runs on.
-//!
-//! **Every backend livemix knows about is named here, whether or not this build
-//! contains it.** That is the point of the list: a machine reports which of these
-//! it can actually run, and a setting that names one it cannot is a setting to be
-//! shown as wrong rather than one to be quietly replaced. A daemon that is not
-//! running today may be running in a minute, and the answer somebody gave should
-//! still be there when it is.
-//!
-//! Defined in `api` rather than in the server because the settings page draws the
-//! same list the server dispatches on, and two spellings of one backend's name is
-//! two ways for that to come apart.
-//!
-//! # Adding one
-//!
-//! A variant here, a `name` that is lowercase and stable — it is written into the
-//! config row and typed on the command line, so it is a compatibility surface —
-//! and a module behind `livemix::audio::platform`. Nothing else: the
-//! command line builds its accepted values from [`AudioBackendKind::ALL`], and so
-//! does the settings page.
 
 use core::fmt;
 use core::str::FromStr;
@@ -73,14 +54,10 @@ impl AudioBackendKind {
                 quantum: QuantumControl::Negotiated,
                 publishes_devices: true,
             },
-            // Endpoints livemix opens itself, and nothing else on the machine
-            // takes part in any of it.
             Self::Wasapi => BackendCapabilities {
                 quantum: QuantumControl::PerStream,
                 publishes_devices: false,
             },
-            // Nowhere for the sound to go is nowhere for any of this to happen
-            // either.
             Self::Null => BackendCapabilities {
                 quantum: QuantumControl::Fixed,
                 publishes_devices: false,
@@ -140,9 +117,6 @@ impl fmt::Display for UnknownAudioBackend {
             self.0
         )?;
 
-        // Listed rather than named generically, because the whole reason a name
-        // is rejected is that the person writing it did not know which are
-        // spelled how.
         for (at, kind) in AudioBackendKind::ALL.iter().enumerate() {
             if at > 0 {
                 f.write_str(", ")?;
@@ -161,9 +135,6 @@ impl FromStr for AudioBackendKind {
     type Err = UnknownAudioBackend;
 
     fn from_str(string: &str) -> Result<Self, Self::Err> {
-        // Case-insensitive on the way in and lowercase on the way out: `WASAPI`
-        // is how the stack spells itself, and refusing it because the stored form
-        // is lowercase would be pedantry at the command line.
         Self::ALL
             .iter()
             .copied()

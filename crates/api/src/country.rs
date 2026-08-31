@@ -93,7 +93,6 @@ impl Country {
     fn as_raw_code(&self) -> &str {
         let end = self.0.iter().position(|&b| b == 0).unwrap_or(self.0.len());
 
-        // SAFETY: The country code is valid through construction.
         unsafe { str::from_utf8_unchecked(&self.0[..end]) }
     }
 

@@ -534,8 +534,6 @@ mod tests {
 
     #[test]
     fn every_field_round_trips_through_its_text() {
-        // The macro pairs a variant with its text exactly once, so this checks
-        // the pairing is a bijection rather than that any one entry is right.
         for field in [
             ConfigField::Name,
             ConfigField::Channel,

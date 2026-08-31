@@ -212,8 +212,6 @@ mod tests {
             Some(GraphConfig::MAX_RATE)
         );
 
-        // And every offered rate passes through untouched, which is what says the
-        // bounds are wide enough to hold the list they are guarding.
         for rate in GraphConfig::RATES {
             let payload = format!(r#"{{"version":{VERSION},"rate":{rate}}}"#);
 
@@ -244,8 +242,6 @@ mod tests {
 
     #[test]
     fn an_unreadable_setting_becomes_no_opinion() {
-        // A future version, and a payload that is not this setting at all. Both
-        // have to read as "no quantum wanted" rather than as a quantum of zero.
         let ahead = format!(r#"{{"version":{},"quantum":256}}"#, VERSION + 1);
         assert_eq!(GraphConfig::decode(&stored(&ahead)), None);
         assert_eq!(GraphConfig::decode(&stored("{}")), None);

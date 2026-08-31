@@ -51,10 +51,6 @@ impl TutorialConfig {
         }
 
         Some(Self {
-            // A cutoff that does not parse is read as no cutoff at all, which
-            // offers the introduction again. The other way round — reading it as
-            // the highest there is — would silently swallow every section a
-            // later build ships.
             cutoff: stored.cutoff.as_deref().and_then(|v| v.parse().ok()),
         })
     }
@@ -121,8 +117,6 @@ impl FromStr for Version {
             patch: next()?,
         };
 
-        // A fourth part is a version this is not, rather than one to read the
-        // first three of: whatever wrote it meant something else by it.
         if parts.next().is_some() {
             return Err(ParseVersionError);
         }
@@ -204,8 +198,6 @@ mod tests {
             None
         );
 
-        // A cutoff that is not a version, inside a payload this build otherwise
-        // understands: the envelope reads, and the answer it carries does not.
         let bad = format!(r#"{{"version":{VERSION},"cutoff":"tomorrow"}}"#);
 
         assert_eq!(
