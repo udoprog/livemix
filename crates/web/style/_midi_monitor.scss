@@ -423,6 +423,22 @@
     height: $padding-lg;
 }
 
+// **What the mappings window is narrowed to, and the way out.** A filter that
+// cannot be seen is a window that has quietly stopped showing things, so it
+// says so on its own line with the clear beside it.
+.midi-filter {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: $text-gap;
+
+    padding: $padding-xs $padding-sm;
+    border-radius: $border-radius-sm;
+    background: rgba($primary-color, 0.12);
+    color: $primary-color;
+    font-size: $font-size-sm;
+}
+
 .midi-listens {
     min-width: 0;
     overflow: hidden;

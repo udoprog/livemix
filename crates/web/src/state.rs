@@ -1436,6 +1436,18 @@ struct GlobalState {
     /// the desk binds it without asking. Two or more is a question the desk is
     /// holding open, and this is what the modal offering it draws.
     midi_learn_candidates: RefCell<(Vec<api::MidiLearnCandidate>, u64)>,
+    /// **Which controller the mappings window is narrowed to**, or `None` for
+    /// all of them.
+    ///
+    /// The browser's own, like `midi_range_edit` above and unlike anything the
+    /// desk holds: what a window is *showing* is not a fact about the desk, and
+    /// two browsers narrowing one window to different controllers is two people
+    /// reading, not a conflict.
+    ///
+    /// Not stored, so it lasts as long as the window does. Giving it a longer
+    /// life means giving `WindowKind::Midi` a payload, which is a stored window
+    /// kind and a format change; see TODO.md.
+    midi_filter: RefCell<Option<api::ControllerId>>,
     /// **The one control whose mapped range is open for editing.**
     ///
     /// Purely the browser's, unlike `midi_learn` beside it: what a range *is*
@@ -1570,6 +1582,7 @@ impl GlobalState {
             clock: RefCell::new(GlobalClock::default()),
             midi_learn: RefCell::new(None),
             midi_learn_candidates: RefCell::new((Vec::new(), 0)),
+            midi_filter: RefCell::new(None),
             midi_range_edit: RefCell::new(None),
             peers: RefCell::new(Vec::new()),
             shared_devices: RefCell::new(Vec::new()),
@@ -1774,6 +1787,18 @@ impl Global {
     #[inline]
     pub(crate) fn midi_learn(&self) -> &RefCell<Option<api::ControlAddress>> {
         &self.state.midi_learn
+    }
+
+    /// Which controller the mappings window is narrowed to.
+    #[inline]
+    pub(crate) fn midi_filter(&self) -> &RefCell<Option<api::ControllerId>> {
+        &self.state.midi_filter
+    }
+
+    /// Narrow the mappings window to one controller, or widen it to all.
+    pub(crate) fn set_midi_filter(&self, controller: Option<api::ControllerId>) {
+        *self.midi_filter().borrow_mut() = controller;
+        self.midi_learn_changed();
     }
 
     /// What a learn heard where it heard more than one thing, and which arming

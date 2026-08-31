@@ -1279,6 +1279,7 @@ midi-mappings-empty = Nothing is mapped yet. Right-click a control and choose MI
 # The same, for a row standing under a heading that has already named the
 # controller.
 # The heading over a run of mappings whose controller this desk no longer holds.
+midi-filtered = Showing only { $device }
 midi-group-gone = No controller
 midi-reads-controller = controller { $number } on channel { $channel }
 midi-reads-note = note { $number } on channel { $channel }

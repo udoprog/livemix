@@ -1305,7 +1305,54 @@ mod tests {
         Ok(())
     }
 
-    /// **The browser's own scenario**: a take cut in two, and the head grown
+    /// **Sliding a crossfade's seam clear of the take before it parts them.**
+    ///
+    /// The other half of the rule a resize follows: the overlap *is* the
+    /// crossfade, so a gesture that ends the overlap ends the crossfade.
+    ///
+    /// **It is the seam that parts them and not the take's far edge.**
+    /// `api::parts::set_stretch` shortens only a take's last part, so pulling
+    /// the far edge in collapses that part toward nothing while the first keeps
+    /// its length -- the two overlap at every position of that edge and never
+    /// come apart. Sliding the later part is what "resizing the crossfade"
+    /// actually moves, and it invents no length: each part keeps its own.
+    #[tokio::test]
+    async fn sliding_a_seam_clear_of_its_neighbour_parts_the_take() -> anyhow::Result<()> {
+        let rig = Rig::new()?;
+        let (track_id, _producer) = rig.track()?;
+        let state = rig.shared.shared();
+
+        let (first, second) = overlapping(&state, track_id);
+
+        let joined = state
+            .join_snippets(second, first, api::FadeShape::EqualPower)
+            .expect("the two to join");
+
+        assert_eq!(parts(&state, joined).len(), 2, "they did not join");
+
+        // The later part slid clear of the end of the earlier one. The first
+        // part runs 0..1000, so a start at 1000 is the frame it stops covering.
+        state.slide_part(joined, 1, 1_000);
+
+        assert_eq!(
+            parts(&state, joined).len(),
+            1,
+            "sliding the seam clear did not part them"
+        );
+
+        let takes = state
+            .tracks()
+            .lock()
+            .values()
+            .map(|t| t.snippets.len())
+            .sum::<usize>();
+
+        assert_eq!(takes, 2, "parting did not leave two takes");
+
+        Ok(())
+    }
+
+    /// **The browser's own scenario**: a take cut in two, and the head grown    /// **The browser's own scenario**: a take cut in two, and the head grown
     /// back across the tail.
     ///
     /// The e2e test does exactly this and the join did not happen, where the
@@ -1411,9 +1458,9 @@ mod tests {
         // `api::parts::set_stretch` shortens only the *last* part of a take, so
         // the far edge collapses that part to nothing and leaves the first one
         // exactly as long as it was -- the two go on crossing whatever the edge
-        // is pulled to. This is asserted rather than wished away: it is the
-        // current behaviour, and unmerging by resize wants a decision about what
-        // a collapsed part should mean before it can be built. See TODO.md.
+        // is pulled to. Asserted rather than wished away, because it is why the
+        // *seam* is what parts a crossfade rather than the take's own edge; see
+        // `sliding_a_seam_clear_of_its_neighbour_parts_the_take`.
         state.resize_snippet(first, 0, 0, 400);
 
         assert_eq!(

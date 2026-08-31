@@ -3551,6 +3551,19 @@ impl<'a> SharedState<'a> {
         }
 
         self.notify(ClientEvent::SnippetUpdated(snippet_id));
+
+        // **Sliding a part clear of the one before it takes the crossfade
+        // apart.** This is the other half of the rule a resize follows: the
+        // overlap *is* the crossfade, so a gesture that ends the overlap ends
+        // the crossfade, and there is no menu in either direction.
+        //
+        // **The seam is the edge that parts them, not the take's own.** Pulling
+        // a take's far edge in shortens only its last part
+        // (`api::parts::set_stretch`), so the two go on overlapping whatever
+        // that edge is pulled to -- there is no length at which they separate.
+        // Sliding the later part is what "resizing the crossfade" moves, and it
+        // needs no length invented: each part keeps the one it had.
+        self.settle_crossings(snippet_id);
     }
 
     /// Cut a take in two at a point on the transport.

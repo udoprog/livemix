@@ -189,6 +189,8 @@ pub(crate) enum Msg {
     /// Make a mapping by hand: one that names nothing yet and is switched off
     /// until it does.
     Add,
+    /// Show one controller's mappings, or all of them again.
+    Narrow(Option<api::ControllerId>),
     ArmClear(Option<api::MidiBindingId>),
     Clear(api::MidiBindingId),
     Reattach(api::ControllerId, api::ControllerId),
@@ -398,6 +400,10 @@ impl Component for MidiMappings {
                 self.open_windows.show(WindowKind::MidiMapping(id));
                 false
             }
+            Msg::Narrow(controller) => {
+                self.global.set_midi_filter(controller);
+                true
+            }
             Msg::ArmClear(armed) => {
                 self.confirm_clear = armed;
                 true
@@ -441,12 +447,22 @@ impl Component for MidiMappings {
         // this by is exactly the controller. The heading wears the
         // controller's own colour, which is what tells one surface from
         // another wherever it is named.
+        // **Narrowed to one controller, where somebody asked for that.** The
+        // groups below are what made this less urgent -- one surface's mappings
+        // are already a contiguous run -- but on a desk with many controllers,
+        // being shown only the one is different from scrolling to it.
+        let narrowed = *self.global.midi_filter().borrow();
+
         let groups = {
             let known = controllers::controllers(&self.global);
 
             let mut groups: Vec<(api::ControllerId, Vec<_>)> = Vec::new();
 
             for (id, mapping) in mappings {
+                if narrowed.is_some_and(|only| only != mapping.controller) {
+                    continue;
+                }
+
                 match groups
                     .iter_mut()
                     .find(|(held, _)| *held == mapping.controller)
@@ -683,6 +699,29 @@ impl Component for MidiMappings {
                     detail={self.l10n.text("midi-mappings-hint-detail")}
                 />
 
+                // **What the window is narrowed to, and the way out of it.**
+                // A filter that cannot be seen is a window that has silently
+                // stopped showing things; the clear wears `backspace`, which
+                // is what clearing is drawn as everywhere here.
+                if let Some(only) = narrowed {
+                    <div class="form-wide midi-filter" data-test="midi-filter">
+                        <span>{self.l10n.msg(
+                            "midi-filtered",
+                            &args([("device", self.controller_name(only))]),
+                        )}</span>
+
+                        <button
+                            type="button"
+                            class="btn"
+                            data-test="midi-filter-clear"
+                            title={self.l10n.text("window-clear-filter")}
+                            onclick={link.callback(|_: MouseEvent| Msg::Narrow(None))}
+                        >
+                            <span class="icon backspace" aria-hidden="true" />
+                        </button>
+                    </div>
+                }
+
                 if !orphans.is_empty() {
                     <Note
                         text={self.l10n.text("midi-orphaned-hint")}
@@ -742,6 +781,14 @@ impl MidiMappings {
     /// Every mapping this desk holds, in a stable order.
     fn mappings(&self) -> Vec<(api::MidiBindingId, api::MidiMapping)> {
         mappings(&self.global)
+    }
+
+    /// What one controller is called, for the line saying what the window is
+    /// narrowed to.
+    fn controller_name(&self, controller: api::ControllerId) -> String {
+        controllers::held(&self.global, controller)
+            .map(|held| controllers::label(controller, &held))
+            .unwrap_or_else(|| controller.to_string())
     }
 
     /// Why this mapping can never receive anything, or `None` where it can.

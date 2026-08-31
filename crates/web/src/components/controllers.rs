@@ -718,8 +718,14 @@ impl Controllers {
                         title={self.l10n.text("controllers-mappings-hint")}
                         onclick={
                             let open_windows = self.open_windows.clone();
+                            let global = self.global.clone();
 
+                            // Narrowed *and* opened: the press means "show me
+                            // what answers to this one", and a window opened on
+                            // everything would leave the reader doing the
+                            // narrowing the press was for.
                             Callback::from(move |_: MouseEvent| {
+                                global.set_midi_filter(Some(id));
                                 open_windows.show(WindowKind::Midi);
                             })
                         }
