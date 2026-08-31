@@ -554,38 +554,17 @@ $variants: (
     }
 }
 
-// The colours a strip is drawn in, taken from the custom properties
-// `Style::port_style` writes.
-//
-// One definition rather than the same two declarations wherever a strip is
-// named: the band on the surface, and every control that stands for one. A
-// colour that was never chosen falls back to an ordinary control, so an
-// uncoloured strip still reads as a strip rather than disappearing into
-// whatever it is drawn on.
+// The colours a strip is drawn in, from the custom properties
+// `Style::port_style` writes. Glyphs are handed `currentColor` because
+// `.icon` otherwise falls back to the body text colour, which is chosen
+// against the panel rather than against this surface; the four
+// meaning-carrying modifiers keep their own. Text has the same trap, but a
+// descendant that sets its own `color` has to opt back in where it happens:
+// see `.session-option` in `_sessions.scss`.
 @mixin port-colour {
     background-color: var(--port-color, #{$input-background-color});
     color: var(--port-text-color, inherit);
 
-    // **And a glyph standing in that colour is drawn in that colour's text.**
-    // `.icon` defaults `--icon-color` to the body text colour, which is picked
-    // against the *panel*: on a strip somebody has coloured, that is a symbol
-    // drawn in whatever contrast happens to be left over, and on a pale channel
-    // colour there is none at all. `currentColor` is the answer every other
-    // tinted control already gives (`block > .icon`, a drop zone's, the
-    // transport's), said once here rather than at each call site — a control
-    // that takes a strip's colours and forgets its glyph is a control with an
-    // invisible half.
-    //
-    // **Except a glyph saying something by its colour.** The four modifiers
-    // mean danger, warning and so on wherever they are, and that outranks the
-    // surface they happen to be standing on. Written with `:where` so the
-    // exception costs no specificity.
-    //
-    // **A tap glyph is one of these too.** It is mechanically an `.icon` — a
-    // mask painted in `--icon-color` — and only wears a class of its own
-    // because livemix draws these four itself, so a rule naming `.icon` alone
-    // walked straight past the one glyph a strip's own colour is most likely to
-    // be behind. It carries no meaning in its colour, so it has no exception.
     .icon:where(:not(.primary, .success, .danger, .warning)),
     .tap {
         --icon-color: currentColor;

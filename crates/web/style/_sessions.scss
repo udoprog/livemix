@@ -1,15 +1,14 @@
+@use 'theme';
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// The session picker in the toolbar, and the menu it opens.
-//
-// A session is drawn in the colours it was given, exactly as a mixer strip is
-// (see `_mix.scss`), through the same `--port-*` custom properties: the picker
-// is where you tell one session from another at a glance, so it has to look
-// like the thing it names rather than like a list of words.
+.session-select,
+.session-option {
+    @include port-colour;
 
-// The button itself. Sized and coloured like the toolbar's other
-// indicators, plus a swatch's worth of the session's own colour.
+    border-radius: $border-radius;
+}
+
 .session-select {
     display: inline-flex;
     align-items: center;
@@ -17,18 +16,7 @@
     max-width: 14em;
 
     padding: $padding-xs $padding-sm;
-
-    // **The mixin, not the two declarations it contains.** Setting the
-    // background and the text by hand left the glyph out: `.icon` takes
-    // `--icon-color`, which defaults to the body text colour picked against the
-    // *panel*, so the stack mark stayed dark on a session drawn dark. The mixin
-    // draws glyphs in `currentColor`, which is the colour chosen to sit on this
-    // background.
-    @include port-colour;
-
     border: 0;
-    border-radius: $border-radius;
-    cursor: pointer;
 
     font: inherit;
     font-weight: bold;
@@ -36,8 +24,6 @@
     @include ring($border-color);
 }
 
-// A name is the widest thing in the picker and the toolbar is not, so a long
-// one is clipped rather than allowed to push the language selector off the end.
 .session-name {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -45,13 +31,13 @@
     min-width: 0;
 }
 
-// How many clients are in a session. Deliberately quiet: it is worth knowing
-// that somebody else is in here, not worth reading before the name.
+// Quiet by opacity, not by colour: $hint-color is chosen against the panel and
+// this only ever stands on a session's own ground.
 .session-people {
     display: inline-flex;
     align-items: center;
     gap: $text-gap-sm;
-    color: $hint-color;
+    opacity: 0.75;
     font-weight: normal;
     font-size: $font-size-sm;
 
@@ -64,71 +50,17 @@
     min-width: 16em;
 }
 
-// One row per session: the session itself, which is what joining clicks, and
-// the way into its settings beside it. Two targets rather than one, because
-// naming a session and joining it are not the same intent.
-// **The whole row is the session's colour**, which is what tells one from
-// another at a glance -- a chip's worth of it was a legend beside a name rather
-// than a thing that looks like what it names.
-//
-// It was a chip on purpose once: "a row that took the colour whole would fight
-// the hover and active states that say which session you are actually in". The
-// fear was right and the two states are answerable. `active` is marked by weight
-// and by a text colour, and only the colour fights -- so the row keeps the bold
-// and gives up the override, `--port-text-color` being the colour chosen to sit
-// on this background. `hover` is the only real fill, and it becomes a ring in
-// that same text colour, which contrasts with the row by construction.
 .session-option {
-    display: flex;
-    flex-direction: row;
     align-items: stretch;
     gap: $text-gap-sm;
-
-    border-radius: $border-radius;
-
-    // Both halves stand on the session, so both take it -- including the
-    // settings glyph, which was a sibling of the half that carried the style and
-    // so was drawn against the panel.
-    @include port-colour;
-
-    // A row of a menu still, so it keeps the menu's own ground where a session
-    // has chosen no colour.
-    background: var(--port-color, transparent);
 }
 
-// Both halves of that row are `.menu-item`s: they are rows of a menu like any
-// other, and used to say so in twelve declarations each. What is left is only
-// how the two of them share the row.
 .session-join {
     flex: 1 1 auto;
+    min-width: 0;
 
     > .session-name {
         flex: 1 1 auto;
-    }
-}
-
-// **The two states, on a row that is already a colour.**
-//
-// A fill for either would be a second colour on top of the session's own, so
-// neither is one. Hover is a ring in the session's *text* colour -- the colour
-// chosen to read against this background, so it contrasts wherever the session
-// does -- and the row being looked through keeps the weight it always had.
-.session-option:hover {
-    outline: $ring-width solid var(--port-text-color, #{$light-text-color});
-    outline-offset: -#{$ring-width};
-}
-
-.session-option > .menu-item {
-    // The menu's own hover is a fill, and this row already has one.
-    &:hover {
-        background: transparent;
-    }
-
-    // `.active` sets a text colour picked against the panel, which is the one
-    // thing that fights a coloured row. The weight is what says which session is
-    // being looked through, and it is kept.
-    &.active {
-        color: inherit;
     }
 }
 
@@ -137,6 +69,40 @@
     padding: $padding-sm;
 }
 
-// Making a session is not one of the sessions, so it sits under them rather
-// than at the end of the list, which is what the menu's own gap already says,
-// so there is no margin here to say it a second time.
+// _sessions is @used before _context_menu, so these are written one class
+// deeper than the .menu-item rules they override or they lose on source order.
+// .menu-item picks its colour and its hover against the panel; on a session the
+// colour that reads is --port-text-color.
+.session-option > .menu-item {
+    &,
+    &.active {
+        color: inherit;
+    }
+
+    &:hover {
+        background: theme.alpha(var(--port-text-color, #{$light-text-color}), 15%);
+    }
+}
+
+.session-option:has(> .active) {
+    @include ring(var(--port-text-color, #{$light-text-color}));
+}
+
+.session-add {
+    font-weight: bold;
+
+    > .icon {
+        --icon-color: #{$primary-color};
+    }
+}
+
+.menu-item.session-add:hover {
+    background: theme.wash($primary-color, 18%);
+}
+
+.session-identity {
+    @include port-colour;
+
+    padding: 0 $padding-sm;
+    border-radius: $border-radius;
+}
