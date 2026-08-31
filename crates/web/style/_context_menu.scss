@@ -1,4 +1,5 @@
 @use 'sass:color';
+@use 'theme';
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -159,10 +160,17 @@ separator {
 
     // The glyph too: an icon is a mask painted with --icon-color, so colouring
     // the text alone leaves a glyph-only press looking ordinary.
+    // The whole row removes something, so it says so in its text, in its glyph
+    // and under the hand. An icon is a mask painted with --icon-color and does
+    // not follow `color` by itself.
     &.danger {
         --icon-color: #{$danger-color};
 
         color: $danger-color;
+
+        &:hover {
+            background: theme.fade($danger-color, 85%);
+        }
     }
 
     &[disabled],

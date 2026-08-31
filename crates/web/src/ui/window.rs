@@ -50,10 +50,10 @@ pub(crate) enum WindowKind {
     Raw(api::RawTarget),
     Dsp,
     Logs,
-    Midi,
+    Midi(Option<api::ControllerId>),
     MidiMapping(api::MidiBindingId),
-    MidiMonitor,
-    Controllers,
+    MidiMonitor(Option<api::MidiSubject>),
+    Controllers(Option<api::ControllerId>),
     Session,
 }
 
@@ -1106,10 +1106,10 @@ impl WindowKind {
             WindowKind::Rules(_) => (640.0, 640.0),
             WindowKind::Inspector => (560.0, 720.0),
             WindowKind::Logs => (896.0, 560.0),
-            WindowKind::Midi => (896.0, 480.0),
+            WindowKind::Midi(..) => (896.0, 480.0),
             WindowKind::MidiMapping(_) => (480.0, 640.0),
-            WindowKind::MidiMonitor => (896.0, 640.0),
-            WindowKind::Controllers => (720.0, 560.0),
+            WindowKind::MidiMonitor(..) => (896.0, 640.0),
+            WindowKind::Controllers(..) => (720.0, 560.0),
             WindowKind::Raw(_) => (672.0, 720.0),
             WindowKind::Rta => (672.0, 608.0),
             WindowKind::Tracks => (1024.0, 480.0),
@@ -1147,10 +1147,10 @@ impl WindowKind {
             }
             WindowKind::Inspector => AttrValue::Static("inspector"),
             WindowKind::Logs => AttrValue::Static("logs"),
-            WindowKind::Midi => AttrValue::Static("midi"),
+            WindowKind::Midi(..) => AttrValue::Static("midi"),
             WindowKind::MidiMapping(id) => AttrValue::from(format!("midi-mapping:{id}")),
-            WindowKind::MidiMonitor => AttrValue::Static("midi-monitor"),
-            WindowKind::Controllers => AttrValue::Static("controllers"),
+            WindowKind::MidiMonitor(..) => AttrValue::Static("midi-monitor"),
+            WindowKind::Controllers(..) => AttrValue::Static("controllers"),
             WindowKind::Raw(target) => AttrValue::from(format!("raw:{}", raw_token(target))),
             WindowKind::Dsp => AttrValue::Static("dsp"),
             WindowKind::Routing(filter) => {
@@ -1183,6 +1183,9 @@ impl WindowKind {
             WindowKind::Raw(target) if target != api::RawTarget::Global => {
                 Some(WindowKind::Raw(api::RawTarget::Global))
             }
+            WindowKind::Midi(Some(_)) => Some(WindowKind::Midi(None)),
+            WindowKind::MidiMonitor(Some(_)) => Some(WindowKind::MidiMonitor(None)),
+            WindowKind::Controllers(Some(_)) => Some(WindowKind::Controllers(None)),
             _ => None,
         }
     }
@@ -1193,6 +1196,9 @@ impl WindowKind {
             (WindowKind::Routing(_), WindowKind::Routing(_)) => true,
             (WindowKind::Rules(_), WindowKind::Rules(_)) => true,
             (WindowKind::Raw(_), WindowKind::Raw(_)) => true,
+            (WindowKind::Midi(_), WindowKind::Midi(_)) => true,
+            (WindowKind::MidiMonitor(_), WindowKind::MidiMonitor(_)) => true,
+            (WindowKind::Controllers(_), WindowKind::Controllers(_)) => true,
             (a, b) => a == b,
         }
     }
@@ -1206,9 +1212,9 @@ impl WindowKind {
             | WindowKind::Rules(_)
             | WindowKind::Tracks
             | WindowKind::Logs
-            | WindowKind::Midi
-            | WindowKind::MidiMonitor
-            | WindowKind::Controllers => DockSide::Center,
+            | WindowKind::Midi(..)
+            | WindowKind::MidiMonitor(..)
+            | WindowKind::Controllers(..) => DockSide::Center,
             _ => DockSide::Right,
         }
     }
@@ -1227,10 +1233,10 @@ impl WindowKind {
             WindowKind::Rules(_) => "bolt",
             WindowKind::Inspector => "list-bullet",
             WindowKind::Logs => "document-text",
-            WindowKind::Midi => "musical-note",
+            WindowKind::Midi(..) => "musical-note",
             WindowKind::MidiMapping(_) => "adjustments-horizontal",
-            WindowKind::MidiMonitor => "signal",
-            WindowKind::Controllers => "adjustments-horizontal",
+            WindowKind::MidiMonitor(..) => "signal",
+            WindowKind::Controllers(..) => "adjustments-horizontal",
             WindowKind::Raw(_) => "circle-stack",
             WindowKind::Plugins(_) | WindowKind::Plugin(..) => "puzzle-piece",
             WindowKind::Routing(_) => "arrows-right-left",
@@ -1256,10 +1262,10 @@ impl WindowKind {
             WindowKind::Session => l10n.text("window-session"),
             WindowKind::Inspector => l10n.text("window-inspector"),
             WindowKind::Logs => l10n.text("window-logs"),
-            WindowKind::Midi => l10n.text("window-midi"),
+            WindowKind::Midi(..) => l10n.text("window-midi"),
             WindowKind::MidiMapping(_) => l10n.text("window-midi-mapping"),
-            WindowKind::MidiMonitor => l10n.text("window-midi-monitor"),
-            WindowKind::Controllers => l10n.text("window-controllers"),
+            WindowKind::MidiMonitor(..) => l10n.text("window-midi-monitor"),
+            WindowKind::Controllers(..) => l10n.text("window-controllers"),
             WindowKind::Raw(target) => match raw_subject(target, global, l10n) {
                 Some(name) => AttrValue::from(l10n.msg("window-raw-of", &args([("name", name)]))),
                 None => l10n.text("window-raw"),
@@ -1814,10 +1820,19 @@ impl StoredWindow {
             WindowKind::Session => (StoredWindowKind::Session, None),
             WindowKind::Inspector => (StoredWindowKind::Inspector, None),
             WindowKind::Logs => (StoredWindowKind::Logs, None),
-            WindowKind::Midi => (StoredWindowKind::Midi, None),
+            WindowKind::Midi(only) => (
+                StoredWindowKind::Midi,
+                only.map(|controller| controller.to_string()),
+            ),
             WindowKind::MidiMapping(id) => (StoredWindowKind::MidiMapping, Some(id.to_string())),
-            WindowKind::MidiMonitor => (StoredWindowKind::MidiMonitor, None),
-            WindowKind::Controllers => (StoredWindowKind::Controllers, None),
+            WindowKind::MidiMonitor(only) => (
+                StoredWindowKind::MidiMonitor,
+                only.map(|subject| subject.to_string()),
+            ),
+            WindowKind::Controllers(only) => (
+                StoredWindowKind::Controllers,
+                only.map(|controller| controller.to_string()),
+            ),
             WindowKind::Raw(target) => {
                 raw = Some(target);
                 (StoredWindowKind::Raw, None)
@@ -1923,12 +1938,18 @@ impl StoredWindow {
             StoredWindowKind::Session => WindowKind::Session,
             StoredWindowKind::Inspector => WindowKind::Inspector,
             StoredWindowKind::Logs => WindowKind::Logs,
-            StoredWindowKind::Midi => WindowKind::Midi,
+            StoredWindowKind::Midi => {
+                WindowKind::Midi(self.view.as_deref().and_then(|view| view.parse().ok()))
+            }
             StoredWindowKind::MidiMapping => {
                 WindowKind::MidiMapping(self.view.as_deref()?.parse().ok()?)
             }
-            StoredWindowKind::MidiMonitor => WindowKind::MidiMonitor,
-            StoredWindowKind::Controllers => WindowKind::Controllers,
+            StoredWindowKind::MidiMonitor => {
+                WindowKind::MidiMonitor(self.view.as_deref().and_then(|view| view.parse().ok()))
+            }
+            StoredWindowKind::Controllers => {
+                WindowKind::Controllers(self.view.as_deref().and_then(|view| view.parse().ok()))
+            }
             StoredWindowKind::Raw => WindowKind::Raw(self.raw.unwrap_or(api::RawTarget::Global)),
             StoredWindowKind::Rules => WindowKind::Rules(
                 match self.link.and_then(|id| id.parse::<GraphLinkId>().ok()) {
@@ -3966,10 +3987,10 @@ impl WindowManager {
                 <Dsp view={ui.dsp_view} onview={self.on_dsp_view.clone()} />
             },
             WindowKind::Logs => html! { <Logs /> },
-            WindowKind::Midi => html! { <MidiMappings /> },
+            WindowKind::Midi(only) => html! { <MidiMappings {only} /> },
             WindowKind::MidiMapping(id) => html! { <MidiMappingConfig {id} /> },
-            WindowKind::MidiMonitor => html! { <MidiMonitor /> },
-            WindowKind::Controllers => html! { <Controllers /> },
+            WindowKind::MidiMonitor(only) => html! { <MidiMonitor {only} /> },
+            WindowKind::Controllers(only) => html! { <Controllers {only} /> },
             WindowKind::Rules(rules) => html! { <Rules filter={rules} /> },
             WindowKind::Raw(target) => html! { <Raw {target} /> },
             WindowKind::Inspector => {

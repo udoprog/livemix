@@ -166,6 +166,60 @@ h6 {
     }
 }
 
+/// What a view is narrowed to, and the way out of it. Stands at the top of the
+/// page it narrows.
+.filter-bar {
+    display: flex;
+    flex-direction: column;
+    gap: $padding;
+
+    width: max-content;
+    max-width: 100%;
+    margin-inline: auto;
+    margin-block-end: $padding-lg;
+    padding: $padding-lg;
+
+    border: 1px solid theme.fade($border-color, 40%);
+    border-radius: $border-radius-lg;
+    background-color: theme.sink($background-color, 10%);
+
+    font-size: $font-size-detail;
+}
+
+.filter-bar.filter-bar-line {
+    flex-direction: row;
+    align-items: center;
+    gap: $padding-sm;
+    padding: $padding-sm $padding;
+}
+
+/// A controller wherever it is named: its own ground, its own text, its own
+/// glyphs. See `controllers::ControllerName`.
+.controller-name {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    padding: 0 $padding-sm;
+    border-radius: $border-radius-sm;
+
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    @include port-colour;
+}
+
+// Not `bare-button`, which resets the background and the colour: those are the
+// whole of what a controller wears.
+.controller-name-press {
+    border: 0;
+    font: inherit;
+    text-align: inherit;
+    cursor: pointer;
+
+    @include pressable;
+}
+
 .segmented {
     @include segmented;
 }

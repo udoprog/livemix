@@ -135,9 +135,17 @@ pub(crate) struct MidiMappings {
     clear_anchor: NodeRef,
 }
 
+#[derive(Properties, PartialEq)]
+pub(crate) struct Props {
+    /// The controller this window is narrowed to. Carried by the window rather
+    /// than held here, so it survives a layout the way a routing filter does.
+    #[prop_or_default]
+    pub(crate) only: Option<api::ControllerId>,
+}
+
 impl Component for MidiMappings {
     type Message = Msg;
-    type Properties = ();
+    type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
         let link = ctx.link();
@@ -194,7 +202,7 @@ impl Component for MidiMappings {
                 false
             }
             Msg::ShowController => {
-                self.open_windows.show(WindowKind::Controllers);
+                self.open_windows.show(WindowKind::Controllers(None));
                 false
             }
             Msg::Poll => {
@@ -280,7 +288,7 @@ impl Component for MidiMappings {
                 false
             }
             Msg::Narrow(controller) => {
-                self.global.set_midi_filter(controller);
+                self.open_windows.show(WindowKind::Midi(controller));
                 true
             }
             Msg::ArmClear(armed) => {
@@ -314,7 +322,7 @@ impl Component for MidiMappings {
         let link = ctx.link();
         let mappings = self.mappings();
 
-        let narrowed = *self.global.midi_filter().borrow();
+        let narrowed = ctx.props().only;
 
         let groups = {
             let known = controllers::controllers(&self.global);
@@ -348,14 +356,8 @@ impl Component for MidiMappings {
         };
 
         let rows = groups.into_iter().flat_map(|(controller, run)| {
-            let held = controllers::held(&self.global, controller);
-
-            let name = held
-                .as_ref()
-                .map(|held| controllers::label(controller, held))
-                .unwrap_or_else(|| self.l10n.text("midi-group-gone").to_string());
-
-            let style = held.map(|held| held.style().port_style().to_string());
+            let style = controllers::held(&self.global, controller)
+                .map(|held| held.style().port_style().to_string());
 
             let heading = html! {
                 <span
@@ -374,7 +376,23 @@ impl Component for MidiMappings {
                     })}
                     title={self.l10n.text("controller-menu-open")}
                 >
-                    <span class="midi-group-name">{name}</span>
+                    <controllers::ControllerName
+                        {controller}
+                        class="midi-group-name"
+                        fallback={self.l10n.text("midi-group-gone")}
+                        onclick={link.callback(move |_: MouseEvent| {
+                            Msg::Narrow(Some(controller))
+                        })}
+                        oncontextmenu={link.callback(move |e: MouseEvent| {
+                            e.prevent_default();
+                            e.stop_propagation();
+
+                            Msg::ControllerMenu(Some((
+                                controller,
+                                (f64::from(e.client_x()), f64::from(e.client_y())),
+                            )))
+                        })}
+                    />
                     <controllers::ControllerMeters {controller} line=true />
                 </span>
             };
@@ -543,17 +561,25 @@ impl Component for MidiMappings {
 
         html! {
             <div class="form">
-                <Note
-                    text={self.l10n.text("midi-mappings-hint")}
-                    detail={self.l10n.text("midi-mappings-hint-detail")}
-                />
-
                 if let Some(only) = narrowed {
-                    <div class="form-wide midi-filter" data-test="midi-filter">
-                        <span>{self.l10n.msg(
-                            "midi-filtered",
-                            &args([("device", self.controller_name(only))]),
-                        )}</span>
+                    <div
+                        class="form-wide filter-bar filter-bar-line"
+                        data-test="midi-filter"
+                    >
+                        <span>{self.l10n.text("midi-filtered")}</span>
+
+                        <controllers::ControllerName
+                            controller={only}
+                            fallback={self.l10n.text("midi-group-gone")}
+                            oncontextmenu={link.callback(move |e: MouseEvent| {
+                                e.prevent_default();
+
+                                Msg::ControllerMenu(Some((
+                                    only,
+                                    (f64::from(e.client_x()), f64::from(e.client_y())),
+                                )))
+                            })}
+                        />
 
                         <button
                             type="button"
@@ -619,14 +645,6 @@ impl MidiMappings {
     /// Every mapping this desk holds, in a stable order.
     fn mappings(&self) -> Vec<(api::MidiBindingId, api::MidiMapping)> {
         mappings(&self.global)
-    }
-
-    /// What one controller is called, for the line saying what the window is
-    /// narrowed to.
-    fn controller_name(&self, controller: api::ControllerId) -> String {
-        controllers::held(&self.global, controller)
-            .map(|held| controllers::label(controller, &held))
-            .unwrap_or_else(|| controller.to_string())
     }
 
     /// Why this mapping can never receive anything, or `None` where it can.

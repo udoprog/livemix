@@ -265,8 +265,7 @@ impl ControlMenu {
                 true
             }
             Msg::OpenController(id) => {
-                self.global.set_midi_filter(Some(id));
-                self.windows.show(WindowKind::Midi);
+                self.windows.show(WindowKind::Midi(Some(id)));
                 self.aim = None;
                 true
             }
@@ -528,12 +527,6 @@ impl ControlMenu {
                         {for mappings.iter().map(|(id, mapping)| {
                             let id = *id;
                             let controller = mapping.controller;
-                            let held = controllers::held(&self.global, controller);
-
-                            let name = held.as_ref().map_or_else(
-                                || self.l10n.text("control-midi-mapping-orphan").to_string(),
-                                |held| controllers::label(controller, held),
-                            );
 
                             html! {
                                 <menu-identity
@@ -550,12 +543,13 @@ impl ControlMenu {
                                         })}
                                     >
                                         <span class="icon signal" aria-hidden="true" />
-                                        <span
-                                            class="fill midi-device"
-                                            style={held.as_ref().map(|held| {
-                                                held.style().port_style().to_string()
-                                            })}
-                                        >{name}</span>
+                                        <controllers::ControllerName
+                                            {controller}
+                                            class="fill"
+                                            fallback={
+                                                self.l10n.text("control-midi-mapping-orphan")
+                                            }
+                                        />
                                     </button>
 
                                     <span class="segmented">

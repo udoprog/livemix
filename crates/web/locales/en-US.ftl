@@ -1026,8 +1026,7 @@ config-advertise = Sharing
 config-advertise-on = Offered to other machines
 config-advertise-off = This machine only
 config-advertise-hint = Let livemix on other machines listen to this controller. They take it up themselves and it arrives with its name still on it, so it can be mapped over there exactly as it is here.
-config-controller-ports = Ports
-config-controller-ports-hint = The ports the desk drew for this controller. They are made and unmade for it, so there is nothing here to choose: what changes them is the feedback switch above, and where they are patched is the Inputs and Outputs pages.
+config-controller-connections = Connections
 config-controller-control = Control from
 config-controller-control-hint = The device this controller's knobs, faders and buttons arrive from. It is one of livemix's input ports, and what feeds it is the hardware's MIDI output.
 config-controller-feedback = Feedback to
@@ -1263,8 +1262,6 @@ toolbar-midi = Show every MIDI mapping: which knob moves which control
 toolbar-midi-monitor = Show what the controllers are actually sending, as they send it
 toolbar-controllers = Set up the controllers this desk answers to
 # The mapping window. What a row says, and the two fields it lets you correct.
-midi-mappings-hint = To add one, right-click the control you want moved and choose MIDI learn.
-midi-mappings-hint-detail = Move the knob you want it on and it is bound. Learning takes whatever a controller sends next and never says which message it picked. This is where that can be read, where a mapping that answers to the wrong knob can be cleared, and where one can be told what to listen for by hand instead.
 midi-add-hint = Build a mapping by hand, for a control that is awkward to right-click or a knob that is not to hand. It moves nothing until it is told what to move.
 midi-mappings-empty = Nothing is mapped yet. Right-click a control and choose MIDI learn, then move the knob you want it on.
 # A person's channel numbers start at one. Livemix's start at zero, because that
@@ -1273,7 +1270,7 @@ midi-mappings-empty = Nothing is mapped yet. Right-click a control and choose MI
 # The same, for a row standing under a heading that has already named the
 # controller.
 # The heading over a run of mappings whose controller this desk no longer holds.
-midi-filtered = Showing only { $device }
+midi-filtered = Showing only
 midi-group-gone = No controller
 midi-reads-controller = controller { $number } on channel { $channel }
 midi-reads-note = note { $number } on channel { $channel }
@@ -1362,8 +1359,6 @@ window-midi = MIDI mappings
 window-midi-mapping = MIDI mapping
 window-midi-monitor = MIDI traffic
 window-controllers = Controllers
-controllers-hint = A controller is named here, then patched to the hardware it stands for.
-controllers-hint-detail = A controller owns its ports: making one gives it a MIDI input its controls arrive on, and switching feedback on gives it an output livemix answers through. Nobody makes those ports and nobody names them. Patch a controller to the hardware it stands for on the Inputs page, where it appears under its own name, and on the Outputs page once it has feedback.
 controllers-local = On this desk
 controllers-local-hint = Add a controller, name it, and join MIDI ports to its two sides. A controller can be set up before its hardware is plugged in, since it is named rather than found.
 controllers-remote = Shared by other machines
@@ -1374,13 +1369,12 @@ controllers-none-remote = No machine you are joined to is sharing one.
 controllers-name-hint = What to call this controller. Left empty it is drawn by its identifier, which is not a name.
 controllers-color = The colour this controller is drawn in, wherever it is named
 # The menu a controller opens wherever it is named: the controllers page, the
-# mappings window's group headings, and the traffic log. One list rather than a
-# row of presses and three shorter copies of it.
-controller-menu-mappings = Show its mappings
+# mappings window's group headings, and the traffic log. Four ways in and no
+# settings: what changes a controller is done in the window that owns it.
+controller-menu-controllers = Show it among the controllers
 controller-menu-config = Open its settings
-controller-menu-feedback = Answer back to it
-controller-menu-share = Share it with other machines
-controller-menu-remove = Remove this controller
+controller-menu-mappings = Show its mappings
+controller-menu-traffic = Show what it is sending
 controller-menu-open = Open this controller's menu
 controllers-share-hint = Let livemix on other machines listen to this controller. They take it up themselves and it arrives with its name still on it, so it can be mapped over there exactly as it is here.
 controllers-mappings-hint = Show what answers to this controller, in the MIDI mappings window.

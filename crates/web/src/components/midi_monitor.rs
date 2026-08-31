@@ -60,7 +60,12 @@ pub(crate) enum Msg {
 }
 
 #[derive(Properties, Clone, PartialEq)]
-pub(crate) struct Props {}
+pub(crate) struct Props {
+    /// The subject this window is narrowed to. Carried by the window rather than
+    /// held here, so it survives a layout the way a routing filter does.
+    #[prop_or_default]
+    pub(crate) only: Option<api::MidiSubject>,
+}
 
 pub(crate) struct MidiMonitor {
     global: Global,
@@ -147,7 +152,7 @@ impl Component for MidiMonitor {
             after: 0,
             missed: 0,
             now: 0,
-            only: None,
+            only: ctx.props().only,
             follow: true,
             raw: false,
             controller_menu: None,
@@ -159,6 +164,13 @@ impl Component for MidiMonitor {
 
     fn destroy(&mut self, _: &Context<Self>) {
         self.ticker.stop();
+    }
+
+    /// The window carries what this is narrowed to, so a change to it arrives
+    /// here rather than being held on both sides.
+    fn changed(&mut self, ctx: &Context<Self>, _: &Self::Properties) -> bool {
+        self.only = ctx.props().only;
+        true
     }
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
@@ -190,9 +202,9 @@ impl Component for MidiMonitor {
                     return false;
                 }
 
-                self.only = only;
+                self.open_windows.show(WindowKind::MidiMonitor(only));
                 self.scroll = self.follow;
-                true
+                false
             }
             Msg::Clear => {
                 self.global
@@ -349,6 +361,38 @@ impl Component for MidiMonitor {
 
         html! {
             <div class="rows midi-monitor-page">
+                if let Some(only) = self.only {
+                    <div class="filter-bar filter-bar-line" data-test="midi-monitor-filter">
+                        <span>{self.l10n.text("midi-filtered")}</span>
+
+                        if let Some(id) = only.controller() {
+                            <controllers::ControllerName
+                                controller={id}
+                                oncontextmenu={link.callback(move |e: MouseEvent| {
+                                    e.prevent_default();
+
+                                    Msg::ControllerMenu(Some((
+                                        id,
+                                        (f64::from(e.client_x()), f64::from(e.client_y())),
+                                    )))
+                                })}
+                            />
+                        } else {
+                            <span>{self.label(only)}</span>
+                        }
+
+                        <button
+                            type="button"
+                            class="btn"
+                            data-test="midi-monitor-filter-clear"
+                            title={self.l10n.text("window-clear-filter")}
+                            onclick={link.callback(|_: MouseEvent| Msg::Only(None))}
+                        >
+                            <span class="icon backspace" aria-hidden="true" />
+                        </button>
+                    </div>
+                }
+
                 {self.device_list(ctx)}
 
                 <div class="midi-sources" data-test="midi-sources">
@@ -571,7 +615,14 @@ impl MidiMonitor {
                         title={self.l10n.text("midi-monitor-only-hint")}
                         {onclick}
                     >
-                        <span class="midi-source-name">{self.label(device)}</span>
+                        if let Some(id) = device.controller() {
+                            <controllers::ControllerName
+                                controller={id}
+                                class="midi-source-name"
+                            />
+                        } else {
+                            <span class="midi-source-name">{self.label(device)}</span>
+                        }
                         <span class="midi-source-count">
                             {self.l10n.msg(
                                 "midi-monitor-source-count",
@@ -826,6 +877,10 @@ impl MidiMonitor {
             }
         };
 
+        let ear = self
+            .ear(event.port)
+            .filter(|ear| *ear != self.label(event.subject));
+
         html! {
             <div
                 class="midi-line"
@@ -837,7 +892,7 @@ impl MidiMonitor {
                 <span class="midi-at">{clock(event.at)}</span>
                 {self.device(ctx, event.subject)}
                 <span class="midi-ear" data-test="midi-ear">
-                    {self.ear(event.port).unwrap_or_default()}
+                    {ear.unwrap_or_default()}
                 </span>
                 <span class="midi-said">{said}</span>
                 <span class="midi-answered" data-test="midi-answered">
@@ -903,37 +958,37 @@ impl MidiMonitor {
     /// **The controller a line belongs to: its name, its colour, and the way in
     /// to it.**
     fn device(&self, ctx: &Context<Self>, subject: api::MidiSubject) -> Html {
-        let name = self.label(subject);
-
-        let held = match subject {
-            api::MidiSubject::Controller { id } => {
-                controllers::held(&self.global, id).map(|held| (id, held))
-            }
-            api::MidiSubject::Port { .. } => None,
+        let Some(id) = subject.controller() else {
+            return html! { <span class="midi-device">{self.label(subject)}</span> };
         };
 
-        let Some((id, held)) = held else {
-            return html! { <span class="midi-device">{name}</span> };
-        };
-
-        let style = held.style().port_style().to_string();
+        let only = self.only == Some(subject);
 
         html! {
             <button
                 type="button"
-                class="midi-device midi-device-open"
+                class={classes!("midi-device", "midi-device-open", only.then_some("active"))}
                 data-test="midi-device"
                 data-controller={id.to_string()}
-                {style}
-                title={self.l10n.text("controller-menu-open")}
-                onclick={ctx.link().callback(move |e: MouseEvent| {
+                aria-pressed={only.to_string()}
+                title={self.l10n.text("midi-monitor-only-hint")}
+                onclick={ctx.link().callback(move |_: MouseEvent| {
+                    Msg::Only(match only {
+                        true => None,
+                        false => Some(subject),
+                    })
+                })}
+                oncontextmenu={ctx.link().callback(move |e: MouseEvent| {
+                    e.prevent_default();
+                    e.stop_propagation();
+
                     Msg::ControllerMenu(Some((
                         id,
                         (f64::from(e.client_x()), f64::from(e.client_y())),
                     )))
                 })}
             >
-                {name}
+                <controllers::ControllerName controller={id} />
             </button>
         }
     }

@@ -1221,7 +1221,7 @@ impl Component for Strip {
                 } else if let Some(payload) = api::MidiWatch.encode() {
                     self.global.set_config(key, payload, api::MidiWatch::SCOPE);
 
-                    self.windows.show(WindowKind::MidiMonitor);
+                    self.windows.show(WindowKind::MidiMonitor(None));
                 }
 
                 self.menu_open = false;
@@ -1622,7 +1622,7 @@ impl Component for Strip {
 
             MenuRow::new(
                 "watch-midi",
-                WindowKind::MidiMonitor.icon(),
+                WindowKind::MidiMonitor(None).icon(),
                 self.l10n.text(match watched {
                     true => "strip-watch-midi-off",
                     false => "strip-watch-midi-on",

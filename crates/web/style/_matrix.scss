@@ -12,23 +12,7 @@
     gap: $padding;
 }
 
-.matrix-filter-bar {
-    display: flex;
-    flex-direction: column;
-    gap: $padding;
 
-    width: max-content;
-    max-width: 100%;
-    margin-inline: auto;
-    margin-block-end: $padding-lg;
-    padding: $padding-lg;
-
-    border: 1px solid theme.fade($border-color, 40%);
-    border-radius: $border-radius-lg;
-    background-color: theme.sink($background-color, 10%);
-
-    font-size: $font-size-detail;
-}
 
 .matrix-filter-group {
     display: flex;
