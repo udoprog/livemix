@@ -5,8 +5,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Choice, Confirm, ControlAddress, ControlAddressExt, ControllerMenu, Note, Select, Switch,
-    controllers, mcu, midi_mapping_config,
+    Choice, Confirm, ControlAddress, ControlAddressExt, ControllerMenu, LineMeter, Note, Select,
+    Switch, controllers, mcu, midi_mapping_config,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -413,13 +413,6 @@ impl Component for MidiMappings {
                     data-touched={touched.is_some().to_string()}
                     data-enabled={enabled.to_string()}
                 >
-                    <span
-                        class="midi-hit"
-                        data-test="midi-hit"
-                        style={touched.map(|level| {
-                            format!("--midi-hit: {:.3}", level.clamp(0.0, 1.0))
-                        })}
-                    />
                     <div class="entity-name midi-subject">
                         <span class="midi-subject-name" data-test="midi-control">{control}</span>
                         <span
@@ -498,6 +491,10 @@ impl Component for MidiMappings {
                             </button>
                         </div>
                     </div>
+
+                    <span class="midi-hit" data-test="midi-hit">
+                        <LineMeter level={touched.unwrap_or(0.0)} midi=true />
+                    </span>
 
                     {confirm}
                 </div>
@@ -588,7 +585,7 @@ impl Component for MidiMappings {
                 <div
                     class="entity-table form-wide"
                     data-test="midi-table"
-                    style="--entity-columns: auto minmax(0, 1.2fr) minmax(0, 1fr) auto auto auto;"
+                    style="--entity-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto auto auto;"
                 >
                     if empty {
                         <span class="entity-empty">{self.l10n.text("midi-mappings-empty")}</span>

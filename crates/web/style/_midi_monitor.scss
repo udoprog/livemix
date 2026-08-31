@@ -328,6 +328,7 @@
 }
 
 .midi-row[data-enabled='false'] > .entity-name,
+.midi-row[data-enabled='false'] > .midi-hit,
 .midi-row[data-enabled='false'] > .entity-cell {
     opacity: 0.5;
 }
