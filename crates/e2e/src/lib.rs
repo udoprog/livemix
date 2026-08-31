@@ -143,9 +143,6 @@ async fn drive_one(
 ) -> Result<()> {
     let mut timeout = pin!(time::sleep(TEST_TIMEOUT));
 
-    // Taken apart rather than borrowed whole: the test holds the driver for as
-    // long as it runs, and the WebDriver server's pipes have to be read the
-    // whole time or they fill up and stop the process writing into them.
     let Browser {
         webdriver,
         driver,
@@ -153,8 +150,6 @@ async fn drive_one(
         stderr,
     } = browser;
 
-    // What to call it in the log, which is the one place the engine is worth
-    // naming: two runs of the suite on one machine differ in exactly this.
     let name = webdriver.engine().driver();
 
     let outcome = {
@@ -189,18 +184,11 @@ async fn drive_one(
     };
 
     match outcome {
-        // Asked after the test rather than during it: what the page throws arrives
-        // whenever the browser gets round to the callback. Only when the test
-        // passed — a failing one has an answer already.
         Ok(Ok(Ok(()))) => match driver.error_seen().await? {
             Some(threw) => bail!("the page threw: {threw}"),
             None => Ok(()),
         },
         Ok(Ok(result)) => result,
-        // Reported, not re-raised: an unwind here skips the teardown, so thirtyfour
-        // drops a live `WebDriver` and blocks the whole run until the driver times
-        // the session out. Nothing is lost — the default hook has already printed
-        // the panic, and a panicked test is a failed test.
         Ok(Err(panicked)) => bail!("the test panicked: {}", panic_message(&panicked)),
         Err(error) => bail!(error),
     }
@@ -403,8 +391,6 @@ impl TestElement {
     pub async fn extend_click(&self) -> Result<()> {
         tracing::trace!("Extend-clicking element");
 
-        // Brought on screen first, for the reason `context_click` gives: an
-        // action chain is aimed at a point rather than at an element.
         self.inner.scroll_into_view().await?;
 
         self.inner
@@ -439,8 +425,6 @@ impl TestElement {
     pub async fn double_click(&self) -> Result<()> {
         tracing::trace!("Double-clicking element");
 
-        // See `context_click`: an action chain is aimed at a point, and a point
-        // is only reachable once it is on screen.
         self.inner.scroll_into_view().await?;
 
         self.inner
@@ -457,9 +441,6 @@ impl TestElement {
     pub async fn context_click(&self) -> Result<()> {
         tracing::trace!("Context-clicking element");
 
-        // Brought on screen first: an ordinary click is aimed at an element and the
-        // driver scrolls to it, where an action chain is aimed at a point and one
-        // outside the viewport is refused rather than scrolled to.
         self.inner.scroll_into_view().await?;
 
         self.inner
@@ -484,10 +465,6 @@ impl TestElement {
             .action_chain()
             .move_to_element_center(&self.inner)
             .click_and_hold()
-            // Past whatever threshold the controller uses before a press becomes a
-            // drag, then to where the drop is being aimed. One move is enough
-            // for the application; two is what a hand does, and is what keeps
-            // this honest if the threshold ever moves.
             .move_by_offset(dx.signum() * 8, dy.signum() * 8)
             .move_by_offset(dx, dy)
             .perform()
@@ -591,13 +568,6 @@ impl TestDriver {
 
     /// Turn the wheel over an element.
     /// **Turn the wheel and report whether anything consumed it.**
-    ///
-    /// `dispatchEvent` answers `false` when a handler called `preventDefault`,
-    /// which is the difference between a control taking the gesture and the page
-    /// scrolling under it. A control that means to act on the wheel and does not
-    /// prevent the default leaves the browser to scroll as well -- and what that
-    /// reads as is the control moving out from under the pointer, not as a
-    /// missing `preventDefault`.
     pub async fn wheel_consumed(&self, element: &TestElement, delta: f64) -> Result<bool> {
         tracing::trace!(delta, "Turning the wheel and asking who took it");
 
@@ -633,10 +603,6 @@ impl TestDriver {
     pub async fn watch_for_errors(&self) -> Result<()> {
         tracing::trace!("Listening for uncaught errors in the page");
 
-        // Installed once per page however often this is called: a second injection
-        // is a second `const` of the same name in the page's realm, which throws a
-        // `SyntaxError` the watcher would then report as its own. The mark says it
-        // is already there, and a reload takes both it and the listeners.
         let script = "if (!document.body.hasAttribute('data-watching')) { \
                  document.body.setAttribute('data-watching', ''); \
                  const inject = document.createElement('script'); \
@@ -725,10 +691,6 @@ impl TestDriver {
     pub async fn scroll_to_far_end(&self, element: &TestElement) -> Result<()> {
         tracing::trace!("Scrolling an element's box to the end of its travel");
 
-        // Asked of the computed style, not `scrollWidth` alone: an element with
-        // `overflow: visible` reports what hangs out of it too, so the walk would
-        // stop at a box that does not scroll and setting `scrollLeft` would do
-        // nothing, silently.
         let script = "let node = arguments[0].parentElement; \
              while (node) { \
                  const how = getComputedStyle(node).overflowX; \
@@ -748,11 +710,6 @@ impl TestDriver {
     }
 
     /// **What the browser settled on, rather than what a rule says.**
-    ///
-    /// A stylesheet is the one thing here with no gate on it: a rule can be
-    /// written, applied, and still mean something else once the layout has had
-    /// it. This asks the browser what it actually computed, which is the only
-    /// answer that stands. `pseudo` is empty for the element itself.
     pub async fn computed(
         &self,
         element: &TestElement,
@@ -876,12 +833,6 @@ impl TestDriver {
         tracing::trace!("Reloading the page");
         self.inner.refresh().await?;
 
-        // Watched again straight away, since a reload takes the watcher with it and
-        // an application that dies while booting would have nobody listening. Here
-        // rather than at the top of `wait_page`, which would let fifteen seconds of
-        // console go unheard: `refresh` returns on the load event and the
-        // application boots after it. Best-effort — a failed watch must not fail
-        // the reload.
         let _ = self.watch_for_errors().await;
         Ok(())
     }
@@ -923,37 +874,13 @@ impl TestDriver {
             })
             .await;
 
-        // **A page that never arrives has to say something about why**, and
-        // until this it said only that it had not arrived.
-        //
-        // The watcher below is installed once the page *is* up, so an
-        // application that dies while it is booting -- a panic in a component
-        // being restored, say -- takes the watcher with it and leaves this
-        // suite with nothing to report but a timeout. That is exactly the
-        // failure worth the most explanation and the one that had the least:
-        // see the control-port item in TODO.md, which was bisected by hand over
-        // an afternoon because this line said "timed out" and nothing else.
-        //
-        // Read straight off the document rather than through the watcher, so it
-        // answers on a page the watcher never reached: what `data-page` says (a
-        // different page, or nothing at all), whether anything was mounted under
-        // the root, and whatever a surviving watcher did catch.
         if let Err(error) = arrived {
             let told = self.what_the_page_says().await.unwrap_or_default();
             bail!("{error}{told}");
         }
 
-        // Every test watches, since a callback that panics changes nothing on the
-        // page and a suite that only looked at its assertions would go on passing.
-        // Here rather than in each test, this being the one call they all make. See
-        // `Self::watch_for_errors` and `drive_one`.
         self.watch_for_errors().await
     }
-
-    // There is no `navigate_to`, because there is nothing to navigate. Every
-    // page this used to reach is a window in the workspace now, opened from the
-    // toolbar or from the strip that owns it, so a test presses the same
-    // thing a hand would.
 
     /// Open one of the windows the toolbar offers, named by its `data-test`.
     pub async fn open_window(&self, test: &str) -> Result<()> {
@@ -1027,9 +954,6 @@ impl TestDriver {
     pub async fn raise_tab(&self, name: &str) -> Result<()> {
         const TABS: &str = ".window-tabs .tab";
 
-        // Every tab read before any of them is pressed, and then pressed by
-        // index: the press re-renders the strip, so a handle taken before it and
-        // used after it is stale — which is what `press_nth` exists to answer.
         let mut at = None;
 
         for (index, tab) in self.find_all(By::Css(TABS)).await?.iter().enumerate() {
@@ -1121,9 +1045,6 @@ pub struct Session {
 impl Session {
     /// Start a livemix, serving the suite's own frontend.
     pub(crate) async fn new(setup: crate::harness::Setup) -> Result<Self> {
-        // Started first and bare whatever this one was asked for: it is the far end
-        // of a link. Its own database, port and key, which is what two installs on
-        // one machine look like.
         let peer = match setup.peer {
             true => Some(Box::pin(Session::new(crate::harness::Setup::default())).await?),
             false => None,
@@ -1133,10 +1054,6 @@ impl Session {
 
         let port = listener.local_addr()?.port();
 
-        // Named per session so two tests side by side cannot see each other's rows,
-        // and `cache=shared` because the pool opens several connections and a plain
-        // `:memory:` would give each a private one. It lasts as long as a connection
-        // does, and the handle below is one.
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let mut db = livemix::Db::open(format!("file:e2e-{id}-{port}?mode=memory&cache=shared"))
@@ -1150,8 +1067,6 @@ impl Session {
             db = db.without_tutorial();
         }
 
-        // Before the application is built, because the history is restored once
-        // at startup and never asked for again. See `Session::timings`.
         if setup.timings {
             db.store_cache(api::ConfigField::Timings, Self::timings()?)
                 .await
@@ -1190,14 +1105,8 @@ impl Session {
             false => (Vec::new(), Vec::new()),
         };
 
-        // **What a controller would send, while the run is going.** Held by the
-        // session so a test can say "this device sent these bytes" at the moment
-        // it means to, which is the half `with_midi` cannot reach: a learn is
-        // completed by a message arriving *after* a press in the browser.
         let (midi_tx, midi_rx) = tokio::sync::mpsc::channel(16);
 
-        // Opened here and handed over, so a test asking what was written down is
-        // looking at the same pool livemix is writing through.
         let app = livemix::testing::application(listener, db)
             .without_audio()
             .with_device_health(if setup.timings {
@@ -1208,10 +1117,6 @@ impl Session {
             .with_graph(nodes, ports)
             .with_midi(match (setup.midi, setup.mcu) {
                 (true, _) => Self::midi(),
-                // A surface of its own rather than more traffic on the two
-                // above: what makes this fixture different is the *protocol*
-                // its controller is read in, and a third source in the window
-                // would change what every count in the raw tests means.
                 (_, true) => Self::mcu_midi(),
                 _ => Vec::new(),
             })
@@ -1219,11 +1124,6 @@ impl Session {
                 true => Self::mappings(),
                 false => Vec::new(),
             })
-            // Asked for rather than always: seeding a controller gives the desk a
-            // MIDI input, and that input is a strip, so every session getting two
-            // would silently change what a selector finds. A message is read by the
-            // controller whose port it arrived on, so `Session::send_midi` needs
-            // one.
             .with_controllers(
                 match (setup.mcu, setup.controllers || setup.midi || setup.mapped) {
                     (true, _) => Self::mcu_controllers(),
@@ -1232,13 +1132,7 @@ impl Session {
                 },
             )
             .with_live_midi(midi_rx)
-            // Built once for the whole run, so what is under test is the
-            // frontend built from the code under test rather than whatever was
-            // last left in `crates/web/dist`; see [`crate::dist`].
             .with_serve_dir(dist::dist().expect("the frontend was built once for this run"))
-            // The sender going away is the same answer as it being used, which
-            // is what makes a session that is dropped rather than quit stop
-            // anyway.
             .with_shutdown(async move {
                 let _ = rx.await;
                 livemix::Exit::Quit
@@ -1251,10 +1145,6 @@ impl Session {
     fn timings() -> Result<Vec<u8>> {
         const WINDOWS: u64 = 120;
 
-        // **Both faults inside the stretch the chart opens on**, which is the
-        // newest `SPANS[0]` windows and not the whole history. A fault seeded
-        // outside it is one the panel is right not to draw, and a test asserting
-        // on it would be asserting that the zoom does not work.
         const FAULT_AT: u64 = WINDOWS - 20;
         const DISK_FAULT_AT: u64 = WINDOWS - 10;
 
@@ -1263,8 +1153,6 @@ impl Session {
             role,
             period: 480,
             buffer: 960,
-            // Ratchets down over the run, which is what a minimum since the last
-            // service does.
             slack: Some(320 - (at.min(200) as u32)),
             short: u64::from(role == api::Role::Sink && at == FAULT_AT),
             late: 0,
@@ -1276,9 +1164,6 @@ impl Session {
 
         let samples = (0..WINDOWS)
             .map(|at| api::TimingSample {
-                // A cycle time that wanders, so the plot has a shape rather than
-                // a flat line: a chart every column of which is identical would
-                // pass a test that had drawn nothing at all.
                 sum: 400_000 + at * 1_000,
                 sum_squares: (400_000 + at * 1_000) * (400_000 + at * 1_000),
                 count: 1,
@@ -1315,9 +1200,6 @@ impl Session {
             role,
             period: 480,
             buffer: 960,
-            // The one that has anything wrong with it, so that a device with
-            // faults and a device without are both on the panel: telling those
-            // apart at a glance is what the summaries are condensed for.
             short: u64::from(role == api::Role::Sink),
             late: 0,
             discontinuities: 0,
@@ -1350,18 +1232,6 @@ impl Session {
             props: [("node.name", Self::BRIDGE)].into_iter().collect(),
         };
 
-        // **A second node, publishing one endpoint and nothing else.**
-        //
-        // A run is drawn per node, so everything hanging off the bridge is one
-        // run however many keyboards it carries — which left the suite with no
-        // device that has *nothing to open*. That is a case worth having: a run
-        // with one line still carries its name and still carries the press,
-        // drawn and greyed rather than left out, so that the band reads the
-        // same down every run. It is also the case that caught a one-port
-        // device losing its head entirely.
-        //
-        // A synth rather than a second bridge, because that is what a one-port
-        // MIDI device is in the world.
         let solo = api::GraphNode {
             id: api::GlobalId::new(61),
             props: [("node.name", Self::SYNTH)].into_iter().collect(),
@@ -1386,8 +1256,6 @@ impl Session {
                 });
             };
 
-        // Both directions of each endpoint, since one alias covers the pair and
-        // that is what lets one rule reach a controller both ways.
         let mut at = 52;
 
         for (host, group, device, endpoints) in [
@@ -1398,8 +1266,6 @@ impl Session {
                 Self::KEYBOARD,
                 &["MIDI", "MCU/HUI"][..],
             ),
-            // The synth's one endpoint, on a node of its own. One run, one
-            // line, nothing to open.
             (solo.id, "client_31", Self::SYNTH, &["MIDI"][..]),
         ] {
             for endpoint in endpoints {
@@ -1439,14 +1305,10 @@ impl Session {
     fn midi() -> Vec<(api::PortId, Vec<u8>)> {
         let mut out = Vec::new();
 
-        // Controller 7 on channel 1, swept up. The last of them is where the
-        // live table has to show it.
         for value in [10, 40, 100] {
             out.push((Self::KEYS, vec![0xb0, 7, value]));
         }
 
-        // A key struck and released, so that "held" has both answers in one
-        // fixture: the note ends up not held, and the pad below it does.
         out.push((Self::KEYS, vec![0x90, 60, 96]));
         out.push((Self::KEYS, vec![0x80, 60, 0]));
 
@@ -1460,17 +1322,9 @@ impl Session {
     pub const SURFACE_CONTROLLER: api::ControllerId = api::ControllerId::new(0x66);
 
     /// **What a surface sends, in the two shapes that used to read as bytes.**
-    ///
-    /// The play key, because a transport key is what somebody opens the traffic
-    /// window about and it is not on any strip; and a fader, because a fader is
-    /// fourteen bits of pitch bend and is the one message a raw reading gets
-    /// *wrong* rather than merely unhelpfully -- read as a keyboard's wheel it
-    /// is a signed number either side of the middle, and a surface's fader has
-    /// no middle to be either side of.
     fn mcu_midi() -> Vec<(api::PortId, Vec<u8>)> {
         vec![
             (Self::SURFACE, vec![0x90, 0x5e, 0x7f]),
-            // Channel 3, which is the third strip; `0x68 | (0x36 << 7)`.
             (Self::SURFACE, vec![0xe2, 0x68, 0x36]),
         ]
     }
@@ -1547,9 +1401,6 @@ impl Session {
         let _ = self.tx.send(());
         self.app.await??;
 
-        // Boxed because this recurses, and it recurses because a peer is a
-        // whole session: one level deep in practice, since the far end of a link
-        // is started bare and asks for no peer of its own.
         if let Some(peer) = self.peer {
             Box::pin(peer.quit()).await?;
         }
@@ -1602,9 +1453,6 @@ impl Session {
             .take()
             .context("no peer has been stopped to start again")?;
 
-        // The port is free because the server that had it has been awaited to a
-        // stop, which is what `quit` is: the socket is closed before this runs
-        // rather than while it does.
         let listener = TcpListener::bind(("127.0.0.1", port))
             .await
             .context("binding the peer's own address again")?;
@@ -1640,19 +1488,15 @@ impl Session {
         wav.extend_from_slice(&(36 + bytes).to_le_bytes());
         wav.extend_from_slice(b"WAVEfmt ");
         wav.extend_from_slice(&16u32.to_le_bytes());
-        // PCM, one channel.
         wav.extend_from_slice(&1u16.to_le_bytes());
         wav.extend_from_slice(&1u16.to_le_bytes());
         wav.extend_from_slice(&rate.to_le_bytes());
-        // Bytes a second, and bytes a frame: one channel, two bytes each.
         wav.extend_from_slice(&(rate * 2).to_le_bytes());
         wav.extend_from_slice(&2u16.to_le_bytes());
         wav.extend_from_slice(&16u16.to_le_bytes());
         wav.extend_from_slice(b"data");
         wav.extend_from_slice(&bytes.to_le_bytes());
 
-        // A ramp rather than silence, so a waveform drawn from it has a shape
-        // and a summary built from it is not all zeroes.
         for n in 0..frames {
             let sample = ((n % 2_000) as i32 * 16 - 16_000) as i16;
             wav.extend_from_slice(&sample.to_le_bytes());

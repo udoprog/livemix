@@ -29,12 +29,8 @@ pub async fn the_address_can_ask_for_json(driver: &mut TestDriver, _: &mut Sessi
     driver.wait_page("page-mix").await?;
     driver.reopen_with("format=json").await?;
 
-    // The desk came up, which is the opening burst having been read: ports,
-    // buses and every keyed value in it.
     driver.wait_page("page-mix").await?;
 
-    // And it came up on the format that was asked for, rather than having
-    // fallen back to the default with a line in a console nobody is reading.
     driver.wait_texts(FORMAT_CHIP, ["json"]).await?;
 
     driver.find_one_by(EDIT).await?.click().await?;
@@ -42,21 +38,13 @@ pub async fn the_address_can_ask_for_json(driver: &mut TestDriver, _: &mut Sessi
     driver.wait_count(PORT_STRIPS, 1).await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
-    // A name is a keyed value, and one the server reports back through the
-    // event that carries an `api::Value`.
     driver.strip_menu(PORT_MENU, 0, "config").await?;
 
-    // Enter commits, and `\u{e007}` is the key rather than a newline: WebDriver
-    // reads the pressed key off that code point, where a bare newline arrives as
-    // text the field takes and nothing commits.
     let name = driver.find_one_by(CONFIG_NAME).await?;
     name.clear().await?;
     name.send_keys("over json\u{e007}").await?;
     driver.wait_texts(STRIP_NAMES, ["over json"]).await?;
 
-    // And the same connection made again from nothing, which is the only way to
-    // ask what the *server* holds rather than what this browser drew. The query
-    // is part of the address, so the reload speaks JSON too.
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
     driver.wait_texts(STRIP_NAMES, ["over json"]).await?;
@@ -79,8 +67,6 @@ pub async fn an_unusable_format_leaves_the_default_standing(
         driver.reopen_with(query).await?;
         driver.wait_page("page-mix").await?;
 
-        // The default is what the bar says nothing about, so an absent chip is
-        // the assertion: livemix is speaking what it always speaks.
         driver.wait_count(FORMAT_CHIP, 0).await?;
     }
 

@@ -99,7 +99,6 @@ pub async fn a_right_click_puts_a_control_on_a_surface(
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
 
-    // Nothing is on offer until something is right-clicked.
     driver.wait_count(MENU, 0).await?;
     driver.wait_count(SURFACE_WINDOW, 0).await?;
 
@@ -108,13 +107,11 @@ pub async fn a_right_click_puts_a_control_on_a_surface(
 
     driver.find_one_by(ADD_TO_NEW).await?.click().await?;
 
-    // The surface is made and shown in one gesture, with the control on it.
     driver.wait_count(SURFACE_WINDOW, 1).await?;
     driver.wait_count(SURFACE, 1).await?;
     driver.wait_count(CELL, 1).await?;
     driver.wait_count(CONTROL, 1).await?;
 
-    // And the menu is gone: it answered.
     driver.wait_count(MENU, 0).await?;
     Ok(())
 }
@@ -164,7 +161,6 @@ pub async fn a_cell_and_the_control_it_names_are_one_control(
 
     ensure!(!strip_muted(driver).await?, "the mute starts out off");
 
-    // Pressed on the surface, read on the strip.
     raise(driver, SURFACE_TAB).await?;
     driver.find_one_by(CONTROL_TOGGLE).await?.click().await?;
 
@@ -175,10 +171,6 @@ pub async fn a_cell_and_the_control_it_names_are_one_control(
         })
         .await?;
 
-    // Pressed on the strip, read on the surface. The cell has to have
-    // *subscribed* to the part of the model it draws from: nothing tells it
-    // otherwise, since the server never reports a change back to the client
-    // that made it.
     driver.find_one_by(PORT_MUTE).await?.click().await?;
 
     raise(driver, SURFACE_TAB).await?;
@@ -202,7 +194,6 @@ pub async fn a_cell_is_drawn_as_the_control_allows(
     add_input(driver).await?;
     mute_onto_a_new_surface(driver).await?;
 
-    // A switch by default, which is what a mute is.
     raise(driver, SURFACE_TAB).await?;
     driver
         .wait_count("[data-test='control'][data-widget='toggle']", 1)
@@ -211,8 +202,6 @@ pub async fn a_cell_is_drawn_as_the_control_allows(
     driver.find_one_by(CONTROL).await?.context_click().await?;
     driver.wait_count(MENU, 1).await?;
 
-    // Every widget offered is one a switch can be. A fader has no travel to
-    // sweep here, so it is not among them.
     let offered = driver.find_all(By::Css(WIDGET)).await?;
     ensure!(!offered.is_empty(), "a cell is offered no widget at all");
     driver
@@ -242,10 +231,6 @@ pub async fn a_control_can_be_taken_back_off_a_surface(
     add_input(driver).await?;
     mute_onto_a_new_surface(driver).await?;
 
-    // The same control right-clicked again is offered removal rather than a
-    // second copy of itself: two cells for one fader is a surface saying one
-    // thing twice. Asked of the strip, so this is also the menu knowing what
-    // is on a surface it is not being opened over.
     raise(driver, MIX_TAB).await?;
     driver.find_one_by(PORT_MUTE).await?.context_click().await?;
     driver.wait_count(MENU, 1).await?;
@@ -254,7 +239,6 @@ pub async fn a_control_can_be_taken_back_off_a_surface(
 
     driver.find_one_by(REMOVE_FROM).await?.click().await?;
 
-    // The surface is still there; it is simply empty.
     raise(driver, SURFACE_TAB).await?;
     driver.wait_count(CELL, 0).await?;
     driver.wait_count(SURFACE_WINDOW, 1).await?;
@@ -272,8 +256,6 @@ pub async fn a_surface_comes_back_with_what_was_put_on_it(
     add_input(driver).await?;
     mute_onto_a_new_surface(driver).await?;
 
-    // Drawn as something other than its default, so what comes back proves
-    // the cell was stored rather than rebuilt from the control's own answer.
     raise(driver, SURFACE_TAB).await?;
     driver.find_one_by(CONTROL).await?.context_click().await?;
     driver
@@ -287,10 +269,6 @@ pub async fn a_surface_comes_back_with_what_was_put_on_it(
 
     driver.reload().await?;
 
-    // Waited for by the surface rather than by `data-page`: that is written
-    // by the *mixer*, and the surface comes back in front of it in the box
-    // they share, so the mixer does not render and never writes it. What is
-    // being waited for here is what is being asserted anyway.
     driver.wait_count(SURFACE_WINDOW, 1).await?;
     driver.wait_count(CELL, 1).await?;
     driver
@@ -310,7 +288,6 @@ pub async fn a_surface_is_arranged_only_while_it_is_unlocked(
     add_input(driver).await?;
     mute_onto_a_new_surface(driver).await?;
 
-    // Locked, a surface is controls and nothing else.
     raise(driver, SURFACE_TAB).await?;
     driver.wait_count("[data-test='surface-name']", 0).await?;
     driver.wait_count("[data-test='surface-empty']", 0).await?;
@@ -325,8 +302,6 @@ pub async fn a_surface_is_arranged_only_while_it_is_unlocked(
     driver.wait_count("[data-test='surface-name']", 1).await?;
     driver.wait_count("[data-test='surface-remove']", 1).await?;
 
-    // Every square nothing covers is somewhere a control could go, and the
-    // one cell on the surface covers exactly one of them.
     let empties = driver
         .find_all(By::Css("[data-test='surface-empty']"))
         .await?
@@ -357,20 +332,14 @@ pub async fn a_control_can_be_added_to_a_surface_that_already_exists(
     driver.wait_count(SURFACE_WINDOW, 1).await?;
     driver.wait_count(CELL, 0).await?;
 
-    // With one already there, the menu offers it by name beside the offer of
-    // a new one.
     raise(driver, MIX_TAB).await?;
     driver.find_one_by(PORT_MUTE).await?.context_click().await?;
     driver.wait_count(MENU, 1).await?;
     driver.wait_count(ADD_TO, 1).await?;
 
-    // The camera for the menu's own shape: a row per surface, each carrying the
-    // colour that tells it from the next. Left in — what this test is about is
-    // the offer being legible, and that is a question about a picture.
     driver.snapshot("control-menu").await?;
     driver.find_one_by(ADD_TO).await?.click().await?;
 
-    // On the surface that was already open, not a second one.
     raise(driver, SURFACE_TAB).await?;
     driver.wait_count(CELL, 1).await?;
     driver.wait_count(SURFACE_WINDOW, 1).await?;
@@ -394,8 +363,6 @@ pub async fn a_surface_reads_in_the_rows_it_is_given(
         .click()
         .await?;
 
-    // Eight columns by four rows to begin with, one square of which the
-    // mute is standing on.
     driver.wait_count(EMPTY, 8 * 4 - 1).await?;
 
     driver.press_nth(ROWS, 0).await?;
@@ -403,27 +370,18 @@ pub async fn a_surface_reads_in_the_rows_it_is_given(
     driver.press_nth(OPTION, 0).await?;
     driver.wait_count(EMPTY, 8 * 2 - 1).await?;
 
-    // And a height none of them offers is typed into the field beside them,
-    // which is the whole reason the list is a menu rather than a run of
-    // buttons: five heights is what anybody reaches for and not what anybody
-    // may have.
     driver.press_nth(ROWS, 0).await?;
     let field = driver.find_one_by(ROWS_CUSTOM).await?;
     field.clear().await?;
     field.send_keys("5\u{e007}").await?;
     driver.wait_count(EMPTY, 8 * 5 - 1).await?;
 
-    // Committing what was typed puts the menu away, exactly as picking does.
     driver.wait_count(OPTION, 0).await?;
 
     driver.press_nth(ROWS, 0).await?;
     driver.press_nth(OPTION, 0).await?;
     driver.wait_count(EMPTY, 8 * 2 - 1).await?;
 
-    // And it is the surface's rather than this browser's: it comes back.
-    // The lock deliberately does not — a mode that outlived the session it
-    // was needed in is a mode nobody remembers turning on — so the pencil is
-    // pressed again to see the squares at all.
     driver.reload().await?;
     driver.wait_count(SURFACE_WINDOW, 1).await?;
     raise(driver, SURFACE_TAB).await?;
@@ -453,8 +411,6 @@ pub async fn a_cell_is_addressable_while_the_surface_is_unlocked(
     driver.find_one_by(CONTROL).await?.context_click().await?;
     driver.wait_count(MENU, 1).await?;
 
-    // And what it offers answers, which is the half that says the menu is
-    // the real one rather than something merely on screen.
     driver
         .find_one_by("[data-test='control-widget'][data-widget='readout']")
         .await?
@@ -505,7 +461,6 @@ pub async fn a_plugin_parameter_carries_an_address(
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
 
-    // Open the strip's chain, add an effect, and open its controls.
     driver
         .find_one_by("strip[data-target-type='port'] [data-test='plugins']")
         .await?
@@ -534,9 +489,6 @@ pub async fn a_plugin_parameter_carries_an_address(
         .click()
         .await?;
 
-    // Every parameter row says which control it is. The address is on the
-    // *row* rather than on the slider inside it, so a right-click landing on
-    // the name or the reading resolves the same way.
     const PARAM: &str = "[data-test='plugin-editor'] .plugin-param";
     const ADDRESSED: &str = "[data-test='plugin-editor'] .plugin-param[data-control]";
 
@@ -544,8 +496,6 @@ pub async fn a_plugin_parameter_carries_an_address(
     ensure!(rows > 0, "the reverb draws no parameters");
     driver.wait_count(ADDRESSED, rows).await?;
 
-    // And it is a *parameter's* address: named by the chain it is in, the
-    // effect, and the key, which is what `fx:` leads.
     for row in driver.find_all(By::Css(ADDRESSED)).await? {
         let address = row.attr("data-control").await?;
 
@@ -571,13 +521,11 @@ pub async fn a_control_inside_the_strips_menu_can_still_be_taken(
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
 
-    // Not on the strip, which is the whole point of the move.
     driver.wait_count(TRIM, 0).await?;
 
     driver.press_nth(STRIP_MENU, 0).await?;
     driver.wait_count(TRIM, 1).await?;
 
-    // And it says which control it is, wherever it is drawn.
     let address = driver.find_one_by(TRIM).await?.attr("data-control").await?;
 
     ensure!(
@@ -585,14 +533,9 @@ pub async fn a_control_inside_the_strips_menu_can_still_be_taken(
         "the trim in a strip's menu is addressed as {address:?}"
     );
 
-    // The gesture itself: a right-click over it offers it, through the
-    // backdrop the menu put over the page.
     driver.find_one_by(TRIM).await?.context_click().await?;
     driver.wait_count(MENU, 1).await?;
 
-    // And the menu the control lives in is still up under it. It used to go
-    // down on the way past, so what was being aimed at was gone by the time the
-    // offer arrived, and the next control was the whole walk again.
     driver.wait_count(TRIM, 1).await?;
 
     driver.find_one_by(ADD_TO_NEW).await?.click().await?;
@@ -600,8 +543,6 @@ pub async fn a_control_inside_the_strips_menu_can_still_be_taken(
     driver.wait_count(CELL, 1).await?;
     driver.wait_count(TRIM, 1).await?;
 
-    // What landed is the trim and not something else that happened to be
-    // under the pointer.
     let taken = driver
         .find_one_by(CONTROL)
         .await?
@@ -637,7 +578,6 @@ pub async fn a_right_click_inside_a_menu_leaves_it_standing(
     driver.wait_count(TRIM, 1).await?;
     driver.wait_count(MENU, 0).await?;
 
-    // The backdrop still answers for what it covers, which is everything else.
     driver
         .find_one_by(".context-catcher")
         .await?
@@ -662,16 +602,11 @@ pub async fn a_knob_on_a_surface_says_what_it_is(
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
 
-    // Stereo, so the strip carries a balance beside its trim. One knob would
-    // not show the thing this is about: two of them borrowed from one channel.
     driver.strip_menu(STRIP_MENU, 0, "config").await?;
     driver.choose("kind", "stereo").await?;
     driver.close_menu().await?;
     raise(driver, MIX_TAB).await?;
 
-    // What the strip prints under each dial, which is what a surface has to
-    // print too — read rather than spelled out here, so this asserts the two
-    // agree rather than asserting a pair of strings twice.
     driver.press_nth(STRIP_MENU, 0).await?;
     driver.wait_count(KNOBS, 2).await?;
     let on_strip = driver.find_all_texts(CAPTION).await?;
@@ -681,8 +616,6 @@ pub async fn a_knob_on_a_surface_says_what_it_is(
         "a stereo input's menu should hold a trim and a balance, both captioned: {on_strip:?}"
     );
 
-    // The first onto a surface of its own, the second onto that one. The menu
-    // goes down with the press, so the strip's menu is opened again between.
     driver.find_all(By::Css(KNOBS)).await?[0]
         .context_click()
         .await?;
@@ -719,17 +652,12 @@ pub async fn the_menu_names_the_control_it_was_opened_over(
 ) -> Result<()> {
     const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
     const TRIM: &str = ".rotary[data-control]";
-    // Scoped to *this* menu. A control inside a strip's menu is still a control,
-    // so right-clicking one leaves two popovers stacked and a bare
-    // `menu-header` finds both.
     const HEADER: &str = "menu.control-menu menu-header";
     const HELP: &str = "menu.control-menu menu-header .form-help";
 
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
 
-    // The mute first. Whatever the heading reads, it has to hold both the
-    // control and the strip, and the mark carrying the sentence has to be there.
     driver.find_one_by(PORT_MUTE).await?.context_click().await?;
     driver.wait_count(MENU, 1).await?;
     driver.wait_count(HELP, 1).await?;
@@ -743,7 +671,6 @@ pub async fn the_menu_names_the_control_it_was_opened_over(
     driver.close_menu().await?;
     driver.wait_count(MENU, 0).await?;
 
-    // And the trim on the same strip, which must not read the same.
     driver.press_nth(STRIP_MENU, 0).await?;
     driver.wait_count(TRIM, 1).await?;
     driver.find_one_by(TRIM).await?.context_click().await?;
@@ -774,14 +701,10 @@ pub async fn a_knob_is_drawn_to_the_box_it_is_given(
     const DIAL: &str = ".rotary-dial";
     const FILLED: &str = ".rotary-fill .rotary-dial";
 
-    // Room enough that a cell is bigger than a knob, or there is nothing here to
-    // tell apart; see `TestDriver::set_window_size`.
     driver.set_window_size(1400, 1000).await?;
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
 
-    // Read where it lives first: adding it to a surface takes the menu holding
-    // it down with the press.
     driver.press_nth(STRIP_MENU, 0).await?;
     driver.wait_count(TRIM, 1).await?;
     let on_strip = px(&driver.find_one_by(DIAL).await?.css("width").await?);
@@ -794,7 +717,6 @@ pub async fn a_knob_is_drawn_to_the_box_it_is_given(
     raise(driver, SURFACE_TAB).await?;
     driver.wait_count(FILLED, 1).await?;
 
-    // The cell it landed in, and the dial that had to fit inside it.
     let cell = driver.find_one_by(CELL).await?;
     let (room, tall) = (
         px(&cell.css("width").await?),
@@ -810,15 +732,11 @@ pub async fn a_knob_is_drawn_to_the_box_it_is_given(
          the {on_strip:.0}px it is drawn at on a strip"
     );
 
-    // And it is still a knob in a cell rather than a circle painted over one:
-    // fitted to the *smaller* side, whichever that is.
     ensure!(
         in_cell <= room && in_cell <= tall,
         "a {in_cell:.0}px dial does not fit a {room:.0}x{tall:.0} cell"
     );
 
-    // Squeezing the window squeezes the cell, and the knob follows it down —
-    // which is the half of "flexible" a fixed size could never do.
     driver.set_window_size(700, 560).await?;
 
     driver
@@ -852,36 +770,25 @@ pub async fn a_closed_surface_is_kept_and_reopened_from_the_windows_menu(
     add_input(driver).await?;
     mute_onto_a_new_surface(driver).await?;
 
-    // Closed, and the surface with the mute on it is still a surface.
     driver.press_nth(By::XPath(CLOSE), 0).await?;
     driver.wait_count(SURFACE_WINDOW, 0).await?;
 
     driver.open_windows_run(RUN).await?;
     driver.wait_count(OPEN, 1).await?;
 
-    // The camera for the run. Left in: it is a list of made things inside a
-    // popover, which is a layout question — a name longer than the menu has to
-    // be cut rather than widen it, since a popover has nowhere to wrap to.
     driver.snapshot("surfaces-menu").await?;
 
-    // Pressing its name is how it comes back, with what was put on it.
     driver.press_nth(OPEN, 0).await?;
     driver.wait_count(SURFACE_WINDOW, 1).await?;
     raise(driver, SURFACE_TAB).await?;
     driver.wait_count(CELL, 1).await?;
 
-    // And unmaking it is a decision of its own, asked about like every other
-    // removal. The window goes with it: a panel drawing a surface that is not
-    // there is what the removal has to take away.
     driver.open_windows_run(RUN).await?;
     driver.press_nth(FORGET, 0).await?;
     driver.press_nth(FORGET_CONFIRM, 0).await?;
 
     driver.wait_count(SURFACE_WINDOW, 0).await?;
 
-    // The menu stays up behind the question, so the run is still on screen with
-    // the surface gone from it — which is the point of asking there rather than
-    // putting the menu away first.
     driver.wait_count(OPEN, 0).await?;
 
     Ok(())
@@ -898,9 +805,6 @@ pub async fn two_untitled_surfaces_are_told_apart_by_colour(
     driver.wait_page("page-mix").await?;
     add_input(driver).await?;
 
-    // Two, made from the windows menu rather than from a control, so neither has
-    // been named and neither has anything on it: the plainest version of the
-    // case.
     driver.add_surface().await?;
     driver.add_surface().await?;
 
@@ -908,7 +812,6 @@ pub async fn two_untitled_surfaces_are_told_apart_by_colour(
     driver.find_one_by(PORT_MUTE).await?.context_click().await?;
     driver.wait_count(MENU, 1).await?;
 
-    // Both offered, and both named the same thing — which is the premise.
     driver.wait_count(ADD_TO, 2).await?;
 
     let names = driver.find_all_texts(ADD_TO).await?;
@@ -918,7 +821,6 @@ pub async fn two_untitled_surfaces_are_told_apart_by_colour(
         "the two surfaces are not both untitled: {names:?}"
     );
 
-    // And told apart all the same.
     let swatches = driver
         .find_all(By::Css(format!("{ADD_TO} {SWATCH}")))
         .await?;

@@ -41,9 +41,6 @@ pub async fn rename_bus(driver: &mut TestDriver, _: &mut Session) -> Result<()> 
 
     driver.strip_menu(BUS_MENU, 0, "config").await?;
 
-    // The name commits on enter as well as on blur. `\u{e007}` rather than a
-    // newline: WebDriver only reads the pressed key off that code point, and
-    // a bare newline arrives as text the field takes and nothing commits.
     let input_name = driver.find_one_by(CONFIG_NAME).await?;
     input_name.clear().await?;
     input_name.send_keys("not main\u{e007}").await?;
@@ -62,8 +59,6 @@ pub async fn a_strip_is_offered_to_the_desktop_and_taken_back(
     driver.wait_page("page-mix").await?;
     driver.strip_menu(BUS_MENU, 0, "config").await?;
 
-    // livemix ships the main bus offered: a mixer nobody has arranged has
-    // exactly one thing a panel could sensibly stand for.
     driver.wait_count(CONFIG_DESKTOP_ON, 1).await?;
 
     driver.press_nth(CONFIG_DESKTOP, 0).await?;
@@ -73,8 +68,6 @@ pub async fn a_strip_is_offered_to_the_desktop_and_taken_back(
     driver.wait_page("page-mix").await?;
     driver.strip_menu(BUS_MENU, 0, "config").await?;
 
-    // Still out. A `desktop` flag that vanished when it was turned off would
-    // leave the stored `1` standing and the strip would be back.
     driver.wait_count(CONFIG_DESKTOP, 1).await?;
     driver.wait_count(CONFIG_DESKTOP_ON, 0).await?;
 
@@ -90,13 +83,10 @@ pub async fn only_a_port_can_stand_as_its_own_device(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    // The bus is on the surface already: it answers `desktop` and not this.
     driver.strip_menu(BUS_MENU, 0, "config").await?;
     driver.wait_count(CONFIG_DESKTOP, 1).await?;
     driver.wait_count(CONFIG_DEVICE, 0).await?;
 
-    // The surface ships with no ports, so there is one to make. Adding is
-    // behind the edit lock, like every other change to the arrangement.
     driver.find_one_by(EDIT).await?.click().await?;
     driver.find_one_by(ADD_INPUT).await?.click().await?;
     driver
@@ -106,9 +96,6 @@ pub async fn only_a_port_can_stand_as_its_own_device(
 
     driver.strip_menu(PORT_MENU, 0, "config").await?;
 
-    // A port answers both, and starts on the livemix node: a mixer that
-    // published a node per channel would fill the desktop's device list with
-    // things nobody asked for.
     driver.wait_count(CONFIG_DESKTOP, 1).await?;
     driver.wait_count(CONFIG_DEVICE, 1).await?;
     driver.wait_count(CONFIG_DEVICE_ON, 0).await?;
@@ -120,9 +107,6 @@ pub async fn only_a_port_can_stand_as_its_own_device(
     driver.wait_page("page-mix").await?;
     driver.strip_menu(PORT_MENU, 0, "config").await?;
 
-    // Still its own device. The flag is a keyed row in `port_config` rather
-    // than a column, so this is also what says the key survived the round
-    // trip under the name both ends spell it with.
     driver.wait_count(CONFIG_DEVICE_ON, 1).await?;
 
     Ok(())
@@ -136,8 +120,6 @@ pub async fn delete_bus(driver: &mut TestDriver, _: &mut Session) -> Result<()> 
 
     driver.strip_menu(BUS_MENU, 0, "config").await?;
 
-    // Removing is a titlebar tool on the config window, and it arms a
-    // confirmation rather than acting on the first press.
     driver
         .find_one_by("[data-test='config-remove']")
         .await?

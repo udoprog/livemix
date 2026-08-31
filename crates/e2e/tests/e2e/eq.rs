@@ -40,8 +40,6 @@ pub async fn a_band_is_sharpened_by_scrolling_its_handle(
     driver.press_nth(PORT_FX, 0).await?;
     add_eq(driver).await?;
 
-    // Every section is a handle, so there is one to aim at whichever the
-    // equalizer came up with.
     driver
         .wait_until("the equalizer's handles", async || {
             Ok(!driver.find_all(By::Css(HANDLE)).await?.is_empty())
@@ -51,7 +49,6 @@ pub async fn a_band_is_sharpened_by_scrolling_its_handle(
     driver.wait_count(Q_ROW, 1).await?;
     let before = q_reading(driver).await?;
 
-    // Up is more, which is the way every wheel in the application goes.
     let handle = driver.find_one_by(HANDLE).await?;
     driver.wheel(&handle, -SPIN).await?;
 
@@ -63,7 +60,6 @@ pub async fn a_band_is_sharpened_by_scrolling_its_handle(
 
     let sharper = q_reading(driver).await?;
 
-    // And back the other way, so this is a control rather than a ratchet.
     let handle = driver.find_one_by(HANDLE).await?;
     driver.wheel(&handle, SPIN).await?;
 

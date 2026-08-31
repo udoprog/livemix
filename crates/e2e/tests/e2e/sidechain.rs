@@ -65,16 +65,6 @@ const TAP: &str = "[data-test='select-option']";
 /// run down the source axis and its detector stands across the destination one.
 /// `.on` and `.off` are the toggle's own classes, which is how a made link is
 /// told from an offered one.
-///
-/// **Scoped to the live ones**, as `routing.rs`'s own `SHOW_FX` and `NODE_OPEN`
-/// already are. Since `299cf926` the opener is drawn on every run and greyed
-/// where there is nothing to open, and the band above the ticks is drawn before
-/// the rows — so `press_nth(SHOW_FX, 0)` in document order lands on an inert
-/// column press and then waits for a slot that was never coming.
-/// **Scoped to a side.** The press is kept per axis since `Opened::Effects`
-/// grew one — an effect's outputs are rows and its detector is a column, so
-/// revealing the one is not asking for the other. Unscoped, `press_nth` in
-/// document order lands on whichever side the heads happen to be drawn first.
 const SHOW_FX_FROM: &str = "[data-axis='from'] [data-test='routing-fx']:not([aria-disabled])";
 const SHOW_FX_TO: &str = "[data-axis='to'] [data-test='routing-fx']:not([aria-disabled])";
 const ROUTING_EFFECT: &str = "[data-test='routing-line'][data-kind='effect'][data-axis='from']";
@@ -119,9 +109,6 @@ async fn add_ports(driver: &mut TestDriver, inputs: usize, outputs: usize) -> Re
 /// Press the FX button of the first input port, which is `input1`: ports are
 /// ordered as they were created, so the first strip is the first one made.
 async fn press_effects(driver: &mut TestDriver) -> Result<()> {
-    // Retried rather than found-then-clicked: this is pressed straight after a
-    // reload, where the surface is still arriving and can replace the button
-    // between the two. See [`TestDriver::press_nth`].
     driver.press_nth(PORT_FX, 0).await
 }
 
@@ -185,15 +172,11 @@ pub async fn only_a_detector_is_offered_a_sidechain(
     add_inputs(driver, 1).await?;
     press_effects(driver).await?;
 
-    // An equalizer has no detector, so there is nothing to key.
     add_plugin(driver, EQ).await?;
     open_plugin(driver, EQ).await?;
     driver.wait_count(EDITOR, 1).await?;
     driver.wait_count(SIDECHAIN, 0).await?;
 
-    // A compressor does. Adding it opens nothing (the rail says where it
-    // went), so the slot is pressed the way a hand would press it, which is
-    // what opens its controls.
     add_plugin(driver, COMPRESSOR).await?;
     open_plugin(driver, COMPRESSOR).await?;
 
@@ -214,8 +197,6 @@ pub async fn a_plugin_is_not_offered_the_strip_it_runs_on(
 
     let names = driver.find_all_texts(SOURCE).await?;
 
-    // Its own input stands for "not keyed", and comes first because it is
-    // the absence of a source rather than one of them.
     ensure!(
         names.first().is_some_and(|first| first == "Its own input"),
         "the unkeyed default is not offered first: {names:?}"
@@ -245,8 +226,6 @@ pub async fn keying_a_compressor_off_another_port_says_so(
     add_inputs(driver, 2).await?;
     open_link(driver).await?;
 
-    // Unkeyed to start with, and the menu closes on the press that answers
-    // it.
     ensure!(
         link_text(driver).await?.contains("Its own input"),
         "a fresh compressor is already keyed"
@@ -281,7 +260,6 @@ pub async fn a_link_carries_where_it_is_tapped(
     add_inputs(driver, 2).await?;
     open_link(driver).await?;
 
-    // Nothing is keyed, so there is no point on a source to speak of.
     driver.wait_count(TAP_PICK, 0).await?;
 
     driver
@@ -290,8 +268,6 @@ pub async fn a_link_carries_where_it_is_tapped(
         .click()
         .await?;
 
-    // Reopen, now that there is a link, and the point it is tapped at is there
-    // to be set — as one button, with the four points behind it.
     driver.find_one_by(SIDECHAIN).await?.click().await?;
     driver.wait_count(TAP_PICK, 1).await?;
     driver.wait_count(TAP, 0).await?;
@@ -302,13 +278,9 @@ pub async fn a_link_carries_where_it_is_tapped(
     let pre = "[data-test='select-option'][data-choice='pre']";
     driver.find_one_by(pre).await?.click().await?;
 
-    // Choosing puts the four points down and leaves the *link's* menu standing:
-    // where the key is taken is a second decision about the link that was just
-    // made, read against the source it names.
     driver.wait_count(TAP, 0).await?;
     driver.wait_count(SOURCE, 2).await?;
 
-    // And what it took is what is lit when the points are asked for again.
     driver.find_one_by(TAP_PICK).await?.click().await?;
 
     driver
@@ -328,7 +300,6 @@ pub async fn the_matrix_makes_and_breaks_a_link(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    // A detector to key, made from the strip that owns it.
     add_inputs(driver, 2).await?;
     press_effects(driver).await?;
     add_plugin(driver, COMPRESSOR).await?;
@@ -337,16 +308,9 @@ pub async fn the_matrix_makes_and_breaks_a_link(
 
     driver.open_window("toolbar-routing").await?;
 
-    // One line for the one effect, inside the group of the channel it runs on,
-    // and a row per input port — except the strip it runs on, whose row carries
-    // no cell at all: a detector reading the signal it is placed in is what it
-    // reads when it is not keyed.
     driver.press_nth(SHOW_FX_FROM, 0).await?;
     driver.wait_count(ROUTING_EFFECT, 1).await?;
 
-    // **And the columns are asked separately.** A detector is a column, so
-    // revealing an effect's outputs down the side says nothing about its key:
-    // each head carries the press for its own axis. See `Opened::Effects`.
     driver.press_nth(SHOW_FX_TO, 0).await?;
     driver.wait_count(KEY_CELL, 1).await?;
     driver.wait_count(KEY_ON, 0).await?;
@@ -354,16 +318,12 @@ pub async fn the_matrix_makes_and_breaks_a_link(
     driver.find_one_by(KEY_OFF).await?.click().await?;
     driver.wait_count(KEY_ON, 1).await?;
 
-    // The effects window is looking at the same link, so it says so too. **This
-    // is the point of the test**: the matrix and the control on the effect are
-    // one link and not two pictures of one.
     driver
         .wait_until("the effects window to agree", async || {
             Ok(link_text(driver).await?.contains("input2"))
         })
         .await?;
 
-    // Ticking the one that is on is how a link is broken.
     driver.find_one_by(KEY_ON).await?.click().await?;
     driver.wait_count(KEY_ON, 0).await?;
 
@@ -385,8 +345,6 @@ pub async fn the_matrix_taps_a_plugin_output_into_ports(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    // A reverb, which is the plugin that has outputs worth routing: a main,
-    // a dry and a wet.
     add_ports(driver, 1, 2).await?;
     press_effects(driver).await?;
     add_plugin(driver, REVERB).await?;
@@ -396,19 +354,15 @@ pub async fn the_matrix_taps_a_plugin_output_into_ports(
     driver.open_window("toolbar-routing").await?;
     driver.press_nth(SHOW_FX_FROM, 0).await?;
 
-    // Three outputs against two destinations, and nothing routed yet.
     driver.wait_count(TAP_OFF, 6).await?;
     driver.wait_count(TAP_ON, 0).await?;
 
     driver.press_nth(TAP_OFF, 0).await?;
     driver.wait_count(TAP_ON, 1).await?;
 
-    // A second destination for the same output. A one-hot column would have
-    // moved the first tick here; this half keeps both.
     driver.press_nth(TAP_OFF, 0).await?;
     driver.wait_count(TAP_ON, 2).await?;
 
-    // And pressing one that is on breaks that tap alone.
     driver.press_nth(TAP_ON, 0).await?;
     driver.wait_count(TAP_ON, 1).await?;
 
@@ -431,20 +385,14 @@ pub async fn only_a_plugin_with_several_outputs_chooses_one(
     driver.wait_count(EDITOR, 1).await?;
     driver.wait_count(PLUGIN_OUTPUT, 0).await?;
 
-    // A reverb has three, and its own window opened by its own slot. The
-    // compressor's editor is still open, but the two share a box and take
-    // turns in it, so what is on screen is the one just opened — which is
-    // also what makes the count of three below the reverb's alone.
     add_plugin(driver, REVERB).await?;
     open_plugin(driver, REVERB).await?;
 
     driver.wait_count(EDITOR, 1).await?;
     driver.wait_count(PLUGIN_OUTPUT, 3).await?;
 
-    // Both are open all the same: two effects, two editors, two tabs.
     driver.wait_count(EDITOR_TAB, 2).await?;
 
-    // The main output is what a plugin carries until it is told otherwise.
     let main = "[data-test='plugin-output'][data-output='0']";
     let wet = "[data-test='plugin-output'][data-output='2']";
 
@@ -456,25 +404,15 @@ pub async fn only_a_plugin_with_several_outputs_chooses_one(
 
     driver.find_one_by(wet).await?.click().await?;
 
-    // The server never reports a change back to the client that made it, so
-    // this is also the assertion that the local model was updated by the
-    // same press that sent the request.
     driver
         .wait_until("the wet output to be the one chosen", async || {
             driver.find_one_by(wet).await?.pressed().await
         })
         .await?;
 
-    // And it is the server's answer, not this browser's: a reload throws
-    // away everything drawn here.
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
 
-    // The arrangement comes back with it, so the rail is already open —
-    // behind the editor that was in front when the page was left. It is
-    // raised rather than asked for again: the strip's FX button opens the
-    // *editor* once there are effects to edit, which is not what holds the
-    // slots.
     raise_chain(driver).await?;
     driver
         .find_one_by("[data-test='plugin-slot'][data-kind='builtin:reverb']")
@@ -508,8 +446,6 @@ pub async fn the_routing_window_follows_an_effects_own_switch(
     open_plugin(driver, COMPRESSOR).await?;
     driver.wait_count(EDITOR, 1).await?;
 
-    // The editor stands in a side dock and the routing window in the centre,
-    // so both switches are on screen at once.
     driver.open_window("toolbar-routing").await?;
     driver.press_nth(SHOW_FX_FROM, 0).await?;
 
@@ -519,7 +455,6 @@ pub async fn the_routing_window_follows_an_effects_own_switch(
         })
         .await?;
 
-    // Thrown on the effect, read in the matrix.
     driver.press_nth(EDITOR_IN_CHAIN, 0).await?;
 
     driver
@@ -552,21 +487,16 @@ pub async fn an_effects_window_reads_its_outputs_and_links(
     open_plugin(driver, REVERB).await?;
     driver.wait_count(EDITOR, 1).await?;
 
-    // Three outputs, each a row of the panel; the chain carries the main one,
-    // and nothing is tapped anywhere yet.
     driver.wait_count(OUT_ROW, 3).await?;
     driver.wait_count(OUT_CHAIN, 1).await?;
     driver.wait_count(OUT_TAP, 0).await?;
 
-    // Tap the main output into the one destination, from the window links are
-    // made in. Three outputs against one port is three cells, main first.
     driver.open_window("toolbar-routing").await?;
     driver.press_nth(SHOW_FX_FROM, 0).await?;
     driver.wait_count(TAP_OFF, 3).await?;
     driver.press_nth(TAP_OFF, 0).await?;
     driver.wait_count(TAP_ON, 1).await?;
 
-    // And the effect's own window says so, naming the destination.
     driver.wait_count(OUT_TAP, 1).await?;
     driver.wait_texts(OUT_TAP, ["output1"]).await?;
 
@@ -591,8 +521,6 @@ pub async fn an_effect_is_taken_out_of_its_chain_from_its_own_window(
     open_plugin(driver, COMPRESSOR).await?;
     driver.wait_count(EDITOR, 1).await?;
 
-    // On until somebody says otherwise, which is what a plugin in a chain
-    // means.
     ensure!(
         driver.find_one_by(IN_CHAIN).await?.pressed().await?,
         "an effect came up already taken out of the chain it is in"
@@ -606,13 +534,9 @@ pub async fn an_effect_is_taken_out_of_its_chain_from_its_own_window(
         })
         .await?;
 
-    // And it is the server's: a reload is the only way to ask what was stored
-    // rather than what this browser last drew.
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
 
-    // The arrangement comes back with the page, so the rail is already open;
-    // raising it and pressing the slot is what puts the editor back in front.
     raise_chain(driver).await?;
     open_plugin(driver, COMPRESSOR).await?;
 
@@ -649,8 +573,6 @@ pub async fn a_link_is_stored_and_comes_back(
         })
         .await?;
 
-    // Give the write time to reach the server, then throw away everything
-    // this browser knows.
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
     press_effects(driver).await?;

@@ -45,28 +45,15 @@ pub async fn a_fresh_livemix_comes_up_as_a_desk(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    // Four channels and the one place the mix leaves for, in that order: the
-    // surface draws the input run, then the buses, then the outputs.
     driver
         .wait_texts(PORT_NAMES, ["Ch 1", "Ch 2", "Ch 3", "Ch 4", "main"])
         .await?;
 
     driver.wait_texts(BUS_NAMES, ["main"]).await?;
 
-    // **Stereo the whole way through**, which is what a meter run of two bars
-    // says: four channels, the bus they feed and the output they leave by, and
-    // not one of them mono. A channel that arrived summed would be a fold nobody
-    // asked for, on a desk whose whole job is to be learned from.
-    //
-    // Counted off the meters rather than out of a strip's layout menu, because
-    // that is where a fold would actually show: a mono strip draws one bar, and
-    // one wide bar is exactly what says so.
     driver.wait_count("strip meters .meter", 12).await?;
     driver.wait_count("strip meters.mono", 0).await?;
 
-    // **Each channel is drawn in a colour of its own.** Which colour is not the
-    // assertion — that is a palette and it may be repicked — but that no two
-    // channels share one is the whole reason they are stated at all.
     let mut bands = Vec::new();
 
     for band in driver.find_all(By::Css(PORT_BANDS)).await? {
@@ -86,8 +73,6 @@ pub async fn a_fresh_livemix_comes_up_as_a_desk(
         "no two channels are drawn the same: {channels:?}"
     );
 
-    // What the first channel sends to. The window draws the strip it is about at
-    // the head of the run, so the send into the bus is the second name in it.
     driver.strip_menu(By::XPath(PORT_MENUS), 0, "sends").await?;
 
     driver.wait_texts(SENDS_TITLE, ["What Ch 1 feeds"]).await?;
@@ -99,10 +84,6 @@ pub async fn a_fresh_livemix_comes_up_as_a_desk(
         .wait_count("strip[data-target-type='bus-input']", 1)
         .await?;
 
-    // And the far end of the desk: the bus is delivered to the output port. The
-    // routes window is a singleton and is re-aimed rather than replaced, so this
-    // is the same panel asked a second question — asked of the bus on the desk,
-    // which the routes panel opened as a tab in front of.
     driver.raise_tab("Mixer").await?;
     driver.strip_menu(By::XPath(BUS_MENU), 0, "sends").await?;
 

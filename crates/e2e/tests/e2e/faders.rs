@@ -28,9 +28,6 @@ pub async fn solo_does_not_move_the_fader(driver: &mut TestDriver, _: &mut Sessi
     let fader = driver.find_one_by(BUS_FADER).await?;
     let before = fader.attr(POSITION).await?;
 
-    // Down a few steps from wherever it starts. Down rather than up because
-    // a fader at the top of its travel has nowhere to go and the move would
-    // not be a move at all.
     fader.send_keys(&"\u{e015}".repeat(5)).await?;
 
     let moved = fader.attr(POSITION).await?;
@@ -84,10 +81,6 @@ pub async fn a_fader_is_drawn_to_the_room_it_is_given(
     driver.set_window_size(TALL.0, TALL.1).await?;
     driver.wait_count(BUS_FADER, 1).await?;
 
-    // Nothing on a fader is drawn until the observer it holds has measured the
-    // box, which is a frame or two after the element is there — so this is
-    // waited for rather than looked at, exactly as the resize below is. The
-    // element existing was the snapshot of a page still moving.
     driver
         .wait_until("the fader to be drawn on", async || {
             let drawn = measure(driver).await?;
@@ -100,16 +93,6 @@ pub async fn a_fader_is_drawn_to_the_room_it_is_given(
 
     driver.set_window_size(SHORT.0, SHORT.1).await?;
 
-    // The group is laid out by the browser and re-laid by an observer the fader
-    // holds, so what is waited for is the second of those having happened.
-    //
-    // **The thumb is among them, because the thumb is what is asserted.** The
-    // height is the browser's own and lands at once; the thumb is the observer's
-    // and lands a frame later (`ui::SizeWatch` reports on a frame so that a
-    // component writing what it measured cannot send the observer round again).
-    // Waiting on the first and asserting on the second is the race the suite
-    // warns about, and it was one before that frame existed — it simply took a
-    // deferred report to make it show.
     driver
         .wait_until(
             "the fader to give up its height and redraw its scale",
@@ -156,13 +139,9 @@ pub async fn a_strips_meters_stand_together_left_of_its_fader(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    // One run, holding every bar the strip has. The shipped bus is stereo, so
-    // that is two.
     driver.wait_count(BUS_METERS, 1).await?;
     driver.wait_count(BUS_BARS, 2).await?;
 
-    // And the fader is after them. `~` is the sibling combinator, so this
-    // matches only where a fader follows the run inside the same group.
     driver
         .wait_count("strip[data-target-type='bus'] controls meters ~ fader", 1)
         .await?;
@@ -178,8 +157,6 @@ pub async fn a_mono_strip_meter_is_as_wide_as_a_stereo_pair(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    // A mono port beside the shipped stereo bus, so both widths are on screen at
-    // once and the comparison is between two strips of one desk.
     driver
         .find_one_by("[data-test='mix-edit']")
         .await?
@@ -200,8 +177,6 @@ pub async fn a_mono_strip_meter_is_as_wide_as_a_stereo_pair(
     let mono = driver.find_one_by(ANY_MONO).await?;
     let wide = px(&mono.css("width").await?);
 
-    // The stereo run beside it: two bars and the gutter between them, which is
-    // exactly what the wide one replaces.
     let stereo = px(&driver.find_one_by(BUS_METERS).await?.css("width").await?);
 
     ensure!(
@@ -230,11 +205,6 @@ async fn measure(driver: &TestDriver) -> Result<Drawn> {
     let mut marks = 0;
 
     for path in driver.find_all(By::Css(BUS_MARKS)).await? {
-        // A fader that has just settled on a different drawing replaces its
-        // ladder, and a handle taken before that is stale — which is not a
-        // fader with no marks on it, it is a look taken while the page was
-        // still moving. Answering none puts it back through the wait that
-        // asked, which is where every reading here is taken from.
         let Ok(d) = path.attr("d").await else {
             return Ok(Drawn {
                 height,

@@ -33,7 +33,6 @@ pub async fn the_analyzer_opens_when_a_strip_is_analyzed(
     driver.wait_count(PORT_STRIP, 1).await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
-    // Nothing is being analyzed, so there is no analyzer.
     driver.wait_count(RTA_WINDOW, 0).await?;
 
     driver.find_one_by(PORT_ANALYZE).await?.click().await?;
@@ -42,9 +41,6 @@ pub async fn the_analyzer_opens_when_a_strip_is_analyzed(
     driver.wait_count(RTA_PANEL, 1).await?;
     assert!(driver.find_one_by(PORT_ANALYZE).await?.pressed().await?);
 
-    // **Closing the panel is turning its sources off**, which is what makes the
-    // toggle on the strip and the window one gesture rather than two states to
-    // keep in step.
     driver.find_one_by_xpath(RTA_CLOSE).await?.click().await?;
     driver.wait_count(RTA_WINDOW, 0).await?;
 
@@ -54,9 +50,6 @@ pub async fn the_analyzer_opens_when_a_strip_is_analyzed(
         })
         .await?;
 
-    // And it comes back. The record is there now, so this is the path that
-    // *finds* one rather than the path that makes it — a different half, and the
-    // one a fix aimed only at first use would leave broken.
     driver.find_one_by(BUS_ANALYZE).await?.click().await?;
     driver.wait_count(RTA_WINDOW, 1).await?;
     driver.wait_count(RTA_PANEL, 1).await?;
@@ -90,20 +83,14 @@ pub async fn the_analyzer_lists_its_sources_while_the_plot_waits(
     driver.find_one_by(PORT_ANALYZE).await?.click().await?;
     driver.wait_count(RTA_WINDOW, 1).await?;
 
-    // The plot has nothing to draw and says so; the list beside it still names
-    // what it would be drawing.
     driver.wait_count(RTA_WAITING, 1).await?;
     driver.wait_texts(RTA_SOURCE_NAME, ["input1"]).await?;
 
-    // A second source joins the list rather than replacing it.
     driver.find_one_by(BUS_ANALYZE).await?.click().await?;
     driver
         .wait_texts(RTA_SOURCE_NAME, ["input1", "main"])
         .await?;
 
-    // **A source leaves the analyzer by its own toggle**, so dropping it here
-    // is the strip's button going back off — not a second piece of state
-    // saying the same thing in another place.
     driver.press_nth(RTA_SOURCE_REMOVE, 0).await?;
     driver.wait_texts(RTA_SOURCE_NAME, ["main"]).await?;
     driver.wait_count(RTA_SOURCE, 1).await?;
@@ -114,7 +101,6 @@ pub async fn the_analyzer_lists_its_sources_while_the_plot_waits(
         })
         .await?;
 
-    // And the window is still up, because the bus is still being analyzed.
     driver.wait_count(RTA_WINDOW, 1).await?;
     driver.wait_count(RTA_WAITING, 1).await?;
 
@@ -148,20 +134,14 @@ pub async fn a_source_is_filtered_out_of_the_plot_without_being_turned_off(
     driver.find_one_by(PORT_ANALYZE).await?.click().await?;
     driver.find_one_by(BUS_ANALYZE).await?.click().await?;
 
-    // Both sources joined the panel drawn, which is what a source that nobody
-    // has filtered is.
     driver.wait_count(RTA_SOURCE_FILTER, 2).await?;
     driver.wait_count(RTA_SOURCE_SHOWN, 2).await?;
 
     driver.press_nth(RTA_SOURCE_FILTER, 0).await?;
 
-    // One of the two is out of the drawing, and it is the one that was pressed.
     driver.wait_count(RTA_SOURCE_SHOWN, 1).await?;
     driver.wait_texts(RTA_FILTERED_NAME, ["input1"]).await?;
 
-    // **And its analyzer is still on.** The row stays in the list for the same
-    // reason: it is still one of the analyzer's sources, and what changed is
-    // only that the plot is not showing it.
     driver.wait_count(RTA_SOURCE_FILTER, 2).await?;
     assert!(driver.find_one_by(PORT_ANALYZE).await?.pressed().await?);
 
@@ -172,8 +152,6 @@ pub async fn a_source_is_filtered_out_of_the_plot_without_being_turned_off(
     driver.wait_texts(RTA_FILTERED_NAME, ["input1"]).await?;
     assert!(driver.find_one_by(PORT_ANALYZE).await?.pressed().await?);
 
-    // The same press puts it back, which is the way out of a filter that a
-    // strip's own toggle is not.
     driver.press_nth(RTA_SOURCE_FILTERED, 0).await?;
     driver.wait_count(RTA_SOURCE_SHOWN, 2).await?;
     driver.wait_count(RTA_FILTERED_NAME, 0).await?;
@@ -206,7 +184,6 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
     driver.find_one_by(PORT_ANALYZE).await?.click().await?;
     driver.wait_count(RTA_WINDOW, 1).await?;
 
-    // The bars are what an analyzer nobody has asked otherwise of is showing.
     assert!(driver.find_one_by(RTA_VIEW_BARS).await?.pressed().await?);
     assert!(
         !driver
@@ -216,12 +193,8 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
             .await?
     );
 
-    // **And it cannot be switched off while it is the only one**: a plot
-    // drawing neither reading is not a reading of anything.
     assert!(!driver.find_one_by(RTA_VIEW_BARS).await?.enabled().await?);
 
-    // The waterfall joins it rather than replacing it, and now either one can
-    // be given up because the other is there to be left with.
     driver
         .find_one_by(RTA_VIEW_SPECTROGRAM)
         .await?
@@ -262,7 +235,6 @@ pub async fn the_analyzer_remembers_which_reading_is_showing(
         })
         .await?;
 
-    // And the bars give way, leaving the waterfall the one that cannot.
     driver.find_one_by(RTA_VIEW_BARS).await?.click().await?;
 
     driver
@@ -331,19 +303,12 @@ pub async fn the_analyzer_is_configured_from_the_analyzer(
     driver.find_one_by(PORT_ANALYZE).await?.click().await?;
     driver.wait_count(RTA_WINDOW, 1).await?;
 
-    // Folded away, which is what the plot is for: the section says its headline
-    // and opens on a press. See `components::Expander`.
     driver.wait_count(RANGE_ROW, 0).await?;
     driver.find_one_by(SETTINGS_TOGGLE).await?.click().await?;
     driver.wait_count(RANGE_ROW, 1).await?;
 
-    // The layout this item is about: the settings of the analyzer, beside the
-    // analyzer. `E2E_SHOTS=… cargo test -p e2e -- rta::` is how it is looked at.
     driver.snapshot("rta-settings").await?;
 
-    // What livemix comes up with, which is what the plot has always been drawn
-    // over: a setting that moved the picture before anybody touched it would be
-    // a redesign wearing a setting's clothes.
     driver
         .wait_until("the plot to be read at the shipped range", async || {
             let said = driver.find_all_texts(RANGE_ROW).await?.join(" ");
@@ -360,10 +325,6 @@ pub async fn the_analyzer_is_configured_from_the_analyzer(
         })
         .await?;
 
-    // **The same answer on the page**, because it is the same setting: it is
-    // stored globally so that one plot can be read against another, and a panel
-    // that had moved its own copy would be the one plot that no longer agreed
-    // with what it was drawn from.
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.find_one_by(ANALYZER_TAB).await?.click().await?;
 
@@ -374,16 +335,9 @@ pub async fn the_analyzer_is_configured_from_the_analyzer(
         })
         .await?;
 
-    // And back the other way, which is the half that already worked and has to
-    // go on working now that the window no longer keeps a range of its own.
     driver.choose("analyzer-range", "36").await?;
     driver.raise_tab(RTA_TITLE).await?;
 
-    // **Opened again, because it was never stored.** Both windows dock right,
-    // so only one of them is drawn at a time and the analyzer's component went
-    // with its turn — taking the fold with it, which is what "the panel's own
-    // and stored nowhere" means. What is *set* survived, which is the half this
-    // test is about.
     driver.find_one_by(SETTINGS_TOGGLE).await?.click().await?;
 
     driver

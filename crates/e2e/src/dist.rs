@@ -47,7 +47,6 @@ pub(crate) fn workspace_root() -> Result<PathBuf> {
         }
     }
 
-    // Run outside cargo, so there is no manifest dir to work back from.
     let from = std::env::current_dir().context("locating the current directory")?;
 
     search(&from).with_context(|| {
@@ -88,8 +87,6 @@ async fn resolve() -> Result<PathBuf> {
 
     let root = workspace_root()?;
 
-    // Beside everything else built here, so it is `cargo clean`'s to remove and
-    // nobody has to know it exists.
     let dist = target_dir()?.join("e2e-dist");
 
     println!("building the frontend into {}", dist.display());
@@ -137,11 +134,6 @@ mod tests {
 
         assert_eq!(search(&at.join("crates/e2e/src")).as_deref(), Some(at));
 
-        // **A crate deeper than two levels finds it too.** That is the case the
-        // `CARGO_MANIFEST_DIR` shortcut above gets wrong by construction — it
-        // goes up exactly twice — and it is right about every member today only
-        // because every member sits at `crates/<name>`. The walk does not have
-        // to know that.
         let deep = at.join("crates/pod/macros/src");
         fs::create_dir_all(&deep).expect("making a nested crate");
         assert_eq!(search(&deep).as_deref(), Some(at));
@@ -182,13 +174,11 @@ mod tests {
         let dir = tempfile::tempdir().expect("a temporary directory");
         let at = dir.path();
 
-        // A crate: a manifest, and no `crates` beside it.
         let manifest_only = at.join("manifest-only");
         fs::create_dir_all(&manifest_only).expect("making a directory");
         fs::write(manifest_only.join("Cargo.toml"), "[package]").expect("writing a manifest");
         assert!(!is_root(&manifest_only));
 
-        // And the other way about.
         let crates_only = at.join("crates-only");
         fs::create_dir_all(crates_only.join("crates")).expect("making a directory");
         assert!(!is_root(&crates_only));

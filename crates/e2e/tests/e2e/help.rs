@@ -32,8 +32,6 @@ pub async fn the_introduction_is_shown_over_the_workspace(
     driver.wait_count(HELP, 1).await?;
     driver.wait_texts(TITLE, ["Welcome to livemix"]).await?;
 
-    // Markdown, rendered: the headings the source writes, and the picture it
-    // names.
     driver.wait_count(&format!("{BODY} h2"), 3).await?;
     driver.wait_count(&format!("{BODY} img"), 1).await?;
 
@@ -48,8 +46,6 @@ pub async fn the_introduction_is_shown_over_the_workspace(
         "the picture is bundled rather than fetched: {src}"
     );
 
-    // And it is over the workspace: the mixer is behind it, and the pencil in
-    // its titlebar is not something a hand can reach.
     driver.wait_count(EDIT, 1).await?;
     let blocked = driver.find_one_by(EDIT).await?.click().await;
     assert!(blocked.is_err(), "the sheet takes the press");
@@ -66,20 +62,15 @@ pub async fn closing_is_for_now_and_answering_is_for_good(
     driver.wait_page("page-mix").await?;
     driver.wait_count(HELP, 1).await?;
 
-    // Put away, and the workspace is reachable again.
     driver.find_one_by(LATER).await?.click().await?;
     driver.wait_count(HELP, 0).await?;
     driver.find_one_by(EDIT).await?.click().await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
-    // But nothing was stored, so the next window is told all over again.
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
     driver.wait_count(HELP, 1).await?;
 
-    // Answered, and it stays answered — the cutoff is a row in the database,
-    // which is what makes this a fact about the reader rather than about the
-    // page they happened to be looking at.
     driver.find_one_by(DONE).await?.click().await?;
     driver.wait_count(HELP, 0).await?;
 
@@ -98,7 +89,6 @@ pub async fn the_introduction_can_be_asked_for_again(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    // Answered, so nothing is owed and nothing is drawn.
     driver.find_one_by(DONE).await?.click().await?;
     driver.wait_count(HELP, 0).await?;
 
@@ -108,13 +98,9 @@ pub async fn the_introduction_can_be_asked_for_again(
     driver.wait_count(HELP, 1).await?;
     driver.wait_texts(TITLE, ["Welcome to livemix"]).await?;
 
-    // And the press wears off with the sheet: closing it leaves it closed rather
-    // than putting it straight back on the next render.
     driver.find_one_by(LATER).await?.click().await?;
     driver.wait_count(HELP, 0).await?;
 
-    // Twice, because asking is a flag and a flag that was not cleared is one
-    // that answers only once.
     driver.find_one_by(WINDOWS).await?.click().await?;
     driver.find_one_by(SHOW_HELP).await?.click().await?;
     driver.wait_count(HELP, 1).await?;
@@ -138,14 +124,12 @@ pub async fn the_manual_is_a_rail_of_pages_that_link_to_each_other(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    // What is owed is the introduction alone, and it has no rail.
     driver.wait_count(HELP, 1).await?;
     driver.wait_count(RAIL, 0).await?;
 
     driver.find_one_by(DONE).await?.click().await?;
     driver.wait_count(HELP, 0).await?;
 
-    // Asked for, it is the whole manual.
     driver.find_one_by(WINDOWS).await?.click().await?;
     driver.find_one_by(SHOW_HELP).await?.click().await?;
 
@@ -158,16 +142,11 @@ pub async fn the_manual_is_a_rail_of_pages_that_link_to_each_other(
         pages.len()
     );
 
-    // The introduction is still the first of them, which is what makes the
-    // listed order the manual's own.
     driver.wait_texts(TITLE, ["Welcome to livemix"]).await?;
 
-    // A page is gone to by pressing its row.
     driver.find_one_by(PAGE).await?.click().await?;
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
-    // And gone to from another page's prose. `The mixer` links to it, so going
-    // there and pressing the link lands back where the rail just did.
     driver
         .find_one_by("[data-test='help-page'][data-page='mixer']")
         .await?
@@ -177,9 +156,6 @@ pub async fn the_manual_is_a_rail_of_pages_that_link_to_each_other(
 
     driver.snapshot("help-manual").await?;
 
-    // Every page it points at, in the order the prose reaches them — which is
-    // also what says a page can carry more than one link without them being
-    // told apart by luck.
     driver
         .wait_texts(LINK, ["MIDI", "Port matching", "Effects"])
         .await?;
@@ -219,13 +195,8 @@ pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
     driver.find_one_by(SHOW_HELP).await?.click().await?;
     driver.wait_count(RAIL, 1).await?;
 
-    // Nothing typed is nothing found, and nothing marked.
     driver.wait_count(MARKS, 0).await?;
 
-    // A word the introduction does not use at all, and that several later pages
-    // do: landing on it is the search having crossed pages rather than having
-    // stayed put, and there being more than one is what makes "the next
-    // occurrence" mean anything.
     driver.find_one_by(SEARCH).await?.send_keys("rule").await?;
 
     driver
@@ -234,8 +205,6 @@ pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
         })
         .await?;
 
-    // The page it landed on is not the one it started on, and the occurrence it
-    // was sent to is marked as the current one — exactly one of them is.
     driver.wait_count(CURRENT, 1).await?;
     driver.snapshot("help-search").await?;
 
@@ -251,7 +220,6 @@ pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
         "a fresh search starts at its first occurrence: {reading}"
     );
 
-    // And the next one moves, which is the whole of "jump to the next".
     driver.find_one_by(FORWARD).await?.click().await?;
 
     driver
@@ -262,10 +230,6 @@ pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
 
     driver.wait_count(CURRENT, 1).await?;
 
-    // **And a search does not pin the reader to what it found.** The page a hit
-    // is on is where being sent to it *moves* them, not where they are held: the
-    // rail was dead for as long as a search had a hit in it, because pressing a
-    // row set the page and the very next render put the hit's page back over it.
     driver
         .find_one_by("[data-test='help-page'][data-page='mixer']")
         .await?
@@ -274,9 +238,6 @@ pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
 
     driver.wait_texts(TITLE, ["The mixer"]).await?;
 
-    // A table in the manual is a table: `display: block` takes one out of the layout
-    // that makes a row a row, so the scrolling is the wrapper's. On the page that
-    // has them, reached by hand, since which page a hit is on is prose.
     driver
         .find_one_by("[data-test='help-page'][data-page='port-matching']")
         .await?
@@ -304,16 +265,12 @@ pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
         ensure!(display == "table-cell", "a heading cell is {display}");
     }
 
-    // What was typed is still there, with what it found still counted: the
-    // reader left the hit, not the search.
     let standing = driver.find_one_by(HITS).await?.text().await?;
     ensure!(
         standing.contains('/'),
         "walking away from a hit lost the search: {standing}"
     );
 
-    // And the field's own press empties it, which is what puts the manual back
-    // to being read rather than searched.
     driver
         .find_one_by("[data-test='help-search-clear']")
         .await?
@@ -325,7 +282,6 @@ pub async fn a_search_crosses_the_manual_and_marks_what_it_found(
     let cleared = driver.find_one_by(SEARCH).await?.value().await?;
     ensure!(cleared.is_empty(), "the field still reads {cleared:?}");
 
-    // Cleared from a page the reader walked to, and they are still on it.
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
     Ok(())
@@ -350,7 +306,6 @@ pub async fn a_demo_in_the_manual_is_the_real_control(
     driver.find_one_by(SHOW_HELP).await?.click().await?;
     driver.wait_count(RAIL, 1).await?;
 
-    // The page that has one.
     driver
         .find_one_by("[data-test='help-page'][data-page='mixer']")
         .await?
@@ -360,17 +315,12 @@ pub async fn a_demo_in_the_manual_is_the_real_control(
     driver.wait_texts(TITLE, ["The mixer"]).await?;
     driver.wait_count(DEMO, 1).await?;
 
-    // It drew the matrix, on the desk the demo seeded rather than on the empty
-    // one behind the panel: the mixer livemix came up with has no ports at all,
-    // so a cell here is the demo's own.
     driver
         .wait_until("the demo's own matrix", async || {
             Ok(!driver.find_all(By::Css(DEMO_CELL)).await?.is_empty())
         })
         .await?;
 
-    // And it is a *desk*, not a picture of one: the ports the demo seeded are
-    // named on it, and the mixer behind the panel has none at all.
     let named = driver.find_one_by(DEMO).await?.prop("textContent").await?;
 
     ensure!(
@@ -411,8 +361,6 @@ pub async fn a_rule_can_be_written_in_the_manual(
 
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
-    // The graph is on the page, named — nodes a reader can look inside, which
-    // is where every property a rule uses comes from.
     let graph = driver
         .find_one_by(GRAPH_DEMO)
         .await?
@@ -424,12 +372,10 @@ pub async fn a_rule_can_be_written_in_the_manual(
         "the manual's graph has no nodes on it: {graph:?}"
     );
 
-    // No rule until one is added, and the press that adds one lands.
     driver
         .wait_count(&format!("{RULES_DEMO} [data-test='rule-input']"), 0)
         .await?;
 
-    // One per channel of every strip on the demo desk; the first will do.
     driver
         .press_nth(&format!("{RULES_DEMO} [data-test='rule-add']"), 0)
         .await?;
@@ -437,15 +383,10 @@ pub async fn a_rule_can_be_written_in_the_manual(
     let field = format!("{RULES_DEMO} [data-test='rule-input']");
     driver.wait_count(&field, 1).await?;
 
-    // A fresh rule matches nothing, which is deliberate: one that matched
-    // everything would patch the whole graph into a channel on being pressed.
     driver
         .wait_count(&format!("{RULES_DEMO} [data-test='rule-no-matches']"), 1)
         .await?;
 
-    // And one of the page's own examples, typed in, matches. A rules window is
-    // on a livemix *input*, so what it looks for is the graph's outputs: the
-    // interface and the applications, not the speakers.
     let input = driver.find_one_by(&field).await?;
     input.clear().await?;
     input.send_keys("application.name = \"Firefox\"").await?;
@@ -503,7 +444,6 @@ pub async fn the_inspector_is_narrowed_by_a_rule(
     driver.wait_texts(TITLE, ["Port matching"]).await?;
     driver.wait_count(&field, 1).await?;
 
-    // Every node the demo graph publishes, since nothing is narrowing yet.
     let all = driver.find_all(By::Css(&rows)).await?.len();
 
     ensure!(
@@ -512,8 +452,6 @@ pub async fn the_inspector_is_narrowed_by_a_rule(
          a filter could narrow"
     );
 
-    // One of the page's own examples. A rule reaches a *port*, so what is left
-    // is the node owning one that matched and nothing else.
     let input = driver.find_one_by(&field).await?;
     input.clear().await?;
     input.send_keys("application.name = \"Firefox\"").await?;
@@ -538,20 +476,11 @@ pub async fn the_inspector_is_narrowed_by_a_rule(
         .await?;
     driver.snapshot("inspector-filter").await?;
 
-    // **A rule half typed holds the list still.** Every keystroke inside a
-    // quoted string is a statement that does not parse, and a list that emptied
-    // itself at each of them — or flashed the whole graph back — is one nobody
-    // can type into. The field says which it is instead.
     input.send_keys("\u{e003}").await?;
 
     driver.wait_count(&invalid, 1).await?;
     driver.wait_count(&rows, 1).await?;
 
-    // And emptying it is the way back to the whole graph, which is the half a
-    // list that hid its own field would have no way to reach. A keystroke each,
-    // rather than `clear`: what the list is narrowed by moves on the field's own
-    // input event, and a value set from outside the page does not always raise
-    // one.
     input.send_keys(&"\u{e003}".repeat(40)).await?;
 
     driver.wait_count(&rows, all).await?;
@@ -591,9 +520,6 @@ pub async fn a_rule_tried_in_the_inspector_is_given_to_a_channel(
     driver.wait_texts(TITLE, ["Port matching"]).await?;
     driver.wait_count(&wire, 1).await?;
 
-    // **Inert until there is a rule, not absent.** A control that comes and goes
-    // as a field is typed into is a row that reflows under the pointer, which is
-    // the rule `ColorInput` follows about its own clear button.
     ensure!(
         !driver.find_one_by(&wire).await?.enabled().await?,
         "the press that gives a rule to a channel is live with no rule to give"
@@ -609,28 +535,18 @@ pub async fn a_rule_tried_in_the_inspector_is_given_to_a_channel(
         })
         .await?;
 
-    // The demo desk: three inputs and two outputs, both runs on the one face,
-    // since which of them a rule belongs on is the rule's own answer.
     driver.find_one_by(&wire).await?.click().await?;
     driver.wait_count(strips, 5).await?;
 
     driver.snapshot("inspector-wire").await?;
 
-    // A stereo strip has a side to ask about, so its row opens the second face
-    // rather than writing.
     driver.press_nth(strips, 2).await?;
     driver.wait_count(sides, 2).await?;
     driver.wait_count(wired, 0).await?;
 
-    // And that press writes. What it wrote is a rule on a channel, which shows
-    // up in the rules window and on the matrix and nowhere in here — so the
-    // row it was pressed on says so, the way the windows menu's does for a mixer
-    // handed to another session.
     driver.press_nth(sides, 0).await?;
     driver.wait_count(wired, 1).await?;
 
-    // The menu stays up, and the way back to the strips is the row at the head
-    // of the face.
     driver.press_nth(back, 0).await?;
     driver.wait_count(strips, 5).await?;
 
@@ -643,11 +559,6 @@ pub async fn the_matrix_reaches_the_inspector_by_a_rule(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    // The inspector is a row of the device's own line menu now, rather than a
-    // press of its own on the head. The ellipsis that opens that menu is what is
-    // scoped the way `OPEN_NODE` is: both axes draw one, and the four this page
-    // is about are the machine's devices down the side. The menu itself is drawn
-    // through the portal, so the row inside it is not under the demo at all.
     let ellipsis = format!(
         "{MATRIX_DEMO} [data-test='routing-actions'][data-axis='from'][data-kind='device'] \
          [data-test='routing-line-menu']"
@@ -671,17 +582,12 @@ pub async fn the_matrix_reaches_the_inspector_by_a_rule(
         .click()
         .await?;
 
-    // One menu per device the demo graph publishes into this side, and the
-    // first of them is Firefox: the rows are in the order their names read in.
     driver.wait_count(&ellipsis, 4).await?;
     driver.press_nth(&ellipsis, 0).await?;
 
     driver.wait_count(inspect, 1).await?;
     driver.find_one_by(inspect).await?.click().await?;
 
-    // The window is the application's, so it is behind the manual until the
-    // manual is put away. Reading the manual answers nothing, so it carries no
-    // Done: the way out is the close it shares with every other panel.
     driver
         .find_one_by("[data-test='help-close']")
         .await?
@@ -694,9 +600,6 @@ pub async fn the_matrix_reaches_the_inspector_by_a_rule(
 
     let written = driver.find_one_by(filter).await?.value().await?;
 
-    // By the device's *name*: a rule naming an id would catch it in this run of
-    // the daemon and nothing else ever again, and the press beside this field
-    // offers to store what is in it.
     ensure!(
         written == "node.name = \"Firefox\"",
         "the matrix handed the inspector {written:?} rather than a rule naming \
@@ -714,12 +617,6 @@ const MATRIX_DEMO: &str = "[data-test='help-body'] .help-demo[data-demo='routing
 /// the top, one column apiece until a column is opened into its channels; the
 /// machine's devices down the side, one row apiece until a row is opened into
 /// the ports that device publishes. A head appears exactly where a run does.
-///
-/// **Scoped by side as well as by axis.** The patchbay's columns were livemix's
-/// inputs and nothing else, because that was the whole of what that window drew.
-/// On the merged matrix the column axis carries this desk's outputs too, so a
-/// selector naming only the axis counts both and this page is about neither of
-/// them — see `side_name` in `routing.rs`.
 const DEMO_COLUMN: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
                            [data-test='routing-line'][data-axis='to'][data-side='input']";
 const DEMO_COLUMN_HEAD: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
@@ -790,8 +687,6 @@ pub async fn the_matrix_offers_to_adopt_a_link_somebody_else_made(
         })
         .await?;
 
-    // Exactly the one the demo graph is seeded with, and nothing livemix made:
-    // the desk the manual is drawn on has no rules on it.
     driver.wait_count(UNADOPTED, 1).await?;
     driver.wait_count(LINKED, 0).await?;
 
@@ -802,9 +697,6 @@ pub async fn the_matrix_offers_to_adopt_a_link_somebody_else_made(
     driver.snapshot("matrix-unadopted").await?;
     driver.press_nth(UNADOPTED, 0).await?;
 
-    // The rule is written, so the cell is a link livemix keeps — and the
-    // question is gone, which is what says the press answered it rather than
-    // adding a second thing beside it.
     driver.wait_count(LINKED, 1).await?;
     driver.wait_count(UNADOPTED, 0).await?;
 
@@ -834,24 +726,12 @@ pub async fn a_port_is_one_column_of_the_matrix_until_it_is_opened(
 
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
-    // Three inputs on the demo desk, so three columns: the stereo one is one
-    // column like the two mono ones beside it.
-    //
-    // **And three heads, one per run, whether or not anything is opened.** A
-    // head used to appear when a run was opened out and the name moved into it,
-    // so the count here was the number of *opened* runs; every run has one now,
-    // and what opening changes is the number of lines under it.
     driver.wait_count(DEMO_COLUMN, 3).await?;
     driver.wait_count(DEMO_COLUMN_HEAD, 3).await?;
 
-    // Every column offers the press and exactly one of them is live: a mono
-    // strip has nothing to open and says so greyed, which is what keeps the
-    // band a band -- see the same reading of the node presses below.
     driver.wait_count(OPEN_PORT, 3).await?;
     driver.wait_count(OPEN_PORT_LIVE, 1).await?;
 
-    // A press on a collapsed column wires the whole port: one press, and the
-    // row it was made on reaches both channels of that strip.
     driver.wait_count(DEMO_ON, 0).await?;
     driver.press_nth(DEMO_TICK, 2).await?;
     driver.wait_count(DEMO_ON, 1).await?;
@@ -862,17 +742,12 @@ pub async fn a_port_is_one_column_of_the_matrix_until_it_is_opened(
 
     driver.press_nth(OPEN_PORT_LIVE, 0).await?;
 
-    // Opened, the port is its two channels under the head it already had — and
-    // the one press above shows as what it wrote: a link on each of them. The
-    // run count has not moved, so neither has the head count.
     driver.wait_count(DEMO_COLUMN, 4).await?;
     driver.wait_count(DEMO_COLUMN_HEAD, 3).await?;
     driver.wait_count(DEMO_ON, 2).await?;
 
     driver.snapshot("matrix-opened").await?;
 
-    // Put away again, and the same press takes both links away: a run that came
-    // on as one thing goes off as one thing.
     driver.press_nth(OPEN_PORT_LIVE, 0).await?;
     driver.wait_count(DEMO_COLUMN, 3).await?;
     driver.wait_count(DEMO_ON, 1).await?;
@@ -907,37 +782,23 @@ pub async fn a_node_is_one_row_of_the_matrix_until_it_is_opened(
 
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
-    // Four nodes publish into this side, one row each, nine endpoints between
-    // them — and four heads, one per node. It was one, the webcam's, when a head
-    // was what an *opened* run grew; every run has one now.
     driver.wait_count(DEMO_ROW, 4).await?;
     driver.wait_count(DEMO_ROW_HEAD, 4).await?;
     driver.wait_count(OPEN_NODE, 4).await?;
 
-    // The stereo strip is one column at this point too, so the first row's third
-    // cell is a whole device against a whole strip — the collapsed pairing this
-    // is about.
     driver.wait_count(DEMO_ON, 0).await?;
     driver.press_nth(DEMO_TICK, 2).await?;
     driver.wait_count(DEMO_ON, 1).await?;
 
-    // Opened on both axes, the one press reads back as the diagonal: the node's
-    // first port on the strip's left, its second on the right, and the two
-    // corners it did not make left open. A square would be the device mono'd
-    // into both sides.
     driver.press_nth(OPEN_NODE, 0).await?;
     driver.press_nth(OPEN_PORT_LIVE, 0).await?;
 
-    // Still four: opening a node gives it a line per port under the head it
-    // already had, rather than a head it did not have.
     driver.wait_count(DEMO_ROW_HEAD, 4).await?;
     driver.wait_count(DEMO_COLUMN, 4).await?;
     driver.wait_count(DEMO_ON, 2).await?;
 
     let cells = driver.find_all(By::Css(DEMO_TICK)).await?;
 
-    // Four columns now, so the first two rows are the first eight cells: the
-    // strip's two channels are the third and fourth of each.
     ensure!(
         cells.len() >= 8,
         "the matrix lost its rows: {}",
@@ -954,16 +815,12 @@ pub async fn a_node_is_one_row_of_the_matrix_until_it_is_opened(
         );
     }
 
-    // The demo is well down a long page, so the rows this is about are brought
-    // into view before the camera; see the test above.
     driver.find_all(By::Css(DEMO_ROW)).await?[0]
         .scroll_into_view()
         .await?;
 
     driver.snapshot("matrix-node-opened").await?;
 
-    // Put the node away again, and the row it comes back as is still the one
-    // that carries both links.
     driver.press_nth(OPEN_NODE, 0).await?;
     driver.wait_count(DEMO_ROW, 4).await?;
     driver.wait_count(DEMO_ROW_HEAD, 4).await?;
@@ -998,7 +855,6 @@ pub async fn a_demo_has_something_going_through_it(
 
     driver.wait_texts(TITLE, ["Port matching"]).await?;
 
-    // One per channel on the demo desk; the first will do.
     async fn bar(driver: &TestDriver) -> Result<String> {
         let found = driver.find_all(By::Css(DEMO_METER)).await?;
         let first = found.first().context("the demo drew no meter at all")?;
@@ -1024,15 +880,9 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    // Scoped to the same heads as `HEAD` below. Unscoped it counted every device
-    // name in the demo — both axes — against the heads on one of them, which
-    // balanced only while the far axis's run had no head to draw a name in.
     const NODE: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
                         [data-test='routing-head'][data-axis='from'][data-kind='device'] \
                         .graph-node";
-    // The device heads, not every head on the side: the patchbay's rows were
-    // nodes and nothing else, where the merged matrix stands this desk's own
-    // runs on the same axis.
     const HEAD: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
                         [data-test='routing-head'][data-axis='from'][data-kind='device']";
     const LABEL: &str =
@@ -1059,9 +909,6 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
         })
         .await?;
 
-    // The demo is well down a long page, so it is brought into view before the
-    // camera: a snapshot of the paragraphs above it says nothing about the thing
-    // this is looking at.
     driver.find_all(By::Css(NODE)).await?[0]
         .scroll_into_view()
         .await?;
@@ -1081,9 +928,6 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
         let name = name.rect().await?;
         let head = head.rect().await?;
 
-        // Capped: a name never sets the column's width, whatever it is called.
-        // Asserted against the head it stands in rather than against the number
-        // in the stylesheet, which is the taste and not the claim.
         ensure!(
             name.width <= head.width + 0.5,
             "a node's name is {}px in a {}px column, so it is what decides how \
@@ -1093,46 +937,13 @@ pub async fn a_nodes_name_wraps_inside_the_cap_on_its_column(
         );
     }
 
-    // **And nothing here asks them all to leave the same.** They used to, on the
-    // reading that a name filling its column is what a cap is for -- but a head
-    // is sized to its own name under a cap of `$name-max`, and past the cap the
-    // name is neither cut nor ellipsed: it drifts out and back on a twelve
-    // second cycle so the whole of it can be read. Three names of three lengths
-    // are three widths, and the claim above -- that none of them is what decides
-    // the column -- is the one that holds.
-
-    // **Where the writing sits is not asked here, because it moves.** A name
-    // past the cap drifts out and back on a twelve second cycle -- that is what
-    // is drawn instead of cutting it -- and `matrix-drift` translates the very
-    // span these measurements would read. So "set against the left" is true only
-    // of the moment the animation happens to be at its start, and a test reading
-    // a rect off it is timing the animation rather than checking the layout.
-    //
-    // The claim that survives is the one above: whatever a device is called, its
-    // name is not what decides how wide the column is.
-
-    // And one of them is actually on more than one line, or none of this proves the
-    // cap does anything: short names sit inside any cap there is.
-    //
-    // Read with its node **opened**, which is where a name is held to one column
-    // rather than to the two a whole device spans: that is the case the cap is
-    // for, since the head is then standing beside a run of port names that need
-    // the room. Collapsed, the same name has both columns and fits on one line,
-    // which is the whole point of the change that put it there.
     driver.press_nth(OPEN_NODE, 1).await?;
 
-    // Four still, one per node: a head is not what an opened run grows, it is
-    // what every run has. What opening changes is the lines beneath it.
     driver.wait_count(DEMO_ROW_HEAD, 4).await?;
 
-    // Asked as *taller than the shortest name here* rather than against a line
-    // height, which is a number in the stylesheet and would have to be spelled
-    // again here to be read.
     let mut heights = Vec::new();
 
     for name in driver.find_all(By::Css(LABEL)).await? {
-        // Nothing is cut, which is the half a cap on its own would fail: a name
-        // that overflowed its box would be one the wrap never reached.
         let drawn = name.prop("clientWidth").await?.parse::<f64>()?;
         let whole = name.prop("scrollWidth").await?.parse::<f64>()?;
 
@@ -1164,14 +975,6 @@ pub async fn the_presses_that_open_a_run_stand_in_a_column_of_their_own(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    // `graph-actions` on the patchbay's own grid; the merged matrix draws the
-    // same column as `routing-actions`. The name went with the window in
-    // `122e4ac6` and this selector was not carried over.
-    //
-    // Scoped by axis and kind for the reason `OPEN_NODE` above is: the patchbay
-    // was one side of one window, so counting the column was counting the
-    // nodes. The merged matrix draws a press column on both axes, so the bare
-    // name counts this side's and the other's together.
     const ACTS: &str = "[data-test='help-body'] .help-demo[data-demo='routing'] \
                         [data-test='routing-actions'][data-axis='from'][data-kind='device']";
 
@@ -1190,12 +993,6 @@ pub async fn the_presses_that_open_a_run_stand_in_a_column_of_their_own(
         .click()
         .await?;
 
-    // Four nodes publish into this side, so four rows, four cells in the column
-    // of presses, and four presses in them — the last of which publishes one
-    // port and has nothing to open. **It is drawn all the same**, inert and
-    // saying why, because it is what holds the place: without it the press
-    // beside it slides into this column and that row's inspector is somewhere
-    // no other row's is.
     driver.wait_count(DEMO_ROW, 4).await?;
     driver.wait_count(ACTS, 4).await?;
     driver.wait_count(OPEN_NODE, 4).await?;
@@ -1212,9 +1009,6 @@ pub async fn the_presses_that_open_a_run_stand_in_a_column_of_their_own(
     let names = driver.find_all(By::Css(DEMO_ROW)).await?;
     let presses = driver.find_all(By::Css(OPEN_NODE)).await?;
 
-    // One column: every cell at the same place across, and the same width. A
-    // press *inside* a name cell passes neither, since what decides where it
-    // lands is how much of the cap that name used.
     let first = acts[0].rect().await?;
 
     for cell in &acts {
@@ -1231,9 +1025,6 @@ pub async fn the_presses_that_open_a_run_stand_in_a_column_of_their_own(
         );
     }
 
-    // Beside the block of names rather than in it, and on the side the ticks
-    // are: a press is about the run of ticks it stands next to, and this side
-    // reads names first, so it comes after the name it opens.
     for (cell, name) in acts.iter().zip(&names) {
         let cell = cell.rect().await?;
         let name = name.rect().await?;
@@ -1247,9 +1038,6 @@ pub async fn the_presses_that_open_a_run_stand_in_a_column_of_their_own(
         );
     }
 
-    // Each of them beside the middle of the run it opens, which is the half a
-    // cell of its own does not settle by itself: a name that wrapped to two
-    // lines left the press it stood beside sitting on the last of them.
     for (press, name) in presses.iter().zip(&names) {
         let press = press.rect().await?;
         let name = name.rect().await?;
@@ -1263,17 +1051,6 @@ pub async fn the_presses_that_open_a_run_stand_in_a_column_of_their_own(
         );
     }
 
-    // The ticks likewise — **grouped by the row each stands on, rather than
-    // counted three to a row.**
-    //
-    // The patchbay drew one axis, so its ticks came a row's worth at a time and
-    // an index walked them. The merged matrix crosses this desk's outputs with
-    // device *columns* in the same grid, and `Cell::Link` is both of those
-    // crossings, so a run of ticks now holds two halves and `row * 3 + column`
-    // walks into the other one. What the claim was always about survives the
-    // second axis: every device row carries the same number of crossings, and
-    // each stands on the middle of its row rather than at the top of one taller
-    // than itself.
     let ticks = driver.find_all(By::Css(DEMO_TICK)).await?;
 
     let mut middles = Vec::new();
@@ -1289,8 +1066,6 @@ pub async fn the_presses_that_open_a_run_stand_in_a_column_of_their_own(
         let rect = tick.rect().await?;
         let centre = rect.y + rect.height / 2.0;
 
-        // A tick on the other half stands on one of this desk's rows and
-        // matches none of these, which is what makes grouping safe here.
         if let Some(row) = middles.iter().position(|m| (centre - m).abs() <= 1.0) {
             per_row[row] += 1;
         }
@@ -1320,9 +1095,6 @@ const AUDIO_BAR: &str = "[data-test='help-body'] .help-demo[data-demo='midi'] \
 
 /// **A MIDI channel in the manual is metered as MIDI**, standing beside an audio
 /// one that is not.
-///
-/// The difference between the two bars is the whole of what that section says,
-/// so a demo that drew one kind twice would teach the opposite of it.
 #[tracing::instrument(skip_all)]
 pub async fn a_midi_channel_in_the_manual_is_metered_as_midi(
     driver: &mut TestDriver,
@@ -1346,9 +1118,6 @@ pub async fn a_midi_channel_in_the_manual_is_metered_as_midi(
     driver.wait_texts(TITLE, ["MIDI"]).await?;
     driver.wait_count(MIDI_DEMO, 1).await?;
 
-    // The desk that demo seeds is one audio channel and two MIDI ones, so both
-    // kinds are on the page at once and each is there to be read against the
-    // other.
     driver.wait_count(MIDI_BAR, 2).await?;
 
     ensure!(
@@ -1356,8 +1125,6 @@ pub async fn a_midi_channel_in_the_manual_is_metered_as_midi(
         "the MIDI demo drew no audio meter to read the MIDI ones against"
     );
 
-    // And something is going past on it. A MIDI bar reads zero between notes, so
-    // what proves the demo is running is that it *leaves* zero.
     driver
         .wait_until("a note to arrive on a MIDI meter", async || {
             for bar in driver.find_all(By::Css(MIDI_BAR)).await? {
@@ -1389,10 +1156,6 @@ const SOLO_LAMP: &str = "[data-test='help-body'] .help-demo[data-demo='solo'] \
                          [data-test='clear-solo']";
 
 /// **The clear-solo lamp is drawn only while something is soloed.**
-///
-/// That is the whole of what the section says about it, and it is the one thing
-/// a picture of a toolbar could not show: the control is not there to be pointed
-/// at until a press puts it there.
 #[tracing::instrument(skip_all)]
 pub async fn the_solo_lamp_arrives_on_a_press_and_leaves_on_one(
     driver: &mut TestDriver,
@@ -1416,13 +1179,8 @@ pub async fn the_solo_lamp_arrives_on_a_press_and_leaves_on_one(
     driver.wait_texts(TITLE, ["The mixer"]).await?;
     driver.wait_count(SOLO_DEMO, 1).await?;
 
-    // Nothing is soloed on the demo desk, so there is nothing for the lamp to
-    // warn about and it is not drawn at all.
     driver.wait_count(SOLO_LAMP, 0).await?;
 
-    // One per strip on the demo desk. Named as a run rather than as one press,
-    // since soloing *any* of them is what the lamp answers to, and a selector
-    // wanting exactly one would break on the demo growing a strip.
     driver.wait_count(SOLO_PRESS, 3).await?;
 
     let solos = driver.find_all(By::Css(SOLO_PRESS)).await?;
@@ -1431,12 +1189,9 @@ pub async fn the_solo_lamp_arrives_on_a_press_and_leaves_on_one(
     solo.scroll_into_view().await?;
     solo.click().await?;
 
-    // The lamp is the demo's own: it reads the desk this demo seeded, not the
-    // mixer behind the panel, which has nothing soloed either.
     driver.wait_count(SOLO_LAMP, 1).await?;
     driver.snapshot("help-solo-demo").await?;
 
-    // And it clears what it warned about, which is the only thing it does.
     driver.find_one_by(SOLO_LAMP).await?.click().await?;
     driver.wait_count(SOLO_LAMP, 0).await?;
 

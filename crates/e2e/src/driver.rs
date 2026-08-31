@@ -1,14 +1,4 @@
 //! Which browser the suite drives, and the WebDriver server that drives it.
-//!
-//! The suite is written against WebDriver rather than against Firefox: everything
-//! a test says goes over the wire as a WebDriver command, so the engine is a fact
-//! about how the run was started. What differs between two of them lives here —
-//! which binary serves WebDriver, how it is told which port, how it says it is
-//! ready, and what capabilities ask for an unwatched window.
-//!
-//! Two engines because the two do not lay text out identically, so a suite that
-//! reads rendered geometry is measuring one browser's opinion of it — and because
-//! the machine the Windows backend is developed on has Chrome and no Firefox.
 
 use std::fmt;
 use std::net::SocketAddr;
@@ -77,13 +67,6 @@ impl Engine {
             return Some(path);
         }
 
-        // A workspace we cannot locate is reported here as "no driver cached",
-        // which is a worse sentence than the truth. It is deliberate and it is
-        // narrow: `installed` answers `Option` because the ordinary answer is
-        // "not installed", and the only way to reach this is a binary run
-        // outside cargo from outside the workspace — where `on_path` above has
-        // already had its say. If that ever stops being unreachable, this wants
-        // to become a `Result` rather than a quieter `None`.
         let cached = crate::fetch::cached(self).ok()?;
         cached.is_file().then_some(cached)
     }
@@ -96,8 +79,6 @@ impl Engine {
     /// Whether this engine's browser is here, whether or not its driver is.
     pub fn browser_present(self) -> bool {
         match self {
-            // Fetching is Chrome's alone; see `crate::fetch`. Firefox is not
-            // looked for, because finding it would not change what happens.
             Engine::Firefox => false,
             Engine::Chrome => crate::fetch::chrome_present(),
         }
@@ -160,8 +141,6 @@ impl FromStr for Engine {
             }
         }
 
-        // `gecko` and `chromium` are what a hand types often enough to be worth
-        // taking, and neither is ambiguous.
         match input.to_ascii_lowercase().as_str() {
             "gecko" => Ok(Engine::Firefox),
             "chromium" => Ok(Engine::Chrome),
@@ -180,9 +159,6 @@ impl FromStr for Engine {
 fn on_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
 
-    // `PATHEXT` is the list Windows uses to turn `chromedriver` into
-    // `chromedriver.exe`; an empty first entry so a name given with its own
-    // extension is still tried as written.
     let suffixes: Vec<String> = match cfg!(windows) {
         true => std::env::var("PATHEXT")
             .unwrap_or_else(|_| String::from(".EXE"))
@@ -225,11 +201,6 @@ impl Driver {
 
         let driver = engine.driver();
 
-        // **Looked up, never fetched.** This runs inside the runtime, and
-        // fetching is `reqwest::blocking`, which panics rather than works when
-        // it is called from inside one. `harness` provisions before the runtime
-        // exists and this is the same path handed back, so the only way to reach
-        // the error below is to have skipped that.
         let binary = engine.installed().with_context(|| {
             anyhow!(
                 "No {} to drive {engine} with. It is provisioned once before the \
@@ -249,10 +220,6 @@ impl Driver {
         let mut stdout = BufReader::new(process.stdout.take().context("missing stdout")?);
         let stderr = BufReader::new(process.stderr.take().context("missing stderr")?);
 
-        // Read until it says it is listening rather than reading one line:
-        // geckodriver announces on its first, where chromedriver's is fourth.
-        // Everything read on the way is kept, since the case worth debugging is a
-        // driver that said something else.
         let mut said = String::new();
 
         let address = loop {
@@ -271,9 +238,6 @@ impl Driver {
                 break address;
             }
 
-            // A driver that is going to announce itself does so in its first few
-            // lines. Bounded so a driver that never does is a failure with
-            // something to read rather than a suite that hangs.
             if said.lines().count() > READY_LINES {
                 bail!(
                     "{driver} did not say where it was listening in its first \
@@ -351,12 +315,10 @@ impl Engine {
     /// that announces one.
     fn address_of(self, line: &str) -> Option<SocketAddr> {
         match self {
-            // `1730000000\tgeckodriver\tINFO\tListening on 127.0.0.1:51234`
             Engine::Firefox => {
                 let at = line.find("Listening on ")? + "Listening on ".len();
                 line[at..].trim().parse().ok()
             }
-            // `ChromeDriver was started successfully on port 52725.`
             Engine::Chrome => {
                 const SAID: &str = "started successfully on port ";
 
@@ -391,8 +353,6 @@ mod tests {
         for engine in Engine::ALL {
             assert_eq!(engine.name().parse::<Engine>().unwrap(), engine);
 
-            // Spelled as somebody would type it, which is not always as it is
-            // written.
             assert_eq!(
                 engine.name().to_uppercase().parse::<Engine>().unwrap(),
                 engine
@@ -427,8 +387,6 @@ mod tests {
 
         let gecko = "1730000000\tgeckodriver\tINFO\tListening on 127.0.0.1:51234";
 
-        // chromedriver's own greeting under `--port=0`, in the order it writes
-        // it and with the two numbers it really does print.
         let chrome = [
             "Starting ChromeDriver 151.0.7922.138 (abcdef) on port 0",
             "Only local connections are allowed.",
@@ -444,8 +402,6 @@ mod tests {
 
         assert_eq!(Engine::Chrome.address_of(chrome[3]), expect(52725));
 
-        // **The banner is not the announcement**, which is the whole of this
-        // test: it says `on port 0`, and taking it would be talking to nothing.
         for line in &chrome[..3] {
             assert_eq!(
                 Engine::Chrome.address_of(line),
@@ -480,9 +436,6 @@ mod tests {
     #[test]
     fn a_machine_with_no_driver_is_told_what_would_have_worked() {
         if Engine::detect().is_some() {
-            // This machine has one, so the message cannot be produced. The
-            // wording is covered by the refusal test above; what is left here is
-            // that detection and the requirement agree.
             assert!(Engine::require().is_ok());
             return;
         }

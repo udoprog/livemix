@@ -1,17 +1,4 @@
 //! The suite's own runner, in place of libtest.
-//!
-//! libtest compiles every `tests/*.rs` into its own binary and runs one thread
-//! per test, which decides three things this suite cannot afford to have decided
-//! for it: how many browsers are alive at once (every test starts a WebDriver
-//! server, a browser and a livemix server, so "one thread per core" is sixteen
-//! browsers — here it is [`Options::parallel`]); whether the work is spread over
-//! threads at all, when nothing here computes and every test is waiting on HTTP;
-//! and what "the suite" is, eleven binaries being eleven frontend builds behind
-//! eleven `OnceCell`s with no declarable order.
-//!
-//! What it is: a queue, a bounded set of futures, and a report.
-//! `FuturesUnordered` rather than tasks, since a spawned task must be `Send` and
-//! the runtime is `new_current_thread`.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -164,20 +151,10 @@ impl Suite {
             return Ok(true);
         }
 
-        // Before anything is started, so a machine with no driver at all is told
-        // what to install once — rather than every test in the run failing on a
-        // spawn error naming one binary.
         let engine = choose(options.browser)?;
 
         _ = HEADED.set(options.headed);
         _ = ENGINE.set(engine);
-        // The suite's own subscriber, plus the ring the log window reads: a livemix
-        // started in-process logs through whatever this process installed, so
-        // without the layer the window under test reads a log nothing wrote to. The
-        // filter comes with it, in the order livemix installs them, since it is
-        // what the level picker moves. The formatter is told `TRACE` so it does not
-        // clamp at `INFO` before the filter is asked; the filter still starts at
-        // `INFO`.
         _ = tracing_subscriber::fmt()
             .with_max_level(LevelFilter::TRACE)
             .finish()
@@ -185,23 +162,14 @@ impl Suite {
             .with(livemix::logging::filter())
             .try_init();
 
-        // And the driver itself once, for the reason the frontend is built once:
-        // a download the first test tripped over would look like that test being
-        // slow, and every other test would trip over it concurrently. After the
-        // subscriber, so that it can say what it is doing.
         let driver = engine.provision()?;
         tracing::info!("Driving {engine} with {}", driver.display());
 
-        // One thread, because nothing here computes: every test is a browser
-        // being driven over a socket. See this module's own documentation.
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
 
         runtime.block_on(async move {
-            // Once, and before anything is started: every session is served the
-            // same directory, and a build the first test tripped over would look
-            // like that test being slow. See [`crate::dist`].
             crate::dist::build().await?;
             drive(chosen, &options).await
         })
@@ -216,10 +184,6 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
 
     println!("running {total} test{}", if total == 1 { "" } else { "s" });
 
-    // One queue, taken from by however many workers were asked for. A worker is
-    // a browser and the tests it happens to get, which is why the work is pulled
-    // rather than dealt out: a run of tests is not evenly sized, and a share
-    // handed out up front leaves one worker holding the slow half.
     let queue = Rc::new(RefCell::new(VecDeque::from(tests)));
     let report = Rc::new(RefCell::new(Report::default()));
 
@@ -230,8 +194,6 @@ async fn drive(tests: Vec<Test>, options: &Options) -> Result<bool> {
     let mut workers = workers;
 
     while let Some(result) = workers.next().await {
-        // A worker that could not start a browser at all is the run failing, not
-        // a test failing: there is nothing to attribute it to.
         result?;
     }
 
@@ -425,10 +387,6 @@ macro_rules! harness {
                     suite.add(
                         concat!(stringify!($module), "::", stringify!($test)),
                         {
-                            // A named function rather than a closure: the start
-                            // is higher-ranked over the borrow it is handed, and
-                            // that is a signature a closure has to be told
-                            // rather than one it can be inferred into.
                             fn start<'a>(
                                 driver: &'a mut $crate::TestDriver,
                                 session: &'a mut $crate::Session,

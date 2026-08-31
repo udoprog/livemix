@@ -50,7 +50,6 @@ async fn open_rules(driver: &TestDriver) -> Result<()> {
 pub async fn a_rule_can_be_asked_for_again(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
     open_rules(driver).await?;
 
-    // A channel with no rule on it offers none of the three presses.
     driver.wait_count("[data-test='rules-filter']", 1).await?;
     driver.wait_count(RULE_ADD, 1).await?;
     driver.wait_count(RULE_REAPPLY, 0).await?;
@@ -58,30 +57,16 @@ pub async fn a_rule_can_be_asked_for_again(driver: &mut TestDriver, _: &mut Sess
     driver.press_nth(RULE_ADD, 0).await?;
     driver.wait_count(RULE_INPUT, 1).await?;
 
-    // Every rule carries it, beside the switch and the bin.
     driver.wait_count(RULE_REAPPLY, 1).await?;
     driver.press_nth(RULE_REAPPLY, 0).await?;
 
-    // The rule is still there, and the server took the request: a refused one
-    // would be reported, since nothing else on the page says a press went
-    // nowhere.
     driver.wait_count(RULE_INPUT, 1).await?;
     driver.wait_count(ERRORS, 0).await?;
 
-    // And it is still there after the page is thrown away, which is the only
-    // way to ask what the *server* holds rather than what this browser drew.
-    //
-    // The rules window is what is waited for rather than `page-mix`: this window
-    // docks centre and comes back as the front tab of the box it shares with the
-    // mixer, and only the front window of a box is drawn — so the mixer, which
-    // is what writes `data-page`, has not rendered and will not until something
-    // raises it.
     driver.reload().await?;
     driver.wait_count(RULES_WINDOW, 1).await?;
     driver.wait_count(RULE_INPUT, 1).await?;
 
-    // Where the bin does take it away, which is the difference the two buttons
-    // are drawn apart to say.
     driver.press_nth(RULE_REMOVE, 0).await?;
     driver.wait_count(RULE_INPUT, 0).await?;
     Ok(())

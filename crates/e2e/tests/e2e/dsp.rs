@@ -71,9 +71,6 @@ pub async fn the_health_counters_are_a_chart_beside_the_cycle_times(
     driver.wait_count(CYCLE_CHART, 1).await?;
     driver.wait_count(HEALTH_CHART, 1).await?;
 
-    // One band of each family that is actually in the history, and none of the
-    // one that is not: a chart that drew every family whatever happened would
-    // pass an assertion that only counted bars.
     driver.wait_count(MIX_BAR, 1).await?;
     driver.wait_count(DISK_BAR, 1).await?;
     driver.wait_count(CLOCK_BAR, 0).await?;
@@ -91,8 +88,6 @@ pub async fn the_health_chart_opens_into_a_lane_per_counter(
 ) -> Result<()> {
     open_dsp(driver).await?;
 
-    // Shut: the chart is there, its lanes are not, and the head says what is
-    // behind it rather than nothing at all.
     driver.wait_count(HEALTH_CHART, 1).await?;
     driver.wait_count(HEALTH_LANE, 0).await?;
     driver.wait_count(OPENS, 1).await?;
@@ -106,13 +101,8 @@ pub async fn the_health_chart_opens_into_a_lane_per_counter(
 
     driver.find_one_by(HEALTH_TOGGLE).await?.click().await?;
 
-    // Open: a lane for every counter `api::HealthEvent` has, including the ones
-    // that never moved — what opening this is *for* is completeness, and a list
-    // that quietly left out its zeroes would be one where a counter reading zero
-    // and a counter that is not reported look the same.
     driver.wait_count(HEALTH_LANE, 13).await?;
 
-    // And the way back is an x-mark rather than the same glyph turned round.
     driver.wait_count(CLOSES, 1).await?;
     driver.wait_count(OPENS, 0).await?;
 
@@ -134,10 +124,8 @@ pub async fn every_section_starts_shut(driver: &mut TestDriver, _: &mut Session)
     driver.wait_count(HEALTH_SECTION, 1).await?;
     driver.wait_count(CYCLES_TOGGLE, 1).await?;
 
-    // Nothing anywhere on the panel is unfolded.
     driver.wait_count(".expander.open", 0).await?;
 
-    // Opening one leaves the others alone: these are groups, not a rail of tabs.
     driver.find_one_by(CYCLES_TOGGLE).await?.click().await?;
     driver.wait_count(".expander.open", 1).await?;
 
@@ -159,7 +147,6 @@ pub async fn each_device_is_a_section_with_a_chart_of_its_own(
 ) -> Result<()> {
     open_dsp(driver).await?;
 
-    // Both endpoints the fixture opens, each summarized to its own head.
     driver.wait_count(PLAYBACK_SECTION, 1).await?;
     driver.wait_count(CAPTURE_SECTION, 1).await?;
 
@@ -171,16 +158,8 @@ pub async fn each_device_is_a_section_with_a_chart_of_its_own(
         .click()
         .await?;
 
-    // **Four lanes, not six.** A device keeps six counters and its row shows
-    // only the ones its direction can produce: a capture endpoint cannot be
-    // short or late, and a render one has no discontinuities or missed cycles.
-    // Shown for both, half of every device's row would be zeroes that can never
-    // be anything else. See `components::dsp::device_counters`.
     driver.wait_count(HEALTH_LANE, before + 4).await?;
 
-    // The layout this panel exists to fix: a run of sections each saying its own
-    // headline, with one of them opened onto its chart. `E2E_SHOTS=… cargo test
-    // -p e2e -- dsp::` is how it is looked at.
     driver.snapshot("dsp-devices").await?;
 
     Ok(())

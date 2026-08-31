@@ -44,7 +44,6 @@ async fn add_both(driver: &mut TestDriver) -> Result<()> {
     driver.find_one_by(ADD_INPUT).await?.click().await?;
     driver.wait_count(PORT_STRIPS, 1).await?;
 
-    // Right-click offers the signal; a plain press takes audio without asking.
     driver.find_one_by(ADD_INPUT).await?.context_click().await?;
     driver.wait_count(ADD_MIDI, 1).await?;
     driver.find_one_by(ADD_MIDI).await?.click().await?;
@@ -86,10 +85,6 @@ pub async fn a_midi_channel_is_metered_as_midi_in_the_matrix(
     let all = driver.find_all(By::Css(SIDE_BARS)).await?;
     let midi = driver.find_all(By::Css(SIDE_MIDI_BARS)).await?;
 
-    // **One, rather than a count of every bar down the side.** How many bands
-    // the matrix draws is a fact about the shipped desk plus whatever this test
-    // added, and an exact total breaks the next time either moves. What this is
-    // about is the one channel: it is marked, and it is marked once.
     assert_eq!(
         midi.len(),
         1,
@@ -98,8 +93,6 @@ pub async fn a_midi_channel_is_metered_as_midi_in_the_matrix(
         midi.len()
     );
 
-    // And the audio bands beside it are not marked, which is what makes the
-    // line above a reading rather than a page that labelled everything alike.
     assert!(
         all.len() > midi.len(),
         "every bar down the side of the matrix was marked as MIDI"
@@ -152,35 +145,26 @@ pub async fn a_channel_can_be_told_it_carries_midi(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    // One audio input, and nothing else, so every count below is about it.
     driver.find_one_by(EDIT).await?.click().await?;
     driver.find_one_by(ADD_INPUT).await?.click().await?;
     driver.wait_count(PORT_STRIPS, 1).await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
-    // An audio channel on auto, which is what every strip reads as until it is
-    // told otherwise.
     driver.wait_count(STRIP_AUDIO_BARS, 1).await?;
     driver.wait_count(STRIP_MIDI_BARS, 0).await?;
 
     driver.strip_menu(PORT_MENU, 0, "config").await?;
 
-    // Three answers behind one button, which is what every closed choice here
-    // is. Counted before one is pressed so that a menu that had quietly lost an
-    // answer is a failure rather than a press that misses.
     driver.find_one_by(CONFIG_MIDI).await?.click().await?;
     driver.wait_count(MIDI_OPTIONS, 3).await?;
     driver.find_one_by(MIDI_ALWAYS).await?.click().await?;
 
-    // Told, so it draws one -- and keeps the level it already had.
     driver.wait_count(STRIP_MIDI_BARS, 1).await?;
     driver.wait_count(STRIP_AUDIO_BARS, 1).await?;
 
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
 
-    // And it is still saying it. A setting that lived only on the page that set
-    // it would pass every line above.
     driver.wait_count(STRIP_MIDI_BARS, 1).await?;
     driver.wait_count(STRIP_AUDIO_BARS, 1).await?;
 

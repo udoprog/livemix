@@ -86,19 +86,12 @@ pub async fn a_plugins_meters_stand_together_beside_its_curve(
 ) -> Result<()> {
     open_compressor(driver).await?;
 
-    // One run, holding every meter: the reduction and the two levels. A second
-    // group would be the layout this replaced.
     driver.wait_count(READOUT, 1).await?;
     driver.wait_count(BAR, 3).await?;
 
-    // A reading apiece, and exactly one unit for the lot of them.
     driver.wait_count(VALUE, 3).await?;
     driver.wait_count(UNIT, 1).await?;
 
-    // **No reading carries a unit of its own.** The suite runs livemix without
-    // audio, so every meter here reads the dash it shows when there is nothing
-    // to say — which is the one state that is stable enough to assert on, and
-    // enough to catch the unit coming back into the figures.
     let readings = driver.find_all_texts(VALUE).await?;
 
     for reading in &readings {
@@ -108,12 +101,6 @@ pub async fn a_plugins_meters_stand_together_beside_its_curve(
         );
     }
 
-    // **The reduction is not banded.** Its ladder is one colour, so it carries
-    // none of the two percentages a banded meter is cut at — those say where
-    // *comfortable* becomes *loud*, which is a statement about a level against
-    // full scale and not about how far one is being pulled down. Asserted on
-    // the element rather than on the paint, because what a browser reports for
-    // a masked gradient is not a colour a test can name.
     let banded = driver.find_all(By::Css(BAR)).await?;
     let mut plain = 0;
 
@@ -129,8 +116,6 @@ pub async fn a_plugins_meters_stand_together_beside_its_curve(
         banded.len()
     );
 
-    // The layout this test exists for. `E2E_SHOTS=… cargo test -p e2e --
-    // dynamics::` is how it is looked at.
     driver.snapshot("transfer-meters").await?;
 
     Ok(())
@@ -148,11 +133,8 @@ pub async fn an_expanders_gate_is_a_press_beside_its_ratio(
     driver.wait_count(RATIO, 1).await?;
     driver.wait_count(GATE, 1).await?;
 
-    // Not a row of its own: it belongs to the ratio, and a line under the ratio
-    // would have put the answer to *that control* below the two after it.
     driver.wait_count(GATE_ROW, 0).await?;
 
-    // The expander's own default, and the slider holding it.
     driver.wait_texts(RATIO_VALUE, ["2.0:1"]).await?;
 
     let held = driver
@@ -175,8 +157,6 @@ pub async fn an_expanders_gate_is_a_press_beside_its_ratio(
 
     driver.find_one_by(GATE).await?.click().await?;
 
-    // The reading is the ratio the curve is now evaluated at, which is the one
-    // thing that says the press reached the model rather than only lighting up.
     driver.wait_texts(RATIO_VALUE, ["∞:1"]).await?;
 
     let slider = driver.find_one_by(RATIO_SLIDER).await?;
@@ -186,8 +166,6 @@ pub async fn an_expanders_gate_is_a_press_beside_its_ratio(
         "the ratio slider still answers the hand while the gate is deciding it"
     );
 
-    // **And it is still holding what it held.** A control that reset itself on
-    // the way out would be a ratio nobody could get back to.
     ensure!(
         slider.attr("aria-valuenow").await? == held,
         "the slider moved to {} from {held} on its way out of play",
@@ -201,8 +179,6 @@ pub async fn an_expanders_gate_is_a_press_beside_its_ratio(
 
     driver.snapshot("expander-gate").await?;
 
-    // Off again, and the ratio comes back to the number it was set to rather
-    // than to the default or to the top of the travel.
     driver.find_one_by(GATE).await?.click().await?;
     driver.wait_texts(RATIO_VALUE, ["2.0:1"]).await?;
 
@@ -216,12 +192,6 @@ pub async fn an_expanders_gate_is_a_press_beside_its_ratio(
         "the slider is still out of play with the gate let go"
     );
 
-    // **And the other end that has no number worth printing.** The range reaches
-    // the level `from_db` gives exactly zero at, so at the top of its travel the
-    // gate shuts rather than leaving a trickle — which is a thing to say in
-    // words, since `144.0 dB` invites the question of whether a little more
-    // would do it. `End` rather than a drag: what is being asked about is the
-    // end of the travel, and that is the gesture that names it.
     driver.wait_texts(RANGE_VALUE, ["40.0 dB"]).await?;
     driver.find_one_by(RANGE_SLIDER).await?.click().await?;
     driver.press_key(Key::End).await?;

@@ -20,18 +20,10 @@ pub async fn an_arrangement_reaches_the_database_while_livemix_is_running(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
-    // Every session has a database of its own, so this is an ordinary test
-    // rather than one with its own way of being started. What is special here is
-    // only that it *reads* it — through the very handle livemix is writing
-    // with, so there is no question of whether the rows being asked for are the
-    // rows being written.
     let db = session.db();
 
     driver.wait_page("page-mix").await?;
 
-    // Nothing has been arranged yet, so there is no layout to read. Asserted
-    // rather than assumed: a database that already held one would make the
-    // wait below pass without anything having been written.
     let before = db.session_settings(api::SessionId::DEFAULT).await?;
 
     ensure!(
@@ -41,19 +33,8 @@ pub async fn an_arrangement_reaches_the_database_while_livemix_is_running(
 
     driver.strip_menu(BUS_MENU, 0, "config").await?;
 
-    // Read the rows, and read them *while livemix is still running*. Waiting
-    // for the session to end instead would prove nothing about the deadline:
-    // shutdown drains and flushes whatever the timer did or did not do, so
-    // the row would be there either way.
     let deadline = Instant::now() + WRITTEN_DOWN;
 
-    // Both rows, and waited for together. Opening a window writes the marker
-    // *and* a `window[0x…]` row of its own — which is what keeps moving one
-    // window from rewriting the arrangement of all of them — and they are two
-    // keys, coalesced separately. The rate limit can therefore fall between
-    // them, so either arriving says nothing about the other, and asserting on
-    // one after waiting for the other is a test that fails whenever the two
-    // land in different batches.
     loop {
         let rows = db.session_settings(api::SessionId::DEFAULT).await?;
 

@@ -1,29 +1,4 @@
 //! Getting hold of a WebDriver server the suite can drive.
-//!
-//! **The suite already provisions what it needs**, and this is the second thing
-//! it needs. `dist` builds the frontend rather than requiring one to have been
-//! built, for the reason written down there — a suite that only runs after
-//! somebody has done something else first is a suite that does not get run. A
-//! driver is the same shape of problem: `chromedriver` is not part of Chrome,
-//! it is published separately, and the copy that works is the one matching the
-//! Chrome that is installed. That is not a thing to ask a person to keep in
-//! step.
-//!
-//! # Only Chrome, and that is not an oversight
-//!
-//! `geckodriver` is one binary that drives every Firefox, so a machine with
-//! Firefox and no geckodriver is one apt-get from working and the version does
-//! not enter into it. `chromedriver` is versioned *with* the browser and refuses
-//! to drive a Chrome whose major version differs from its own, so on a machine
-//! where Chrome updates itself the right answer changes underneath you. Fetching
-//! is worth it exactly where the answer moves.
-//!
-//! # Where it goes
-//!
-//! `target/e2e`, beside everything else built for a test run and swept by the
-//! same `cargo clean`. Not a user-wide cache: two checkouts of livemix on one
-//! machine may be pinned to different Chromes, and a shared directory would make
-//! whichever ran last correct.
 
 use std::fs;
 use std::io::{Cursor, Read};
@@ -53,7 +28,6 @@ const PLATFORM: &str = if cfg!(all(target_os = "windows", target_arch = "x86_64"
 } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
     "linux64"
 } else {
-    // Empty rather than a guess, and `fetch` says so by name.
     ""
 };
 
@@ -138,8 +112,6 @@ fn extract(archive: &[u8], name: &str, at: &Path) -> Result<()> {
 
         fs::write(at, &bytes).with_context(|| anyhow!("Writing {}", at.display()))?;
 
-        // The zip carries the bit and `fs::write` does not, so a driver
-        // extracted on a unix would be one nothing may run.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -187,8 +159,6 @@ fn windows_chrome_version() -> Result<String> {
             continue;
         };
 
-        // The newest, since an update leaves the previous one behind until the
-        // browser is restarted — and the one that will be *run* is the newest.
         let mut best: Option<String> = None;
 
         for entry in entries.flatten() {
@@ -252,8 +222,6 @@ fn unix_chrome_version() -> Result<String> {
 
         let line = String::from_utf8_lossy(&output.stdout);
 
-        // `Google Chrome 151.0.7922.174` — the version is the one word in it
-        // shaped like one.
         if let Some(version) = line.split_whitespace().find(|word| is_version(word)) {
             return Ok(version.to_owned());
         }

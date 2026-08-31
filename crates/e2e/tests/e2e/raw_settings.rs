@@ -100,33 +100,17 @@ pub async fn a_stored_payload_can_be_edited_and_saved(
 ) -> Result<()> {
     open_raw(driver).await?;
 
-    // Nothing has been refused, so nothing is marked.
     driver.wait_count(INVALID, 0).await?;
 
-    // Half-typed JSON is refused where there is somewhere to say so, rather
-    // than being dropped by the server without a word. The draft stays: it
-    // is what somebody is in the middle of typing.
     let field = driver.find_one_by_xpath(LAYOUT_VALUE).await?;
     field.send_keys(&retype("{\"version\"")).await?;
     driver.wait_count(INVALID, 1).await?;
 
-    // Something other than what is stored, so that what comes back proves
-    // the write rather than the value having always been that. Typing does
-    // not store it; the press does.
     let field = driver.find_one_by_xpath(LAYOUT_VALUE).await?;
     field.send_keys(&retype(NOTED)).await?;
     driver.wait_count(INVALID, 0).await?;
     driver.find_one_by_xpath(LAYOUT_SAVE).await?.click().await?;
 
-    // And it survives the page being thrown away, which is the only way to
-    // ask what the *server* holds rather than what this browser drew.
-    //
-    // Nothing is pressed on the way back. The window was open on this row when
-    // the reload happened, so it comes back open on it, and pressing to get here
-    // would arrange the workspace, which writes the very row being checked. That
-    // is not the window misbehaving: `layout` is the window manager's, and a
-    // value typed into it stands until the manager next has something to say
-    // about the workspace.
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
     driver.wait_count(RAW_TABLE, 1).await?;
@@ -199,7 +183,6 @@ pub async fn a_stored_setting_can_be_forgotten(
         })
         .await?;
 
-    // The row went, not the table: the windows are still listed.
     ensure!(
         !driver.find_all(By::Css(RAW_REMOVE)).await?.is_empty(),
         "the table went with the row"
@@ -219,8 +202,6 @@ pub async fn a_strips_stored_settings_are_reached_from_its_menu(
     driver.strip_menu(STRIP_MENU, 0, STRIP_RAW).await?;
     driver.wait_count(RAW_TABLE, 1).await?;
 
-    // A strip stores everything about itself keyed, so its own row is what is
-    // listed: the name it is called and the fader it is left at, among the rest.
     driver
         .wait_until("the strip's own keys to be listed", async || {
             let keys = driver.find_all_texts(RAW_KEY).await?;
@@ -233,8 +214,6 @@ pub async fn a_strips_stored_settings_are_reached_from_its_menu(
     driver.wait_count(INVALID, 0).await?;
     driver.find_one_by_xpath(GAIN_SAVE).await?.click().await?;
 
-    // Read back from the server rather than from what this browser drew: the
-    // window asks again after every save, so the row is showing the answer.
     driver
         .wait_until("the fader to read back as what was stored", async || {
             let field = driver.find_one_by_xpath(GAIN_VALUE).await?;

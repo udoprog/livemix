@@ -92,8 +92,6 @@ pub async fn a_note_keeps_its_paragraph_behind_the_mark(
         text.len()
     );
 
-    // And the half that was taken out of the page is still somewhere: the mark
-    // is what a reader who wants it reaches for.
     driver.wait_count(NO_MONITORS_MARK, 1).await?;
 
     Ok(())
@@ -110,24 +108,18 @@ pub async fn a_binary_setting_is_one_button_that_says_its_state(
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.find_one_by(SOLO_TAB).await?.click().await?;
 
-    // One control for the setting, not two.
     driver.wait_count(EXCLUSIVE, 1).await?;
 
     let before = driver.find_one_by(EXCLUSIVE).await?.pressed().await?;
 
     driver.press_nth(EXCLUSIVE, 0).await?;
 
-    // The state, read off the very control that was pressed. This is the
-    // assertion worth making here rather than anywhere else: the server
-    // never reports a change back to the browser that made it, so the local
-    // write is the only record this switch has of where it was left.
     driver
         .wait_until("the switch to say it has changed state", async || {
             Ok(driver.find_one_by(EXCLUSIVE).await?.pressed().await? != before)
         })
         .await?;
 
-    // And it is still the one control afterwards.
     driver.wait_count(EXCLUSIVE, 1).await?;
 
     Ok(())
@@ -169,23 +161,17 @@ pub async fn a_buffer_size_that_is_not_offered_is_typed(
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.find_one_by(AUDIO_TAB).await?.click().await?;
 
-    // The size is one button showing the answer, not a run of ten.
     driver.wait_count(CLOCK_SIZE, 1).await?;
     driver.find_one_by(CLOCK_SIZE).await?.click().await?;
 
-    // Auto and the offered sizes, all behind the one button. Waited for rather
-    // than counted: a menu that has not rendered yet counts zero, and a count is
-    // a snapshot of a page that is still moving.
     driver
         .wait_count(CLOCK_OPTIONS, 1 + GraphConfig::CHOICES.len())
         .await?;
 
-    // A size no power of two reaches, so nothing here can pass by coincidence.
     let field = driver.find_one_by(CLOCK_SIZE_CUSTOM).await?;
     field.clear().await?;
     field.send_keys("300\u{e007}").await?;
 
-    // Committing is picking: the menu goes down with it.
     driver.wait_count(CLOCK_SIZE_CUSTOM, 0).await?;
 
     let showing = driver.find_one_by(CLOCK_SIZE).await?.text().await?;
@@ -212,18 +198,14 @@ pub async fn an_analyzer_range_that_is_not_offered_is_typed(
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.find_one_by(ANALYZER_TAB).await?.click().await?;
 
-    // One button showing the answer, with the rest behind it.
     driver.wait_count(ANALYZER_RANGE, 1).await?;
     driver.find_one_by(ANALYZER_RANGE).await?.click().await?;
     driver.wait_count(SELECT_OPTION, RANGE_CHOICES).await?;
 
-    // A depth none of the five reaches, so nothing here can pass by
-    // coincidence.
     let field = driver.find_one_by(ANALYZER_RANGE_CUSTOM).await?;
     field.clear().await?;
     field.send_keys("66\u{e007}").await?;
 
-    // Committing is picking: the menu goes down with it.
     driver.wait_count(ANALYZER_RANGE_CUSTOM, 0).await?;
 
     driver
@@ -247,8 +229,6 @@ pub async fn the_sample_rate_is_a_setting(driver: &mut TestDriver, _: &mut Sessi
     driver.wait_count(CLOCK_RATE, 1).await?;
     driver.find_one_by(CLOCK_RATE).await?.click().await?;
 
-    // Auto and every offered rate. Waited for, so what is read below is a menu
-    // that has finished rendering rather than one that is part way there.
     driver
         .wait_count(SELECT_OPTION, 1 + GraphConfig::RATES.len())
         .await?;
@@ -265,8 +245,6 @@ pub async fn the_sample_rate_is_a_setting(driver: &mut TestDriver, _: &mut Sessi
         );
     }
 
-    // A rate no listed one reaches, and a real one: 37800 is what a CD-ROM XA
-    // disc runs at, so it is neither family and not an absurd number either.
     let field = driver.find_one_by(CLOCK_RATE_CUSTOM).await?;
     field.clear().await?;
     field.send_keys("37800\u{e007}").await?;
@@ -293,8 +271,6 @@ pub async fn the_backend_and_its_buffers_are_one_page(
     driver.wait_page("page-mix").await?;
     driver.open_window(SETTINGS_ENTRY).await?;
 
-    // One tab, and the two it replaced are gone rather than left as aliases for
-    // it: a rail with a page on it twice is one nobody can navigate.
     driver.wait_count(AUDIO_TAB, 1).await?;
 
     for gone in [
@@ -306,9 +282,6 @@ pub async fn the_backend_and_its_buffers_are_one_page(
 
     driver.find_one_by(AUDIO_TAB).await?.click().await?;
 
-    // Which stack runs, and — under it, on the same page — what its buffers are
-    // doing. The size is the section's first control, so finding it is finding
-    // that the section is there at all.
     driver.wait_count(CLOCK_BACKEND, 1).await?;
     driver.wait_count(CLOCK_SIZE, 1).await?;
 
@@ -320,17 +293,11 @@ pub async fn the_backend_and_its_buffers_are_one_page(
          describing"
     );
 
-    // **The size is settable whether or not anything is running.** It is a
-    // setting being stored for whatever runs next, and greying it out because
-    // nothing has reported would be answering a question nobody has asked.
     ensure!(
         driver.find_one_by(CLOCK_SIZE).await?.enabled().await?,
         "the buffer size is dead while no backend has reported"
     );
 
-    // And so is the switch that holds it: a graph is what livemix ships
-    // expecting, and enforcement is what imposes the size once a daemon allows
-    // it.
     ensure!(
         driver.find_one_by(CLOCK_ENFORCE).await?.enabled().await?,
         "the enforce switch is dead on the page livemix ships expecting"
@@ -350,13 +317,9 @@ pub async fn a_tap_point_is_one_button_with_the_points_behind_it(
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.find_one_by(SOLO_TAB).await?.click().await?;
 
-    // One control for the setting, and the points are not on the page.
     driver.wait_count(SOLO_TAP, 1).await?;
     driver.wait_count(TAP_POINTS, 0).await?;
 
-    // What it reads now, taken off the button rather than off the model:
-    // the button saying where the tap is without being pressed is the whole
-    // of what makes one button enough.
     let before = driver.find_one_by(SOLO_TAP).await?.text().await?;
 
     ensure!(
@@ -364,12 +327,10 @@ pub async fn a_tap_point_is_one_button_with_the_points_behind_it(
         "the tap button names no point at all: {before:?}"
     );
 
-    // The four, with the one it is at lit.
     driver.find_one_by(SOLO_TAP).await?.click().await?;
     driver.wait_count(TAP_POINTS, 4).await?;
     driver.wait_count(TAP_POINT_ACTIVE, 1).await?;
 
-    // Choosing another closes the menu behind it and moves the button.
     driver.press_nth(TAP_POINT_OTHER, 0).await?;
     driver.wait_count(TAP_POINTS, 0).await?;
 
@@ -379,7 +340,6 @@ pub async fn a_tap_point_is_one_button_with_the_points_behind_it(
         })
         .await?;
 
-    // And it is still the one control afterwards.
     driver.wait_count(SOLO_TAP, 1).await?;
 
     Ok(())
@@ -395,7 +355,6 @@ pub async fn the_edit_window_draws_the_same_tap_button(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    // A port to have a meter, and the cog on its strip to set it from.
     driver.find_one_by(MIX_EDIT).await?.click().await?;
     driver.find_one_by(ADD_INPUT).await?.click().await?;
     driver.wait_count(PORT_STRIP, 1).await?;
@@ -426,10 +385,6 @@ pub async fn the_edit_window_draws_the_same_tap_button(
         })
         .await?;
 
-    // **And the channel layout in the same window is the same widget.** It was
-    // the last closed choice drawn as a run of its answers — two buttons of
-    // which one is always wrong — which is what a `Switch` is for only when one
-    // answer is the *absence* of the other, and stereo is not the lack of mono.
     const LAYOUT: &str = "[data-test='kind']";
 
     driver.wait_count(LAYOUT, 1).await?;
@@ -477,8 +432,6 @@ pub async fn the_levels_a_meter_is_read_against_are_settings(
 ) -> Result<()> {
     driver.wait_page("page-mix").await?;
 
-    // Read off a meter that is already on screen, before the window covering it
-    // is opened: the mixer's own, which is what the setting is about.
     driver
         .wait_until("a meter to read", async || {
             Ok(!driver.find_all(By::Css(METER)).await?.is_empty())
@@ -490,9 +443,6 @@ pub async fn the_levels_a_meter_is_read_against_are_settings(
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.find_one_by(METERS_TAB).await?.click().await?;
 
-    // **Every row on this page answers with its answer**, the way the tap point
-    // does: one button, and the list behind it. Five of them, and not one is a
-    // run of every answer standing on the page.
     driver.wait_count(METER_CHOOSERS, 5).await?;
     driver.wait_count(OPTIONS, 0).await?;
     driver.snapshot("meters-page").await?;
@@ -505,7 +455,6 @@ pub async fn the_levels_a_meter_is_read_against_are_settings(
         })
         .await?;
 
-    // And the floor, which cuts the same ladder from the other end.
     let banded = warn_stop(driver).await?;
     choose(driver, SILENCE).await?;
 
@@ -524,15 +473,11 @@ async fn choose(driver: &TestDriver, button: &str) -> Result<()> {
 
     driver.find_one_by(button).await?.click().await?;
 
-    // The answers, with the one it is at marked — which is what makes the list
-    // a reading as well as a choice.
     driver.wait_count(OPTION_ACTIVE, 1).await?;
     driver.snapshot("meters-menu").await?;
 
     driver.press_nth(OPTION_OTHER, 0).await?;
 
-    // Taking one puts the list away: the button is about to say the answer, and
-    // a list left standing over it is the same fact said twice.
     driver.wait_count(OPTIONS, 0).await?;
 
     driver
@@ -544,8 +489,6 @@ async fn choose(driver: &TestDriver, button: &str) -> Result<()> {
 
 /// Where the ladder turns amber, as the meter itself carries it.
 async fn warn_stop(driver: &TestDriver) -> Result<String> {
-    // Whichever is first: a stereo strip has one meter per channel and they are
-    // all banded alike, which is the point of the setting being one setting.
     let Some(meter) = driver.find_all(By::Css(METER)).await?.into_iter().next() else {
         bail!("no meter to read a headroom off");
     };
@@ -563,8 +506,6 @@ pub async fn a_menu_answers_the_keyboard(driver: &mut TestDriver, _: &mut Sessio
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.find_one_by(SOLO_TAB).await?.click().await?;
 
-    // The solo page's tap point: one button showing the answer, with the four of
-    // them behind it.
     driver.wait_count(MENU, 0).await?;
     driver.press_nth(SOLO_TAP, 0).await?;
     driver.wait_count(MENU, 1).await?;
@@ -572,13 +513,9 @@ pub async fn a_menu_answers_the_keyboard(driver: &mut TestDriver, _: &mut Sessio
     let rows = driver.find_all(By::Css(ROWS)).await?;
     ensure!(rows.len() > 1, "a menu with one row cannot be walked");
 
-    // What it opened showing, to compare against once it has been walked and
-    // given up on.
     let showing = driver.find_all_texts(TAP_POINT_ACTIVE).await?;
     ensure!(showing.len() == 1, "the menu lit {} answers", showing.len());
 
-    // Down lands on the first row, and again on the second — so what is focused
-    // moves rather than merely being set.
     driver.press_key(Key::Down).await?;
     let first = driver.focused_choice().await?;
 
@@ -590,21 +527,15 @@ pub async fn a_menu_answers_the_keyboard(driver: &mut TestDriver, _: &mut Sessio
         "the arrows did not walk the menu: {first:?} then {second:?}"
     );
 
-    // And Up comes back, which is what makes it a walk rather than two ways of
-    // reaching the top.
     driver.press_key(Key::Up).await?;
     ensure!(
         driver.focused_choice().await? == first,
         "up did not undo down"
     );
 
-    // Escape puts it away.
     driver.press_key(Key::Escape).await?;
     driver.wait_count(MENU, 0).await?;
 
-    // And nothing was chosen on the way out: the answer is the one it opened
-    // showing. A key that closed a menu by pressing whatever it had walked to
-    // would be a setting changed by giving up on changing it.
     driver.press_nth(SOLO_TAP, 0).await?;
     driver.wait_count(MENU, 1).await?;
     driver
@@ -628,9 +559,6 @@ pub async fn the_desk_can_be_read_in_daylight(
     driver.open_window("toolbar-settings").await?;
     driver.press_nth(LAYOUT_TAB, 0).await?;
 
-    // The desk livemix ships as is the *absence* of the mark, so that a page
-    // whose settings have not arrived is already the desk it ships with rather
-    // than a flash of the other one.
     let root = driver.find_one_by("html").await?;
     ensure!(
         root.attr("data-theme").await.unwrap_or_default().is_empty(),
@@ -664,13 +592,8 @@ pub async fn the_desk_can_be_read_in_daylight(
         "the ground did not move: {dark:?} either way"
     );
 
-    // The camera for the palette. Nothing is compared — see the note on
-    // `snapshot` — but this is where a question about how either desk *looks*
-    // gets answered, so the call is left standing rather than added and taken
-    // out again.
     driver.snapshot("desk-in-daylight").await?;
 
-    // Stored, not merely applied: it is a session-scoped row like the layout.
     driver.reload().await?;
     driver.wait_page("page-mix").await?;
 
@@ -681,7 +604,6 @@ pub async fn the_desk_can_be_read_in_daylight(
         })
         .await?;
 
-    // And put back, which is the same row written the other way.
     driver.open_window("toolbar-settings").await?;
     driver.press_nth(LAYOUT_TAB, 0).await?;
     driver.press_nth(THEME, 0).await?;
@@ -703,19 +625,11 @@ pub async fn neither_desk_is_one_flat_sheet(
     driver: &mut TestDriver,
     _: &mut Session,
 ) -> Result<()> {
-    // Read off elements rather than off the custom properties, because what is
-    // being asked is whether the desk is legible and not whether the tokens
-    // differ: a token nothing draws with is a token that can differ all it likes.
     const WORKSPACE: &str = ".workspace-row";
     const PANEL: &str = ".window-panel";
     const TITLEBAR: &str = ".window-title";
     const CONTROL: &str = "strip [data-test='strip-menu']";
     const MENU: &str = "menu";
-    // A control standing in the menu, rather than one of the rows above it: the
-    // presses that *open* something are `.menu-item`s now and a menu row has no
-    // ground of its own until it is under the pointer, which is what every menu
-    // in the application does. What still stands on a ground in here is the
-    // controls - polarity, the knobs, the taps.
     const MENU_ROW: &str = "menu block";
 
     /// The first thing matching, which for a desk full of strips is as good as
@@ -752,10 +666,6 @@ pub async fn neither_desk_is_one_flat_sheet(
         stands_clear(driver, desk, PANEL, TITLEBAR).await?;
         stands_clear(driver, desk, PANEL, CONTROL).await?;
 
-        // The menu is the one surface here that is not on screen until something
-        // asks for it, and the row inside it is the pair that matters: a menu
-        // over a panel is held up by its shadow as well, where a row on a menu
-        // has only its own ground to stand on.
         driver.press_nth(CONTROL, 0).await?;
         driver.wait_count(MENU, 1).await?;
 
@@ -801,21 +711,14 @@ pub async fn a_satellite_is_stored_and_waits_for_a_restart(
     driver.open_window(SETTINGS_ENTRY).await?;
     driver.find_one_by(SERVER_TAB).await?.click().await?;
 
-    // Nothing is pending on a machine nobody has changed, which is what makes
-    // the press below mean something.
     driver.wait_count(SERVER_APPLY, 0).await?;
     wait_pressed(driver, false).await?;
 
     driver.find_one_by(SATELLITE).await?.click().await?;
 
-    // Stored, said back, and waiting: this server is running as a mixer and the
-    // row now says otherwise.
     wait_pressed(driver, true).await?;
     driver.wait_count(SERVER_APPLY, 1).await?;
 
-    // And pressed again it is back to what is in force, so there is nothing left
-    // to apply — the page compares against how the server *started* rather than
-    // remembering that something was touched.
     driver.find_one_by(SATELLITE).await?.click().await?;
     wait_pressed(driver, false).await?;
     driver.wait_count(SERVER_APPLY, 0).await?;
@@ -867,15 +770,6 @@ const RETIRED_EMPTY: &str = "[data-test='retired-table'] .entity-empty";
 const RETIRED_REMOVE_ALL: &str = "[data-test='retired-remove-all']";
 
 /// **A desk that has set nothing aside says so, rather than drawing nothing.**
-///
-/// The page exists to be read while somebody is working out where a recording
-/// went, so the answer "nothing has been set aside" is one of the things it has
-/// to be able to give: a blank page is indistinguishable from a page that has
-/// not loaded, and the reader is already suspicious.
-///
-/// **And there is nothing to press while there is nothing to remove.** The
-/// remove-all is drawn only where it would do something, which is the rule the
-/// clear on the routing bar follows for the same reason.
 #[tracing::instrument(skip_all)]
 pub async fn the_set_aside_takes_are_listed_and_say_so_when_there_are_none(
     driver: &mut TestDriver,
@@ -887,9 +781,6 @@ pub async fn the_set_aside_takes_are_listed_and_say_so_when_there_are_none(
 
     driver.wait_count(RETIRED_TABLE, 1).await?;
 
-    // Waited for rather than read once: the list is asked of the server when
-    // the page arrives, so a count taken straight away would be measuring the
-    // request rather than the answer.
     driver.wait_count(RETIRED_EMPTY, 1).await?;
     driver.wait_count(RETIRED_ROW, 0).await?;
     driver.wait_count(RETIRED_REMOVE_ALL, 0).await?;
