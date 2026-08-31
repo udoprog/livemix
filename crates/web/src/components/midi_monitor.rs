@@ -62,11 +62,12 @@ use web_sys::{Element, MouseEvent};
 use yew::prelude::*;
 
 use crate::Global;
+use crate::components::ConfigTarget;
 use crate::components::midi_devices::{self};
 use crate::components::{controllers, mcu};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::ui::Ticker;
+use crate::ui::{OpenWindows, Ticker};
 use api::ValueExt;
 
 /// **A stable word for one source**, which is what a browser test finds a row
@@ -95,6 +96,7 @@ const MOVING_MS: u64 = 400;
 
 pub(crate) enum Msg {
     SetL10n(L10n),
+    SetOpenWindows(OpenWindows),
     Poll,
     Arrived(api::MidiMonitorResponse),
     Reconnected,
@@ -119,6 +121,8 @@ pub(crate) struct MidiMonitor {
     _global_handle: ContextHandle<Global>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
+    open_windows: OpenWindows,
+    _open_windows_handle: ContextHandle<OpenWindows>,
     _connection: Listener<()>,
     _ports: Listener<Change<api::PortId>>,
     _graph: Listener<()>,
@@ -150,6 +154,11 @@ impl Component for MidiMonitor {
             .link()
             .context(ctx.link().callback(Msg::SetL10n))
             .expect_throw("missing l10n");
+
+        let (open_windows, _open_windows_handle) = ctx
+            .link()
+            .context::<OpenWindows>(ctx.link().callback(Msg::SetOpenWindows))
+            .expect_throw("missing open windows");
 
         let _connection = global.on_connection(ctx.link().callback(|()| Msg::Reconnected));
 
@@ -192,6 +201,8 @@ impl Component for MidiMonitor {
             _global_handle,
             l10n,
             _l10n_handle,
+            open_windows,
+            _open_windows_handle,
             _connection,
             _ports,
             _graph,
@@ -294,6 +305,10 @@ impl Component for MidiMonitor {
                 self.missed = 0;
                 self.scroll = self.follow;
                 true
+            }
+            Msg::SetOpenWindows(open_windows) => {
+                self.open_windows = open_windows;
+                false
             }
             Msg::ToggleRaw => {
                 self.raw = !self.raw;
@@ -1057,7 +1072,7 @@ impl MidiMonitor {
                 key={event.seq.to_string()}
             >
                 <span class="midi-at">{clock(event.at)}</span>
-                <span class="midi-device">{self.label(event.subject)}</span>
+                {self.device(event.subject)}
                 // Which of the controller's ears spoke, beside the name rather
                 // than instead of it: the controller is what a mapping names and
                 // the port is what answers "why is nothing arriving" on a
@@ -1076,8 +1091,69 @@ impl MidiMonitor {
         }
     }
 
+    /// **The controller a line belongs to: its name, its colour, and the way in
+    /// to it.**
+    ///
+    /// A controller is drawn in its own colour wherever it is named -- the
+    /// controllers page, the routing matrix, beside its mappings -- and this was
+    /// the one named place that drew it plain.
+    ///
+    /// **The cell is a button only where there is something to open**, which is
+    /// a controller this desk still holds: a watched port has no settings page
+    /// of its own, and a controller removed since has none any more. Both draw
+    /// the plain span, and both keep the same box -- a line is a row of a grid,
+    /// and a column that changed shape per row would put every line after it out
+    /// of step with the ones above.
+    fn device(&self, subject: api::MidiSubject) -> Html {
+        let name = self.label(subject);
+
+        let held = match subject {
+            api::MidiSubject::Controller { id } => {
+                controllers::held(&self.global, id).map(|held| (id, held))
+            }
+            api::MidiSubject::Port { .. } => None,
+        };
+
+        let Some((id, held)) = held else {
+            return html! { <span class="midi-device">{name}</span> };
+        };
+
+        // The inline style only *supplies* `--port-color`; `.midi-device` is
+        // what reads it. See `_midi_monitor.scss`.
+        let style = held.style().port_style().to_string();
+
+        html! {
+            <button
+                type="button"
+                class="midi-device midi-device-open"
+                data-test="midi-device"
+                data-controller={id.to_string()}
+                {style}
+                title={self.l10n.text("midi-device-open-hint")}
+                onclick={
+                    let open_windows = self.open_windows.clone();
+                    Callback::from(move |_: MouseEvent| {
+                        open_windows.edit(ConfigTarget::Controller(id));
+                    })
+                }
+            >
+                {name}
+            </button>
+        }
+    }
+
     /// What to call one controller on a log line.
     fn label(&self, subject: api::MidiSubject) -> String {
+        // **A controller is named by what this browser holds**, which is what it
+        // is called everywhere else it appears. The server's label was written
+        // when the message arrived, so a controller renamed since kept its old
+        // name on every line already in the log.
+        if let api::MidiSubject::Controller { id } = subject
+            && let Some(held) = controllers::held(&self.global, id)
+        {
+            return controllers::label(id, &held);
+        }
+
         // A watched port is named by the desk's own row for it, which is what it
         // is called everywhere else. The server's label for one is its
         // identifier, which is the answer for a port that has since gone.

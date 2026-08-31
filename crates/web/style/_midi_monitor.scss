@@ -237,12 +237,40 @@
 // Which device said it, set as the identifier it is and dimmed: on most lines
 // the reading beside it is the answer and this is only where it came from —
 // the log's own `.log-target`, and the same argument.
+// **The controller a line belongs to, in its own colour.** Drawn wherever a
+// controller is named -- the controllers page, the routing matrix, beside its
+// mappings -- and this was the one named place that drew it plain.
+//
+// The colour is read here rather than supplied here: the element carries a
+// `port_style` that only *sets* `--port-color`, so a rule has to consume it or
+// the style attribute does nothing at all. Falls back to the hint colour, which
+// is what a watched port and a controller since removed both get.
 .midi-device {
-    color: $hint-color;
+    color: var(--port-color, #{$hint-color});
     white-space: nowrap;
     max-width: 12em;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+// **The same box whether it opens anything or not.** A line is a row of a grid,
+// so a cell that was a button on some rows and a span on others would put every
+// line after it out of step -- the hazard `.midi-ear` is drawn empty for. All
+// this adds is that it can be pressed.
+.midi-device-open {
+    display: block;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    text-align: inherit;
+    cursor: pointer;
+
+    &:hover {
+        text-decoration: underline;
+    }
 }
 
 // Which of a surface's ears one line came in on, beside the surface's own name.

@@ -1748,6 +1748,7 @@ midi-monitor-clear = Clear log
 midi-monitor-clear-hint = Throw away every message kept so far, on the desk and in every window watching it. Where the controls are is left alone, which is a different question and has a press of its own on each controller.
 midi-monitor-all = All devices
 midi-monitor-all-hint = Stop narrowing the list to one device
+midi-device-open-hint = Open this controller's settings.
 midi-monitor-logging = Logging
 midi-monitor-logging-hint = Whether the desk writes down what crosses its control ports at all. Switched off, this window stays empty and nothing is kept, on this machine and in every window watching it. Follow beside it is a different question: that one only stops the list scrolling.
 midi-monitor-follow = Follow
