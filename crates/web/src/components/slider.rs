@@ -381,6 +381,21 @@ pub(crate) struct Props {
     pub(crate) onchange: Callback<i32>,
     #[prop_or_default]
     pub(crate) class: Classes,
+    /// **Laid along the row rather than up it.**
+    ///
+    /// A fader is a vertical thing and everything about this was written that
+    /// way -- the travel is measured from the bottom, the thumb is placed by its
+    /// `bottom`, and the scale is a column of numbers. A plugin's parameter is a
+    /// *row*, though, and the desk's last controls that were not this component
+    /// were rows of `<input type="range">` for exactly that reason.
+    ///
+    /// What changes is the axis and nothing else: the same travel, the same
+    /// notches, the same range strip, the same learning and range-editing modes.
+    /// A horizontal fader carries no scale -- the row it stands in has a column
+    /// for the reading, and a run of numbers under a parameter would be a second
+    /// answer to what the value is.
+    #[prop_or_default]
+    pub(crate) horizontal: bool,
 }
 
 pub(crate) struct Slider {
@@ -438,28 +453,53 @@ fn position(event: &PointerEvent, grabbing: bool) -> Option<i32> {
     let element = fader_of(event)?;
     let rect = element.get_bounding_client_rect();
 
-    if rect.height() <= 0.0 {
+    // Asked of the element rather than handed down, because this is a free
+    // function reached from a listener that has only the event. The attribute is
+    // on the fader either way, being what tells a screen reader the same thing.
+    let horizontal = element.get_attribute("aria-orientation").as_deref() == Some("horizontal");
+
+    let length = match horizontal {
+        true => rect.width(),
+        false => rect.height(),
+    };
+
+    if length <= 0.0 {
         return None;
     }
 
     let min = attr_number(&element, "aria-valuemin")?;
     let max = attr_number(&element, "aria-valuemax")?;
-    let y = f64::from(event.client_y());
 
     if !grabbing {
         // The press that begins a drag has to be one aimed at the fader. Once
         // one is under way the pointer is captured and may go anywhere.
-        let thumb = element.query_selector("fader-thumb").ok().flatten();
+        //
+        // The slop is *before* the thumb along the travel, which is above it on a
+        // vertical fader and to the left of it on a horizontal one.
+        if let Some(thumb) = element.query_selector("fader-thumb").ok().flatten() {
+            let thumb = thumb.get_bounding_client_rect();
 
-        if let Some(thumb) = thumb
-            && y < thumb.get_bounding_client_rect().top() - GRAB_SLOP
-        {
-            return None;
+            let past = match horizontal {
+                true => f64::from(event.client_x()) < thumb.left() - GRAB_SLOP,
+                false => f64::from(event.client_y()) < thumb.top() - GRAB_SLOP,
+            };
+
+            if past {
+                return None;
+            }
         }
     }
 
+    // Both axes run from the low end to the high one; they simply disagree about
+    // which way that is on screen. A fader's nothing is at the bottom, a row's is
+    // at the left.
+    let along = match horizontal {
+        true => f64::from(event.client_x()) - rect.left(),
+        false => rect.bottom() - f64::from(event.client_y()),
+    };
+
     let travel = 1.0 - TRAVEL_INSET * 2.0;
-    let at = ((rect.bottom() - y) / rect.height() - TRAVEL_INSET) / travel;
+    let at = (along / length - TRAVEL_INSET) / travel;
     let at = at.clamp(0.0, 1.0);
 
     Some(min + (at * f64::from(max - min)).round() as i32)
@@ -607,7 +647,7 @@ impl Component for Slider {
             // ignoring a *resize*, and this is not one.
             self.marks = props.scale.marks(props.min, props.max, props.detent);
             self.drawn = Drawn::default();
-            self.lay_out();
+            self.lay_out(props.horizontal);
         }
 
         moved || props != old
@@ -660,7 +700,7 @@ impl Component for Slider {
                 }
 
                 self.measured = Some((width, height));
-                return self.lay_out();
+                return self.lay_out(ctx.props().horizontal);
             }
             Msg::Set(value) => value,
             Msg::Grab(pointer, value) => {
@@ -727,17 +767,33 @@ impl Component for Slider {
         // was replaced to be rid of. See `THUMB_CORNER`.
         let corner = height * THUMB_CORNER;
 
-        let thumb = format!(
-            "bottom:{bottom:.3}%;height:{height:.2}px;width:{width:.2}px;\
-             --thumb-corner:{corner:.2}px"
-        );
+        // The two axes swap which measurement is the travel and which is the
+        // thickness: a vertical thumb is placed by its `bottom` and is as wide as
+        // the fader, a horizontal one by its `left` and as tall as it.
+        let thumb = match props.horizontal {
+            true => format!(
+                "left:{bottom:.3}%;width:{height:.2}px;height:{width:.2}px;\
+                 --thumb-corner:{corner:.2}px"
+            ),
+            false => format!(
+                "bottom:{bottom:.3}%;height:{height:.2}px;width:{width:.2}px;\
+                 --thumb-corner:{corner:.2}px"
+            ),
+        };
 
         html! {
             <fader
                 ref={&self.node}
-                class={classes!(props.class.clone(), self.learning.then_some("learning"))}
+                class={classes!(
+                    props.class.clone(),
+                    props.horizontal.then_some("horizontal"),
+                    self.learning.then_some("learning"),
+                )}
                 role="slider"
-                aria-orientation="vertical"
+                aria-orientation={match props.horizontal {
+                    true => "horizontal",
+                    false => "vertical",
+                }}
                 aria-valuemin={props.min.to_string()}
                 aria-valuemax={props.max.to_string()}
                 aria-valuenow={self.knob.get().to_string()}
@@ -755,10 +811,19 @@ impl Component for Slider {
                 onpointerup={presses.up.clone()}
                 onpointercancel={presses.up.clone()}
             >
-                {self.scale.clone()}
+                // No scale along a row: the row has a column for the reading,
+                // and a run of numbers under a parameter would be a second answer
+                // to what its value is. See `Props::horizontal`.
+                if !props.horizontal {
+                    {self.scale.clone()}
+                }
                 <fader-thumb style={thumb}></fader-thumb>
                 if let Some(address) = props.address {
-                    <RangeStrip {address} min={props.min} max={props.max} vertical=true />
+                    <RangeStrip
+                        {address}
+                        min={props.min}
+                        max={props.max}
+                        vertical={!props.horizontal} />
                 }
             </fader>
         }
@@ -793,9 +858,20 @@ impl Slider {
 
     /// Work out what the box this is in draws, and report whether it differs
     /// from what is already drawn.
-    fn lay_out(&mut self) -> bool {
+    fn lay_out(&mut self, horizontal: bool) -> bool {
         let Some((width, height)) = self.measured else {
             return false;
+        };
+
+        // **The two axes swap what they mean, so the box is handed over
+        // swapped.** Everything below is written for a fader -- the travel is the
+        // height, the thumb's thickness comes off the width and is capped by the
+        // travel -- and a horizontal one is that turned a quarter turn, not a
+        // different drawing. Turning the box here keeps it one piece of
+        // arithmetic rather than two that have to agree.
+        let (width, height) = match horizontal {
+            true => (height, width),
+            false => (width, height),
         };
 
         let drawn = Drawn::of(&self.marks, width, height);

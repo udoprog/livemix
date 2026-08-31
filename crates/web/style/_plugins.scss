@@ -584,11 +584,6 @@
     color: theme.sink($text-color, 20%);
 }
 
-.plugin-param input[type='range'] {
-    min-width: 0;
-    width: 100%;
-}
-
 // **A control and the press that answers for it, in the one cell.** The row's
 // three columns are the panel's grid, so a press given a cell of its own would
 // have moved one row's reading out of the column the rest are read down; and a
@@ -601,7 +596,7 @@
     gap: $padding-sm;
     min-width: 0;
 
-    > input[type='range'] {
+    > fader {
         flex: 1 1 auto;
     }
 }
@@ -616,11 +611,12 @@
     font-variant-numeric: tabular-nums;
 }
 
-// A slider whose answer is being given by the press beside it. Dimmed and out
+// A fader whose answer is being given by the press beside it. Dimmed and out
 // of the way rather than hidden: what it is holding is the ratio that comes
 // back the moment the gate is let go, and a control that disappeared would take
-// that with it.
-.plugin-param input[type='range']:disabled {
+// that with it. `fader` says this itself through `aria-disabled`; what is here
+// is only that a parameter's is dimmed further than the default.
+.plugin-param fader[aria-disabled='true'] {
     opacity: 0.4;
     cursor: default;
 }

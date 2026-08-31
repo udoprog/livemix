@@ -599,6 +599,31 @@ fader {
     }
 }
 
+// **The same fader laid along a row.** A plugin's parameter is a row and the
+// desk's last raw `<input type="range">` controls were rows for that reason; what
+// changes here is the axis and nothing else. See `Slider`'s `horizontal` prop,
+// which carries the whole argument.
+//
+// The thumb swaps which of its two measurements is the travel: placed by `left`
+// rather than `bottom`, and centred across the fader's height rather than its
+// width. It carries no scale, so there is no ladder to turn.
+fader.horizontal {
+    flex: 1 1 auto;
+    min-width: 0;
+
+    // **It has to have a box.** A vertical fader is stretched by the column it
+    // stands in; a fader laid along a row has nothing giving it a height, so
+    // without this it is a control of zero height -- unmeasurable, and a pointer
+    // cannot land on it at all.
+    height: 1.35em;
+
+    > fader-thumb {
+        left: auto;
+        top: 50%;
+        transform: translate(-50%, -50%);
+    }
+}
+
 // The ladder: one stroked path per thickness, filling the box. Where each mark
 // stands and how long it is are in the path the component builds; how thick it
 // is rides on the path as one inline number. See `scale_of` for why it is a

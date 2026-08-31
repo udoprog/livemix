@@ -112,6 +112,7 @@ range-span {
 // The three custom properties are the component's, computed from the *rotary's*
 // own sweep so the arc marks the positions the knob actually reaches; see
 // `components/range_strip.rs`.
+//
 // **Drawn against the dial, which is a circle, and not against the rotary.**
 // `.rotary` is a column holding the dial, its label and its bubble, so a ring
 // inset against it took that column's shape -- taller than it was wide -- and
@@ -180,23 +181,4 @@ range-strip[data-inverted='true'] > range-span {
         theme.fade($primary-color, 45%) 3px,
         theme.fade($primary-color, 45%) 6px
     );
-}
-
-// The box one plugin parameter's travel sits in, which exists to hold the strip
-// against it: a native `<input type="range">` has no room inside itself to put
-// anything, and the row's grid has no fourth column to spare.
-param-range {
-    position: relative;
-    display: block;
-    min-width: 0;
-
-    > input {
-        display: block;
-        width: 100%;
-    }
-
-    // Clear of the input's own thumb, which overhangs the track at both ends.
-    > range-strip {
-        bottom: (-$range-strip-size);
-    }
 }

@@ -6,13 +6,13 @@ use api::{
 use dsp::{ParamDesc, Unit, eq, expander, generator};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, UnwrapThrowExt};
-use web_sys::{Document, Element, HtmlInputElement};
+use web_sys::{Document, Element};
 use yew::prelude::*;
 
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::{
-    Channel, Choice, ControlAddress, PluginOutsWatch, PluginPicker, RangeStrip, SampleSource,
-    Select, Switch, TapSelect, plugin_curve, plugin_icon, tap_glyph,
+    Channel, Choice, ControlAddress, PluginOutsWatch, PluginPicker, SampleSource, Select, Slider,
+    Switch, TapSelect, plugin_curve, plugin_icon, tap_glyph,
 };
 use crate::l10n::L10n;
 use crate::param::{STEPS, format_value, from_slider, label_of, to_slider};
@@ -1580,23 +1580,19 @@ impl Plugins {
     /// that is what a mapping moves: a parameter logarithmic in the middle is
     /// swept in slider positions, and a range in the parameter's unit would not
     /// be a straight strip.
-    fn range_strip(&self, ctx: &Context<Self>, param: &'static ParamDesc, id: PluginId) -> Html {
-        let Some(key) = param.key.parse().ok() else {
-            return Html::default();
-        };
-
-        let address = ControlAddress::Param {
+    /// The address one parameter answers to, which is what a fader needs to draw
+    /// its range strip and to know whether it is the control being learned.
+    fn param_address(
+        &self,
+        ctx: &Context<Self>,
+        param: &'static ParamDesc,
+        id: PluginId,
+    ) -> Option<ControlAddress> {
+        Some(ControlAddress::Param {
             host: ctx.props().host,
             plugin: id,
-            key,
-        };
-
-        let (min, max) = match param.unit {
-            Unit::Count => (param.min as i32, param.max as i32),
-            _ => (0, STEPS as i32),
-        };
-
-        html! { <RangeStrip {address} {min} {max} /> }
+            key: param.key.parse().ok()?,
+        })
     }
 
     /// One parameter's control, chosen by what the parameter means.
@@ -1638,15 +1634,6 @@ impl Plugins {
         // the mappings that move it. Parsed, since a plugin's key is text in its
         // descriptor and an address holds a `ConfigKey`, so an unknown field
         // carries no address rather than a half-read one.
-        let address = param.key.parse().ok().map(|key| {
-            ControlAddress::Param {
-                host: ctx.props().host,
-                plugin: id,
-                key,
-            }
-            .to_string()
-        });
-
         let body = match param.unit {
             Unit::Bool => {
                 let onchange = link
@@ -1690,72 +1677,45 @@ impl Plugins {
             // A count is small and whole, so its control counts rather than
             // sweeps: every position on it is a number of things.
             Unit::Count => {
-                let oninput = link.callback(move |e: InputEvent| {
-                    let count = e
-                        .target_dyn_into::<HtmlInputElement>()
-                        .map(|el| el.value_as_number())
-                        .unwrap_or(f64::from(param.default));
-
-                    Msg::SetParam(id, param, count as f32)
-                });
-
+                // The fader carries its own wheel, keyboard and range strip, so
+                // all that is left here is what a count *is*: whole steps between
+                // the parameter's own ends.
                 let count = value.round();
 
-                let onwheel = link.batch_callback(move |e: WheelEvent| {
-                    let steps = COUNT_NOTCH.steps(&e)?;
-                    let count = (count + steps as f32).clamp(param.min, param.max);
-                    Some(Msg::SetParam(id, param, count))
-                });
-
                 html! {
-                    <param-range data-control={address.clone()}>
-                        <input
-                            type="range"
-                            min={param.min.to_string()}
-                            max={param.max.to_string()}
-                            step="1"
-                            value={count.to_string()}
-                            {oninput}
-                            {onwheel}
-                        />
-                        {self.range_strip(ctx, param, id)}
-                    </param-range>
+                    <Slider
+                        horizontal=true
+                        value={count as i32}
+                        min={param.min as i32}
+                        max={param.max as i32}
+                        notch={COUNT_NOTCH}
+                        address={self.param_address(ctx, param, id)}
+                        title={AttrValue::from(name.clone())}
+                        onchange={link.callback(move |count: i32| {
+                            Msg::SetParam(id, param, count as f32)
+                        })} />
                 }
             }
             _ => {
-                let oninput = link.callback(move |e: InputEvent| {
-                    let position = e
-                        .target_dyn_into::<HtmlInputElement>()
-                        .map(|el| el.value_as_number())
-                        .unwrap_or(0.0);
-
-                    Msg::SetParam(id, param, from_slider(param, position))
-                });
-
-                // Nudged in slider positions rather than in the parameter's own
-                // unit, so a notch is the same fraction of the travel at either
-                // end of a control that is logarithmic in the middle of it.
+                // In slider positions rather than in the parameter's own unit, so
+                // a notch is the same fraction of the travel at either end of a
+                // control that is logarithmic in the middle of it. The fader is
+                // handed the notch and does the nudging itself.
                 let position = to_slider(param, value);
 
-                let onwheel = link.batch_callback(move |e: WheelEvent| {
-                    let steps = NOTCH.steps(&e)?;
-                    let position = (position + f64::from(steps)).clamp(0.0, STEPS);
-                    Some(Msg::SetParam(id, param, from_slider(param, position)))
-                });
-
                 html! {
-                    <param-range data-control={address.clone()}>
-                        <input
-                            type="range"
-                            min="0"
-                            max={STEPS.to_string()}
-                            value={position.to_string()}
-                            disabled={taken}
-                            {oninput}
-                            {onwheel}
-                        />
-                        {self.range_strip(ctx, param, id)}
-                    </param-range>
+                    <Slider
+                        horizontal=true
+                        value={position as i32}
+                        min=0
+                        max={STEPS as i32}
+                        notch={NOTCH}
+                        disabled={taken}
+                        address={self.param_address(ctx, param, id)}
+                        title={AttrValue::from(name.clone())}
+                        onchange={link.callback(move |at: i32| {
+                            Msg::SetParam(id, param, from_slider(param, f64::from(at)))
+                        })} />
                 }
             }
         };

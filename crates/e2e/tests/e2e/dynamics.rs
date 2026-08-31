@@ -23,7 +23,10 @@ const SLOT_EXPANDER: &str = "[data-test='plugin-slot'][data-kind='builtin:expand
 /// address, and a key is the tail of one.
 const RATIO: &str = ".plugin-param[data-control$='/ratio']";
 const RATIO_VALUE: &str = ".plugin-param[data-control$='/ratio'] .plugin-param-value";
-const RATIO_SLIDER: &str = ".plugin-param[data-control$='/ratio'] input[type='range']";
+/// The fader itself. A parameter's control is the project's own `Slider` now,
+/// where it was a native `<input type="range">`, so what it holds is
+/// `aria-valuenow` and what says it is out of play is `aria-disabled`.
+const RATIO_SLIDER: &str = ".plugin-param[data-control$='/ratio'] fader";
 
 /// The press beside that slider, and the row a gate would have had if it were
 /// one.
@@ -32,7 +35,7 @@ const GATE_ROW: &str = ".plugin-param[data-control$='/gate']";
 
 /// How deep the gate goes, which is the other thing about an expander that has
 /// an end past which there is no number worth printing.
-const RANGE_SLIDER: &str = ".plugin-param[data-control$='/range'] input[type='range']";
+const RANGE_SLIDER: &str = ".plugin-param[data-control$='/range'] fader";
 const RANGE_VALUE: &str = ".plugin-param[data-control$='/range'] .plugin-param-value";
 
 /// The plot and the run of meters beside it.
@@ -152,15 +155,19 @@ pub async fn an_expanders_gate_is_a_press_beside_its_ratio(
     // The expander's own default, and the slider holding it.
     driver.wait_texts(RATIO_VALUE, ["2.0:1"]).await?;
 
-    let held = driver.find_one_by(RATIO_SLIDER).await?.value().await?;
+    let held = driver
+        .find_one_by(RATIO_SLIDER)
+        .await?
+        .attr("aria-valuenow")
+        .await?;
 
     ensure!(
         driver
             .find_one_by(RATIO_SLIDER)
             .await?
-            .prop("disabled")
+            .attr("aria-disabled")
             .await?
-            == "false",
+            .is_empty(),
         "the ratio is out of play before anything has been pressed"
     );
 
@@ -175,16 +182,16 @@ pub async fn an_expanders_gate_is_a_press_beside_its_ratio(
     let slider = driver.find_one_by(RATIO_SLIDER).await?;
 
     ensure!(
-        slider.prop("disabled").await? == "true",
+        slider.attr("aria-disabled").await? == "true",
         "the ratio slider still answers the hand while the gate is deciding it"
     );
 
     // **And it is still holding what it held.** A control that reset itself on
     // the way out would be a ratio nobody could get back to.
     ensure!(
-        slider.value().await? == held,
+        slider.attr("aria-valuenow").await? == held,
         "the slider moved to {} from {held} on its way out of play",
-        slider.value().await?
+        slider.attr("aria-valuenow").await?
     );
 
     ensure!(
@@ -203,9 +210,9 @@ pub async fn an_expanders_gate_is_a_press_beside_its_ratio(
         driver
             .find_one_by(RATIO_SLIDER)
             .await?
-            .prop("disabled")
+            .attr("aria-disabled")
             .await?
-            == "false",
+            .is_empty(),
         "the slider is still out of play with the gate let go"
     );
 
