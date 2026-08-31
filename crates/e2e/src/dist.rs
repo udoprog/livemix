@@ -97,8 +97,6 @@ async fn resolve() -> Result<PathBuf> {
     let status = Command::new("trunk")
         .current_dir(&root)
         .arg("build")
-        // See this module's own documentation: this is what the tests spend
-        // their time waiting for, not what they are checking.
         .arg("--release")
         .arg("--dist")
         .arg(&dist)
