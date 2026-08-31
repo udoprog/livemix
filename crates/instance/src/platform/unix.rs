@@ -25,10 +25,6 @@ pub(crate) struct Primary {
 
 pub(crate) async fn acquire(id: &str) -> Option<Primary> {
     let Some(path) = object_path(id) else {
-        // The identifier is not one an object path can be derived from, so
-        // nothing installed under it could have been activated either. Said out
-        // loud, because it is a mistake in the caller rather than a fact about
-        // the machine.
         tracing::warn!("{id} is not a name an object path can be derived from");
         return Some(Primary {
             conn: None,
@@ -38,24 +34,14 @@ pub(crate) async fn acquire(id: &str) -> Option<Primary> {
 
     let mut conn = match Connection::session_bus().await {
         Ok(conn) => conn,
-        // A headless machine, a container, a cron job: no session bus means
-        // nothing to be the second instance *of*, so this one is the mixer.
         Err(error) => {
             tracing::debug!("No session bus, so nothing to claim ({error})");
             return Some(Primary { conn: None, path });
         }
     };
 
-    // Applies to every call below, which is what makes it worth setting here
-    // rather than around the one call that matters: acquiring a name is a call
-    // to the bus as well, and a launch stuck on *that* is no better than one
-    // stuck on the handover.
     conn.set_default_timeout(Some(ACTIVATE_TIMEOUT));
 
-    // `DO_NOT_QUEUE` is the whole mechanism: without it a second livemix would
-    // sit in the queue and silently become the mixer the moment the first one
-    // exited, which is a process that has been doing nothing for an hour
-    // suddenly taking over the audio.
     match conn.acquire_name(id, NameFlag::DO_NOT_QUEUE).await {
         Ok(()) => {
             tracing::debug!("Holding {id} as {}", conn.unique_name());
@@ -72,10 +58,6 @@ pub(crate) async fn acquire(id: &str) -> Option<Primary> {
             tracing::info!("livemix is already running, asked it to open its UI");
             return None;
         }
-        // The owner is there and is not reading its socket. Asking for the name
-        // again would only be asking the same wedged process to give it up, so
-        // this stops here; see the refusal at the bottom for why starting
-        // anyway is the wrong answer.
         Err(error) if error.is_timeout() => {
             tracing::error!(
                 "livemix is already running as {id} but did not answer within                  {ACTIVATE_TIMEOUT:?}, so this one is stopping rather than starting beside                  it ({error})"
@@ -85,11 +67,6 @@ pub(crate) async fn acquire(id: &str) -> Option<Primary> {
         Err(error) => tracing::debug!("{id} did not accept the handover ({error})"),
     }
 
-    // Almost always a restart: this process is the replacement, and the copy it
-    // replaced closed its connection moments ago but the bus has not finished
-    // reaping the name. That is why the timeout above is handled separately:
-    // a name whose owner has *gone* is one worth asking for again, and a name
-    // whose owner is merely silent is not.
     match conn.acquire_name(id, NameFlag::DO_NOT_QUEUE).await {
         Ok(()) => {
             tracing::debug!("Holding {id} as {}", conn.unique_name());
@@ -98,11 +75,6 @@ pub(crate) async fn acquire(id: &str) -> Option<Primary> {
                 path,
             })
         }
-        // Somebody has the name and will not answer. Starting anyway is the
-        // tempting thing and the wrong one: the port livemix binds is chosen by
-        // the operating system unless it was configured, so a second mixer does
-        // not collide with the first; it quietly runs beside it, on an address
-        // nothing knows, mixing the same graph.
         Err(error) => {
             tracing::error!(
                 "livemix is already running as {id} but is not answering, so this one is \
@@ -135,9 +107,6 @@ pub(crate) async fn serve(primary: Primary, url: String) -> AnyResult<()> {
         };
 
         if !handled {
-            // Told rather than left waiting for a reply that never comes. A
-            // launcher that has activated us is holding a call open until one
-            // arrives.
             conn.reply_unknown_method(&call)?;
         }
     }
@@ -152,10 +121,6 @@ pub(crate) async fn reload_services() -> Reload {
         }
     };
 
-    // `ReloadConfig` re-reads the bus configuration, which is what re-scans the
-    // service directories with it. It is the same call `systemctl --user reload
-    // dbus` makes, it disturbs nothing already connected, and it is answered by
-    // dbus-daemon and dbus-broker alike.
     let result = conn
         .call(
             org_freedesktop_dbus::DESTINATION,
@@ -176,10 +141,6 @@ pub(crate) async fn reload_services() -> Reload {
 async fn activate(conn: &mut Connection, id: &str, path: &ObjectPath) -> Result<()> {
     let app = application::Application::new(id, path);
 
-    // Empty platform data. What a launcher puts in it is how a desktop hands a
-    // window an activation token, and livemix has no window to raise; the
-    // browser it opens is somebody else's, with its own idea of what should come
-    // to the front.
     let data = HashMap::new();
 
     app.activate(conn, &data).await
@@ -189,9 +150,6 @@ async fn activate(conn: &mut Connection, id: &str, path: &ObjectPath) -> Result<
 /// specification derives it: the name with each `.` turned into a `/`, each `-`
 /// into a `_`, and a `/` in front.
 fn object_path(id: &str) -> Option<ObjectPathBuf> {
-    // Refused separately, because the derivation would otherwise answer the
-    // *root* path for it: a valid path, served by convention by the bus itself,
-    // and the one wrong answer that would not look like an error.
     if id.is_empty() {
         return None;
     }
@@ -271,9 +229,6 @@ mod tests {
             Some(String::from("/se/tedro/Livemix"))
         );
 
-        // A hyphen is legal in a bus name and not in an object path, which is
-        // exactly why the specification says what to replace it with rather
-        // than leaving each end to guess.
         assert_eq!(
             path_of("org.example.some-app"),
             Some(String::from("/org/example/some_app"))

@@ -44,10 +44,6 @@
 mod platform;
 
 /// What came of asking to be the session's livemix.
-// One of these is built, matched on and dropped once per launch, so the
-// indirection the lint asks for would be an allocation to make a value that
-// exists for a few microseconds smaller. What is large is a whole D-Bus
-// connection, which is the thing being claimed.
 #[allow(clippy::large_enum_variant)]
 pub enum Claim {
     Primary(Primary),
