@@ -64,7 +64,7 @@ $surface-handle: 20px;
   }
 
   &.dragging {
-    opacity: 0.4;
+    @include carried;
   }
 }
 

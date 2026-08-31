@@ -1,8 +1,8 @@
 //! **Where a controller goes, wherever it is named.**
 //!
-//! Four ways in and no settings: this opens wherever a controller is drawn, and
-//! what it offers is navigation. Anything that changes a controller is done in
-//! the window that owns it.
+//! Four ways in and nothing else: this opens wherever a controller is drawn,
+//! and every row is somewhere to go, never something to change. Each row wears
+//! the icon of the window it lands in, so the menu and the window agree.
 
 use web_sys::MouseEvent;
 use yew::prelude::*;
@@ -136,18 +136,12 @@ impl Component for ControllerMenu {
 
         html! {
             <ContextMenu
-                icon="signal"
+                icon={WindowKind::Controllers(None).icon()}
                 prompt={controllers::label(id, &held)}
                 at={ctx.props().at}
                 on_close={link.callback(|()| Msg::Close)}
             >
                 <menu-group>
-                    {row(
-                        "controller-menu-controllers",
-                        "adjustments-horizontal",
-                        "controller-menu-controllers",
-                        link.callback(|_: MouseEvent| Msg::Controllers),
-                    )}
                     {row(
                         "controller-menu-config",
                         "cog-6-tooth",
@@ -155,14 +149,20 @@ impl Component for ControllerMenu {
                         link.callback(|_: MouseEvent| Msg::Configure),
                     )}
                     {row(
+                        "controller-menu-controllers",
+                        WindowKind::Controllers(None).icon(),
+                        "controller-menu-controllers",
+                        link.callback(|_: MouseEvent| Msg::Controllers),
+                    )}
+                    {row(
                         "controller-menu-mappings",
-                        "link",
+                        WindowKind::Midi(None).icon(),
                         "controller-menu-mappings",
                         link.callback(|_: MouseEvent| Msg::Mappings),
                     )}
                     {row(
                         "controller-menu-traffic",
-                        "signal",
+                        WindowKind::MidiMonitor(None).icon(),
                         "controller-menu-traffic",
                         link.callback(|_: MouseEvent| Msg::Traffic),
                     )}

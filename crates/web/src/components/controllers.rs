@@ -4,13 +4,12 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use api::{Controller, ControllerId, Direction, MidiProtocol, PortId, Style};
-use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Choice, ColorInput, ConfigTarget, Confirm, ControllerMenu, LineMeter, Meter, SampleSource,
-    Select,
+    ColorInput, ConfigTarget, Confirm, ControllerMenu, LineMeter, Meter, ProtocolSelect,
+    SampleSource,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -252,12 +251,12 @@ pub(crate) enum Msg {
     Narrow(Option<ControllerId>),
     ArmRemove(Option<ControllerId>),
     Remove(ControllerId),
-    Rename(ControllerId, String),
     Recolor(ControllerId, api::Color),
     Share(ControllerId, bool),
     SetProtocol(ControllerId, MidiProtocol),
     SetFeedback(ControllerId, bool),
     Drag(Option<ControllerId>),
+    DragOver(Option<ControllerId>),
     DropOn(ControllerId),
     Listen(api::MachineId, ControllerId, bool),
     Drive(api::MachineId, ControllerId, bool),
@@ -275,6 +274,8 @@ pub(crate) struct Controllers {
     _ports: Listener<Change<PortId>>,
     _shared: Listener<()>,
     dragging: Option<ControllerId>,
+    /// Which row the drag is pointing at, which is what gets marked.
+    landing: Option<ControllerId>,
     confirm_remove: Option<ControllerId>,
     remove_anchor: NodeRef,
     menu: Option<(ControllerId, (f64, f64))>,
@@ -322,6 +323,7 @@ impl Component for Controllers {
             _ports,
             _shared,
             dragging: None,
+            landing: None,
             confirm_remove: None,
             remove_anchor: NodeRef::default(),
             menu: None,
@@ -363,7 +365,6 @@ impl Component for Controllers {
                 remove(&self.global, id);
                 true
             }
-            Msg::Rename(id, name) => set_name(&self.global, id, trimmed(name)),
             Msg::Recolor(id, color) => set_color(&self.global, id, color),
             Msg::Share(id, advertise) => set_advertise(&self.global, id, advertise),
             Msg::ArmRemove(armed) => {
@@ -374,7 +375,26 @@ impl Component for Controllers {
             Msg::SetFeedback(id, feedback) => set_feedback(&self.global, id, feedback),
             Msg::Drag(id) => {
                 self.dragging = id;
-                false
+
+                if id.is_none() {
+                    self.landing = None;
+                }
+
+                true
+            }
+            Msg::DragOver(onto) => {
+                // A leave says where it is leaving, so a leave for somewhere the
+                // drag has already moved off is not the one to act on.
+                if onto.is_none() && self.landing.is_none() {
+                    return false;
+                }
+
+                if self.landing == onto {
+                    return false;
+                }
+
+                self.landing = onto;
+                true
             }
             Msg::Listen(machine, remote, on) => {
                 let key = api::Subscription::key(machine, remote);
@@ -461,6 +481,8 @@ impl Component for Controllers {
                 true
             }
             Msg::DropOn(onto) => {
+                self.landing = None;
+
                 let Some(carried) = self.dragging.take() else {
                     return false;
                 };
@@ -532,7 +554,7 @@ impl Component for Controllers {
                 </h3>
                 <div
                     class="entity-table form-wide"
-                    style="--entity-columns: auto auto auto minmax(6em, 1fr) auto auto;"
+                    style="--entity-columns: auto auto minmax(6em, 1fr) auto auto;"
                     data-test="controllers-table"
                 >
                     if rows.is_empty() {
@@ -601,25 +623,16 @@ impl Controllers {
     fn row(&self, ctx: &Context<Self>, id: ControllerId, held: &Controller) -> Html {
         let link = ctx.link();
 
-        let rename = {
-            let link = link.clone();
-
-            Callback::from(move |e: Event| {
-                let input: HtmlInputElement = e.target_unchecked_into();
-                link.send_message(Msg::Rename(id, input.value()));
-            })
-        };
-
-        let protocols = MidiProtocol::ALL
-            .into_iter()
-            .map(|protocol| Choice::new(protocol, self.l10n.text(protocol_key(protocol))))
-            .collect::<Vec<_>>();
-
         let feedback = held.feedback;
         let advertise = held.advertise;
 
         let armed = self.confirm_remove == Some(id);
         let anchor = self.remove_anchor.clone();
+        let narrowed = ctx.props().only == Some(id);
+
+        let carried = self.dragging == Some(id);
+        // The row a drag started on is not a place to put it back down.
+        let landing = self.landing == Some(id) && self.dragging.is_some_and(|held| held != id);
 
         let confirm = armed.then(|| {
             let mappings = self.mappings_naming(id);
@@ -642,12 +655,21 @@ impl Controllers {
 
         html! {
             <div
-                class="entity-row"
+                class={classes!(
+                    "entity-row",
+                    "entity-row-reorder",
+                    carried.then_some("dragging"),
+                    landing.then_some("drop-target"),
+                )}
                 data-test="controller"
                 data-controller={id.to_string()}
                 style={held.style().port_style()}
                 key={id.to_string()}
-                ondragover={Callback::from(|e: DragEvent| e.prevent_default())}
+                ondragover={link.callback(move |e: DragEvent| {
+                    e.prevent_default();
+                    Msg::DragOver(Some(id))
+                })}
+                ondragleave={link.callback(move |_: DragEvent| Msg::DragOver(None))}
                 oncontextmenu={link.callback(move |e: MouseEvent| {
                     e.prevent_default();
                     e.stop_propagation();
@@ -676,25 +698,25 @@ impl Controllers {
                         Msg::Drag(Some(id))
                     })}
                     ondragend={link.callback(|_: DragEvent| Msg::Drag(None))}
-                />
+                    title={self.l10n.text("controllers-reorder-hint")}
+                >
+                    <span class="icon bars-3" />
+                </span>
                 <ColorInput
                     value={held.color}
                     title={self.l10n.text("controllers-color")}
                     onchange={link.callback(move |color| Msg::Recolor(id, color))} />
-                <ControllerMeters controller={id} />
-                <input
-                    class="input-text fill"
-                    type="text"
-                    data-test="controller-name"
-                    value={held.name.clone().unwrap_or_default()}
-                    placeholder={id.to_string()}
-                    title={self.l10n.text("controllers-name-hint")}
-                    onchange={rename}
+                <ControllerName
+                    controller={id}
+                    test="controller-name"
+                    active={narrowed}
+                    title={self.l10n.text("controllers-narrow-hint")}
+                    onclick={link.callback(move |_: MouseEvent| {
+                        Msg::Narrow((!narrowed).then_some(id))
+                    })}
                 />
-                <Select<MidiProtocol>
-                    current={held.protocol}
-                    options={protocols}
-                    prompt={self.l10n.text("controllers-protocol")}
+                <ProtocolSelect
+                    value={held.protocol}
                     test="controller-protocol"
                     onchange={link.callback(move |protocol| Msg::SetProtocol(id, protocol))} />
                 <div class="entity-actions">
@@ -809,6 +831,9 @@ impl Controllers {
                         <span class="icon trash" />
                     </button>
                 </div>
+
+                <ControllerMeters controller={id} line=true class="controller-hit" />
+
                 {confirm}
             </div>
         }
@@ -974,6 +999,15 @@ pub(crate) struct ControllerNameProps {
     /// own way. Its own id where nothing is given.
     #[prop_or_default]
     pub(crate) fallback: Option<AttrValue>,
+    /// What the press does, where the chip is one. The window that owns it says
+    /// so, since a controller is pressed for a different reason in each.
+    #[prop_or_default]
+    pub(crate) title: Option<AttrValue>,
+    /// Whether this is the controller its window is narrowed to, drawn on the
+    /// chip rather than beside it. Left out where the press is not a narrowing
+    /// and so has nothing to be on or off.
+    #[prop_or_default]
+    pub(crate) active: Option<bool>,
     #[prop_or_default]
     pub(crate) onclick: Option<Callback<MouseEvent>>,
     #[prop_or_default]
@@ -987,7 +1021,12 @@ pub(crate) struct ControllerNameProps {
 #[function_component]
 pub(crate) fn ControllerName(props: &ControllerNameProps) -> Html {
     let global = use_context::<Global>().expect("missing global");
-    let class = classes!("controller-name", props.class.clone());
+
+    let class = classes!(
+        "controller-name",
+        props.class.clone(),
+        props.active.unwrap_or_default().then_some("active")
+    );
 
     let (style, name) = match held(&global, props.controller) {
         Some(held) => (
@@ -1005,9 +1044,13 @@ pub(crate) fn ControllerName(props: &ControllerNameProps) -> Html {
 
     let oncontextmenu = props.oncontextmenu.clone().unwrap_or_default();
 
+    let title = props.title.clone();
+
     let Some(onclick) = props.onclick.clone() else {
         return html! {
-            <span {class} {style} data-test={props.test.clone()} {oncontextmenu}>{name}</span>
+            <span {class} {style} {title} data-test={props.test.clone()} {oncontextmenu}>
+                {name}
+            </span>
         };
     };
 
@@ -1016,6 +1059,8 @@ pub(crate) fn ControllerName(props: &ControllerNameProps) -> Html {
             type="button"
             class={classes!(class, "controller-name-press")}
             {style}
+            {title}
+            aria-pressed={props.active.map(|active| active.to_string())}
             data-test={props.test.clone()}
             {onclick}
             {oncontextmenu}

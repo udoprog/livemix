@@ -14,6 +14,23 @@
     display: contents;
 }
 
+.entity-row-reorder {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+    row-gap: $padding-sm;
+    min-width: 0;
+
+    &.dragging {
+        @include carried;
+    }
+
+    &.drop-target {
+        @include drop-target($offset: -$focus-ring-width);
+    }
+}
+
 .entity-actions {
     display: flex;
     align-items: center;
@@ -55,6 +72,7 @@
     flex-direction: column;
     align-items: stretch;
     gap: $text-gap-xs;
+    font-size: $font-size;
     color: var(--port-color, #{$heading-color});
 }
 
@@ -71,10 +89,25 @@
     align-self: flex-start;
     max-width: 100%;
     min-width: 0;
-    font-weight: bold;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.entity-row > .controller-name {
+    justify-self: start;
+    max-width: 100%;
+}
+
+.controller-hit {
+    grid-column: 1 / -1;
+    flex-direction: column;
+    align-items: stretch;
+    margin-top: -$padding-sm;
+
+    > line-meter {
+        width: auto;
+    }
 }
 
 .entity-name {
