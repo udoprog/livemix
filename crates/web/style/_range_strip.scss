@@ -121,7 +121,31 @@ range-span {
 // construction rather than by two lengths that have to be kept in step. See
 // `.rotary-dial`, which makes the same argument for itself.
 range-strip.round {
-    inset: -$range-strip-reach;
+    // **Square by the ratio, and drawn the way the dial draws its own arc.**
+    //
+    // This is `.rotary-dial`'s argument applied to the thing that rings it: the
+    // width is stated and the height is taken from the ratio, so the box cannot
+    // be anything but square and the circle cannot be anything but a circle.
+    //
+    // Four insets were tried and are not enough. The base rule above gives every
+    // strip a height, being a thin bar; a box with `top`, `bottom` *and* a height
+    // is over-constrained, so the height wins and `bottom` is thrown away -- and
+    // what that draws is a three-pixel sliver as wide as the dial, sitting above
+    // it, which `border-radius: 50%` turns into an ellipse. The shape this rule
+    // exists to prevent, reached from the other side.
+    //
+    // Sized off `--rotary-size`, which is the one number the whole knob is drawn
+    // from, so the ring grows with the dial rather than being kept in step with
+    // it by hand.
+    top: 50%;
+    left: 50%;
+    right: auto;
+    bottom: auto;
+    width: calc(var(--rotary-size) + #{$range-strip-reach * 2});
+    height: auto;
+    aspect-ratio: 1;
+    transform: translate(-50%, -50%);
+
     border-radius: 50%;
     background: none;
 

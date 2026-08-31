@@ -328,14 +328,31 @@ impl Component for RangeStrip {
                 // the three pixels the strip is wide.
                 let _ = target.set_pointer_capture(event.pointer_id());
 
+                // **Measured on the strip, never on what was pressed.** A drag
+                // is scaled by the travel it is moving the range along, and
+                // `event.target()` is whichever element the pointer landed on --
+                // which for a press on the blue indicator is the *indicator*.
+                // Scaling by that measures the mapped part instead of the whole,
+                // so a range narrowed to a tenth of its travel panned ten times
+                // too fast: grabbing the thing you can see was the one place the
+                // gesture flew away.
+                //
+                // The padded hit band either side is drawn by the strip's own
+                // `::before`, which is not a target, so a press on the grey came
+                // out right and hid this.
+                let measured = self
+                    .node
+                    .cast::<Element>()
+                    .unwrap_or_else(|| target.clone());
+
                 let (origin, length) = match ctx.props().vertical {
                     true => (
                         f64::from(event.client_y()),
-                        f64::from(target.client_height()),
+                        f64::from(measured.client_height()),
                     ),
                     false => (
                         f64::from(event.client_x()),
-                        f64::from(target.client_width()),
+                        f64::from(measured.client_width()),
                     ),
                 };
 

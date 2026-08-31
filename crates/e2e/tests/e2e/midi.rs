@@ -273,6 +273,31 @@ pub async fn a_knobs_range_is_edited_on_a_ring_around_it(
     driver.wait_count(RANGE_ROUND, 1).await?;
     driver.wait_count(RANGE_EDITING, 1).await?;
 
+    // **And round means round.** Twice now the ring has come out an ellipse --
+    // once drawn against the whole rotary, which is a column holding the dial and
+    // its label, and once against a box with a height it could not shed. Both
+    // passed every gate there is, because nothing gates what a stylesheet means:
+    // the class was applied, the element was there, and it was the wrong shape.
+    //
+    // A box, measured. `border-radius: 50%` is an ellipse on anything that is not
+    // square, so the shape is the box and the box is checkable.
+    let ring = driver.find_one_by(RANGE_ROUND).await?.rect().await?;
+
+    ensure!(
+        ring.width > 1.0 && ring.height > 1.0,
+        "the range ring has no box to be round in: {} x {}",
+        ring.width,
+        ring.height
+    );
+
+    // A pixel of slack, since a browser lays out in fractions.
+    ensure!(
+        (ring.width - ring.height).abs() <= 1.0,
+        "the range ring is an ellipse: {} wide by {} tall",
+        ring.width,
+        ring.height
+    );
+
     driver.snapshot("midi-range-knob").await?;
 
     Ok(())
