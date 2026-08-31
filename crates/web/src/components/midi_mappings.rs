@@ -81,6 +81,31 @@ pub(crate) fn listens_to(l10n: &L10n, device: String, trigger: api::Trigger) -> 
     )
 }
 
+/// **What one trigger listens for, without naming the controller.**
+///
+/// The same sentence as [`listens_to`] with its first half dropped, for a row
+/// standing under a heading that has already said which controller it is. Two
+/// keys rather than one with an empty device, so neither reads as a sentence
+/// with a hole where a name should be.
+pub(crate) fn reads_as(l10n: &L10n, trigger: api::Trigger) -> String {
+    if let Some(mcu) = trigger.mcu() {
+        return mcu::name(l10n, mcu).to_string();
+    }
+
+    let what = match trigger.note {
+        true => "midi-reads-note",
+        false => "midi-reads-controller",
+    };
+
+    l10n.msg(
+        what,
+        &args([
+            ("number", trigger.controller.to_string()),
+            ("channel", (trigger.channel + 1).to_string()),
+        ]),
+    )
+}
+
 /// **Every mapping this desk holds, in a stable order.**
 ///
 /// A mapping is a keyed row in the global config table, which every browser
@@ -410,7 +435,66 @@ impl Component for MidiMappings {
         let link = ctx.link();
         let mappings = self.mappings();
 
-        let rows = mappings.into_iter().map(|(id, mapping)| {
+        // **Grouped by the controller that moves them.** A flat run sorted by
+        // an identifier nobody chose puts two mappings on one surface at
+        // opposite ends of the table, and the thing a reader wants to slice
+        // this by is exactly the controller. The heading wears the
+        // controller's own colour, which is what tells one surface from
+        // another wherever it is named.
+        let groups = {
+            let known = controllers::controllers(&self.global);
+
+            let mut groups: Vec<(api::ControllerId, Vec<_>)> = Vec::new();
+
+            for (id, mapping) in mappings {
+                match groups
+                    .iter_mut()
+                    .find(|(held, _)| *held == mapping.controller)
+                {
+                    Some((_, run)) => run.push((id, mapping)),
+                    None => groups.push((mapping.controller, vec![(id, mapping)])),
+                }
+            }
+
+            // By what each is called, so the order is one a reader can predict
+            // rather than the order the mappings happened to be made in. A
+            // controller this desk no longer holds sorts last under its own
+            // identifier: it is the orphan case, and it belongs at the end.
+            groups.sort_by_key(|(id, _)| {
+                let name = known
+                    .iter()
+                    .find(|(held, _)| held == id)
+                    .map(|(held, holding)| controllers::label(*held, holding));
+
+                (name.is_none(), name.unwrap_or_else(|| id.to_string()))
+            });
+
+            groups
+        };
+
+        let rows = groups.into_iter().flat_map(|(controller, run)| {
+            let held = controllers::held(&self.global, controller);
+
+            let name = held
+                .as_ref()
+                .map(|held| controllers::label(controller, held))
+                .unwrap_or_else(|| self.l10n.text("midi-group-gone").to_string());
+
+            let style = held.map(|held| held.style().port_style().to_string());
+
+            let heading = html! {
+                <span
+                    class="entity-heading midi-group"
+                    data-test="midi-group"
+                    data-controller={controller.to_string()}
+                    {style}
+                >
+                    <controllers::ControllerMeters {controller} />
+                    <span>{name}</span>
+                </span>
+            };
+
+            std::iter::once(heading).chain(run.into_iter().map(|(id, mapping)| {
             let address = mapping.control;
             let control = self.control_name(address);
 
@@ -469,10 +553,12 @@ impl Component for MidiMappings {
                             </button>
                         }
 
-                        <controllers::ControllerMeters controller={mapping.controller} />
-
+                        // **What it listens for, and not which controller.**
+                        // The heading above the run has already said that, and
+                        // saying it on every row is the same name printed once
+                        // per mapping.
                         <span class="midi-listens" data-test="midi-listens">
-                            {self.listens(&mapping)}
+                            {reads_as(&self.l10n, mapping.trigger)}
                         </span>
                     </div>
 
@@ -539,6 +625,7 @@ impl Component for MidiMappings {
                     {confirm}
                 </div>
             }
+            }))
         });
 
         let empty = self.mappings().is_empty();
@@ -790,19 +877,6 @@ impl MidiMappings {
                         && self.now.saturating_sub(state.at) <= MOVING_MS
                 })
             })
-    }
-
-    fn listens(&self, mapping: &api::MidiMapping) -> String {
-        let device = controllers::controllers(&self.global)
-            .into_iter()
-            .find(|&(id, _)| id == mapping.controller)
-            .map(|(id, held)| controllers::label(id, &held))
-            // Nothing at all is a mapping whose controller has been removed — the
-            // orphans, which are offered re-attachment above. The identifier is
-            // what they have left, and it is what groups them.
-            .unwrap_or_else(|| mapping.controller.to_string());
-
-        listens_to(&self.l10n, device, mapping.trigger)
     }
 }
 

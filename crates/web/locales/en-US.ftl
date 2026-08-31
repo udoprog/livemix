@@ -1276,6 +1276,12 @@ midi-mappings-empty = Nothing is mapped yet. Right-click a control and choose MI
 # A person's channel numbers start at one. Livemix's start at zero, because that
 # is what is on the wire; this is the one place the two are reconciled, and it is
 # reconciled towards the manual on somebody's desk.
+# The same, for a row standing under a heading that has already named the
+# controller.
+# The heading over a run of mappings whose controller this desk no longer holds.
+midi-group-gone = No controller
+midi-reads-controller = controller { $number } on channel { $channel }
+midi-reads-note = note { $number } on channel { $channel }
 midi-listens-controller = { $device }, controller { $number } on channel { $channel }
 midi-listens-note = { $device }, note { $number } on channel { $channel }
 # What a mapping listens for, set by hand. Learning needs the device to hand;
@@ -1374,6 +1380,7 @@ controllers-none-remote = No machine you are joined to is sharing one.
 controllers-name-hint = What to call this controller. Left empty it is drawn by its identifier, which is not a name.
 controllers-color = The colour this controller is drawn in, wherever it is named
 controllers-share-hint = Let livemix on other machines listen to this controller. They take it up themselves and it arrives with its name still on it, so it can be mapped over there exactly as it is here.
+controllers-mappings-hint = Show what answers to this controller, in the MIDI mappings window.
 controllers-config-hint = Open this controller's settings, where each of them is named
 # The two presses that open the matrix with one of a controller's ports already
 # pinned, so the only thing left to pick is the device on the other axis. Named

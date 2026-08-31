@@ -23,6 +23,7 @@ use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{
     Help, OpenWindows, RoutingAxis, RoutingEnd, RoutingFilter, RoutingKind, RoutingSignal,
+    WindowKind,
 };
 
 /// Every controller this desk holds, in the user's own order.
@@ -703,6 +704,28 @@ impl Controllers {
                             </button>
                         }
                     </div>
+                    // **What answers to this surface**, which is the question
+                    // a controller's row most often raises and had no way to
+                    // ask: the mappings window lists every mapping there is,
+                    // grouped by controller, and this is the way to the group
+                    // for this one. `link` is the glyph the control menu's own
+                    // mappings row wears, so one mark means "what is bound"
+                    // wherever it appears.
+                    <button
+                        type="button"
+                        class="btn"
+                        data-test="controller-mappings"
+                        title={self.l10n.text("controllers-mappings-hint")}
+                        onclick={
+                            let open_windows = self.open_windows.clone();
+
+                            Callback::from(move |_: MouseEvent| {
+                                open_windows.show(WindowKind::Midi);
+                            })
+                        }
+                    >
+                        <span class="icon link" />
+                    </button>
                     <button
                         type="button"
                         class="btn"

@@ -91,6 +91,21 @@
     }
 }
 
+// **A mappings group wears its controller's own colour**, which is what tells
+// one surface from another wherever it is named -- the controllers page, the
+// routing matrix, the traffic window. The heading carries the controller's two
+// meters as well, so a run of mappings lights up while the surface above it is
+// being touched.
+//
+// The colour is a `port_style` written on the element by the component, so what
+// is here is only how to wear it.
+.entity-heading.midi-group {
+    display: flex;
+    align-items: center;
+    gap: $text-gap;
+    color: var(--port-color, #{$heading-color});
+}
+
 // What the row *is*, in the first column. The name a person knows the thing by,
 // and where a table is keyed by something written down rather than named — a
 // stored key, a control's address — it is monospaced, because those are read
