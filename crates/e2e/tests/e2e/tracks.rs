@@ -1607,19 +1607,19 @@ const TAKE_SEPARATE: &str = "[data-test='take-separate']";
 /// The row that joins what is selected into one crossfaded take.
 const TAKE_JOIN: &str = "[data-test='take-join']";
 
-/// **A take grown into its neighbour crossfades with it, and pulled back out
-/// again comes apart.**
+/// **A crossfade is made by stacking takes and joining them, and comes apart by
+/// Separate.** Both directions are a press somebody chose.
 ///
-/// The overlap *is* the crossfade, so the one gesture reads both ways and there
-/// is no menu in either direction. This asserts the whole of it: growing joins,
-/// the crossing is drawn over the stretch the two share, its own menu shapes it,
-/// and pulling the edge back off separates them without anything being chosen.
+/// **Growing a take into its neighbour does not join them**, and pulling an edge
+/// back does not part them. It used to: the overlap *was* the crossfade, so the
+/// one gesture read both ways with no menu in either direction. Withdrawn
+/// 2026-08-31 -- the commonest gesture on the lanes should not change what a take
+/// *is*, and somebody shortening a take was being asked to mean something by it.
 ///
-/// **Dropping one take on another does not crossfade**, and used to. A move is a
-/// move: the commonest gesture on the lanes should not change what a take *is*,
-/// and there was no way to simply stack one take over another.
+/// **Dropping one take on another stacks them**, which is what makes the
+/// stack-and-join path reachable at all.
 #[tracing::instrument(skip_all)]
-pub async fn a_take_grown_into_its_neighbour_crossfades(
+pub async fn a_stack_of_takes_is_joined_into_a_crossfade(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
@@ -1635,27 +1635,47 @@ pub async fn a_take_grown_into_its_neighbour_crossfades(
     // They meet; they do not overlap, so nothing crosses yet.
     driver.wait_count(CROSSING, 0).await?;
 
-    // **Grown into it**, which is what crossfading means now: the earlier
-    // take's far edge pulled out across the one after it. By where it is drawn,
-    // since two takes carry two of these.
-    //
-    // Done on the pristine pair, before anything is dragged: a take dropped over
-    // another restacks, and the one on top covers the edge handle of the one
-    // underneath -- so the press meant for the head's far edge lands on the tail
-    // instead. The drop rule is asserted at the end, where it disturbs nothing.
+    // **Growing one into the other changes nothing but its length.** This is the
+    // gesture that used to join them, so it is asserted rather than assumed: two
+    // takes still, and no crossing.
     first_edge(driver, TAKE_END).await?.drag_by(160, 0).await?;
     driver.drop_held().await?;
+
+    driver.wait_count(TAKE, 2).await?;
+    driver.wait_count(CROSSING, 0).await?;
+
+    // **Stacked and joined**, which is the one way in. Select both, then take
+    // the join from the menu.
+    let takes = driver.find_all(By::Css(TAKE)).await?;
+    takes.first().context("no first take")?.click().await?;
+    takes
+        .last()
+        .context("no second take")?
+        .extend_click()
+        .await?;
+
+    driver
+        .find_all(By::Css(TAKE))
+        .await?
+        .first()
+        .context("no take to open a menu on")?
+        .context_click()
+        .await?;
+
+    driver.wait_count(TAKE_JOIN, 1).await?;
+    driver.find_one_by(TAKE_JOIN).await?.click().await?;
 
     // One take where there were two, and a crossing over what they share.
     driver.wait_count(TAKE, 1).await?;
     driver.wait_count(CROSSING, 1).await?;
 
-    // **And both parts of it draw real audio.** Reported: the composite drawing
-    // is wrong and one side comes out as a solid line -- which is what the lane
-    // draws for a part it holds no peaks for. `waves_drawn` refuses a polygon
-    // with silent columns or a bare tail, so two of them passing is the claim.
+    // **And both parts of it draw real audio.** Reported twice: the composite
+    // drawing is wrong and one side comes out as a solid line -- which is what
+    // the lane draws for a part it holds no peaks for. `waves_drawn` refuses a
+    // polygon with silent columns or a bare tail, so two of them passing is the
+    // claim.
     driver.wait_count("[data-test='take-part']", 2).await?;
-    waves_drawn(driver, 2, "was grown into its neighbour").await?;
+    waves_drawn(driver, 2, "was joined from a stack").await?;
 
     // **The crossing carries its own menu**, which is where its shape is chosen:
     // a different question from what the take is, asked of the thing it is about.
@@ -1683,11 +1703,10 @@ pub async fn a_take_grown_into_its_neighbour_crossfades(
         .await?;
     driver.wait_count(TAKE_SEPARATE, 1).await?;
 
-    // **And Separate puts them back**, which is the way a crossfade comes apart
-    // today. Pulling the far edge back does not part them and cannot:
-    // `api::parts::set_stretch` shortens only the last part, so the two go on
-    // overlapping whatever the edge is pulled to. See TODO.md, which holds the
-    // decision that wants making.
+    // **And Separate puts them back**, which is the one way a crossfade comes
+    // apart. Pulling the far edge back does not part them, by design as of
+    // 2026-08-31 and not merely because `api::parts::set_stretch` shortens only
+    // the last part.
     driver.find_one_by(TAKE_SEPARATE).await?.click().await?;
 
     driver.wait_count(TAKE, 2).await?;
@@ -1702,13 +1721,9 @@ pub async fn a_take_grown_into_its_neighbour_crossfades(
     driver.wait_count(TAKE, 2).await?;
     driver.wait_count(CROSSING, 0).await?;
 
-    // **And the other way one is made: joining what is selected.** Growing a take
-    // into its neighbour is the path above and was the only one covered, which is
-    // how a fault on this one survived a green suite -- one part of the crossfade
-    // drew as a flat line, reported twice.
-    //
-    // Reached after a part and a re-join on purpose: that is the case that broke
-    // it. The keys a lane holds its waveforms under are `(take, part)`, and
+    // **Joined again, after having been parted.** That is the case that broke
+    // the drawing: the keys a lane holds its waveforms under are `(take, part)`,
+    // and
     // parting a crossfade takes a part away without taking its key with it, so
     // the key coming back found a stale record of having already been asked
     // about -- and what stops a question being asked twice stopped it being asked

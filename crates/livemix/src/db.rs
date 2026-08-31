@@ -2266,6 +2266,10 @@ fn snippet_ops(track_id: TrackId, s: &crate::shared::Snippet, ops: &mut Vec<Op>)
             (ConfigField::FadeIn, Value::i64(part.fade_in as i64)),
             (ConfigField::FadeOut, Value::i64(part.fade_out as i64)),
             (ConfigField::Shape, Value::from(part.shape.key().to_owned())),
+            (
+                ConfigField::FadeShape,
+                Value::from(part.fade_shape.key().to_owned()),
+            ),
         ] {
             ops.push(Op::UpsertSnippetConfig {
                 id: s.id,

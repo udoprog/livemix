@@ -3461,57 +3461,78 @@ impl Global {
         );
     }
 
-    /// **Join two overlapping takes into one, crossfading where they share.**
+    /// **Join a run of overlapping takes into one, crossfading where they
+    /// share.**
     ///
-    /// Applied here as well as sent, so the pair reads as one take the moment
-    /// the press lands; the desk answers with the same take and the two agree,
-    /// the arithmetic being `api::parts`' and not this side's own.
-    pub(crate) fn join_snippets(
-        &self,
-        snippet_id: SnippetId,
-        onto: SnippetId,
-        shape: api::FadeShape,
-    ) {
-        if let Some(track_id) = self.track_of(snippet_id) {
+    /// Applied here as well as sent, so the run reads as one take the moment the
+    /// press lands; the desk answers with the same take and the two agree, the
+    /// arithmetic being `api::parts`' and not this side's own.
+    ///
+    /// **One request for the whole run**, which is what stops the two
+    /// disagreeing. It was a request per pair, each judged on the desk against
+    /// the take as it stood and in whatever order the wire delivered them -- so a
+    /// join the desk refused was one this side had already applied, and the lane
+    /// went on to ask for the waveform of a part the desk had none of. A flat
+    /// line, always on the last take of the run.
+    pub(crate) fn join_snippets(&self, snippets: &[SnippetId], shape: api::FadeShape) {
+        let mut ordered = snippets.to_vec();
+        ordered.sort_by_key(|id| (self.snippet_span(*id).map(|(at, _)| at), *id));
+
+        let Some((&first, rest)) = ordered.split_first() else {
+            return;
+        };
+
+        if let Some(track_id) = self.track_of(first) {
             let joined = {
                 let mut tracks = self.tracks().borrow_mut();
 
-                tracks.get_mut(&track_id).and_then(|track| {
-                    let a = track.snippets.get(&snippet_id)?;
-                    let b = track.snippets.get(&onto)?;
+                tracks.get_mut(&track_id).map(|track| {
+                    let mut joined = false;
 
-                    let (first, second) = match (a.at, a.id) <= (b.at, b.id) {
-                        true => (snippet_id, onto),
-                        false => (onto, snippet_id),
-                    };
+                    // Folded in the same order the desk folds it, onto the same
+                    // survivor: whichever starts first keeps its identity, so a
+                    // run named in transport order names one take throughout.
+                    for &next in rest {
+                        let Some(taken) = track.snippets.get(&next).cloned() else {
+                            continue;
+                        };
 
-                    let taken = track.snippets.get(&second)?.clone();
-                    let kept = track.snippets.get_mut(&first)?;
+                        let Some(kept) = track.snippets.get_mut(&first) else {
+                            continue;
+                        };
 
-                    let start = taken.at.checked_sub(kept.at)?;
+                        // They have to reach each other: what they share is the
+                        // crossfade, and takes with a gap between them share
+                        // nothing.
+                        let Some(start) = taken.at.checked_sub(kept.at) else {
+                            continue;
+                        };
 
-                    if start > kept.len() {
-                        return None;
-                    }
-
-                    for (at, mut part) in taken.parts.into_iter().enumerate() {
-                        part.start = part.start.saturating_add(start);
-                        part.fade_in = 0;
-
-                        if at == 0 {
-                            part.shape = shape;
+                        if start > kept.len() {
+                            continue;
                         }
 
-                        kept.parts.push(part);
+                        for (at, mut part) in taken.parts.into_iter().enumerate() {
+                            part.start = part.start.saturating_add(start);
+                            part.fade_in = 0;
+
+                            if at == 0 {
+                                part.shape = shape;
+                            }
+
+                            kept.parts.push(part);
+                        }
+
+                        kept.parts.sort_by_key(|part| part.start);
+                        track.snippets.remove(&next);
+                        joined = true;
                     }
 
-                    kept.parts.sort_by_key(|part| part.start);
-                    track.snippets.remove(&second);
-                    Some(())
+                    joined
                 })
             };
 
-            if joined.is_some() {
+            if joined == Some(true) {
                 self.track_changed(Change::One(track_id));
             }
         }
@@ -3519,27 +3540,36 @@ impl Global {
         self.send(
             Message::UpdatingMix,
             api::JoinSnippetsRequest {
-                snippet_id,
-                onto,
+                snippets: ordered,
                 shape,
             },
         );
     }
 
-    /// Take a crossfaded take apart, one take per part. The takes it makes are
-    /// the desk's to mint, so what arrives back is what places them.
     pub(crate) fn part_snippet(&self, snippet_id: SnippetId) {
         self.send(Message::UpdatingMix, api::PartSnippetRequest { snippet_id });
     }
 
-    /// How the fade into one part travels.
-    pub(crate) fn shape_snippet(&self, snippet_id: SnippetId, part: usize, shape: api::FadeShape) {
+    /// **How one of a part's two curves travels**: the crossing into it, or its
+    /// own end fades. They were one setting; see `api::SnippetPart::fade_shape`.
+    pub(crate) fn shape_snippet(
+        &self,
+        snippet_id: SnippetId,
+        part: usize,
+        shape: api::FadeShape,
+        fade: bool,
+    ) {
         self.edit_part(snippet_id, part, |held| {
-            if held.shape == shape {
+            let held = match fade {
+                true => &mut held.fade_shape,
+                false => &mut held.shape,
+            };
+
+            if *held == shape {
                 return false;
             }
 
-            held.shape = shape;
+            *held = shape;
             true
         });
 
@@ -3549,6 +3579,7 @@ impl Global {
                 snippet_id,
                 part: part as u32,
                 shape,
+                fade,
             },
         );
     }

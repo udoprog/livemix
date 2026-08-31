@@ -294,7 +294,7 @@ e2e::harness! {
         a_lane_and_a_take_are_silenced_on_their_own,
         one_tool_is_lit_and_the_two_stand_together,
         the_razor_says_where_it_would_cut,
-        a_take_grown_into_its_neighbour_crossfades,
+        a_stack_of_takes_is_joined_into_a_crossfade,
         the_cut_tool_splits_a_take_and_leaves_the_playhead_in_the_cut,
     },
     help::{

@@ -139,6 +139,7 @@ fields! {
     Part = "part",
     Start = "start",
     Shape = "shape",
+    FadeShape = "fade-shape",
     FadeIn = "fade-in",
     FadeOut = "fade-out",
     Recording = "recording",

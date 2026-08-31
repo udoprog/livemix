@@ -1304,6 +1304,7 @@ async fn handler(
                     fade_in: part.fade_in,
                     fade_out: part.fade_out,
                     shape: part.shape,
+                    fade_shape: part.fade_shape,
                 })
                 .collect(),
         })
@@ -2781,7 +2782,7 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.join_snippets(request.snippet_id, request.onto, request.shape);
+                shared.join_run(&request.snippets, request.shape);
                 outgoing.write(api::Empty);
             }
             api::Request::PartSnippet => {
@@ -2797,7 +2798,12 @@ impl ws::Handler for MyHandler {
                     return Ok(());
                 };
 
-                shared.shape_snippet(request.snippet_id, request.part as usize, request.shape);
+                shared.shape_snippet(
+                    request.snippet_id,
+                    request.part as usize,
+                    request.shape,
+                    request.fade,
+                );
                 outgoing.write(api::Empty);
             }
             api::Request::FadeSnippet => {

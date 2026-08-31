@@ -29,6 +29,7 @@ pub fn whole(recording_id: crate::RecordingId, offset: u64, len: u64) -> Snippet
         fade_in: 0,
         fade_out: 0,
         shape: crate::FadeShape::default(),
+        fade_shape: crate::FadeShape::default(),
     }
 }
 
@@ -130,6 +131,7 @@ pub fn split(parts: &mut Vec<SnippetPart>, at: u64) -> Vec<SnippetPart> {
             fade_in: 0,
             fade_out: part.fade_out,
             shape: part.shape,
+            fade_shape: part.fade_shape,
         });
 
         part.len = over;
@@ -156,6 +158,7 @@ mod tests {
             fade_in: 0,
             fade_out: 0,
             shape: FadeShape::default(),
+            fade_shape: FadeShape::default(),
         }
     }
 

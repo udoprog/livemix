@@ -791,8 +791,20 @@ pub struct ResizeSnippetRequest {
 /// drag.
 #[derive(Debug, Encode, Decode)]
 pub struct JoinSnippetsRequest {
-    pub snippet_id: SnippetId,
-    pub onto: SnippetId,
+    /// **Every take being joined, in one request.**
+    ///
+    /// It was a pair, and joining a run of them meant one request per pair. The
+    /// desk refuses a join whose takes do not reach each other and judges that
+    /// per request; requests are handled a task each in no order anyone
+    /// promised; and the browser applies each join locally before sending it. So
+    /// a refusal left the browser holding a take with a part the desk had none
+    /// of -- and the lane then asked for a waveform of a part that did not
+    /// exist, which is a flat line, always on the last take of the run.
+    ///
+    /// One request cannot race itself. The desk folds the run in one pass, which
+    /// it was already able to do: a join of two crossfades is a chain of all
+    /// their parts.
+    pub snippets: Vec<SnippetId>,
     pub shape: FadeShape,
 }
 
@@ -810,6 +822,11 @@ pub struct ShapeSnippetRequest {
     pub snippet_id: SnippetId,
     pub part: u32,
     pub shape: FadeShape,
+    /// **Which of the part's two curves this is.** `false` is the crossing into
+    /// it, `true` is its own end fades. They were one setting; see
+    /// [`SnippetPart::fade_shape`].
+    #[musli(default, skip_encoding_if = is_default)]
+    pub fade: bool,
 }
 
 /// **How long the fade at one end of a take is**, in frames.
@@ -2129,7 +2146,18 @@ pub struct SnippetPart {
     /// tail of the last. A crossfade takes its length from the overlap instead.
     pub fade_in: u64,
     pub fade_out: u64,
+    /// How the crossing *into* this part travels.
     pub shape: FadeShape,
+    /// **How this part's own end fades travel**, which is a different question
+    /// from `shape` and used to be the same one.
+    ///
+    /// One curve governed both, so on a take of several parts the tail fade and
+    /// the last seam were one setting wearing two hats and moving either moved
+    /// both. **A part written before this existed has no value for it**, and is
+    /// read as whatever its `shape` says -- so a take on a desk that predates the
+    /// field goes on fading exactly as it did.
+    #[musli(default)]
+    pub fade_shape: FadeShape,
 }
 
 /// One recording: a file on the disk, and what it holds.

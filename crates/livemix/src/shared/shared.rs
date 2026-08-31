@@ -2762,75 +2762,15 @@ impl<'a> SharedState<'a> {
 
         self.notify(ClientEvent::SnippetUpdated(snippet_id));
 
-        // **A resize settles what a take crosses into.** The overlap *is* the
-        // crossfade -- `api::parts` says so, and `crossings` answers nothing
-        // once two parts no longer reach each other -- so growing a take into
-        // its neighbour joins them and pulling it back out parts them again.
+        // **A resize does not join or part anything.** Growing a take into its
+        // neighbour used to crossfade them and pulling it back out used to part
+        // them again -- the overlap *being* the crossfade. Withdrawn 2026-08-31:
+        // the commonest gesture on the lanes should not change what a take *is*,
+        // and a person shortening a take was being asked to mean something by it.
         //
-        // **Decided here rather than by the browser**, which is not a detail. A
-        // browser that sent a resize and then a join would be sending two
-        // requests, and requests are handled a task each in no order anyone
-        // promised: the join would be judged against the take as it was *before*
-        // the resize, find no overlap, and be refused. That is the same hazard
-        // `aa67848d` sequenced config writes for and `b2094622` fixed for
-        // waveforms. One edit, decided where the state is, cannot race itself.
-        self.settle_crossings(snippet_id);
-    }
-
-    /// **Join a take to the one it now overlaps, or part one whose parts no
-    /// longer overlap.** The invariant is that an overlap is a crossfade; this
-    /// is what keeps it true after a take's span moves.
-    ///
-    /// Exactly one neighbour, because two takes make a crossfade: a take grown
-    /// across three of them is a question nobody asked, and one over nothing has
-    /// nothing to cross into.
-    fn settle_crossings(&self, snippet_id: SnippetId) {
-        let (overlaps, parted) = {
-            let tracks = self.inner.tracks.lock();
-
-            let Some(track) = tracks
-                .values()
-                .find(|t| t.snippets.contains_key(&snippet_id))
-            else {
-                return;
-            };
-
-            let Some(snippet) = track.snippets.get(&snippet_id) else {
-                return;
-            };
-
-            let span = (snippet.at, snippet.at.saturating_add(snippet.len()));
-
-            let mut under = track
-                .snippets
-                .values()
-                .filter(|other| other.id != snippet_id && !other.recording)
-                .filter(|other| {
-                    let start = other.at;
-                    let end = other.at.saturating_add(other.len());
-                    start < span.1 && span.0 < end
-                })
-                .map(|other| other.id);
-
-            let overlaps = under.next().filter(|_| under.next().is_none());
-
-            // A take of several parts whose parts have been pulled clear of each
-            // other is two takes wearing one identity.
-            let parted =
-                snippet.parts.len() > 1 && api::parts::crossings(&snippet.parts).count() == 0;
-
-            (overlaps, parted)
-        };
-
-        match overlaps {
-            Some(onto) => {
-                self.join_snippets(snippet_id, onto, api::FadeShape::default());
-            }
-            None if parted => {
-                self.part_snippet(snippet_id);
-            }
-            None => {}
-        }
+        // A crossfade is made by stacking takes and joining them from the menu,
+        // and comes apart by Separate on the same menu. Both directions are a
+        // press somebody chose.
     }
 
     /// Copy a take, leaving the audio alone.
@@ -3250,6 +3190,38 @@ impl<'a> SharedState<'a> {
     /// Refused where the two are on different lanes or do not reach each other:
     /// a crossfade between takes with a gap between them would have to invent
     /// audio to fade across.
+    /// **Join a run of takes into one, in a single pass.**
+    ///
+    /// Ordered by where each sits on the transport, and folded onto the survivor
+    /// as it grows -- so a take that reaches the run only through the one before
+    /// it still reaches. Sending a request per pair could not do that: each was
+    /// judged against the take as it stood, in whatever order the wire delivered
+    /// them. See [`api::JoinSnippetsRequest::snippets`].
+    pub(crate) fn join_run(&self, snippets: &[SnippetId], shape: api::FadeShape) {
+        let mut ordered = snippets.to_vec();
+
+        ordered.sort_by_key(|id| {
+            let tracks = self.inner.tracks.lock();
+
+            let at = tracks
+                .values()
+                .find_map(|t| t.snippets.get(id))
+                .map(|s| s.at);
+
+            (at, *id)
+        });
+
+        let Some((&first, rest)) = ordered.split_first() else {
+            return;
+        };
+
+        // Onto the survivor each time, which the desk chooses by which starts
+        // first -- so folding in transport order names the same take throughout.
+        for &next in rest {
+            self.join_snippets(next, first, shape);
+        }
+    }
+
     pub(crate) fn join_snippets(
         &self,
         snippet_id: SnippetId,
@@ -3422,7 +3394,13 @@ impl<'a> SharedState<'a> {
     }
 
     /// How a fade travels, on one seam of one take.
-    pub(crate) fn shape_snippet(&self, snippet_id: SnippetId, part: usize, shape: api::FadeShape) {
+    pub(crate) fn shape_snippet(
+        &self,
+        snippet_id: SnippetId,
+        part: usize,
+        shape: api::FadeShape,
+        fade: bool,
+    ) {
         let step = self.placed(snippet_id);
 
         {
@@ -3440,11 +3418,17 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            if part.shape == shape {
+            // Which of the part's two curves; see `api::SnippetPart::fade_shape`.
+            let held = match fade {
+                true => &mut part.fade_shape,
+                false => &mut part.shape,
+            };
+
+            if *held == shape {
                 return;
             }
 
-            part.shape = shape;
+            *held = shape;
         }
 
         if let Some(step) = step {
@@ -3552,18 +3536,11 @@ impl<'a> SharedState<'a> {
 
         self.notify(ClientEvent::SnippetUpdated(snippet_id));
 
-        // **Sliding a part clear of the one before it takes the crossfade
-        // apart.** This is the other half of the rule a resize follows: the
-        // overlap *is* the crossfade, so a gesture that ends the overlap ends
-        // the crossfade, and there is no menu in either direction.
-        //
-        // **The seam is the edge that parts them, not the take's own.** Pulling
-        // a take's far edge in shortens only its last part
-        // (`api::parts::set_stretch`), so the two go on overlapping whatever
-        // that edge is pulled to -- there is no length at which they separate.
-        // Sliding the later part is what "resizing the crossfade" moves, and it
-        // needs no length invented: each part keeps the one it had.
-        self.settle_crossings(snippet_id);
+        // **Sliding the seam does not part them either.** It moves the later
+        // part against the earlier one, which is how long the crossfade is; a
+        // slide that takes the overlap to nothing leaves a take of two parts
+        // that butt together, not two takes. Separate on the menu is what parts
+        // them, in one direction, on purpose.
     }
 
     /// Cut a take in two at a point on the transport.

@@ -1002,22 +1002,6 @@ $take-band: 10px;
         background: rgba($link-color, 0.2);
     }
 }
-// **The mark that says a crossfade is coming**, drawn while the edge making it
-// is still under the hand. The wash of a real crossing, without its two level
-// lines: what the shape will be is not decided until the desk settles the
-// resize, and drawing a curve here would state a fact nobody has established.
-//
-// Striped rather than plain so it cannot be mistaken for a crossing that already
-// exists, which is the thing it is standing in for.
-.tracks-crossing-preview {
-    background: repeating-linear-gradient(
-        45deg,
-        rgba($link-color, 0.18) 0 6px,
-        transparent 6px 12px
-    );
-    pointer-events: none;
-}
-
 // The grip that drags one seam, in the band across the top of the take beside
 // the fade grips. One per seam, since a crossing is drawn per seam -- so a take
 // of three parts has two of these and each moves its own pair.

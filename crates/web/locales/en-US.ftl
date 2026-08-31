@@ -1897,7 +1897,6 @@ tracks-fade-in = Fade in
 tracks-fade-out = Fade out
 tracks-fade-reset = Remove this fade
 tracks-fade-shape = How it travels
-tracks-fade-shape-shared = This curve is the seam's as well, the two being one part's. Changing it here changes the crossfade beside it.
 midi-config-learn = Learn
 midi-config-learn-hint = Wait for the next thing a controller sends and write it into this mapping. Only what it listens for changes; the control it moves, how it reads the value and how far it reaches are left as they are. Press again to stop waiting.
 midi-config-learn-press = Listen

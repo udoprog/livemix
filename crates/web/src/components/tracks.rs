@@ -546,7 +546,7 @@ pub(crate) enum Msg {
     /// Take one end fade back to nothing.
     ResetFade(SnippetId, usize, bool),
     /// A shape picked from that menu.
-    SetShape(SnippetId, usize, api::FadeShape),
+    SetShape(SnippetId, usize, api::FadeShape, bool),
     /// A press on the fade handle at one end of a take, which drags the fade
     /// longer or shorter.
     GrabFade(SnippetId, usize, bool),
@@ -2015,40 +2015,25 @@ impl Component for Tracks {
 
                 true
             }
-            Msg::SetShape(snippet_id, part, shape) => {
-                self.global.shape_snippet(snippet_id, part, shape);
+            Msg::SetShape(snippet_id, part, shape, fade) => {
+                self.global.shape_snippet(snippet_id, part, shape, fade);
                 self.seam_menu = None;
                 true
             }
             // **Two takes become one, crossfading where they overlap.** Offered
             // on a selection of two on one lane; the desk refuses a pair that do
             // not reach each other, and says so by leaving them as they were.
-            // **Every take in the selection, joined onto the earliest of them.**
+            // **Every take in the selection, joined in one request.**
             //
-            // Ordered by where they sit on the transport rather than by
-            // identifier: the desk gives the take that starts first the job of
-            // keeping its identity, so naming them in that order is naming the
-            // survivor each time. Each join is applied locally as it is made, so
-            // the next is judged against a take that has already grown.
-            //
-            // **Takes have to reach each other**, which is what makes this about
-            // a stack rather than about any selection: the desk refuses a join
-            // whose second take begins past the end of the first, and it is
-            // judged per request. A run that only just touches, joined in an
-            // order the wire reordered, can therefore have one of its joins
-            // refused -- see the note on request ordering in AGENTS.md. Stacked
-            // takes, which is what this is for, are unaffected.
+            // Ordered on the way out for the desk's benefit rather than this
+            // side's: whichever starts first keeps its identity, so a run named
+            // in transport order names one survivor throughout. `join_snippets`
+            // does that ordering and the folding; what is here is the selection.
             Msg::JoinSelected => {
-                let mut selected = self.selected.iter().copied().collect::<Vec<_>>();
+                let selected = self.selected.iter().copied().collect::<Vec<_>>();
 
-                selected.sort_by_key(|id| (self.global.snippet_span(*id).map(|(at, _)| at), *id));
-
-                if let [first, rest @ ..] = &selected[..] {
-                    for &next in rest {
-                        self.global
-                            .join_snippets(next, *first, api::FadeShape::default());
-                    }
-                }
+                self.global
+                    .join_snippets(&selected, api::FadeShape::default());
 
                 self.menu = None;
                 true
@@ -2088,12 +2073,11 @@ impl Component for Tracks {
                 // the wire and one step in the history.
                 if let Some(Gesture::Edge { snippet, .. }) = pressed {
                     if let Some((at, offset, len)) = self.stretch(snippet) {
-                        // **And that is the whole of it.** Growing a take into
-                        // its neighbour crossfades them and pulling it back out
-                        // parts them again -- decided by the desk as part of the
-                        // resize, because a second request sent from here would
-                        // be judged against the take as it was *before* the
-                        // resize landed. See `SharedState::settle_crossings`.
+                        // **And that is the whole of it.** A resize is three
+                        // numbers and means nothing else: growing a take into
+                        // its neighbour no longer joins them and pulling it back
+                        // no longer parts them, both being a press on the menu
+                        // now. See the note on `SharedState::resize_snippet`.
                         self.global.resize_snippet(snippet, at, offset, len, true);
                     }
 
@@ -4241,13 +4225,6 @@ impl Tracks {
                         }
                     })}
                 }
-                // **What the drop will do, while it is still a drag.** Growing
-                // a take into its neighbour crossfades them; moving one onto
-                // another stacks them. Two outcomes from one overlap, decided by
-                // the desk on release -- and the browser drew neither, so an
-                // overlap made by growing looked exactly like a stack right up
-                // until it was not one.
-                {self.crossing_preview(snippet, track)}
                 // What the level does across each seam, drawn over the parts it
                 // joins; see `Tracks::crossing`.
                 {for snippet.crossings().map(|(at, from, to)| {
@@ -4270,63 +4247,6 @@ impl Tracks {
                 }
             </section>
         }
-    }
-
-    /// **Where a crossfade is about to be made**, marked while the edge that
-    /// makes it is still being pulled.
-    ///
-    /// Only for a take whose own edge is under the hand. A take *moved* onto
-    /// another stacks, deliberately -- `Msg::Released` says why -- so marking an
-    /// overlap made that way would promise the opposite of what the drop does.
-    ///
-    /// The reach tested here is the desk's own: any take on this lane, not being
-    /// recorded, whose span meets this one's. Answered from the browser's copy of
-    /// the lane, which the resize has been editing frame by frame, so what is
-    /// marked is what the release will ask for. See
-    /// `SharedState::settle_crossings`, which is what decides it for real.
-    fn crossing_preview(&self, snippet: &Snippet, track: &Track) -> Html {
-        let dragging = matches!(
-            self.pressed,
-            Some(Gesture::Edge { snippet: id, .. }) if id == snippet.id
-        );
-
-        if !dragging {
-            return Html::default();
-        }
-
-        let at = snippet.at;
-        let end = at.saturating_add(snippet.len());
-        let take = snippet.len().max(1) as f64;
-
-        let marks = track
-            .snippets
-            .values()
-            .filter(|other| other.id != snippet.id && !other.recording)
-            .filter_map(|other| {
-                let start = other.at;
-                let stop = other.at.saturating_add(other.len());
-
-                if start >= end || at >= stop {
-                    return None;
-                }
-
-                let from = start.max(at).saturating_sub(at);
-                let to = stop.min(end).saturating_sub(at);
-
-                let left = from as f64 / take * 100.0;
-                let width = to.saturating_sub(from) as f64 / take * 100.0;
-
-                Some(html! {
-                    <span
-                        class="tracks-crossing tracks-crossing-preview"
-                        data-test="crossing-preview"
-                        style={format!("left: {left:.4}%; width: {width:.4}%")}
-                    />
-                })
-            })
-            .collect::<Html>();
-
-        marks
     }
 
     /// **What the level does across one seam**, drawn over the two parts it
@@ -4458,7 +4378,9 @@ impl Tracks {
 
         let take = snippet.len().max(1) as f64;
         let snippet_id = snippet.id;
-        let shape = part.shape;
+        // The part's *fade* curve, not the one the crossing into it uses. They
+        // were one setting until `SnippetPart::fade_shape`.
+        let shape = part.fade_shape;
 
         let onpointerdown = ctx.link().callback(move |e: PointerEvent| {
             e.stop_propagation();
@@ -4567,7 +4489,7 @@ impl Tracks {
                     data-shape={shape.key()}
                     aria-pressed={on.to_string()}
                     onclick={link.callback(move |_: MouseEvent| {
-                        Msg::SetShape(snippet_id, part, shape)
+                        Msg::SetShape(snippet_id, part, shape, false)
                     })}
                 >
                     {self.l10n.text(shape_key(shape))}
@@ -4596,12 +4518,10 @@ impl Tracks {
     /// land, so a fade once made could be made small and never unmade. That is
     /// what Reset is for, and it is the whole reason this menu exists.
     ///
-    /// **The curve is the part's, and a part may be sharing it with a seam.**
-    /// One `shape` per part governs both the fade drawn off that part and the
-    /// crossing into it, so on a take of several parts the tail fade and the
-    /// last seam are one curve wearing two hats. Said in the menu rather than
-    /// worked around: giving a fade a shape of its own is a change to what a
-    /// part *is*, which is written up in TODO.md rather than done in passing.
+    /// **The curve here is the fade's own.** One `shape` per part governed both
+    /// this and the crossing into that part, so the tail fade and the last seam
+    /// were one setting wearing two hats; they are two now, and this menu sets
+    /// the fade's. See `api::SnippetPart::fade_shape`.
     fn fade_menu(&self, ctx: &Context<Self>) -> Html {
         let Some((snippet_id, part, tail, at)) = self.fade_menu else {
             return Html::default();
@@ -4615,14 +4535,9 @@ impl Tracks {
             .borrow()
             .values()
             .find_map(|t| t.snippets.get(&snippet_id))
-            .and_then(|s| s.parts.get(part).map(|p| (p.shape, s.parts.len())));
+            .and_then(|s| s.parts.get(part).map(|p| p.fade_shape));
 
-        let (shape, parts) = held.unwrap_or((api::FadeShape::default(), 1));
-
-        // The tail of a take that has seams is the case where the curve is
-        // shared; the head never is, the first part being crossed into by
-        // nothing.
-        let shared = tail && parts > 1;
+        let shape = held.unwrap_or_default();
 
         let shapes = api::FadeShape::ALL.into_iter().map(|choice| {
             let on = shape == choice;
@@ -4636,7 +4551,7 @@ impl Tracks {
                     data-shape={choice.key()}
                     aria-pressed={on.to_string()}
                     onclick={link.callback(move |_: MouseEvent| {
-                        Msg::SetShape(snippet_id, part, choice)
+                        Msg::SetShape(snippet_id, part, choice, true)
                     })}
                 >
                     {self.l10n.text(shape_key(choice))}
@@ -4669,10 +4584,6 @@ impl Tracks {
 
                 <menu-label>{self.l10n.text("tracks-fade-shape")}</menu-label>
                 <menu-group>{for shapes}</menu-group>
-
-                if shared {
-                    <menu-note>{self.l10n.text("tracks-fade-shape-shared")}</menu-note>
-                }
             </ContextMenu>
         }
     }

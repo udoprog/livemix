@@ -974,6 +974,7 @@ pub(crate) struct Part {
     pub(crate) fade_in: u64,
     pub(crate) fade_out: u64,
     pub(crate) shape: api::FadeShape,
+    pub(crate) fade_shape: api::FadeShape,
 }
 
 /// One take as it was stored.
@@ -1163,6 +1164,12 @@ impl Snippet {
                     part.fade_out = frames.max(0) as u64;
                 }
             }
+            // **A part written before the fades had a curve of their own reads
+            // forward.** One `shape` governed both the seam into a part and that
+            // part's end fades, so the fade curve starts as whatever the seam
+            // says and is overwritten below where a stored value exists. Without
+            // this every take on every desk would quietly change how its ends
+            // travel the first time it was loaded.
             ConfigField::Shape => {
                 if let Some(shape) = value
                     .as_string()
@@ -1170,6 +1177,16 @@ impl Snippet {
                     .and_then(api::FadeShape::of_key)
                 {
                     part.shape = shape;
+                    part.fade_shape = shape;
+                }
+            }
+            ConfigField::FadeShape => {
+                if let Some(shape) = value
+                    .as_string()
+                    .as_deref()
+                    .and_then(api::FadeShape::of_key)
+                {
+                    part.fade_shape = shape;
                 }
             }
             _ => {}
@@ -1192,6 +1209,7 @@ impl Snippet {
                     fade_in: part.fade_in,
                     fade_out: part.fade_out,
                     shape: part.shape,
+                    fade_shape: part.fade_shape,
                 })
             })
             .collect::<Vec<_>>();

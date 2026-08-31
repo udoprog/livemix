@@ -1305,19 +1305,18 @@ mod tests {
         Ok(())
     }
 
-    /// **Sliding a crossfade's seam clear of the take before it parts them.**
+    /// **Sliding a crossfade's seam clear of its neighbour does not part them.**
     ///
-    /// The other half of the rule a resize follows: the overlap *is* the
-    /// crossfade, so a gesture that ends the overlap ends the crossfade.
+    /// It used to: the overlap *was* the crossfade, so a gesture that ended the
+    /// overlap ended the crossfade. Withdrawn 2026-08-31 along with growing a
+    /// take into its neighbour to join them -- a crossfade is made and unmade by
+    /// a press somebody chose, and by nothing else.
     ///
-    /// **It is the seam that parts them and not the take's far edge.**
-    /// `api::parts::set_stretch` shortens only a take's last part, so pulling
-    /// the far edge in collapses that part toward nothing while the first keeps
-    /// its length -- the two overlap at every position of that edge and never
-    /// come apart. Sliding the later part is what "resizing the crossfade"
-    /// actually moves, and it invents no length: each part keeps its own.
+    /// So a slide that takes the overlap to nothing leaves a take of two parts
+    /// that butt together, which is a perfectly good thing to be: a hard cut
+    /// inside one take. Separate on the menu is what makes it two takes again.
     #[tokio::test]
-    async fn sliding_a_seam_clear_of_its_neighbour_parts_the_take() -> anyhow::Result<()> {
+    async fn sliding_a_seam_clear_of_its_neighbour_keeps_the_take() -> anyhow::Result<()> {
         let rig = Rig::new()?;
         let (track_id, _producer) = rig.track()?;
         let state = rig.shared.shared();
@@ -1336,141 +1335,37 @@ mod tests {
 
         assert_eq!(
             parts(&state, joined).len(),
-            1,
-            "sliding the seam clear did not part them"
+            2,
+            "sliding the seam clear parted them, and nothing asked it to"
         );
-
-        let takes = state
-            .tracks()
-            .lock()
-            .values()
-            .map(|t| t.snippets.len())
-            .sum::<usize>();
-
-        assert_eq!(takes, 2, "parting did not leave two takes");
-
-        Ok(())
-    }
-
-    /// **The browser's own scenario**: a take cut in two, and the head grown    /// **The browser's own scenario**: a take cut in two, and the head grown
-    /// back across the tail.
-    ///
-    /// The e2e test does exactly this and the join did not happen, where the
-    /// imported-takes version below passes -- so this is the difference being
-    /// hunted. Both halves of a cut name the *same* recording, which is the one
-    /// thing this arrangement has that the other does not.
-    #[tokio::test]
-    async fn a_cut_takes_head_grown_over_its_tail_crossfades() -> anyhow::Result<()> {
-        let rig = Rig::new()?;
-        let (track_id, _producer) = rig.track()?;
-        let state = rig.shared.shared();
-
-        let imported = crate::tracks::import::Imported {
-            rate: 48_000,
-            channels: 1,
-            format: api::SampleFormat::Float32,
-            frames: 1_000,
-        };
-
-        let head = state
-            .import_recording(api::RecordingId::random(), track_id, 0, &imported, 0)
-            .expect("a take on the lane");
-
-        let tail = state.cut_snippet(head, 500).expect("the take to cut");
-
-        assert_eq!(parts(&state, head), [(0, 500)], "the head after the cut");
-        assert_eq!(parts(&state, tail), [(0, 500)], "the tail after the cut");
-
-        // The head grown back across the tail, which is the gesture.
-        state.resize_snippet(head, 0, 0, 800);
 
         assert_eq!(
-            parts(&state, head).len(),
-            2,
-            "the head grown over the tail did not crossfade them"
-        );
-
-        Ok(())
-    }
-
-    /// **A resize settles what a take crosses into, both ways.**
-    ///
-    /// Growing a take into its neighbour joins them and pulling it back out
-    /// parts them again, with nothing chosen in either direction: the overlap
-    /// *is* the crossfade, so a resize that changes the overlap changes what
-    /// the takes are.
-    ///
-    /// **The desk decides it, and that is the point.** A browser that sent a
-    /// resize and then a join would be sending two requests, handled a task
-    /// each in no order anyone promised -- the join would be judged against the
-    /// take as it was before the resize and refused. This test is what says the
-    /// decision is where the state is.
-    #[tokio::test]
-    async fn a_resize_joins_and_parts_what_it_overlaps() -> anyhow::Result<()> {
-        let rig = Rig::new()?;
-        let (track_id, _producer) = rig.track()?;
-        let state = rig.shared.shared();
-
-        // Two takes that merely meet: the first ends exactly where the second
-        // begins, so nothing crosses yet.
-        let imported = crate::tracks::import::Imported {
-            rate: 48_000,
-            channels: 1,
-            format: api::SampleFormat::Float32,
-            frames: 1_000,
-        };
-
-        let first = state
-            .import_recording(api::RecordingId::random(), track_id, 0, &imported, 0)
-            .expect("the first take");
-
-        let second = state
-            .import_recording(api::RecordingId::random(), track_id, 500, &imported, 0)
-            .expect("the second take");
-
-        // **Trimmed back so there is room to grow.** A take cannot be pulled out
-        // past its own recording -- `resize_snippet` clamps to what was
-        // written -- so a take already playing all of its audio has nothing to
-        // grow into and this would test nothing.
-        state.resize_snippet(first, 0, 0, 400);
-
-        assert_eq!(parts(&state, first).len(), 1, "they cross already");
-
-        // **Grown into the second**, which is the whole gesture.
-        state.resize_snippet(first, 0, 0, 800);
-
-        assert_eq!(
-            parts(&state, first).len(),
-            2,
-            "growing a take into its neighbour did not crossfade them"
-        );
-
-        assert!(
             state
                 .tracks()
                 .lock()
-                .values()
-                .all(|t| !t.snippets.contains_key(&second)),
-            "the take that was crossed into is still on the lane"
-        );
-
-        // **Pulling the far edge back does not part them, and cannot.**
-        // `api::parts::set_stretch` shortens only the *last* part of a take, so
-        // the far edge collapses that part to nothing and leaves the first one
-        // exactly as long as it was -- the two go on crossing whatever the edge
-        // is pulled to. Asserted rather than wished away, because it is why the
-        // *seam* is what parts a crossfade rather than the take's own edge; see
-        // `sliding_a_seam_clear_of_its_neighbour_parts_the_take`.
-        state.resize_snippet(first, 0, 0, 400);
-
-        assert_eq!(
-            parts(&state, first).len(),
-            2,
-            "the far edge parted the take, so the note above is out of date"
+                .get(&track_id)
+                .map(|t| t.snippets.len()),
+            Some(1),
+            "one take became two without a press"
         );
 
         Ok(())
     }
+
+    // **Two tests retired 2026-08-31 with the gesture they described.**
+    //
+    // `a_cut_takes_head_grown_over_its_tail_crossfades` and
+    // `a_resize_joins_and_parts_what_it_overlaps` asserted that growing a take
+    // into its neighbour joined them and pulling it back out parted them again,
+    // the overlap *being* the crossfade. That is no longer what a resize means: a
+    // crossfade is made by stacking takes and joining them from the menu, and
+    // comes apart by Separate on the same menu.
+    //
+    // Named here rather than silently deleted, because between them they were
+    // the only thing asserting the desk decided joins rather than the browser --
+    // and that reasoning survives the gesture. It is now `join_run` that cannot
+    // race itself, and `a_stack_of_takes_is_joined_into_a_crossfade` in the
+    // browser suite that says so.
 
     /// **Two overlapping takes become one take of two parts**, and what they
     /// share is the crossfade. The one that starts first keeps its identity, so
