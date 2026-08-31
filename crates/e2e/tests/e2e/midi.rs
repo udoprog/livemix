@@ -209,6 +209,75 @@ pub async fn a_controls_mappings_are_cleared_from_its_own_menu(
     Ok(())
 }
 
+/// The trim knob on a strip's own menu, which is the rotary this suite can
+/// reach, and the round strip its range is drawn as.
+const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
+const MENU_TRIM: &str = "menu .rotary";
+const RANGE_ROUND: &str = "[data-test='range-strip'].round";
+
+/// **A knob's range can be edited**, which is what the bug was: the strip was a
+/// three-pixel bar drawn *under* a round knob, so anywhere a hand actually went
+/// was the knob, and asking to edit the range just turned it.
+///
+/// Two things fix it and both are asserted. The strip is drawn round, around the
+/// dial, so it is a target the size of the control. And editing is a mode: while
+/// it is on the knob does not turn, which is what lets the range have the whole
+/// gesture instead of sharing it.
+#[tracing::instrument(skip_all)]
+pub async fn a_knobs_range_is_edited_on_a_ring_around_it(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    let before_strips = driver.find_all(By::Css(PORT_STRIP)).await?.len();
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.find_one_by(ADD_INPUT).await?.click().await?;
+    driver.wait_count(PORT_STRIP, before_strips + 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    // The trim knob lives on the strip's menu, which is where this suite can
+    // reach a rotary at all.
+    let open_menu = async || {
+        let menus = driver.find_all(By::Css(STRIP_MENU)).await?;
+
+        menus
+            .get(before_strips)
+            .context("the strip this test made had no menu")?
+            .click()
+            .await?;
+
+        driver.wait_count(MENU_TRIM, 1).await
+    };
+
+    open_menu().await?;
+
+    // Learn a mapping onto it, since a range only exists where something is
+    // mapped.
+    driver.find_one_by(MENU_TRIM).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.find_one_by(CONTROL_LEARN).await?.click().await?;
+    driver.wait_count(LEARNING, 1).await?;
+
+    session.send_midi(Session::KEYS, &[0xb0, 11, 64]).await?;
+    driver.wait_count(LEARNING, 0).await?;
+
+    // Nothing drawn until it is asked for, on a knob as on a fader.
+    driver.wait_count(RANGE_ROUND, 0).await?;
+
+    driver.find_one_by(MENU_TRIM).await?.context_click().await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.find_one_by(CONTROL_RANGE).await?.click().await?;
+
+    // **Round, and armed.** A bar under the knob is what could not be hit.
+    driver.wait_count(RANGE_ROUND, 1).await?;
+    driver.wait_count(RANGE_EDITING, 1).await?;
+
+    driver.snapshot("midi-range-knob").await?;
+
+    Ok(())
+}
+
 /// The ghost where the next mapping goes, and the field it arrives wanting
 /// filled in.
 const MIDI_ADD: &str = "[data-test='midi-add']";
@@ -610,9 +679,14 @@ pub async fn a_transport_control_can_be_learned(
 /// **A control's blue strip is its mapping's range, and it is only there when
 /// there is a mapping.**
 ///
-/// The strip is drawn on every mappable control, which is only affordable
+/// The strip is available on every mappable control, which is only affordable
 /// because a control nothing is mapped to draws nothing at all. Both halves are
 /// asserted, because the cheap half is the one that silently stops being true.
+///
+/// **Mapped is necessary and no longer sufficient.** The strip is drawn while
+/// its range is being *edited* and not otherwise -- a mixer used to wear a blue
+/// mark on every mapped control all the time, and the one moment they say
+/// anything is the moment somebody is moving them.
 #[tracing::instrument(skip_all)]
 pub async fn a_ranged_control_carries_a_strip_and_an_unmapped_one_does_not(
     driver: &mut TestDriver,
@@ -642,8 +716,19 @@ pub async fn a_ranged_control_carries_a_strip_and_an_unmapped_one_does_not(
     session.send_midi(Session::KEYS, &[0xb0, 11, 64]).await?;
     driver.wait_count(LEARNING, 0).await?;
 
-    // Learned, so the fader now says how much of itself the mapping reaches --
-    // which is the whole travel until somebody narrows it.
+    // Learned -- and still nothing drawn, because nothing is being edited. The
+    // range is read in the mapping window; the strip is for moving it.
+    driver.wait_count(RANGE_STRIP, 0).await?;
+
+    // Asked for, it appears on the fader that was mapped.
+    driver
+        .find_one_by(PORT_FADER)
+        .await?
+        .context_click()
+        .await?;
+    driver.wait_count(MENU, 1).await?;
+    driver.find_one_by(CONTROL_RANGE).await?.click().await?;
+
     driver.wait_count(RANGE_STRIP, 1).await?;
     driver.wait_count(PORT_FADER_STRIP, 1).await?;
 
@@ -652,13 +737,15 @@ pub async fn a_ranged_control_carries_a_strip_and_an_unmapped_one_does_not(
     Ok(())
 }
 
-/// **The range is a reading until it is asked for.**
+/// **Editing a range is a mode, and nothing is drawn outside it.**
 ///
-/// The strip lies along a fader, so one that answered the wheel on the way past
-/// would turn a scroll over a mixer into a range nobody meant to change. It is
-/// handed over from the control's own menu and given back by looking anywhere
-/// else, and both halves are asserted here: the offer is not made on a control
-/// with nothing mapped to it, and the strip is inert until it is taken up.
+/// It is asked for from the control's own menu and given back by looking
+/// anywhere else. Three halves are asserted: the offer is not made on a control
+/// with nothing mapped to it, the strip is absent until it is taken up, and it
+/// goes away again when it is let go of.
+///
+/// **The strip used to stay**, as a permanent reading on every mapped control,
+/// and to be inert rather than absent. That is the behaviour this replaces.
 #[tracing::instrument(skip_all)]
 pub async fn a_range_is_edited_only_when_it_is_asked_for(
     driver: &mut TestDriver,
@@ -686,9 +773,8 @@ pub async fn a_range_is_edited_only_when_it_is_asked_for(
     session.send_midi(Session::KEYS, &[0xb0, 11, 64]).await?;
     driver.wait_count(LEARNING, 0).await?;
 
-    // Mapped now, and the strip is there -- but not editing.
-    driver.wait_count(RANGE_STRIP, 1).await?;
-    driver.wait_count(RANGE_EDITING, 0).await?;
+    // Mapped now, and still nothing drawn: being mapped is not being edited.
+    driver.wait_count(RANGE_STRIP, 0).await?;
 
     // And the offer is there, because a fader has a travel to narrow.
     driver
@@ -710,9 +796,9 @@ pub async fn a_range_is_edited_only_when_it_is_asked_for(
     driver.find_one_by(PORT_STRIP).await?.click().await?;
     driver.wait_count(RANGE_EDITING, 0).await?;
 
-    // The strip itself stays: it is a reading whether or not it is being aimed
-    // at, which is the half that keeps the range visible.
-    driver.wait_count(RANGE_STRIP, 1).await?;
+    // And it goes with the mode rather than staying behind as a mark nobody is
+    // reading.
+    driver.wait_count(RANGE_STRIP, 0).await?;
 
     Ok(())
 }

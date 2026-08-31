@@ -3099,6 +3099,123 @@ mod tests {
         );
     }
 
+    /// **Both parts of a crossfade answer with their own waveform.**
+    ///
+    /// Reported by the user: the composite drawing is wrong and one of the two
+    /// is drawn as a solid line. A solid line is what the lane draws for *no
+    /// peaks at all* -- `snippet_peaks` answers an empty summary where it can
+    /// find no placement -- so the question is whether the second part is
+    /// answered at all, and about the right recording.
+    #[tokio::test]
+    async fn both_parts_of_a_crossfade_answer_with_their_own_waveform() {
+        use crate::shared::Shared;
+        use crate::storage::Memory;
+        use crate::tracks::file::{self, PeakWriter};
+        use crate::tracks::peaks::Cache;
+
+        const RATE: u64 = 44_100;
+        const BUCKET: u32 = 64;
+        const DIRECTORY: &str = "/takes";
+
+        let config = crate::config::Config::new();
+        let shared = Shared::from_config(&config).expect("a desk");
+        let state = shared.shared();
+
+        let memory = std::sync::Arc::new(Memory::new());
+        let storage: std::sync::Arc<dyn crate::Storage> = memory.clone();
+
+        state.set_storage(storage);
+        state.set_tracks_directory(std::path::PathBuf::from(DIRECTORY));
+
+        let track_id = state
+            .add_track(None, api::Insertion::PostFader)
+            .expect("a lane to put it on");
+
+        let imported = crate::tracks::import::Imported {
+            rate: RATE as u32,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: RATE,
+        };
+
+        // **Two recordings, told apart by what is in them.** One ramps and one
+        // is a steady tone, so an answer that came from the wrong file is a
+        // different shape rather than merely a different length.
+        let mut takes = Vec::new();
+
+        for (index, at) in [(0u64, 0u64), (1, RATE / 2)] {
+            let mut writer = PeakWriter::new(1);
+
+            for frame in 0..RATE {
+                let value = match index {
+                    0 => ((frame % 2_000) as f32 / 1_000.0) - 1.0,
+                    _ => 0.5,
+                };
+
+                writer.push(&[value]);
+            }
+
+            let recording_id = api::RecordingId::random();
+            let started = index;
+
+            let snippet_id = state
+                .import_recording(recording_id, track_id, at, &imported, started)
+                .expect("a take on the lane");
+
+            file::store_peaks(
+                &*memory,
+                std::path::Path::new(DIRECTORY),
+                &file::stem(started, recording_id),
+                &writer.finish(),
+            )
+            .expect("a summary on the disk");
+
+            takes.push(snippet_id);
+        }
+
+        // Joined, so what stands on the lane is one take of two parts that
+        // overlap -- which is what a crossfade is.
+        let joined = state
+            .join_snippets(takes[1], takes[0], api::FadeShape::default())
+            .expect("the two takes joined");
+
+        let parts = {
+            let tracks = state.tracks().lock();
+            let snippet = tracks
+                .values()
+                .find_map(|t| t.snippets.get(&joined))
+                .expect("the joined take");
+
+            snippet.parts.clone()
+        };
+
+        assert_eq!(parts.len(), 2, "the join did not make a take of two parts");
+
+        let cache = Cache::default();
+
+        // **Each part, asked for the way the lane asks**: about its own stretch
+        // of its own recording.
+        for (at, part) in parts.iter().enumerate() {
+            let request = api::SnippetPeaksRequest {
+                snippet_id: joined,
+                part: at as u32,
+                offset: part.offset,
+                len: part.len,
+                from: 0,
+                to: (part.len / u64::from(BUCKET)) as u32,
+                bucket: BUCKET,
+            };
+
+            let answer = super::snippet_peaks(&state, &cache, &request).await;
+
+            assert!(
+                !answer.min.is_empty() && answer.channels > 0,
+                "part {at} of the crossfade was answered with nothing, which is \
+                 the solid line the lane draws for a take it has no peaks for"
+            );
+        }
+    }
+
     /// The export query is two repeated keys, and **that is the whole reason it
     /// is parsed by hand.**
     #[test]

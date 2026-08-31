@@ -356,6 +356,7 @@ pub(crate) enum Msg {
     Nudge(i32),
     Reset,
     LearnChanged,
+    EditingChanged,
     SetGlobal(Global),
 }
 
@@ -390,9 +391,14 @@ pub(crate) struct Slider {
     /// would be four places to forget. The listener is per fader and fires only
     /// when something is armed, which is a press rather than a frame.
     learning: bool,
+    /// **Whether this fader's *range* is being edited**, in which case the
+    /// fader does not move: range editing is a mode and the control under it
+    /// goes inert. See `components::range_strip`.
+    editing: bool,
     global: Global,
     _global_handle: ContextHandle<Global>,
     _midi_learn: Listener<()>,
+    _range_edit: Listener<()>,
     knob: Knob<i32>,
     node: NodeRef,
     size: SizeWatch,
@@ -551,11 +557,16 @@ impl Component for Slider {
         let _midi_learn = global.on_midi_learn(link.callback(|()| Msg::LearnChanged));
         let learning = learning(&global, props.address);
 
+        let _range_edit = global.on_midi_range_edit(link.callback(|()| Msg::EditingChanged));
+        let editing = editing(&global, props.address);
+
         Self {
             learning,
+            editing,
             global,
             _global_handle,
             _midi_learn,
+            _range_edit,
             knob: Knob::new(props.value.clamp(props.min, props.max)),
             node: NodeRef::default(),
             size: SizeWatch::new(),
@@ -581,6 +592,7 @@ impl Component for Slider {
         // says about being learned has to move with it.
         if props.address != old.address {
             self.learning = learning(&self.global, props.address);
+            self.editing = editing(&self.global, props.address);
             moved = true;
         }
 
@@ -604,12 +616,41 @@ impl Component for Slider {
     fn update(&mut self, ctx: &Context<Self>, msg: Msg) -> bool {
         let props = ctx.props();
 
+        // **Inert while its own range is being edited.** Editing a range is a
+        // mode and the control under it stops competing for the gesture, which
+        // is what lets the range take the whole of the control as its target
+        // rather than the few pixels of a strip beside it. See
+        // `components::range_strip`.
+        if self.editing
+            && matches!(
+                msg,
+                Msg::Set(..)
+                    | Msg::Grab(..)
+                    | Msg::Drag(..)
+                    | Msg::Release
+                    | Msg::Nudge(..)
+                    | Msg::Reset
+            )
+        {
+            return false;
+        }
+
         let value = match msg {
             Msg::SetGlobal(global) => {
                 self.global = global;
                 return self.reread_learning(ctx);
             }
             Msg::LearnChanged => return self.reread_learning(ctx),
+            Msg::EditingChanged => {
+                let editing = editing(&self.global, ctx.props().address);
+
+                if self.editing == editing {
+                    return false;
+                }
+
+                self.editing = editing;
+                return true;
+            }
             // **A resize is answered only if it would draw something else.**
             // The observer reports every frame a window edge is being dragged,
             // and a mixer has one of these per strip; see [`Drawn`].
@@ -982,4 +1023,10 @@ mod tests {
 /// fader with no address is never it, there being nothing to compare.
 fn learning(global: &Global, address: Option<ControlAddress>) -> bool {
     address.is_some() && *global.midi_learn().borrow() == address
+}
+
+/// Whether this control's range is the one open for editing, in which case the
+/// control itself does not take a gesture; see `components::range_strip`.
+fn editing(global: &Global, address: Option<ControlAddress>) -> bool {
+    address.is_some() && *global.midi_range_edit().borrow() == address
 }

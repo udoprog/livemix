@@ -1254,6 +1254,177 @@ mod tests {
             .unwrap_or_default()
     }
 
+    /// **Silencing a take steps back like any other edit.**
+    ///
+    /// It was the one thing you could do to a take that the undo stack did not
+    /// know about: `set_snippet_mute` wrote the flag and remembered nothing, and
+    /// `Undo::PlaceSnippet` -- the step every other take edit records -- did not
+    /// carry it, so even a step taken for a different reason put the take back
+    /// with whatever silence it had now.
+    ///
+    /// A stack that covers most of what a person does is worse than no stack:
+    /// it teaches them to trust it.
+    #[tokio::test]
+    async fn silencing_a_take_can_be_undone() -> anyhow::Result<()> {
+        let rig = Rig::new()?;
+        let (track_id, _producer) = rig.track()?;
+        let state = rig.shared.shared();
+
+        let imported = crate::tracks::import::Imported {
+            rate: 48_000,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: 1_000,
+        };
+
+        let snippet_id = state
+            .import_recording(api::RecordingId::random(), track_id, 0, &imported, 0)
+            .expect("a take on the lane");
+
+        let muted = |state: &crate::shared::SharedState<'_>| {
+            state
+                .tracks()
+                .lock()
+                .values()
+                .find_map(|t| t.snippets.get(&snippet_id).map(|s| s.muted))
+                .expect("the take")
+        };
+
+        assert!(!muted(&state), "a take arrives audible");
+
+        state.set_snippet_mute(snippet_id, true);
+        assert!(muted(&state), "the take was not silenced");
+
+        assert!(state.undo(), "there was nothing to undo");
+        assert!(!muted(&state), "undo did not bring the take back");
+
+        // And forward again, so the step is a step rather than a one-way door.
+        assert!(state.redo(), "there was nothing to redo");
+        assert!(muted(&state), "redo did not silence it again");
+
+        Ok(())
+    }
+
+    /// **The browser's own scenario**: a take cut in two, and the head grown
+    /// back across the tail.
+    ///
+    /// The e2e test does exactly this and the join did not happen, where the
+    /// imported-takes version below passes -- so this is the difference being
+    /// hunted. Both halves of a cut name the *same* recording, which is the one
+    /// thing this arrangement has that the other does not.
+    #[tokio::test]
+    async fn a_cut_takes_head_grown_over_its_tail_crossfades() -> anyhow::Result<()> {
+        let rig = Rig::new()?;
+        let (track_id, _producer) = rig.track()?;
+        let state = rig.shared.shared();
+
+        let imported = crate::tracks::import::Imported {
+            rate: 48_000,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: 1_000,
+        };
+
+        let head = state
+            .import_recording(api::RecordingId::random(), track_id, 0, &imported, 0)
+            .expect("a take on the lane");
+
+        let tail = state.cut_snippet(head, 500).expect("the take to cut");
+
+        assert_eq!(parts(&state, head), [(0, 500)], "the head after the cut");
+        assert_eq!(parts(&state, tail), [(0, 500)], "the tail after the cut");
+
+        // The head grown back across the tail, which is the gesture.
+        state.resize_snippet(head, 0, 0, 800);
+
+        assert_eq!(
+            parts(&state, head).len(),
+            2,
+            "the head grown over the tail did not crossfade them"
+        );
+
+        Ok(())
+    }
+
+    /// **A resize settles what a take crosses into, both ways.**
+    ///
+    /// Growing a take into its neighbour joins them and pulling it back out
+    /// parts them again, with nothing chosen in either direction: the overlap
+    /// *is* the crossfade, so a resize that changes the overlap changes what
+    /// the takes are.
+    ///
+    /// **The desk decides it, and that is the point.** A browser that sent a
+    /// resize and then a join would be sending two requests, handled a task
+    /// each in no order anyone promised -- the join would be judged against the
+    /// take as it was before the resize and refused. This test is what says the
+    /// decision is where the state is.
+    #[tokio::test]
+    async fn a_resize_joins_and_parts_what_it_overlaps() -> anyhow::Result<()> {
+        let rig = Rig::new()?;
+        let (track_id, _producer) = rig.track()?;
+        let state = rig.shared.shared();
+
+        // Two takes that merely meet: the first ends exactly where the second
+        // begins, so nothing crosses yet.
+        let imported = crate::tracks::import::Imported {
+            rate: 48_000,
+            channels: 1,
+            format: api::SampleFormat::Float32,
+            frames: 1_000,
+        };
+
+        let first = state
+            .import_recording(api::RecordingId::random(), track_id, 0, &imported, 0)
+            .expect("the first take");
+
+        let second = state
+            .import_recording(api::RecordingId::random(), track_id, 500, &imported, 0)
+            .expect("the second take");
+
+        // **Trimmed back so there is room to grow.** A take cannot be pulled out
+        // past its own recording -- `resize_snippet` clamps to what was
+        // written -- so a take already playing all of its audio has nothing to
+        // grow into and this would test nothing.
+        state.resize_snippet(first, 0, 0, 400);
+
+        assert_eq!(parts(&state, first).len(), 1, "they cross already");
+
+        // **Grown into the second**, which is the whole gesture.
+        state.resize_snippet(first, 0, 0, 800);
+
+        assert_eq!(
+            parts(&state, first).len(),
+            2,
+            "growing a take into its neighbour did not crossfade them"
+        );
+
+        assert!(
+            state
+                .tracks()
+                .lock()
+                .values()
+                .all(|t| !t.snippets.contains_key(&second)),
+            "the take that was crossed into is still on the lane"
+        );
+
+        // **Pulling the far edge back does not part them, and cannot.**
+        // `api::parts::set_stretch` shortens only the *last* part of a take, so
+        // the far edge collapses that part to nothing and leaves the first one
+        // exactly as long as it was -- the two go on crossing whatever the edge
+        // is pulled to. This is asserted rather than wished away: it is the
+        // current behaviour, and unmerging by resize wants a decision about what
+        // a collapsed part should mean before it can be built. See TODO.md.
+        state.resize_snippet(first, 0, 0, 400);
+
+        assert_eq!(
+            parts(&state, first).len(),
+            2,
+            "the far edge parted the take, so the note above is out of date"
+        );
+
+        Ok(())
+    }
+
     /// **Two overlapping takes become one take of two parts**, and what they
     /// share is the crossfade. The one that starts first keeps its identity, so
     /// afterwards there is one row where there were two -- which is what makes

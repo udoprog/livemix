@@ -2761,6 +2761,76 @@ impl<'a> SharedState<'a> {
         }
 
         self.notify(ClientEvent::SnippetUpdated(snippet_id));
+
+        // **A resize settles what a take crosses into.** The overlap *is* the
+        // crossfade -- `api::parts` says so, and `crossings` answers nothing
+        // once two parts no longer reach each other -- so growing a take into
+        // its neighbour joins them and pulling it back out parts them again.
+        //
+        // **Decided here rather than by the browser**, which is not a detail. A
+        // browser that sent a resize and then a join would be sending two
+        // requests, and requests are handled a task each in no order anyone
+        // promised: the join would be judged against the take as it was *before*
+        // the resize, find no overlap, and be refused. That is the same hazard
+        // `aa67848d` sequenced config writes for and `b2094622` fixed for
+        // waveforms. One edit, decided where the state is, cannot race itself.
+        self.settle_crossings(snippet_id);
+    }
+
+    /// **Join a take to the one it now overlaps, or part one whose parts no
+    /// longer overlap.** The invariant is that an overlap is a crossfade; this
+    /// is what keeps it true after a take's span moves.
+    ///
+    /// Exactly one neighbour, because two takes make a crossfade: a take grown
+    /// across three of them is a question nobody asked, and one over nothing has
+    /// nothing to cross into.
+    fn settle_crossings(&self, snippet_id: SnippetId) {
+        let (overlaps, parted) = {
+            let tracks = self.inner.tracks.lock();
+
+            let Some(track) = tracks
+                .values()
+                .find(|t| t.snippets.contains_key(&snippet_id))
+            else {
+                return;
+            };
+
+            let Some(snippet) = track.snippets.get(&snippet_id) else {
+                return;
+            };
+
+            let span = (snippet.at, snippet.at.saturating_add(snippet.len()));
+
+            let mut under = track
+                .snippets
+                .values()
+                .filter(|other| other.id != snippet_id && !other.recording)
+                .filter(|other| {
+                    let start = other.at;
+                    let end = other.at.saturating_add(other.len());
+                    start < span.1 && span.0 < end
+                })
+                .map(|other| other.id);
+
+            let overlaps = under.next().filter(|_| under.next().is_none());
+
+            // A take of several parts whose parts have been pulled clear of each
+            // other is two takes wearing one identity.
+            let parted =
+                snippet.parts.len() > 1 && api::parts::crossings(&snippet.parts).count() == 0;
+
+            (overlaps, parted)
+        };
+
+        match overlaps {
+            Some(onto) => {
+                self.join_snippets(snippet_id, onto, api::FadeShape::default());
+            }
+            None if parted => {
+                self.part_snippet(snippet_id);
+            }
+            None => {}
+        }
     }
 
     /// Copy a take, leaving the audio alone.
@@ -2863,6 +2933,7 @@ impl<'a> SharedState<'a> {
             at: snippet.at,
             ord: snippet.ord,
             parts: snippet.parts.clone(),
+            muted: snippet.muted,
         })
     }
 
@@ -2960,6 +3031,7 @@ impl<'a> SharedState<'a> {
                 at,
                 ord,
                 parts,
+                muted,
             } => {
                 let back = self.placed(snippet_id)?;
 
@@ -2972,6 +3044,7 @@ impl<'a> SharedState<'a> {
                     snippet.at = at;
                     snippet.ord = ord;
                     snippet.parts = parts;
+                    snippet.muted = muted;
 
                     // Back onto the lane it was on, which for a take dragged
                     // across lanes is not the one it is on now.
@@ -3131,6 +3204,12 @@ impl<'a> SharedState<'a> {
 
     /// Silence one take, or let it play again.
     pub(crate) fn set_snippet_mute(&self, snippet_id: SnippetId, muted: bool) {
+        // **Silencing a take is an edit and steps back like one.** It was the
+        // one thing you could do to a take that undo did not know about, which
+        // is worse than no undo at all: a stack that covers most of what a
+        // person does teaches them to trust it.
+        let step = self.placed(snippet_id);
+
         {
             let mut tracks = self.inner.tracks.lock();
 
@@ -3150,6 +3229,10 @@ impl<'a> SharedState<'a> {
             }
 
             snippet.muted = muted;
+        }
+
+        if let Some(step) = step {
+            self.remember(step);
         }
 
         self.notify(ClientEvent::SnippetUpdated(snippet_id));
@@ -3179,7 +3262,7 @@ impl<'a> SharedState<'a> {
 
         let steps = vec![self.placed(snippet_id)?, self.placed(onto)?];
 
-        let (kept, track_id) = {
+        let (kept, dropped, track_id) = {
             let mut tracks = self.inner.tracks.lock();
 
             let track_id = Self::track_of(&tracks, snippet_id)?;
@@ -3243,12 +3326,32 @@ impl<'a> SharedState<'a> {
             }
 
             kept.parts.sort_by_key(|part| part.start);
-            (first, track_id)
+            (first, second, track_id)
         };
 
         self.remember(Undo::Batch(steps));
         self.restate_lane(track_id);
-        self.notify(ClientEvent::SnippetUpdated(kept));
+
+        // **Both halves of what happened are announced.** A join *removes* one
+        // take and changes the other, and this said only the second -- so a
+        // client that had not asked for the join went on drawing a take the desk
+        // no longer holds.
+        //
+        // That was invisible while a join could only be made by a browser, which
+        // had already taken the take off its own lane before sending the
+        // request. It is not invisible now that a resize joins on the desk's own
+        // initiative, and it was never right for a *second* browser watching the
+        // first one work. `restate_lane` above is the audio thread's copy and
+        // tells no client anything.
+        // **Told to everybody, the asker included.** Reports are stamped with
+        // the causing channel and a client drops its own, which is right for an
+        // edit the browser has already made to its own model. A join is not
+        // that: a *resize* now joins on the desk's own initiative, so the
+        // browser that asked for the resize has no idea one take absorbed
+        // another and would drop the only word it gets. `cut_snippet` says the
+        // same thing about the half a cut creates.
+        self.notify_created(ClientEvent::SnippetRemoved(track_id, dropped));
+        self.notify_created(ClientEvent::SnippetUpdated(kept));
         Some(kept)
     }
 
@@ -3785,6 +3888,7 @@ impl<'a> SharedState<'a> {
                         at: s.at,
                         ord: s.ord,
                         parts: s.parts.clone(),
+                        muted: s.muted,
                     }),
             );
 
@@ -5478,6 +5582,9 @@ pub(crate) enum Undo {
         at: u64,
         ord: u32,
         parts: Vec<Part>,
+        /// **Whether it was silenced**, which is an edit like any other and had
+        /// no step of its own: muting a take could not be undone at all.
+        muted: bool,
     },
     DropSnippet {
         snippet_id: SnippetId,

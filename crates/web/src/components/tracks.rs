@@ -117,11 +117,6 @@ struct Drag {
     from_lane: usize,
     to_lane: usize,
     restack: i32,
-    /// **Whether letting go here crossfades rather than stacks.** Dropped into
-    /// the middle of a lane's height two takes are joined; the top and bottom
-    /// thirds stack them, which is what a drop has always done. See
-    /// [`Tracks::joining`].
-    joining: bool,
 }
 
 /// A menu that was asked for by pointing: what it is about, and where the
@@ -345,9 +340,10 @@ fn pushed_to(column: &[usize], from: usize, want: usize) -> i32 {
     target as i32 - from as i32
 }
 
-/// How much of a lane's height, top and bottom, stacks a take dropped into it
-/// rather than crossfading it. A third each way, so the middle third joins.
-const THIRD: f64 = 1.0 / 3.0;
+// **The lane's height no longer has a middle band that means anything.** A
+// third each way used to stack a dropped take and the middle third crossfaded
+// it; crossfading is what growing one take into another means now, so where
+// down the lane a drop lands only chooses its place in the stack.
 
 /// How far a selection may travel, given where its earliest take starts.
 fn held_delta(delta: i64, earliest: u64) -> i64 {
@@ -1841,7 +1837,6 @@ impl Component for Tracks {
                             from_lane: lane,
                             to_lane: lane,
                             restack: 0,
-                            joining: false,
                         });
 
                         // Where it lands is settled before where it stands in the
@@ -1852,7 +1847,6 @@ impl Component for Tracks {
                             to,
                             to_lane: over.unwrap_or(was.to_lane),
                             restack: 0,
-                            joining: false,
                             ..was
                         };
 
@@ -1862,17 +1856,12 @@ impl Component for Tracks {
                         // means nothing until the lane is known. Worked out from
                         // where the pointer is rather than accumulated, so a drag
                         // pulled back the way it came puts everything back.
-                        // **The middle of a lane crossfades; its edges stack.**
-                        // One question about where down the lane the pointer is,
-                        // answered before the row is worked out -- a drop that is
-                        // going to join takes is not also choosing a place in the
-                        // stack.
-                        drag.joining = self.joining(drag, y);
-
-                        drag.restack = match drag.joining {
-                            true => 0,
-                            false => self.pushed(drag, y),
-                        };
+                        // **Where down the lane the pointer is chooses the place
+                        // in the stack, and nothing else.** The middle band used
+                        // to mean "join these into a crossfade"; crossfading is
+                        // what growing one take into another means now, so a
+                        // drop is only ever a move and a restack.
+                        drag.restack = self.pushed(drag, y);
 
                         self.drag = Some(drag);
 
@@ -2061,6 +2050,12 @@ impl Component for Tracks {
                 // the wire and one step in the history.
                 if let Some(Gesture::Edge { snippet, .. }) = pressed {
                     if let Some((at, offset, len)) = self.stretch(snippet) {
+                        // **And that is the whole of it.** Growing a take into
+                        // its neighbour crossfades them and pulling it back out
+                        // parts them again -- decided by the desk as part of the
+                        // resize, because a second request sent from here would
+                        // be judged against the take as it was *before* the
+                        // resize landed. See `SharedState::settle_crossings`.
                         self.global.resize_snippet(snippet, at, offset, len, true);
                     }
 
@@ -2105,16 +2100,6 @@ impl Component for Tracks {
                 }
 
                 if delta == 0 && lanes == 0 {
-                    // Dropped where it already was, which is still a join if the
-                    // pointer was in the middle of the lane: two takes that
-                    // already overlap are joined without being moved at all.
-                    if drag.joining
-                        && let Some(onto) = self.landed_on(drag)
-                    {
-                        self.global
-                            .join_snippets(drag.snippet, onto, api::FadeShape::default());
-                    }
-
                     return true;
                 }
 
@@ -2150,17 +2135,13 @@ impl Component for Tracks {
                     self.global.move_snippet(snippet_id, at, to);
                 }
 
-                // **And then the join, if that is what the drop meant.** After
-                // the move, so the two overlap by however far the gesture
-                // carried the take: what they share is the crossfade, and this
-                // is the moment that stretch is settled.
-                if drag.joining
-                    && let Some(onto) = self.landed_on(drag)
-                {
-                    self.global
-                        .join_snippets(drag.snippet, onto, api::FadeShape::default());
-                }
-
+                // **A move is a move, and takes dropped onto each other stack.**
+                // Dropping into the middle of a lane used to join the two into a
+                // crossfade, which is now what *growing* one into another means
+                // instead -- see `Msg::DropEdge`. A drop that crossfaded made
+                // the commonest gesture on the lanes the one that changed what a
+                // take *is*, and there was no way to simply put a take on top of
+                // another.
                 true
             }
             Msg::Peaks(key, tail) => {
@@ -2261,6 +2242,19 @@ impl Component for Tracks {
                         .flatten()
                         .is_some()
                 {
+                    return None;
+                }
+
+                // **The right button opens a menu and begins no gesture here.**
+                // A take's own handler lets a right press through -- it is not
+                // aimed at the take -- so it arrives on the lanes, and the
+                // lanes used to answer it by taking a capture and starting a
+                // sweep. A sweep that never moves is a click on the background,
+                // and a click on the background clears the selection: so
+                // right-clicking one of several selected takes dropped the
+                // others, which is exactly the gesture the crossfade menu is
+                // reached by.
+                if e.button() == 2 {
                     return None;
                 }
 
@@ -3102,99 +3096,6 @@ impl Tracks {
         }
 
         stack(here)
-    }
-
-    /// How far a drag is pushing its take through the stack of the lane it is
-    /// over, in the places [`api::ReorderSnippetRequest`] counts.
-    /// **Whether letting go here joins two takes rather than stacking them.**
-    ///
-    /// The middle third of a lane's height crossfades and the outer thirds
-    /// stack, which is what a drop has always done. The thirds are the lane's
-    /// own height rather than the row's: what is being aimed at is the lane, and
-    /// a row is what a *stack* is measured in.
-    ///
-    /// Only where the take would land over exactly one other on the same lane.
-    /// Two takes make a crossfade; a take dropped over three of them is a
-    /// question nobody asked, and one dropped over nothing has nothing to cross
-    /// into.
-    fn joining(&self, drag: Drag, y: f64) -> bool {
-        if drag.to_lane != drag.from_lane || self.selected.len() > 1 {
-            return false;
-        }
-
-        let tracks = self.global.tracks().borrow();
-
-        let Some(track) = tracks.values().nth(drag.to_lane) else {
-            return false;
-        };
-
-        // Where this lane begins and how tall it is; see [`Tracks::pushed`],
-        // which measures the same way.
-        let mut top = self
-            .ruler
-            .cast::<web_sys::Element>()
-            .map(|ruler| ruler.get_bounding_client_rect().height())
-            .unwrap_or_default();
-
-        for other in tracks.values().take(drag.to_lane) {
-            top += f64::from(self.lane_height(other.id));
-        }
-
-        let height = f64::from(self.lane_height(track.id));
-
-        if height <= 0.0 {
-            return false;
-        }
-
-        let over = (y - top) / height;
-
-        if !(THIRD..1.0 - THIRD).contains(&over) {
-            return false;
-        }
-
-        // Where it would land, and what it would land on.
-        let run = track.snippets.values().map(placed_at).collect::<Vec<_>>();
-
-        let Some(from) = run.iter().position(|p| p.snippet.id == drag.snippet) else {
-            return false;
-        };
-
-        let span = Placed {
-            at: run[from].at.saturating_add_signed(self.snapped(drag)),
-            ..run[from]
-        }
-        .span();
-
-        run.iter()
-            .enumerate()
-            .filter(|(index, p)| *index != from && p.overlaps(span))
-            .count()
-            == 1
-    }
-
-    /// **The one take a drop would land on**, or nothing where it would land on
-    /// none or on several. What [`Tracks::joining`] counted, named.
-    fn landed_on(&self, drag: Drag) -> Option<SnippetId> {
-        let tracks = self.global.tracks().borrow();
-        let track = tracks.values().nth(drag.to_lane)?;
-
-        let run = track.snippets.values().map(placed_at).collect::<Vec<_>>();
-        let from = run.iter().position(|p| p.snippet.id == drag.snippet)?;
-
-        let span = Placed {
-            at: run[from].at.saturating_add_signed(self.snapped(drag)),
-            ..run[from]
-        }
-        .span();
-
-        let mut under = run
-            .iter()
-            .enumerate()
-            .filter(|(index, p)| *index != from && p.overlaps(span))
-            .map(|(_, p)| p.snippet.id);
-
-        let onto = under.next()?;
-        under.next().is_none().then_some(onto)
     }
 
     fn pushed(&self, drag: Drag, y: f64) -> i32 {

@@ -8,29 +8,27 @@
 //! nobody mixes in. That is worth nothing if it cannot be seen, so it is drawn
 //! where the control is.
 //!
-//! # It is a reading until it is asked for
+//! # Editing a range is a mode, and while it is on the control does not act
 //!
-//! **The strip does not take a gesture until somebody says so**, through *Edit
-//! range* on the control's own menu. Until then it is a few pixels of colour
-//! that nothing can land on -- which it has to be, because it lies along a
-//! fader: a strip that took the wheel the moment the pointer crossed it would
-//! turn every scroll past a mixer into a range somebody did not mean to change,
-//! and a range is a thing you notice a week later when a fader stops reaching
-//! the top.
+//! **Nothing is drawn until somebody asks**, through *Edit range* on the
+//! control's own menu. Armed, the strip appears and the control underneath goes
+//! inert: no turning the knob, no moving the fader. Let go -- by losing focus,
+//! clicking anywhere else, tabbing away -- and the strip disappears again.
 //!
-//! So it is armed, edited, and let go of. Letting go is losing focus -- clicking
-//! anywhere else, or tabbing away -- because the thing that ends an edit is
-//! going to do something else, and asking for a second press to close what a
-//! first press opened is a step nobody performs.
+//! **This is the second design, and the first is worth knowing about.** The
+//! strip used to be visible on every mapped control all the time and armed only
+//! for gestures, and the two gestures were kept *separable*: armed, the wheel
+//! over the strip moved the range and the wheel over the fader still moved the
+//! fader. That is what made a three-pixel hit target acceptable, and it is what
+//! made the strip unusable on a **rotary** -- a knob's strip is drawn under it,
+//! so anywhere a hand actually goes is the knob, and editing a knob's range just
+//! turned the knob. Panning the range wanted the middle button for the same
+//! reason, which was a second lock on a door the mode had already shut.
 //!
-//! # Why it is a strip of its own and not a mark on the widget
-//!
-//! Because it takes the gestures. Scrolling a fader already nudges the fader,
-//! and a modifier would be a second thing to learn and to document. A strip
-//! beside the travel is its own hit target: armed, the wheel over the strip
-//! moves the range and the wheel over the fader still moves the fader. Which
-//! *end* moves is which half of the strip the pointer is over, which needs no
-//! modifier either.
+//! An exclusive mode costs the separability and buys a hit target the size of
+//! the control, which is the only way the knob case works at all. What it also
+//! costs is the at-a-glance sign that a range is narrowed; that is read in the
+//! mapping window now, and was given up deliberately.
 //!
 //! # It draws nothing until there is something to draw
 //!
@@ -47,9 +45,6 @@ use crate::Global;
 use crate::components::{ControlAddress, ControlAddressExt, midi_mappings};
 use crate::l10n::L10n;
 use crate::state::{Change, Listener};
-
-/// The button a mouse reports for its wheel pressed down.
-const MIDDLE_BUTTON: i16 = 1;
 
 /// The smallest a range is allowed to get, in the control's own steps. A range
 /// collapsed to nothing is a mapping that cannot move anything, which reads as
@@ -107,6 +102,15 @@ pub(crate) struct Props {
     /// right. A fader is vertical; a knob's strip is drawn under it.
     #[prop_or_default]
     pub(crate) vertical: bool,
+    /// **How wide an arc the control sweeps, in degrees**, for a control that
+    /// is round. `None` is a straight one and draws a bar.
+    ///
+    /// Handed down rather than assumed, because it is the *rotary* that decides
+    /// where its own indicator points: a ring drawn on its own idea of the
+    /// geometry would mark a range that does not line up with the positions the
+    /// knob reaches.
+    #[prop_or_default]
+    pub(crate) sweep: Option<f64>,
     /// **Editable without being armed**, for the one place where editing the
     /// range is the whole reason the strip is on screen: the mapping's own
     /// window. There is no fader under it there to protect from a stray scroll.
@@ -285,7 +289,14 @@ impl Component for RangeStrip {
             // does nothing is worse than one that is refused: it reads as a
             // control that has stopped answering.
             Msg::Grab(id, event) => {
-                if !self.armed || event.button() != MIDDLE_BUTTON {
+                // **A plain drag, because being armed is already the lock.**
+                // This wanted the middle button as well, which was a second
+                // lock on a door the mode had shut: the strip refuses every
+                // gesture unless armed, so nothing was being protected from a
+                // stray press. It was also required in the mapping window,
+                // where `armed` is always true and there was never anything
+                // underneath to protect at all.
+                if !self.armed {
                     return false;
                 }
 
@@ -307,8 +318,9 @@ impl Component for RangeStrip {
                     return false;
                 };
 
-                // The middle button is the browser's autoscroll, and the strip
-                // is inside a fader that would otherwise take the press too.
+                // The control underneath does not act while its range is being
+                // edited, but the *browser* still would: a drag over a widget
+                // selects text unless it is told not to.
                 event.prevent_default();
                 event.stop_propagation();
 
@@ -385,6 +397,18 @@ impl Component for RangeStrip {
             return Html::default();
         }
 
+        // **Drawn only while it is being edited.** It used to be on every mapped
+        // control all the time, so a mixer wore a row of blue marks nobody was
+        // reading -- and the one moment they say something is the moment
+        // somebody is moving them. Where a range is narrowed is read in the
+        // mapping window instead; that is the deliberate cost.
+        //
+        // `always` is the mapping window's own strip, where editing the range is
+        // the whole reason the window is open.
+        if !self.armed {
+            return Html::default();
+        }
+
         // The same notch the control itself takes, so dragging the range and
         // dragging the control cover the same ground per turn of the wheel.
         let notch = props.address.notch();
@@ -404,22 +428,34 @@ impl Component for RangeStrip {
             let from = f64::from(start - props.min) / width * 100.0;
             let size = f64::from(end - start) / width * 100.0;
 
-            let style = match vertical {
-                true => format!("bottom:{from:.3}%;height:{size:.3}%"),
-                false => format!("left:{from:.3}%;width:{size:.3}%"),
+            // **A knob's range is an arc around the knob**, not a bar beneath
+            // it -- the same shape as the thing it describes, and a target the
+            // size of the control rather than three pixels under it.
+            //
+            // The geometry comes from the *rotary*, which is what decides where
+            // its own indicator points. Computed here so that one sweep answers
+            // for both: a ring drawn on its own numbers would mark a range that
+            // does not line up with the positions the knob actually reaches.
+            let style = match (props.sweep, vertical) {
+                (Some(sweep), _) => {
+                    let turn = sweep / 360.0;
+
+                    format!(
+                        "--range-origin:{origin:.3}deg;\
+                         --range-from:{ring_from:.3}%;\
+                         --range-to:{ring_to:.3}%",
+                        origin = -sweep / 2.0,
+                        ring_from = from * turn,
+                        ring_to = (from + size) * turn,
+                    )
+                }
+                (None, true) => format!("bottom:{from:.3}%;height:{size:.3}%"),
+                (None, false) => format!("left:{from:.3}%;width:{size:.3}%"),
             };
 
             let onpointerdown = ctx.link().callback(move |e: PointerEvent| Msg::Grab(id, e));
             let onpointermove = ctx.link().callback(Msg::Slide);
             let onpointerup = ctx.link().callback(Msg::Release);
-
-            // The middle button's other half. Without this Firefox opens a link
-            // or pastes on release, having had its own gesture taken on press.
-            let onauxclick = Callback::from(|e: web_sys::MouseEvent| {
-                if e.button() == MIDDLE_BUTTON {
-                    e.prevent_default();
-                }
-            });
 
             let onblur = ctx.link().callback(|_: FocusEvent| Msg::Done);
 
@@ -456,6 +492,7 @@ impl Component for RangeStrip {
                     key={id.to_string()}
                     class={classes!(
                         vertical.then_some("vertical"),
+                        props.sweep.is_some().then_some("round"),
                         armed.then_some("editing"),
                     )}
                     data-test="range-strip"
@@ -471,7 +508,6 @@ impl Component for RangeStrip {
                     {onpointerdown}
                     {onpointermove}
                     {onpointerup}
-                    {onauxclick}
                     {onblur}
                     {onkeydown}
                 >

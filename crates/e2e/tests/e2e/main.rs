@@ -294,7 +294,7 @@ e2e::harness! {
         a_lane_and_a_take_are_silenced_on_their_own,
         one_tool_is_lit_and_the_two_stand_together,
         the_razor_says_where_it_would_cut,
-        two_takes_dragged_together_crossfade,
+        a_take_grown_into_its_neighbour_crossfades,
         the_cut_tool_splits_a_take_and_leaves_the_playhead_in_the_cut,
     },
     help::{
@@ -343,6 +343,7 @@ e2e::harness! {
         a_learned_control_ends_up_mapped(controllers),
         a_controls_mappings_are_cleared_from_its_own_menu(controllers),
         a_mapping_is_built_by_hand_from_the_ghost(controllers),
+        a_knobs_range_is_edited_on_a_ring_around_it(controllers),
         a_mapping_that_can_never_fire_says_so(controllers),
         a_controller_carries_two_meters(midi),
         a_bridged_keyboard_is_offered_by_its_own_name(graph),

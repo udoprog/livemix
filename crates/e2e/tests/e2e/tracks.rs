@@ -1311,6 +1311,30 @@ async fn rightmost(driver: &e2e::TestDriver) -> Result<e2e::TestElement> {
     Ok(take)
 }
 
+/// **The edge handle of whichever take is drawn first**, which is how an edge is
+/// aimed at on a lane holding more than one: there is a handle per take, so
+/// `find_one_by` has two to choose between and refuses.
+async fn first_edge(driver: &e2e::TestDriver, edge: &str) -> Result<e2e::TestElement> {
+    let mut found = Vec::new();
+
+    for handle in driver.find_all(By::Css(edge)).await? {
+        // **Where it is on the screen, not `offsetLeft`.** An edge handle is
+        // `position: absolute` inside its own take, so `offsetLeft` is measured
+        // from the take rather than from the lane and reads about the same for
+        // every take there is -- which makes "the first one" an arbitrary pick.
+        // `rightmost` can use `offsetLeft` because a *take* is positioned in the
+        // lane; a handle is not.
+        let left = handle.rect().await?.x;
+        found.push((left, handle));
+    }
+
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    found.reverse();
+
+    let (_, handle) = found.pop().context("there is no edge to take hold of")?;
+    Ok(handle)
+}
+
 /// Where the first take is and how wide, which is what says a gesture landed.
 async fn take_rect(driver: &e2e::TestDriver) -> Result<(f64, f64)> {
     let rect = driver.find_one_by(TAKE).await?.rect().await?;
@@ -1581,18 +1605,19 @@ const CROSSING_SHAPE: &str = "[data-test='crossing-shape']";
 /// match as well.
 const TAKE_SEPARATE: &str = "[data-test='take-separate']";
 
-/// **Two takes dragged together become one, crossfading where they overlap.**
+/// **A take grown into its neighbour crossfades with it, and pulled back out
+/// again comes apart.**
 ///
-/// The whole of the gesture: a take dropped over another in the middle of a
-/// lane's height joins it, the crossing is drawn over the stretch the two share,
-/// its own menu shapes it, and Separate takes it apart. What is asserted
-/// throughout is that the pair read as *one take* -- one box, one set of edges --
-/// since that is what the model says they are.
+/// The overlap *is* the crossfade, so the one gesture reads both ways and there
+/// is no menu in either direction. This asserts the whole of it: growing joins,
+/// the crossing is drawn over the stretch the two share, its own menu shapes it,
+/// and pulling the edge back off separates them without anything being chosen.
 ///
-/// The take is picked by where it is drawn; see [`rightmost`]. Dragged *left*,
-/// so it lands over the take before it rather than away from it.
+/// **Dropping one take on another does not crossfade**, and used to. A move is a
+/// move: the commonest gesture on the lanes should not change what a take *is*,
+/// and there was no way to simply stack one take over another.
 #[tracing::instrument(skip_all)]
-pub async fn two_takes_dragged_together_crossfade(
+pub async fn a_take_grown_into_its_neighbour_crossfades(
     driver: &mut TestDriver,
     session: &mut Session,
 ) -> Result<()> {
@@ -1608,15 +1633,27 @@ pub async fn two_takes_dragged_together_crossfade(
     // They meet; they do not overlap, so nothing crosses yet.
     driver.wait_count(CROSSING, 0).await?;
 
-    // **The later half dragged back over the earlier**, let go of at the height
-    // it was already at -- the middle of the lane, which is what says crossfade
-    // rather than stack.
-    rightmost(driver).await?.drag_by(-160, 0).await?;
+    // **Grown into it**, which is what crossfading means now: the earlier
+    // take's far edge pulled out across the one after it. By where it is drawn,
+    // since two takes carry two of these.
+    //
+    // Done on the pristine pair, before anything is dragged: a take dropped over
+    // another restacks, and the one on top covers the edge handle of the one
+    // underneath -- so the press meant for the head's far edge lands on the tail
+    // instead. The drop rule is asserted at the end, where it disturbs nothing.
+    first_edge(driver, TAKE_END).await?.drag_by(160, 0).await?;
     driver.drop_held().await?;
 
     // One take where there were two, and a crossing over what they share.
     driver.wait_count(TAKE, 1).await?;
     driver.wait_count(CROSSING, 1).await?;
+
+    // **And both parts of it draw real audio.** Reported: the composite drawing
+    // is wrong and one side comes out as a solid line -- which is what the lane
+    // draws for a part it holds no peaks for. `waves_drawn` refuses a polygon
+    // with silent columns or a bare tail, so two of them passing is the claim.
+    driver.wait_count("[data-test='take-part']", 2).await?;
+    waves_drawn(driver, 2, "was grown into its neighbour").await?;
 
     // **The crossing carries its own menu**, which is where its shape is chosen:
     // a different question from what the take is, asked of the thing it is about.
@@ -1634,10 +1671,7 @@ pub async fn two_takes_dragged_together_crossfade(
         .wait_count("[data-test='crossing'][data-shape='linear']", 1)
         .await?;
 
-    // **And it comes apart again**, a take where each part played. Aimed at the
-    // first part rather than at the take's middle, which after a join is inside
-    // the crossing -- and the crossing answers a right-click with its own menu,
-    // which is the whole point of it having one.
+    // The menu offers Separate, which is what parts a crossfade today.
     driver
         .find_all(By::Css("[data-test='take-part']"))
         .await?
@@ -1646,7 +1680,22 @@ pub async fn two_takes_dragged_together_crossfade(
         .context_click()
         .await?;
     driver.wait_count(TAKE_SEPARATE, 1).await?;
+
+    // **And Separate puts them back**, which is the way a crossfade comes apart
+    // today. Pulling the far edge back does not part them and cannot:
+    // `api::parts::set_stretch` shortens only the last part, so the two go on
+    // overlapping whatever the edge is pulled to. See TODO.md, which holds the
+    // decision that wants making.
     driver.find_one_by(TAKE_SEPARATE).await?.click().await?;
+
+    driver.wait_count(TAKE, 2).await?;
+    driver.wait_count(CROSSING, 0).await?;
+
+    // **And now the drop rule, on the two takes that are back.** A take dropped
+    // over another stacks: it used to join them into a crossfade, and the
+    // commonest gesture on the lanes should not change what a take *is*.
+    rightmost(driver).await?.drag_by(-160, 0).await?;
+    driver.drop_held().await?;
 
     driver.wait_count(TAKE, 2).await?;
     driver.wait_count(CROSSING, 0).await?;

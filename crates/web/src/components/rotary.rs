@@ -76,6 +76,7 @@ struct Drag {
 
 pub(crate) enum Msg {
     LearnChanged,
+    EditingChanged,
     SetGlobal(Global),
     Down(PointerEvent),
     Move(PointerEvent),
@@ -114,9 +115,15 @@ pub(crate) struct Rotary {
     /// Whether this is the control livemix is waiting to learn. Watched here
     /// rather than handed down, for the reason `Slider` gives.
     learning: bool,
+    /// **Whether this knob's *range* is being edited**, in which case the knob
+    /// itself does not turn: range editing is a mode and the control under it
+    /// goes inert. Watched here for the same reason `learning` is -- the state
+    /// is the desk's and changes without this component's props moving.
+    editing: bool,
     global: Global,
     _global_handle: ContextHandle<Global>,
     _midi_learn: Listener<()>,
+    _range_edit: Listener<()>,
     knob: Knob<i32>,
     drag: Option<Drag>,
     l10n: L10n,
@@ -145,11 +152,16 @@ impl Component for Rotary {
         let _midi_learn = global.on_midi_learn(link.callback(|()| Msg::LearnChanged));
         let learning = learning(&global, ctx.props().address);
 
+        let _range_edit = global.on_midi_range_edit(link.callback(|()| Msg::EditingChanged));
+        let editing = editing(&global, ctx.props().address);
+
         Self {
             learning,
+            editing,
             global,
             _global_handle,
             _midi_learn,
+            _range_edit,
             knob: Knob::new(ctx.props().value),
             drag: None,
             l10n,
@@ -180,8 +192,14 @@ impl Component for Rotary {
                 self.reread_learning(ctx)
             }
             Msg::LearnChanged => self.reread_learning(ctx),
+            Msg::EditingChanged => self.reread_editing(ctx),
+            // **Inert while its own range is being edited.** Editing a range is
+            // a mode, and the whole reason it can be a mode is that the control
+            // stops competing for the gesture -- which is what makes the target
+            // the size of the knob rather than the three pixels of a strip
+            // drawn under it. See `components::range_strip`.
             Msg::Down(event) => {
-                if ctx.props().disabled {
+                if ctx.props().disabled || self.editing {
                     return false;
                 }
 
@@ -233,15 +251,17 @@ impl Component for Rotary {
                 self.drag = None;
                 true
             }
+            // The wheel and the double-click go the same way as the drag while
+            // the range is being edited; see `Msg::Down`.
             Msg::Set(value) => {
-                if ctx.props().disabled {
+                if ctx.props().disabled || self.editing {
                     return false;
                 }
 
                 self.set(ctx, value)
             }
             Msg::Reset => {
-                if ctx.props().disabled {
+                if ctx.props().disabled || self.editing {
                     return false;
                 }
 
@@ -364,7 +384,14 @@ impl Component for Rotary {
                 <span class="rotary-bubble">{readout}</span>
 
                 if let Some(address) = props.address {
-                    <RangeStrip {address} min={props.min} max={props.max} />
+                    // Round, and told the sweep the indicator above uses so the
+                    // arc marks the positions the knob actually reaches.
+                    <RangeStrip
+                        {address}
+                        min={props.min}
+                        max={props.max}
+                        sweep={SWEEP_DEG}
+                    />
                 }
             </rotary>
         }
@@ -374,6 +401,19 @@ impl Component for Rotary {
 impl Rotary {
     /// Re-read whether this is the control being learned, reporting whether the
     /// answer moved.
+    /// Re-read whether this knob's range is being edited, reporting whether the
+    /// answer moved.
+    fn reread_editing(&mut self, ctx: &Context<Self>) -> bool {
+        let editing = editing(&self.global, ctx.props().address);
+
+        if self.editing == editing {
+            return false;
+        }
+
+        self.editing = editing;
+        true
+    }
+
     fn reread_learning(&mut self, ctx: &Context<Self>) -> bool {
         let learning = learning(&self.global, ctx.props().address);
 
@@ -483,4 +523,10 @@ mod tests {
 /// knob with no address is never it, there being nothing to compare.
 fn learning(global: &Global, address: Option<ControlAddress>) -> bool {
     address.is_some() && *global.midi_learn().borrow() == address
+}
+
+/// Whether this control's range is the one open for editing, in which case the
+/// control itself does not take a gesture; see `components::range_strip`.
+fn editing(global: &Global, address: Option<ControlAddress>) -> bool {
+    address.is_some() && *global.midi_range_edit().borrow() == address
 }
