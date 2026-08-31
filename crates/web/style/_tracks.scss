@@ -838,9 +838,22 @@ span.tracks-name {
 // Invisible until the pointer is on it — a take is read for its waveform, and
 // two permanent handles on every one of them would be furniture over the thing
 // being read.
+// **Every control point on a take lives in a band across its top**, and the rest
+// of the take is for moving it.
+//
+// Three separately written elements each claimed `top: 0; bottom: 0; z-index: 2`
+// over the same take: the edge, the fade and the crossing. The head fade and the
+// left edge were the *same* six-pixel rectangle at the same corner -- exactly so
+// while a fade is zero-length, its width being a `min-width` -- so which one a
+// press got was DOM order, with nothing on screen to say. And the crossing
+// claimed its whole overlap, so a take mostly covered by one could not be picked
+// up at all.
+$take-band: 10px;
+
 .tracks-edge {
     position: absolute;
-    top: 0;
+    // Below the band, so resizing and shaping do not fight over one corner.
+    top: $take-band;
     bottom: 0;
     width: 6px;
     z-index: 2;
@@ -888,7 +901,9 @@ span.tracks-name {
     top: 0;
     bottom: 0;
     min-width: 6px;
-    cursor: ew-resize;
+    // The level it draws is the whole height; only the grip is in the band, and
+    // only the grip takes a press. See `.tracks-fade-grip`.
+    pointer-events: none;
     z-index: 2;
 
     svg {
@@ -905,14 +920,21 @@ span.tracks-name {
         vector-effect: non-scaling-stroke;
     }
 
-    // The corner a hand reaches for, at the end the fade belongs to.
+    // The corner a hand reaches for, at the end the fade belongs to, and the
+    // only part of the fade that answers the pointer.
     .tracks-fade-grip {
         position: absolute;
         top: 0;
-        width: 6px;
-        height: 6px;
+        width: 8px;
+        height: $take-band;
         background: $link-color;
         opacity: 0.5;
+        pointer-events: auto;
+        cursor: ew-resize;
+
+        &:hover {
+            opacity: 1;
+        }
     }
 
     &:not(.tracks-fade-tail) .tracks-fade-grip {
@@ -937,8 +959,17 @@ span.tracks-name {
     position: absolute;
     top: 0;
     bottom: 0;
-    cursor: ew-resize;
     z-index: 2;
+
+    // **The wash and the lines are a reading, not a handle.** It no longer
+    // carries the press that drags the seam -- that is on the grip -- so a
+    // pointerdown here is not stopped and bubbles to the take, and a take mostly
+    // covered by a crossfade can be picked up and moved again.
+    //
+    // Deliberately *not* `pointer-events: none`, which would have been the
+    // shorter way to say it: the shape menu is asked of the whole crossing and
+    // the browser suite opens it by right-clicking this box, so making it inert
+    // would take a covered feature with it.
 
     // The stretch it covers, marked lightly: the lines are the reading, and a
     // wash behind them is what says which stretch of the take they are about.
@@ -971,6 +1002,45 @@ span.tracks-name {
         background: rgba($link-color, 0.2);
     }
 }
+// **The mark that says a crossfade is coming**, drawn while the edge making it
+// is still under the hand. The wash of a real crossing, without its two level
+// lines: what the shape will be is not decided until the desk settles the
+// resize, and drawing a curve here would state a fact nobody has established.
+//
+// Striped rather than plain so it cannot be mistaken for a crossing that already
+// exists, which is the thing it is standing in for.
+.tracks-crossing-preview {
+    background: repeating-linear-gradient(
+        45deg,
+        rgba($link-color, 0.18) 0 6px,
+        transparent 6px 12px
+    );
+    pointer-events: none;
+}
+
+// The grip that drags one seam, in the band across the top of the take beside
+// the fade grips. One per seam, since a crossing is drawn per seam -- so a take
+// of three parts has two of these and each moves its own pair.
+//
+// Centred on the seam rather than at one end of it: the seam is the middle of
+// the overlap, and a grip at an edge would read as belonging to whichever part
+// it sat on.
+.tracks-seam-grip {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 8px;
+    height: $take-band;
+    background: $link-color;
+    opacity: 0.5;
+    cursor: ew-resize;
+
+    &:hover {
+        opacity: 1;
+    }
+}
+
 
 // **A toggle whose whole label is a glyph.**
 //

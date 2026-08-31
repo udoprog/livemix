@@ -2003,13 +2003,31 @@ impl Component for Tracks {
             // **Two takes become one, crossfading where they overlap.** Offered
             // on a selection of two on one lane; the desk refuses a pair that do
             // not reach each other, and says so by leaving them as they were.
+            // **Every take in the selection, joined onto the earliest of them.**
+            //
+            // Ordered by where they sit on the transport rather than by
+            // identifier: the desk gives the take that starts first the job of
+            // keeping its identity, so naming them in that order is naming the
+            // survivor each time. Each join is applied locally as it is made, so
+            // the next is judged against a take that has already grown.
+            //
+            // **Takes have to reach each other**, which is what makes this about
+            // a stack rather than about any selection: the desk refuses a join
+            // whose second take begins past the end of the first, and it is
+            // judged per request. A run that only just touches, joined in an
+            // order the wire reordered, can therefore have one of its joins
+            // refused -- see the note on request ordering in AGENTS.md. Stacked
+            // takes, which is what this is for, are unaffected.
             Msg::JoinSelected => {
                 let mut selected = self.selected.iter().copied().collect::<Vec<_>>();
-                selected.sort();
 
-                if let [first, second] = selected[..] {
-                    self.global
-                        .join_snippets(second, first, api::FadeShape::default());
+                selected.sort_by_key(|id| (self.global.snippet_span(*id).map(|(at, _)| at), *id));
+
+                if let [first, rest @ ..] = &selected[..] {
+                    for &next in rest {
+                        self.global
+                            .join_snippets(next, *first, api::FadeShape::default());
+                    }
                 }
 
                 self.menu = None;
@@ -2079,6 +2097,28 @@ impl Component for Tracks {
                 }
 
                 let Some(drag) = self.drag.take() else {
+                    // **A press on a take that never moved is a click, and a
+                    // click picks out just that take.**
+                    //
+                    // The press itself leaves a selection of several alone,
+                    // because that same press is how a whole selection is picked
+                    // up and carried; which of the two it was is only knowable
+                    // here, where whether the pointer went anywhere is known.
+                    // `self.drag` is set on the first move and nowhere else, so
+                    // its absence is the whole test.
+                    //
+                    // A right-click never reaches this -- the take's
+                    // `onpointerdown` returns early on `e.button() != 0` -- which
+                    // is what keeps a menu opened over a selection from clearing
+                    // the selection it is about to offer a crossfade between.
+                    if let Some(Gesture::Take { snippet, .. }) = pressed
+                        && self.selected.len() > 1
+                    {
+                        self.selected.clear();
+                        self.selected.insert(snippet);
+                        return true;
+                    }
+
                     return band.is_some();
                 };
 
@@ -4180,6 +4220,13 @@ impl Tracks {
                         }
                     })}
                 }
+                // **What the drop will do, while it is still a drag.** Growing
+                // a take into its neighbour crossfades them; moving one onto
+                // another stacks them. Two outcomes from one overlap, decided by
+                // the desk on release -- and the browser drew neither, so an
+                // overlap made by growing looked exactly like a stack right up
+                // until it was not one.
+                {self.crossing_preview(snippet, track)}
                 // What the level does across each seam, drawn over the parts it
                 // joins; see `Tracks::crossing`.
                 {for snippet.crossings().map(|(at, from, to)| {
@@ -4202,6 +4249,63 @@ impl Tracks {
                 }
             </section>
         }
+    }
+
+    /// **Where a crossfade is about to be made**, marked while the edge that
+    /// makes it is still being pulled.
+    ///
+    /// Only for a take whose own edge is under the hand. A take *moved* onto
+    /// another stacks, deliberately -- `Msg::Released` says why -- so marking an
+    /// overlap made that way would promise the opposite of what the drop does.
+    ///
+    /// The reach tested here is the desk's own: any take on this lane, not being
+    /// recorded, whose span meets this one's. Answered from the browser's copy of
+    /// the lane, which the resize has been editing frame by frame, so what is
+    /// marked is what the release will ask for. See
+    /// `SharedState::settle_crossings`, which is what decides it for real.
+    fn crossing_preview(&self, snippet: &Snippet, track: &Track) -> Html {
+        let dragging = matches!(
+            self.pressed,
+            Some(Gesture::Edge { snippet: id, .. }) if id == snippet.id
+        );
+
+        if !dragging {
+            return Html::default();
+        }
+
+        let at = snippet.at;
+        let end = at.saturating_add(snippet.len());
+        let take = snippet.len().max(1) as f64;
+
+        let marks = track
+            .snippets
+            .values()
+            .filter(|other| other.id != snippet.id && !other.recording)
+            .filter_map(|other| {
+                let start = other.at;
+                let stop = other.at.saturating_add(other.len());
+
+                if start >= end || at >= stop {
+                    return None;
+                }
+
+                let from = start.max(at).saturating_sub(at);
+                let to = stop.min(end).saturating_sub(at);
+
+                let left = from as f64 / take * 100.0;
+                let width = to.saturating_sub(from) as f64 / take * 100.0;
+
+                Some(html! {
+                    <span
+                        class="tracks-crossing tracks-crossing-preview"
+                        data-test="crossing-preview"
+                        style={format!("left: {left:.4}%; width: {width:.4}%")}
+                    />
+                })
+            })
+            .collect::<Html>();
+
+        marks
     }
 
     /// **What the level does across one seam**, drawn over the two parts it
@@ -4257,10 +4361,23 @@ impl Tracks {
         let left = from as f64 / take * 100.0;
         let width = (to.saturating_sub(from)) as f64 / take * 100.0;
 
-        // The press that drags the seam. It is the *later* part that moves, the
-        // earlier one being where the take begins.
-        let ondragstart = link.callback(move |e: PointerEvent| {
+        // **The press that drags the seam, and it is on the grip alone.** The
+        // whole overlap used to carry it, so a crossfade was a resize handle laid
+        // over the take at full height -- a take that is mostly crossfade could
+        // not be picked up at all. The box keeps its wash, which is the reading,
+        // and its menu; what moved is where the drag starts.
+        //
+        // It is the *later* part that moves, the earlier one being where the
+        // take begins.
+        let ongrip = link.callback(move |e: PointerEvent| {
             e.stop_propagation();
+
+            // Captured for the reason the fade grip is: a grip is small, and
+            // dragging one means leaving it on the first move.
+            if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
+                let _ = target.set_pointer_capture(e.pointer_id());
+            }
+
             Msg::GrabSeam(snippet_id, at)
         });
 
@@ -4281,13 +4398,18 @@ impl Tracks {
                 data-part={at.to_string()}
                 data-shape={shape.key()}
                 style={format!("left: {left:.4}%; width: {width:.4}%")}
-                onpointerdown={ondragstart}
                 oncontextmenu={onmenu}
             >
                 <svg viewBox="0 0 100 100" preserveAspectRatio="none">
                     <polyline class="tracks-crossing-out" points={line(false)} />
                     <polyline class="tracks-crossing-in" points={line(true)} />
                 </svg>
+                <span
+                    class="tracks-seam-grip"
+                    data-test="take-seam"
+                    data-part={at.to_string()}
+                    onpointerdown={ongrip}
+                />
             </span>
         }
     }
@@ -4970,10 +5092,13 @@ impl Tracks {
         let mismatch = widths.and_then(|_| self.mismatch(track, snippet));
 
         // A crossfade is between a pair, so the join is offered where exactly
-        // two are picked and this is one of them. Taking one apart is offered on
-        // a take that has more than one part -- which is what being a crossfade
-        // *is*.
-        let joinable = self.selected.len() == 2 && self.selected.contains(&snippet_id);
+        // than one is picked and this is one of them. A crossfade is no longer
+        // between a pair: the desk chains every part of the take it consumes onto
+        // the one keeping its identity and sorts them by where they start, so
+        // three takes is a take of three parts with two seams and needs no case
+        // of its own. Taking one apart is offered on a take that has more than
+        // one part -- which is what being a crossfade *is*.
+        let joinable = self.selected.len() > 1 && self.selected.contains(&snippet_id);
         let faded = snippet.is_faded();
 
         // Named for the case rather than the setting: the two widths decide which
