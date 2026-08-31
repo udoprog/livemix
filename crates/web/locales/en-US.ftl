@@ -379,7 +379,7 @@ control-midi-range-done = Done
 control-midi-range-done-hint = Stop editing the range and give the wheel back to the control.
 # The strip itself, in the two states it has.
 midi-range-hint = How much of this control a MIDI mapping reaches. Right-click the control and choose Edit range to change it.
-midi-range-editing-hint = Scroll either half to move that end, drag with the middle button to slide the whole range, and click anywhere else when you are done.
+midi-range-editing-hint = Scroll to open or close the range, drag to slide it along the travel, and click anywhere else when you are done.
 control-midi-mappings = { $count ->
     [one] Mapping
    *[other] { $count } mappings

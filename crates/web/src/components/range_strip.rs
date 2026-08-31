@@ -45,11 +45,36 @@ use crate::Global;
 use crate::components::{ControlAddress, ControlAddressExt, midi_mappings};
 use crate::l10n::L10n;
 use crate::state::{Change, Listener};
+use crate::wheel::Notch;
 
 /// The smallest a range is allowed to get, in the control's own steps. A range
 /// collapsed to nothing is a mapping that cannot move anything, which reads as
 /// a broken mapping rather than as a narrow one.
 const MIN_SPAN: i32 = 1;
+
+/// **How far one turn of the wheel moves a range's ends.**
+///
+/// Not the control's own notch, which is what this used. A trim's notch is ten
+/// of a four-hundred-and-eighty-step travel, and both ends moving ten is about
+/// eleven degrees of a knob's two-hundred-and-seventy-degree sweep -- a couple of
+/// pixels of arc on a knob drawn at twenty-three, with nothing printing the ends.
+/// One turn looked like nothing happening, which is a control that reads as
+/// broken rather than as fine.
+///
+/// A share of the travel instead, so a turn is the same visible amount on any
+/// control however it is counted. The control's own notch is the *floor*, since
+/// a share smaller than the smallest move a position can make would be a turn
+/// that genuinely does nothing; and the fine pass is that notch, which is where
+/// the old behaviour lives on for somebody who wants it.
+pub(crate) fn range_notch(address: ControlAddress, span: (i32, i32)) -> Notch {
+    /// How many turns it takes to close a whole travel.
+    const TURNS: i32 = 24;
+
+    let own = address.notch();
+    let share = span.1.saturating_sub(span.0) / TURNS;
+
+    Notch::new(share.max(own.coarse()))
+}
 
 /// **Grow or shrink every range on one control, about its own middle.**
 ///
@@ -466,9 +491,10 @@ impl Component for RangeStrip {
             return Html::default();
         }
 
-        // The same notch the control itself takes, so dragging the range and
-        // dragging the control cover the same ground per turn of the wheel.
-        let notch = props.address.notch();
+        // **A share of the travel, not the control's own notch.** A notch is
+        // tuned to moving a control, and moving a *range* by it was a couple of
+        // pixels of arc; see `range_notch`.
+        let notch = range_notch(props.address, span);
         let vertical = props.vertical;
         let armed = self.armed;
 

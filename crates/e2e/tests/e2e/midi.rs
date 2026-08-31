@@ -317,6 +317,46 @@ pub async fn a_knobs_range_is_edited_on_a_ring_around_it(
         dial.width
     );
 
+    // **And the ring does not fade with the knob.**
+    //
+    // The dial's face fades toward its detent, and the ring is mounted inside the
+    // dial -- which is what keeps it square, and is why it cannot simply be moved
+    // out. An `opacity` below 1 makes a compositing group, so everything inside
+    // fades with it: a knob at rest drew its ring, and the yellow that says a
+    // range is being edited, at 45%. Blue there is the desk saying something, and
+    // it should not dim because a knob happens to be near its detent.
+    //
+    // So the fade moved onto `.rotary-dial::before` instead. Asked of the *dial*,
+    // because opacity does not inherit -- the ring's own value is 1 either way,
+    // and asking it would pass against the bug. Two facts, since the second alone
+    // is also green if somebody deletes the fade outright: the face still fades,
+    // and the dial as a whole does not.
+    let dial = driver.find_one_by(MENU_TRIM_DIAL).await?;
+
+    // Defaults chosen so that a value which will not parse fails its check
+    // rather than sailing through it.
+    let face = driver
+        .computed(&dial, "::before", "opacity")
+        .await?
+        .parse::<f64>()
+        .unwrap_or(1.0);
+
+    let whole = driver
+        .computed(&dial, "", "opacity")
+        .await?
+        .parse::<f64>()
+        .unwrap_or(0.0);
+
+    ensure!(
+        face < 0.99,
+        "the knob's face is not fading at all ({face}), so this says nothing about the ring"
+    );
+
+    ensure!(
+        whole > 0.99,
+        "the dial fades as a whole ({whole}), so the ring inside it fades along with the knob"
+    );
+
     // **And the wheel over the dial edits the range rather than escaping.**
     //
     // This is the fault the shape hid. The knob went *inert* while a range was

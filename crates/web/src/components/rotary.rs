@@ -327,7 +327,13 @@ impl Component for Rotary {
         });
 
         let onwheel = {
+            // Two different questions, so two different notches: how far a turn
+            // moves the knob, and how far it opens or closes a range. See
+            // `range_strip::range_notch`.
             let notch = Notch::new(props.step);
+            let range_notch = props.address.map(|address| {
+                crate::components::range_strip::range_notch(address, (props.min, props.max))
+            });
 
             // **The knob answers for its own range**, rather than going inert and
             // hoping the ring gets the event instead.
@@ -347,12 +353,12 @@ impl Component for Rotary {
             let span = (props.min, props.max);
 
             link.batch_callback(move |event: WheelEvent| {
-                let steps = notch.steps(&event)?;
-
                 if editing {
+                    let steps = range_notch?.steps(&event)?;
                     return address.map(|address| Msg::ResizeRange(address, span, steps));
                 }
 
+                let steps = notch.steps(&event)?;
                 Some(Msg::Set(value.saturating_add(steps)))
             })
         };

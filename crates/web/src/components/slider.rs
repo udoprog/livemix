@@ -733,11 +733,28 @@ impl Component for Slider {
                     return false;
                 };
 
+                let span = (props.min, props.max);
+
+                // **Scaled to the range's notch, not the fader's own.** A step
+                // tuned to moving a fader is a sliver of the travel when it is
+                // opening and closing a range instead; see
+                // `range_strip::range_notch`. Both the wheel and the keys send
+                // this message carrying the fader's own step, so the scaling is
+                // here rather than said twice at the two senders.
+                //
+                // Floored at one, so a fader whose step is already the coarser
+                // of the two moves by it rather than by nothing.
+                let own = props.notch.coarse().max(1);
+
+                let scale = (crate::components::range_strip::range_notch(address, span).coarse()
+                    / own)
+                    .max(1);
+
                 crate::components::range_strip::resize(
                     &self.global,
                     address,
-                    (props.min, props.max),
-                    steps,
+                    span,
+                    steps.saturating_mul(scale),
                 );
 
                 return false;

@@ -84,6 +84,29 @@
     aspect-ratio: 1;
     max-width: 100%;
     border-radius: 50%;
+}
+
+// **The dial's own face, on a layer with nothing under it.**
+//
+// The gradients and the fade were on `.rotary-dial` itself, and an `opacity`
+// below one makes a compositing group: nothing inside can be drawn brighter than
+// the group. The range ring lives inside the dial -- which is what makes it
+// square, the dial being the only square box here -- so it faded with the knob,
+// and so did the yellow ring that says a range is being edited. Blue on this
+// desk means the desk is telling you something, and it should not dim because a
+// knob happens to be sitting at its detent.
+//
+// Taking the ring *out* of the dial would fix the fade and bring back the
+// ellipse, the rotary around it being a column. So the fade moves instead, onto
+// a layer that has no descendants to take with it. A positioned `::before` is
+// first in tree order, so it paints under the pointer and the ring without a
+// `z-index`, and the dial is left an ordinary opaque box that traps nothing.
+.rotary-dial::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+
     background:
         radial-gradient(
             closest-side,
@@ -98,6 +121,7 @@
             var(--rotary-color) 315deg,
             $sunken-deep-color 315deg
         );
+
     // The ring is only as bright as the knob is far from its detent, so a
     // centred knob is a plain dial and a maxed one glows.
     opacity: calc(0.45 + (var(--rotary-level, 0) * 0.55));
@@ -124,6 +148,13 @@
     background: $text-color;
     transform-origin: 50% 147%;
     transform: rotate(var(--rotary-turn, 0deg));
+
+    // **Its own copy of the dial's fade**, now that the dial does not carry one.
+    // The indicator faded because it was inside the opacity; keeping it means
+    // the knob looks exactly as it did and the single thing that changed is that
+    // the range ring no longer dims. `--rotary-level` is set on the dial and
+    // custom properties inherit, so this is the same number the face uses.
+    opacity: calc(0.45 + (var(--rotary-level, 0) * 0.55));
 }
 
 .rotary-label {

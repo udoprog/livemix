@@ -747,6 +747,38 @@ impl TestDriver {
         Ok(())
     }
 
+    /// **What the browser settled on, rather than what a rule says.**
+    ///
+    /// A stylesheet is the one thing here with no gate on it: a rule can be
+    /// written, applied, and still mean something else once the layout has had
+    /// it. This asks the browser what it actually computed, which is the only
+    /// answer that stands. `pseudo` is empty for the element itself.
+    pub async fn computed(
+        &self,
+        element: &TestElement,
+        pseudo: &str,
+        property: &str,
+    ) -> Result<String> {
+        tracing::trace!(pseudo, property, "Asking what a property computed to");
+
+        let script = "return getComputedStyle(arguments[0], arguments[1] || null) \
+             .getPropertyValue(arguments[2]);";
+
+        let value = self
+            .inner
+            .execute(
+                script,
+                vec![
+                    element.inner.to_json()?,
+                    serde_json::json!(pseudo),
+                    serde_json::json!(property),
+                ],
+            )
+            .await?;
+
+        Ok(value.json().as_str().unwrap_or_default().trim().to_string())
+    }
+
     /// Press the middle button over an element.
     pub async fn middle_click(&self, element: &TestElement) -> Result<()> {
         tracing::trace!("Middle-clicking an element");
