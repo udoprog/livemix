@@ -1719,8 +1719,6 @@ logs-folder-hint = Show the log files in a file browser, on the machine the serv
 ##
 ## Two halves: what every source is doing now, and every message it has sent.
 
-midi-monitor-hint = Every MIDI message this desk is listening to, and what each source is doing now.
-midi-monitor-hint-detail = Grouped by the source it came from. The table is where each control stands; the list under it is the messages themselves, as they arrived. A knob that does nothing here is a knob livemix is not hearing at all, which is a different fault from one nothing is mapped to. A controller is here because it owns the port it is heard on. An ordinary MIDI channel is here once somebody watches it, from Watch MIDI on the channel's own strip; until then its traffic is mixed and none of it reaches this window. A watched channel is read as bytes, having no controller to say what its numbers mean.
 # The device list at the head of the traffic window. What is *there*, as
 # against the traffic below it, which is what has *arrived*.
 # The one control for naming a device, used by the settings page and by the
@@ -1735,12 +1733,10 @@ midi-add-device-none = Everything this machine offers is already named here. A d
 midi-devices-title = Listening to
 midi-devices-none = Nothing to listen to yet. Join a MIDI input to a controller, or watch a MIDI channel from its strip.
 midi-devices-detach-hint = Stop watching this channel
-midi-devices-listening = Listening, and something has arrived
-midi-devices-silent-port = Patched, and nothing has arrived yet
+midi-devices-listening = Listening
 midi-devices-unplugged = Its rule names hardware that is not plugged in
 midi-devices-linked = Fed from another machine over a link
 
-midi-monitor-silent = No controller has sent anything yet. A message is read by the controllers the port it arrived on is joined to and by nothing else, so a MIDI input joined to none is never shown here however busy it is. An ordinary MIDI channel is played into the mix and is read off its own strip's meter.
 midi-monitor-no-controls = Heard from, but nothing that names a control.
 midi-monitor-empty = No messages from this device yet.
 midi-monitor-empty-all = Nothing is being kept. Whatever arrives next will appear here.
@@ -1752,6 +1748,8 @@ midi-monitor-clear = Clear log
 midi-monitor-clear-hint = Throw away every message kept so far, on the desk and in every window watching it. Where the controls are is left alone, which is a different question and has a press of its own on each controller.
 midi-monitor-all = All devices
 midi-monitor-all-hint = Stop narrowing the list to one device
+midi-monitor-logging = Logging
+midi-monitor-logging-hint = Whether the desk writes down what crosses its control ports at all. Switched off, this window stays empty and nothing is kept, on this machine and in every window watching it. Follow beside it is a different question: that one only stops the list scrolling.
 midi-monitor-follow = Follow
 midi-monitor-follow-hint = Stay at the foot of the list as messages arrive. Scrolling away stops it; scrolling back to the bottom starts it again.
 midi-monitor-system = System message { $status }

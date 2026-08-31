@@ -63,10 +63,11 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::midi_devices::{self};
-use crate::components::{Note, controllers, mcu};
+use crate::components::{controllers, mcu};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::Ticker;
+use api::ValueExt;
 
 /// **A stable word for one source**, which is what a browser test finds a row
 /// by and what a key is built from. Not what a person reads: that is the port's
@@ -101,6 +102,7 @@ pub(crate) enum Msg {
     Clear,
     Cleared(api::ClearMidiMonitorResponse),
     ToggleRaw,
+    ToggleLogging,
     ClearState(api::MidiSubject),
     Detach(api::PortId),
     SetFollow(bool),
@@ -163,9 +165,14 @@ impl Component for MidiMonitor {
             global.on_config(
                 ctx.link()
                     .callback(|change: Change<api::ConfigKey>| match &change {
+                        // And the switch that says whether the desk is writing
+                        // any of this down, which is drawn on this window's own
+                        // bar: without it the press would change the setting and
+                        // nothing here would redraw to say so.
                         Change::One(key)
                             if api::Controller::id_of(key).is_none()
-                                && api::MidiWatch::port_of(key).is_none() =>
+                                && api::MidiWatch::port_of(key).is_none()
+                                && *key != api::ConfigKey::field(api::ConfigField::MidiLog) =>
                         {
                             Msg::Ignore
                         }
@@ -292,6 +299,22 @@ impl Component for MidiMonitor {
                 self.raw = !self.raw;
                 true
             }
+            // **Written to the desk, not held here.** What it switches off is the
+            // desk's own writing-down -- one ring on the server that every
+            // browser reads -- so a per-window flag would say off while the desk
+            // went on filling it. See `SharedState::midi_logging`.
+            Msg::ToggleLogging => {
+                let key = api::ConfigKey::field(api::ConfigField::MidiLog);
+                let logging = self.logging();
+
+                self.global.set_config(
+                    key,
+                    api::Value::i64(i64::from(!logging)),
+                    api::ConfigScope::Global,
+                );
+
+                false
+            }
             Msg::SetFollow(follow) => {
                 if self.follow == follow {
                     return false;
@@ -363,18 +386,14 @@ impl Component for MidiMonitor {
             .filter(|source| self.only.is_none_or(|only| source.subject == only))
             .collect::<Vec<_>>();
 
-        let sources = if listed.is_empty() {
-            html! {
-                <p class="config-empty" data-test="midi-monitor-silent">
-                    {self.l10n.text("midi-monitor-silent")}
-                </p>
-            }
-        } else {
-            listed
-                .into_iter()
-                .map(|source| self.source(ctx, source, now, named))
-                .collect()
-        };
+        // **Empty when nothing has been heard, and it says so by being empty.**
+        // What stood here was three sentences explaining what the window listens
+        // to, which the list of devices above already answers -- and it stood
+        // where the rows go, so it was read once and in the way ever after.
+        let sources = listed
+            .into_iter()
+            .map(|source| self.source(ctx, source, now, named))
+            .collect::<Html>();
 
         let shown = self
             .events
@@ -432,12 +451,6 @@ impl Component for MidiMonitor {
 
         html! {
             <div class="rows midi-monitor-page">
-                <Note
-                    test="midi-monitor-hint"
-                    text={self.l10n.text("midi-monitor-hint")}
-                    detail={self.l10n.text("midi-monitor-hint-detail")}
-                />
-
                 {self.device_list(ctx)}
 
                 <div class="midi-sources" data-test="midi-sources">
@@ -503,6 +516,22 @@ impl Component for MidiMonitor {
                         onclick={link.callback(|_: MouseEvent| Msg::Clear)}
                     >
                         {self.l10n.text("midi-monitor-clear")}
+                    </button>
+
+                    // **Stop writing them down at all.** Distinct from Follow
+                    // beside it, which only stops the list scrolling: this stops
+                    // the desk keeping anything, which is what somebody wants
+                    // when a surface is chattering and they are reading
+                    // something else.
+                    <button
+                        type="button"
+                        class={classes!("form-toggle", self.logging().then_some("active"))}
+                        data-test="midi-monitor-logging"
+                        aria-pressed={self.logging().to_string()}
+                        title={self.l10n.text("midi-monitor-logging-hint")}
+                        onclick={link.callback(|_: MouseEvent| Msg::ToggleLogging)}
+                    >
+                        {self.l10n.text("midi-monitor-logging")}
                     </button>
 
                     <button
@@ -776,6 +805,12 @@ impl MidiMonitor {
                 // for a rule to match, because what feeds it comes over a link
                 // (see `api::Subscription::local`), so reading it as unplugged
                 // would report a fault where there is a working arrangement.
+                // **A port that is listening says so, and nothing more.** It used
+                // to say whether anything had arrived as well, which the rows and
+                // the log beneath it both already answer -- twice over, and in
+                // more detail than a sentence on a row can. `data-state` keeps
+                // the distinction for the stylesheet and the suite, since that
+                // costs nothing and is not prose anybody reads.
                 let (state, hint) = if rules.is_empty() {
                     ("linked", "midi-devices-linked")
                 } else if !rules
@@ -786,7 +821,7 @@ impl MidiMonitor {
                 } else if heard {
                     ("listening", "midi-devices-listening")
                 } else {
-                    ("silent", "midi-devices-silent-port")
+                    ("silent", "midi-devices-listening")
                 };
 
                 // **A watch is let go of from the list that says it is held.**
@@ -955,6 +990,17 @@ impl MidiMonitor {
     }
 
     /// One message, as it arrived.
+    /// Whether the desk is writing down what crosses its control ports. Absent
+    /// means yes, which is what every desk did before the switch existed.
+    fn logging(&self) -> bool {
+        self.global
+            .configs()
+            .borrow()
+            .get(&api::ConfigKey::field(api::ConfigField::MidiLog))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(true)
+    }
+
     fn line(&self, event: &api::MidiEvent, named: &[api::ControllerId]) -> Html {
         // **What the controller meant, where somebody has said what language it
         // is speaking.** A message the vocabulary has not got falls through to

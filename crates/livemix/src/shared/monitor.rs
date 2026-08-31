@@ -21,7 +21,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use api::{MidiControl, MidiMessage, MidiSubject, PortId};
+use api::{MidiControl, MidiMessage, MidiSubject, PortId, ValueExt};
 
 use super::SharedState;
 
@@ -88,6 +88,19 @@ impl SharedState<'_> {
     /// port, and messages are already buffered per channel in
     /// `PortChannel::events`.
     pub(crate) fn note_midi(&self, subject: MidiSubject, port: PortId, data: &[u8]) {
+        // **Switched off, and switched off here.** The whole cost of the monitor
+        // is on this path -- a lock and a copy of every message, on the audio
+        // thread -- so the switch has to be in front of it rather than in the
+        // browser, which would go on paying for a window nobody has open. Asked
+        // before anything else for that reason.
+        //
+        // Desk-wide because the thing it governs is: the log is one ring on the
+        // server that every browser reads, so a per-browser switch would be one
+        // person's window claiming to be off while the desk went on filling it.
+        if !self.midi_logging() {
+            return;
+        }
+
         let at = now_ms();
         let mut monitor = self.inner_monitor().lock();
 
@@ -143,6 +156,18 @@ impl SharedState<'_> {
                 },
             );
         }
+    }
+
+    /// **Whether the desk is writing down what crosses its control ports.**
+    ///
+    /// Absent means yes, so a desk that has never been told reads as one that is
+    /// logging -- which is what every desk did before the switch existed.
+    pub(crate) fn midi_logging(&self) -> bool {
+        self.config()
+            .lock()
+            .get(&api::ConfigKey::field(api::ConfigField::MidiLog))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(true)
     }
 
     /// Forget everything one control port ever said.

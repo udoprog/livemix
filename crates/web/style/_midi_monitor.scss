@@ -22,44 +22,19 @@
     grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
     gap: $padding;
 
-    // Bounded, and scrolls within itself. A surface that has swept every
-    // controller it has is a hundred rows, and a table that pushed the message
-    // list off the bottom of the window would cost the half of the window that
-    // says *why*.
+    // **The live half, and it is the half that takes the room.** A surface that
+    // has swept every controller it has is a hundred rows, and this used to be
+    // held to 40% of the page so that those rows could not push the message list
+    // off the bottom of the window.
     //
-    // **The percentage is of the page's height, and that is why the page has
-    // one.** `.midi-monitor-page` is `height: 100%` against a `.window-body`
-    // that flex gives a definite height, so this resolves; a max-height in
-    // percent against an indefinite parent is not an error and not a cap, it is
-    // silently nothing, and the table would grow until it owned the window.
-    max-height: 40%;
+    // The log's own cap does that job now, so the two have swapped: this grows
+    // into whatever the log does not take, and scrolls inside itself when the
+    // rows outrun even that. Which also settles the older hazard the 40% needed
+    // a `flex-shrink: 0` to answer -- there is no longer anything below it that
+    // grows, so there is nothing to be compressed by.
+    flex: 1 1 auto;
+    min-height: 0;
     overflow: auto;
-
-    // **A cap is not a floor, and this needed both.** With only the cap, the
-    // table is an ordinary flex item in a column and keeps the default
-    // `flex-shrink: 1`, so the log below it -- which is `flex: 1 1 auto` and
-    // grows with what has arrived -- compressed it toward nothing. The rows
-    // were still there; there was no height left to draw them in. What a person
-    // saw was the live half quietly vanishing as traffic came in, which is
-    // exactly when they are watching it.
-    //
-    // `flex-shrink: 0` with `flex-basis: auto` is the whole fix: the table is as
-    // tall as its rows until it reaches the cap, then it is the cap and scrolls
-    // inside itself, and nothing below it can take that back. It is *not* a
-    // second fixed height -- see `.midi-log` for what a cap added against a
-    // growth complaint cost the last time.
-    flex-shrink: 0;
-    flex-basis: auto;
-}
-
-// **The sentence that stands in for the table spans it.** When nothing has been
-// heard there are no cards, and the note saying so is still a child of the grid
-// -- so without this it is laid into the first 16rem column and wraps into a
-// narrow stack of four lines with the rest of the window empty beside it, which
-// reads as a broken card rather than as a sentence. It is prose, and prose gets
-// the width of the thing it is standing in for.
-.midi-sources > .config-empty {
-    grid-column: 1 / -1;
 }
 
 .midi-source {
@@ -204,25 +179,26 @@
 // the reason `.logs-list` is one: what is in it is read rather than acted on,
 // and its foot is a place the window keeps returning to.
 .midi-log {
-    // **The three that make it fill and scroll, and no fourth.** `max-height:
-    // 24rem` stood here for a while, added when the window's growth was read as
-    // an unbounded collection. It was not one: the log is ringed at both ends
-    // (`KEEP_EVENTS`, server and frontend, deliberately matched), and the frame
-    // around it already bounds it — `.window-body` is `flex: 1 1 auto` with
-    // `min-height: 0`, so `.midi-monitor-page`'s `height: 100%` resolves and
-    // this fills what is left of it.
+    // **Capped, and the table above takes what the cap gives back.**
     //
-    // What the cap actually did was stop the fill at 24rem and leave the rest
-    // of the window empty under the list, which is the dead band you could see
-    // below the box on anything taller than about 640px. A list that ends
-    // two-thirds of the way down a window reads as one that failed to load, and
-    // on a short window the cap did nothing at all — so it was invisible
-    // exactly where it was tested and wrong everywhere else.
+    // A cap stood here once and was removed, correctly at the time: with the log
+    // as the only `flex: 1 1 auto` in the column, stopping it at 24rem left the
+    // rest of the window empty underneath — a dead band on anything taller than
+    // about 640px, and nothing at all on a short one, so it was invisible
+    // exactly where it was tested.
     //
-    // `.logs-list` is these same three rules and holds its shape at full
-    // length; this is that, and the fourth line is what it must not have.
-    flex: 1 1 auto;
+    // What was missing was somewhere for the freed height to go. The log is
+    // ringed at both ends (`KEEP_EVENTS`, server and frontend, deliberately
+    // matched) so it is bounded either way; what a cap is for is keeping the
+    // live half of the window — the table of where each control stands — from
+    // being pushed down by traffic. So the two swap roles: the log takes what it
+    // needs up to the cap, and `.midi-sources` above is what grows.
+    //
+    // Check both ends when touching this. The previous attempt was right on a
+    // short window and wrong on a tall one.
+    flex: 0 1 auto;
     min-height: 0;
+    max-height: 24rem;
     overflow: auto;
 
     background: $sunken-color;

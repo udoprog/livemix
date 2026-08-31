@@ -128,6 +128,7 @@ fields! {
     Window = "window",
     Surface = "surface",
     MidiBinding = "midi-binding",
+    MidiLog = "midi-log",
     Peer = "peer",
     Peers = "peers",
     Shared = "shared",

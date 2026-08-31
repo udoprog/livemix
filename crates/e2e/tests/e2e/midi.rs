@@ -938,7 +938,6 @@ const SOURCE_CLEAR: &str = "[data-test='midi-source-clear']";
 const SOURCE_ONLY: &str = "[data-test='midi-source-only']";
 const CONTROL: &str = "[data-test='midi-control']";
 const LINE: &str = "[data-test='midi-line']";
-const SILENT: &str = "[data-test='midi-monitor-silent']";
 const ALL: &str = "[data-test='midi-monitor-all']";
 const CLEAR: &str = "[data-test='midi-monitor-clear']";
 const RAW: &str = "[data-test='midi-monitor-raw']";
@@ -1024,7 +1023,9 @@ pub async fn the_traffic_window_says_when_nothing_has_been_heard(
     driver.open_window(TRAFFIC_ENTRY).await?;
     driver.wait_count(TRAFFIC_WINDOW, 1).await?;
 
-    driver.wait_count(SILENT, 1).await?;
+    // Nothing has been heard, and the window says so by being empty. There was a
+    // paragraph here explaining what the window listens to; it stood where the
+    // rows go, so it was read once and in the way ever after.
     driver.wait_count(SOURCE, 0).await?;
     driver.wait_count(LINE, 0).await?;
 
@@ -1160,9 +1161,8 @@ pub async fn the_log_can_be_cleared_and_the_desk_forgets_it(
     driver.press_nth(SOURCE_CLEAR, 0).await?;
     driver.wait_count(SOURCE, 0).await?;
 
-    // And now it says so in the words for a desk that has heard nothing, which
-    // is true again.
-    driver.wait_count(SILENT, 1).await?;
+    // And the window is empty again, which is a desk that has heard nothing.
+    driver.wait_count(SOURCE, 0).await?;
 
     Ok(())
 }
@@ -1177,9 +1177,10 @@ pub async fn the_traffic_window_lists_the_ports_it_listens_on(
     driver.wait_page("page-mix").await?;
     driver.open_window(TRAFFIC_ENTRY).await?;
 
-    // Nothing has arrived, so the log half says so. That used to be the whole
-    // window, and it is the blank this list exists to explain.
-    driver.find_one_by(SILENT).await?;
+    // Nothing has arrived, so the log half is empty. That blank used to carry a
+    // paragraph explaining itself, and it is the blank this list exists to
+    // explain properly -- by naming what the desk can hear on.
+    driver.wait_count(SOURCE, 0).await?;
 
     // And the list half says *why*: this desk has no control port, so there is
     // nothing for a controller to be patched into. A row here would be the window
