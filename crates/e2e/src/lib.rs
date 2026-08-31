@@ -397,6 +397,28 @@ impl TestElement {
         Ok(())
     }
 
+    /// **Press the element with a modifier held**, which is how a selection is
+    /// extended: the lanes read either of ctrl and shift as "add this one", takes
+    /// spread over several lanes having no order for a range to run along.
+    pub async fn extend_click(&self) -> Result<()> {
+        tracing::trace!("Extend-clicking element");
+
+        // Brought on screen first, for the reason `context_click` gives: an
+        // action chain is aimed at a point rather than at an element.
+        self.inner.scroll_into_view().await?;
+
+        self.inner
+            .handle()
+            .action_chain()
+            .key_down(thirtyfour::Key::Control)
+            .click_element(&self.inner)
+            .key_up(thirtyfour::Key::Control)
+            .perform()
+            .await?;
+
+        Ok(())
+    }
+
     /// Rest the pointer on the element without pressing anything.
     pub async fn hover(&self) -> Result<()> {
         tracing::trace!("Hovering element");

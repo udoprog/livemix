@@ -5348,6 +5348,33 @@ impl Tracks {
         let bucket = api::peak_bucket(self.want_bucket());
         let mut wanted = Vec::new();
 
+        // **Every key that still names a part**, so the three maps below can be
+        // cleared of the ones that do not.
+        //
+        // A take's parts move under these keys: joining two takes makes the
+        // second one part 1 of the first, and parting them again takes it away.
+        // Nothing pruned, so `drawn` kept entries for parts that had ceased to
+        // exist -- and a key coming *back*, which is what re-joining is, found
+        // one of them already recorded. `drawn` is what stops a question being
+        // asked twice, so a stale entry matching the new ask meant the part was
+        // never asked about at all: no peaks, and a part with no peaks draws as
+        // a flat line.
+        let live = {
+            let tracks = self.global.tracks().borrow();
+
+            tracks
+                .values()
+                .flat_map(|track| track.snippets.values())
+                .flat_map(|snippet| (0..snippet.parts.len()).map(move |at| (snippet.id, at)))
+                .collect::<std::collections::HashSet<_>>()
+        };
+
+        self.peaks.retain(|key, _| live.contains(key));
+        self.drawn.retain(|key, _| live.contains(key));
+        // Dropping the entry cancels the request it stood for, which is what is
+        // wanted: nothing is waiting for an answer about a part that has gone.
+        self.asking.retain(|key, _| live.contains(key));
+
         {
             let tracks = self.global.tracks().borrow();
 

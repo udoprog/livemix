@@ -1604,6 +1604,8 @@ const CROSSING_SHAPE: &str = "[data-test='crossing-shape']";
 /// the `take-part` spans that draw a take's parts, which it would otherwise
 /// match as well.
 const TAKE_SEPARATE: &str = "[data-test='take-separate']";
+/// The row that joins what is selected into one crossfaded take.
+const TAKE_JOIN: &str = "[data-test='take-join']";
 
 /// **A take grown into its neighbour crossfades with it, and pulled back out
 /// again comes apart.**
@@ -1699,6 +1701,44 @@ pub async fn a_take_grown_into_its_neighbour_crossfades(
 
     driver.wait_count(TAKE, 2).await?;
     driver.wait_count(CROSSING, 0).await?;
+
+    // **And the other way one is made: joining what is selected.** Growing a take
+    // into its neighbour is the path above and was the only one covered, which is
+    // how a fault on this one survived a green suite -- one part of the crossfade
+    // drew as a flat line, reported twice.
+    //
+    // Reached after a part and a re-join on purpose: that is the case that broke
+    // it. The keys a lane holds its waveforms under are `(take, part)`, and
+    // parting a crossfade takes a part away without taking its key with it, so
+    // the key coming back found a stale record of having already been asked
+    // about -- and what stops a question being asked twice stopped it being asked
+    // at all.
+    let takes = driver.find_all(By::Css(TAKE)).await?;
+    ensure!(takes.len() == 2, "the pair did not come apart");
+
+    takes.first().context("no first take")?.click().await?;
+    takes
+        .last()
+        .context("no second take")?
+        .extend_click()
+        .await?;
+
+    driver
+        .find_all(By::Css("[data-test='take-part']"))
+        .await?
+        .first()
+        .context("the take draws no parts")?
+        .context_click()
+        .await?;
+
+    driver.wait_count(TAKE_JOIN, 1).await?;
+    driver.find_one_by(TAKE_JOIN).await?.click().await?;
+
+    // One take again, one crossing, and *both* sides drawing real audio.
+    driver.wait_count(TAKE, 1).await?;
+    driver.wait_count(CROSSING, 1).await?;
+    driver.wait_count("[data-test='take-part']", 2).await?;
+    waves_drawn(driver, 2, "was joined from the menu").await?;
 
     driver.snapshot("tracks-crossfade").await?;
 
