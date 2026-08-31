@@ -26,18 +26,11 @@ impl Server {
         let port = listener.local_addr()?.port();
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
 
-        // Named per test and shared-cache, for the reason `crates/e2e` names its
-        // own that way: a plain `:memory:` would give every connection in the
-        // pool a private, empty database.
         let db = livemix::Db::open(format!("file:cli-{id}-{port}?mode=memory&cache=shared"))
             .context("Opening the test database")?;
 
         let (tx, rx) = oneshot::channel::<()>();
 
-        // Through `testing` and never `Application::new`: a server built by
-        // hand keeps its takes in the real tracks directory of whoever ran the
-        // suite, and the startup pass sets aside everything there that this
-        // empty database does not name.
         let app = livemix::testing::application(listener, db)
             .without_audio()
             .with_shutdown(async move {
@@ -103,8 +96,6 @@ async fn the_desk_is_listed_and_a_strip_is_moved() -> Result<()> {
         .await?
         .context("List printed nothing")?;
 
-    // The desk livemix ships, read down a terminal: four channels, the output
-    // they are mixed to, and the bus between them.
     for expected in ["in Ch 1", "in Ch 4", "out main", "bus main"] {
         ensure!(
             listing
@@ -114,7 +105,6 @@ async fn the_desk_is_listed_and_a_strip_is_moved() -> Result<()> {
         );
     }
 
-    // Nothing is muted or soloed on a fresh desk, and every fader is at unity.
     ensure!(
         listing.lines().all(|line| line.ends_with("--")),
         "something is already muted or soloed in\n{listing}"
@@ -125,9 +115,6 @@ async fn the_desk_is_listed_and_a_strip_is_moved() -> Result<()> {
         "a fader is not at unity in\n{listing}"
     );
 
-    // A change asked for by name, and read back through a second connection:
-    // what is asserted is that livemix is holding it, not that this process
-    // remembered saying it.
     cli::control(
         &server.url,
         Command::Set {
@@ -150,9 +137,6 @@ async fn the_desk_is_listed_and_a_strip_is_moved() -> Result<()> {
     ensure!(moved.ends_with("M-"), "Ch 2 is not muted: {moved:?}");
     ensure!(moved.contains("-6.0 dB"), "Ch 2 is not at -6: {moved:?}");
 
-    // And every other strip is where it was: `UpdateState` carries the whole
-    // triple, so a partial edit that read the wrong strip's state would show up
-    // as its neighbours moving.
     for other in ["in Ch 1", "in Ch 3", "in Ch 4"] {
         let line = listing
             .lines()
@@ -193,8 +177,6 @@ async fn a_name_nothing_answers_to_is_an_error() -> Result<()> {
 /// a browser shows, and the socket itself all name the same server.
 #[test]
 fn an_address_is_taken_in_the_form_it_is_read_in() {
-    // A parse test rather than a connection: what this is about is the three
-    // spellings, and standing a server up says nothing more about them.
     let args = Args::try_parse_from(["livemixctl", "--url", "localhost:8140", "list"])
         .expect("the arguments parse");
 

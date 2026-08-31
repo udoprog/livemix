@@ -1,16 +1,4 @@
 //! `livemixctl`: the mixer from a terminal.
-//!
-//! livemix's websocket API is the only way in, and nothing here is a second route
-//! to the model: a fader moved from a shell is `UpdateState` arriving on a socket,
-//! reported to every browser like anyone else's edit.
-//!
-//! There is no fixed address to assume — the default launch is `--bind
-//! localhost:0` — so the running mixer is asked, and `--url` or `LIVEMIX_URL`
-//! overrules that. See [`mod@locate`].
-//!
-//! It reaches every strip that carries a fader, which is [`api::ControlTarget`].
-//! A send is a fader too and is deliberately not here: it is named by a pair, and
-//! there is no one-word way to say that on a command line.
 
 mod channel;
 mod locate;
@@ -85,14 +73,8 @@ pub async fn run(args: Args) -> Result<()> {
 
 /// One command against one livemix, answering whatever there is to print.
 pub async fn control(url: &str, command: Command) -> Result<Option<String>> {
-    // Descriptive, for the reason `crates/web` asks for it: a configuration
-    // value crosses as `musli::value::Value`, and decoding one asks the decoder
-    // what it is looking at. A name is a configuration value, so a strip has no
-    // name at all over a format that cannot answer.
     let mut service = ws::connect(url)
         .format(Format::Descriptive)
-        // One command, one connection: a socket that drops mid-command should
-        // end the command, not silently reconnect and leave it hanging.
         .reconnect(false)
         .on_error(|error| tracing::debug!("Websocket: {error}"))
         .build();
@@ -218,9 +200,6 @@ mod tests {
             "wss://mixer.example:443/ws"
         );
 
-        // What the tray actually publishes, brackets and all: an IPv6 literal
-        // is bracketed because the colons in it are otherwise the one before
-        // the port, and nothing here may take that apart.
         assert_eq!(websocket_url("http://[::1]:8140"), "ws://[::1]:8140/ws");
     }
 }

@@ -94,9 +94,6 @@ impl Strip {
                     .await
                     .map_err(|error| anyhow!("{error}"))?;
             }
-            // A DCA carries a fader and no signal, so it has no channels for
-            // anything to sit between. Said out loud rather than ignored: a
-            // flag that was accepted and did nothing is worse than one refused.
             api::ControlTarget::Dca { .. } => {
                 bail!("A DCA carries no signal, so it has no balance to set")
             }
@@ -160,10 +157,6 @@ impl Strips {
                 api::StateEvent::DcaRemoved(event) => {
                     dcas.remove(&event.dca_id);
                 }
-                // A name is a keyed configuration value like any other, so it
-                // is picked out by its key rather than by the event carrying
-                // it. Everything else a strip stores is no business of a
-                // terminal's and is walked past.
                 api::StateEvent::PortConfigUpdated(event) if event.key == name => {
                     if let Some(name) = event.value.as_string() {
                         names.insert(api::ControlTarget::Port { id: event.port_id }, name);
@@ -236,10 +229,6 @@ impl Strips {
             });
         }
 
-        // Inputs, outputs, buses and DCAs, each run in the order the surface
-        // draws it: a list read down a terminal and a list read across the
-        // mixer are the same list, or one of them is lying about which strip is
-        // which.
         strips.sort_by_key(|strip| (kind_order(strip.kind), strip.order));
         Ok(Self { strips })
     }
@@ -255,9 +244,6 @@ impl Strips {
             bail!("No strip called {selector}");
         };
 
-        // Named rather than counted, and by the prefix that would tell them
-        // apart: what somebody has to type next is more use than knowing how
-        // many there were.
         let rest = found.collect::<Vec<_>>();
 
         if !rest.is_empty() {
