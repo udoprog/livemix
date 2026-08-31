@@ -85,8 +85,6 @@ pub(crate) struct SizesProps {
 pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
     let l10n = use_context::<L10n>().expect("missing l10n");
 
-    // The latency is the reason a size is picked at all, so it is set beside
-    // each one rather than left to be worked out from the size after the fact.
     let option = |label: AttrValue, ms: Option<String>, active: bool, quantum: Option<u32>| {
         let on_pick = props.on_pick.clone();
         let onclick = Callback::from(move |_: MouseEvent| on_pick.emit(quantum));
@@ -109,11 +107,6 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
 
     let auto = option(l10n.text("clock-auto"), None, props.quantum.is_none(), None);
 
-    // **What this device will take, where it said, and the powers of two
-    // otherwise.** A graph has no unit and no range worth narrowing to; a device
-    // has both, and offering it 16 when its floor is 128 — or 480 when it counts
-    // in 128s and would give back 384 — is a menu whose every answer is put
-    // right somewhere the person who picked it cannot see.
     let sizes = match props.periods {
         Some(periods) => periods.offered(&GraphConfig::CHOICES),
         None => GraphConfig::CHOICES.to_vec(),
@@ -128,9 +121,6 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
         )
     });
 
-    // Committing what was typed puts the menu away exactly as picking a row
-    // does, which is `NumberSelect`'s rule and for the same reason: one gesture,
-    // one answer, one menu going down.
     let on_commit = {
         let on_pick = props.on_pick.clone();
         let on_close = props.on_close.clone();
@@ -148,11 +138,6 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
                 { for offered }
             </menu-group>
 
-            // Under the answers rather than among them: it is the way to say
-            // something the list cannot, not one more thing the list says. Blank
-            // while the size is `Auto`, which is the honest reading — there is no
-            // number set, and showing the one the graph happens to be running
-            // would be the field claiming an answer nobody gave.
             <separator />
 
             <menu-form class="clock-option-custom">
@@ -236,35 +221,16 @@ impl Component for ClockStatus {
                 true
             }
             Msg::Pick(quantum) => {
-                // Picking closes the menu, including the picking of what is
-                // already running, which is how a menu is dismissed by agreeing
-                // with it.
                 self.sizes_open = false;
                 let config = ctx.props().config;
 
                 if quantum != config.quantum {
-                    // A payload that will not serialize is a bug rather than a
-                    // user error, and sending nothing is better than sending
-                    // something unreadable back to every client.
                     if let Some(payload) = (GraphConfig { quantum, ..config }).encode() {
                         self.global
                             .set_config(GraphConfig::KEY, payload, GraphConfig::SCOPE);
                     }
                 }
 
-                // Storing a wanted size is not changing the graph, and a size
-                // picked off the toolbar was picked to be running now. Nothing
-                // to write when the graph's settings cannot be written: the
-                // setting still stands, and enforcement will impose it if the
-                // daemon ever allows it.
-                //
-                // **And nothing to write where there is no graph.** `ForceQuantum`
-                // is answered by the PipeWire bridge and by nothing else, so on a
-                // backend that opens its own devices this was a request that went
-                // nowhere — harmless, since storing the size is what reopens them,
-                // but it left the toolbar and the settings page's Apply button
-                // disagreeing about one gesture. Asked the same way in both
-                // places now.
                 let clock = self.global.clock().borrow();
 
                 let shared = clock
@@ -273,10 +239,6 @@ impl Component for ClockStatus {
 
                 if clock.writable && shared {
                     drop(clock);
-                    // The rate as stored: the toolbar picks a size and has no
-                    // opinion about the rate, and passing what is already wanted
-                    // is what leaves it where it is. Passing `None` would release
-                    // a forced rate somebody set on the settings page.
                     self.global.force_clock(quantum, config.rate);
                 }
 
@@ -292,12 +254,6 @@ impl Component for ClockStatus {
 
         let menu = open.then(|| {
             html! {
-                // No periods: this is the desk's size, and the desk's size is
-                // nobody's device's. On a graph any number inside the window is
-                // taken; on a backend that opens its own devices the cycle is
-                // livemix's block size and each endpoint separately fits it. A
-                // *device's* menu is narrowed to what that device takes, and it
-                // is opened from the device's own row on the settings page.
                 <BufferSizes
                     anchor={self.anchor.clone()}
                     quantum={ctx.props().config.quantum}
@@ -308,10 +264,6 @@ impl Component for ClockStatus {
             }
         });
 
-        // The size the graph is actually running, not the one wanted: the
-        // toolbar reports, and a wanted size that has not reached the graph
-        // is not a reading. Absent until the graph has said, because a blank is
-        // honest about not knowing and a zero is not.
         let running = clock.quantum;
 
         let title = match (running, clock.rate) {

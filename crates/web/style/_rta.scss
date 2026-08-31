@@ -2,9 +2,6 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// The analyzer: a toolbar, the plot, and the list of what is being drawn. One
-// distance between the three, from this column rather than from a margin under
-// each of them.
 .rta {
     position: relative;
     display: flex;
@@ -41,17 +38,6 @@
     @include control-height($property: min-height);
 }
 
-// Every analyzer setting, folded away under the plot they are about; see
-// `components::AnalyzerSettings`.
-//
-// **A form's grid, so the rows in it are the rows a settings page draws.** The
-// section is a member of the panel's column and the two columns inside it are
-// its own — a settings row places its label and its control by grid column, so
-// without this each would land in whatever box happened to be nearest.
-//
-// It does not grow: a plot is what this panel is for, and a form that took the
-// slack when the section was opened would push the picture out of the window
-// somebody opened it to look at.
 .rta-settings {
     flex: 0 0 auto;
     display: grid;
@@ -72,11 +58,6 @@
     font-size: $font-size-sm;
 }
 
-// **The ground belongs to the box, not to the drawing in it.** There are two
-// drawings now — the bars in an `svg` and the waterfall on a canvas, one of
-// them behind the other — so a ground painted by whichever was on top would
-// either cover the one underneath or leave the box transparent when neither is
-// there. The corner comes with it, and clips both.
 .rta-plot-wrap {
     position: relative;
     flex: 0 0 auto;
@@ -92,46 +73,20 @@
     width: 100%;
     height: 100%;
 
-    // **Positioned so that it paints over the waterfall.** A positioned element
-    // is painted after every static one whatever the document order says, so
-    // the canvas under this — which is positioned, having to fill the box —
-    // would otherwise cover the grid, the cursor and the curve. Positioned
-    // itself, the two are in the same group and the order they are written in
-    // is the order they are drawn in.
     position: relative;
 
-    // An overlaid equalizer curve is drawn past the edges on purpose (see
-    // `Viewport::curve_y_of`), so the plot is what cuts it off. The browser
-    // default for an outermost `svg`, restated because the drawing now depends
-    // on it rather than merely tolerating it.
     overflow: hidden;
 }
 
-// The waterfall, under the grid and the cursor: it is the *ground* this plot is
-// read against in that reading, exactly as the bars are drawn over the same
-// lines in the other one.
-//
-// Its bitmap is one pixel per band per row and the element is stretched over
-// the whole box, so what smooths the picture is the browser's own scaling —
-// left smooth on purpose. A band is already several pixels wide on any real
-// panel, and `pixelated` would draw the eight seconds as a grid of tiles and
-// invite them to be read as data at a resolution they do not have.
 .rta-spectrogram {
     position: absolute;
     inset: 0;
     display: block;
     width: 100%;
     height: 100%;
-    // The plot above it is what the pointer is aimed at — the cursor, the
-    // readout and a double-click on the backdrop are all its — and this is the
-    // ground under that.
     pointer-events: none;
 }
 
-// What a colour on the waterfall means, since colour is the only thing that
-// reading has to say a level with. Under the plot rather than over it: it is
-// consulted once and then known, where anything laid on the picture is in the
-// way of it for as long as the panel is open.
 .rta-key {
     display: flex;
     align-items: center;
@@ -165,11 +120,6 @@
     vector-effect: non-scaling-stroke;
 }
 
-// Where the two readings meet when both are showing: the foot the bars stand on
-// and the edge the newest row of the waterfall hangs from. Drawn as a rule
-// rather than as one more grid line, because it is not a value on either axis —
-// it is the end of one picture and the start of the next, and at the grid's own
-// weight the tallest bars simply ran into the loudest row.
 .rta-plot-divide {
     stroke: $plot-rule-color;
 }
@@ -209,8 +159,6 @@
     transform: translateX($padding-sm);
 }
 
-// The mirror of it at the other end: the last mark sits at or near the right
-// edge, so a label centred on it hangs outside the plot.
 .rta-frequency-label-end {
     transform: translateX(calc(-100% - #{$padding-sm}));
 }
@@ -226,9 +174,6 @@
     vector-effect: non-scaling-stroke;
 }
 
-// What the cursor is pointing at, read off the plot it is drawn over. A column,
-// so the frequency and the levels under it are spaced by the box rather than by
-// a margin under the one line that happens to come first.
 .rta-readout {
     position: absolute;
     right: $padding;
@@ -245,9 +190,6 @@
     font-size: $font-size-sm;
     pointer-events: none;
 
-    // **On the plot, so lit like the plot.** The box inherited the body's text
-    // colour, which is the desk's — right for as long as the desk was only ever
-    // dark, and a near-black reading on a near-black chip the day it was not.
     color: $plot-rule-color;
 
     @include ring(rgba($light-color, 0.18));
@@ -258,11 +200,6 @@
     }
 }
 
-// The frequency under the cursor, which is the one figure in the readout being
-// looked for. **Written in the plot's own ink**, like everything else standing on
-// one: this box is a scrim over the analyzer, and the analyzer is the same dark
-// picture on either desk — `$heading-color` is the *desk's* strongest text, so a
-// light desk printed it near-black on a near-black chip.
 .rta-readout-freq {
     color: $light-color;
     font-weight: bold;
@@ -301,12 +238,6 @@
     color: $plot-rule-color;
 }
 
-
-// What the analyzer is drawing, listed under the plot. The panel keeps standing
-// once its last source is dropped, so this is also where it says it is empty.
-//
-// The room above the rule is the column's gap; the room below it is this one's
-// padding. There is no margin: that was the same distance said a second time.
 .rta-sources {
     display: flex;
     flex-direction: column;
@@ -328,14 +259,6 @@
     min-width: 0;
 }
 
-// The swatch and the name are one press: what it toggles is whether this
-// source is *drawn*, which is a different question from whether it is being
-// analyzed at all — that one is the bin beside it, and it spends a setting on
-// somebody's strip.
-//
-// Drawn as the line it already was rather than as a button. A row of grounds
-// under a plot is a second list competing with the traces it names, and the
-// whole of what this row has to say is a colour and a name.
 .rta-source-filter {
     @include bare-button;
     @include pressable;
@@ -361,11 +284,6 @@
     white-space: nowrap;
 }
 
-// Filtered out of the drawing. Dimmed rather than struck through or moved to
-// the bottom: it is still one of the analyzer's sources and still in the order
-// the rest are read in, and what has changed is only that the plot is not
-// showing it. The swatch is drawn hollow in its own colour (see the component),
-// so the row still says which trace it would be.
 .rta-source-hidden {
     .rta-source-name {
         color: $hint-color;

@@ -40,8 +40,6 @@ pub(crate) fn Expander(props: &Props) -> Html {
 
     let help = props.help.clone().map(|text| html! { <Help {text} /> });
 
-    // Only while it is shut. Open, the headline is restated by the detail under
-    // it, and the same figure twice on two lines reads as two figures.
     let summary = (!props.open).then(|| {
         html! { <span class="expander-summary">{props.summary.clone()}</span> }
     });

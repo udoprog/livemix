@@ -1,12 +1,6 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// The tail of the server's log, as a page of writing.
-//
-// It fills the window it is in and scrolls inside itself rather than scrolling
-// the panel: the bar over it decides what is *in* the list, so a bar that
-// scrolled away with the list would be the filter you have to go back up for —
-// the same rule the transport over the lanes follows.
 .logs-page {
     height: 100%;
     min-height: 0;
@@ -15,21 +9,11 @@
 .logs-bar {
     @include toolbar;
 
-    // **The level chooser is a control here, not the bar.** `Select`'s button is
-    // `fill` because a form row is one control wide; in a flex row it takes
-    // every pixel the rest of the bar does not want, which left the level
-    // stretched across the window with the search crushed against the far edge.
-    // A width rather than `0 0 auto`, so the button does not resize itself as
-    // the word on it changes.
     > .btn.value-select {
         flex: 0 0 auto;
         width: 9em;
     }
 
-    // And the search is the one that grows, which is what puts the presses at
-    // the far end of the bar rather than leaving a gap in the middle of it. A
-    // wide field is worth having here anyway: what goes in it is a fragment of a
-    // log line.
     > .segmented {
         flex: 1 1 auto;
         min-width: 0;
@@ -40,10 +24,6 @@
     }
 }
 
-// **The list is the scrolling part, and it is a box rather than a run of text.**
-// A well, because what is in it is read rather than acted on, and because the
-// foot of it is a place the window keeps returning to: an edge is what says the
-// list ends there and did not merely stop.
 .logs-list {
     flex: 1 1 auto;
     min-height: 0;
@@ -55,14 +35,6 @@
     padding: $padding-sm;
 }
 
-// One line, laid out as one line: everything before the message keeps its own
-// column so that a run of them reads down as well as across, and the message
-// takes whatever is left.
-//
-// **The stamp, the level and the target do not shrink** — they are the same few
-// characters on every row, and a column that gave any of them up would be one
-// where the rows below no longer line up with the ones above. What gives is the
-// message, which wraps.
 .log-line {
     display: grid;
     grid-template-columns: auto auto auto minmax(0, 1fr);
@@ -75,9 +47,6 @@
     font-size: $font-size-sm;
     color: $text-color;
 
-    // Every other line, faintly. A log is read by scanning down one column, and
-    // a wash that alternates is what keeps the eye on one row while it does —
-    // it is a table without lines drawn in it.
     &:nth-child(even) {
         background: $hover-color;
     }
@@ -85,15 +54,9 @@
 
 .log-at {
     color: $hint-color;
-    // The stamp is fixed-width by construction (`components::logs::clock`), so
-    // nothing here has to hold a column open for it.
     white-space: nowrap;
 }
 
-// **The one part of a line that is coloured**, and it is coloured by what it
-// says rather than the whole row being tinted: a page where every warning is a
-// yellow band is one where the messages are harder to read than the levels, and
-// the message is what somebody came for.
 .log-level {
     text-transform: uppercase;
     font-size: $font-size-xs;
@@ -102,9 +65,6 @@
     white-space: nowrap;
     color: $hint-color;
 
-    // Set against a fixed width so the four columns of a line stand in the same
-    // places whatever levels are on screen. Wide enough for the longest word
-    // any language is likely to set these five in, at the size they are set at.
     min-width: 4.5em;
     text-align: right;
 }
@@ -121,9 +81,6 @@
     color: $text-color;
 }
 
-// Which part of livemix said it, which is also what `RUST_LOG` names — so it is
-// set as the identifier it is, and dimmed, because on most lines the message
-// beside it is the answer and this is only where the answer came from.
 .log-target {
     color: $hint-color;
     white-space: nowrap;
@@ -131,9 +88,5 @@
 
 .log-message {
     min-width: 0;
-    // A log line is occasionally a path, a property set or a whole command
-    // line. Wrapped rather than cut, for the reason a graph property is: a
-    // truncated value is one you cannot read at the moment you went looking for
-    // it.
     overflow-wrap: anywhere;
 }

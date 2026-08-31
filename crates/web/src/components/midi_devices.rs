@@ -49,8 +49,6 @@ pub(crate) fn offers<'a>(
     let mut out = Vec::new();
 
     for node in nodes {
-        // In the order they were handed over, which is what the groups below
-        // come out in and so what a device's aliases are enumerated in.
         let mine = ports
             .iter()
             .copied()
@@ -73,16 +71,9 @@ pub(crate) fn offers<'a>(
 
         let name = node.name();
 
-        // One group, or a graph that says nothing about groups at all: the node
-        // is the device, which is every ordinary case — an application, a synth,
-        // a keyboard that publishes a node of its own.
         if groups.len() < 2 {
             out.push(MidiOffer {
                 label: node.label(),
-                // Exactly what the node calls itself. A rule that *matched* on a
-                // prefix would be livemix guessing which part of a name is the
-                // device and which part is the session — and the rules window is
-                // where somebody who knows the answer widens it.
                 rule: name.map(|name| api::Rule::equals("node.name", name)),
                 ports: mine.iter().map(|port| merged(node, port)).collect(),
                 device: None,
@@ -108,9 +99,6 @@ pub(crate) fn offers<'a>(
                 }
             }
 
-            // A group whose ports say nothing about themselves is one no rule
-            // can name — the node's name catches every other group on the
-            // bridge with it, which is the fault this whole function is about.
             let rule = match (name, aliases.is_empty()) {
                 (Some(name), false) => Some(api::Rule::all([
                     api::Rule::equals("node.name", name),
@@ -134,19 +122,6 @@ pub(crate) fn offers<'a>(
                 device: None,
             });
 
-            // **And one per endpoint, so a device does not have to be taken
-            // whole.** A bridge carrying a keyboard and a controller on one
-            // node is named by one rule today, and both arrive on the same ear
-            // with their messages mixed. Naming a single `port.alias` is what
-            // separates them.
-            //
-            // Offered *beside* the whole device rather than instead of it:
-            // taking the lot is the ordinary case and the one nearly everybody
-            // wants, and a list that offered only endpoints would make the
-            // common gesture the fiddly one.
-            //
-            // Nothing here when the group has one endpoint: that offer would be
-            // the device's own, said twice.
             if aliases.len() > 1 {
                 for alias in &aliases {
                     let Some(name) = name else {
@@ -160,9 +135,6 @@ pub(crate) fn offers<'a>(
                         .collect::<Vec<_>>();
 
                     out.push(MidiOffer {
-                        // The endpoint's half of the alias, which is what
-                        // distinguishes it from its siblings; the device's half
-                        // is the heading they are grouped under.
                         label: endpoint_label(alias, Some(label.as_str()))
                             .unwrap_or_else(|| (*alias).to_owned()),
                         rule: Some(api::Rule::all([
@@ -177,9 +149,6 @@ pub(crate) fn offers<'a>(
         }
     }
 
-    // Whole devices first and then their endpoints, so a list reads as a device
-    // with its parts under it rather than as one flat run in which the two kinds
-    // are told apart only by indentation.
     out.sort_by(|a, b| {
         let a_key = (
             a.device.clone().unwrap_or_else(|| a.label.clone()),
@@ -341,13 +310,8 @@ mod tests {
             .map(|offer| offer.label.as_str())
             .collect::<Vec<_>>();
 
-        // The two devices on the bridge, and under the one with two endpoints,
-        // those endpoints by their own names. **The bridge itself is still not
-        // among them**, which is what this test has always been about.
         assert_eq!(labels, ["Midi Through", "Minilab3", "MCU/HUI", "MIDI"]);
 
-        // A whole device carries no heading; an endpoint is headed by the device
-        // it is part of, which is what makes a run of aliases readable.
         let headings = offers
             .iter()
             .map(|offer| offer.device.as_deref())
@@ -359,10 +323,6 @@ mod tests {
             "an endpoint must say which device it belongs to"
         );
 
-        // **The endpoint's rule names one alias, not the device's two.** That is
-        // the whole point of offering it: a bridge hangs several protocols off
-        // one node, and a rule matching all of them puts a keyboard and a
-        // controller on the same ear with their messages mixed.
         let mcu = offers
             .iter()
             .find(|offer| offer.label == "MCU/HUI")
@@ -376,17 +336,12 @@ mod tests {
             )
         );
 
-        // Both directions of that one endpoint, and only that one.
         assert_eq!(mcu.ports.len(), 2);
 
         let minilab = &offers[1];
 
-        // Both endpoints and both directions of each, since a rule is what the
-        // ear is linked by and a controller with motors on it is written to.
         assert_eq!(minilab.ports.len(), 4);
 
-        // Named by what survives the next plug. `port.group` is the sequencer
-        // client number and is not it.
         assert_eq!(
             minilab.rule.as_ref().map(ToString::to_string).as_deref(),
             Some(
@@ -396,7 +351,6 @@ mod tests {
             )
         );
 
-        // And that rule names this device and no other on the bridge.
         let rule = minilab.rule.clone().unwrap();
         assert!(minilab.matched(&rule));
         assert!(!offers[0].matched(&rule));
@@ -491,9 +445,6 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
     let offers = offers_of(&global);
     let rows = unclaimed(&offers, &props.rules);
 
-    // Toggles rather than only opening: the press that put a menu up is the
-    // first place somebody reaches to take it down again, and a button that
-    // only ever opens leaves the backdrop as the only way out.
     let onopen = {
         let open = open.clone();
         Callback::from(move |_: MouseEvent| open.set(!*open))
@@ -506,10 +457,6 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
 
     let menu = open.then(|| {
         let choices = rows.iter().map(|offer| {
-            // `None` is a device the graph gives nothing stable to write a rule
-            // against. Offered unpressable rather than left out: what is on the
-            // machine is what the list is for, and a device missing from it
-            // reads as one livemix cannot see at all.
             let onclick = offer.rule.clone().map(|rule| {
                 let global = global.clone();
                 let open = open.clone();
@@ -522,11 +469,6 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
                 })
             });
 
-            // An endpoint is drawn under the device it belongs to and named by
-            // its own half of the alias; a whole device is named outright. The
-            // second column carries the device for an endpoint, so the run reads
-            // down either side -- the same argument the address menu makes for
-            // showing a name against the address it stores.
             html! {
                 <button
                     type="button"
@@ -565,14 +507,6 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
                 anchor={anchor.clone()}
                 on_close={on_close.clone()}
             >
-                // **Two columns, read down either side.** An endpoint is named
-                // by its own half of the alias and carries the device it belongs
-                // to beside it, so a device's endpoints line up under it.
-                //
-                // Not a segmented control, which is what this was: nothing here
-                // is pressed, the menu holds no current answer, and each row
-                // adds a link and closes. `address_menu` is the segmented one,
-                // and says so.
                 <menu-group
                     class="columns"
                     data-test={format!("{}-menu", props.test)}

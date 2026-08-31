@@ -1,15 +1,4 @@
 //! What this desk says about the devices out in the graph.
-//!
-//! A node is not livemix's: something else published it, and it comes and goes
-//! as that thing is plugged in or started. What is held here is an *opinion*
-//! about one — what to call it, and what colour to draw it — which is why it is
-//! stored rather than asked of the graph. See [`api::Node`].
-//!
-//! **A device is coloured before anything is stored about it.** The colour comes
-//! off the published name, so the row appears only when somebody says something
-//! and what it starts out holding is exactly what was already on screen. Nothing
-//! writes a row merely for having seen a device: a desk that did would accumulate
-//! one for every application that has ever opened an audio stream.
 
 use api::{Color, Node, NodeId, Style};
 
@@ -26,10 +15,6 @@ pub(crate) fn nodes(global: &Global) -> Vec<(NodeId, Node)> {
 }
 
 /// The row for one published name, if there is one.
-///
-/// **Matched on the name rather than found by key**, which is the whole shape of
-/// this: the identifier is minted here and means nothing to the graph, so the
-/// only thing a device arriving can be recognised by is what it publishes.
 pub(crate) fn find(global: &Global, node: &str) -> Option<(NodeId, Node)> {
     nodes(global)
         .into_iter()
@@ -55,12 +40,6 @@ pub(crate) fn label(global: &Global, node: &str, published: &str) -> String {
 
 /// The identifier this device's settings are edited under, **minting the row if
 /// it has none**.
-///
-/// Written out with the seeded colours rather than left empty, so what the row
-/// says on the day it appears is what the matrix was already drawing. A row of
-/// empty colours would read the same through [`api::Node::style`], but it would
-/// then follow the seed if the seed ever changed, where somebody opening a
-/// device's settings has been shown a colour and is entitled to keep it.
 pub(crate) fn ensure(global: &Global, node: &str) -> NodeId {
     if let Some((id, _)) = find(global, node) {
         return id;

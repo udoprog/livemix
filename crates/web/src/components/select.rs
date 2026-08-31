@@ -1,24 +1,4 @@
 //! One button showing the answer, with the rest behind it.
-//!
-//! **A form row answers with the answer, not with every answer there is.** A run
-//! of buttons is a column of which all but one are always wrong, standing
-//! permanently in a form whose other rows are one control each, and it grows the
-//! form to the width of the longest name whether or not anybody is choosing
-//! between them. The strip settled this for tap points already — its tap is one
-//! button wearing the glyph for the point it reads, and the four are behind it —
-//! and this is that shape said once, for every closed set of answers rather than
-//! for that one.
-//!
-//! [`crate::components::TapSelect`] is this with the four points filled in; the
-//! settings pages are this with whatever the setting's answers are. A near-copy
-//! is how two of them come to disagree about what a choice looks like.
-//!
-//! # What it is not
-//!
-//! Not for a choice of two — that is [`crate::components::Switch`], which says
-//! both states on one control and needs no menu to change between them. Not for
-//! an open set either: what is behind the button is a list somebody reads, so a
-//! hundred answers wants a field to type in, and this wants a handful.
 
 use yew::prelude::*;
 
@@ -33,12 +13,6 @@ pub(crate) struct Choice<T> {
     pub(crate) glyph: Option<Html>,
     pub(crate) key: Option<AttrValue>,
     pub(crate) hint: Option<AttrValue>,
-    /// **Whether this answer is happening right now.**
-    ///
-    /// Not whether it is *chosen* -- that is `current` -- but whether the thing
-    /// it names is doing something as the menu is being read. A note being held
-    /// on a controller, in the list a note is picked from: the point is to find
-    /// your answer by making it happen rather than by knowing its name.
     pub(crate) live: bool,
 }
 
@@ -135,9 +109,6 @@ where
         .iter()
         .find(|choice| choice.value == props.current);
 
-    // Choosing an answer closes the menu behind it: the button that opened it is
-    // about to show that answer, so leaving the list up would be the same fact
-    // stated twice with nothing left to decide.
     let rows = choices(&props.current, &props.options, {
         let open = open.clone();
         let onchange = props.onchange.clone();
@@ -148,9 +119,6 @@ where
         })
     });
 
-    // The shape a form already has for this: the buffer size on the clock page
-    // is the same button, showing what is set with the rest behind it. See
-    // `.btn.value-select`.
     let button = match &props.button {
         Some(draw) => draw.emit(Face {
             open: *open,
@@ -182,9 +150,6 @@ where
 
             if *open {
                 <ContextMenu
-                    // The answer it holds *now*, drawn with the same picture the
-                    // button that opened this is wearing and the same one the
-                    // row that would change it wears.
                     glyph={current.and_then(|choice| choice.glyph.clone())}
                     prompt={props.prompt.clone()}
                     help={props.help.clone()}
@@ -236,8 +201,6 @@ where
                     "form-toggle",
                     choice.glyph.is_some().then_some("form-toggle-choice"),
                     active.then_some("active"),
-                    // **Happening now**, which is a different fact from being
-                    // chosen and wears a different mark; see `Choice::live`.
                     choice.live.then_some("live"),
                 )}
                 data-test="select-option"

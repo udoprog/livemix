@@ -82,11 +82,6 @@ pub(crate) enum Picking {
 /// **What a press on the timeline means.** Modal, because the two answers want
 /// the same gesture: a razor that needed a modifier held would be a razor you
 /// cannot use with the hand that is holding the mouse.
-///
-/// Kept here rather than in `api::TracksConfig`, which is
-/// `ConfigScope::Global`: which tool is in the hand is this viewer's, and
-/// storing it would put every other browser into cut mode from across the
-/// building.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tool {
     #[default]
@@ -252,9 +247,6 @@ struct Seam {
 /// What a lane last asked for a take's waveform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Ask {
-    /// **Which recording the answer is read out of.** Part of the question so
-    /// the desk can answer it without having materialised the part yet; see
-    /// `api::SnippetPeaksRequest::recording_id`.
     recording_id: api::RecordingId,
     offset: u64,
     len: u64,
@@ -265,9 +257,6 @@ struct Ask {
 
 /// Whether `ask` is the same question as `was` reaching further, so what is held
 /// can be kept and only the tail fetched.
-///
-/// Asked only of a take that is being *written*; see the caller. A take that has
-/// merely grown is one somebody resized, and a resize re-asks.
 fn continues(was: &Ask, ask: &Ask) -> bool {
     was.bucket == ask.bucket
         && was.from == ask.from
@@ -302,8 +291,6 @@ fn menu_block(
 ) -> Block {
     let mut block = Block::new(purpose, test, title).extra("lane-item").fill();
 
-    // Only actual switches say so: an item that does something once is not a
-    // control that is off, and a screen reader would be told otherwise.
     if let Some(pressed) = pressed {
         block = block.pressed(pressed);
     }
@@ -325,16 +312,12 @@ fn pushed_to(column: &[usize], from: usize, want: usize) -> i32 {
         return 0;
     }
 
-    // How many of them are above it now. The run counts upwards to the top of
-    // the stack, so those are the ones standing later in it.
     let above = column.iter().filter(|&&index| index > from).count();
 
     if want == above {
         return 0;
     }
 
-    // Going up it must end above the lowest take left above it, going down below
-    // it. Counted from the top either way, which is what `want` measures from.
     let target = if want < above {
         column[column.len() - 1 - want]
     } else {
@@ -344,11 +327,6 @@ fn pushed_to(column: &[usize], from: usize, want: usize) -> i32 {
     target as i32 - from as i32
 }
 
-// **The lane's height no longer has a middle band that means anything.** A
-// third each way used to stack a dropped take and the middle third crossfaded
-// it; crossfading is what growing one take into another means now, so where
-// down the lane a drop lands only chooses its place in the stack.
-
 /// How far a selection may travel, given where its earliest take starts.
 fn held_delta(delta: i64, earliest: u64) -> i64 {
     delta.max(-(earliest as i64))
@@ -357,12 +335,9 @@ fn held_delta(delta: i64, earliest: u64) -> i64 {
 /// Where a take's edge lands, as the three numbers that say so.
 fn resized(right: bool, delta: i64, at: u64, offset: u64, len: u64) -> (u64, u64, u64) {
     if right {
-        // Never shorter than a frame, so a take cannot be pulled inside out.
         return (at, offset, len.saturating_add_signed(delta).max(1));
     }
 
-    // Clamped so the take never turns inside out and a pull past the start of the
-    // recording stops.
     let delta = delta.max(-(offset as i64)).min(len as i64 - 1);
 
     (
@@ -540,21 +515,12 @@ pub(crate) enum Msg {
     Released,
     Seek(f64),
     Peaks((SnippetId, usize), Option<PeaksTail>),
-    /// A press on a crossfade, which drags the later part against the earlier
-    /// and so lengthens or shortens the overlap that *is* the crossfade.
     GrabSeam(SnippetId, usize),
-    /// The menu that shapes one seam, at the pointer.
     SeamMenu(Option<(SnippetId, usize, (f64, f64))>),
-    /// The menu one end fade opens on itself: which part, which end, and where.
     FadeMenu(Option<(SnippetId, usize, bool, (f64, f64))>),
-    /// Take one end fade back to nothing.
     ResetFade(SnippetId, usize, bool),
-    /// A shape picked from that menu.
     SetShape(SnippetId, usize, api::FadeShape, bool),
-    /// A press on the fade handle at one end of a take, which drags the fade
-    /// longer or shorter.
     GrabFade(SnippetId, usize, bool),
-    /// Join what is selected into one crossfaded take, and take one apart.
     JoinSelected,
     PartSelected,
 }
@@ -591,18 +557,8 @@ pub(crate) struct Tracks {
     shifted: bool,
     drafts: HashMap<TrackId, String>,
     hovering: Option<u64>,
-    /// The seam being dragged: which take, which part, where across the lane the
-    /// drag was anchored, and where the part started when it was taken hold of.
-    ///
-    /// The anchor is filled in by the first movement rather than by the press: a
-    /// press lands on the crossing itself and knows nothing of where that is
-    /// across the ruler, where every movement is given exactly that.
     seam: Option<Seam>,
-    /// The fade handle being dragged: which take, which part, which end, where
-    /// the drag was anchored, and how long the fade was when it was taken hold
-    /// of. Anchored on the first movement, exactly as a seam is.
     fade: Option<Fading>,
-    /// The seam a menu is open on, and where it was opened.
     seam_menu: Option<(SnippetId, usize, (f64, f64))>,
     fade_menu: Option<(SnippetId, usize, bool, (f64, f64))>,
     grabbing: bool,
@@ -628,14 +584,7 @@ pub(crate) struct Tracks {
     lane_drag: Option<LaneDrag>,
     anchors: RefCell<HashMap<TrackId, (NodeRef, NodeRef)>>,
     ruler: NodeRef,
-    /// **One summary per part**, not per take: each part plays a recording of
-    /// its own, so a crossfade has a waveform for each side of it.
     peaks: HashMap<(SnippetId, usize), Rc<Peaks>>,
-    /// **The ask in flight for each take, as the handle that owns it.** One per
-    /// take by construction rather than by a set kept beside the requests: a
-    /// second ask about a take replaces this, which drops the first and cancels
-    /// it, and a take that goes away drops its own. See
-    /// [`Global::snippet_peaks`].
     asking: HashMap<(SnippetId, usize), ws::Request>,
     drawn: HashMap<(SnippetId, usize), Ask>,
 }
@@ -652,17 +601,11 @@ impl Component for Tracks {
 
         let _tracks = global.on_tracks(ctx.link().callback(|_| Msg::Changed));
         let _transport = global.on_transport(ctx.link().callback(|()| Msg::Changed));
-        // The lane heads draw the tapped strip's name and colours, so a rename or
-        // recolour over there moves what is drawn here.
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _buses = global.on_buses(ctx.link().callback(|_| Msg::Changed));
 
-        // A reconnect takes every request in flight with it, and everything held
-        // here is re-askable, so it is forgotten and asked again.
         let _connection = global.on_connection(ctx.link().callback(|()| Msg::Reconnected));
 
-        // The playhead rides the meter frame, so this redraws with the meters
-        // rather than subscribing to a topic firing sixty times a second.
         let (samples, _samples_handle) = ctx
             .link()
             .context(ctx.link().callback(|_| Msg::Frame))
@@ -673,8 +616,6 @@ impl Component for Tracks {
             .context(ctx.link().callback(Msg::SetL10n))
             .expect_throw("missing l10n");
 
-        // Where a refused import is said; everything else goes through `Global`,
-        // which has its own.
         let (errors, _errors_handle) = ctx
             .link()
             .context::<ErrorSink>(Callback::noop())
@@ -750,7 +691,6 @@ impl Component for Tracks {
             self.want_peaks(ctx);
         }
 
-        // Idempotent, so it is safe from every render.
         self.width
             .measure(&self.ruler, ctx.link().callback(Msg::RulerWidth));
     }
@@ -763,22 +703,14 @@ impl Component for Tracks {
             }
             Msg::Frame => true,
             Msg::Reconnected => {
-                // Nothing that was asked for is still coming, and what is held
-                // was drawn from a session that has ended.
                 self.asking.clear();
                 self.peaks.clear();
                 self.drawn.clear();
 
-                // Asked for again outright: the state arriving after a reconnect is
-                // not a change this window hears.
                 self.want_peaks(ctx);
                 true
             }
             Msg::Changed => {
-                // Nothing aims at something that is no longer there. A menu left
-                // aimed at a removed lane is not merely empty: it keeps a catcher
-                // over the window, swallowing the next press anywhere. The same
-                // for the selection and the clipboard.
                 {
                     let tracks = self.global.tracks().borrow();
 
@@ -793,9 +725,6 @@ impl Component for Tracks {
                         self.pointing = None;
                     }
 
-                    // A lane removed under the aim would leave a paste pointed at
-                    // nothing, answered by a fallback rather than by what the
-                    // surface was showing.
                     if self.track.is_some_and(|id| tracks.get(&id).is_none()) {
                         self.track = None;
                     }
@@ -815,43 +744,31 @@ impl Component for Tracks {
                     self.selected.retain(alive);
                     self.clipboard.retain(|(id, _, _)| alive(id));
 
-                    // The anchors of lanes that are gone.
                     self.anchors
                         .borrow_mut()
                         .retain(|id, _| tracks.get(id).is_some());
 
-                    // And the waveform of a take that has gone, which is tens of
-                    // kilobytes and nothing else would drop.
                     self.peaks.retain(|(id, _), _| alive(id));
                     self.drawn.retain(|(id, _), _| alive(id));
                     self.asking.retain(|(id, _), _| alive(id));
                 }
 
-                // The one place a waveform is asked for. A take being recorded
-                // restates its length four times a second and asks for the piece
-                // added since, which is what makes it grow as it records.
                 self.want_peaks(ctx);
                 true
             }
             Msg::Zoom(steps, pointer) => {
-                // A proportion per notch, so a turn of the wheel feels the same at
-                // five seconds and at an hour.
                 let next = (self.span * ZOOM_STEP.powi(steps)).clamp(MIN_SPAN, MAX_SPAN);
 
                 if next == self.span {
                     return false;
                 }
 
-                // What to hold still, and where it is now. Worked out before the
-                // span changes, since afterwards nothing says where it was.
                 let (focus, held) = match self.zoom_focus() {
                     api::ZoomFocus::Pointer => (self.start + pointer * self.span, pointer),
                     api::ZoomFocus::Playhead => {
                         let playhead = self.playhead();
                         let held = (playhead - self.start) / self.span;
 
-                        // A playhead off screen has no place to keep, so it is
-                        // brought to the middle.
                         if (0.0..=1.0).contains(&held) {
                             (playhead, held)
                         } else {
@@ -872,8 +789,6 @@ impl Component for Tracks {
                 self.zoom_menu = at;
                 true
             }
-            // Through the same hold the wheel uses: a span set from a list is
-            // still a zoom, so `ZoomFocus` still says what stays put.
             Msg::SetSpan(span) => {
                 self.zoom_menu = None;
                 self.set_span(span);
@@ -882,7 +797,6 @@ impl Component for Tracks {
             Msg::ZoomToFit => {
                 self.zoom_menu = None;
 
-                // A tape with nothing on it has no material to measure.
                 let rate = self.samples.samples().borrow().sample_rate();
                 let rate = if rate == 0 { 48_000.0 } else { f64::from(rate) };
                 let end = self.last_take() as f64 / rate;
@@ -892,8 +806,6 @@ impl Component for Tracks {
                     return true;
                 }
 
-                // A little more than the material, so the last take ends inside the
-                // view rather than reading as cut off by it.
                 self.span = (end * FIT_MARGIN).clamp(MIN_SPAN, MAX_SPAN);
                 self.start = 0.0;
                 true
@@ -920,10 +832,6 @@ impl Component for Tracks {
                 self.global.set_track_arm(track_id, !armed);
                 false
             }
-            // Mute and solo are the lane's own, not the tapped strip's: a strip's
-            // mute silences the channel and all, where a lane's is about which
-            // takes you are listening to. Carried whole, as `set_track_state`
-            // requires, since it is knob-rate.
             Msg::ToggleMute(track_id) => {
                 let Some(state) = self.track_state(track_id) else {
                     return false;
@@ -988,10 +896,6 @@ impl Component for Tracks {
             Msg::Editing(track_id, name) => {
                 self.drafts.insert(track_id, name);
 
-                // Not redrawn: the field already holds what was typed, and giving
-                // it back moves the caret.
-                // Everything else that draws the name reads the model, which has
-                // not moved.
                 false
             }
             Msg::Rename(track_id) => {
@@ -1009,7 +913,6 @@ impl Component for Tracks {
             }
             Msg::Revert(track_id) => self.drafts.remove(&track_id).is_some(),
             Msg::ResetName(track_id) => {
-                // The draft goes too, or the field restores it on the next leave.
                 self.drafts.remove(&track_id);
 
                 self.global.set_track_config(
@@ -1031,8 +934,6 @@ impl Component for Tracks {
                 });
                 true
             }
-            // Fires whether the drag was dropped or abandoned, so the put-down is
-            // here rather than only in the drop.
             Msg::CarryLaneEnd => {
                 if self.lane_drag.is_none() {
                     return false;
@@ -1046,7 +947,6 @@ impl Component for Tracks {
                     return false;
                 };
 
-                // A lane cannot be dropped on itself.
                 let landing = (landing != drag.source).then_some(landing);
 
                 if drag.landing == landing {
@@ -1056,8 +956,6 @@ impl Component for Tracks {
                 self.lane_drag = Some(LaneDrag { landing, ..drag });
                 true
             }
-            // Only if it is still the one being aimed at: the pointer leaves one
-            // head by entering the next, in that order.
             Msg::CarryOffLane(left) => {
                 let Some(drag) = self.lane_drag else {
                     return false;
@@ -1078,9 +976,6 @@ impl Component for Tracks {
                     return false;
                 };
 
-                // Where it lands is worked out from the run, not carried:
-                // `reorder_track` moves a lane by a delta, as
-                // `StripKey::distance_to` does for a strip.
                 if let Some(delta) = self.lane_distance(drag.source, landing) {
                     self.global.reorder_track(drag.source, delta);
                 }
@@ -1093,8 +988,6 @@ impl Component for Tracks {
                 true
             }
             Msg::AddOn(target) => {
-                // livemix's own default, which a lane can be moved off; see
-                // `Tracks::picker`.
                 self.global.add_track(Some(target), Insertion::Unknown);
                 self.picking = None;
                 true
@@ -1110,8 +1003,6 @@ impl Component for Tracks {
                     return false;
                 };
 
-                // Back to the natural fold, since the strip may be a different
-                // width and a stereo map is not a mono one.
                 self.global
                     .set_track_tap(track_id, Some(target), insertion, ChannelMap::AUTO);
 
@@ -1119,8 +1010,6 @@ impl Component for Tracks {
                 true
             }
             Msg::Feed(track_id, target) => {
-                // Whatever the feed already said, or the tap's own point for a lane
-                // being given one for the first time.
                 let at = self
                     .global
                     .tracks()
@@ -1149,8 +1038,6 @@ impl Component for Tracks {
                     .and_then(|t| t.feed)
                     .map(|f| f.target);
 
-                // Only a lane that has a feed has a point on one to move; the rest
-                // use the tap's own control above this.
                 let Some(target) = target else {
                     return false;
                 };
@@ -1163,15 +1050,9 @@ impl Component for Tracks {
             Msg::Import(track_id) => {
                 self.importing = Some(track_id);
 
-                // Goes now rather than when the picker comes back: the browser's
-                // own dialog is about to be in front of it.
                 self.menu_lane = None;
 
-                // The dialog is the browser's, so this is all there is to do:
-                // what comes back arrives as `Imported`.
                 if let Some(input) = self.import_input.cast::<HtmlInputElement>() {
-                    // Cleared first, so importing the same file twice fires
-                    // `change` both times.
                     input.set_value("");
                     input.click();
                 }
@@ -1191,8 +1072,6 @@ impl Component for Tracks {
                     return false;
                 };
 
-                // Where the playhead is, being the one place a hand has already
-                // aimed at; a take dropped at zero would need dragging every time.
                 let at = self.global.transport().borrow().transport.position;
 
                 self.import(track_id, at, &file);
@@ -1214,17 +1093,13 @@ impl Component for Tracks {
                     return false;
                 };
 
-                // The strip has not changed, so neither has the fold.
                 self.global
                     .set_track_tap(track_id, target, insertion, channels);
 
-                // Answered, so the menu goes.
                 self.pointing = None;
                 true
             }
             Msg::Pick(picking) => {
-                // The picker replaces the lane menu that opened it rather than
-                // standing over it.
                 if picking.is_some() {
                     self.menu_lane = None;
                 }
@@ -1249,9 +1124,6 @@ impl Component for Tracks {
                 true
             }
             Msg::Cut => {
-                // Cut at the playhead rather than the pointer, which is where the
-                // cut has just been heard. Every selected take is offered and the
-                // server keeps the ones the playhead is inside.
                 let at = self.global.transport().borrow().transport.position;
 
                 for snippet_id in &self.selected {
@@ -1265,11 +1137,6 @@ impl Component for Tracks {
                     return false;
                 }
 
-                // Whatever the other tool had begun goes with it: a half-finished
-                // sweep left standing would be a rubber band the razor cannot
-                // release. The razor's own mark goes the same way -- it says where
-                // a cut would land, and the tool that would make it is being put
-                // down.
                 self.tool = tool;
                 self.pressed = None;
                 self.band = None;
@@ -1278,24 +1145,15 @@ impl Component for Tracks {
                 true
             }
             Msg::CutAt(at) => {
-                // Landed on the same things a drag lands on, so a razor against a
-                // take's edge or the grid is exact rather than a pixel short of
-                // it. `Landing::Playhead` because that is what this is placing;
-                // the playhead does not offer itself.
                 let frame = self.frames_of(at);
                 let position = self.snap_point(frame, Landing::Playhead).unwrap_or(frame);
 
-                // Worked out in full before anything is sent: `cut_snippet` edits
-                // the model this is reading.
                 let cutting = {
                     let tracks = self.global.tracks().borrow();
 
                     tracks
                         .values()
                         .flat_map(|t| t.snippets.values())
-                        // A take still being written has no far end to cut off,
-                        // and a cut landing on a take's own start would leave
-                        // nothing on one side of it.
                         .filter(|s| !s.recording && s.covers(position) && s.at != position)
                         .map(|s| s.id)
                         .collect::<Vec<_>>()
@@ -1305,16 +1163,11 @@ impl Component for Tracks {
                     self.global.cut_snippet(snippet_id, position);
                 }
 
-                // The playhead follows, so what the next press is aimed at is
-                // where the last one cut.
                 self.global
                     .set_transport(TransportCommand::Seek { position });
 
                 false
             }
-            // The heads are one column, so one handle moves all of them: a run of
-            // lanes only reads across if every name and fader starts in the same
-            // place. A lane's height is its own.
             Msg::GrabHead(x) => {
                 self.head_sizing = Some((x, self.head_width()));
                 false
@@ -1324,8 +1177,6 @@ impl Component for Tracks {
                     return false;
                 };
 
-                // Against where the grab started, so a coalesced gesture does not
-                // lose the frames the browser merged.
                 let next = (i64::from(width) + i64::from(x - from)).clamp(
                     i64::from(api::TracksConfig::MIN_HEAD_WIDTH),
                     i64::from(api::TracksConfig::MAX_HEAD_WIDTH),
@@ -1335,8 +1186,6 @@ impl Component for Tracks {
                     return false;
                 }
 
-                // Held here rather than written through, so the column follows the
-                // hand and the row is written once on release.
                 self.head_drag = Some(next);
                 true
             }
@@ -1364,14 +1213,10 @@ impl Component for Tracks {
                     return false;
                 };
 
-                // Against where the grab started, so a coalesced drag does not lose
-                // the frames the browser merged. Floored at a readable height.
                 let next = (i64::from(height) + i64::from(y - from))
                     .clamp(i64::from(MIN_LANE_HEIGHT), i64::from(MAX_LANE_HEIGHT))
                     as u32;
 
-                // Applied as it goes so the lane follows the hand; written on
-                // release.
                 self.global
                     .tracks()
                     .borrow_mut()
@@ -1387,8 +1232,6 @@ impl Component for Tracks {
                     return false;
                 };
 
-                // One row per drag rather than per pointer event, read back out of
-                // the model the lane has been drawing from.
                 let height = self.lane_height(track_id);
 
                 self.global.set_track_config(
@@ -1434,8 +1277,6 @@ impl Component for Tracks {
                 draggable,
             } => {
                 if extend {
-                    // Toggled, so the modifier both adds and takes away. An
-                    // extending press never begins a drag.
                     if !self.selected.remove(&snippet) {
                         self.selected.insert(snippet);
                     }
@@ -1443,24 +1284,13 @@ impl Component for Tracks {
                     return true;
                 }
 
-                // Pressing something outside the selection selects just it, and
-                // takes the selection with it — the alternative is a drag that
-                // silently moves takes off screen because they were still
-                // selected from three gestures ago. Pressing something already
-                // selected leaves the selection alone, because that press is how
-                // a whole selection is picked up.
                 if !self.selected.contains(&snippet) {
                     self.selected.clear();
                     self.selected.insert(snippet);
                 }
 
-                // Held rather than acted on: whether this is a move is decided by
-                // whether the pointer goes anywhere. Where the pointer was, so a
-                // drag moves by how far the hand travelled; see `Drag::from`.
                 let grab = self.frames_of(grab);
 
-                // Taken at the press rather than measured later: the pointer is
-                // over the take, so its lane is known exactly.
                 let lane = self.lane_of(snippet).unwrap_or(0);
 
                 self.pressed = draggable.then_some(Gesture::Take {
@@ -1483,9 +1313,6 @@ impl Component for Tracks {
                     }
                 });
 
-                // Not cleared yet: a sweep replaces the selection anyway and a
-                // click clears it on release, but clearing here would discard what
-                // a modifier is about to add to.
                 false
             }
             Msg::SnapMenu(open) => {
@@ -1521,9 +1348,6 @@ impl Component for Tracks {
                     return false;
                 };
 
-                // A press on an edge selects the take as a press on its middle
-                // does: a narrow enough take is entirely edge, and would otherwise
-                // be unselectable. Pressing selects, dragging resizes.
                 if !self.selected.contains(&snippet) {
                     self.selected.clear();
                     self.selected.insert(snippet);
@@ -1538,13 +1362,9 @@ impl Component for Tracks {
                     len,
                 });
 
-                // The selection above is what has to be drawn.
                 true
             }
             Msg::SelectTrack(track_id) => {
-                // Set rather than toggled: every control on a head is inside the
-                // press, so a toggle would flip on the second press of arm or
-                // mute. Cleared by a click on the lanes; see `Msg::Released`.
                 if self.track == Some(track_id) {
                     return false;
                 }
@@ -1553,8 +1373,6 @@ impl Component for Tracks {
                 true
             }
             Msg::Copy => {
-                // Where each take sits relative to the earliest, worked out now:
-                // what is copied is the arrangement as it was at the press.
                 let Some(first) = self
                     .selected
                     .iter()
@@ -1564,8 +1382,6 @@ impl Component for Tracks {
                     return false;
                 };
 
-                // The same down the column, so a copy spanning lanes pastes as the
-                // shape it was. A copy from one lane has every offset zero.
                 let top = self
                     .selected
                     .iter()
@@ -1583,7 +1399,6 @@ impl Component for Tracks {
                     })
                     .collect::<Vec<_>>();
 
-                // In the order they sit.
                 clipboard.sort_by_key(|&(id, from, lane)| (from, lane, id));
 
                 self.clipboard = clipboard;
@@ -1596,8 +1411,6 @@ impl Component for Tracks {
 
                 let playhead = self.global.transport().borrow().transport.position;
 
-                // Where the paste is aimed: the lane last clicked, or the lane each
-                // take came from when none has been.
                 let column = self
                     .global
                     .tracks()
@@ -1610,12 +1423,7 @@ impl Component for Tracks {
                     .track
                     .and_then(|id| column.iter().position(|&other| other == id));
 
-                // The earliest lands on the playhead and the rest keep their
-                // spacing. A take that has gone since is skipped, not refused.
                 for &(snippet_id, from, lane) in &self.clipboard {
-                    // Anything past the last lane lands in it. Unlike a drag, which
-                    // holds the selection inside the column, a paste puts down
-                    // copies and answers with the nearest lane.
                     let to = aimed
                         .map(|aimed| column.get((aimed + lane).min(column.len().saturating_sub(1))))
                         .and_then(|id| id.copied());
@@ -1644,8 +1452,6 @@ impl Component for Tracks {
             Msg::DragPlayhead(at, held, shifted) => {
                 self.shifted = shifted;
 
-                // The hand let go off the page, so the release went to the desktop.
-                // Finish as if it had let go here.
                 if self.grabbing && !held {
                     return Component::update(self, ctx, Msg::DropPlayhead);
                 }
@@ -1659,8 +1465,6 @@ impl Component for Tracks {
                 true
             }
             Msg::DropPlayhead => {
-                // Only a press moves it: the ghost follows the pointer over the
-                // whole window, and merely passing over is not a seek.
                 if !std::mem::take(&mut self.grabbing) {
                     return false;
                 }
@@ -1675,9 +1479,6 @@ impl Component for Tracks {
                 true
             }
             Msg::LeftTimeline => {
-                // Not while the playhead is being dragged. The ghost *is* that
-                // drag, and a hand dragging it is free to wander off the ruler and
-                // back without the mark it is placing disappearing under it.
                 if self.grabbing {
                     return false;
                 }
@@ -1689,7 +1490,6 @@ impl Component for Tracks {
                 true
             }
             Msg::SeekEnd => {
-                // Where the material stops; nothing recorded is position zero.
                 let end = self
                     .global
                     .tracks()
@@ -1709,13 +1509,10 @@ impl Component for Tracks {
                 self.global
                     .set_transport(TransportCommand::Seek { position });
 
-                // Closed, the question having been answered.
                 self.menu = None;
                 true
             }
             Msg::RulerWidth(width) => {
-                // Only when it changes the answer: a window being dragged reports
-                // every pixel, and most leave the ruler unchanged.
                 let was = ruler_ticks(self.ruler_width);
                 self.ruler_width = width;
                 ruler_ticks(width) != was
@@ -1738,18 +1535,12 @@ impl Component for Tracks {
             } => {
                 self.shifted = shifted;
 
-                // **A crossfade being dragged.** The seam is held by the pointer
-                // rather than by the lane's own gesture: it moves one part
-                // inside its take, which is not a thing any other drag does.
                 if let Some(seam) = self.seam {
                     if !held {
                         self.seam = None;
                         return true;
                     }
 
-                    // The first movement is what says where the drag began, the
-                    // press having landed on the crossing rather than on the
-                    // ruler.
                     let Some(anchor) = seam.anchor else {
                         self.seam = Some(Seam {
                             anchor: Some(at),
@@ -1759,8 +1550,6 @@ impl Component for Tracks {
                         return false;
                     };
 
-                    // How far the pointer has travelled, in frames of the lane's
-                    // own scale, so a seam follows the hand at any zoom.
                     let moved = (at - anchor) * self.span * self.rate();
                     let start = (seam.start as f64 + moved).max(0.0) as u64;
 
@@ -1768,8 +1557,6 @@ impl Component for Tracks {
                     return true;
                 }
 
-                // **A head or tail fade being dragged.** Pulled inward from the
-                // end it belongs to, so the hand moves the way the fade grows.
                 if let Some(fading) = self.fade {
                     if !held {
                         self.fade = None;
@@ -1787,8 +1574,6 @@ impl Component for Tracks {
 
                     let moved = (at - anchor) * self.span * self.rate();
 
-                    // A tail fade grows as the pointer travels *back* along the
-                    // take, a head fade as it travels forward.
                     let moved = match fading.tail {
                         true => -moved,
                         false => moved,
@@ -1802,24 +1587,10 @@ impl Component for Tracks {
                     return true;
                 }
 
-                // **The razor shows where it would land, before it lands.** A cut
-                // goes in on the press and is over, so without this the only way
-                // to find out where it would fall is to make it and undo it -- and
-                // it does not fall under the pointer, it falls where the snap puts
-                // it. Placed by `hover_playhead`, which is the same landing
-                // `Msg::CutAt` uses, so the mark is where the cut goes rather than
-                // an approximation of it.
-                //
-                // Not while anything is being dragged: the middle button pans with
-                // the razor in hand, and a ghost following that would be marking a
-                // cut the gesture is not going to make.
                 if matches!(self.tool, Tool::Cut) && self.pressed.is_none() && self.drag.is_none() {
                     return self.hover_playhead(at);
                 }
 
-                // The hand let go off the page; finish as if it had let go here.
-                // Asked against what is actually held, since a pointer merely
-                // crossing the lanes reports this too.
                 if !held {
                     return match (self.pressed.is_some(), self.drag.is_some()) {
                         (false, false) => false,
@@ -1835,9 +1606,6 @@ impl Component for Tracks {
                         grab: from,
                         lane,
                     }) => {
-                        // Which lane the pointer is over, staying where it last was
-                        // off the ends of the column: a drag straying past the first
-                        // or last lane must not snap back.
                         let over = self.lane_at(y);
 
                         let was = *self.drag.get_or_insert(Drag {
@@ -1849,10 +1617,6 @@ impl Component for Tracks {
                             restack: 0,
                         });
 
-                        // Where it lands is settled before where it stands in the
-                        // stack: the column it can be pushed through is the takes
-                        // it is drawn over, which is a fact about where the drag
-                        // has carried it, not where it was a frame ago.
                         let mut drag = Drag {
                             to,
                             to_lane: over.unwrap_or(was.to_lane),
@@ -1862,23 +1626,10 @@ impl Component for Tracks {
 
                         self.drag = Some(drag);
 
-                        // Down the column picks a lane, then a row within it: a row
-                        // means nothing until the lane is known. Worked out from
-                        // where the pointer is rather than accumulated, so a drag
-                        // pulled back the way it came puts everything back.
-                        // **Where down the lane the pointer is chooses the place
-                        // in the stack, and nothing else.** The middle band used
-                        // to mean "join these into a crossfade"; crossfading is
-                        // what growing one take into another means now, so a
-                        // drop is only ever a move and a restack.
                         drag.restack = self.pushed(drag, y);
 
                         self.drag = Some(drag);
 
-                        // Only on a change, so a drag costs a render per place aimed
-                        // at rather than per pointer event; the rule `MixView::drag`
-                        // follows. Every axis, since a drag straight down moves no
-                        // frames at all.
                         drag != was
                     }
                     Some(Gesture::Sweep {
@@ -1908,10 +1659,6 @@ impl Component for Tracks {
                         offset: was_offset,
                         len: was_len,
                     }) => {
-                        // How far the hand has gone, measured from the grab so a
-                        // coalesced move loses nothing. Snapped at the edge being
-                        // dragged: a move lands whichever end is nearer, where a
-                        // resize aims one end and the other stays put.
                         let edge = if right {
                             was_at.saturating_add(was_len)
                         } else {
@@ -1924,17 +1671,10 @@ impl Component for Tracks {
 
                         let (at, offset, len) = resized(right, delta, was_at, was_offset, was_len);
 
-                        // Applied straight to the model, since a resize has no ghost
-                        // to draw and the bounds are the drop's own. Locally only:
-                        // the wire hears once, on release; see
-                        // `Global::resize_snippet`.
                         self.global.resize_snippet(snippet, at, offset, len, false);
                         true
                     }
                     Some(Gesture::Pan { from, start }) => {
-                        // The point taken hold of stays under the pointer, so the
-                        // view slides against the hand. Measured from the grab, so a
-                        // coalesced move loses no pixels.
                         let start = (start - (at - from) * self.span).max(0.0);
 
                         if start == self.start {
@@ -1947,10 +1687,6 @@ impl Component for Tracks {
                     None => false,
                 }
             }
-            // **Taking hold of a crossfade.** What moves is the later part: the
-            // earlier one is where the take begins, and the overlap between them
-            // is the crossfade, so sliding one against the other is how it is
-            // made longer or shorter.
             Msg::GrabSeam(snippet_id, part) => {
                 let start = self
                     .global
@@ -1982,11 +1718,6 @@ impl Component for Tracks {
                 self.fade_menu = at;
                 true
             }
-            // **Back to nothing, which a drag could not reach.** A fade is
-            // lengthened by pulling its grip inward and shortened by pulling it
-            // back, and the last fraction of a pixel is the one gesture a hand
-            // cannot land -- so a fade once made could be made small and never
-            // unmade.
             Msg::ResetFade(snippet_id, part, tail) => {
                 self.global.fade_snippet(snippet_id, part, tail, 0);
                 self.fade_menu = None;
@@ -2024,15 +1755,6 @@ impl Component for Tracks {
                 self.seam_menu = None;
                 true
             }
-            // **Two takes become one, crossfading where they overlap.** Offered
-            // on a selection of two on one lane; the desk refuses a pair that do
-            // not reach each other, and says so by leaving them as they were.
-            // **Every take in the selection, joined in one request.**
-            //
-            // Ordered on the way out for the desk's benefit rather than this
-            // side's: whichever starts first keeps its identity, so a run named
-            // in transport order names one survivor throughout. `join_snippets`
-            // does that ordering and the folding; what is here is the selection.
             Msg::JoinSelected => {
                 let selected = self.selected.iter().copied().collect::<Vec<_>>();
 
@@ -2042,10 +1764,6 @@ impl Component for Tracks {
                 self.menu = None;
                 true
             }
-            // **The take whose menu is open**, and not the selection: a
-            // right-click opens a menu without selecting anything, so a
-            // Separate that read the selection did nothing at all on the one
-            // gesture that reaches it.
             Msg::PartSelected => {
                 let aimed = self.menu.map(|m| m.at);
 
@@ -2066,34 +1784,19 @@ impl Component for Tracks {
                 let pressed = self.pressed.take();
                 let band = self.band.take();
 
-                // A seam or a fade let go of is simply let go of: every frame of
-                // the drag has already been sent, so there is nothing to settle.
                 if self.seam.take().is_some() || self.fade.take().is_some() {
                     return true;
                 }
 
-                // The one request a resize makes: the take has followed the pointer
-                // locally all along, so this sends where it ended up — one edit on
-                // the wire and one step in the history.
                 if let Some(Gesture::Edge { snippet, .. }) = pressed {
                     if let Some((at, offset, len)) = self.stretch(snippet) {
-                        // **And that is the whole of it.** A resize is three
-                        // numbers and means nothing else: growing a take into
-                        // its neighbour no longer joins them and pulling it back
-                        // no longer parts them, both being a press on the menu
-                        // now. See the note on `SharedState::resize_snippet`.
                         self.global.resize_snippet(snippet, at, offset, len, true);
                     }
 
-                    // The summary was held through the drag rather than re-asked per
-                    // frame; this is where it is put right. `pressed` has already
-                    // been taken, so the guard is no longer in force.
                     self.want_peaks(ctx);
                     return true;
                 }
 
-                // A press on the background that never moved is a click, and a
-                // click on nothing clears the selection and the paste's aim alike.
                 if band.is_none() && matches!(pressed, Some(Gesture::Sweep { .. })) {
                     let had = !self.selected.is_empty() || self.track.is_some();
                     self.selected.clear();
@@ -2105,20 +1808,6 @@ impl Component for Tracks {
                 }
 
                 let Some(drag) = self.drag.take() else {
-                    // **A press on a take that never moved is a click, and a
-                    // click picks out just that take.**
-                    //
-                    // The press itself leaves a selection of several alone,
-                    // because that same press is how a whole selection is picked
-                    // up and carried; which of the two it was is only knowable
-                    // here, where whether the pointer went anywhere is known.
-                    // `self.drag` is set on the first move and nowhere else, so
-                    // its absence is the whole test.
-                    //
-                    // A right-click never reaches this -- the take's
-                    // `onpointerdown` returns early on `e.button() != 0` -- which
-                    // is what keeps a menu opened over a selection from clearing
-                    // the selection it is about to offer a crossfade between.
                     if let Some(Gesture::Take { snippet, .. }) = pressed
                         && self.selected.len() > 1
                     {
@@ -2130,19 +1819,10 @@ impl Component for Tracks {
                     return band.is_some();
                 };
 
-                // One delta applied to every selected take, so a multiple drag
-                // moves the arrangement and two takes a bar apart stay a bar apart.
-                // Held and snapped as one delta rather than per take; see
-                // `Tracks::held` and `Tracks::aimed`.
                 let delta = self.snapped(drag);
 
-                // The other axis, worked out the same way; see
-                // `Tracks::lane_delta`.
                 let lanes = self.lane_delta(drag);
 
-                // The push through the stack, which is the whole of a drag straight
-                // up or down. Sent first, while the take is still in the lane
-                // `reorder_snippet` counts places in.
                 if drag.restack != 0 {
                     self.global.reorder_snippet(drag.snippet, drag.restack);
                 }
@@ -2151,18 +1831,12 @@ impl Component for Tracks {
                     return true;
                 }
 
-                // Worked out in full before anything is written: a move edits the
-                // model this reads, so the first take to cross lanes would change
-                // where the second is found.
                 let moves = {
                     let tracks = self.global.tracks().borrow();
                     let column = tracks.values().map(|t| t.id).collect::<Vec<_>>();
                     let mut moves = Vec::new();
 
                     for (lane, track) in tracks.values().enumerate() {
-                        // Where this lane's takes land. `lane_delta` has already
-                        // held the selection inside the ends, so this cannot
-                        // fall off one.
                         let to = column.get(lane.saturating_add_signed(lanes)).copied();
 
                         for snippet in track.snippets.values() {
@@ -2183,40 +1857,18 @@ impl Component for Tracks {
                     self.global.move_snippet(snippet_id, at, to);
                 }
 
-                // **A move is a move, and takes dropped onto each other stack.**
-                // Dropping into the middle of a lane used to join the two into a
-                // crossfade, which is now what *growing* one into another means
-                // instead -- see `Msg::DropEdge`. A drop that crossfaded made
-                // the commonest gesture on the lanes the one that changed what a
-                // take *is*, and there was no way to simply put a take on top of
-                // another.
                 true
             }
             Msg::Peaks(key, tail) => {
                 self.asking.remove(&key);
 
-                // A request that came back with nothing is one that failed. The
-                // ask it was for is forgotten so the next pass makes it again,
-                // rather than the take being left holding a summary of a stretch
-                // it no longer plays.
                 let Some(tail) = tail else {
                     self.drawn.remove(&key);
                     return false;
                 };
 
-                // `make_mut` is what publishes the change: a summary that grows
-                // moves to a new address, which is precisely what `Waveform`
-                // compares. The copy costs a memcpy of a few tens of kilobytes
-                // four times a second on the one take being recorded, against
-                // rebuilding a thousand polygons sixty times a second on every
-                // take on screen.
                 let peaks = Rc::make_mut(self.peaks.entry(key).or_default());
 
-                // A reply that does not carry straight on replaces what is held
-                // rather than being glued onto a summary of something else: a take
-                // can be re-cut while a request is in flight, and `absorb` says
-                // which it was. Placed by `origin` either way; see
-                // `Waveform::from`.
                 peaks.absorb(
                     tail.first,
                     tail.bucket,
@@ -2226,10 +1878,6 @@ impl Component for Tracks {
                     &tail.max,
                 );
 
-                // An answer is where the next question comes from: a reply carries
-                // only what was asked for, and the take may have been resized while
-                // it was in flight. Unconditional, and it terminates because
-                // `want_peaks` will not repeat an unchanged ask.
                 self.want_peaks(ctx);
 
                 true
@@ -2266,9 +1914,6 @@ impl Component for Tracks {
             .map(|(lane, track)| self.lane(ctx, &tracks, lane, track))
             .collect::<Html>();
 
-        // One gesture, owned here: down begins it, move decides what it is, up
-        // commits it. Pointer capture so the last two go on arriving once the hand
-        // leaves the window.
         let ruler = self.ruler.clone();
         let lanes_ref = self.lanes.clone();
 
@@ -2278,11 +1923,6 @@ impl Component for Tracks {
             let tool = self.tool;
 
             link.batch_callback(move |e: PointerEvent| {
-                // A press on a control is not a gesture across the lanes.
-                // Everything here is inside the lanes, and the capture a rubber
-                // band takes would otherwise deliver the click to the lanes rather
-                // than to what was pressed. Asked once here, so a new control does
-                // not have to remember.
                 if let Some(target) = e.target_dyn_into::<web_sys::Element>()
                     && target
                         .closest("button, input, select, textarea, rotary, [contenteditable]")
@@ -2293,37 +1933,20 @@ impl Component for Tracks {
                     return None;
                 }
 
-                // **The right button opens a menu and begins no gesture here.**
-                // A take's own handler lets a right press through -- it is not
-                // aimed at the take -- so it arrives on the lanes, and the
-                // lanes used to answer it by taking a capture and starting a
-                // sweep. A sweep that never moves is a click on the background,
-                // and a click on the background clears the selection: so
-                // right-clicking one of several selected takes dropped the
-                // others, which is exactly the gesture the crossfade menu is
-                // reached by.
                 if e.button() == 2 {
                     return None;
                 }
 
-                // The middle button pans. Taken first, and `prevent_default` to
-                // keep the browser's own middle-drag autoscroll out of it.
                 let pan = e.button() == 1;
 
                 if pan {
                     e.prevent_default();
                 }
 
-                // The razor cuts on the press and is over: nothing follows it, so
-                // no capture is taken. The middle button still pans, since moving
-                // the view is not an edit and is wanted whichever tool is in hand.
                 if matches!(tool, Tool::Cut) && !pan {
                     return Some(Msg::CutAt(fraction_of(&ruler, &e)?));
                 }
 
-                // Captured on the lanes, never on what was pressed: a take dragged
-                // across lanes is torn out of one subtree and built in another,
-                // and a capture held by it would go with it.
                 if let Some(lanes) = lanes_ref.cast::<web_sys::Element>() {
                     let _ = lanes.set_pointer_capture(e.pointer_id());
                 }
@@ -2340,20 +1963,13 @@ impl Component for Tracks {
             Some(Msg::Moved {
                 at: fraction_of(&ruler, &e)?,
                 y: down_of(&lanes_ref, &e)?,
-                // Whether anything is still held down. See `Msg::Moved`.
                 held: e.buttons() != 0,
-                // Whether landing is suspended; see `Tracks::shifted`.
                 shifted: e.shift_key(),
             })
         });
 
         let onpointerup = link.callback(|_: PointerEvent| Msg::Released);
 
-        // Delete removes the selection and Escape drops it. On the lanes rather
-        // than the document, with `tabindex` so they can hold focus, or a take
-        // would be deleted from another window entirely. Every lane head is inside
-        // the lanes, so a press in a name field bubbles here too; see
-        // [`is_typing`].
         let onkeydown = link.batch_callback(|e: KeyboardEvent| {
             if is_typing(e.target()) {
                 return None;
@@ -2361,20 +1977,9 @@ impl Component for Tracks {
 
             match e.key().as_str() {
                 "Delete" | "Backspace" => {
-                    // Stopped, or the browser treats Backspace as "go back" on the
-                    // page that is the whole application.
                     e.prevent_default();
                     Some(Msg::RemoveSnippet)
                 }
-                // Which of two overlapping takes is heard. Up is forward, since the
-                // take drawn at the top of a lane is the one that plays. Stopped, or
-                // the column scrolls under the takes being restacked.
-                // Home and End are the ends of the tape. End is asked of the takes
-                // rather than of the view, because what a hand wants after a pass is
-                // where the material stops, not where the window happens to be
-                // scrolled to — those are only the same thing by accident.
-                //
-                // Stopped, or the lanes scroll to their own ends instead.
                 "Home" => {
                     e.prevent_default();
                     Some(Msg::Seek(0.0))
@@ -2391,10 +1996,6 @@ impl Component for Tracks {
                     e.prevent_default();
                     Some(Msg::Restack(-1))
                 }
-                // The platform's own copy and paste. The audio is never copied,
-                // which is what makes a copy free.
-                // Undo and redo are not here: they answer from anywhere, on the
-                // always-mounted transport; see `components::transport`.
                 "c" | "C" if e.ctrl_key() || e.meta_key() => {
                     e.prevent_default();
                     Some(Msg::Copy)
@@ -2410,8 +2011,6 @@ impl Component for Tracks {
 
         html! {
             <section class="tracks" data-test="tracks">
-                // One hidden picker for the window, aimed by whichever lane asked:
-                // only one browser dialog can be open at a time.
                 <input
                     ref={self.import_input.clone()}
                     type="file"
@@ -2421,13 +2020,8 @@ impl Component for Tracks {
                     onchange={link.callback(|_: Event| Msg::Imported)}
                 />
 
-                // Drawn here rather than beside the buttons that arm them: a lane's
-                // bin is inside a menu, and a prompt within it would go when the
-                // menu did. The anchors are still the buttons.
                 {self.prompts(ctx)}
                 {self.transport(ctx)}
-                // A press on the background clears the selection, which is the only
-                // way back to nothing selected.
                 <section
                     ref={self.lanes.clone()}
                     class={classes!("tracks-lanes", matches!(self.tool, Tool::Cut).then_some("cutting"))}
@@ -2437,26 +2031,17 @@ impl Component for Tracks {
                     {onpointermove}
                     {onpointerup}
                     onpointercancel={link.callback(|_: PointerEvent| Msg::Released)}
-                    // So the razor's mark goes when the pointer does. The ruler
-                    // has said this for the playhead's ghost all along; the razor
-                    // is hovered over the lanes rather than over the ruler.
                     onpointerleave={link.callback(|_: PointerEvent| Msg::LeftTimeline)}
                     {onkeydown}
                 >
                     {self.ruler(ctx)}
                     {lanes}
-                    // Where the next lane will be, drawn as the space it would take
-                    // at the foot of the column of heads. A ghost rather than a
-                    // solid control since it is not a lane yet, in its own grid row
-                    // so nothing above it moves.
                     <button
                         ref={self.anchor.clone()}
                         type="button"
                         class="tracks-add"
                         data-test="add-track"
                         title={self.l10n.text("tracks-add")}
-                        // The press stops here, or the lanes' pointer capture would
-                        // swallow the click; the ruler and lane heads do the same.
                         onpointerdown={|e: PointerEvent| e.stop_propagation()}
                         onclick={link.callback(|_: MouseEvent| Msg::Pick(Some(Picking::Add)))}
                     >
@@ -2474,8 +2059,6 @@ impl Tracks {
     fn playhead_mark(&self) -> Html {
         let at = (self.playhead() - self.start) / self.span * 100.0;
 
-        // Off the view entirely: not drawn, rather than pinned to whichever edge
-        // it is past.
         if !(0.0..=100.0).contains(&at) {
             return Html::default();
         }
@@ -2515,16 +2098,13 @@ impl Tracks {
 
         let grid = config.grid();
 
-        // Guarded rather than trusted: the step below divides by it.
         if !grid.is_finite() || grid <= 0.0 || self.span <= 0.0 {
             return None;
         }
 
-        // How many lines a reading has to span for them all to fit.
         let per = (self.span / grid / count as f64).ceil().max(1.0);
         let step = grid * per;
 
-        // A step wider than the view leaves the ruler empty.
         (step <= self.span).then_some(step)
     }
 
@@ -2582,9 +2162,6 @@ impl Tracks {
         let start = at.saturating_add_signed(raw);
         let end = start.saturating_add(len);
 
-        // Whichever edge is closer: a take is dropped against something from
-        // either side, and one that only landed by its head could not butt up to
-        // where the next begins.
         let head = self.snap_point(start, Landing::Take);
         let tail = self.snap_point(end, Landing::Take);
 
@@ -2607,8 +2184,6 @@ impl Tracks {
     fn snap_point(&self, frame: u64, landing: Landing) -> Option<u64> {
         let config = self.global.tracks_config();
 
-        // Held down, nothing sticks — for this event and no longer; see
-        // `Tracks::shifted`.
         if !config.snap || self.shifted {
             return None;
         }
@@ -2626,13 +2201,10 @@ impl Tracks {
             }
         };
 
-        // The playhead, unless it is the playhead being placed.
         if matches!(landing, Landing::Take) {
             offer(self.global.transport().borrow().transport.position);
         }
 
-        // Every other take's edges, never the ones being moved: a selection
-        // snapping to its own members would never leave where it started.
         {
             let tracks = self.global.tracks().borrow();
 
@@ -2650,7 +2222,6 @@ impl Tracks {
             return best;
         }
 
-        // The grid, which is everywhere there is one.
         let grid = config.has_grid().then(|| config.grid() * self.rate())?;
 
         (grid >= 1.0).then(|| ((frame as f64 / grid).round() * grid).max(0.0) as u64)
@@ -2661,8 +2232,6 @@ impl Tracks {
         let frame = self.frames_of(at);
         let position = Some(self.snap_point(frame, Landing::Playhead).unwrap_or(frame));
 
-        // Only on a change, so a pointer crossing the window costs a render per
-        // place it could land on rather than one per event.
         if self.hovering == position {
             return false;
         }
@@ -2680,8 +2249,6 @@ impl Tracks {
     fn transport(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
 
-        // Only while something is selected: a control that cannot act is removed
-        // rather than drawn inert, as on a strip.
         let edits = (!self.selected.is_empty()).then(|| {
             let cut = Block::new("cut", "cut", self.l10n.text("tracks-cut"))
                 .icon("scissors")
@@ -2693,15 +2260,9 @@ impl Tracks {
                 .anchor(self.remove_takes_anchor.clone())
                 .onclick(link.callback(|_: MouseEvent| Msg::ArmRemoveTakes(true)));
 
-            // Which of two overlapping takes is heard is answered by dragging, and
-            // from the take's own menu: on the bar it was two buttons that did
-            // nothing on most lanes.
             html! { {row([cut, remove])} }
         });
 
-        // Both ways of saving side by side: one writes the lanes as they would be
-        // heard, the other the takes that were picked out. The takes button only
-        // appears while something is picked.
         let takes = (!self.selected.is_empty()).then(|| {
             Block::new(
                 "export",
@@ -2720,20 +2281,8 @@ impl Tracks {
         .into_iter()
         .chain(takes));
 
-        // What a drag lands on and how far apart the lines are: one menu rather
-        // than nine buttons on show for a setting changed a few times a session.
         let config = self.global.tracks_config();
 
-        // What the pointer is, said as a pair that is always both there and never
-        // both lit: a mode nothing on screen names is a window that has stopped
-        // answering presses for no reason the hand can see. Beside snap and grid
-        // rather than beside the edits, because all three are about what a
-        // gesture does rather than being one.
-        // A segmented run rather than two loose presses, because the two are
-        // one question: which tool the pointer is. `.form-toggle.active` is
-        // what lights the one in force, which a `Block` did not do here - it
-        // carries no styling for the `tool` purpose, so both stood unlit and
-        // the mode was named nowhere on screen.
         let tools = html! {
             <span class="segmented tracks-tools" data-test="tracks-tools">
                 {for [
@@ -2760,27 +2309,17 @@ impl Tracks {
             </span>
         };
 
-        // Whether things stick, which is what a hand wants to know mid-drag.
-        // Everything worth landing on is behind this one switch; see
-        // `Tracks::snap_point`.
         let snap = Block::new("snap", "snap", self.l10n.text("tracks-snap"))
             .icon("cursor-arrow-rays")
             .pressed(config.snap)
             .onclick(link.callback(|_: MouseEvent| Msg::ToggleSnap));
 
-        // How far apart the lines are, a setting about the ruler rather than a
-        // gesture. Lit while there are any.
         let grid = Block::new("snap", "grid", self.l10n.text("tracks-grid"))
             .icon("view-columns")
             .pressed(config.has_grid())
             .anchor(self.snap_anchor.clone())
             .onclick(link.callback(|_: MouseEvent| Msg::SnapMenu(true)));
 
-        // The other way to make a lane; arming a channel on the mixer is the
-        // first. A `.btn.btn-primary` rather than a `Block`, being the one action
-        // in the window that makes something new, and worded rather than a glyph.
-        // How much is on screen, as a reading rather than a row of stops: the zoom
-        // is continuous.
         let zoom = html! {
             <readout
                 class="tracks-span clickable"
@@ -2859,8 +2398,6 @@ impl Tracks {
         let tracks = self.global.tracks().borrow();
 
         tracks.values().any(|track| {
-            // Where each take stands in this lane's run, in the order the audio
-            // side walks them.
             let mut order = track.snippets.values().collect::<Vec<_>>();
             order.sort_by_key(|s| (s.ord, s.at, s.id));
 
@@ -2922,14 +2459,9 @@ impl Tracks {
             return Html::default();
         }
 
-        // From the first line at or after the left edge, so the marks stay put as
-        // the view is panned.
         let first = (self.start / grid).ceil();
         let lines = (count.ceil() as usize) + 1;
 
-        // Where the bars are, on a grid that has any: a grid of even seconds has
-        // no downbeat to invent. Counted from zero rather than the left edge, so a
-        // bar's first beat stays its first beat however the view is scrolled.
         let bar = config.bar();
 
         (0..lines)
@@ -2958,10 +2490,6 @@ impl Tracks {
 
         let (from_at, to_at, from_y, to_y) = band.bounds();
 
-        // Both axes in pixels, because this is laid over the whole grid, heads and
-        // all — not in a lane's own timeline, where every other placement here
-        // uses a percentage. The timeline is measured off the ruler, as every
-        // other reading across this window is.
         let Some(lanes) = self.lanes.cast::<web_sys::Element>() else {
             return Html::default();
         };
@@ -3038,8 +2566,6 @@ impl Tracks {
         let tracks = self.global.tracks().borrow();
         let lanes = tracks.values().count();
 
-        // Where the selection currently reaches, so the delta can be pulled back
-        // to whichever end it would have run past.
         let mut highest = usize::MAX;
         let mut lowest = 0;
 
@@ -3074,16 +2600,12 @@ impl Tracks {
     ) -> (Vec<(Placed<'a>, usize)>, usize) {
         let drag = self.drag;
 
-        // Only while a drag is actually crossing: the walk that answers it reads
-        // every lane.
         let crossing = drag.map(|d| self.lane_delta(d)).unwrap_or(0);
         let moved = drag.map(|d| self.snapped(d)).unwrap_or(0);
 
         let mut here = Vec::new();
 
         let mut push = |index: usize, snippet: &'a Snippet| {
-            // A take still being written never travels: the frames reaching the
-            // disk belong where it started.
             let carried = self.selected.contains(&snippet.id) && !snippet.recording;
 
             let lands = if carried {
@@ -3121,8 +2643,6 @@ impl Tracks {
             }
         }
 
-        // The push through the stack, applied to the ords this packing sorts by:
-        // the drop sends this same number, so what is drawn is what lands.
         if let Some(drag) = drag.filter(|d| d.restack != 0) {
             let mut run = here.iter().map(|p| p.snippet.id).collect::<Vec<_>>();
             run.sort_by_key(|id| {
@@ -3148,8 +2668,6 @@ impl Tracks {
     }
 
     fn pushed(&self, drag: Drag, y: f64) -> i32 {
-        // Across lanes the vertical axis already says which lane; see
-        // [`Drag::restack`].
         if drag.to_lane != drag.from_lane || self.selected.len() > 1 {
             return 0;
         }
@@ -3160,7 +2678,6 @@ impl Tracks {
             return 0;
         };
 
-        // Where the lane the pointer is over begins; see [`Tracks::lane_at`].
         let mut top = self
             .ruler
             .cast::<web_sys::Element>()
@@ -3173,8 +2690,6 @@ impl Tracks {
 
         let height = f64::from(self.lane_height(track.id));
 
-        // The run as it stands, lowest first, which is the reverse of the order
-        // the rows are drawn in.
         let mut run = track.snippets.values().map(placed_at).collect::<Vec<_>>();
         run.sort_by_key(|p| (p.ord, p.at, p.snippet.id));
 
@@ -3182,15 +2697,12 @@ impl Tracks {
             return 0;
         };
 
-        // Where it would land, so the column aimed into is the one it would be
-        // drawn in.
         let span = Placed {
             at: run[from].at.saturating_add_signed(self.snapped(drag)),
             ..run[from]
         }
         .span();
 
-        // The takes it covers there, lowest first.
         let column = run
             .iter()
             .enumerate()
@@ -3198,9 +2710,6 @@ impl Tracks {
             .map(|(index, _)| index)
             .collect::<Vec<_>>();
 
-        // Which row of the lane's stack the pointer is in. Clamped to the column
-        // rather than the lane's rows: a row this take shares with nothing is not
-        // somewhere it can be put.
         let (_, stacked) = self.arranged(&tracks, track, drag.to_lane);
         let row = ((y - top) / height * stacked as f64).floor().max(0.0) as usize;
 
@@ -3213,8 +2722,6 @@ impl Tracks {
         let tracks = self.global.tracks().borrow();
         let mut swept = HashSet::new();
 
-        // Where the lanes start. Measured, being the one part of this column whose
-        // height is the stylesheet's.
         let mut top = self
             .ruler
             .cast::<web_sys::Element>()
@@ -3231,10 +2738,6 @@ impl Tracks {
                 continue;
             }
 
-            // A take is picked by where it is drawn, not by which lane it is on:
-            // overlapping takes stack into rows, and sweeping the lane whole would
-            // take every pass of the same bar. Against the same packing the lane
-            // draws from; see `stack`.
             let (placed, stacked) = stack(track.snippets.values().map(placed_at).collect());
             let row_height = height / stacked as f64;
 
@@ -3257,21 +2760,10 @@ impl Tracks {
 
     /// Zooming with the wheel, and panning it sideways.
     fn zoom_wheel(&self, ctx: &Context<Self>) -> Callback<WheelEvent> {
-        // Measured against the ruler, so the point under the pointer is the point
-        // the ruler names.
         let ruler = self.ruler.clone();
         let span = self.span;
 
         ctx.link().batch_callback(move |e: WheelEvent| {
-            // **Sideways is sideways.** A wheel tilted, and a wheel turned with
-            // ctrl held, both move along the timeline rather than in and out of
-            // it — the first because that is what a tilt means everywhere, and
-            // the second because a mouse with no tilt is most mice, and a
-            // timeline you can only zoom is one you cannot get across.
-            //
-            // Read before the zoom, so a tilt is never also a turn: a trackpad
-            // reports both axes on any diagonal, and the sideways reading is the
-            // one being aimed.
             let sideways = if e.ctrl_key() {
                 e.delta_y()
             } else {
@@ -3279,12 +2771,8 @@ impl Tracks {
             };
 
             if sideways != 0.0 {
-                // Ctrl-wheel is the browser's page zoom, so this has to be taken
-                // before it is: without this the whole application grows.
                 e.prevent_default();
 
-                // The reported delta is in pixels and has to become seconds, so it
-                // is measured against the ruler.
                 let width = ruler
                     .cast::<web_sys::Element>()
                     .map(|ruler| ruler.get_bounding_client_rect().width())
@@ -3297,8 +2785,6 @@ impl Tracks {
                 return Some(Msg::PanBy(sideways / width * span));
             }
 
-            // A trackpad reports fractional deltas and a mouse whole notches, so
-            // only the direction is read. Away from the reader zooms in.
             let delta = e.delta_y();
 
             if delta == 0.0 {
@@ -3307,9 +2793,6 @@ impl Tracks {
 
             e.prevent_default();
 
-            // Carried whatever the setting says, which is read where the model is;
-            // see `Msg::Zoom`. Falls back to the middle rather than refusing a turn
-            // over a timeline that has not been measured yet.
             let pointer = fraction_of(&ruler, &e).unwrap_or(0.5);
 
             Some(Msg::Zoom(if delta > 0.0 { 1 } else { -1 }, pointer))
@@ -3323,8 +2806,6 @@ impl Tracks {
             return Html::default();
         };
 
-        // What is being tapped now, so the menu marks the answer. Nothing for an
-        // add, which has no answer yet.
         let current = match picking {
             Picking::Add => None,
             Picking::Strip(track_id) => self
@@ -3342,14 +2823,8 @@ impl Tracks {
                 .map(|f| f.target),
         };
 
-        // Three sections, because inputs, outputs and buses are three different
-        // questions; the graph's two sides are drawn apart everywhere else too.
         let ports = self.global.ports().borrow();
 
-        // A lane with nothing to tap, offered only when adding one; repointing an
-        // existing lane at nothing is the disconnect on its own menu. A feed's
-        // version of this row says "back where it is recorded" instead, and is
-        // marked as an answer because it is a real choice.
         let detached = match picking {
             Picking::Add => Some(html! {
                 <menu-group>
@@ -3391,16 +2866,11 @@ impl Tracks {
                 .map(|(target, name)| {
                     let onclick = link.callback(move |_: MouseEvent| match picking {
                         Picking::Add => Msg::AddOn(target),
-                        // Keeping the point it already taps: this menu answers which
-                        // strip and nothing else.
                         Picking::Strip(track_id) => Msg::RetapStrip(track_id, target),
                         Picking::Feed(track_id) => Msg::Feed(track_id, Some(target)),
                     });
 
                     html! {
-                        // Every row carries the channel's colour, as the button that
-                        // opens this menu does. The same swatch the surfaces and
-                        // control menus draw.
                         <button
                             key={name.clone()}
                             type="button"
@@ -3464,8 +2934,6 @@ impl Tracks {
                 })}
                 anchor={match picking {
                     Picking::Add => self.anchor.clone(),
-                    // The lane's own menu is placed at the pointer and has no anchor
-                    // to hand on, so the head is used.
                     Picking::Strip(track_id) | Picking::Feed(track_id) => {
                         self.lane_source_anchor(track_id)
                     }
@@ -3509,9 +2977,6 @@ impl Tracks {
         let (track_id, point) = aimed.at;
         let link = ctx.link();
 
-        // Which of the lane's two points this is about. A lane with no feed of its
-        // own is heard at its tap, so that is what the button shows and what this
-        // opens on.
         let current = self
             .global
             .tracks()
@@ -3530,8 +2995,6 @@ impl Tracks {
 
         html! {
             <ContextMenu
-                // The point it is at now, in the same glyph the button that opened
-                // this wears.
                 glyph={tap_glyph(current)}
                 prompt={self.l10n.text(match point {
                     Point::Tap => "tracks-tap-prompt",
@@ -3551,11 +3014,6 @@ impl Tracks {
 
         let ruler = self.ruler.clone();
 
-        // On the press, not the click after it, and stopped here rather than
-        // reaching the lanes: a captured pointer sends its click to the capturing
-        // element, and aiming the playhead is not sweeping takes. The playhead is
-        // dragged as well as placed, and nothing is sent until the release; see
-        // `Global::hold_playhead`.
         let onpointerdown = {
             let ruler = ruler.clone();
             let tool = self.tool;
@@ -3563,18 +3021,10 @@ impl Tracks {
             link.batch_callback(move |e: PointerEvent| {
                 e.stop_propagation();
 
-                // The razor means the same thing over the ruler as over the lanes,
-                // rather than the ruler being the one strip of the window where it
-                // is a scrub. It cuts on the press and is over, so no capture is
-                // taken and `grabbing` stays clear: the moves that follow only move
-                // the ghost, and the release finds nothing to seek.
                 if matches!(tool, Tool::Cut) {
                     return Some(Msg::CutAt(fraction_of(&ruler, &e)?));
                 }
 
-                // Captured on the ruler, not on what was pressed: a tick or the
-                // playhead's mark is redrawn as the view moves, taking the capture
-                // and the release with it.
                 if let Some(ruler) = ruler.cast::<web_sys::Element>() {
                     let _ = ruler.set_pointer_capture(e.pointer_id());
                 }
@@ -3590,9 +3040,6 @@ impl Tracks {
             link.batch_callback(move |e: PointerEvent| {
                 e.stop_propagation();
 
-                // Whether anything is still held down: a press can end where this
-                // page never hears about it, and the first move back carries the
-                // answer.
                 let held = e.buttons() != 0;
                 let shifted = e.shift_key();
                 fraction_of(&ruler, &e).map(move |at| Msg::DragPlayhead(at, held, shifted))
@@ -3606,18 +3053,10 @@ impl Tracks {
 
         let onwheel = self.zoom_wheel(ctx);
 
-        // As many readings as fit. The count is the same at every zoom but not at
-        // every width: eleven timecodes across a narrow window overlap. See
-        // `ruler_ticks`.
         let count = ruler_ticks(self.ruler_width);
 
-        // On the grid where there is one: numbers falling between the lines takes
-        // land on answer nothing. Where there are more lines than readings it is
-        // every second, fourth or fifth line, whatever divides into the room.
         let ticks = match self.ruler_grid(count) {
             Some(step) => {
-                // From the first line at or after the left edge, as `grid_marks`
-                // does with the lines they sit on, so the two cannot drift apart.
                 let first = (self.start / step).ceil();
                 let lines = (self.span / step).ceil() as usize + 1;
 
@@ -3626,9 +3065,6 @@ impl Tracks {
                         let seconds = (first + n as f64) * step;
                         let at = (seconds - self.start) / self.span * 100.0;
 
-                        // On a musical grid this is a bar and a beat rather than a
-                        // clock; see `Tracks::reading`. A downbeat is set apart, the
-                        // same fact the brighter line beneath it carries.
                         let downbeat = self
                             .global
                             .tracks_config()
@@ -3690,25 +3126,14 @@ impl Tracks {
         let link = ctx.link();
         let track_id = track.id;
 
-        // What the head has room to draw at this height; see `Room`.
         let room = Room::of(self.lane_height(track_id));
 
-        // A lane wears the colours of the strip it taps unless given its own.
-        // Through `port_style`, never by writing the two properties out: a colour
-        // nobody chose is `Color::EMPTY`, which states as transparent black, and
-        // `port_style` leaves an unchosen half unsaid so the stylesheet's `var()`
-        // fallback decides.
         let style = format!(
             "--lane-height: {}px; {}",
             self.lane_height(track_id),
             track.style.port_style()
         );
 
-        // The same circle the strip's arm and the transport wear.
-        //
-        // **The three carry their addresses**, which is what puts a lane under
-        // MIDI learn: arming the lane you are about to play is the press that
-        // most wants to be a button under a hand rather than a pointer.
         let at = |control| ControlAddress::Track {
             track: track_id,
             control,
@@ -3720,10 +3145,6 @@ impl Tracks {
             .address(at(api::TrackControl::Arm), &self.global)
             .onclick(link.callback(move |_: MouseEvent| Msg::ToggleArm(track_id)));
 
-        // Mute and solo are the lane's own and are about the takes; neither
-        // reaches the strip it taps. See `tracks-mute` and
-        // `api::SetTrackStateRequest`. Drawn on every lane, detached ones
-        // included.
         let mute = Some(
             Block::new("mute", "mute", self.l10n.text("tracks-mute"))
                 .body(html! { { self.l10n.text("strip-mute-label") } })
@@ -3740,23 +3161,13 @@ impl Tracks {
                 .onclick(link.callback(move |_: MouseEvent| Msg::ToggleSolo(track_id))),
         );
 
-        // Where a lane taps is a setting rather than something worked, so it lives
-        // in the lane's own menu beside the strip it names; see
-        // [`Tracks::lane_menu`]. The anchors are attached on every render whether
-        // a menu is open or not; see [`Tracks::anchors`].
         let (source_anchor, head_anchor) = self.lane_anchors(track_id);
 
-        // A knob rather than a fader, taking a row like the strip's trim and
-        // balance: a track's playback level is a trim on something already
-        // recorded at a level, not a throw ridden while mixing.
         let ongain = link.callback(move |knob: i32| {
             let gain = gain::to_gain(knob.max(0) as u32, gain::FADER_STEPS);
             Msg::SetGain(track_id, gain)
         });
 
-        // On change rather than input: storing every keystroke would write a row
-        // every other browser is watching, per letter. Typed into a draft,
-        // committed on leave or Enter; see `Tracks::drafts`.
         let oninput = link.batch_callback(move |e: InputEvent| {
             let input = e.target_dyn_into::<web_sys::HtmlInputElement>()?;
             Some(Msg::Editing(track_id, input.value()))
@@ -3767,20 +3178,11 @@ impl Tracks {
         let onrename = link.batch_callback(move |e: KeyboardEvent| {
             match e.key().to_ascii_lowercase().as_str() {
                 "enter" => Some(Msg::Rename(track_id)),
-                // The way out of a half-typed name, as it is everywhere else
-                // here.
                 "escape" => Some(Msg::Revert(track_id)),
                 _ => None,
             }
         });
 
-        // Only the head's own surface aims the lane, never a control on it: a
-        // fader that also moved the paste target would be one gesture with two
-        // answers.
-        //
-        // Asked of the target rather than by putting the handler on a bare
-        // element, because the head has no such element — the controls fill it,
-        // and the ground between them is the padding around them.
         let aim = link.batch_callback(move |e: MouseEvent| {
             let target = e.target_dyn_into::<web_sys::Element>()?;
 
@@ -3796,22 +3198,12 @@ impl Tracks {
             Some(Msg::SelectTrack(track_id))
         });
 
-        // Aimed, which is what says a paste lands here. On the lane rather than the
-        // head, so the timeline lights too: a head lighting alone would read as one
-        // of its own controls.
         let lane_class = classes!(
             "tracks-lane",
             (self.track == Some(track_id)).then_some("aimed"),
-            // A lane nothing is heard from is marked whole, the button on its head
-            // being easy to read past. Soloing another lane draws the same: the
-            // mark says "not heard", not "muted".
             self.silenced(tracks, track).then_some("muted"),
         );
 
-        // The head is a column of controls until there is no room for one row under
-        // another, and then a single row; see `Room::stacked`. A carry looks the
-        // way the mixer's does — the same `.dragging` / `.drop-target` pair a strip
-        // draws in `style/_mix.scss`.
         let carry = self.lane_drag;
 
         let head_class = classes!(
@@ -3825,12 +3217,6 @@ impl Tracks {
                 .then_some("drop-target"),
         );
 
-        // Takes stack, and where two overlap the top of the stack plays. Drawn in
-        // the order the audio side walks them, a row each so overlapping takes are
-        // both visible, and the rows packed so a lane with no overlaps is one row
-        // tall. Assigned from the top down, so row 0 is what is heard. A take
-        // dragged across lanes is drawn in the lane it would land in, since nothing
-        // moves until the drop.
         let (placed, stacked) = self.arranged(tracks, track, lane);
 
         let takes = placed
@@ -3840,16 +3226,10 @@ impl Tracks {
 
         html! {
             <section class={lane_class} {style} data-test="lane" key={Key::from(track_id)}>
-                // The whole head is the press, controls included: a press that had
-                // to find bare ground would shrink as a lane gains buttons.
                 <section
                     ref={head_anchor}
                     class={head_class}
                     data-test="lane-head"
-                    // The head is the handle and the target both; a drop on the
-                    // timeline would be a second meaning for the gesture. The
-                    // transfer carries a word rather than the lane's name, since a
-                    // drag carrying nothing never starts in Firefox.
                     draggable="true"
                     ondragstart={link.callback(move |e: DragEvent| {
                         if let Some(transfer) = e.data_transfer() {
@@ -3860,8 +3240,6 @@ impl Tracks {
                     })}
                     ondragend={link.callback(|_: DragEvent| Msg::CarryLaneEnd)}
                     ondragover={link.callback(move |e: DragEvent| {
-                        // Refusing the default is what makes a drop land at all:
-                        // the browser's own answer to `dragover` is "no".
                         e.prevent_default();
                         Msg::CarryOverLane(track_id)
                     })}
@@ -3873,30 +3251,14 @@ impl Tracks {
                         Msg::CarryDropLane(track_id)
                     })}
                     onclick={aim}
-                    // Everything this lane can be told, at every height: the head
-                    // gives controls up as it is dragged shorter, and this is the
-                    // one place that never does.
                     oncontextmenu={link.callback(move |e: MouseEvent| {
                         e.prevent_default();
                         e.stop_propagation();
                         Msg::LaneMenu(Some(Aimed::of(track_id, &e)))
                     })}
-                    // A press on the head never reaches the lanes: it must not begin
-                    // a rubber band, whose pointer capture would send the click that
-                    // follows to the lanes rather than to the button pressed.
                     onpointerdown={|e: PointerEvent| e.stop_propagation()}
                 >
-                    // The colour is a band carrying the name, not a wash behind the
-                    // controls, as a strip does on the surface and a run does in
-                    // every matrix. The line beneath says where the take comes from,
-                    // and takes both words: "Mic 1" pre-fader and "Mic 1"
-                    // post-fader record different signals. That line is also what
-                    // changes it; the tap button is about the point.
                     <div class="tracks-title">
-                        // A name, not a field, on a lane too short for one: an input
-                        // is a control asking to be aimed at, competing with the two
-                        // buttons beside it. Typing one is the head at any greater
-                        // height, or the menu at this one.
                         if room.stacked {
                             <input
                                 type="text"
@@ -3934,19 +3296,8 @@ impl Tracks {
                             </button>
                         }
                     </div>
-                    // Arm and mute stay at every height and everything else gives
-                    // way as the lane is dragged shorter; see `Room`. Nothing is
-                    // lost — the right-click menu carries all of it.
                     if room.stacked {
-                        // The four things this lane is, and its level. One row: the
-                        // fader is 1.9em against the buttons' 2em, so side by side
-                        // they cost no more height than the buttons alone. Moving a
-                        // lane among its neighbours is in the menu instead; see
-                        // `Tracks::lane_menu`.
                         <div class="tracks-controls">
-                            // The same three in the same order as a strip — mute,
-                            // solo, record — with the tap point after, being the one
-                            // thing only a lane has.
                             {row(mute.into_iter().chain(solo).chain([arm]))}
                             <Rotary
                                 name={self.l10n.text("tracks-gain")}
@@ -3955,26 +3306,17 @@ impl Tracks {
                                 value={gain::from_gain(track.gain, gain::FADER_STEPS) as i32}
                                 min={0}
                                 max={gain::FADER_MAX as i32}
-                                // Unity, which is where a double-click puts it back
-                                // to; unset it would be the bottom of the throw.
                                 detent={gain::UNARY as i32}
-                                // A thousand steps is too fine to aim a wheel with,
-                                // so a notch is a hundredth of the throw.
                                 step={10}
                                 address={at(api::TrackControl::Gain)}
                                 onchange={ongain} />
                         </div>
                     } else {
-                        // A lane too short for a row under another keeps the two
-                        // that are read across a column; see `Room::stacked`.
                         <div class="tracks-buttons">
                             {row(mute.into_iter().chain(solo).chain([arm]))}
                         </div>
                     }
                     {self.lane_menu(ctx, track, room)}
-                    // The seam between the heads and the timelines: one handle per
-                    // lane, all moving the same number, since the heads are one
-                    // grid column.
                     <span
                         class="tracks-head-grip"
                         data-test="head-grip"
@@ -3998,17 +3340,11 @@ impl Tracks {
                         onpointercancel={link.callback(|_: PointerEvent| Msg::DropHead)}
                     />
                 </section>
-                // No pointer handlers of its own: press, move and release are one
-                // gesture and they are the lanes', so a sweep can cross several.
                 <section class="tracks-timeline" onwheel={self.zoom_wheel(ctx)}>
-                    // Under the takes, being what they are placed against.
                     {self.grid_marks()}
                     {takes}
                     {self.playhead_mark()}
                     {self.ghost_mark()}
-                    // The handle that makes a lane taller. Its own pointer handlers,
-                    // stopping the press from reaching the lanes: a grab on the seam
-                    // is a resize and never a sweep.
                     <span
                         class="tracks-grip"
                         data-test="lane-grip"
@@ -4051,20 +3387,11 @@ impl Tracks {
 
         let selected = self.selected.contains(&snippet_id);
 
-        // Where it is drawn is where the drop would put it, which `Placed::at`
-        // already carries, snapped delta included, from the same pass that packed
-        // the rows. See [`Tracks::arranged`].
         let left = self.percent_of(at);
         let width = (self.percent_of(at + snippet.len()) - left).max(0.2);
 
-        // A take that is not on screen has no waveform drawn for it: the timeline
-        // clips, but the polygon would be built anyway — thousands of coordinates
-        // per channel per take, on the meter frame. The box stays, costing two
-        // numbers, and the summary stays held. See `Tracks::ask_for`.
         let seen = left < 100.0 && left + width > 0.0;
 
-        // A rate that is not the graph's is drawn but cannot be played, and the lane
-        // says so rather than leaving a silent take. The rate is the recording's.
         let recording = self
             .global
             .recordings()
@@ -4077,9 +3404,6 @@ impl Tracks {
             .as_ref()
             .is_some_and(|r| graph != 0 && r.rate != 0 && r.rate != graph);
 
-        // And a take that does not fit where the lane is heard, the other way a
-        // take is drawn and not played. Told apart from the rate: nothing can be
-        // done about a rate, where a width has a fold.
         let fits = self.fits(track, snippet);
 
         let class = classes!(
@@ -4088,45 +3412,26 @@ impl Tracks {
             snippet.recording.then_some("recording"),
             stale.then_some("stale"),
             (!fits).then_some("mismatched"),
-            // A take that is not heard says so where it is drawn, since nothing
-            // else would. Marked rather than hidden: it is still something to
-            // move, cut and put back.
             snippet.muted.then_some("muted"),
         );
 
         let recording = snippet.recording;
 
-        // Pointer events, not HTML5 drag and drop: a native drag paints a copy of
-        // the element, which here would be a second picture of a take already drawn
-        // where it would land, and it cannot express a rubber band at all. The
-        // press both selects and begins a drag that goes nowhere unless the pointer
-        // moves. Measured against the ruler, and it is the pointer rather than the
-        // take, since that is what a drag moves things by; see `Drag::from`.
         let ruler = self.ruler.clone();
         let lanes = self.lanes.clone();
         let tool = self.tool;
 
         let onpointerdown = link.batch_callback(move |e: PointerEvent| {
-            // Anything but the left button is not aimed at this take; the middle one
-            // pans. Let through rather than handled here.
             if e.button() != 0 {
                 return None;
             }
 
-            // Stopped, or the press reaches the timeline underneath and starts a
-            // rubber band over the take that was just pressed.
             e.stop_propagation();
 
-            // A take is where the razor is usually aimed, and the press stops here
-            // rather than reaching the lanes, so the tool is asked again.
             if matches!(tool, Tool::Cut) {
                 return Some(Msg::CutAt(fraction_of(&ruler, &e)?));
             }
 
-            // Captured so the rest of the gesture keeps arriving once the hand has
-            // left the take. On the lanes, never on the take: a take dragged across
-            // lanes is torn out of one subtree and built in another, taking the
-            // capture and the release with it.
             if let Some(lanes) = lanes.cast::<web_sys::Element>() {
                 let _ = lanes.set_pointer_capture(e.pointer_id());
             }
@@ -4134,8 +3439,6 @@ impl Tracks {
             Some(Msg::PressTake {
                 snippet: snippet_id,
                 grab: fraction_of(&ruler, &e)?,
-                // Either modifier extends: takes spread over several lanes have no
-                // order for a range to run along, so shift has nothing else to mean.
                 extend: e.ctrl_key() || e.shift_key() || e.meta_key(),
                 draggable: !recording,
             })
@@ -4150,38 +3453,20 @@ impl Tracks {
             ]),
         );
 
-        // Why it is red, on the thing that is red: the two widths are what the
-        // reader needs and neither is anywhere else on screen.
         if !fits && let Some(reason) = self.mismatch(track, snippet) {
             title.push_str(". ");
             title.push_str(&reason);
         }
 
-        // The menu that puts the playhead against this take, on a right-click as
-        // everywhere else here.
         let oncontextmenu = link.callback(move |e: MouseEvent| {
             e.prevent_default();
             e.stop_propagation();
             Msg::MenuFor(Some(Aimed::of(snippet_id, &e)))
         });
 
-        // No anchor: its menu opens where the pointer is. Just as well, since
-        // `percent_of` is unclamped and a take reaching past the view has a box
-        // running off the side of the window. See [`Aimed`].
         html! {
             <section
                 {class}
-                // Its row's share of the lane. A lane with one row is the whole
-                // height.
-                //
-                // Handed over as custom properties rather than as `top` and
-                // `height` outright, so the stylesheet can take its own inset
-                // out of the share — see `.tracks-take`. Written as `top` and
-                // `height` directly, the inset had to be a margin, and a margin
-                // on an absolutely positioned box with a height does not come
-                // out of the height: every take was its whole row *plus* the
-                // inset, hanging past the bottom of the row and clipped there.
-                // On a lane dragged short that is most of the take.
                 style={format!(
                     "left: {left:.4}%; width: {width:.4}%; \
                      --take-top: {:.4}%; --take-height: {:.4}%",
@@ -4195,11 +3480,6 @@ impl Tracks {
                 {title}
             >
                 if seen {
-                    // **A drawing per part.** Each plays a recording of its own,
-                    // so a crossfade has a waveform on each side of it, and each
-                    // is placed and sized by the stretch of the take its part
-                    // covers. A take of one part is the whole box, as it always
-                    // was.
                     {for snippet.parts.iter().enumerate().map(|(at, part)| {
                         let held = self.peaks.get(&(snippet_id, at));
                         let take = snippet.len().max(1) as f64;
@@ -4217,34 +3497,20 @@ impl Tracks {
                             >
                                 <Waveform
                                     peaks={held.cloned()}
-                                    // Where the held summary's first bucket sits,
-                                    // relative to this part's start. Against what
-                                    // the answer says it is about, never what was
-                                    // asked for: the take may have been resized
-                                    // since, and the answer and the edit cross on
-                                    // the wire.
                                     from={held.map_or(0, |p| p.origin as i64 - part.offset as i64)}
                                     len={part.len} />
                             </span>
                         }
                     })}
                 }
-                // What the level does across each seam, drawn over the parts it
-                // joins; see `Tracks::crossing`.
                 {for snippet.crossings().map(|(at, from, to)| {
                     self.crossing(ctx, snippet, at, from, to)
                 })}
-                // And the fades at the two ends, which have no neighbour to
-                // cross into and so carry a length of their own.
                 if !recording {
                     {self.fade_handle(ctx, snippet, false)}
                     {self.fade_handle(ctx, snippet, true)}
                 }
                 {self.take_menu(ctx, track, snippet)}
-                // The two edges, pulled to play more or less of the recording:
-                // nothing is written or trimmed, since a resize is three numbers on
-                // the take's row. Not offered on a take still being written, and
-                // each stops the press from reaching the take underneath.
                 if !recording {
                     {self.edge(ctx, snippet_id, false)}
                     {self.edge(ctx, snippet_id, true)}
@@ -4256,12 +3522,6 @@ impl Tracks {
     /// **What the level does across one seam**, drawn over the two parts it
     /// joins: one line falling and one rising, which is the pair of levels the
     /// mixer is about to read.
-    ///
-    /// Drawn from `api::FadeShape::level` -- the same function the mixer
-    /// multiplies frames by -- so the picture cannot come to disagree with the
-    /// sound. The two ends carry a handle each: dragging one slides the later
-    /// part against the earlier, and the overlap *is* the crossfade, so that is
-    /// how one is made longer or shorter.
     fn crossing(
         &self,
         ctx: &Context<Self>,
@@ -4280,9 +3540,6 @@ impl Tracks {
         let snippet_id = snippet.id;
         let link = ctx.link();
 
-        // A run of points across the crossing, which is what a level looks like:
-        // enough of them that a curve reads as a curve at any width the box
-        // takes, and few enough that a lane of them is not a thousand nodes.
         const STEPS: usize = 24;
 
         let line = |rising: bool| {
@@ -4306,19 +3563,9 @@ impl Tracks {
         let left = from as f64 / take * 100.0;
         let width = (to.saturating_sub(from)) as f64 / take * 100.0;
 
-        // **The press that drags the seam, and it is on the grip alone.** The
-        // whole overlap used to carry it, so a crossfade was a resize handle laid
-        // over the take at full height -- a take that is mostly crossfade could
-        // not be picked up at all. The box keeps its wash, which is the reading,
-        // and its menu; what moved is where the drag starts.
-        //
-        // It is the *later* part that moves, the earlier one being where the
-        // take begins.
         let ongrip = link.callback(move |e: PointerEvent| {
             e.stop_propagation();
 
-            // Captured for the reason the fade grip is: a grip is small, and
-            // dragging one means leaving it on the first move.
             if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
                 let _ = target.set_pointer_capture(e.pointer_id());
             }
@@ -4361,10 +3608,6 @@ impl Tracks {
 
     /// **The fade at one end of a take**: the level it travels, and the handle
     /// that lengthens it.
-    ///
-    /// Only the ends, since every other fade in a take is a crossing and takes
-    /// its length from the overlap. Drawn from the same `level` the mixer
-    /// multiplies by, exactly as a crossing is.
     fn fade_handle(&self, ctx: &Context<Self>, snippet: &Snippet, tail: bool) -> Html {
         let at = match tail {
             true => snippet.parts.len().saturating_sub(1),
@@ -4382,20 +3625,11 @@ impl Tracks {
 
         let take = snippet.len().max(1) as f64;
         let snippet_id = snippet.id;
-        // The part's *fade* curve, not the one the crossing into it uses. They
-        // were one setting until `SnippetPart::fade_shape`.
         let shape = part.fade_shape;
 
         let onpointerdown = ctx.link().callback(move |e: PointerEvent| {
             e.stop_propagation();
 
-            // **Captured, or the drag dies on its first move.** This handle is
-            // six pixels wide and dragging it means leaving it at once, so
-            // without a capture the moves go to whatever is underneath -- and
-            // the `stop_propagation` above has already kept the take from
-            // starting a gesture of its own that would have carried them. Every
-            // other drag on this timeline takes one: the take, the edge, the
-            // ruler and the lanes.
             if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
                 let _ = target.set_pointer_capture(e.pointer_id());
             }
@@ -4403,8 +3637,6 @@ impl Tracks {
             Msg::GrabFade(snippet_id, at, tail)
         });
 
-        // The level across it, where there is one to draw. A fade of nothing is
-        // the handle alone, which is what there is to take hold of to make one.
         let line = (frames > 0).then(|| {
             const STEPS: usize = 16;
             let mut points = String::new();
@@ -4428,7 +3660,6 @@ impl Tracks {
             }
         });
 
-        // Placed against the take, since that is the box it is drawn in.
         let width = frames as f64 / take * 100.0;
 
         let style = match tail {
@@ -4516,16 +3747,6 @@ impl Tracks {
 
     /// **The menu one end fade opens on itself**, which is where it is taken
     /// back to nothing and where its curve is chosen.
-    ///
-    /// A fade is made by pulling its grip inward, and unmade by pulling it back
-    /// -- except that the last fraction of a pixel is a gesture a hand cannot
-    /// land, so a fade once made could be made small and never unmade. That is
-    /// what Reset is for, and it is the whole reason this menu exists.
-    ///
-    /// **The curve here is the fade's own.** One `shape` per part governed both
-    /// this and the crossing into that part, so the tail fade and the last seam
-    /// were one setting wearing two hats; they are two now, and this menu sets
-    /// the fade's. See `api::SnippetPart::fade_shape`.
     fn fade_menu(&self, ctx: &Context<Self>) -> Html {
         let Some((snippet_id, part, tail, at)) = self.fade_menu else {
             return Html::default();
@@ -4601,8 +3822,6 @@ impl Tracks {
         let link = ctx.link();
         let focus = self.zoom_focus();
 
-        // Marked against what is drawn, not the number: the reading says `1.0m` for
-        // a range of spans, and an exact match would unlight while it still does.
         let showing = span_label(self.span);
 
         let stops = ZOOM_STOPS.into_iter().map(|span| {
@@ -4622,7 +3841,6 @@ impl Tracks {
             }
         });
 
-        // The same two message keys the settings page names them by.
         let focuses = api::ZoomFocus::ALL.into_iter().map(|choice| {
             let on = choice == focus;
 
@@ -4656,8 +3874,6 @@ impl Tracks {
                 <menu-group>
                     {for stops}
 
-                    // The one span that is not a number somebody could have picked,
-                    // depending on what has been recorded, so it is never marked.
                     <button
                         type="button"
                         class="menu-item"
@@ -4668,8 +3884,6 @@ impl Tracks {
                     </button>
                 </menu-group>
 
-                // What a zoom holds still, a stored setting the settings page also
-                // writes: the menu for the press, the page for the explanation.
                 <menu-label>{self.l10n.text("tracks-zoom-focus")}</menu-label>
                 <menu-group>{for focuses}</menu-group>
             </ContextMenu>
@@ -4699,11 +3913,8 @@ impl Tracks {
                 return None;
             }
 
-            // Stopped, or the take underneath begins a move with the same press.
             e.stop_propagation();
 
-            // A narrow take is almost all edge, so the razor has to be answered
-            // here too or the takes it is most needed on could not be cut at all.
             if matches!(tool, Tool::Cut) {
                 return Some(Msg::CutAt(fraction_of(&ruler, &e)?));
             }
@@ -4743,10 +3954,6 @@ impl Tracks {
             control,
         };
 
-        // Literally the head's own three: same element, tint, pressed state and
-        // order, so what is learned here is where to press on the head. The
-        // address comes with them, so the menu copy can be right-clicked to
-        // learn exactly as the head can.
         let mute = Some(
             Block::new("mute", "lane-menu-mute", self.l10n.text("tracks-mute"))
                 .body(html! { { self.l10n.text("strip-mute-label") } })
@@ -4774,16 +3981,11 @@ impl Tracks {
             Msg::SetGain(track_id, gain)
         });
 
-        // Typed into a draft, committed when the field is left or Enter is
-        // pressed. See `Tracks::drafts` for why the value cannot come straight
-        // from the model.
         let onblur = link.callback(move |()| Msg::Rename(track_id));
 
         let onrename = link.batch_callback(move |e: KeyboardEvent| {
             match e.key().to_ascii_lowercase().as_str() {
                 "enter" => Some(Msg::Rename(track_id)),
-                // The way out of a half-typed name, as it is everywhere else
-                // here.
                 "escape" => Some(Msg::Revert(track_id)),
                 _ => None,
             }
@@ -4796,10 +3998,6 @@ impl Tracks {
                 at={aimed.point()}
                 on_close={link.callback(|()| Msg::LaneMenu(None))}
             >
-                // The name is typed here as well as on the head, and on a lane too
-                // short for a field this is the only place; see `Room::stacked`. The
-                // way back to no name is joined to the field, as every field with a
-                // default does (`components::TextInput`).
                 <TextInput
                     test="lane-menu-name"
                     title={self.l10n.text("tracks-name")}
@@ -4815,13 +4013,8 @@ impl Tracks {
                     oninput={link.callback(move |name: String| Msg::Editing(track_id, name))}
                     onkeydown={onrename}
                     {onblur} />
-                // The same three in the row the head draws them in — mute, solo,
-                // arm, in the mixer's order.
                 {row(mute.into_iter().chain(solo).chain([arm]))}
 
-                // The fader only when it is not on the head: it is the one thing
-                // here that is a *control* rather than an act, and two of them
-                // live at once would be two places showing one number.
                 if !room.stacked {
                     <div class="lane-field">
                         <span class="lane-item-label">{self.l10n.text("tracks-gain")}</span>
@@ -4839,23 +4032,13 @@ impl Tracks {
                     </div>
                 }
 
-                // Which strip, and where on it, as one group: two halves of one
-                // sentence — this channel, after its effects. The point is a button
-                // rather than four laid out, as on a strip, and the menu behind it
-                // is the one the meter and analyzer are pointed with.
                 <menu-label>{self.l10n.text("tracks-menu-tap")}</menu-label>
                 {row([
-                    // Which strip this lane records, as a button like the rest: a
-                    // purpose with no stylesheet variant has no ground, hover or
-                    // pressed state and reads as a caption.
                     Block::new("source", "lane-menu-source", self.l10n.text("tracks-source-prompt"))
                         .extra("lane-item")
                         .fill()
                         .body(html! {
                             <>
-                                // The channel's own colour, where the channel is
-                                // named: a mixer tells one channel from the next by
-                                // its band, not by its name.
                                 {self.strip_swatch(track.target)}
                                 <span class="lane-item-label">{self.source_name(track)}</span>
                             </>
@@ -4866,10 +4049,6 @@ impl Tracks {
                     self.point_button(ctx, track_id, Point::Tap, track.insertion),
                 ])}
 
-                // Where the lane is heard, which is a different question from where
-                // it records: the same place until somebody sums every lane into one
-                // aux bus rather than riding ten faders. Its own group, since the
-                // two are opposite directions through the same lane.
                 <menu-label>{self.l10n.text("tracks-menu-feed")}</menu-label>
                 {row([
                     Block::new("source", "lane-menu-feed", self.l10n.text("tracks-feed-prompt"))
@@ -4877,10 +4056,6 @@ impl Tracks {
                         .fill()
                         .body(html! {
                             <>
-                                // The channel it is actually heard through, even when
-                                // nobody has said which: the question is which
-                                // channel, and the lane knows. The glyph says it is
-                                // following the tap rather than pointed itself.
                                 if track.feed.is_none() {
                                     {icon("arrow-uturn-left")}
                                 }
@@ -4891,8 +4066,6 @@ impl Tracks {
                         .onclick(link.callback(move |_: MouseEvent| {
                             Msg::Pick(Some(Picking::Feed(track_id)))
                         })),
-                    // A lane with no feed of its own is heard at its tap, so that is
-                    // the point this shows rather than a blank.
                     self.point_button(
                         ctx,
                         track_id,
@@ -4901,21 +4074,10 @@ impl Tracks {
                     ),
                 ])}
 
-                // And what all that comes out as, after both directions rather than
-                // between them: it is a reading and not a choice, and wedged in the
-                // middle it split the pair of questions.
                 {self.records(track)}
 
-                // What is done to the lane itself, as one group. The arrows carry no
-                // words, being their own picture; the bin keeps its words, a picture
-                // being too little warning for the one control that cannot be undone
-                // by pressing it again.
                 <menu-label>{self.l10n.text("tracks-menu-lane")}</menu-label>
 
-                // The other way audio gets onto a lane, for the take made somewhere
-                // else. In this group because it is said to one lane. A list rather
-                // than a block in the row below, since it carries words and would
-                // size that row by a sentence.
                 <menu-group>
                     {menu_item(
                         "source",
@@ -4935,9 +4097,6 @@ impl Tracks {
                     Block::new("reorder", "lane-menu-down", self.l10n.text("tracks-move-down"))
                         .icon("chevron-down")
                         .onclick(link.callback(move |_: MouseEvent| Msg::Reorder(track_id, 1))),
-                    // Armed rather than done: a lane takes every take with it, and
-                    // the last take on a recording takes the audio. See
-                    // `components::Confirm`.
                     Block::new("remove", "lane-menu-remove", self.l10n.text("tracks-remove-track"))
                         .extra("lane-item")
                         .fill()
@@ -5034,7 +4193,6 @@ impl Tracks {
             let tracks = self.global.tracks().borrow();
             let track = tracks.get(&track_id)?;
 
-            // What it costs, counted rather than described.
             let takes = track.snippets.len();
             let name = self.lane_name(track);
 
@@ -5058,8 +4216,6 @@ impl Tracks {
         });
 
         let takes = (self.removing_takes && !self.selected.is_empty()).then(|| {
-            // How many are the last on their recording, which is the part the undo
-            // history cannot put back.
             let alone = self
                 .selected
                 .iter()
@@ -5120,25 +4276,14 @@ impl Tracks {
         let end = snippet.at.saturating_add(snippet.len());
         let icon = |name: &'static str| html! { <span class={classes!("icon", name)} /> };
 
-        // The widths that do not agree, if they do not; which way the fold goes
-        // falls out of them.
         let track_id = track.id;
         let fold = track.fold;
         let widths = self.widths(track, snippet);
         let mismatch = widths.and_then(|_| self.mismatch(track, snippet));
 
-        // A crossfade is between a pair, so the join is offered where exactly
-        // than one is picked and this is one of them. A crossfade is no longer
-        // between a pair: the desk chains every part of the take it consumes onto
-        // the one keeping its identity and sorts them by where they start, so
-        // three takes is a take of three parts with two seams and needs no case
-        // of its own. Taking one apart is offered on a take that has more than
-        // one part -- which is what being a crossfade *is*.
         let joinable = self.selected.len() > 1 && self.selected.contains(&snippet_id);
         let faded = snippet.is_faded();
 
-        // Named for the case rather than the setting: the two widths decide which
-        // way it goes.
         let (fold_title, fold_label, fold_icon) = if widths.is_some_and(|(t, f)| t > f) {
             (
                 "tracks-fold-down",
@@ -5153,10 +4298,6 @@ impl Tracks {
             )
         };
 
-        // Which recording this take plays, and how many takes play it. A take is a
-        // stretch of a recording rather than a copy, so one file can be under
-        // several — which is invisible on the surface and exactly what is needed
-        // before removing one (`tracks::store::reap`).
         let recordings = self.global.recordings();
         let recordings = recordings.borrow();
         let recording = recordings.get(&snippet.recording_id());
@@ -5177,11 +4318,6 @@ impl Tracks {
                 at={aimed.point()}
                 on_close={link.callback(|()| Msg::MenuFor(None))}
             >
-                // What this take is, as three things rather than a sentence: the
-                // file's name, how many takes play it, and how to reach it from
-                // outside livemix. `<data>` is the element for a value meaning
-                // something to a machine as well as a reader; `<bullet>` is
-                // livemix's own. See `.menu-identity`.
                 if let Some(recording) = recording {
                     <menu-identity>
                         <data
@@ -5193,11 +4329,6 @@ impl Tracks {
                             {recording.file.clone()}
                         </data>
 
-                        // **Its own field, not a clause.** How many takes play
-                        // one recording is invisible on the surface and is
-                        // exactly what you need before removing one: a take with
-                        // company is a row going away, and the last take on a
-                        // recording takes the audio with it.
                         <bullet
                             data-test="take-users"
                             title={self.l10n.msg(
@@ -5223,9 +4354,6 @@ impl Tracks {
                     </menu-identity>
                 }
 
-                // What the file holds, read and not set. Worth having on screen for
-                // the comparison against what the lane records and against the
-                // graph, which is why both use the same component.
                 if let Some(recording) = recording {
                     {self.rate_note(recording)}
 
@@ -5238,10 +4366,6 @@ impl Tracks {
                     />
                 }
 
-                // What is wrong with it and the two ways out, first because a take
-                // that will not play is what this was opened for. Named for the
-                // case rather than the setting: the two widths decide which way the
-                // fold goes.
                 if let Some(mismatch) = mismatch {
                     <menu-note data-test="take-mismatch">{mismatch}</menu-note>
                     <menu-group>
@@ -5270,9 +4394,6 @@ impl Tracks {
                     </menu-group>
                 }
 
-                // **Joining two takes, and taking one apart.** Offered where the
-                // selection is exactly the two, since a crossfade is between a
-                // pair; taking one apart is offered on a take that is one.
                 if joinable || faded {
                     <menu-group>
                         if joinable {
@@ -5300,10 +4421,6 @@ impl Tracks {
                     </menu-group>
                 }
 
-                // Whether this take is heard at all — the take's own switch, not the
-                // lane's. Silencing it stops the file being read rather than pulling
-                // a fader down, so it costs nothing. First among the acts, being the
-                // one pressed and pressed again while listening.
                 <menu-label>{self.l10n.text("tracks-menu-heard")}</menu-label>
                 {row([
                     menu_block(
@@ -5317,8 +4434,6 @@ impl Tracks {
                     ),
                 ])}
 
-                // The same buttons a lane's menu wears: a glyph and a word or two,
-                // with the sentence behind the hover.
                 <menu-label>{self.l10n.text("tracks-menu-playhead")}</menu-label>
                 {row([
                     menu_block(
@@ -5340,10 +4455,6 @@ impl Tracks {
                         link.callback(move |_: MouseEvent| Msg::PlayheadTo(end)),
                     ),
                 ])}
-                // Where this take sits among the ones it is drawn over: the same
-                // edit as dragging it there, for a hand that would rather press
-                // something. Absent, not dimmed, when there is nothing to be on top
-                // of.
                 if self.can_restack(1) || self.can_restack(-1) {
                     <menu-label>{self.l10n.text("tracks-menu-stack")}</menu-label>
                     {row([
@@ -5373,9 +4484,6 @@ impl Tracks {
 
     /// Ask for the part of every drawn take's waveform this copy has not got.
     fn want_peaks(&mut self, ctx: &Context<Self>) {
-        // Nothing is asked about the take under the hand: a resize from the left
-        // moves `offset` on every pointer event. What is drawn meanwhile is the
-        // summary already held, placed against the take's own offset.
         let dragging = match self.pressed {
             Some(Gesture::Edge { snippet, .. }) => Some(snippet),
             _ => None,
@@ -5384,17 +4492,6 @@ impl Tracks {
         let bucket = api::peak_bucket(self.want_bucket());
         let mut wanted = Vec::new();
 
-        // **Every key that still names a part**, so the three maps below can be
-        // cleared of the ones that do not.
-        //
-        // A take's parts move under these keys: joining two takes makes the
-        // second one part 1 of the first, and parting them again takes it away.
-        // Nothing pruned, so `drawn` kept entries for parts that had ceased to
-        // exist -- and a key coming *back*, which is what re-joining is, found
-        // one of them already recorded. `drawn` is what stops a question being
-        // asked twice, so a stale entry matching the new ask meant the part was
-        // never asked about at all: no peaks, and a part with no peaks draws as
-        // a flat line.
         let live = {
             let tracks = self.global.tracks().borrow();
 
@@ -5407,8 +4504,6 @@ impl Tracks {
 
         self.peaks.retain(|key, _| live.contains(key));
         self.drawn.retain(|key, _| live.contains(key));
-        // Dropping the entry cancels the request it stood for, which is what is
-        // wanted: nothing is waiting for an answer about a part that has gone.
         self.asking.retain(|key, _| live.contains(key));
 
         {
@@ -5416,49 +4511,26 @@ impl Tracks {
 
             for track in tracks.values() {
                 for snippet in track.snippets.values() {
-                    // **A question per part.** Each plays a recording of its own,
-                    // so a crossfade is two waveforms to ask for and a take of
-                    // one part is the single question it always was.
                     for (at, part) in snippet.parts.iter().enumerate() {
                         let key = (snippet.id, at);
 
-                        // One ask in flight per part: requests are answered in
-                        // order, so a stretch that has since changed is asked
-                        // about once the reply lands, which is what `Msg::Peaks`
-                        // does.
                         if self.asking.contains_key(&key) || Some(snippet.id) == dragging {
                             continue;
                         }
 
                         let ask = self.ask_for(snippet, part, bucket);
 
-                        // Nothing is asked twice, which is what stops this being
-                        // a request loop: a short answer leaves the ask
-                        // unchanged, so it is not repeated until something in
-                        // `Ask` moves.
                         if self.drawn.get(&key) == Some(&ask) {
                             continue;
                         }
 
-                        // A part entirely off screen is not drawn. Recorded all
-                        // the same, so scrolling back to it asks once rather
-                        // than per tick.
                         if ask.to <= ask.from {
                             self.drawn.insert(key, ask);
                             continue;
                         }
 
-                        // Whether this carries on from what is held; see
-                        // [`continues`]. The held summary has to be at the
-                        // asked-for resolution too.
                         let held = self.peaks.get(&key);
 
-                        // **Only a take that is being written continues from
-                        // what is held.** That is what the tail exists for: a
-                        // recording restates its length four times a second and
-                        // asks for the piece added since, which is what makes it
-                        // grow as it records. A take that is merely longer than
-                        // it was is a *resize*, and a resize asks afresh.
                         let carries_on = snippet.recording
                             && self.drawn.get(&key).is_some_and(|was| {
                                 continues(was, &ask) && held.is_some_and(|p| p.bucket == ask.bucket)
@@ -5483,9 +4555,6 @@ impl Tracks {
         for (key, ask, from) in wanted {
             let on_peaks = ctx.link().callback(move |tail| Msg::Peaks(key, tail));
 
-            // **The stretch goes with the question.** The desk may not have
-            // applied the resize that prompted this by the time it answers; see
-            // `api::SnippetPeaksRequest`.
             let Some(request) = self.global.snippet_peaks(
                 key.0,
                 key.1,
@@ -5497,21 +4566,11 @@ impl Tracks {
                 ask.bucket,
                 on_peaks,
             ) else {
-                // Nothing went, so nothing is recorded as having gone. Marking
-                // the ask as made here is what left a take waiting on an answer
-                // that was never sent -- and the drawing it happened to be
-                // holding is what it then kept, through every resize.
                 continue;
             };
 
-            // **Held for as long as it is in flight, and dropped when it is
-            // not.** Replacing an entry cancels the ask it stood for, which is
-            // what keeps one take to one question.
             self.asking.insert(key, request);
 
-            // What this ask is for, so a later cut, zoom or scroll can tell the
-            // answer no longer describes what is on screen. Written only where
-            // the question was actually asked.
             self.drawn.insert(key, ask);
         }
     }
@@ -5527,8 +4586,6 @@ impl Tracks {
     fn ask_for(&self, snippet: &Snippet, part: &crate::state::Part, bucket: u32) -> Ask {
         let rate = self.rate();
 
-        // Where this part begins on the transport, which is the take's own start
-        // plus where the part sits inside it.
         let at = snippet.at.saturating_add(part.start) as f64 / rate;
 
         let near = ((self.start - self.span * VIEW_MARGIN) - at).max(0.0) * rate;
@@ -5536,8 +4593,6 @@ impl Tracks {
 
         let stride = u64::from(bucket.max(1));
 
-        // The part's own stretch, since that is what is being asked for: a
-        // crossfade's two sides are two questions about two recordings.
         let len = part.len;
 
         let from = (near as u64).min(len) / stride;
@@ -5635,13 +4690,6 @@ impl Tracks {
 
     /// Which channel the lane is heard through, as a word.
     fn feed_name(&self, track: &Track) -> String {
-        // The channel, even when nobody has said which: the question is which
-        // channel, and `Track::feeds` already knows, being the one place either
-        // side of the wire resolves the tap into the feed.
-        //
-        // The glyph beside it is what says it is following rather than pointed,
-        // and the picker still offers *Back where it is recorded* as the choice,
-        // since there it is a choice among the channels rather than a reading.
         match track.feeds() {
             Some((target, _)) => self.strip_name(target),
             None => self.l10n.text("tracks-source-none").to_string(),
@@ -5657,9 +4705,6 @@ impl Tracks {
             return;
         }
 
-        // Worked out before the span changes, for the reason `Msg::Zoom` does
-        // it there: after the change the old span is gone and there is nothing
-        // left to say where the held point was.
         let playhead = self.playhead();
         let held = ((playhead - self.start) / self.span).clamp(0.0, 1.0);
 
@@ -5765,10 +4810,6 @@ impl Tracks {
             return;
         }
 
-        // The one thing worth hearing back. A refusal is the interesting case —
-        // a file that is not a WAV, or one in a format livemix has no branch to
-        // read — and it is the only one where nothing appears on the timeline to
-        // say what happened.
         let errors = self.errors.clone();
         let watching = request.clone();
 
@@ -5781,9 +4822,6 @@ impl Tracks {
 
         request.set_onload(Some(onload.as_ref().unchecked_ref()));
 
-        // Handed to the browser to keep alive: the request outlives this call,
-        // and a closure dropped here is one the callback would reach after it
-        // had gone.
         onload.forget();
 
         if let Err(error) = request.send_with_opt_blob(Some(file)) {
@@ -5805,14 +4843,7 @@ impl Tracks {
             query.push_str(&id);
         };
 
-        // Takes, when that is what was asked for and something is selected.
-        // A take exports as its own stretch of the recording; a lane exports as
-        // its whole timeline rendered. They are two different questions about
-        // the same selection, which is why there are two buttons rather than one
-        // that guesses.
         if takes && !self.selected.is_empty() {
-            // In the order they sit rather than the set's own, so a zip of six
-            // takes unpacks in the order they were picked out of.
             let mut ordered = tracks
                 .values()
                 .flat_map(|t| t.snippets.values())
@@ -5825,8 +4856,6 @@ impl Tracks {
                 push("snippet", snippet.id.to_string());
             }
         } else {
-            // The lanes the selection is on, or every lane when nothing is
-            // selected.
             let selected: HashSet<TrackId> = self
                 .selected
                 .iter()
@@ -5850,9 +4879,6 @@ impl Tracks {
             return;
         };
 
-        // Left to the browser's own download handling: the response carries a
-        // `Content-Disposition`, so navigating to it saves rather than
-        // replacing the page.
         let _ = window
             .location()
             .set_href(&format!("/tracks/export{query}"));
@@ -5917,10 +4943,6 @@ mod tests {
             to: 8,
         };
 
-        // Still being recorded, or pulled longer by its right edge: the same
-        // window at the same resolution, reaching further. Different, because
-        // there is more to fetch — and the far end alone moved, which is what
-        // `want_peaks` reads as a tail rather than a replacement.
         assert_ne!(
             base,
             Ask {
@@ -5930,8 +4952,6 @@ mod tests {
             }
         );
 
-        // Either edge pulled from the left moves `offset`, which is a different
-        // stretch of the recording however long it now is.
         assert_ne!(
             base,
             Ask {
@@ -5941,8 +4961,6 @@ mod tests {
             }
         );
 
-        // Zoomed: the same take, wanted at a coarser resolution, and the window
-        // counted in that resolution's buckets.
         assert_ne!(
             base,
             Ask {
@@ -5952,11 +4970,8 @@ mod tests {
             }
         );
 
-        // Scrolled past its head: a later window of the same take.
         assert_ne!(base, Ask { from: 4, ..base });
 
-        // And nothing having moved is the case that must *not* ask, since an
-        // answer that came back short leaves this untouched.
         assert_eq!(base, Ask { ..base });
     }
 
@@ -5975,7 +4990,6 @@ mod tests {
             to: 8,
         };
 
-        // Recording, or an edge pulled outward: the far end alone, outwards.
         let grown = Ask {
             len: 900,
             to: 14,
@@ -5984,8 +4998,6 @@ mod tests {
 
         assert!(continues(&base, &grown));
 
-        // Cut in half, or an edge pulled in. The same window, the same
-        // resolution, the same stretch of the recording — and less of it.
         let cut = Ask {
             len: 250,
             to: 4,
@@ -5994,7 +5006,6 @@ mod tests {
 
         assert!(!continues(&base, &cut));
 
-        // The tail of a cut, which is a stretch beginning somewhere else.
         assert!(!continues(
             &base,
             &Ask {
@@ -6004,7 +5015,6 @@ mod tests {
             }
         ));
 
-        // Zoomed, and scrolled: neither is a tail of what is held.
         assert!(!continues(
             &base,
             &Ask {
@@ -6015,8 +5025,6 @@ mod tests {
         ));
         assert!(!continues(&base, &Ask { from: 4, ..base }));
 
-        // Nothing moved at all, which is a continuation of length zero and is
-        // exactly what stops this being a request loop.
         assert!(continues(&base, &base));
     }
 
@@ -6025,11 +5033,9 @@ mod tests {
     fn a_selection_dragged_past_the_start_keeps_its_shape() {
         use super::held_delta;
 
-        // Three takes a bar apart, the earliest at 1000.
         let takes = [1_000u64, 2_000, 3_000];
         let earliest = 1_000;
 
-        // Dragged 400 back: nothing is in the way.
         let delta = held_delta(-400, earliest);
         assert_eq!(delta, -400);
 
@@ -6039,8 +5045,6 @@ mod tests {
             .collect();
         assert_eq!(moved, vec![600, 1_600, 2_600]);
 
-        // Dragged 5000 back, which is further than the earliest can go. It stops
-        // at zero, and so does everything with it.
         let delta = held_delta(-5_000, earliest);
         assert_eq!(delta, -1_000, "as far as the earliest take may travel");
 
@@ -6050,11 +5054,9 @@ mod tests {
             .collect();
         assert_eq!(moved, vec![0, 1_000, 2_000]);
 
-        // The distances are what had to survive, and they did.
         assert_eq!(moved[1] - moved[0], takes[1] - takes[0]);
         assert_eq!(moved[2] - moved[1], takes[2] - takes[1]);
 
-        // Forward is never held: there is no far end to run out of.
         assert_eq!(held_delta(9_000, earliest), 9_000);
     }
 
@@ -6063,29 +5065,23 @@ mod tests {
     fn resizing_moves_only_the_edge_being_pulled() {
         use super::resized;
 
-        // A take at 1000, playing 500..1500 of its recording.
         let (at, offset, len) = (1_000u64, 500u64, 1_000u64);
 
-        // The left edge, pulled right: less is played, and the *right* edge
-        // stays exactly where it was.
         let (a, o, l) = resized(false, 200, at, offset, len);
         assert_eq!(a, 1_200, "the take now begins later");
         assert_eq!(o, 700, "further into the recording, by the same amount");
         assert_eq!(l, 800, "and is shorter, which is the whole point");
         assert_eq!(a + l, at + len, "the far edge did not move");
 
-        // The left edge, pulled left: more is played, from earlier.
         let (a, o, l) = resized(false, -300, at, offset, len);
         assert_eq!((a, o, l), (700, 200, 1_300));
         assert_eq!(a + l, at + len, "and still the far edge did not move");
 
-        // Further left than the recording goes simply stops.
         let (a, o, l) = resized(false, -9_000, at, offset, len);
         assert_eq!(o, 0, "at the start of the recording");
         assert_eq!(a, 500, "and the take begins where that puts it");
         assert_eq!(a + l, at + len);
 
-        // The right edge, which touches neither of the other two numbers.
         let (a, o, l) = resized(true, 400, at, offset, len);
         assert_eq!((a, o, l), (1_000, 500, 1_400));
 
@@ -6104,32 +5100,22 @@ mod tests {
             (step <= span).then_some(step)
         }
 
-        // A one-second grid over ten seconds, with room for ten readings: every
-        // line gets one.
         assert_eq!(step(1.0, 10.0, 10), Some(1.0));
 
-        // The same grid over a minute: one every six lines, and still a whole
-        // number of them.
         let s = step(1.0, 60.0, 10).unwrap();
         assert_eq!(s, 6.0);
         assert!((s / 1.0).fract() < 1e-9, "a whole number of grid lines");
 
-        // A quarter-second grid over ten seconds is forty lines, so one reading
-        // every fourth of them — ten readings, which is exactly the room there
-        // is.
         let s = step(0.25, 10.0, 10).unwrap();
         assert_eq!(s, 1.0);
         assert!((s / 0.25 - 4.0).abs() < 1e-9);
 
-        // Never more readings than there is room for.
         for (grid, span) in [(0.1, 10.0), (0.25, 3.0), (1.0, 3_600.0), (5.0, 12.0)] {
             let s = step(grid, span, 10).unwrap();
             assert!(span / s <= 10.0 + 1e-9, "{grid} over {span} gave {s}");
             assert!((s / grid).fract() < 1e-9, "and is a whole number of lines");
         }
 
-        // A grid coarser than the view puts nothing on screen, so the ruler
-        // divides the view evenly instead.
         assert_eq!(step(30.0, 10.0, 10), None);
     }
 
@@ -6145,8 +5131,6 @@ mod tests {
         assert_eq!(ruler_ticks(400.0), 4);
         assert_eq!(ruler_ticks(4_000.0), MAX_TICKS, "never more than ten");
 
-        // Never decreasing as the window widens, which is what stops widening
-        // a window from *losing* a reading.
         let mut was = 0;
 
         for width in (1..4_000).step_by(7) {
@@ -6173,7 +5157,6 @@ mod tests {
             parts: vec![api::parts::whole(RecordingId::new(1), 0, len)],
         };
 
-        // Three in a row, none touching: one row.
         let a = take(1, 0, 100, 0);
         let b = take(2, 100, 100, 0);
         let c = take(3, 200, 100, 0);
@@ -6182,7 +5165,6 @@ mod tests {
         assert_eq!(stacked, 1, "nothing overlaps, so nothing has to stack");
         assert!(placed.iter().all(|&(_, row)| row == 0));
 
-        // Two over one stretch: two rows, and the higher `ord` is on top.
         let under = take(1, 0, 100, 0);
         let over = take(2, 50, 100, 1);
         let (placed, stacked) = stack(vec![placed_at(&under), placed_at(&over)]);
@@ -6199,8 +5181,6 @@ mod tests {
         assert_eq!(row(2), Some(0), "what is heard is drawn on top");
         assert_eq!(row(1), Some(1));
 
-        // A third that clears both goes back in row 0 rather than growing the
-        // stack: the rows are packed.
         let clear = take(3, 400, 100, 0);
         let (_, stacked) = stack(vec![placed_at(&under), placed_at(&over), placed_at(&clear)]);
 
@@ -6212,26 +5192,17 @@ mod tests {
     fn a_take_is_pushed_past_the_takes_it_covers() {
         use super::pushed_to;
 
-        // Two takes over the same stretch, this one under the other, with an
-        // unrelated take standing between them in the run — dragged to the top,
-        // it has to clear the one it covers rather than moving one place.
         assert_eq!(pushed_to(&[7], 5, 0), 2);
 
-        // And back down again, which has to be exactly the other way: a gesture
-        // pulled back the way it came puts everything back.
         assert_eq!(pushed_to(&[3], 5, 1), -2);
 
-        // Where it already is.
         assert_eq!(pushed_to(&[7], 5, 1), 0);
         assert_eq!(pushed_to(&[3], 5, 0), 0);
 
-        // Three deep: one above and one below, aimed at each of the three places
-        // in turn.
         assert_eq!(pushed_to(&[2, 8], 5, 0), 3, "above both");
         assert_eq!(pushed_to(&[2, 8], 5, 1), 0, "between them, where it is");
         assert_eq!(pushed_to(&[2, 8], 5, 2), -3, "below both");
 
-        // A take covering nothing has nowhere to be put, whatever the hand does.
         assert_eq!(pushed_to(&[], 5, 0), 0);
         assert_eq!(pushed_to(&[], 5, 3), 0);
     }

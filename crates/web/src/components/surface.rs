@@ -1,23 +1,4 @@
 //! The control surface: a grid of live references to controls living elsewhere.
-//!
-//! Nothing here is a copy: each cell is a [`crate::components::Control`] reading
-//! the model through its own address, so a fader on a surface and the fader on
-//! its strip are one fader. Controls arrive by being right-clicked wherever they
-//! live, deliberately without a picker — a list of every control there is would be
-//! a second statement of what the mixer contains.
-//!
-//! The lock: every cell is a working control, so a pointer landing on one is
-//! either working it or moving it. The pencil in the titlebar tells them apart by
-//! rendering every cell inert, which is the mechanism rather than decoration.
-//!
-//! The grid is so many columns by so many rows, both a bound on what can be
-//! dropped where. A row is how tall one square is, and a fader wants two or three
-//! where a knob wants one.
-//!
-//! The drag uses pointer events rather than HTML5 drag-and-drop, following
-//! [`crate::components::eq`]'s handles: a shield over the grid captures the move
-//! and nothing changes until the pointer comes up, which is also one config write
-//! per gesture rather than one per pointer event.
 
 use web_sys::HtmlElement;
 use yew::prelude::*;
@@ -140,10 +121,6 @@ impl Component for Surface {
                     return false;
                 }
 
-                // Only the primary button carries a cell: a right-click is how a
-                // control is addressed, and answering it here began a drag whose
-                // shield went up before the menu press was dispatched, leaving
-                // `closest` to walk up from the shield and find nothing.
                 if event.button() != 0 {
                     return false;
                 }
@@ -186,17 +163,12 @@ impl Component for Surface {
                 let dx = event.client_x() as f64 - drag.origin_x;
                 let dy = event.client_y() as f64 - drag.origin_y;
 
-                // Below the threshold it is still a press, so nothing is offered
-                // and nothing is drawn.
                 if !drag.moved && dx.hypot(dy) < DRAG_THRESHOLD {
                     return false;
                 }
 
                 drag.moved = true;
 
-                // Whole squares, rounded, which is the whole of the snapping:
-                // what is offered is only ever a place on the grid, so the
-                // gesture is free-hand and the result never is.
                 let (sw, sh) = drag.square;
                 let across = (dx / sw).round() as i64;
                 let down = (dy / sh).round() as i64;
@@ -214,12 +186,6 @@ impl Component for Surface {
                     },
                 };
 
-                // A landing that would sit on top of another cell, or off the
-                // grid, is simply not offered: the ghost stops following, which
-                // is what says so. Off the *bottom* is refused like any other
-                // edge now that the rows are a number somebody chose — a drag
-                // that grew the grid under itself would reshape every square on
-                // the surface while being aimed at one of them.
                 let config = self.view.config(id);
                 let landing = config.free(&landing, Some(drag.index)).then_some(landing);
 
@@ -241,7 +207,6 @@ impl Component for Surface {
 
                 self.drag = None;
 
-                // The one write of the whole gesture.
                 if let Some(landing) = drag.landing {
                     let config = self.view.config(id);
 
@@ -260,10 +225,6 @@ impl Component for Surface {
                     .set_config(id, self.view.config(id).without_cell(index));
                 false
             }
-            // Named so that two surfaces are two things rather than two tabs
-            // both saying "Surface". The name is the surface's, not the
-            // window's: renaming one is a change to the arrangement it holds,
-            // which is the same reason a mixer's name lives on its view.
             Msg::SetName(name) => {
                 self.view
                     .set_config(id, self.view.config(id).with_name(name));
@@ -299,21 +260,9 @@ impl Component for Surface {
             .iter()
             .enumerate()
             .map(|(index, cell)| {
-                // Collected rather than left lazy: what follows reads `config`
-                // again, and an iterator still holding a borrow of it is a tangle
-                // for no gain — there are a few dozen cells, not a few thousand.
                 let dragging = self.drag.is_some_and(|d| d.index == index && d.moved);
 
                 let handles = editing.then(|| {
-                    // Each handle answers the press itself, so the cell beneath
-                    // it never also hears it: a resize that was also a move would
-                    // be two gestures at once, and the bin's press has to survive
-                    // as far as the click. It did not — the cell took the
-                    // `pointerdown`, the shield went up to catch the drag, the
-                    // `pointerup` landed on *that*, and the click was then
-                    // delivered to the nearest ancestor of the two, which is the
-                    // surface. The bin was drawn, it was aimed at, and it did
-                    // nothing whatever.
                     let ondown = link.callback(move |e: PointerEvent| {
                         e.stop_propagation();
                         Msg::Down(index, Mode::Resize, e)
@@ -366,10 +315,6 @@ impl Component for Surface {
             })
             .collect::<Vec<_>>();
 
-        // The empty squares are shown only while the surface is being arranged.
-        // What reveals them is a mode, never a hover: squares appearing under
-        // the pointer on a surface whose whole purpose is to be read across is
-        // worse than not showing them at all.
         let empties = if editing {
             (0..rows)
                 .flat_map(|row| (0..config.columns).map(move |col| (col, row)))
@@ -388,16 +333,12 @@ impl Component for Surface {
             Vec::new()
         };
 
-        // The ghost lies over the grid rather than in it, so nothing it says
-        // takes any room and the seam being aimed at stays where it was.
         let ghost = self.drag.and_then(|drag| drag.landing).map(|landing| {
             html! {
                 <div class="surface-ghost" data-test="surface-ghost" style={placement(&landing)} />
             }
         });
 
-        // While a gesture is live one element over the whole grid takes the
-        // pointer, so a move that leaves the cell it began on is still heard.
         let shield = self.drag.is_some().then(|| {
             html! {
                 <div
@@ -408,45 +349,24 @@ impl Component for Surface {
             }
         });
 
-        // Written inline because auto-placement never *creates* columns; see
-        // `style/_matrix.scss`, where the same rule is spelled out for every
-        // other grid in the application.
         let tracks = format!(
             "grid-template-columns: repeat({}, minmax(0, 1fr)); \
              grid-template-rows: repeat({rows}, minmax(0, 1fr));",
             config.columns,
         );
 
-        // Everything that says what the surface *is* rather than what is on it,
-        // and only while it is unlocked — the same rule the mixer's edit bar
-        // keeps, for the same reason: none of it changes a signal, and all of it
-        // is a mistake waiting to happen on a surface that is otherwise worked.
         let bar = editing.then(|| {
             let oninput = link.callback(Msg::SetName);
             let onreset = link.callback(|()| Msg::SetName(String::new()));
 
             html! {
                 <div class="surface-bar">
-                    // **Beside the name, because it is the other half of the
-                    // same question.** What a surface is called and what colour
-                    // it is are both how it is picked out of a list of them —
-                    // and the colour is the half that works before anybody has
-                    // typed anything, which is the case that wanted fixing.
-                    //
-                    // Opened on the colour the surface already has
-                    // (`auto`), so the picker starts from what is on screen
-                    // rather than from black; clearing puts it back to the one
-                    // its identifier gives it.
                     <ColorInput
                         value={self.view.chosen_color(id)}
                         auto={self.view.color_of(id)}
                         title={self.l10n.text("surface-color")}
                         onchange={link.callback(Msg::SetColor)} />
 
-                    // The way back to no name of its own is joined to the field,
-                    // as it is on every other field that has a default to fall
-                    // back to: the surface is then told apart by its colour
-                    // again, which is what the placeholder is already showing.
                     <TextInput
                         test="surface-name"
                         placeholder={self.l10n.text("surface-untitled")}
@@ -455,16 +375,6 @@ impl Component for Surface {
                         {onreset}
                         {oninput} />
 
-                    // Columns × rows, in that order and with that sign between
-                    // them, because it is how a grid has been written down for
-                    // as long as there have been grids. Two bare numbers with
-                    // nothing between them would be two settings a reader has to
-                    // guess at; what each one is is on its own button.
-                    //
-                    // **Read against the number that was *asked for***, not
-                    // against the rows being drawn: a surface held taller by
-                    // something hanging below the last row would otherwise show
-                    // no answer at all, or worse, an answer nobody chose.
                     <NumberSelect
                         current={config.columns}
                         options={COLUMN_CHOICES.to_vec()}

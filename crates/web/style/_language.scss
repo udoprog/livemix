@@ -1,11 +1,5 @@
 @use 'variables' as *;
 
-// The flag button in the toolbar.
-//
-// It lays its own contents out, because a button does not: the row that used to
-// be borrowed from `.item-inline` is three declarations, and they belong to the
-// one control that needs them rather than to a class every glyph in the
-// application had to be wrapped in.
 .lang-select {
     display: inline-flex;
     align-items: center;
@@ -20,8 +14,6 @@
     }
 }
 
-// A flag image, sized to sit inline with text. Too small to take the full
-// radius: at 5px a flag four units wide and three tall is all corner.
 .flag {
     border-radius: $border-radius-sm;
 }

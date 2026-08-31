@@ -159,10 +159,6 @@ impl AnalyzerScheme {
     /// The ramp a **bar** is filled from.
     fn bars(self, headroom: Headroom, floor: f64) -> Ramp {
         match self {
-            // X32-style, and the one ramp here that is not measured against the
-            // floor at all: a bar's colour is a qualifier on a height, so where
-            // it turns is a fact about the *signal* — the headroom, and twice
-            // it — and expanding the range under the plot must not move it.
             Self::Level => {
                 let band2 = headroom.db();
                 let band1 = band2 * BAND1_OF_BAND2;
@@ -173,8 +169,6 @@ impl AnalyzerScheme {
                     (0.0, [244, 52, 52]),
                 ]
             }
-            // The waterfall's own ramp with its ground taken off; see the type's
-            // own note.
             Self::Heat | Self::Mono => {
                 let mut stops = self.field(headroom, floor);
 
@@ -191,25 +185,15 @@ impl AnalyzerScheme {
     fn field(self, headroom: Headroom, floor: f64) -> Ramp {
         let floor = floor as f32;
 
-        // Held inside the plot whatever either setting says, so the stops stay
-        // in order and the ramp keeps both of its halves. Nothing livemix
-        // offers reaches this — the deepest headroom is -24 dB and the
-        // shallowest range 36 — but the two are set apart and one of them
-        // growing a new answer must not silently invert a ramp.
         let hot = headroom.db().clamp(-floor * 0.95, -floor * 0.05);
 
-        // Where the two stops under the turn fall, and the one over it: the
-        // dark half is spent getting to the turn and the bright half is spent
-        // past it, so the ramp keeps its shape whichever range it is drawn over.
         let under = |amount: f32| -floor + (hot + floor) * amount;
 
         let colors: [[u8; 3]; 6] = match self {
             Self::Level | Self::Heat => [
-                // The plot's own ground: nothing here.
                 [0, 0, 0],
                 [24, 15, 82],
                 [104, 26, 122],
-                // Where the headroom lands, and where the ramp turns hot.
                 [204, 62, 78],
                 [246, 148, 30],
                 [252, 252, 191],
@@ -434,8 +418,6 @@ impl RtaView {
             (Self::Bars, RtaReading::Spectrogram) | (Self::Spectrogram, RtaReading::Bars) => {
                 Some(Self::Both)
             }
-            // The last one standing. It stays lit and stops answering rather
-            // than turning the plot off.
             (Self::Bars, RtaReading::Bars) | (Self::Spectrogram, RtaReading::Spectrogram) => None,
         }
     }
@@ -486,9 +468,6 @@ impl Spectrogram {
             return;
         }
 
-        // The resolution moved, so what arrives is not the shape of what was written
-        // before it. The history goes with it: a waterfall whose rows are ruled
-        // differently puts a frequency in a different place on every line.
         if self.pending.len() != levels.len() {
             self.rows.clear();
             self.pending = vec![f32::NEG_INFINITY; levels.len()];
@@ -506,10 +485,6 @@ impl Spectrogram {
             return;
         }
 
-        // One row for however long the gap was, never a row per row's worth of
-        // it: a window that was off screen for a minute has nothing to say
-        // about that minute, and drawing the level it came back at across the
-        // whole picture is a sustained note that never happened.
         self.filled = 0.0;
 
         let row = std::mem::replace(&mut self.pending, vec![f32::NEG_INFINITY; levels.len()]);
@@ -658,9 +633,6 @@ impl Component for Rta {
             .context::<Global>(Callback::noop())
             .expect_throw("missing global");
 
-        // The analyzer draws what is being analyzed and the equalizer curves
-        // shaping it, so it watches the strips that carry an analyzer toggle and
-        // the chains behind them.
         let link = ctx.link();
         let _ports = global.on_ports(link.callback(|_| Msg::Changed));
         let _buses = global.on_buses(link.callback(|_| Msg::Changed));
@@ -721,8 +693,6 @@ impl Component for Rta {
         match msg {
             Msg::Changed => {}
             Msg::Reconnected => {
-                // What this view registered with the server went with the old
-                // connection, so it has to be asked for again.
                 self.registered = false;
 
                 if let Some(element) = self.svg_ref.cast::<Element>() {
@@ -732,11 +702,6 @@ impl Component for Rta {
             }
             Msg::SetL10n(l10n) => self.l10n = l10n,
             Msg::SetSamples(samples) => self.samples = samples,
-            // Both of these move the ramp the waterfall is painted from, and
-            // the bitmap is repainted only when the *history* has moved — so a
-            // setting changed while nothing is arriving would otherwise land on
-            // the bars and the key and leave the picture between them on the
-            // old ramp until the next row.
             Msg::SetMeters(meters) => {
                 self.meters = meters;
                 self.painted = None;
@@ -800,54 +765,31 @@ impl Component for Rta {
                 return false;
             }
             Msg::RemoveSource(target) => {
-                // A source leaves the analyzer the same way it joined it: by its
-                // own toggle. Nothing here is analyzer-only state, so the strip
-                // the source belongs to stays in step without being told.
                 match target {
                     SampleTarget::Port { id } => self.global.set_port_analyze(id, false),
                     SampleTarget::Bus { id } => self.global.set_bus_analyze(id, false),
                     SampleTarget::BusInput { bus, port } => {
                         self.global.set_bus_input_analyze(bus, port, false)
                     }
-                    // A plugin has no persistent analyzer toggle to clear: its
-                    // spectrum exists for exactly as long as its editor is open,
-                    // and this list only ever holds the sources of the combined
-                    // RTA, which a plugin is never one of.
                     SampleTarget::Plugin { .. } | SampleTarget::PluginOut { .. } => {}
                 }
 
                 return false;
             }
             Msg::FilterSource(target) => {
-                // Nothing is held here: the set is the window's, so the answer
-                // comes back as a prop and the redraw comes with it. Answering
-                // locally as well would be the same fact in two places, and the
-                // one that is not stored is the one that would win.
                 ctx.props().onfilter.emit(target);
                 return false;
             }
             Msg::ToggleReading(reading) => {
-                // The last reading standing answers `None`. Nothing to do and
-                // nothing to say: the button is already `disabled`, and this is
-                // the keyboard and everything else arriving at the same rule.
                 let Some(mode) = self.mode.toggled(reading) else {
                     return false;
                 };
 
                 self.mode = mode;
 
-                // The canvas that was painted has left the document, or the one
-                // that comes back is a different element with nothing on it. A
-                // `NodeRef` does not say so — it goes on answering with the
-                // node it was last given — so what stops the next paint being
-                // skipped as unchanged is forgetting here.
                 self.painted = None;
                 ctx.props().onview.emit(mode);
             }
-            // **The move is drawn and the release is reported.** What is on the
-            // other end of `onsplit` is a stored row, so a drag that wrote as it
-            // went would spend a hundred writes reaching the one position
-            // anybody meant.
             Msg::Seam(Seamed::Moving(at)) => {
                 if self.split == Some(at) {
                     return false;
@@ -885,14 +827,9 @@ impl Component for Rta {
             && self.mode != mode
         {
             self.mode = mode;
-            // See `Msg::ToggleReading`: a fresh canvas has nothing on it,
-            // whatever the history's revision says.
             self.painted = None;
         }
 
-        // Adopted whichever way it moved, `None` included: unset is a division
-        // and not the absence of one, so a seam put back to even by another
-        // panel of the same window has to arrive here as even.
         if ctx.props().split != old.split {
             self.split = ctx.props().split;
         }
@@ -928,9 +865,6 @@ impl Component for Rta {
             self.resize_callback = Some(callback);
         }
 
-        // The main analyzer initially renders a waiting state without an SVG.
-        // Observe on every render so the plot is picked up as soon as its first
-        // spectrum arrives; observing the same element again is idempotent.
         if let (Some(observer), Some(element)) = (
             self.resize_observer.as_ref(),
             self.svg_ref.cast::<Element>(),
@@ -946,9 +880,6 @@ impl Component for Rta {
             observer.disconnect();
         }
 
-        // Sending is synchronous, and the model outlives this component, so the
-        // reply is still accounted for even though nothing here is left to hear
-        // it.
         self.global.remove_analyzer_view(self.view_id);
     }
 
@@ -956,20 +887,11 @@ impl Component for Rta {
         let global = &self.global;
         let samples = &self.samples;
 
-        // Hover position is a fraction across the plot width (0..1), or None.
         let hover = self.hover;
 
-        // How far down this plot reads, which everything measured against full
-        // scale on it is placed by. The *labelled* scale is a different question
-        // and is `Props::floor_db`, which only an equalizer editor answers.
         let floor = f64::from(self.analyzer.range);
         let labelled = ctx.props().floor_db.unwrap_or(floor);
 
-        // The analyzed targets, in a stable order, with a name and the point each is
-        // read at. A view aimed at one target reads where it asked to; the aggregate
-        // analyzer shows each strip's own, which reads where that strip's meter
-        // does. Resolved through `SampleTarget::tap`, as `set_analyzer_setting` does
-        // on the way out, or a spectrum is published and never found.
         let mut targets: Vec<(SampleTarget, Insertion, AttrValue)> = Vec::new();
         if let Some(target) = ctx.props().target {
             targets.push((
@@ -992,9 +914,6 @@ impl Component for Rta {
             }
 
             for b in buses.values() {
-                // The bus and each route into it carry their own
-                // toggles, so one can be examined without the rest of the bus
-                // drawing traces beside it.
                 if b.analyze {
                     targets.push((
                         SampleTarget::Bus { id: b.id },
@@ -1003,7 +922,6 @@ impl Component for Rta {
                     ));
                 }
 
-                // Sort links for a stable trace order across frames.
                 let mut links: Vec<_> = b
                     .inputs
                     .iter()
@@ -1027,9 +945,6 @@ impl Component for Rta {
         let borrow = samples.samples().borrow();
         let sample_rate = f64::from((borrow.sample_rate() as f32).max(ctx.props().sample_rate));
 
-        // Expand each target into one entry per channel it published, so a stereo
-        // source draws a trace per side rather than being summarized by one. The
-        // channel count comes from the frame itself, so it always matches the data.
         let traces: Vec<(SampleTarget, Insertion, usize, AttrValue)> = targets
             .iter()
             .flat_map(|(target, at, name)| {
@@ -1037,8 +952,6 @@ impl Component for Rta {
                 let channels = borrow.spectrum_channels(*target, at);
 
                 (0..channels).map(move |channel| {
-                    // A mono target is just its name; a stereo one names its sides,
-                    // matching how the mixer labels them.
                     let name = if channels > 1 {
                         let side = if channel == 0 { "L" } else { "R" };
                         AttrValue::from(format!("{name} {side}"))
@@ -1057,14 +970,9 @@ impl Component for Rta {
             .map(<[f32]>::len)
             .find(|&n| n >= 3);
 
-        // The main analyzer waits for real spectrum data. An embedded equalizer
-        // can draw its response immediately, before its first analyzer frame.
         let waiting =
             (published_count.is_none() && ctx.props().target.is_none()) || sample_rate <= 0.0;
 
-        // The plot is what is waiting, not the panel: returning the whole window as
-        // one line of text would take the list of sources with it, leaving no way to
-        // see which analyzers are on or to turn one off.
         let plot = if waiting {
             html! {
                 <div class="rta-plot-wrap">
@@ -1075,10 +983,6 @@ impl Component for Rta {
             let f_max = sample_rate / 2.0;
             let published = borrow.spectrum_bands();
 
-            // A frame's own ranges are only usable when they describe the magnitudes
-            // that arrived with it. An embedded equalizer draws before its first
-            // frame, when there are neither, and falls back to the resolution it
-            // asked for, since otherwise it would have no axis to place anything on.
             let ranges = if !published.is_empty() && published.len() == published_count.unwrap_or(0)
             {
                 published.to_vec()
@@ -1105,13 +1009,8 @@ impl Component for Rta {
             let x_of = |f: f64| view.x_of(f);
             let y_of = |db: f64| view.y_of(db);
 
-            // A spectrum is a level against full scale, and is drawn over the whole
-            // height whatever scale the grid is labelled in; see `Props::floor_db`.
-            // On the analyzer the two are the same mapping, which is why this was one
-            // of them until an equalizer wanted a scale of its own.
             let spectrum_y = |db: f64| ((-db) / floor).clamp(0.0, 1.0) * VB_H;
 
-            // Build a trace (per-band dB) for each analyzed channel that has data.
             let mut displayed = self.displayed.borrow_mut();
             let elapsed = displayed.begin_frame();
             let ballistics = Ballistics::new(self.attack, self.release);
@@ -1120,11 +1019,6 @@ impl Component for Rta {
                 .iter()
                 .enumerate()
                 .filter_map(|(i, (target, at, channel, name))| {
-                    // Filtered out of the drawing, and *after* the numbering:
-                    // `i` is what picks the colour, so a source dropped out of
-                    // the picture must not shuffle the colours of the ones left
-                    // in it. A trace that changed colour when its neighbour was
-                    // hidden would undo the whole point of hiding it.
                     if ctx.props().hidden.contains(target) {
                         return None;
                     }
@@ -1135,9 +1029,6 @@ impl Component for Rta {
                         return None;
                     }
 
-                    // Floored at the level this project treats as silence, so a
-                    // band that has decayed away reads as gone rather than as an
-                    // arbitrarily small number.
                     let incoming = magnitudes
                         .iter()
                         .take(bands.len())
@@ -1159,19 +1050,9 @@ impl Component for Rta {
                 })
                 .collect();
 
-            // Where the ramp turns, which is what every meter in the application
-            // calls "close to clipping"; see `AnalyzerScheme::field`. Both ramps
-            // are built once here rather than per band: a bar asks for a colour
-            // for every band on every frame, and the stops are the same list
-            // each time.
             let headroom = self.meters.headroom;
             let bar_stops = self.analyzer.scheme.bars(headroom, floor);
 
-            // **One fold, read two ways.** Every source that is being drawn
-            // contributes its loudest value to each band; that is what a bar is,
-            // and it is what one line of the waterfall is. Folded once here
-            // rather than once per drawing, so the two readings of one signal
-            // cannot come to disagree about what the signal was.
             let folded = (0..bands.len())
                 .map(|band| {
                     series
@@ -1182,26 +1063,14 @@ impl Component for Rta {
                 })
                 .collect::<Vec<_>>();
 
-            // Written whichever reading is showing; see `Rta::spectrogram`. It
-            // is the same `elapsed` the bars move on, so a row is a slice of
-            // the same clock.
             self.spectrogram.borrow_mut().advance(&folded, elapsed);
 
-            // How the box is divided between the two readings. One number, and
-            // everything measured down the plot is placed against it: what is
-            // in decibels is scaled into the top of it, what is in seconds
-            // takes what is left. With one reading showing, the share is the
-            // whole and the arithmetic falls away to what it was.
             let bars_shown = self.mode.shows(RtaReading::Bars);
             let waterfall = self.mode.shows(RtaReading::Spectrogram);
             let span = self.mode.span(self.split);
 
             let db_lines = db_lines(ctx.props().ceiling_db, labelled);
 
-            // The SVG contains only geometry; labels are HTML overlays so their text
-            // keeps its physical size when a floating window is resized. A vertical
-            // axis goes no further than the reading it measures: level down the
-            // bars' share, time down the waterfall's.
             let db_grid = bars_shown.then(|| {
                 db_lines.iter().map(|&db| {
         let y = y_of(db) * span;
@@ -1234,9 +1103,6 @@ impl Component for Rta {
                     .collect::<Html>()
             });
 
-            // How far back down the picture a moment is. Now is the top of the
-            // waterfall's share, so the newest line arrives where the eye already is
-            // and meets the bars ending just above it.
             let time_labels = waterfall.then(|| {
                 TIME_LINES
                     .iter()
@@ -1266,8 +1132,6 @@ impl Component for Rta {
                     .collect::<Html>()
             });
 
-            // Frequency marks within range. Collected rather than filtered twice
-            // because the labels need to know which of them is the last one.
             let freqs = FREQ_LINES
                 .iter()
                 .copied()
@@ -1285,11 +1149,6 @@ impl Component for Rta {
             let freq_labels = freqs.iter().map(|&f| {
                 let x = x_of(f);
 
-                // A label at either end is pulled inside rather than centred on its
-                // mark: these are absolutely positioned, so a box past the edge is
-                // scrollable overflow and the panel grows a scrollbar. Decided by
-                // where the mark is rather than by it being the last, since the top
-                // mark is well inside the edge at some rates.
                 let edge = if f == 0.0 {
                     Some("rta-frequency-label-start")
                 } else if x / VB_W >= LABEL_EDGE_FRACTION {
@@ -1308,13 +1167,8 @@ impl Component for Rta {
                 }
             });
 
-            // The analyzer has one bar per frequency band. Multiple enabled sources
-            // contribute their loudest value to it; their individual values remain in
-            // the hover readout below.
             let gap = VB_W / bands.len().max(1) as f64 * 0.14;
 
-            // Every bar stands on the foot of the bars' own share of the plot,
-            // which is the whole of it unless the waterfall is under them.
             let floor_y = VB_H * span;
 
             let bars = bars_shown.then(|| {
@@ -1343,11 +1197,6 @@ impl Component for Rta {
                     .collect::<Html>()
             });
 
-            // Where the two readings meet, drawn only when there are two. The
-            // bars stand on this line and the newest row of the waterfall hangs
-            // from it, so it is the present moment as well as a floor — and
-            // without it the tallest bars and the loudest row read as one
-            // picture that happens to change colour halfway down.
             let split = bars_shown && waterfall;
 
             let divide = split.then(|| {
@@ -1362,9 +1211,6 @@ impl Component for Rta {
                 }
             });
 
-            // And the hand on that line: how much of the plot each reading gets is a
-            // decision, not a constant. Double-clicking puts the two back level,
-            // the same answer the dividers between two docked boxes give.
             let seam = split.then(|| {
                 html! {
                     <Seam
@@ -1377,11 +1223,6 @@ impl Component for Rta {
                 }
             });
 
-            // The waterfall itself, under the grid and the cursor, painted in
-            // `paint_spectrogram`. Its share is written here rather than in the
-            // stylesheet, off the very number the clock beside it is placed with:
-            // two places to say where the readings meet is a picture whose axis can
-            // slip off it.
             let canvas = waterfall.then(|| {
                 html! {
                     <canvas
@@ -1392,11 +1233,6 @@ impl Component for Rta {
                 }
             });
 
-            // What a colour on it means, since colour is the only thing the
-            // waterfall has to say a level with. Off the same stops the picture
-            // is painted from: a key that disagreed with its picture would be
-            // worse than none, and it would start disagreeing silently the
-            // first time somebody moved the headroom.
             let key = waterfall.then(|| {
                 html! {
                     <div class="rta-key">
@@ -1410,9 +1246,6 @@ impl Component for Rta {
                 }
             });
 
-            // Only what the owner handed down, which is the equalizer editor's own
-            // curve over its own spectrum. The analyzer window draws none: it shows
-            // what the signal is, not what several unrelated equalizers are doing.
             let explicit_overlay = (!ctx.props().equalizers.is_empty()).then(|| {
                 html! {
                     <EqOverlay
@@ -1424,15 +1257,11 @@ impl Component for Rta {
                 }
             });
 
-            // Hover cursor + readout.
             let cursor = hover.map(|t| {
         let x = t * VB_W;
         html! { <line class="rta-cursor" x1={x.to_string()} y1="0" x2={x.to_string()} y2={VB_H.to_string()} /> }
     });
 
-            // The band the hover falls in: the one whose extent covers it, or the
-            // last, since nothing lies beyond the right edge. A plot that has not
-            // settled on a resolution yet has no bands to report at all.
             let hovered = hover.and_then(|t| {
                 let last = bands.len().checked_sub(1)?;
                 let index = bands.iter().position(|b| t < b.t_hi).unwrap_or(last);
@@ -1472,9 +1301,6 @@ impl Component for Rta {
                         return;
                     };
 
-                    // Measure the svg directly (client_x is viewport-relative), so the
-                    // reading is correct no matter which child the event bubbled
-                    // from. Yew's delegated dispatch makes `current_target` unreliable.
                     let rect = el.get_bounding_client_rect();
                     let w = rect.width();
 
@@ -1537,8 +1363,6 @@ impl Component for Rta {
                         { for freq_labels }
                         { seam }
                         { readout }
-                        // Last, so anything interactive an owner lays over the plot
-                        // is on top of the readout rather than under it.
                         { ctx.props().overlay.as_ref().map(|overlay| overlay.emit(view)) }
                     </div>
                     { key }
@@ -1546,26 +1370,6 @@ impl Component for Rta {
             }
         };
 
-        // **Every analyzer setting there is, beside the thing it configures.**
-        //
-        // It was three runs of chips across the toolbar — the range, and the two
-        // ballistics — which is a form row several controls wide of which all
-        // but one are always wrong, and which had no room at all for a range
-        // that is not one of the offered five. They are ordinary settings rows
-        // now, and they are the *same* rows the settings window draws: see
-        // `components::AnalyzerSettings`, which is the one place they are
-        // written.
-        //
-        // Folded away, because what this panel is for is the plot. Under it
-        // rather than over it, so opening the section pushes nothing: the plot
-        // stays exactly where it was while the setting that changes it is being
-        // set, which is the whole reason these are here rather than only on a
-        // page.
-        //
-        // The window's alone, like the run of readings beside it: an embedded
-        // analyzer is one strip's picture inside somebody else's editor, and the
-        // settings it is read under are the surface's answer rather than that
-        // editor's.
         let settings = ctx.props().target.is_none().then(|| {
             let open = self.settings_open;
             let ontoggle = ctx.link().callback(Msg::ToggleSettings);
@@ -1594,28 +1398,12 @@ impl Component for Rta {
             }
         });
 
-        // Which readings are showing. The window's alone: an embedded analyzer
-        // is a *curve* over a spectrum, and a waterfall under a response curve
-        // is two pictures of two different things sharing one frame.
-        //
-        // **One switch per reading, and no button standing for the pair.** They
-        // are two readings of one signal and neither is the absence of the
-        // other, so what each answers is whether it is drawn — a third chip
-        // saying "both" would be the run restating what two of its own members
-        // already say, and a press on it would be two answers given at once.
-        // The same run the two ballistics beside it are, since it is the same
-        // kind of question about the same plot.
         let view_controls = ctx.props().target.is_none().then(|| {
             let chips = RtaReading::ALL
                 .into_iter()
                 .map(|reading| {
                     let selected = self.mode.shows(reading);
 
-                    // **The last reading standing cannot be switched off**: a
-                    // plot drawing neither is not a reading of anything. It
-                    // stays lit and stops answering, which is what it means —
-                    // this is what is showing — where a dimmed one would say it
-                    // was bypassed.
                     let only = self.mode.toggled(reading).is_none();
 
                     let onclick = ctx
@@ -1648,10 +1436,6 @@ impl Component for Rta {
             }
         });
 
-        // What the analyzer is drawing, listed under the plot so it can be read
-        // off the panel and so a source can be dropped without going back to
-        // find the strip it came from. An embedded analyzer is fixed to one
-        // target and has nothing to list.
         let sources = ctx.props().target.is_none().then(|| {
             let rows = targets
                 .iter()
@@ -1659,10 +1443,6 @@ impl Component for Rta {
                     let target = *target;
                     let hidden = ctx.props().hidden.contains(&target);
 
-                    // The swatch is the colour of the source's first trace, so a row
-                    // and the trace it names are the same thing; a source with no
-                    // frame yet has none to take. Filtered out, it is drawn hollow,
-                    // so the row still says which trace it would be.
                     let color = traces
                         .iter()
                         .position(|(t, ..)| *t == target)
@@ -1689,10 +1469,6 @@ impl Component for Rta {
                             class={classes!("rta-source", hidden.then_some("rta-source-hidden"))}
                             data-test="rta-source"
                         >
-                            // The swatch and the name are one press, and the
-                            // bin is another beside it: a button inside a button
-                            // is markup the browser takes apart, which is the
-                            // same reason a tab carries its own close.
                             <button
                                 class="rta-source-filter"
                                 data-test="rta-source-filter"
@@ -1716,8 +1492,6 @@ impl Component for Rta {
                 })
                 .collect::<Vec<_>>();
 
-            // The panel stays open with nothing in it, so it has to say why it
-            // is empty rather than just looking broken.
             if rows.is_empty() {
                 return html! {
                     <div class="rta-sources rta-sources-empty">
@@ -1731,10 +1505,6 @@ impl Component for Rta {
 
         html! {
             <div class={classes!("rta", ctx.props().target.is_some().then_some("rta-embedded"))}>
-                // What is left on the bar is which readings are on screen, which
-                // is what this panel is *showing* rather than how it is read —
-                // the same kind of answer the routing matrix's own filters are,
-                // and not a setting.
                 <div class="rta-toolbar">
                     { view_controls }
                 </div>
@@ -1777,9 +1547,6 @@ impl Rta {
     /// Paint the waterfall, and only when there is something new to paint.
     fn paint_spectrogram(&mut self) {
         let Some(canvas) = self.canvas_ref.cast::<HtmlCanvasElement>() else {
-            // Bars are showing, or the plot is still waiting. Forget what was
-            // painted: the canvas that held it is gone, so the next one to
-            // appear is blank however unchanged the history is.
             self.painted = None;
             return;
         };
@@ -1801,9 +1568,6 @@ impl Rta {
 
         let height = SPECTROGRAM_ROWS;
 
-        // Resizing a canvas clears it, so it is only ever done when the size
-        // really moved — which is the resolution changing, and the history was
-        // dropped with it.
         if canvas.width() != width as u32 {
             canvas.set_width(width as u32);
         }
@@ -1812,13 +1576,7 @@ impl Rta {
             canvas.set_height(height as u32);
         }
 
-        // Transparent where the waterfall has not filled yet, so a panel just
-        // opened shows the plot's own ground below what it has seen rather than
-        // eight seconds of black claiming to be silence.
         let mut rgba = vec![0u8; width * height * 4];
-        // The ramp this window is painted from — the same one the key under the
-        // plot is drawn off, and built once for the whole bitmap rather than
-        // once per pixel.
         let floor = f64::from(self.analyzer.range);
         let stops = self.analyzer.scheme.field(self.meters.headroom, floor);
 
@@ -1888,9 +1646,6 @@ fn target_name(global: &Global, l10n: &L10n, target: SampleTarget) -> AttrValue 
             port.map(|port| AttrValue::from(format!("{bus}: {port}")))
                 .unwrap_or(bus)
         }
-        // Only ever reached if a plugin's spectrum is drawn somewhere that names
-        // its sources, which its editor does not; and an output's meter is drawn
-        // beside a name the matrix has already written.
         SampleTarget::Plugin { host, id } | SampleTarget::PluginOut { host, id, .. } => global
             .plugins()
             .borrow()
@@ -1950,14 +1705,11 @@ mod tests {
             vec![-30.0]
         );
 
-        // A fast attack has no rate at all: it is wherever the level is.
         assert_eq!(
             display.apply((target, 0), vec![-20.0], 0.1, ballistics, FLOOR_DB as f32),
             vec![-20.0]
         );
 
-        // Falling is rated, so a tenth of a second gets one step of the way
-        // towards the level rather than to it.
         assert_eq!(
             display.apply((target, 0), vec![-40.0], 0.1, ballistics, FLOOR_DB as f32),
             vec![-20.0 - RELEASE_MEDIUM]
@@ -1975,8 +1727,6 @@ mod tests {
             vec![-50.0]
         );
 
-        // Well short of the level it is climbing towards: a slow attack takes
-        // the whole display in 0.6 s, and this is a tenth of a second of it.
         assert_eq!(
             display.apply((target, 0), vec![-10.0], 0.1, ballistics, FLOOR_DB as f32),
             vec![-50.0 + ATTACK_SLOW]
@@ -1994,8 +1744,6 @@ mod tests {
         display.apply((target, 0), vec![-10.0], 0.0, ballistics, FLOOR_DB as f32);
         display.apply((target, 1), vec![-50.0], 0.0, ballistics, FLOOR_DB as f32);
 
-        // Each falls one step from where *it* was, rather than from where the
-        // other one was, which is the whole of what a key is for here.
         assert_eq!(
             display.apply((target, 0), vec![-60.0], 0.1, ballistics, FLOOR_DB as f32),
             vec![-10.0 - RELEASE_MEDIUM]
@@ -2019,16 +1767,12 @@ mod tests {
                 let band2 = headroom.db();
                 let band1 = band2 * BAND1_OF_BAND2;
 
-                // The three stops the ramp is built from.
                 assert_eq!(magnitude_color(&stops, band1), "rgb(45, 137, 255)");
                 assert_eq!(magnitude_color(&stops, band2), "rgb(255, 152, 0)");
                 assert_eq!(magnitude_color(&stops, 0.0), "rgb(244, 52, 52)");
 
-                // Nothing below the first stop is bluer than blue.
                 assert_eq!(magnitude_color(&stops, band1 - 10.0), "rgb(45, 137, 255)");
 
-                // And halfway between two stops is the two of them mixed, which
-                // is what "smooth" is being asserted about.
                 assert_eq!(
                     magnitude_color(&stops, (band1 + band2) / 2.0),
                     "rgb(150, 145, 128)"
@@ -2061,9 +1805,6 @@ mod tests {
     fn every_scheme_spans_the_range_it_is_drawn_over() {
         for scheme in AnalyzerScheme::ALL {
             for headroom in Headroom::ALL {
-                // The two bounds as well as the five offered: a range is typed
-                // now, so the ends of what may be typed are exactly where a ramp
-                // that did not span its plot would first show.
                 for range in RANGE_CHOICES.into_iter().chain([MIN_RANGE, MAX_RANGE]) {
                     let floor = f64::from(range);
                     let stops = scheme.field(headroom, floor);
@@ -2079,8 +1820,6 @@ mod tests {
                         "{scheme:?} does not reach full scale"
                     );
 
-                    // And it only ever climbs, so two levels never land on the
-                    // one colour by the ramp doubling back.
                     assert!(
                         stops.windows(2).all(|pair| pair[0].0 < pair[1].0),
                         "{scheme:?} doubles back over {range:?} at {headroom:?}"
@@ -2106,8 +1845,6 @@ mod tests {
     /// has touched.
     #[test]
     fn analyzer_settings_survive_being_stored() {
-        // A range that is none of the offered five, because that is the case a
-        // stored *number* had to be able to carry and a stored enum could not.
         let config = AnalyzerConfig {
             range: 66,
             scheme: AnalyzerScheme::Mono,
@@ -2132,14 +1869,8 @@ mod tests {
 
         assert!(RANGE_CHOICES.contains(&DEFAULT_RANGE));
 
-        // The deepest is where everything else calls silence: past it a plot
-        // spends its height on a region that is zero by definition.
         assert_eq!(f64::from(MAX_RANGE), -f64::from(dsp::SILENCE_DB));
 
-        // **And the shallowest clears every headroom**, or a plot could be set
-        // shallower than the level its own colours turn at — which would put
-        // that turn off the bottom of the scale and paint the whole picture in
-        // one band, one setting quietly cancelling the other.
         for headroom in Headroom::ALL {
             assert!(
                 f64::from(MIN_RANGE) > -f64::from(headroom.db()),
@@ -2176,15 +1907,9 @@ mod tests {
     fn a_waterfall_row_is_a_slice_of_time() {
         let mut waterfall = Spectrogram::default();
 
-        // Nothing is committed until a row's worth of time has passed, so a
-        // panel rendering at sixty frames a second does not lay down sixty
-        // lines of the same moment.
         waterfall.advance(&[-40.0], ROW_SECONDS * 0.4);
         assert!(waterfall.rows.is_empty());
 
-        // The loudest thing that happened inside the row is what the row says.
-        // A transient shorter than a line still marks the line it fell in,
-        // which is the whole reason a waterfall is worth looking at.
         waterfall.advance(&[-6.0], ROW_SECONDS * 0.4);
         waterfall.advance(&[-40.0], ROW_SECONDS * 0.4);
 
@@ -2203,8 +1928,6 @@ mod tests {
 
         assert_eq!(waterfall.rows.len(), SPECTROGRAM_ROWS);
 
-        // The front is the last thing that happened; the back is the oldest
-        // row still in the picture, and everything before it has fallen off.
         let newest = -((SPECTROGRAM_ROWS + 19) as f32);
         let oldest = -((20) as f32);
 
@@ -2242,38 +1965,23 @@ mod tests {
     fn the_temperature_ramp_turns_where_the_headroom_is() {
         for scheme in AnalyzerScheme::ALL {
             for headroom in Headroom::ALL {
-                // The offered ranges only: `field` holds the turn inside the plot
-                // (`hot.clamp`), so this holds where the two settings are far enough
-                // apart for no clamping to happen, which is every pairing livemix
-                // offers. The bounds are exercised by
-                // `every_scheme_spans_the_range_it_is_drawn_over`.
                 for range in RANGE_CHOICES {
                     let floor = f64::from(range);
                     let stops = scheme.field(headroom, floor);
 
-                    // Silence is the ground. A spectrogram has nothing but
-                    // colour to say a level with, so anything else here is a
-                    // solid sheet with the loud parts merely different.
                     assert_eq!(ramp_color(&stops, -floor as f32), [0, 0, 0]);
 
-                    // Full scale is the top of the ramp.
                     assert_eq!(
                         ramp_color(&stops, 0.0),
                         stops.last().expect("a ramp to have an end").1
                     );
 
-                    // And the turn lands on the stop it was placed at, whichever
-                    // headroom is set. Read off the stops rather than written out,
-                    // this being about where it falls rather than which colour.
                     assert_eq!(
                         ramp_color(&stops, headroom.db()),
                         stops[3].1,
                         "the turn is not at the headroom for {headroom:?}"
                     );
 
-                    // The ramp only ever gets brighter: a spectrogram says level with
-                    // brightness before hue, so a ramp that dipped would draw a quiet
-                    // band as louder than the one beside it.
                     let luminance = |[r, g, b]: [u8; 3]| {
                         0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b)
                     };
@@ -2304,9 +2012,6 @@ mod tests {
     fn the_key_is_the_same_ramp_the_picture_is_painted_from() {
         for scheme in AnalyzerScheme::ALL {
             for headroom in Headroom::ALL {
-                // The two bounds as well as the five offered: a range is typed
-                // now, so the ends of what may be typed are exactly where a ramp
-                // that did not span its plot would first show.
                 for range in RANGE_CHOICES.into_iter().chain([MIN_RANGE, MAX_RANGE]) {
                     let floor = f64::from(range);
                     let stops = scheme.field(headroom, floor);
@@ -2360,9 +2065,6 @@ mod tests {
         assert_eq!(RtaView::Bars.span(None), 1.0);
         assert_eq!(RtaView::Spectrogram.span(None), 0.0);
 
-        // Unset is even. It is what two readings of one signal are worth until
-        // somebody has said otherwise, and it is what a double-click on the
-        // seam puts back.
         assert_eq!(RtaView::Both.span(None), 0.5);
     }
 
@@ -2394,9 +2096,6 @@ mod tests {
             "the waterfall alone can be switched off"
         );
 
-        // And every other press is a reading joining or leaving the one that
-        // stays, which between them is the whole of what the two switches can
-        // say.
         assert_eq!(
             RtaView::Bars.toggled(RtaReading::Spectrogram),
             Some(RtaView::Both)

@@ -58,8 +58,6 @@ impl Component for Seam {
                     .onseam
                     .emit(Seamed::Moving(at.clamp(props.min, props.max)));
 
-                // Nothing here moved: where the seam is drawn is `at`, which
-                // comes back as a prop from whoever was just told.
                 false
             }
             Msg::Release => {
@@ -82,16 +80,10 @@ impl Component for Seam {
             let node = node.clone();
 
             link.batch_callback(move |e: PointerEvent| {
-                // Left the way to a right-click, exactly as a fader does: a
-                // menu belonging to whatever this is laid over is not this
-                // control's to swallow.
                 if e.button() != 0 {
                     return None;
                 }
 
-                // Whatever the press turns out to mean, it is not a text
-                // selection and it is not the start of a drag belonging to
-                // anything this stands in.
                 e.prevent_default();
                 e.stop_propagation();
 
@@ -106,8 +98,6 @@ impl Component for Seam {
             let node = node.clone();
 
             link.batch_callback(move |e: PointerEvent| {
-                // A pointer merely passing over is not a drag, and answering it
-                // would cost a measurement per mouse move.
                 if e.buttons() == 0 {
                     return None;
                 }

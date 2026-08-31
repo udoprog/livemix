@@ -124,18 +124,6 @@ impl Block {
             learning,
         } = self;
 
-        // **A block that can be pressed is reachable by a hand that has no
-        // pointer.** It is a `<block>` rather than a `<button>` because a strip
-        // is laid out by what its elements *are* — a row of blocks divides its
-        // line between them — and a `<button>` brings a browser's own box with
-        // it. What it does not bring is the rest of what a button is: the tab
-        // order, Enter and Space, and a name for what an assistive technology is
-        // looking at. That is this.
-        //
-        // Only where there is something to press. A block drawn `unavailable` is
-        // one side of a pair kept so that one strip's menu is the same shape as
-        // the next's, and a stop in the tab order that answers nothing is worse
-        // than no stop at all.
         let pressable = onclick.is_some() && !unavailable;
 
         let onkeydown = onclick.as_ref().filter(|_| pressable).map(|onclick| {
@@ -146,8 +134,6 @@ impl Block {
                     return;
                 }
 
-                // Space scrolls the page and Enter is a form's submit, neither
-                // of which is what pressing a fader's mute means.
                 e.prevent_default();
 
                 if let Ok(click) = MouseEvent::new("click") {

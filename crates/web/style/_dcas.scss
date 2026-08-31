@@ -1,8 +1,5 @@
 @use 'variables' as *;
 
-// The assignment editor, in a strip's settings window: every DCA there is, with
-// the ones riding this strip marked. Also the same list read from the other end,
-// on a DCA's own page, where the rows name the strips it is riding.
 .assign-list {
     gap: $padding;
 
@@ -14,9 +11,6 @@
         overflow-y: auto;
     }
 
-    // No rule down the side: the row already carries the colour in the token
-    // naming what it stands for, and a second copy of it as a border only made
-    // the list look like it was quoting something.
     .assign-row {
         display: flex;
         flex-direction: row;
@@ -41,8 +35,6 @@
     }
 }
 
-// A run of tokens read rather than pressed: the monitors a cue is heard on, in
-// the settings window.
 .member-preview {
     display: flex;
     align-items: center;
@@ -55,9 +47,6 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    // What holds the glyph off the name beside it is the token's own gap rather
-    // than a margin on the glyph, so a token holding only a name is not padded
-    // for one it does not have.
     gap: $text-gap-xs;
     padding: $padding-xs $padding-sm;
     border-radius: $border-radius-sm;
@@ -65,7 +54,6 @@
     color: $light-text-color;
     text-align: center;
 
-    // A glyph on a line of text, so it stands at the height of one.
     .icon {
         height: 1em;
     }
@@ -79,8 +67,6 @@
     background: $warning-color;
 }
 
-// A DCA token wears the same tint its strip does, so a name read here and a
-// strip found on the surface are recognisably the same thing.
 .dca-token {
     background: $dca-color;
 }

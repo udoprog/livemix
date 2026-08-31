@@ -4,14 +4,6 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// One name per channel (a port, a bus, a send, a DCA), wherever it is named:
-// the band at the head of a strip, a row head in a matrix, a column head turned
-// on its side. It is the widest thing on a strip and the strips are narrow, so a
-// long name is clipped rather than allowed to set the width; the whole of it is
-// on the element's title.
-//
-// Only `components::Channel` draws one, which is what makes the meter in here
-// something a band always has rather than something each call site remembered.
 channel {
     display: inline-flex;
     flex-direction: row;
@@ -40,10 +32,6 @@ channel {
         height: 50%;
     }
 
-    // A level belonging to what the band names is drawn as part of the band:
-    // ruled along the foot of it, the full width of it. It is taken out of the
-    // row so the name stays centred in the band rather than being shouldered
-    // aside by a meter sitting beside it.
     > line-meter {
         position: absolute;
         left: 0;
@@ -52,16 +40,6 @@ channel {
         width: auto;
     }
 
-    // The same band stood on its side, which is what a matrix column is named
-    // by: the column is as wide as the ticks under it and the name is not, so
-    // the name is set upwards and lengthens the header instead of widening the
-    // column.
-    //
-    // Everything here is the horizontal band turned a quarter to the left, and
-    // is written out physically rather than in logical properties: only the
-    // *name* is in a vertical writing mode, so the band around it is still
-    // being laid out the ordinary way, and a `padding-block-end` here would be
-    // the foot it no longer has.
     &.vertical {
         flex-direction: column;
         justify-content: flex-end;
@@ -76,14 +54,6 @@ channel {
 
             white-space: nowrap;
 
-            // Grows to the name, up to the point where the header would be
-            // taller than what it is a header for. The clip is at the far end,
-            // since the near one is the beginning of the name.
-            //
-            // `min-height` because this is a flex item, and a flex item's
-            // automatic minimum is its content: the name's length is on the
-            // height here, so the cap would be a cap that a minimum of exactly
-            // what is being capped always beats.
             min-height: 0;
             max-height: $vertical-header-max;
             overflow: hidden;
@@ -109,23 +79,6 @@ strip {
 
     width: $strip-width;
 
-    // **The name is fitted to the band rather than cut off at it.**
-    //
-    // A strip is `$strip-width` wide and the band takes its padding out of that,
-    // which leaves about six characters at the size the rest of the strip is set
-    // in: "main", "input1", and very little else anybody would actually call a
-    // channel. Everything longer was clipped mid-word, and a run of strips whose
-    // names all end at the same place is a run with no names on it.
-    //
-    // So the size falls as the name lengthens, down to `$font-size-xs`, and only
-    // what is past *that* is clipped — with an ellipsis, so a name that is still
-    // too long says so rather than appearing to be a shorter name.
-    //
-    // How long the name is comes from `components::name_length` as `--name-len`,
-    // because there is no CSS selector for it. The rule lives here because the
-    // width it is fitted into does: `1em` is the strip's own size, and the room
-    // is this band's, and neither of them is anything a component should be
-    // restating.
     >channel>span:not(.icon) {
         min-width: 0;
         overflow: hidden;
@@ -139,16 +92,10 @@ strip {
         );
     }
 
-    // The strip being carried is dimmed rather than hidden, so the run it came
-    // out of keeps its shape while the drag is under way.
     &.dragging {
         opacity: 0.4;
     }
 
-    // A drop puts the carried strip in this one's place, so the whole slot
-    // lights rather than one edge of it: a rule down a 64px strip in a row of
-    // identical strips is not something you can pick out at a glance. The ring
-    // is offset into the gap between strips, so nothing moves as it appears.
     &.drop-target {
         background-color: theme.fade($primary-color, 85%);
         outline: 2px solid $primary-color;
@@ -156,57 +103,21 @@ strip {
         border-radius: $border-radius;
     }
 
-    // Present, but with nothing to act on. A control that cannot act is removed
-    // rather than drawn inert; what stays is what would move everything below
-    // it by going, which is the meter and the analyzer toggle beside it.
     .unavailable {
         opacity: 0.5;
         pointer-events: none;
         cursor: default;
     }
 
-    // Every row on a strip is exactly its own height and gives none of it up.
-    // Without this they are all shrinkable, so anything that opens on a strip,
-    // the chain, a second meter, is taken out of the controls rather than out
-    // of the fader, and a row of strips stops lining up with itself.
     >* {
         flex: 0 0 auto;
     }
 
-    // The fader group is `_controls.scss`'s, because a control surface draws the
-    // same one. What a *strip* says about it is only how much room it asks for:
-    // the height it has always stood at, which it now **gives up** rather than
-    // overflowing when the panel is shorter than that. It was a fixed height,
-    // because the notches beside it and the thumb on it were images cut at one
-    // size, and everything below a fader is what a short panel then cut off —
-    // which is the complaint the rail taps were moved above the fader for.
-    //
-    // What a strip has *spare* still goes to the chain above rather than here:
-    // a taller surface means a longer chain on show. A fader in a control
-    // surface's cell does grow, because there the cell is a size somebody chose
-    // on purpose; see `.control-fader`.
     >controls {
         flex: 0 1 $fader-height;
         min-height: $fader-height-min;
     }
 
-    // **The two questions a strip is read for, on one line**: how far the fader
-    // has been pushed, and how loud that came out.
-    //
-    // A row like every other row on the strip, so the line stands at the height
-    // the buttons above it do and the two halves divide it between them. What
-    // was here was a bare bold number on the strip's own colour between two runs
-    // of blocks, which reads as a caption somebody put there rather than as part
-    // of the run — the same complaint `reading` was written for, and this is that
-    // mixin doing its job in the one place that had not been given it.
-    // **A row each.** Side by side they were two readings sharing sixty-four
-    // pixels, and a real one is `-12.3` rather than the `0.0` a fresh desk
-    // shows: the pair fits at rest and stops fitting the moment either of them
-    // means anything.
-    //
-    // A column rather than two rows written out, so the gap between them is the
-    // one the strip already puts between its rows and neither reading has to
-    // know about the other.
     >readouts {
         display: flex;
         flex-direction: column;
@@ -247,38 +158,15 @@ strip {
     }
 }
 
-// A row is `components::row`'s, and it is styled beside `block` in
-// `_controls.scss` for the reason given there.
-
 groups {
     display: flex;
     flex-direction: row;
     gap: $padding-xl;
-    // Every group is as tall as the surface, so a fader's travel is the same
-    // length wherever it is, which is the only way two strips can be read
-    // against each other at a glance.
     align-items: stretch;
 
-    // Takes the whole of what the workspace has left after the edit bar, which
-    // is what makes the line above true. The workspace used to be a grid whose
-    // one row was `1fr`, and that did this job; a flex column will not, and
-    // without it the strips are only as tall as their own controls and the
-    // faders end up stubs in a window with room to spare.
     flex: 1 1 auto;
     min-height: 0;
 
-    // **The strips are what scrolls, not the window body.**
-    //
-    // A desk wider than the dock it is in used to overflow all the way out to
-    // the body, and a scroll container's own trailing padding is no part of the
-    // region a scroll can reach — so the last strip ended hard against the edge
-    // of the panel, while the first one stood eight pixels in. Scrolled here,
-    // the box that moves is one the body has already inset on every side, and
-    // the far end of the run is as far from the panel as the near end is.
-    //
-    // It is also the honest answer to *what moves*: the bar above says what the
-    // mixer is and what is on show, which is not something to have to scroll
-    // back to reach.
     overflow: auto;
 }
 
@@ -288,17 +176,6 @@ group {
     gap: $padding;
     min-height: 0;
 
-    // The heading says what the run is and nothing else. The way between its
-    // pages is down beside the strips themselves (`pages`), where a page is a
-    // place on the surface rather than a number in a title bar.
-    //
-    // It is told how wide it is and never decides: a group is exactly as wide
-    // as the strips in it. A group sizes itself to the widest thing in it,
-    // heading included, so a long name would otherwise pull a whole run of
-    // strips out of line with the runs beside it. `width: 0` keeps the heading
-    // out of that measurement entirely, and `min-width: 100%` puts it back
-    // across whatever width the strips settled on, a percentage resolves
-    // against the group only once it has one, so it cannot feed back into it.
     .group-title {
         width: 0;
         min-width: 100%;
@@ -314,15 +191,11 @@ group {
         background-color: $input-background-color;
         padding: $padding-sm;
 
-        // What the run of strips is. It keeps its size while the name beside it
-        // is what gives way.
         > .icon {
             flex: 0 0 auto;
         }
     }
 
-    // With the heading pinned to the group's width, a name too long for it is
-    // cut rather than allowed to overflow.
     .group-name {
         min-width: 0;
         overflow: hidden;
@@ -337,19 +210,10 @@ strips {
     flex-direction: row;
     gap: $padding;
     align-items: stretch;
-    // Takes what the group has left over from its heading, so the strips in it
-    // are the thing that grows.
     flex: 1 1 auto;
     min-height: 0;
 }
 
-// The pages of a group, standing where its first strip would rather than in the
-// heading: a page is a place on the surface, so it is named beside the strips it
-// holds and not in a title bar above them.
-//
-// A column that scrolls rather than one that shrinks. Every button is the same
-// square whatever the run is cut into, because a square that has been squeezed
-// is a page number that cannot be read.
 pages {
     display: flex;
     flex-direction: column;
@@ -360,13 +224,6 @@ pages {
     overflow-y: auto;
 }
 
-// One page, in a square the size of a strip's own buttons: the strips are what
-// the eye is on, and this is only the way between runs of them.
-//
-// `17-24` is one thing to read, so it is never broken: the column is as wide as
-// the longest range in it and every button takes that width, with the height
-// following it. Sizing the square first and letting the text find its own way
-// into it is what put a line break in the middle of a number.
 page {
     flex: 0 0 auto;
     min-width: $input-height;
@@ -385,29 +242,17 @@ page {
     cursor: pointer;
     user-select: none;
 
-    // The same three states as every button on a strip, in the same colours and
-    // from the same mixin: a page is pressed like one and reads like one.
     @include block-variant($primary-color, $hover: true);
 
-    // Let go here. A strip says this with a ring, but a ring is painted outside
-    // the box it belongs to, and this column scrolls: the pages at either end
-    // of it would have theirs shaved off along one edge, which on a rounded
-    // square reads as a mistake rather than as a target. A fill cannot be
-    // clipped, and is the louder of the two anyway.
     &.target {
         background-color: theme.lift($primary-color, 45%);
         color: $dark-text-color;
     }
 }
 
-// The empty slot at the end of a run of ports, standing exactly where the next
-// strip would. It is outlined rather than filled so it reads as somewhere a
-// strip could go rather than as a strip that is already there.
 add-strip {
     @include ghost-add(1.5em);
 
-    // A column rather than a row: this one carries a word under its glyph, where
-    // the others are a glyph alone.
     flex-direction: column;
     gap: $padding;
 
@@ -419,25 +264,6 @@ add-strip {
     user-select: none;
 }
 
-// A level, drawn as a ladder of rungs lit from the bottom.
-//
-// **The scale is drawn, not scaled.** It was `levels.svg`, forty-one rungs cut
-// once and stretched to whatever height the meter happened to be, so a short
-// meter's rungs were a smudge and a tall one's were bars. A rung is a fixed size
-// now and a taller meter simply has more of them, which is what a rung means.
-//
-// Two layers doing one job: the colour is a hard-stopped gradient, and the
-// ladder is a repeating mask cut out of it. Where the bands meet is `--meter-warn`
-// and `--meter-over`, written on the element by `components::Meter` from the very
-// constants `peak_band` grounds the peak readout with, so the bar and the figure
-// beside it cannot come to disagree. The fallbacks are the same two levels said
-// in percentages, so a meter still reads if the property never arrives.
-//
-// **On a pseudo-element, not on the meter.** A mask applies to everything an
-// element paints, children included, so a ladder cut out of the meter itself
-// would cut the cover and the peak marker into rungs with it — and the marker's
-// whole job is to be one unbroken line at the level it was caught at. The
-// scale is a layer under the two of them, which is what it always was.
 .meter {
     display: block;
     position: relative;
@@ -468,20 +294,10 @@ add-strip {
         );
     }
 
-    // Gain reduction grows away from 0 dB in the opposite direction to an
-    // absolute signal level.
     &.reverse {
         transform: rotate(180deg);
     }
 
-    // **A MIDI meter is the same meter with one band.** The ladder, the rungs,
-    // the well and the dimmed scale above the bar all stay, because it has to
-    // read as a meter on the same desk as every other one — what changes is
-    // that there is nothing to be too much of. See `$meter-midi-color`.
-    //
-    // The peak marker goes with the bands: it holds the highest reading seen, and
-    // on a meter whose highest reading is *any event at all* it would stand at
-    // full from the first note and never fall again.
     &.midi {
         &::before {
             background-image: linear-gradient(to top, $meter-midi-color 0 100%);
@@ -491,17 +307,11 @@ add-strip {
             display: none;
         }
 
-        // What is being *told* to a surface rather than said by one, which is
-        // the pair a surface draws: yellow in, red out, so a surface that is
-        // talking is told from one that is only being talked to at a glance
-        // and without reading a label. See `$meter-midi-out-color`.
         &.outgoing::before {
             background-image: linear-gradient(to top, $meter-midi-out-color 0 100%);
         }
     }
 
-    // Dims the scale above the bar rather than hiding it; see
-    // `$meter-unlit-color`.
     &-cover {
         width: auto;
         margin-left: -1px;
@@ -514,8 +324,6 @@ add-strip {
         background: $meter-unlit-color;
     }
 
-    // The peak marker sits over the cover, so it stays visible at the level it
-    // was caught at even once the bar has fallen away beneath it.
     &-peak {
         position: absolute;
         left: 0;
@@ -527,25 +335,6 @@ add-strip {
     }
 }
 
-// The same ladder ruled along a band rather than up a strip: sources in a
-// matrix, the foot of a channel's name. `0 dB` is at the right, which is where
-// the cover and the marker are placed from.
-//
-// **The quarter turn is gone with the drawing it turned.** The scale was
-// `line-levels.svg`, drawn vertically, carried on a pseudo-element and rotated
-// ninety degrees, with a percentage `padding-top` used to read the meter's own
-// length back out because a background image cannot be rotated and the element
-// itself also holds the cover and the marker. A gradient simply runs whichever
-// way it is pointed, so this is `.meter` said sideways and nothing else — and it
-// is the same three bands, where the old drawing had a coarser set of its own
-// that nothing said out loud.
-// **What a controller is saying and what it is being told**, as one pair drawn
-// wherever the controller is named.
-//
-// This had no rule at all: the class and its `line` modifier were written on the
-// element by `components::controllers` and read nowhere, so the two bars took
-// whatever the surrounding layout happened to leave them -- which in the
-// mappings window's heading was a sliver beside the name.
 .controller-meters {
     display: flex;
     align-items: center;
@@ -560,8 +349,6 @@ line-meter {
     height: $meter-width;
     overflow: hidden;
 
-    // The scale is a layer of its own for the reason `.meter`'s is: a mask
-    // takes the children with it.
     &::before {
         content: '';
         position: absolute;
@@ -586,15 +373,6 @@ line-meter {
         );
     }
 
-    // `.meter.midi` said sideways; see there for why one band, and for why the
-    // marker goes with the bands rather than staying: on a meter whose scale is
-    // how hard a key was hit, the highest reading ever seen is the hardest note
-    // of the session, and it would stand there for the rest of it.
-    //
-    // **Nothing could set this class until the matrices were wired for it.**
-    // `LineMeter` had no `midi` property at all, so every MIDI target in the
-    // routing and patchbay matrices drew on the audio taper with the audio
-    // gradient, and this rule matched nothing.
     &.midi {
         &::before {
             background-image: linear-gradient(to right, $meter-midi-color 0 100%);
@@ -604,13 +382,11 @@ line-meter {
             display: none;
         }
 
-        // See `.meter.midi.outgoing`: yellow in, red out.
         &.outgoing::before {
             background-image: linear-gradient(to right, $meter-midi-out-color 0 100%);
         }
     }
 
-    // See `.meter-cover`.
     >.cover {
         position: absolute;
         top: 0;
@@ -632,18 +408,9 @@ line-meter {
     }
 }
 
-// The chain, listed in place under the FX button that reveals it. It hangs off
-// the button rather than floating below it, no gap, square top, so the two read
-// as one thing that was opened rather than as a list that happens to be there.
-//
-// The signal runs down it: everything ahead of the fader, the fader, then
-// everything after it.
 chain {
     display: flex;
     flex-direction: column;
-    // No gap: the gaps are elements. Every space between two slots is a place
-    // an effect can be dropped, so it is that element which sets the spacing,
-    // and a `gap` on top of it would double every one of them.
     gap: 0;
     margin-top: -$padding;
     padding: $ring-width;
@@ -651,31 +418,18 @@ chain {
     border-bottom-right-radius: $border-radius;
     background-color: $sunken-deep-color;
 
-    // The chain is the one part of a strip that has no size of its own, so it
-    // is what the strip's spare height goes to. Everything else is drawn at a
-    // fixed size, and a taller surface means a longer chain on show rather than
-    // a stretched fader.
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
 
-    // A strip with nowhere to put an effect keeps the rail and leaves it empty,
-    // and it is doing the most work here: it takes up whatever the controls that
-    // strip does not have would have filled, so a DCA and a port side by side
-    // still have their faders at the same height. Nothing is drawn in it, and
-    // nothing can be dropped into it.
     &.empty {
         overflow: hidden;
     }
 }
 
-// One addressable gap in the rail, and the whole of how both a drop and an add
-// are aimed. Closed to nothing at rest, so the rail reads as a stack of slots.
 chain-drop {
     display: block;
     position: relative;
-    // Its resting size is the rail's spacing, which is why the rail has no gap
-    // of its own.
     flex: 0 0 4px;
     border-radius: $border-radius-sm;
     transition:
@@ -683,32 +437,17 @@ chain-drop {
         background $transition-fast ease;
 }
 
-// The `+` a revealed gap holds. Only ever rendered while the surface is
-// unlocked: adding is a change to the signal path, and a strip is a column a
-// few characters wide with a fader under it, so there is no room for an add
-// control of its own and no reason for one mid-mix.
 .chain-add {
     position: absolute;
     top: 50%;
     left: 50%;
     translate: -50% -50%;
-    // A share of the gap it is in rather than a size of its own: the one place
-    // in the application a glyph is smaller than a control, because the gap it
-    // marks is deliberately smaller than one. With `aspect-ratio: 1` from
-    // `.icon`, a height is the whole of its size.
     height: 78%;
     opacity: 0;
-    // The gap itself takes the press. A glyph that took it would be a target
-    // the size of the glyph rather than the size of the gap.
     pointer-events: none;
     transition: opacity $transition-fast ease;
 }
 
-// Revealed by a *mode* (the surface being unlocked, or a drag in progress) and
-// never by a hover: the gaps opening move every slot below them, and a run
-// of strips can only be read across while the slots on it stay put. The same
-// gesture, timing and colours as the editor's own chain (see
-// `.plugin-drop-zone`), in the width a strip has.
 chain.adding chain-drop,
 chain.dragging chain-drop {
     flex-basis: 0.9rem;
@@ -726,9 +465,6 @@ chain.dragging chain-drop {
     }
 }
 
-// The one being aimed at: hovered while unlocked, carrying the open menu, or
-// under a drag. `.picking` is what keeps it marked once the pointer has left
-// the rail to reach that menu.
 chain.adding chain-drop:hover,
 chain.adding chain-drop.picking,
 chain.dragging chain-drop.target {
@@ -747,12 +483,7 @@ chain.dragging chain-drop.target {
     }
 }
 
-// One slot of that chain. Narrow enough that a strip's width is never set by
-// it, and identical whether it holds an effect or the fader, the point of the
-// list is the order, and an odd one out would read as a break in it.
 chain-slot {
-    // The one being carried is dimmed rather than lifted out, so the rail keeps
-    // its shape while the drag is under way.
     &.dragging {
         opacity: 0.35;
     }
@@ -764,11 +495,6 @@ chain-slot {
     gap: $text-gap-sm;
     overflow: hidden;
     padding: 0 $padding-sm;
-    // One of the few things here shorter than a control, deliberately. A rail is
-    // a *list* read down inside a strip 64px wide, and a chain of six effects at
-    // a control's height each would be taller than the fader it belongs to. What
-    // is pressed here is the slot's whole width, so the target stays reachable
-    // even as the row stays short.
     height: 1.35em;
     border-radius: $border-radius-sm;
     background-color: $input-background-color;
@@ -786,21 +512,15 @@ chain-slot {
         --icon-color: currentColor;
     }
 
-    // A bypassed effect keeps its place in the order: what a chain does is as
-    // much about what is switched out of it as what is in it.
     &.bypassed {
         opacity: 0.45;
     }
 
-    // The fader is not something that can be switched or opened, so it is
-    // marked rather than made to look pressable.
     &.chain-fader {
         background-color: $sunken-deep-color;
         cursor: default;
     }
 
-    // A slot is both clicked and carried, and is marked for the carrying: the
-    // click is the obvious thing to try on a button, the drag is not.
     &:not(.chain-fader) {
         cursor: grab;
 
@@ -813,13 +533,6 @@ chain-slot {
         }
     }
 
-    // Which side of the fader a slot sits on, in the colours the plugin editor
-    // already uses for it (see `_plugins.scss`). The rail and the editor are
-    // two views of one chain, so a slot has to be the same colour in both or
-    // they read as two different things.
-    //
-    // Last, because these carry the same weight as the plain hover above and
-    // would otherwise lose the tie to it.
     &.pre-fader {
         background: theme.alpha($danger-color, 8%);
 
@@ -848,31 +561,15 @@ chain-slot {
 }
 
 workspace {
-    // A column rather than a one-row grid: the edit bar is a second child when
-    // the surface is unlocked, and a grid with one declared row put it *in*
-    // that row and pushed the strips into an implicit one, which is what made
-    // the bar as tall as the surface and the surface as short as its content.
     display: flex;
     flex-direction: column;
     gap: $padding;
-    // No inset of its own: the window body it stands in is what holds the panel
-    // clear of its own edges, and a second one here was that distance paid
-    // twice — see `.window-body`.
-    // Every group is as tall as the surface, which only holds if the surface is
-    // given the whole of the box it is in rather than being sized by the strips
-    // and letting the window body scroll them.
     height: 100%;
     min-height: 0;
 
-    // What each block *is* — its tint — is `_controls.scss`'s, because a control
-    // surface draws the same buttons. What is left here is the one thing that is
-    // a fact about a strip rather than about a button: the FX button is the head
-    // of the chain rail hanging beneath it.
     block.plugins {
         gap: $text-gap;
 
-        // The chain rail sits directly beneath, so the button is the head of it
-        // rather than a separate tile above it.
         border-bottom-left-radius: 0;
         border-bottom-right-radius: 0;
 
@@ -885,33 +582,14 @@ workspace {
             aspect-ratio: 1;
             border-radius: $border-radius;
 
-            // A well cut into the button, said the way every other wash on this
-            // desk is said. It was `rgba($dark-color, 0.35)` — a third of black,
-            // which on a white button is a heavy grey tile rather than a count
-            // set into one.
             background: $hover-color;
         }
     }
 }
 
-// The row that says what one mixer shows: its name, which runs of strips it
-// holds, and how many of each at a time. Only up while the surface is unlocked.
-//
-// A toolbar, not a form. It sits above a surface whose whole job is height, so
-// it is one control tall and no taller, and it borrows the segmented groups the
-// rest of the application uses rather than inventing a look of its own.
 mix-edit-bar {
     @include toolbar;
 
-    // Named rather than laid out as a form field: a toolbar's field is as wide
-    // as the name it holds, where `.input-text` alone would take a form's
-    // minimum and a whole line of the row with it.
-    //
-    // The width is the *group's*, since the field is joined to the button that
-    // gives the name up: inside a `.segmented` the field's own width is only a
-    // flex basis of zero, so a group sized by what is in it would collapse to
-    // the button. Stated as the field plus that button, so the bar is the width
-    // it always was and the name has the room it always had.
     .segmented:has(> .input-text) {
         width: calc(11em + #{$input-height});
     }
@@ -921,22 +599,12 @@ mix-edit-bar {
         min-width: 0;
         width: 11em;
     }
-
 }
 
-// A strip hidden in this view is still drawn while the surface is unlocked, and
-// says so by being faded: it is here to be brought back, not to be mixed on.
-//
-// **Read off the strip, not off the eye.** This asked
-// `:has(block.shown.hidden)` until the eye moved into the strip's menu, and a
-// `ContextMenu` draws through the portal - so the eye stopped being a descendant
-// of the strip, this matched nothing, and hidden strips silently stopped fading.
-// The state belongs to the strip, so the strip carries it; see `strip::view`.
 strip.hidden {
     opacity: 0.55;
 }
 
-// A drop that would *copy* rather than move; see `.plugin-drop-zone.copying`.
 chain.dragging chain-drop.target.copying {
     @include ring($primary-color);
 }

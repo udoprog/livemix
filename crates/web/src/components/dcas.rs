@@ -64,8 +64,6 @@ impl Component for Dcas {
             }
             Msg::Assign(dca_id, assigned) => {
                 self.global.assign_dca(dca_id, ctx.props().target, assigned);
-                // The model has already been told; the redraw follows from its
-                // own notification, like every other mutator here.
                 false
             }
         }
@@ -130,7 +128,6 @@ pub(crate) struct RidesProps {
 pub(crate) fn DcaRides(props: &RidesProps) -> Html {
     let global = use_context::<Global>().expect("missing global");
 
-    // The membership, and the strips whose names are read out of it.
     use_changes(|on| global.on_dcas(on));
     use_changes(|on| global.on_ports(on));
     use_changes(|on| global.on_buses(on));

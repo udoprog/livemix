@@ -30,10 +30,6 @@ pub(crate) fn format() -> Format {
         return Format::Descriptive;
     };
 
-    // Two refusals rather than one, because they are two different mistakes and
-    // only one of them is the asker's: a format this build was not compiled with
-    // is a feature that is off, and one that cannot describe itself is a format
-    // that would appear to work and quietly lose the settings.
     if !format.is_supported() {
         tracing::warn!(%format, "That format is not built in; speaking {}", Format::Descriptive);
         return Format::Descriptive;

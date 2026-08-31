@@ -1,180 +1,53 @@
 @use 'sass:color';
 
-// Where a fader's travel begins and ends, as a share of the box it is drawn in.
-//
-// The thumb stands *centred* on its position, so half of it hangs past either
-// end of the travel and this is the room that half is given. Everything in the
-// group is on that one axis: the marks of the fader's own scale, and every meter
-// standing beside it — a fader is read by how far up its own meter the bar is,
-// so a meter ruled the whole way up would read high at the top and low at the
-// bottom against the thumb.
-//
-// **Restated as `TRAVEL_INSET` in `components/slider.rs`**, which is what places
-// the thumb and the marks. The two numbers are one decision and must change
-// together.
 $fader-inset: 7%;
 
-// ---------------------------------------------------------------------------
-// Spacing
-// ---------------------------------------------------------------------------
-
-// One ladder for every structural distance in the application, doubling from
-// the base in each direction. Pixels, not `em`: these are the distances that
-// hold the surface together (the seam between two docks, the space between two
-// strips, the room around a menu), and a distance that changed with whatever
-// font happened to be inherited would mean the same gutter came out different on
-// either side of a heading.
-//
-// Deliberately coarse. A stylesheet with 5.6px, 6.4px and 7.2px in it does not
-// have three spacings, it has one that was written down three times, and the
-// rungs here are far enough apart that picking the wrong one is visible rather
-// than merely wrong.
 $padding-xs: 2px;
 $padding-sm: 4px;
 $padding: 8px;
 $padding-lg: 12px;
 $padding-xl: 16px;
 
-// The other kind of distance: a space *in a line of text*, an icon beside the
-// word it belongs to, a label beside its hint, a run of tokens read as a
-// sentence. These are the one place a relative unit is right, because what they
-// separate is text and they should grow with it. The same doubling, so a gap is
-// picked off one ladder or the other and never split between them.
 $text-gap-xs: 0.125em;
 $text-gap-sm: 0.25em;
 $text-gap: 0.5em;
 $text-gap-lg: 0.75em;
 
-// ---------------------------------------------------------------------------
-// Shape
-// ---------------------------------------------------------------------------
-
-// Two radii: the one every control is cut to, and the one for things too small
-// to take it: a token, a swatch, a 4px meter rule, where the full radius would
-// eat the whole shape.
-// Three radii, and the ladder is about *what the corner belongs to* rather
-// than about size: `sm` is for things too small to take the full cut — a
-// token, a swatch, a 4px meter rule, where the radius would eat the shape —
-// the middle one is every control, and `lg` is the surfaces a control stands
-// *in*: a panel, a menu, a bubble, a floating box.
-//
-// A panel cut to the same radius as the button inside it reads as a bigger
-// button; what says "this is the thing the controls are on" is that its corner
-// is softer than theirs. One step, not a scale — the two have to be
-// tellable apart at a glance and there is nothing between them worth having.
 $border-radius-sm: 2px;
 $border-radius: 5px;
 $border-radius-lg: 8px;
 
-// How thick a ring is; see `ring` in `_mixins.scss`. One width, so a highlight
-// is the same weight wherever it is drawn.
 $ring-width: 1px;
 
-// **And the one ring that is not an edge**: where the hand is, when it came by
-// keyboard. Twice the weight, because this one is not describing a box — it is
-// the answer to "which control am I on", read from wherever the reader happens
-// to be looking rather than from the control being examined. A single pixel of
-// teal outside a rounded corner on a cool grey ground is a line you find by
-// knowing it is there, which is no use to the reader who needs it; two is the
-// floor every current accessibility guideline settles on for the same reason.
-//
-// Only `focus-ring` uses it. A *field* still lights its own edge instead
-// (`ring($primary-color)`), and deliberately at the edge's own weight: that
-// treatment is a change of colour to a line that was already drawn, where a
-// heavier one would read as the box having grown a border.
 $focus-ring-width: 2px;
 
-// ---------------------------------------------------------------------------
-// Colour
-// ---------------------------------------------------------------------------
-
-// **Every colour here is a name for a custom property, and the properties are
-// emitted by `_theme.scss`.** Nothing in this file decides what a colour *is*
-// any more: a stylesheet whose palette is baked in at compile time has one
-// palette, and a desk that can be switched from dark to light needs the
-// browser to be holding it. What is kept is the names, the roles and the
-// reasons, because those are the same in every theme.
-//
-// A shade *derived* from one of these is `theme.lift()` or `theme.sink()`,
-// which are `color-mix` over the theme's own direction; see there for why a
-// step away from the ground is lighter on one desk and darker on the other.
-
-// The two ends of the range a wash is mixed from, for the few places that mix
-// one by hand. Nothing else may write a bare `rgba(255, 255, 255, …)`: an
-// overlay is white or black at some opacity, and saying which by spelling out
-// three channels is how the same wash came to exist at eight strengths.
-//
-// **Absolute, and not the theme's.** Which of the two a wash should be is the
-// theme's answer and is `--toward-fore` / `--toward-back`; these two are for
-// the scrims and plot inks that are the same on any desk.
 $light-color: #ffffff;
 $dark-color: #000000;
 
 $background-color: var(--background-color);
 $input-background-color: var(--input-background-color);
 
-// A line between two things, and the wash under the one being pointed at. Both
-// are the input background stepped rather than colours of their own, so a change
-// to the surface carries them with it.
 $border-color: var(--border-color);
 $hover-background-color: var(--hover-background-color);
 
-// The ground of anything **put up in front of the work** and taken down again: a
-// menu, a bubble, the help card. Every one of them was the panel's own colour,
-// held up by the shadow alone — which works on a dark desk, whose shadow is half
-// black, and does not on a light one, where the same drawing is a menu you have
-// to look for the edges of. See `raised`, which draws the rest of what one of
-// these is.
 $overlay-color: var(--overlay-color);
 
-// The two steps a control takes off the panel it stands on, and the two it takes
-// into it. One ladder rather than the dozen hand-written scales these were: a
-// lit tab and a lit button are the same lit, and a well and a recessed titlebar
-// are the same depth.
 $raised-color: var(--raised-color);
 $raised-high-color: var(--raised-high-color);
 $sunken-color: var(--sunken-color);
 $sunken-deep-color: var(--sunken-deep-color);
 
-// The wash a control takes on hover when what is under it is not the input
-// background: a glyph button on a titlebar, a cell in a matrix. Laid over
-// whatever it happens to sit on rather than replacing it.
 $hover-color: var(--hover-color);
 
-// **The same wash again, for the moment a control is actually being held.** One
-// step further than the hand resting on it, and the same wash over any ground,
-// so a press reads the same on a glyph on a titlebar as on a lit mute — the two
-// have nothing else in common to say it with. See `press-response`, which is
-// what stops a desk full of buttons from being a desk full of pictures of
-// buttons: every one of them answered a hover and none of them answered a
-// press, and on a mixer the state a press asks for is a round trip away.
 $press-color: var(--press-color);
 
-// The text colours lean the same few degrees cool as the grounds they sit on;
-// text tinted against its ground reads as a different material rather than as
-// writing on it.
 $text-color: var(--text-color);
-// Headings are the body colour today and named all the same, because a heading
-// is a role and the day it stops being the body colour is the day one line here
-// has to change rather than forty selectors.
 $heading-color: var(--heading-color);
 $hint-color: var(--hint-color);
-// The strongest text the theme has, for the one line being looked at, and the
-// text written *on* a saturated fill. The names say which end of a *dark* desk
-// each is; what they mean is the role, and on a light desk the first of them is
-// the darkest thing here. Kept rather than renamed, because the role is what
-// forty selectors already ask for.
 $light-text-color: var(--light-text-color);
 $dark-text-color: var(--dark-text-color);
 
-// A shade more chroma than the near-grey teal it was: the accent is the one
-// colour that has to say "this is the chosen one" from across a desk.
 $primary-color: var(--primary-color);
-// The accent that marks a *selection*: a chosen tab, the section being edited,
-// the curve a plot is drawn in. Stepped out of the primary rather than picked
-// separately: the two were two hand-written teals ten percent apart, which is
-// near enough to read as one colour and far enough to look like a mistake where
-// they met.
 $link-color: var(--link-color);
 $link-hover-color: var(--link-hover-color);
 
@@ -183,372 +56,103 @@ $warning-color: var(--warning-color);
 $success-color: var(--success-color);
 $mute-color: var(--mute-color);
 $solo-color: var(--solo-color);
-// Arming for recording. A colour of its own rather than one of the two above:
-// arming is neither a question about the mix (mute) nor one about listening
-// (solo, the analyzer), and it is the one switch here whose consequence is a
-// file on a disk. Red, because that is what a record button is, and away from
-// the mute's red so the two are not confusable on the same row.
 $record-color: var(--record-color);
 
-// A bus leads the group of routes feeding it, so its strip is tinted to
-// separate it from them at a glance.
 $bus-color: var(--bus-color);
-// A DCA is tinted for the opposite reason a bus is: no signal passes through it
-// at all, so nothing beside it on the surface is what it sums.
 $dca-color: var(--dca-color);
 
-// What a control with no colour of its own looks like when it is on: the menu
-// that is open, the effects rail that is showing, stop while the tape is still.
-// It has nothing to turn up, so it swaps ends with the desk — and **how far it
-// swaps is the theme's**, because the arithmetic that makes a lamp on a dark desk
-// makes a hole in a light one. See `--block-lit-color`; `$dark-text-color` is
-// what is written on it.
 $block-lit-color: var(--block-lit-color);
 
-// **What the fader cap is machined out of.** The one token here naming a
-// material rather than a role: every band of the cap is `theme.gloss()` of this,
-// which is toward white or toward black in *both* themes, because a moulded
-// object is lit from above whichever room it is in. See `fader-thumb`.
 $fader-cap-color: var(--fader-cap-color);
 
-// What a meter's scale is dimmed to where the bar has not reached.
-//
-// Laid over the scale rather than replacing it: the colours say where the useful
-// level ends and where clipping starts, and that is true of the meter whether or
-// not there is signal in it right now. Blacking the unlit part out threw away
-// the one part of a meter that can be read while it is idle, and left the bar
-// looking like a coloured shape appearing out of nothing rather than like the
-// scale it is lighting up.
 $meter-unlit-color: var(--meter-unlit-color);
 
-// What is dropped over the surface, and what is dropped behind something raised
-// off it. A bubble and a menu are the same distance off the page, so they carry
-// the same shadow.
 $scrim-color: var(--scrim-color);
 $shadow-color: var(--shadow-color);
 
-// **A raised thing casts two shadows, not one.** The ambient one above is the
-// room's — broad, soft, and what says how far off the page something is. This
-// is the other: the tight dark line directly under an edge, where the light
-// cannot reach at all. A single blur is what a *picture* of a raised thing has;
-// what makes one read as actually lifted is that the near shadow is sharp and
-// the far one is not, and it costs one more layer in a declaration that is
-// already written in one place.
 $shadow-contact-color: var(--shadow-contact-color);
 
-// And the edge the light *does* reach: a hairline along the top of anything
-// raised. On a dark desk this is half of what says "above" — a surface with a
-// shadow under it and no lit edge reads as a hole rather than as a lid. Faint
-// on purpose; laid over the ring rather than beside it, so it tints the top of
-// an edge that is already there instead of drawing a second line inside it. On
-// a light desk there is no lit edge to find and it is nothing at all.
 $lit-edge-color: var(--lit-edge-color);
 
-// **What a plot is drawn on, and it does not turn over with the desk.** A
-// spectrum and a transfer curve are read as light on dark, and the strokes on
-// them are picked in `components/rta.rs` for a dark ground: a plot that
-// inverted would be a bright yellow band on white, which is not a paler reading
-// but an unreadable one. So these four stay where they are in every theme, and
-// are the one part of the palette that is still a colour rather than a name.
 $plot-background-color: #14161a;
 
-// The three weights anything drawn *on* a plot is allowed to take: the grid it
-// is read against, a rule or a label standing on it, and the cursor being
-// pointed with, which is the only one of the three that answers to the hand, so
-// it is the only one brighter than the rest. Every stroke in the analyzer and the
-// transfer curve is one of these.
 $plot-grid-color: rgba($light-color, 0.12);
 $plot-rule-color: rgba($light-color, 0.45);
 $plot-cursor-color: rgba($light-color, 0.55);
 
-// **And the four colours a plot is allowed to say something in**, which are the
-// dark desk's own accents written out.
-//
-// The same argument as the three above, and it is not a small one: a curve, an
-// equalizer handle and a DSP column were `$link-color`, `$success-color`,
-// `$warning-color` and `$danger-color` — the *desk's* accents — which was
-// invisible for as long as the desk was only ever dark. A light desk's accents
-// are those same hues carried down until they hold against pale, and every one
-// of them is then a dark colour drawn on a near-black plot: a response curve
-// that all but disappeared, a headroom column the same value as the ground
-// under it.
-//
-// What a plot is drawn in is decided by the plot, which is the same picture on
-// either desk. **Nothing outside a plot may use these**, and nothing inside one
-// may use the desk's.
 $plot-accent-color: #91cacf;
 $plot-success-color: #87e475;
 $plot-warning-color: #d9a300;
 $plot-danger-color: #f55b56;
 
-// ---------------------------------------------------------------------------
-// Layers
-// ---------------------------------------------------------------------------
+$layer-carried-maximized: 400;
+$layer-dock: 500;
+$layer-maximized: 1000;
+$layer-overlay: 1010;
+$layer-menu: 1020;
+$layer-drag-catcher: 1050;
+$layer-ghost: 1100;
+$layer-bubble: 1200;
 
-// The application's pile, named from the ground up. Only the layers of the
-// *application* are here: a row standing over the row below it, a handle over
-// its own track, a bubble over its own knob are orderings between siblings
-// inside one stacking context, and stay small bare numbers where they are —
-// they mean nothing to the pile. The values are the ones the surface grew up
-// with, kept rather than renumbered; what naming them buys is that a new layer
-// is placed by reading one list rather than by grepping for numbers.
-// **A surface goes under the popovers raised from inside it, whatever it is.**
-// Help and the bubble explaining a control were one layer, on the reading that
-// both are "over everything" — and they are two different things. The manual is
-// a *surface*, and it holds live parts of the application (`components/demo.rs`)
-// whose controls open menus; over the menus, it drew them behind itself, so a
-// press in a demo landed on a menu nobody could reach. The bubble really is over
-// everything, because it is raised from inside a menu to explain what is in one.
-$layer-carried-maximized: 400; // a maximized box being carried, under the docks
-$layer-dock: 500; // the three docks
-$layer-maximized: 1000; // a maximized box over the workspace
-$layer-overlay: 1010; // help, over the workspace and under what it opens
-$layer-menu: 1020; // menus and their backdrops, over any window
-$layer-drag-catcher: 1050; // the catcher over everything while a drag runs
-$layer-ghost: 1100; // what a drag carries, hung off the pointer
-$layer-bubble: 1200; // the bubble explaining a control, over every one of them
-
-// ---------------------------------------------------------------------------
-// Motion
-// ---------------------------------------------------------------------------
-
-// Two durations, not a scale: fast is a control answering the hand (a hover
-// wash, a glyph appearing, a gap opening), quick enough to feel attached to
-// the pointer and still an arrival rather than a snap; slow is a reading
-// settling on its own clock (the DSP bar easing between two once-a-second
-// values). They were 80ms, three 100ms and a 0.3s written out at five sites —
-// two speeds spelled five ways.
 $transition-fast: 80ms;
 $transition-slow: 300ms;
 
-// ---------------------------------------------------------------------------
-// Type
-// ---------------------------------------------------------------------------
-
-// The face the application reads in: the platform's own UI face, which is what
-// `system-ui` asks for, with the closest widely-installed faces behind it. It
-// was two declarations that disagreed — `html` asked for Segoe and `body`
-// overrode it with Arial, so everything rendered in Arial (or whatever a Linux
-// desktop substitutes for it) while the stylesheet claimed otherwise. A desk
-// should sit in the face the desktop around it uses.
 $font-stack: system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 
 $font-size: 18px;
 $font-size-sm: 12px;
 
-// How far apart two lines of the same paragraph stand. Two answers: text that
-// is *read* is set at `$line-height`, and a heading — which is short, large,
-// and read in one go — closes up, because leading that is right for a wrapped
-// sentence is a gap at 1.6em. The manual asked for its own `1.55` when nothing
-// else on the desk had any at all; it is the same decision, said where every
-// other line can hear it.
-// A third answer for the one thing here that is *read* rather than consulted:
-// a page of the manual is paragraphs somebody sits down with, and prose wants
-// more air than a panel of labels does.
 $line-height: 1.4;
 $line-height-heading: 1.2;
 $line-height-prose: 1.55;
 
-// The two sub-body sizes said *against their surroundings*, in `em` because
-// what they are is a step down from wherever they stand: `detail` is a dense
-// panel's own size (the plugin editor's controls, the outputs panel, a form's
-// fine print), and `note` is a line set just under the text around it (a
-// menu's hint, a reading's caption). The absolute small for annotations that
-// must read the same wherever they are — an axis label, a badge, a chip — is
-// `$font-size-sm` above. They were fourteen hand-written sizes spread over
-// 0.7–0.95 in three units, which is two or three roles written many ways.
 $font-size-detail: 0.78em;
 $font-size-note: 0.85em;
 
-// The two steps *up*, on the same ladder and for the same reason: `lg` is a
-// line that leads what is under it (a subheading, a banner across a page), and
-// `xl` is the one figure on a page worth crossing the room for — a title, or
-// the DSP window's headroom. The headings were the only things set above the
-// body and they wrote their two sizes at four sites, one of which was not a
-// heading at all, so a heading and the reading that wanted to be as large as
-// one had no way of saying they were the same size but by both saying `1.6em`.
 $font-size-lg: 1.2em;
 $font-size-xl: 1.6em;
 
-// **The smallest anything is set in, and it is a floor rather than a size.** A
-// name too long for the band it is in is set down to fit; past this it is
-// clipped instead, because a name nobody can read is not a name that fits.
 $font-size-xs: 8px;
 $monospace-font: "Fira Code", "Fira Mono", monospace;
 
-// **How wide a character is, as a share of the size it is set in.** The average
-// advance of the sans face this application reads in — which is the one thing a
-// stylesheet cannot ask for, and the reason fitting a name to a band is a
-// heuristic rather than a measurement. See `components::name_length`.
 $glyph-advance: 0.55;
 
-// ---------------------------------------------------------------------------
-// Metrics
-// ---------------------------------------------------------------------------
-
 $input-height: 32px;
-// **The narrowest a button that is pressed rather than read may be.**
-//
-// A `block` is sized by the row it sits in, and a row given no width shrinks to
-// its icons — which leaves a line of slivers to aim at. The toolbar answers this
-// by giving its *transport* run a width to share (`.toolbar-transport`); anywhere
-// the runs are different lengths, or appear and disappear — the panic beside that
-// run, every bar in the tracks window — it has to be said per button, and this is
-// that number.
-//
-// Arrived at from the toolbar's own: eleven rem shared between five buttons.
-// Wider than tall, because these are pressed rather than read across — unlike a
-// strip's, where the whole point is that a narrow column holds a fader.
 $control-min-width: 2.25rem;
 $input-height-touch: 48px;
 
-// **How wide a field is, by how much goes into it.** Three, because a name, a
-// port and a channel number are three different amounts of typing and a field
-// sized for the widest of them is a row of boxes with one thing in each.
-//
-// Named rather than written where they are used, so that a field which needs a
-// particular one of these can *say which*: they were three bare lengths in one
-// rule, and the next field that wanted the middle one had no way to ask for it
-// but by repeating the number.
 $field-width: 10em;
 $field-width-sm: 6em;
 $field-width-xs: 3em;
 
-// **How wide a popover of prose is allowed to get.** A popover is sized by what
-// is in it and has nowhere to wrap to, so a sentence inside one is a box as wide
-// as the sentence unless something says otherwise. Said once because the help
-// bubble and the context menu are the same box at two heights: a menu carrying a
-// `Confirm`'s cost line and a bubble carrying a field's help are one shape, and
-// two numbers for it is two shapes.
 $popover-max-width: 28rem;
 
-// **The widest a node's name is allowed to make the patchbay's name column.**
-//
-// A node is named by whatever published it, and what the graph publishes is a
-// device description — *Family 17h/19h HD Audio Controller Analog Stereo* — so
-// the column was as wide as the longest thing on the machine and the ticks the
-// matrix is *for* were pushed off the side of the panel. What is past it wraps
-// onto the next line rather than being cut: a head stands beside a whole run of
-// ports and has that run's height to grow into, where a cut takes away the end
-// of the name — which on a machine with two of anything is the part that tells
-// one row from the next.
-// What a name in the matrix is allowed to run to before it is cut. A row name
-// What a band is at its smallest, along the axis its name runs. A run's own name
-// is on its head, so a collapsed line has no text to give it a size and would
-// draw as a sliver; this is the floor that keeps it a band. One property for
-// both axes, since a column is turned by its writing mode.
-// What a name in the matrix is read through. Past it the name does not stop, it
-// drifts: see `matrix-drift`. Along the axis the name runs, so it is a width on a
-// row and a height on a turned column.
 $name-max: 10em;
 
-// The same window over a band's name, which is a shorter one. A head names a
-// whole run - a device node, whose name is a sentence - where a band names one
-// port of it, and giving both the same cap set every column of the grid to the
-// width the longest node name wanted.
 $line-name-max: 7em;
 
 $band-min: 4em;
 
 $node-name-width: 12em;
 $levels-size: 100px;
-// The peak marker ruled across a meter. Named because the line's thickness and
-// the half of it the marker is pulled back by are one fact: centred on the level
-// it was caught at, the marker stands half its own width either side of it, and
-// the two halves drifting apart is a peak that reads a pixel high.
 $meter-marker-width: 2px;
-// How wide a channel meter is drawn. A wall of them is read by comparison, so
-// they are ruled thin and read together; the one meter read on its own is the
-// gain reduction beside a dynamics plot, which states its own width.
 $meter-width: 4px;
-// A meter's scale is a ladder of rungs, drawn rather than scaled from a picture,
-// so a rung is the same size however tall the meter is and a taller meter has
-// more of them rather than fatter ones. `levels.svg` was that picture, cut at
-// forty-one rungs, which meant a short meter's rungs were a smudge and a tall
-// one's were bars.
 $meter-rung: 8px;
 $meter-pitch: 10px;
-// The three bands a level is read in. Where they meet is **not** here: it is
-// `PEAK_WARN_DB` and `PEAK_OVER_DB` in `components/meter.rs`, put on the element
-// as `--meter-warn` and `--meter-over` — the same two numbers `peak_band` grounds
-// the peak readout with, so a meter and the figure beside it cannot come to say
-// different things about one level.
 $meter-under-color: #7aff61;
 $meter-warn-color: #ffbe74;
 $meter-over-color: #ff3030;
-// And the one band a MIDI meter is read in.
-//
-// **One colour, because there are not three questions to answer.** The bands
-// above exist because a level can be too high: there is a point where headroom
-// runs out and a point where clipping starts. A MIDI event has no loudness — a
-// note's velocity is how hard it was played, and a controller has none at all —
-// so a green-to-red ladder would be three degrees of something that has one.
-//
-// Yellow because it has to be *neither* of the two readings the eye already
-// takes from a meter: not the green of a healthy level, and not the red of one
-// that is not. A channel it is safe to ignore, and unmistakably not audio.
 $meter-midi-color: #ffe14a;
 
-// What a surface is *told*, as opposed to what it says.
-//
-// **A red of its own, and not `$meter-over-color`.** That red already means
-// *this is the loud one* on an audio meter, which is a different claim
-// altogether: an outgoing MIDI bar at its top is a fader being driven home, not
-// a signal in danger. Two meanings on one colour is how somebody comes to read
-// a working surface as a fault.
-//
-// Warmer and a shade darker than the over red, so the two are told apart when
-// they are on screen together and so it sits beside `$meter-midi-color` as the
-// other half of a pair rather than as a warning beside a reading.
 $meter-midi-out-color: #f2603c;
-// How far a matrix header will grow to fit its longest name. A vertical header
-// is as tall as what it says, which is the point of it, but a PipeWire port
-// name runs to sixty characters and a header that honoured one of those would
-// be taller than the matrix under it. Past this the name is clipped to an
-// ellipsis, at the end away from the column, so what is left is the beginning
-// of the name.
 $vertical-header-max: 12em;
-// How wide a band standing on its own will grow. A band in a run is sized by the
-// run (the column of names in a matrix, the width of a strip), and this is for
-// the one that is not: a matrix's title has nothing beside it setting its width,
-// so a long name draws a band across the whole window and the meter ruled along
-// its foot becomes a line across the page. Past this the name is clipped, as
-// every band's is.
-//
-// In `em` like the header cap above it, so what it says is how many characters
-// of a name are worth showing rather than how many pixels: the title is set at a
-// heading's size and a strip's name is not.
 $channel-max: 16em;
 $strip-width: 64px;
 $knob-width: $strip-width - $padding;
 
-// How tall a fader group stands on a strip, and the least it may be squeezed to.
-//
-// A *preference*, not a size: the group takes the room a strip has spare and
-// gives it back when there is not enough, which is what the fader was rebuilt to
-// be able to do. Here rather than inside `_mix.scss` because a control surface
-// draws the very same fader, and a fader that came out a different size on one
-// of the two surfaces would not be the same fader — it is one control seen
-// twice, not two drawings of one number.
-//
-// The floor is deliberately low. **The fader is the most compressible thing on a
-// strip**: every row above it is a control at control height and cannot be
-// squeezed at all, so a floor that leaves the fader comfortable is one that
-// pushes the mute, the solo and the analyzer off the bottom of a short panel
-// instead — which is the exact failure the fixed 400px had. A fader this short
-// is coarse to drag and still carries a thumb, a few marks, and a wheel and a
-// keyboard that are not coarse at all.
 $fader-height: 400px;
 $fader-height-min: 64px;
 
-// **How much of a control's travel a MIDI mapping reaches**, drawn as a thin bar
-// along that travel; see `_range_strip.scss`.
-//
-// The bar is a reading rather than something to look at, so it is as thin as it
-// can be and still be seen. The *reach* is what the wheel actually lands on -- a
-// band either side of the bar, because a three-pixel target is not one a pointer
-// can be aimed at, and this strip is aimed at by which half of it the pointer is
-// over.
 $range-strip-size: 3px;
 $range-strip-reach: 5px;
 

@@ -1,11 +1,4 @@
 //! **What both matrices read the graph through.**
-//!
-//! The arithmetic itself is `api::crossing`, which is where it had to go once
-//! the server needed it too: a MIDI mapping can name a crossing with the
-//! machine, and the server has to be able to work one out with no browser
-//! connected. What stays here is the browser's own way in - it holds a link as
-//! `state::GraphLink` and the foreign pairings as an index rather than a list,
-//! so this is the adapter and the one function that is genuinely about drawing.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -148,8 +141,6 @@ mod tests {
     /// alphabetical would not give.
     #[test]
     fn the_runs_come_out_best_first() {
-        // Held for the length of the test: a group borrows its name out of the
-        // node it was read from.
         let nodes = AudioBackendKind::ALL
             .iter()
             .map(|kind| (kind, node(Some(kind.name()))))

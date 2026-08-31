@@ -1,19 +1,4 @@
 //! The menu a right-click on any control opens.
-//!
-//! One handler rather than one per control: every control that can be put on a
-//! surface carries `data-control`, and this listens for `contextmenu` once over
-//! the whole workspace, walking up with `closest("[data-control]")`. A handler per
-//! control would be twenty-odd callbacks rebuilt on every render, and — the real
-//! argument — a control added later gets this menu by saying what it is rather
-//! than by being added to a hand-written list.
-//!
-//! The caveat on [`crate::ui::ContextMenu`]'s `anchor` is about assuming
-//! `event.target()` is the element a handler was written on; nothing here does.
-//!
-//! Two presses: the first opens this and suppresses the browser's menu, and the
-//! second gives the browser's, `prevent_default` being called on exactly one path.
-//! That check comes first, since the menu's backdrop covers the viewport and
-//! `closest` would find nothing under it anyway.
 
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -48,9 +33,7 @@ pub(crate) enum Msg {
     Learn(bool),
     EditRange(bool),
     Mappings,
-    /// Ask before clearing, and take the question back down again.
     ArmClear(bool),
-    /// Forget every mapping that moves this control.
     ClearMappings,
     SetView(SurfaceView),
     SetL10n(L10n),
@@ -68,7 +51,6 @@ pub(crate) struct ControlMenu {
     aim: Option<Aim>,
     open: std::rc::Rc<std::cell::Cell<bool>>,
     listener: Option<Closure<dyn FnMut(MouseEvent)>>,
-    /// Whether the clear is asking, and the row it hangs its question off.
     arm_clear: bool,
     clear_anchor: NodeRef,
 }
@@ -122,10 +104,6 @@ impl Component for ControlMenu {
         let open = self.open.clone();
 
         let closure = Closure::<dyn FnMut(MouseEvent)>::new(move |event: MouseEvent| {
-            // Asked first and synchronously: whether to suppress the browser's menu
-            // has to be decided while the event is still being dispatched, hence a
-            // shared cell rather than component state. A menu that is up means this
-            // press is the browser's.
             if open.get() {
                 link.send_message(Msg::Close);
                 return;
@@ -138,8 +116,6 @@ impl Component for ControlMenu {
                 .and_then(|element| element.get_attribute("data-control"))
                 .and_then(|token| token.parse::<ControlAddress>().ok());
 
-            // Not over a control: the browser's menu, exactly as before this
-            // existed. `prevent_default` is reached on one path and one only.
             let Some(address) = address else {
                 return;
             };
@@ -178,9 +154,6 @@ impl Component for ControlMenu {
         let aimed = self.aim.as_ref().map(|aim| aim.address);
         let redraw = self.answer(msg, aimed);
 
-        // The listener reads this rather than the field, so the two are put back
-        // in step here — once, at the end, rather than in each of the arms that
-        // clears the aim.
         self.open.set(self.aim.is_some());
         redraw
     }
@@ -195,11 +168,6 @@ impl ControlMenu {
     /// put the shared open-flag back in step afterwards.
     fn answer(&mut self, msg: Msg, aimed: Option<ControlAddress>) -> bool {
         match msg {
-            // **A question asked of the last control does not carry over.** The
-            // menu is one component reused wherever it is aimed, so a clear left
-            // armed and then dismissed would come back up over the *next*
-            // control the menu opened on, asking about mappings that are not
-            // the ones it named.
             Msg::Open(aim) => {
                 self.aim = Some(aim);
                 self.arm_clear = false;
@@ -231,10 +199,6 @@ impl ControlMenu {
                 self.aim = None;
                 true
             }
-            // The surface is made and then shown, in that order, which is what
-            // the provider nesting in `main.rs` is arranged around: the window
-            // manager places a window exactly once, and it cannot place one
-            // showing a surface it has not been told about.
             Msg::AddToNew => {
                 if let Some(address) = aimed {
                     let id = self.view.add_surface();
@@ -267,8 +231,6 @@ impl ControlMenu {
                 self.aim = None;
                 true
             }
-            // The control's own default value, read and written through the same
-            // resolver everything else goes through.
             Msg::Reset => {
                 if let Some(address) = aimed
                     && let Some(reading) = address.read(&self.global)
@@ -287,10 +249,6 @@ impl ControlMenu {
                 self.aim = None;
                 true
             }
-            // Unaimed, like the inspector and the logs: it is a list, and one
-            // filtered to the control that opened it would answer a different
-            // question from the one somebody asks it — which is *what else*
-            // answers to this knob.
             Msg::Mappings => {
                 self.windows.show(WindowKind::Midi);
                 self.aim = None;
@@ -300,17 +258,11 @@ impl ControlMenu {
                 self.arm_clear = armed;
                 true
             }
-            // **Every mapping on this control, not one of them.** A control can
-            // answer to more than one knob -- which is what the count on the row
-            // above says -- and a clear that took only the first would leave the
-            // control still moving and look like it had done nothing.
             Msg::ClearMappings => {
                 let Some(address) = self.aim.as_ref().map(|aim| aim.address) else {
                     return false;
                 };
 
-                // Collected before any of them is written, since clearing walks
-                // the same configuration this is reading.
                 let doomed = self
                     .global
                     .configs()
@@ -331,11 +283,6 @@ impl ControlMenu {
                 self.aim = None;
                 true
             }
-            // **Armed here and let go of by looking away.** The strip is a few
-            // pixels along a fader, so it takes no gesture until it is asked
-            // for -- a strip that answered the wheel on the way past would turn
-            // a scroll over a mixer into a range nobody meant to change. The
-            // menu closes, since what happens next is the pointer on the strip.
             Msg::EditRange(armed) => {
                 if let Some(address) = aimed {
                     self.global.set_midi_range_edit((!armed).then_some(address));
@@ -344,9 +291,6 @@ impl ControlMenu {
                 self.aim = None;
                 true
             }
-            // The menu closes either way: what happens next is a hand on a
-            // knob, and a menu standing over the mixer while somebody reaches
-            // for the desk is in the way of the only thing left to do.
             Msg::Learn(armed) => {
                 if let Some(address) = aimed {
                     self.global.set_midi_learn((!armed).then_some(address));
@@ -372,22 +316,13 @@ impl ControlMenu {
         let reading = address.read(&self.global);
         let holders = self.view.holding(address);
 
-        // Read at render rather than watched: the menu is opened by a press, so
-        // what it draws is only ever a moment old, and it closes on the press
-        // that would change this.
         let armed = *self.global.midi_learn().borrow() == Some(address);
         let editing = *self.global.midi_range_edit().borrow() == Some(address);
 
-        // **Only a control with a travel and something mapped to it.** A range
-        // is a part of a travel, so a switch has none; and a range with no
-        // mapping to hold it is a setting with nowhere to be stored.
         let ranged = reading
             .as_ref()
             .is_some_and(|reading| reading.max.saturating_sub(reading.min) > 1);
 
-        // How many mappings already move this control. Counted rather than
-        // asked as a yes-or-no, because two is the interesting answer: it is
-        // what somebody opens the window to find.
         let mapped = self
             .global
             .configs()
@@ -400,17 +335,6 @@ impl ControlMenu {
             .filter(|mapping| mapping.control == address)
             .count();
 
-        // **What the control is, then which strip it is on** — in that order,
-        // because the menu is about the control and the strip is which one of
-        // them. It named the strip alone, so right-clicking a mute, a solo and a
-        // trim on one channel opened three menus headed identically, and the
-        // only way to tell what had been aimed at was to add it and look. The
-        // sentence saying what the control *does* goes behind the heading rather
-        // than across it; see `ContextMenu::help`.
-        //
-        // A control that is no longer there has neither, and the token is what
-        // is left — the same thing a cell outliving what it names draws, and
-        // what this menu's own last button copies.
         let (label, help) = match &reading {
             Some(reading) => {
                 let named = named(address, reading, &self.l10n);
@@ -423,8 +347,6 @@ impl ControlMenu {
                             ("strip", reading.label.clone()),
                         ]),
                     )),
-                    // A parameter is inside a chain rather than on a strip, and
-                    // its own name is already the plugin's word for it.
                     None => named.name,
                 };
 
@@ -443,22 +365,12 @@ impl ControlMenu {
             })
             .unwrap_or_else(|| address.default_widget());
 
-        // Where it can go: every surface not already holding it, and always a
-        // new one — a workspace with no surfaces yet is the ordinary case, since
-        // a surface is something somebody makes.
         let elsewhere = self
             .view
             .ids()
             .into_iter()
             .filter(|id| !holders.contains(id));
 
-        // **Every row carries the surface's colour**, which is the only thing on
-        // it that tells one surface from another: a session with three surfaces
-        // nobody has named offered *Add to Surface* three times, and picking the
-        // right one was a matter of trying them. A surface has a colour from the
-        // moment it exists (`SurfaceView::color_of`), so this needs nothing to
-        // have been set up first — which is the whole point, since not naming
-        // them is exactly the case that was broken.
         let add = elsewhere.map(|id| {
             let name = self.view.name_of(id, &self.l10n);
             let onclick = link.callback(move |_: MouseEvent| Msg::Add(id));
@@ -487,9 +399,6 @@ impl ControlMenu {
             }
         });
 
-        // Only the widgets this control can honestly wear. A fader standing for
-        // a mute is not among them, so it is not offered — a control that cannot
-        // act is removed rather than drawn inert.
         let widgets = address.widgets().iter().map(|&widget| {
             let onclick = link.callback(move |_: MouseEvent| Msg::SetWidget(Some(widget)));
 
@@ -508,9 +417,6 @@ impl ControlMenu {
 
         html! {
             <>
-            // Keyed by the address: the popover re-places itself only when its
-            // measured size changes, so a menu moved to a new point at the same
-            // size would otherwise stay where it was.
             <ContextMenu
                 key={address.to_string()}
                 icon="squares-2x2"
@@ -540,10 +446,6 @@ impl ControlMenu {
                 if !holders.is_empty() {
                     <separator />
 
-                    // A single control divided rather than a run of rows: what is
-                    // being picked is one setting's value, so the answers are
-                    // joined and each is centred in its own share. The one place a
-                    // menu holds `.btn`s and not `.menu-item`s.
                     <menu-group class="segmented">
                         {for widgets}
 
@@ -557,19 +459,9 @@ impl ControlMenu {
                     </menu-group>
                 }
 
-                // Offered on every control the menu can be opened on, which is
-                // every control that can be put on a surface: the delegation is
-                // what makes that true, and there is no list here to keep up
-                // with it. A control that is gone is the one exception — there
-                // is nothing left for a message to move.
                 if reading.is_some() {
                     <separator />
 
-                    // **The heading is what carries the word MIDI**, so the rows
-                    // under it need not each repeat it: *Learn*, *Range*,
-                    // *Mappings* and *Clear* are unambiguous once something says
-                    // what they are about. The long form each used to wear is
-                    // its `title` now.
                     <menu-label>{self.l10n.text("control-midi")}</menu-label>
 
                     <menu-group>
@@ -592,10 +484,6 @@ impl ControlMenu {
                             })}</span>
                         </button>
 
-                        // **Only where there is a range to edit**, which is a
-                        // control with a travel that something is mapped to.
-                        // The gesture is on the strip; this is what hands it
-                        // over, and what says the strip is there at all.
                         if mapped > 0 && ranged {
                             <button
                                 class={classes!("menu-item", editing.then_some("active"))}
@@ -617,12 +505,6 @@ impl ControlMenu {
                             </button>
                         }
 
-                        // Only where this control already answers to something,
-                        // because the window is where a mapping is read and
-                        // there is nothing to read otherwise. It is the count
-                        // that makes the row worth offering at all: two knobs
-                        // bound to one fader is the case somebody opens this to
-                        // find, and the row says so before it is pressed.
                         if mapped > 0 {
                             <button
                                 class="menu-item"
@@ -637,13 +519,6 @@ impl ControlMenu {
                                 )}</span>
                             </button>
 
-                            // **Clearing takes every mapping on this control**,
-                            // not one of them -- the count above is here
-                            // precisely because a control can answer to more
-                            // than one knob. That is a bigger act than the
-                            // mappings window's own clear, which already asks
-                            // first, so this asks too and borrows that window's
-                            // question rather than writing a second one.
                             <button
                                 ref={self.clear_anchor.clone()}
                                 class="menu-item danger"

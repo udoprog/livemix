@@ -2,34 +2,9 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// The reusable anchored popover (`ui::ContextMenu`) and the vocabulary every
-// menu in the application is written in. The catcher captures outside clicks;
-// the menu box is positioned by `ui::popover` into the `--pop-*` variables and
-// hidden until then to avoid a first-frame flash.
-//
-// **A menu is elements, not classes.** `menu`, `menu-header`, `menu-group`,
-// `menu-label`, `menu-note`, `separator`, `menu-hint`, `menu-form`, `menu-field`,
-// `menu-identity` — the same answer `block`, `row`, `bullet` and `data` give
-// elsewhere in this tree: a shape this application has, drawn the same wherever
-// it appears, and a class on a `div` would be a second name for one thing. What
-// a menu is made of is then legible in the markup, which is where somebody
-// reading a call site is looking, rather than in its class attributes. It was
-// four names for two shapes — `.menu-list` and `.control-menu-group` were one
-// column of rows written twice, and `.menu-option` and a bare `.btn` were one
-// row.
-//
-// **The one exception is the row itself, `.menu-item`, which stays a
-// `<button>`.** That is what puts it in the tab order, what `ContextMenu::walk`
-// moves focus through with the arrows, what answers Enter and Space with no
-// keydown handler of its own, and what `disabled` means anything on. A
-// `<menu-item>` would have to be given all four back by hand, and the cost of
-// getting one of them wrong is a menu that cannot be used without a pointer.
 .context-catcher {
     position: fixed;
     inset: 0;
-    // Above every window, including a maximized one: a menu is opened from a
-    // window and is unusable behind it. Still below the drag catcher, which is
-    // the one thing that means to cover everything.
     z-index: $layer-menu;
 }
 
@@ -44,55 +19,22 @@ menu {
     flex-direction: column;
     width: fit-content;
     list-style: none;
-    // A menu is sized by what is in it, and some of what is in it is prose: a
-    // `Confirm`'s cost line, a `ContextMenu`'s `help`. Uncapped, one sentence is
-    // a menu as wide as the sentence, with the rows it is about strung across
-    // it. The same ceiling `.form-help-bubble` puts on a popover of prose, for
-    // the same reason and so that the two are one answer.
     max-width: min(#{$popover-max-width}, calc(100vw - #{$padding-xl}));
     max-height: calc(100vh - #{$padding-xl});
     overflow-y: auto;
-    // A menu is usually opened over something that scrolls — a track lane, a
-    // matrix, a rail of strips. Without this, reaching the bottom of a long menu
-    // hands the rest of the wheel to whatever is underneath, so the thing the
-    // menu is about slides out from under it while it is being read.
     overscroll-behavior: contain;
 
-    // **What this spaces is the *sections* of a menu**, not the rows of a group,
-    // which sit flush against each other; see `menu-group`. It was `$padding-xl`
-    // both here and as the padding, which is a menu of four one-line rows
-    // standing three quarters as tall again as the rows in it — the gaps read as
-    // the structure and the choices read as what was left over.
     gap: $padding-xs;
     padding: $padding-sm;
 
-    // **A menu is a surface, and a surface carries its own ladder.** Everything
-    // inside one reads `--input-background-color` and `--raised-color` for what
-    // it is standing on and what it is drawn in; re-pointing the two here is
-    // what makes a row of a menu a control *on the menu* rather than a control
-    // on whatever panel the menu happens to be over. Without it the light desk
-    // drew a white button on a white sheet — the sheet and the control are the
-    // same colour there, because white is where both ladders end.
     --input-background-color: var(--overlay-color);
     --raised-color: var(--overlay-raised-color);
 
     background: $overlay-color;
     border-radius: $border-radius-lg;
-    // Put up in front of the work and taken down again, so it stands at the
-    // further of the two heights; see `raised`, which this rule's own comment
-    // asked four other rules to copy — and `--overlay-color`, which is the
-    // ground that goes with that height.
     @include raised($lifted: true);
 }
 
-// What the menu is about, over the whole of it.
-//
-// **Ruled off rather than spaced off.** With the sections a hair apart, a
-// heading held away from them by a gap alone is one more line in the stack; the
-// rule is what says the rest of the menu answers to it. Full bleed, so the line
-// crosses the menu rather than the column of words in it — which means its own
-// inset has to add back the menu's padding to stay in the column the rows start
-// in.
 menu-header {
     display: flex;
     flex-wrap: wrap;
@@ -105,11 +47,6 @@ menu-header {
     color: $light-text-color;
     font-size: $font-size-note;
 
-    // The heading's own glyph (an icon, or the tap picture a meter's menu is
-    // titled with), sized by the line it stands on. The header is already a
-    // centred row with a gap, so the glyph goes straight into it; the span that
-    // used to be wrapped round it was a row nested in a row, there only to say
-    // how tall the thing inside it was.
     > .icon,
     > .tap {
         height: 1.1em;
@@ -125,57 +62,19 @@ menu-header {
     }
 }
 
-// The rows of a menu, read down.
-//
-// **Flush, with nothing between them.** What tells one row from the next is the
-// wash that arrives under the pointer, which is a whole row wide and needs no
-// help; a gap between two choices only makes the list longer than it says and
-// leaves the wash looking like a chip rather than like the row being lit. The
-// space that used to be here is now between the *groups*, which is where the
-// menu actually divides.
 menu-group {
     display: flex;
     flex-direction: column;
     min-width: 0;
 
-    // **A row of a group keeps its height.** A column is a flex container and a
-    // flex item shrinks; the menu holding it has a `max-height` and scrolls, and
-    // what a column does on the way to scrolling is squash whatever will give.
-    // The lane menu's Import came out two thirds the height of every other row
-    // in the same menu, which is a control quietly the wrong shape rather than
-    // one that is missing.
-    //
-    // Said here rather than on `.menu-item` itself, and that is load-bearing: a
-    // row is not always a whole line — a session's row is the session beside the
-    // way into its settings, and it is `.session-join` that has to take the
-    // width there. A rule on the row itself is emitted after those and would win
-    // over every one of them.
     > .menu-item {
         flex: 0 0 auto;
     }
 }
 
-// **A run whose rows are read down two columns rather than one.** What each row
-// is, and what it belongs to: a MIDI endpoint named by its own half of an alias,
-// with the device carrying it beside — so the run reads down either side and a
-// device's endpoints line up under it.
-//
-// A grid on the *group* and a subgrid on the row, which is the whole point: the
-// second column has to be one column across the run, and a row laying itself out
-// would give every row its own. The row stays a box rather than becoming
-// `display: contents`, because the wash under the pointer and the focus ring are
-// drawn on it and neither survives a row with no box.
-//
-// What `segmented-table` was doing before there was a menu vocabulary to say it
-// in; `midi_devices` says why that was the wrong home for it.
 menu-group.columns {
     display: grid;
-    // The name takes what it needs and what it belongs to takes the rest, which
-    // is the way round that keeps the second column from wandering as names
-    // change length.
     grid-template-columns: auto minmax(0, 1fr);
-    // Room on both sides of the seam between the columns, so it reads as a
-    // division rather than as a mark against the name.
     column-gap: $padding;
 
     > .menu-item {
@@ -185,32 +84,11 @@ menu-group.columns {
         align-items: center;
     }
 
-    // **One endpoint of a device, under the device it belongs to.** Set in from
-    // the name above it, because the relation is the whole reason the row is
-    // there: a flat run of aliases is a column of near-identical words, and the
-    // indent is what says these are parts of the thing named before them.
     > .menu-item.endpoint > :first-child {
         padding-inline-start: $padding;
     }
 }
 
-// What a run of rows is about, when it is not obvious from the rows: dimmed,
-// spaced and small enough not to be mistaken for a choice, but heavier than the
-// rows so it reads as their name rather than as one of them.
-//
-// It was `.form-hint` — a field's explanation, borrowed nineteen times to head a
-// section of a menu. The two say opposite things: a hint is an aside under
-// something, and this is the name of what comes after it. The asymmetric padding
-// is the whole of what binds it to what follows: more room above than below, so
-// a heading hugs its own section and stands off the one before it.
-//
-// **Not uppercased**, unlike the section headings in `_matrix.scss` and
-// `_plugins.scss`. Those name a fixed axis of a grid; these name a run whose
-// words are the application's own — *Metered from*, *About livemix* — and a
-// heading in a menu is read in the same sweep as the rows under it, so shouting
-// it puts the loudest line in the menu on the part that is not the choice.
-// WebDriver's `getText` also returns what is *rendered*, so an uppercased
-// heading is one a test can only assert by shouting back.
 menu-label {
     display: block;
     padding: $padding-sm $padding $padding-xs;
@@ -220,24 +98,6 @@ menu-label {
     letter-spacing: 0.04em;
 }
 
-// A sentence in a menu, rather than a choice in one: a `Confirm`'s cost line,
-// the "no mixers yet" a run says instead of showing an empty box, the warning a
-// take that will not play carries.
-//
-// It was `.form-hint`, and that was the same borrowing `<menu-label>` was
-// introduced to end — a *form* class doing duty in a menu. The two are not the
-// same thing said in two places: a form's hint sits under the field it explains
-// and is read after it, and this is a line the rest of the menu is read
-// *against*. Naming it also draws the line the vocabulary was missing, between a
-// menu's rows and the prose among them; everything else in here is pressed.
-//
-// Set in the reading leading rather than the interface one, because unlike every
-// other line in a menu this one wraps: the cost of forgetting a mixer is a
-// sentence, and `menu`'s own `max-width` is what stops it becoming a menu as
-// wide as the sentence.
-//
-// Indented to the column the rows start in, so a note reads as part of the menu
-// and not as a caption stuck to its edge.
 menu-note {
     display: block;
     padding: $padding-xs $padding;
@@ -246,14 +106,6 @@ menu-note {
     line-height: $line-height-prose;
 }
 
-// Where a menu actually divides. Full bleed, for the reason `menu-header`'s rule
-// is: it separates the menu, not the column of words in it.
-//
-// It was three rules — `.control-menu-group + .control-menu-group`, the clock's
-// custom field, and the take menu's — each drawing the same hairline out of a
-// border, a margin and a padding, and each firing off *adjacency* rather than
-// off anybody having said there was a division there. A section that only
-// appears sometimes then divided the menu in one state and not the other.
 separator {
     display: block;
     flex: 0 0 auto;
@@ -261,9 +113,6 @@ separator {
     margin: $padding-xs (-$padding-sm);
     background: $border-color;
 
-    // Nothing to divide at either end of a menu, and a section that comes and
-    // goes leaves a rule behind when it goes. Cheaper than making every call
-    // site work out whether the thing it is dividing from is there.
     &:first-child,
     &:last-child,
     & + & {
@@ -271,17 +120,6 @@ separator {
     }
 }
 
-// One row of a menu: a session to join, a language to switch to, a buffer size
-// to ask the graph for, anything a menu can be pressed to do. Three files spelled
-// out the same dozen declarations, down to the hover wash and the way the
-// current one is marked: three places for one list to end up looking like three
-// different lists.
-//
-// Sized by its own line rather than by `control-height`, which is what the
-// `.btn`s that used to stand in menus were: a stack of eight of those is a menu
-// half a screen tall made of rows with a third of their height empty. A control
-// in a *row* has to agree with the controls beside it; a row in a column has
-// only to be big enough to aim at.
 .menu-item {
     @include bare-button;
 
@@ -296,13 +134,10 @@ separator {
     color: $text-color;
     text-align: left;
 
-    // A hand is a blunter instrument than a pointer, and a menu row is the one
-    // control here with no neighbour to disagree with, so it can simply grow.
     @include on-mobile {
         padding-block: $padding-sm;
     }
 
-    // Whatever the row is pictured by, sized to the line it sits on.
     > .icon,
     > .flag,
     > .tap {
@@ -316,19 +151,11 @@ separator {
 
     @include pressable;
 
-    // The one being looked through now. Marked by weight and by the brighter of
-    // the two text colours rather than by a fill, so that hovering another row
-    // still reads as the thing under the pointer.
     &.active {
         color: $light-text-color;
         font-weight: bold;
     }
 
-    // The press that cannot be pressed again to undo it, where a menu holds one:
-    // said in the colour every irreversible press in the application wears, and
-    // in the text rather than as a fill, because it is still one row of a list
-    // and not a button standing on its own. See `components::Confirm`, which is
-    // what actually guards it.
     &.danger {
         color: $danger-color;
     }
@@ -344,12 +171,6 @@ separator {
     }
 }
 
-// A row's own annotation, at the far end of its line: the latency a buffer size
-// costs, a count behind a name, the key a press answers to.
-//
-// `margin-left: auto` rather than a share of the line, so a row with nothing to
-// annotate is not a row with a hole in it — and so every annotation in a group
-// ends up in the same column without the group having to be a grid.
 menu-hint {
     margin-left: auto;
     padding-left: $text-gap;
@@ -358,23 +179,6 @@ menu-hint {
     font-variant-numeric: tabular-nums;
 }
 
-// **What the thing a menu is about actually is**: its name, a count beside it,
-// and whatever can be done with the name itself.
-//
-// A row rather than a line of prose. It was one dimmed sentence with a middle
-// dot in it, which read as a caption among the hints around it — and the name,
-// the one part of it somebody wants to *take away*, was the least legible thing
-// in the menu.
-// **A session's own colours, worn rather than only carried.** The element sets
-// `--port-color` and `--port-text-color` from the session's style, and until this
-// no rule read them -- so the swatch was coloured and the name and everything
-// beside it were not.
-//
-// `port-colour` is the mixin that reads them, and it draws glyphs in the text
-// colour as well: a control that takes a colour and forgets its glyph is one with
-// an invisible half. The presses *beside* this span are deliberately untouched --
-// they stand on the panel rather than on the session's colour, and a text colour
-// is for what stands on the colour.
 .session-identity {
     @include port-colour;
 
@@ -389,15 +193,6 @@ menu-identity {
     gap: $text-gap;
     min-width: 0;
 
-    // A name longer than the menu is cut with an ellipsis rather than widening
-    // it. A flex item's floor is its content, so without this one long mixer
-    // name is a menu as wide as that name — and a popover has nowhere to wrap
-    // to. The same rule `.card` states for the list this run replaced.
-    //
-    // Whatever holds the name, pressed or not: a made thing puts it in the
-    // button that shows it, and the run of sessions a made thing can be sent to
-    // puts it in a label, because what is pressed on that row is which of the
-    // two things happens to it rather than the session it happens to.
     .fill {
         min-width: 0;
         overflow: hidden;
@@ -405,8 +200,6 @@ menu-identity {
         white-space: nowrap;
     }
 
-    // A label standing where a `.menu-item` stands, so the name and the swatch
-    // beside it are laid out as they are in a row that *is* a press.
     > .fill {
         display: flex;
         flex-direction: row;
@@ -415,10 +208,6 @@ menu-identity {
         padding: 0 $padding;
     }
 
-    // Armed for removal, exactly as a `.card` in a list of made things is: the
-    // row says so rather than only the button in it, because the confirmation
-    // opens *over* the row it is about and what is being asked about has to be
-    // legible underneath.
     &.armed {
         border-radius: $border-radius;
 
@@ -426,13 +215,6 @@ menu-identity {
     }
 }
 
-// A value that means something to a machine as well as to a reader: the file a
-// recording is kept in, which is a name in a directory. The element HTML already
-// has for exactly this, so nothing here has to invent a class to say it.
-//
-// Set in the monospace the rest of livemix reads paths and identifiers in, and
-// selectable, because being *copyable by hand* is half of what it is for — the
-// button beside it is the other half.
 data {
     min-width: 0;
     overflow: hidden;
@@ -445,12 +227,6 @@ data {
     cursor: text;
 }
 
-// A count standing on its own: how many takes play one recording, and anything
-// else that is a small number with a sentence behind it.
-//
-// livemix's own element, for the reason `block` and `row` are: it is a thing
-// this application has, it is drawn the same wherever it appears, and a class
-// on a `span` would be one more name for one shape.
 bullet {
     display: inline-flex;
     align-items: center;
@@ -463,21 +239,11 @@ bullet {
     color: $light-text-color;
     font-size: $font-size-detail;
     font-variant-numeric: tabular-nums;
-    // It says what it counts on hover and nowhere else, so the pointer has to
-    // say there is something to hover.
     cursor: help;
 
     @include ring($border-color);
 }
 
-// A row of fields inside a menu: the tempo and its signature, the custom grid
-// interval beside the stops. A menu is mostly rows that are *pressed*, and these
-// are the exception — a number said rather than a choice made — so they are laid
-// out along a line of their own rather than down the list.
-//
-// Generic, and named for where it is rather than for the one setting that first
-// needed it: it was `.tracks-tempo`, which is why the field beside the tempo had
-// to be given the tempo's own class to line up with it.
 menu-form {
     display: flex;
     align-items: flex-end;
@@ -489,22 +255,9 @@ menu-form {
     }
 }
 
-// One named field in such a row: what it is, over what it holds.
-//
-// A class and not an element, unlike everything else here, because the element
-// it goes on is already decided: a field with a name over it is a `<label>`
-// wrapping its input, which is what makes pressing the name focus the field.
-// An element of our own in that position would be a second box saying what the
-// `<label>` already says, and the association would have to be written back in
-// by hand with an `id`.
 .menu-field {
     display: flex;
     flex-direction: column;
     gap: $text-gap-sm;
 }
 
-// The error detail body has no rule of its own: the paragraphs in it are spaced
-// by the `.columns` holding them rather than by a margin under each, and how
-// wide it gets is the menu's answer above rather than a second number here —
-// which is what it was, and the wider of the two, so the cap it stated never
-// came into force.

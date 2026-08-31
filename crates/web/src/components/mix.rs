@@ -86,10 +86,6 @@ impl Component for Mix {
             .context::<Global>(Callback::noop())
             .expect_throw("missing global");
 
-        // The mixer decides which strips there are and what order they stand in,
-        // so it watches exactly that: a port or a bus arriving or leaving, and
-        // them being reordered. Nothing else in the model redraws it, not even
-        // a chain, which is the strip's own to watch.
         let link = ctx.link();
 
         let _ports = global.on_ports(link.callback(|_| Msg::Redraw));
@@ -107,12 +103,6 @@ impl Component for Mix {
             .context(ctx.link().callback(Msg::SetL10n))
             .expect_throw("missing l10n");
 
-        // **A mixer on screen is a mixer.** Every other one is written down by
-        // the press that made it; the mixer the shipped arrangement puts up is
-        // drawn from `DecodedLayout`'s default and has never been written down
-        // at all, so without this it is the one mixer the windows menu could not
-        // offer and the one `WindowManager::prune` would read as unmade. Does
-        // nothing for a mixer that already has a row, which is every other one.
         view.ensure(ctx.props().view);
 
         Self {
@@ -132,10 +122,6 @@ impl Component for Mix {
 
     #[inline]
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
-        // Destructured rather than listed, for the reason in "Changing
-        // something from the browser": a prop added later and left off a list
-        // is a surface that goes on drawing what it had. Nothing here is a
-        // callback, so all of it counts.
         let Props {
             view,
             ready,
@@ -165,26 +151,16 @@ impl Component for Mix {
                 self.view.set_color(ctx.props().view, color);
                 false
             }
-            // Written to the view like every other thing this surface shows, and
-            // so redrawn by the context coming back rather than from here. A
-            // page turned on one screen is turned on every screen looking
-            // through the same session.
             Msg::SetPage(group, page) => {
                 self.view.set_page(ctx.props().view, group, page);
                 false
             }
-            // The server names what it creates: it is what knows which names are
-            // already taken. Everything else about a new port or bus is set
-            // afterwards, from its own strip.
             Msg::AddPort(direction, signal) => {
                 self.global.add_port(direction, Kind::Mono, signal);
                 self.add_at = None;
                 true
             }
             Msg::AddBus(signal) => {
-                // A bus is a mix, and a mix is stereo unless there is a reason
-                // for it not to be — and a MIDI one always is: a sequence has no
-                // channel layout, which the server holds it to anyway.
                 self.global.add_bus(Kind::Stereo, signal);
                 self.add_at = None;
                 true
@@ -214,11 +190,6 @@ impl Component for Mix {
                     return false;
                 };
 
-                // A strip already standing last on the page it was dropped on
-                // has nowhere to go. Unlike a drop on a strip, which cannot be
-                // a strip's own place, this is a drop the surface will happily
-                // offer, so it is refused here rather than sent as a move of
-                // no places.
                 if delta == 0 {
                     return false;
                 }
@@ -240,18 +211,10 @@ impl Component for Mix {
         let config = self.view.config(ctx.props().view);
         let editing = self.view.editing(ctx.props().view);
 
-        // What this mixer's inputs section has been given over to. Read from the
-        // shared view state rather than kept here: the button that sets it is on
-        // a strip, and a strip is told which mixer it is drawn in and no more.
         let feeding = self.view.feeding(ctx.props().view);
 
         let direction_strips = |direction: Direction| {
             let shown = match direction {
-                // Sends take the inputs' place, so asking for them is asking for
-                // this section whatever the toggle says: a press that produced
-                // nothing visible would read as a broken button, and the toggle
-                // is about the input strips rather than about the slot they sit
-                // in.
                 Direction::Input => config.show_inputs || feeding.is_some(),
                 Direction::Output => config.show_outputs,
             };
@@ -260,18 +223,6 @@ impl Component for Mix {
                 return None;
             }
 
-            // Send to fader. The section keeps its place and its shape and says
-            // which bus it is showing, so what changed is legible without
-            // hunting for what moved. Not paged: the sends are the routes that
-            // exist rather than a run that grows, and a page control here would
-            // be paging something the inputs beside it are not. It stands in for
-            // the inputs, so it wears the icon of whatever it has been given
-            // over to rather than the one the inputs would have had.
-            //
-            // A strip that is no longer there answers `None` and the section
-            // goes back to being the inputs, rather than the inputs section
-            // disappearing along with the bus somebody removed: what it was
-            // given over to is stored, so it outlives the thing it names.
             let given_over = feeding.filter(|_| direction == Direction::Input).and_then(
                 |feeding| match feeding {
                     Feeding::Dca(dca_id) => {
@@ -285,11 +236,6 @@ impl Component for Mix {
                             self.ride_strips(ctx, dca),
                         ))
                     }
-                    // **Every channel is between two sets of strips**, and this
-                    // is either of them: what feeds it, or what it feeds. The
-                    // four cases below are the four the model actually has —
-                    // an input port only sends, an output port only receives,
-                    // and a bus does both, because a bus is what a mix is.
                     Feeding::Routes(key, flow) => {
                         let (name, icon) = self.route_head(key)?;
 
@@ -324,30 +270,14 @@ impl Component for Mix {
             let ports = self.global.ports().borrow();
             let group = Group::Ports(direction);
 
-            // **A controller is not a channel of the desk.** It owns its ports
-            // and carries nothing that is mixed, so a fader, a mute and a place
-            // in the run are all answers to questions it does not raise -- and
-            // the strip drew it anonymously anyway, being named after the side
-            // it is on. Where it *is* drawn is the matrix it is patched on and
-            // the page it is made on. Left out of every run below for the same
-            // reason, so paging and dragging count what is on screen.
             let owned = controllers::owned_ports(&self.global);
 
-            // A hidden strip is drawn while the surface is unlocked, marked, and
-            // gone once it is locked again. Filtering before paging so that a
-            // locked page holds the strips it shows rather than gaps where the
-            // hidden ones were.
             let of_direction = ports
                 .values()
                 .filter(|p| p.direction == direction && !owned.contains(&p.id))
                 .filter(|p| editing || config.shows(StripKey::Port(direction, p.id)))
                 .collect::<Vec<_>>();
 
-            // A side of the graph with nothing on it is a title and an empty run
-            // of strips, which says only that livemix has a word for the thing
-            // that is not there. Unlocked it stays, because the slot that makes
-            // the first port lives in it, the same reason the buses group is
-            // held open by its own slot.
             if of_direction.is_empty() && !editing {
                 return None;
             }
@@ -374,14 +304,6 @@ impl Component for Mix {
             })
         };
 
-        // A bus is one strip here, and only one: the strips either side of it
-        // are shown where the inputs are, not beside it. See `Feeding`.
-        //
-        // A bus whose routes are on show used to be forced into this group
-        // whatever the toggle said, so that the run had the channel it belonged
-        // to somewhere on screen. It is drawn at the *head of that run* now
-        // (`Mix::subject_strip`), which is the one place that works for a port
-        // as well — so forcing it here would be the same bus twice.
         let bus_strip = |bus: &&crate::state::Bus| -> Option<Html> {
             let bus_id = bus.id;
 
@@ -389,7 +311,6 @@ impl Component for Mix {
                 return None;
             }
 
-            // Hidden in this view, and the surface locked: nothing to draw.
             if !editing && !config.shows(StripKey::Bus(bus_id)) {
                 return None;
             }
@@ -400,18 +321,6 @@ impl Component for Mix {
         let mut inner = VList::default();
         inner.extend(direction_strips(Direction::Input));
 
-        // **A mixer given over to a run of routes is that run and nothing
-        // else.**
-        //
-        // The run stands where the inputs would, and the rest of the desk used
-        // to stand beside it — so a window opened to answer "what does this
-        // channel feed" came up holding the buses, the outputs and the DCAs as
-        // well, each with the slot that makes another one. Adding a bus from
-        // inside a question about routing is not a thing anybody meant to do,
-        // and the groups around the answer are the answer's competition.
-        //
-        // The desk is one press away and always is: it is the mixer this was
-        // opened from.
         if feeding.is_some() {
             return html! {
                 <workspace>
@@ -420,16 +329,10 @@ impl Component for Mix {
             };
         }
 
-        // A bus's own routes are shown beside it, so a page holds that many
-        // buses rather than that many strips: paging by strip would cut a bus
-        // off from the sends feeding it.
         let all_buses = buses.values().collect::<Vec<_>>();
         let (bus_page, shown_buses) = self.page_of(ctx, Group::Buses, &all_buses);
         let bus_group = shown_buses.iter().filter_map(bus_strip).collect::<Vec<_>>();
 
-        // The group stands even with no bus in it, because the slot that makes
-        // the first one lives in it. Hiding the buses hides it too: a run of
-        // strips nobody asked to see should not be held open by its own slot.
         if config.show_buses || !bus_group.is_empty() {
             inner.push(html! {
                 <group>
@@ -450,8 +353,6 @@ impl Component for Mix {
 
         inner.extend(direction_strips(Direction::Output));
 
-        // Last on the surface, because a DCA is not a stage of the signal path
-        // and putting it between two that are would read as though it were.
         let dcas = self.global.dcas().borrow();
         let all_dcas = dcas
             .values()
@@ -480,13 +381,6 @@ impl Component for Mix {
             }
         }
 
-        // Nothing but strips while the surface is locked. Which groups are on
-        // show, how many at a time and what this view is called are decided
-        // once and then left alone, so the row holding them appears only while
-        // the surface is unlocked (the state in which the arrangement is being
-        // made) rather than costing the surface a row of its height for good.
-        // They were on a settings page, which meant changing what the mixer
-        // shows with the mixer hidden behind the thing changing it.
         html! {
             <workspace>
                 {self.edit_bar(ctx, &config)}
@@ -541,19 +435,11 @@ impl Mix {
 
     /// One strip of the surface.
     fn strip(&self, ctx: &Context<Self>, target: StripTarget) -> Html {
-        // Keyed by the fader rather than by the section it happens to be drawn
-        // in, so that giving the inputs section over to a DCA's assignments and
-        // taking it back keeps the same components: those are the same strips,
-        // and rebuilding them would drop every knob mid-turn.
         let key = match target {
             StripTarget::Port(_, id) => format!("port-{id}"),
             StripTarget::Send(bus, port) => format!("bus-input-{bus}-{port}"),
             StripTarget::Bus(id) => format!("bus-{id}"),
             StripTarget::Dca(id) => format!("dca-{id}"),
-            // The route rather than the direction it is read in: the same link
-            // seen from either end is the same link, and a key that carried the
-            // flow would rebuild every strip when a section changed direction —
-            // which is exactly the run that has just been replaced anyway.
             StripTarget::BusOut(bus, port, _) => format!("bus-output-{bus}-{port}"),
             StripTarget::Direct(from, to, _) => format!("direct-{from}-{to}"),
         };
@@ -599,7 +485,6 @@ impl Mix {
                 let buses = self.global.buses().borrow();
                 (buses.get(&id)?.name.clone(), Group::Buses.icon())
             }
-            // A DCA is never a route; see `Feeding`.
             StripKey::Dca(_) => return None,
         })
     }
@@ -609,7 +494,6 @@ impl Mix {
         Some(match key {
             StripKey::Port(direction, id) => self.strip(ctx, StripTarget::Port(direction, id)),
             StripKey::Bus(id) => self.strip(ctx, StripTarget::Bus(id)),
-            // A DCA is never a route; see `Feeding`.
             StripKey::Dca(_) => return None,
         })
     }
@@ -625,9 +509,6 @@ impl Mix {
     /// The far end of each of one strip's routes, which is the run itself.
     fn route_far_strips(&self, ctx: &Context<Self>, key: StripKey, flow: Flow) -> Vec<Html> {
         match (key, flow) {
-            // A bus's receives: the sends summed into it, each its own fader.
-            // The one direction with a level of its own, which is why it has
-            // always been the one this section could show.
             (StripKey::Bus(bus_id), Flow::Receives) => {
                 let buses = self.global.buses().borrow();
 
@@ -637,7 +518,6 @@ impl Mix {
 
                 self.send_strips(ctx, bus)
             }
-            // A bus's sends: the output ports the finished mix is delivered to.
             (StripKey::Bus(bus_id), Flow::Sends) => {
                 let buses = self.global.buses().borrow();
 
@@ -653,9 +533,6 @@ impl Mix {
                 .map(|id| self.strip(ctx, StripTarget::BusOut(bus_id, id, flow)))
                 .collect()
             }
-            // An input port's sends: the buses it feeds, and the outputs it
-            // feeds directly. Two runs, in signal order — through the mix first,
-            // and straight out after it.
             (StripKey::Port(Direction::Input, from_id), Flow::Sends) => {
                 let editing = self.view.editing(ctx.props().view);
                 let buses = self.global.buses().borrow();
@@ -695,9 +572,6 @@ impl Mix {
 
                 out
             }
-            // An output port's receives: the buses delivered into it, and the
-            // inputs delivered into it directly. The same two runs read the
-            // other way round.
             (StripKey::Port(Direction::Output, to_id), Flow::Receives) => {
                 let editing = self.view.editing(ctx.props().view);
                 let buses = self.global.buses().borrow();
@@ -737,10 +611,6 @@ impl Mix {
 
                 out
             }
-            // The two directions the model has no answer for: what feeds an
-            // input port and what an output port feeds are both the *graph*,
-            // which the matrix shows. The button that would ask is not drawn
-            // on those strips, so this is only reached from a stored view.
             _ => Vec::new(),
         }
     }
@@ -794,14 +664,6 @@ impl Mix {
             return html!();
         }
 
-        // **A mixer given over to a run of routes has nothing here to say.**
-        // Every control on this bar is about which strips a *view* holds — what
-        // it is called, which groups it shows, how many at a time — and a routes
-        // mixer holds neither a name worth having nor a choice about what is in
-        // it: what it shows is what the channel it is about can be fed by or
-        // feeds, all of it, which is the whole of why it was opened. Unlocking
-        // one still means something (it is what puts the link button on every
-        // route that could be wired); the bar is simply not what it means.
         if self.view.feeding(ctx.props().view).is_some() {
             return html!();
         }
@@ -809,11 +671,6 @@ impl Mix {
         let link = ctx.link();
         let view = ctx.props().view;
 
-        // One button per group rather than a hidden/shown pair. There are only
-        // two states, so a pair spends twice the width to say the same thing and
-        // asks which of them is lit to be read before it can be understood.
-        // Found by the key its label is drawn from, which is what a browser test
-        // can name without knowing the reader's language.
         let group = |label: &'static str, shown: bool, next: MixConfig| {
             let onclick = link.callback(move |_: MouseEvent| Msg::SetConfig(next.clone()));
 
@@ -838,8 +695,6 @@ impl Mix {
                 AttrValue::from(size.to_string())
             };
 
-            // Every run goes back to its first page with it; see
-            // `MixConfig::with_page_size`.
             let next = config.with_page_size(size);
 
             let onclick = link.callback(move |_: MouseEvent| Msg::SetConfig(next.clone()));
@@ -857,9 +712,6 @@ impl Mix {
             }
         });
 
-        // The name is the tab's, so it commits as it is typed rather than on a
-        // button: a tab that is only renamed once the field is left is one that
-        // still says the old thing while it is being read.
         let oninput = {
             let config = config.clone();
 
@@ -884,27 +736,12 @@ impl Mix {
 
         html! {
             <mix-edit-bar>
-                // **Beside the name, because it is the other half of the same
-                // question.** What a mixer is called and what colour it is are
-                // both how it is picked out of a run of them — in the windows
-                // menu and on the row of tabs — and the colour is the half that
-                // works before anybody has typed anything, which is the case
-                // that wanted fixing. The surface's own bar says this the same
-                // way, one square along.
-                //
-                // Opened on the colour the mixer already has (`auto`), so the
-                // picker starts from what is on screen rather than from black;
-                // clearing puts it back to the one its identifier gives it.
                 <ColorInput
                     value={self.view.chosen_color(view)}
                     auto={self.view.color_of(view)}
                     title={self.l10n.text("mix-color")}
                     onchange={link.callback(Msg::SetColor)} />
 
-                // The way back to no name of its own is joined to the field, as
-                // it is on every other field that has a default to fall back to:
-                // the mixer is then called after nothing but its colour again,
-                // which is what the placeholder is already showing.
                 <TextInput
                     test="mix-name"
                     placeholder={self.view.name_of(view, &self.l10n)}
@@ -959,8 +796,6 @@ impl Mix {
     /// The empty slot at the end of a run of strips, standing where the next one
     /// would, which adds one when it is pressed.
     fn add_strip(&self, ctx: &Context<Self>, what: Add) -> Html {
-        // The press makes an audio channel, because that is what nearly every
-        // press means. The other kind is a right-click away; see `Msg::AddMenu`.
         let onclick = ctx
             .link()
             .callback(move |_: MouseEvent| what.message(Signal::Audio));
@@ -981,8 +816,6 @@ impl Mix {
             Add::Dca => self.l10n.text("mix-add-dca-hint"),
         };
 
-        // The group's heading already says what this run holds, so the slot only
-        // has to say what pressing it does.
         html! {
             <add-strip data-test={match what {
                 Add::Port(Direction::Input) => "add-input",
@@ -1026,13 +859,9 @@ impl Mix {
                 .l10n
                 .msg("mix-page-hint", &args([("from", from), ("to", until)]));
 
-            // A page is a drop target whenever a strip can be dragged, which is
-            // always: what is behind the lock is what a *view* holds, not the
-            // order the strips in it stand in.
             title.push_str(&self.l10n.text("mix-page-drop"));
 
             let ondragover = link.callback(move |event: DragEvent| {
-                // Without this the browser refuses the drop outright.
                 event.prevent_default();
                 event.stop_propagation();
 
@@ -1053,10 +882,6 @@ impl Mix {
 
             let active = to == page;
 
-            // One line and one text: a range broken across two of them reads as
-            // two separate numbers. The square is sized from this rather than
-            // the other way round; see `page` in the stylesheet. A page holding
-            // one strip is one number, because `9-9` says twice what `9` does.
             let label = if from == until {
                 from.to_string()
             } else {

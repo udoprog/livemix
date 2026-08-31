@@ -1,46 +1,15 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// The buffer size beside the toolbar's clock icon. A reading, unlike the glitch
-// count sitting next to it, so it carries the weight of the icon it belongs to
-// rather than standing out from it.
 .toolbar-quantum {
     font-variant-numeric: tabular-nums;
     opacity: 0.8;
 }
 
-// The graph clock page leads with what the graph is actually running, and only
-// then offers what livemix should ask of it, as fields of the page's own form
-// followed by a `.form-rule`, rather than as a block that padded itself and drew
-// its own border. A reading and a setting are the same shape, so they line up in
-// the same two columns.
-
-// The buffer size, shown as what is wanted rather than as ten sizes across the
-// toolbar: a row of ten numbers has to shrink to fit, and a number too small
-// to aim at is not a choice. The rest are in the menu this opens.
-//
-// It wears `.btn.value-select` (`style/_input.scss`), which is that shape said
-// once: a form button showing a value with the alternatives behind it. A tap
-// point is the same question with different answers.
-
-// A menu of sizes. Its rows are `.menu-item`s like every other menu's, so all
-// that is left here is how wide the list stands; without which a menu of
-// two-digit sizes and a menu of four-digit ones are two different menus.
 .clock-options {
     min-width: 12rem;
 }
 
-// The latency a size costs is `<menu-hint>` — a row's annotation, said the way
-// every other one in a menu is. It was two declarations here saying dimmed and
-// tabular, which is what that element already is.
-
-// The field for a size the list does not offer. What separates it from the rows
-// is a `<separator />` in the markup rather than a border grown out of this
-// rule, since a division between two sections of a menu is a thing the menu has
-// and not a property of the last thing in it.
-//
-// Wide as the menu, because unlike the fields a `menu-form` usually holds this
-// one is alone on its line and the number in it is as long as the list above.
 .clock-option-custom {
     .input-text {
         width: 100%;

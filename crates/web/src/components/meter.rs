@@ -1,26 +1,4 @@
 //! Level meters.
-//!
-//! Three shapes of the same thing: [`Meter`], the vertical bar beside a fader,
-//! [`LineMeter`], the horizontal bar beside a name in the dense matrices, and
-//! [`PeakReadout`], the marker's own value said as a number. All read the same
-//! per-target levels under the same ballistics (see [`MeterConfig`]).
-//!
-//! They are struct components rather than function ones because a meter has
-//! memory: what it draws is where its bar and marker have got to, which only
-//! exists between frames.
-//!
-//! # What a browser test can read
-//!
-//! `data-midi` and `data-level` are published here, and no `data-test` is —
-//! `.meter` and `line-meter` already select these, and a second way to name one
-//! thing is how two selectors come to disagree. `data-midi` has already cost
-//! something: the flag was missing from two of the three views that draw a meter
-//! for as long as they existed, with every unit test passing.
-//!
-//! `data-level` is the bar, not the cover. The markup holds the cover, which is
-//! the bar's inverse, and a test reading `height: 92%` off it and meaning "the
-//! bar is at eight" reads plausibly when it is wrong. Rounded to a whole percent,
-//! which is what an assertion survives a font metric changing under.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -200,8 +178,6 @@ impl Component for PluginOutsWatch {
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
-            // What this registered went with the old connection, so it has to
-            // be asked for again.
             PluginOutsWatchMsg::Reconnected => self.register(ctx),
         }
 
@@ -217,8 +193,6 @@ impl Component for PluginOutsWatch {
     }
 
     fn destroy(&mut self, _: &Context<Self>) {
-        // Sending is synchronous and the model outlives this component, exactly
-        // as when an analyzer view goes.
         self.global.remove_plugin_out_view(self.view_id);
     }
 
@@ -335,9 +309,6 @@ impl MeterCore {
             .ballistics()
             .advance(*level, target, elapsed, SPAN);
 
-        // The marker chases the bar rather than the raw sample, so a slowed
-        // attack cannot leave the marker stranded above a bar that never got
-        // there.
         let peak = peak.advance(*level, elapsed, self.config.peak, self.config.release, SPAN);
 
         (*level, peak)
@@ -379,9 +350,6 @@ fn reading_position(incoming: f32, midi: bool, floor: f32) -> f32 {
 }
 
 fn midi_position(velocity: f32, floor: f32) -> f32 {
-    // The reserved zero: nothing arrived, or what did has finished falling. The one
-    // reading allowed below the floor, and why the server never sends an exact zero
-    // for a message that happened; see `mixer::strip::event_velocity`.
     if velocity <= 0.0 {
         return 0.0;
     }
@@ -457,10 +425,6 @@ impl Component for Meter {
             false => level,
         };
 
-        // The loudest of the rest, where there are any; see [`MeterProps::with`].
-        // The *reading* is taken from all of them and the motion is advanced
-        // once, so a surface's bar decays exactly as a strip's does rather than
-        // at the sum of however many ears it has.
         let level =
             ctx.props()
                 .with
@@ -479,19 +443,9 @@ impl Component for Meter {
 
         let (bar, peak) = self.core.advance(source, level, ctx.props().midi);
 
-        // The cover masks the meter from the top down, so it is the inverse of
-        // the bar.
         let cover = 100.0 - bar;
 
         html! {
-            // The bar and the marker are the only things here that are new every
-            // frame, because they are the only things that moved.
-            //
-            // `data-level` costs one small format per meter per frame, which is
-            // the same order as the cover's own style beside it and is the price
-            // of the reading being visible to a browser at all. Rounded on the
-            // way out rather than in the caller, so the number a test reads is
-            // the number this drew.
             <section
                 class={&self.class}
                 style={&self.stops}
@@ -550,8 +504,6 @@ impl Component for LineMeter {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let levels = self.core.levels(Some(ctx.props().target));
 
-        // A single horizontal bar has no room for a channel each, so a stereo
-        // target is summarized by its loudest channel unless one was asked for.
         let level = match ctx.props().channel {
             Some(channel) => levels.channel(channel),
             None => levels.peak(),
@@ -564,8 +516,6 @@ impl Component for LineMeter {
             false => level,
         };
 
-        // The loudest of the rest; see [`MeterProps::with`], where the reading
-        // and the single advance below it are argued.
         let level =
             ctx.props()
                 .with
@@ -648,8 +598,6 @@ impl Silence {
     /// bar is held in.
     fn position(self) -> f32 {
         match self {
-            // The bottom of the travel *is* zero, and asking the taper for it
-            // would go through a `-inf` on the way.
             Self::Full => 0.0,
             other => gain::from_gain(10.0f32.powf(other.db() / 20.0), gain::FADER_STEPS) as f32,
         }
@@ -720,8 +668,6 @@ fn peak_band(db: f32, headroom: Headroom) -> &'static str {
     } else if db >= headroom.db() {
         "warn"
     } else {
-        // Silence is `-inf`, which lands here by the same comparison everything
-        // else does rather than by a case of its own.
         "under"
     }
 }
@@ -768,17 +714,10 @@ impl Component for PeakReadout {
         match msg {
             PeakMsg::Core(msg) => self.core.update(msg),
             PeakMsg::Reset => {
-                // **The target's, not this readout's.** A held peak belongs to
-                // what was measured, and the number here and the line floating
-                // in the meter beside it are that one reading drawn twice; a
-                // reset that cleared only what was pressed would leave the two
-                // disagreeing.
                 if let Some(target) = ctx.props().sample_source.target() {
                     self.core.samples.reset_peak(target);
                 }
 
-                // Nothing to redraw *for*: the marker is read on the next frame,
-                // which this is already drawing.
                 false
             }
         }
@@ -788,16 +727,8 @@ impl Component for PeakReadout {
         let source = ctx.props().sample_source.target();
         let levels = self.core.levels(source);
 
-        // The loudest channel, which is what the marker beside a stereo fader
-        // reads: a strip has one of these and two meters.
-        // Audio: a readout is the marker said as a number, and a MIDI meter has
-        // no marker — the strip only draws this where there is a fader, which is
-        // where there is no MIDI. See `.meter.midi` for why the marker goes.
         let (_, peak) = self.core.advance_position(source, levels.peak(), false);
 
-        // No marker is nothing having been loud enough to leave one, which reads
-        // as silence rather than as a blank: the band beside it is a reading and
-        // a reading that sometimes is not there is one you have to look twice at.
         let gain = peak
             .map(|knob| gain::to_gain(knob.round().max(0.0) as u32, gain::FADER_STEPS))
             .unwrap_or(0.0);
@@ -838,8 +769,6 @@ mod tests {
             );
         }
 
-        // And the two arms really are different arms: if they ever agreed, the
-        // test above would be passing for the wrong reason.
         assert_ne!(
             reading_position(0.5, false, floor),
             reading_position(0.5, true, floor),
@@ -853,9 +782,6 @@ mod tests {
         for silence in Silence::ALL {
             let floor = silence.position();
 
-            // From one rather than zero: a velocity of zero is the reserved
-            // exemption and is deliberately *not* on this line. It is the
-            // subject of the test below.
             for step in 1..=16 {
                 let velocity = step as f32 / 16.0;
                 let drawn = above(midi_position(velocity, floor), floor);
@@ -867,8 +793,6 @@ mod tests {
                 );
             }
 
-            // Half as hard is half as tall, on the part of the bar that is the
-            // reading rather than the floor. The taper would put it near the top.
             let half = above(midi_position(0.5, floor), floor) - MIDI_FLOOR;
             let full = above(midi_position(1.0, floor), floor) - MIDI_FLOOR;
             assert!(
@@ -885,17 +809,12 @@ mod tests {
         for silence in Silence::ALL {
             let floor = silence.position();
 
-            // The softest thing the wire can carry: a note-off, which
-            // `event_velocity` sends as `1/128`.
             let softest = above(midi_position(1.0 / 128.0, floor), floor);
             assert!(
                 softest >= MIDI_FLOOR,
                 "the softest message drew {softest}, under the floor"
             );
 
-            // And nothing at all draws nothing at all. Without this the bar
-            // would rest at `MIDI_FLOOR` for ever and a desk at rest would look
-            // like a desk being played very softly.
             assert_eq!(
                 above(midi_position(0.0, floor), floor),
                 0.0,
@@ -941,8 +860,6 @@ mod tests {
             assert_eq!(peak_band(f32::NEG_INFINITY, headroom), "under");
             assert_eq!(peak_band(warn - 0.1, headroom), "under");
 
-            // The named thresholds are the *start* of their band, which is what
-            // "orange starts at -18" means: at exactly -18 it is already orange.
             assert_eq!(peak_band(warn, headroom), "warn");
             assert_eq!(peak_band(PEAK_OVER_DB - 0.1, headroom), "warn");
 
@@ -964,8 +881,6 @@ mod tests {
             seen.push(stops);
         }
 
-        // Each answer cuts the ladder somewhere else, or the setting would be
-        // one the meter did not follow.
         seen.dedup();
         assert_eq!(seen.len(), Headroom::ALL.len());
     }
@@ -982,7 +897,6 @@ mod tests {
         );
         assert!(floor > 0.0, "a floor at -60 dB is above the bottom");
 
-        // A level well under the floor, which the whole travel still draws.
         let quiet = position_of(-80.0);
 
         assert_eq!(
@@ -995,13 +909,9 @@ mod tests {
             "the whole travel is what draws a level this quiet at all"
         );
 
-        // The floor itself is the bottom rather than somewhere the bar can still
-        // fall below, and the top of the travel is still the top.
         assert_eq!(above(floor, floor), 0.0);
         assert_eq!(above(SPAN, floor), 1.0);
 
-        // Unity is still unity: a floor moves where the bottom is, not what a
-        // level means.
         let unity = f64::from(gain::UNARY) as f32;
         assert!(above(unity, floor) > 0.5);
     }

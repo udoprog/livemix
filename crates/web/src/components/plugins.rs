@@ -212,26 +212,16 @@ impl Component for Plugins {
     }
 
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
-        // Double-clicking an effect on a strip whose window is already up
-        // brings that effect's controls forward, which is the only thing the
-        // gesture can mean once there is nothing left to open.
         if ctx.props().focus != old.focus
             && let Some(plugin_id) = ctx.props().focus
         {
             if self.selected != Some(plugin_id) {
-                // A different effect, so the section on show is the last one's.
-                // Back to the top, unless the arrangement arriving alongside
-                // says which one this effect was left on.
                 self.set_section(ctx, ctx.props().section.unwrap_or(Section::HighPass));
             }
 
             self.selected = Some(plugin_id);
         }
 
-        // The layout is the session's, so this moves when another screen looking
-        // through the same session turns to a different section, and when this
-        // window is rebuilt from a stored arrangement. Adopted rather than
-        // reported back: it is already what is recorded.
         if ctx.props().section != old.section
             && let Some(section) = ctx.props().section
         {
@@ -242,8 +232,6 @@ impl Component for Plugins {
     }
 
     fn rendered(&mut self, ctx: &Context<Self>, first_render: bool) {
-        // Every render: the root only exists once there is something to
-        // measure, and observing the same element again is idempotent.
         self.width.observe(
             &self.root,
             NARROW_BELOW,
@@ -258,11 +246,6 @@ impl Component for Plugins {
             return;
         };
 
-        // Removing a band is a key press with nothing to type it into, so it is
-        // caught on the document rather than on whatever holds focus. Focus is
-        // no basis for it: a handle sits in an overlay that is rebuilt every
-        // time the response behind it is redrawn, and what had focus goes with
-        // it.
         let link = ctx.link().clone();
         let keydown = Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
             link.send_message(Msg::KeyAnywhere(event));
@@ -276,8 +259,6 @@ impl Component for Plugins {
 
         _ = document.add_event_listener_with_callback("keydown", keydown.as_ref().unchecked_ref());
 
-        // Captured, so a press still says which editor is being worked on even
-        // where something on the way down keeps it to itself.
         _ = document.add_event_listener_with_callback_and_bool(
             "pointerdown",
             pointerdown.as_ref().unchecked_ref(),
@@ -330,24 +311,14 @@ impl Component for Plugins {
                 true
             }
             Msg::Select(plugin_id) => {
-                // A section is a position inside one plugin; carrying it over
-                // to another would start its panel on a band it may not have.
                 if self.selected != Some(plugin_id) {
                     self.set_section(ctx, Section::HighPass);
                 }
 
                 self.selected = Some(plugin_id);
                 self.active = true;
-                // Announced so the layout holds it: reopening this rail on
-                // whatever happened to be first is losing the choice the press
-                // that got here just made.
                 ctx.props().onselect.emit(self.selected);
 
-                // And the press is answered by the effect's own window, which
-                // is what a press on a slot is *for*. It opens rather than
-                // toggles, like every press that names something to look at:
-                // pressing a second slot is asking to work on that one, not
-                // asking for a window to go away.
                 self.windows.open_at(host, plugin_id);
                 true
             }
@@ -361,9 +332,6 @@ impl Component for Plugins {
                 true
             }
             Msg::OpenAdd(insertion, position) => {
-                // Normalized to one of the two chains, so the gap this is
-                // compared against while drawing is named the way it names
-                // itself.
                 self.adding = Some((insertion.to_chain(), position));
                 true
             }
@@ -373,8 +341,6 @@ impl Component for Plugins {
                     return false;
                 };
 
-                // Done asking: the gaps come down with the answer, so an add is
-                // one pass through the mode rather than a state to get out of.
                 self.add_mode = false;
                 self.global.add_plugin(host, kind, insertion, position);
                 true
@@ -389,9 +355,6 @@ impl Component for Plugins {
                 true
             }
             Msg::SetCarry(carry) => {
-                // A carry that has ended takes this chain's hover with it: the
-                // gap was only ever marked because something was over it, and
-                // `dragleave` does not fire on the chain a drop landed in.
                 if !carry.is_carrying() {
                     self.drop_target = None;
                 }
@@ -402,13 +365,9 @@ impl Component for Plugins {
             Msg::BeginDrag(plugin_id) => {
                 self.drop_target = None;
                 self.carry.take_up(host, plugin_id);
-                // The carry comes back as a context update, which is what
-                // redraws this chain and every other.
                 false
             }
             Msg::EndDrag => {
-                // Fires whether the drag was dropped or abandoned, so it is what
-                // puts the carry down in either case.
                 self.drop_target = None;
                 self.carry.put_down();
                 false
@@ -464,16 +423,11 @@ impl Component for Plugins {
                 true
             }
             Msg::SetSidechain(plugin_id, sidechain) => {
-                // Picking a source answers the question the menu was opened to
-                // ask, so it closes with the press.
                 self.sidechain_open = false;
                 self.global.set_plugin_sidechain(host, plugin_id, sidechain);
                 true
             }
             Msg::SetSidechainTap(plugin_id, insertion) => {
-                // Moving the tap is a second decision about the link that was
-                // just made, and is read against the source it was made for, so
-                // the menu stays up.
                 let Some(plugin) = self.plugin(host, plugin_id) else {
                     return false;
                 };
@@ -507,9 +461,6 @@ impl Component for Plugins {
                 false
             }
             Msg::SelectSection(section) => {
-                // Choosing a section is working on this editor, which is also
-                // how it becomes the one a key press is meant for without a
-                // pointer being involved, tabbing onto a handle selects it.
                 self.set_section(ctx, section);
                 self.active = true;
                 true
@@ -555,9 +506,6 @@ impl Component for Plugins {
                     return false;
                 }
 
-                // A button-added band uses its slot's default gap in the
-                // spectrum. A backdrop-added one replaces only frequency and
-                // gain, retaining the same bell shape and default Q.
                 for field in [eq::BAND_TYPE, eq::BAND_FREQ, eq::BAND_GAIN, eq::BAND_Q] {
                     let param = eq_ui::param(eq::band(count, field));
                     let value = match (field, position) {
@@ -568,9 +516,6 @@ impl Component for Plugins {
                     self.set_param(ctx, plugin_id, param, value);
                 }
 
-                // Engaged, because a flat bell does nothing to the signal until
-                // it is dragged, and a handle that has to be switched on before
-                // it responds looks like one that is broken.
                 let enabled = eq_ui::param(eq::band(count, eq::BAND_ENABLED));
                 self.set_param(ctx, plugin_id, enabled, 1.0);
 
@@ -594,9 +539,6 @@ impl Component for Plugins {
                     return false;
                 }
 
-                // Add mode is a mode, so it needs the way out every mode has.
-                // Before the editor's own keys, since it is the thing most
-                // recently asked for and so the thing an escape is aimed at.
                 if event.key() == "Escape" && self.add_mode {
                     event.prevent_default();
                     self.add_mode = false;
@@ -628,11 +570,6 @@ impl Component for Plugins {
         let plugins = self.global.plugins().borrow();
         let selected = self.editing(ctx, host);
 
-        // An effect's own window draws the controls and nothing else. The rail
-        // is a separate window (`WindowKind::Plugins`), which is the whole point
-        // of there being two: a chain is read to find out where something sits
-        // and is then in the way, and it was taking a column of every window
-        // that held an effect.
         if let PluginsMode::Editor = ctx.props().mode {
             return html! {
                 <div
@@ -642,9 +579,6 @@ impl Component for Plugins {
                 >
                     { match selected.as_ref() {
                         Some(plugin) => self.editor(ctx, plugin),
-                        // The window is named after an effect, so this is an
-                        // effect that has just been removed and a close on its
-                        // way; see `App::close_plugin`.
                         None => html! {
                             <div class="plugin-empty">{self.l10n.text("fx-gone")}</div>
                         },
@@ -664,10 +598,6 @@ impl Component for Plugins {
             nodes
         };
 
-        // The Add button asks nothing: it turns the chain into a picture of where an
-        // effect could go and waits. Where first, that being the question with an
-        // answer on screen, rather than a permanent row of every kind there is
-        // printed beside the list of what is actually on the channel.
         let add = html! {
             <button
                 class={classes!("btn", "plugin-add", self.add_mode.then_some("active"))}
@@ -686,8 +616,6 @@ impl Component for Plugins {
             </button>
         };
 
-        // Anchored to the gap that was pressed. One menu, because one gap is
-        // being asked about.
         let picker = self.adding.map(|(insertion, _)| {
             html! {
                 <PluginPicker
@@ -778,11 +706,6 @@ impl Plugins {
             return false;
         }
 
-        // The bands are summed rather than run in order, so which slot holds
-        // which band means nothing to the sound. The last one therefore moves
-        // into the gap, instead of every band after this one shifting down,
-        // which would be a write per parameter of each of them for a result
-        // that sounds the same.
         let last = count - 1;
 
         if index != last {
@@ -837,10 +760,6 @@ impl Plugins {
             Msg::Drop(Over::of(&event, insertion, position))
         });
 
-        // A gap is where an effect is dropped and where one is added, so it is one
-        // element at one size either way. Revealed by a mode and never by a hover:
-        // a rail that changes shape under the pointer moves the slots being aimed
-        // at. It says which side of the fader it is in the colours the slots carry.
         let picking = self.adding == Some(target);
         let aimed = self
             .drop_target
@@ -882,8 +801,6 @@ impl Plugins {
         let is_selected = selected.is_some_and(|s| s.id == id);
         let enabled = plugin.enabled;
 
-        // The one being carried, if it came out of *this* chain. A copy is not
-        // taken out of anything, so nothing is dimmed for one.
         let lifted = self
             .carry
             .get()
@@ -919,8 +836,6 @@ impl Plugins {
             Msg::Remove(id)
         });
 
-        // The same address the strip's own chain slot carries, so the switch is
-        // one control wherever it is drawn.
         let power = ControlAddress::Plugin {
             host: ctx.props().host,
             plugin: id,
@@ -972,21 +887,11 @@ impl Plugins {
             (borrow.plugin(id), borrow.sample_rate())
         };
 
-        // Until the graph has told us its rate, a coefficient cannot be
-        // designed; the common default keeps the curve drawable and honest to
-        // within the small shift a different rate would cause.
         let rate = if rate > 0 { rate as f32 } else { 48_000.0 };
 
-        // An equalizer has more parameters than a panel holds, nearly all of
-        // them belonging to one band or another, so it edits a section at a
-        // time. Everything else is small enough to put every control on screen
-        // at once.
         let body = match plugin.kind {
             PluginKind::Eq => self.equalizer(ctx, plugin, rate),
             PluginKind::Compressor | PluginKind::Expander => {
-                // The gate is the ratio's other half rather than a row: whether there
-                // is a slope at all belongs beside the control that sets one. `None`
-                // for a compressor, which has neither.
                 let gated = matches!(plugin.kind, PluginKind::Expander)
                     .then(|| plugin.at(expander::GATE) >= 0.5);
 
@@ -1015,11 +920,6 @@ impl Plugins {
                     </>
                 }
             }
-            // A reverb has no curve to draw: what it does is a tail, and a
-            // picture of one says less than the eight controls that shape it.
-            // The delays and the limiter are the same case (a repeat, an
-            // offset and a ceiling are all things a control already states
-            // plainly), so they share the plain grid of controls.
             PluginKind::Reverb | PluginKind::Limiter | PluginKind::Align | PluginKind::Delay => {
                 let controls = plugin
                     .params()
@@ -1030,11 +930,6 @@ impl Plugins {
                     <div class="plugin-params">{ for controls }</div>
                 }
             }
-            // Which of the generator's controls mean anything depends on what
-            // it has been asked to produce: noise has no frequency to set, and
-            // a tone has no second stream to decorrelate. Drawing them anyway
-            // would leave a control that does nothing, which is a question to
-            // the reader rather than an answer.
             PluginKind::Generator => {
                 let waveform = plugin.at(generator::WAVEFORM).round().max(0.0) as usize;
                 let tonal = generator::is_tonal(waveform);
@@ -1056,11 +951,6 @@ impl Plugins {
             }
         };
 
-        // **Only where it says something the titlebar does not.** In a chain
-        // window the editor is one panel beside a rail of slots, so this is what
-        // says which of them is open. In an effect window the effect *is* the
-        // window, and the titlebar is already named after it — a heading there
-        // is the name printed twice, a line apart.
         let head = matches!(ctx.props().mode, PluginsMode::Chain).then(|| {
             html! {
                 <header class="plugin-editor-head">
@@ -1085,9 +975,6 @@ impl Plugins {
         let host = ctx.props().host;
         let id = plugin.id;
 
-        // The host strip's colours, which are the effect's own everywhere it is
-        // drawn: a plugin processes whatever the strip hands it and has no
-        // layout or colours of itself.
         let style = match host {
             ChainHost::Port { id } => self.global.ports().borrow().get(&id).map(|p| p.style),
             ChainHost::Bus { id } => self.global.buses().borrow().get(&id).map(|b| b.style),
@@ -1105,9 +992,6 @@ impl Plugins {
             .map(|(index, out)| {
                 let output = index as u8;
 
-                // The chain, where this is the output it carries on with — a
-                // link like the taps beside it, except that it is set in the
-                // row above rather than in the routing window.
                 let chain = (plugin.in_chain && plugin.output == output).then(|| {
                     html! {
                         <span
@@ -1126,8 +1010,6 @@ impl Plugins {
                     .iter()
                     .filter(|tap| tap.output == output)
                     .map(|tap| {
-                        // A destination that has gone away is still what the
-                        // tap names, so it says so rather than disappearing.
                         let (name, style) = match ports.get(&tap.port) {
                             Some(port) => (AttrValue::from(port.name.clone()), port.style),
                             None => (self.l10n.text("fx-out-tap-missing"), Style::default()),
@@ -1174,10 +1056,6 @@ impl Plugins {
                     {self.l10n.text("fx-outs")}
                 </span>
                 {for rows}
-                // The ask behind the meters above: the outputs are rendered
-                // while this panel is on screen, so each bar reads what its
-                // output is producing whether or not anything is wired to it
-                // yet.
                 <PluginOutsWatch {host} plugin={id} />
             </div>
         }
@@ -1267,11 +1145,6 @@ impl Plugins {
     /// The equalizer's editor: its response with a handle per section, the
     /// sections themselves, and the controls of whichever one is selected.
     fn equalizer(&self, ctx: &Context<Self>, plugin: &Plugin, rate: f32) -> Html {
-        // This equalizer's own output, not the strip hosting it. A response
-        // curve laid over the signal *arriving* at the chain is a curve drawn
-        // over something it has not been applied to, which is what the strip's
-        // four tap points could only ever offer: they sit around the whole
-        // chain, so the nearest of them is ahead of every plugin in it.
         let target = SampleTarget::Plugin {
             host: ctx.props().host,
             id: plugin.id,
@@ -1283,8 +1156,6 @@ impl Plugins {
         let bands = eq_ui::bands(plugin);
         let enabled = plugin.flag(selected.enabled());
 
-        // Every section says what it is and where it sits, so choosing one to
-        // work on does not mean remembering which band was which.
         let sections = Section::all(plugin).map(|section| {
             let onclick = link.callback(move |_: MouseEvent| Msg::SelectSection(section));
 
@@ -1323,15 +1194,11 @@ impl Plugins {
                     </button>
                 })
             }
-            // A pass filter is part of what an equalizer is rather than
-            // something it was given, so it is bypassed rather than removed.
             Section::HighPass | Section::LowPass => None,
         };
 
         let ontoggle = link.callback(move |_: MouseEvent| Msg::ToggleSection(id, selected));
 
-        // Inside a section's own panel the leading part of a key only repeats
-        // what the panel is titled, so `band[2].freq` reads as `Freq`.
         let controls = selected.params().into_iter().map(|index| {
             let param = eq_ui::param(index);
             let name = param.key.rsplit('.').next().unwrap_or(param.key);
@@ -1340,8 +1207,6 @@ impl Plugins {
 
         let output = eq_ui::param(eq::OUTPUT_GAIN);
 
-        // Delete is not bound here: it is caught on the document, so that it
-        // removes the selected band whatever happens to hold focus.
         html! {
             <div class="plugin-equalizer">
                 <EqPlot
@@ -1391,10 +1256,6 @@ impl Plugins {
         let current = plugin.sidechain;
         let link = ctx.link();
 
-        // A plugin cannot key off the strip it is running on, so that port is
-        // not offered: a control whose every use is silently undone reads as
-        // broken, and the entry means nothing anyway: detecting off its own
-        // input is what "none" already is.
         let own = match host {
             ChainHost::Port { id } => id,
             ChainHost::Bus { .. } => PortId::EMPTY,
@@ -1411,22 +1272,13 @@ impl Plugins {
 
         let chosen = sources.iter().find(|p| p.id == current.port);
 
-        // A source that has gone away is still what this plugin is wired to, so
-        // the press says so rather than quietly reading as "none" and inviting
-        // the wiring to be re-done against a port that may well come back.
         let (label, style) = match (current.is_keyed(), chosen) {
             (false, _) => (self.l10n.text("fx-sidechain-none"), Style::default()),
             (true, Some(port)) => (AttrValue::from(port.name.clone()), port.style),
             (true, None) => (self.l10n.text("fx-sidechain-missing"), Style::default()),
         };
 
-        // Changing the source keeps the point it is tapped at, and vice versa:
-        // they are two halves of one link, and re-picking a port is not a
-        // statement about where on it the key is taken.
         let option = |port_id: PortId, name: AttrValue, style: Style, active: bool| {
-            // Marked rather than merely uncoloured: "its own input" is the
-            // absence of a source, so it stays an ordinary button even if a
-            // default colour ever appears behind it.
             let keyed = !port_id.is_empty();
             let link_to = Sidechain::new(port_id, current.insertion, current.channels);
             let onclick = link.callback(move |_: MouseEvent| Msg::SetSidechain(id, link_to));
@@ -1451,8 +1303,6 @@ impl Plugins {
             }
         };
 
-        // Its own input comes first and carries no colour, because it is the
-        // absence of a source rather than one of them.
         let none = option(
             PortId::EMPTY,
             self.l10n.text("fx-sidechain-none"),
@@ -1472,10 +1322,6 @@ impl Plugins {
             })
             .collect::<Vec<_>>();
 
-        // Where on the source the key is taken, only once there is a source.
-        // `TapSelect`, as a tap point is everywhere it is a setting: a run of the
-        // four points beneath a port list read as part of picking a source rather
-        // than as its own answer.
         let taps = current.is_keyed().then(|| {
             let on_change = link.callback(move |insertion| Msg::SetSidechainTap(id, insertion));
 
@@ -1505,9 +1351,6 @@ impl Plugins {
                     onclick={link.callback(|_: MouseEvent| Msg::ToggleSidechain(true))}
                 >
                     <span class="fill">{label}</span>
-                    // The point as the picture every other tap point is drawn as:
-                    // spelled out, the words leave no room for the source's own name
-                    // beside them.
                     if current.is_keyed() {
                         {tap_glyph(current.insertion)}
                     }
@@ -1543,8 +1386,6 @@ impl Plugins {
         };
 
         let onclick = ctx.link().callback(move |event: MouseEvent| {
-            // The row is a `<label>` that resets on a double-click, and a press
-            // in here is not a press on the parameter it stands beside.
             event.stop_propagation();
             Msg::SetParam(id, param, f32::from(u8::from(!on)))
         });
@@ -1555,10 +1396,6 @@ impl Plugins {
                 class={classes!("chip", "plugin-param-gate", on.then_some("selected"))}
                 aria-pressed={on.to_string()}
                 data-test="plugin-gate"
-                // Its own address, being its own parameter: a menu walks up to the
-                // nearest thing that says what a control is. Parsed, since a plugin's
-                // key is text in its descriptor and an address holds a `ConfigKey`,
-                // so an unknown field carries no address rather than a half-read one.
                 data-control={param
                     .key
                     .parse()
@@ -1575,13 +1412,6 @@ impl Plugins {
     /// **The blue strip under one parameter's travel**, saying how much of it a
     /// MIDI mapping reaches. Draws nothing where nothing is mapped, which is
     /// almost everywhere; see [`RangeStrip`].
-    ///
-    /// The travel here is the *slider's* rather than the parameter's own, since
-    /// that is what a mapping moves: a parameter logarithmic in the middle is
-    /// swept in slider positions, and a range in the parameter's unit would not
-    /// be a straight strip.
-    /// The address one parameter answers to, which is what a fader needs to draw
-    /// its range strip and to know whether it is the control being learned.
     fn param_address(
         &self,
         ctx: &Context<Self>,
@@ -1619,8 +1449,6 @@ impl Plugins {
         let link = ctx.link();
         let value = plugin.value(param);
 
-        // What the row *reads*, which is the parameter's own value until
-        // something on the row has taken it over.
         let shown = extra.taken.unwrap_or(value);
         let taken = extra.taken.is_some();
         let onreset = link.callback(move |event: MouseEvent| {
@@ -1628,32 +1456,15 @@ impl Plugins {
             Msg::SetParam(id, param, param.default)
         });
 
-        // **A sweeping parameter says what it is.** The travel is a control like
-        // any other, so it can be learned from the editor rather than only from
-        // a surface cell -- and saying so is also what lets the blue strip find
-        // the mappings that move it. Parsed, since a plugin's key is text in its
-        // descriptor and an address holds a `ConfigKey`, so an unknown field
-        // carries no address rather than a half-read one.
         let body = match param.unit {
             Unit::Bool => {
                 let onchange = link
                     .callback(move |on: bool| Msg::SetParam(id, param, if on { 1.0 } else { 0.0 }));
 
-                // Unnamed, the row it stands in being the name; see `Switch::check`.
-                // A component rather than the browser's own checkbox, which was drawn
-                // in whatever shape the platform chose and had no `data-test` for the
-                // suite to find it by.
                 html! {
                     <Switch check=true on={value >= 0.5} test={param.key} {onchange} />
                 }
             }
-            // **A closed set of named answers is a `Select`.** It cycled on
-            // click, which showed the current answer and hid every other one:
-            // there was no way to see what a parameter could be, or to reach a
-            // particular one except by pressing until it came round. `Switch`'s
-            // own doc-comment states the rule -- "a named choice is
-            // `components::Select`, whether there are two of them or five" --
-            // and this was the last control on the desk not keeping it.
             Unit::Choice(names) => {
                 let selected = value.round().max(0.0) as usize;
 
@@ -1674,12 +1485,7 @@ impl Plugins {
                         })} />
                 }
             }
-            // A count is small and whole, so its control counts rather than
-            // sweeps: every position on it is a number of things.
             Unit::Count => {
-                // The fader carries its own wheel, keyboard and range strip, so
-                // all that is left here is what a count *is*: whole steps between
-                // the parameter's own ends.
                 let count = value.round();
 
                 html! {
@@ -1697,10 +1503,6 @@ impl Plugins {
                 }
             }
             _ => {
-                // In slider positions rather than in the parameter's own unit, so
-                // a notch is the same fraction of the travel at either end of a
-                // control that is logarithmic in the middle of it. The fader is
-                // handed the notch and does the nudging itself.
                 let position = to_slider(param, value);
 
                 html! {
@@ -1720,27 +1522,10 @@ impl Plugins {
             }
         };
 
-        // Beside the control and inside its cell, so the row keeps the three
-        // columns every other row has: `.plugin-params` is one grid and a fourth
-        // cell on one line of it would move that line's reading out of the
-        // column the rest are read down.
-        // **The press gets a column of its own**, empty on every row that has no
-        // press. It shared the control's cell, so the ratio row's fader was
-        // shorter than every other row's by the width of the chip -- reported as
-        // the ratio being squeezed.
-        //
-        // A fourth column answers both costs the sharing was avoiding. Nothing's
-        // reading moves out of the column the rest are read down, because every
-        // row has four cells and the value is the third in all of them; and no
-        // row grows to two lines, because the press is beside the control rather
-        // than under it.
         let beside = html! {
             <span class="plugin-param-beside">{extra.beside}</span>
         };
 
-        // A cycle button already reads as its own value, so the reading beside
-        // it would only say the same thing twice. The cell stays, empty, to
-        // keep every row's control the same width as the rows around it.
         let cycling = matches!(param.unit, Unit::Choice(..));
 
         let reading = html! {
@@ -1754,12 +1539,6 @@ impl Plugins {
             </>
         };
 
-        // A `<label>` forwards a click anywhere on it to its control, so a row that
-        // cycles is a plain row and resets from its own control. The address is on
-        // the row rather than the input, since a right-click lands wherever the
-        // pointer is and the menu walks up. A key a `ConfigKey` cannot read carries
-        // nothing and is not right-clickable, which cannot happen for a shipped
-        // plugin.
         let address = param.key.parse().ok().map(|key| {
             ControlAddress::Param {
                 host: ctx.props().host,

@@ -54,9 +54,6 @@ pub(crate) fn plugin_picker(props: &Props) -> Html {
         <ContextMenu
             icon="plus"
             class="plugin-picker"
-            // A prompt rather than a label: `ContextMenu` draws the header only
-            // when it has one, and appends a question mark to a label. This is
-            // a heading over a list, not a question with an answer.
             prompt={props.l10n.msg(
                 "fx-add-title",
                 &args([("side", props.insertion.label())]),

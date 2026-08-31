@@ -158,10 +158,6 @@ impl SurfaceConfig {
 
         let mut cell = Cell::new(address, 0, 0);
 
-        // Never taller than the surface it is landing on. A control arriving at
-        // the size its kind is worth is worth less than a surface that grew rows
-        // nobody asked for to hold it — and on a two-row surface a fader two
-        // rows tall is what was asked for anyway.
         cell.h = cell.h.min(self.rows());
 
         let (col, row) = self.place(&cell);
@@ -170,12 +166,6 @@ impl SurfaceConfig {
 
         let mut next = self.clone();
 
-        // The stated number follows the surface down, but only where there was
-        // nowhere to put this control without rows that did not exist: it is a
-        // choice now, and one quietly disagreeing with what is drawn is a
-        // setting nobody could trust — while one raised by a control landing in
-        // a row something else was already hanging in would be a number nobody
-        // asked for either.
         if row + cell.h > self.rows() {
             next.rows = row + cell.h;
         }
@@ -290,9 +280,6 @@ impl SurfaceConfig {
             name: self.name.clone(),
             color: self.color,
             columns: self.columns,
-            // What was *asked for*, never `rows()`: writing back the number the
-            // contents forced would make the next control added the reason the
-            // surface can never be short again.
             rows: self.rows,
             cells: self
                 .cells
@@ -320,10 +307,6 @@ impl SurfaceConfig {
                 .into_iter()
                 .filter_map(|cell| {
                     Some(Cell {
-                        // A control this build has no name for takes its cell
-                        // with it, because there is nothing left to draw. A
-                        // *widget* it has no name for does not: the control is
-                        // still there, and it falls back to its own default.
                         address: cell.address.parse().ok()?,
                         col: cell.col.min(MAX_SPAN),
                         row: cell.row,
@@ -378,9 +361,6 @@ struct StoredSurface {
     cells: Vec<StoredCell>,
 }
 
-// `PartialEq` because the surface's own `cells` field is skipped when it is the
-// default, and `is_default` compares — one predicate for every field, which is
-// what stops a field being spelled with the wrong one and quietly written.
 #[derive(Debug, PartialEq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 struct StoredCell {
@@ -404,9 +384,6 @@ pub(crate) struct SurfaceConfigs {
 }
 
 impl SurfaceConfigs {
-    // There is no one key these are stored under: each surface is
-    // `surface[<id>]`, and `api::surface_key` is where that is spelled.
-
     /// Per session, for the reason a mixer's arrangement is: what somebody has
     /// put in front of themselves is the whole of what a session is for.
     pub(crate) const SCOPE: api::ConfigScope = api::ConfigScope::Session;
@@ -681,12 +658,8 @@ mod tests {
             "a colour nobody chose was written down: {json}"
         );
 
-        // Distinct from `EMPTY`, which is what the row holds: an identifier with
-        // no colour against it still draws as something.
         assert_ne!(api::Style::seeded(id().get()).color, api::Color::EMPTY);
 
-        // And it is the identifier's, not the position's: two surfaces made one
-        // after the other are the case the whole colour exists for.
         assert_ne!(
             api::Style::seeded(id().get()).color,
             api::Style::seeded(SurfaceId::new(0x20).get()).color
@@ -769,7 +742,6 @@ mod tests {
         assert_eq!(config.cells.len(), 2);
         assert_eq!(config.cells[0].address, gain(1));
         assert_eq!(config.cells[1].widget, None);
-        // Not the stored word, but the control's own answer.
         assert_eq!(config.cells[1].widget(), Widget::Toggle);
     }
 
@@ -805,18 +777,13 @@ mod tests {
             .with_control(gain(1))
             .with_control(gain(2));
 
-        // Onto its neighbour: refused.
         assert_eq!(config.moved(0, 1, 0), config);
 
-        // Onto free ground: taken.
         let moved = config.moved(0, 3, 2);
         assert_eq!((moved.cells[0].col, moved.cells[0].row), (3, 2));
 
-        // A cell may always be moved to where it already is.
         assert_eq!(config.moved(0, 0, 0), config);
 
-        // Below the last row is as refused as on top of a neighbour: what is
-        // drawn is the whole of what can be dropped into.
         assert_eq!(config.moved(0, 0, DEFAULT_ROWS), config);
     }
 
@@ -826,15 +793,10 @@ mod tests {
     fn a_resize_is_bounded_by_the_grid_and_its_neighbours() {
         let config = SurfaceConfig::default().with_control(gain(1));
 
-        // Two squares by two — a fader wants the height where the knobs beside
-        // it want one square, which is the whole reason a cell is resized.
         assert_eq!(config.resized(0, 2, 2).cells[0].w, 2);
         assert_eq!(config.resized(0, 2, 2).cells[0].h, 2);
-        // Wider than the surface has columns.
         assert_eq!(config.resized(0, DEFAULT_COLUMNS + 1, 1), config);
-        // Taller than it has rows.
         assert_eq!(config.resized(0, 1, DEFAULT_ROWS + 1), config);
-        // Never smaller than one square.
         assert_eq!(config.resized(0, 0, 0).cells[0].w, 1);
     }
 
@@ -846,9 +808,6 @@ mod tests {
 
         assert_eq!(config.rows(), 2);
 
-        // A cell hanging below the stated rows holds the surface open — and the
-        // number asked for is still the number asked for, which is what the
-        // picker is lit from.
         let hanging = SurfaceConfig::default()
             .with_control(mute(1))
             .moved(0, 0, 3)
@@ -857,7 +816,6 @@ mod tests {
         assert_eq!(hanging.rows, 2);
         assert_eq!(hanging.rows(), 4);
 
-        // Obeyed again the moment that cell comes back up.
         assert_eq!(hanging.moved(0, 0, 1).rows(), 2);
     }
 
@@ -885,16 +843,11 @@ mod tests {
             config = config.with_control(mute(port + 1));
         }
 
-        // Every square of the starting grid is taken, so the next one is the
-        // first of a row that did not exist a moment ago.
         assert_eq!(
             config.place(&Cell::new(mute(0), 0, 0)),
             (0, squares / DEFAULT_COLUMNS)
         );
 
-        // And the stated number follows it down, because that number is a
-        // choice now: one quietly disagreeing with what is drawn would be a
-        // setting nobody could trust.
         let grown = config.with_control(mute(squares as u64 + 1));
         assert_eq!(grown.rows, DEFAULT_ROWS + 1);
     }
@@ -912,13 +865,8 @@ mod tests {
         assert_eq!((config.cells[0].w, config.cells[0].h), (1, 2));
         assert_eq!((config.cells[1].w, config.cells[1].h), (1, 1));
 
-        // And it is *placed* as the rectangle it is: the switch beside it takes
-        // the next column rather than the square below, which is half of what
-        // the fader is standing on.
         assert_eq!((config.cells[1].col, config.cells[1].row), (1, 0));
 
-        // Never taller than the surface it lands on, which would be a surface
-        // growing rows nobody asked for to hold one control.
         let short = SurfaceConfig::default().with_rows(1).with_control(gain(1));
 
         assert_eq!(short.cells[0].h, 1);

@@ -80,7 +80,6 @@ impl Component for SessionConfig {
     }
 
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
-        // Nothing typed against one session carries over to another.
         if ctx.props().session_id != old.session_id {
             self.name = None;
             self.arm_remove = false;
@@ -92,7 +91,6 @@ impl Component for SessionConfig {
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::Changed => {
-                // Let go of the typed name once the server is showing it.
                 if self.name.is_some() && self.name == self.name_of(ctx) {
                     self.name = None;
                 }
@@ -109,8 +107,6 @@ impl Component for SessionConfig {
             }
             Msg::EditName(name) => {
                 self.name = Some(name);
-                // Uncontrolled while it is being typed in; redrawing it would
-                // only move the caret.
                 false
             }
             Msg::CommitName => {
@@ -121,8 +117,6 @@ impl Component for SessionConfig {
                 false
             }
             Msg::ResetName => {
-                // Redrawn, where a keystroke is not: nothing is typing into the
-                // field, and it has to show the name going out of it.
                 self.name = Some(String::new());
                 self.set_config(ctx, ConfigField::Name, String::new());
                 true
@@ -135,8 +129,6 @@ impl Component for SessionConfig {
                 self.set_config(ctx, ConfigField::TextColor, color.to_string());
                 false
             }
-            // A drawn colour is a pair: the ink is only right for the background
-            // it was drawn with, so both halves are written together.
             Msg::SetStyle(style) => {
                 self.set_config(ctx, ConfigField::Color, style.color.to_string());
                 self.set_config(ctx, ConfigField::TextColor, style.text_color.to_string());
@@ -152,11 +144,6 @@ impl Component for SessionConfig {
 
                 self.global.remove_session(session_id);
 
-                // Deleting from here is done with the window, exactly as it is
-                // in the edit window: what it would otherwise leave behind is an
-                // empty panel saying to press a cog. Whoever is in the session,
-                // possibly including us, is moved to the default one by the
-                // server, so there is nothing else to do here.
                 self.open_windows.close(WindowKind::Session);
                 false
             }
@@ -193,10 +180,6 @@ impl Component for SessionConfig {
 
         html! {
             <div class="form">
-                // What holds for a session as a whole rather than for any one
-                // field. Inside the form and spanning it, where every other
-                // form-wide note in the application sits: the titlebar the
-                // dialog's title became has nowhere to hang one.
                 <Note
                     text={self.l10n.text("session-hint")}
                     detail={self.l10n.text("session-hint-detail")}
@@ -206,9 +189,6 @@ impl Component for SessionConfig {
 
                 <div class="form-field">
                     <label class="form-label">{self.l10n.text("config-name")}</label>
-                    // A session nobody has named is called *Unnamed* wherever it
-                    // is picked from, so the field says so as a placeholder and
-                    // the button beside it is the way back to it.
                     <TextInput
                         test="session-name"
                         placeholder={self.l10n.text("session-unnamed")}
@@ -244,9 +224,6 @@ impl Component for SessionConfig {
                         title={self.l10n.text("session-text-colour-title")} />
                 </div>
 
-                // Who else is in here. A session is the one thing in livemix
-                // that other people can be inside of, so the window that
-                // configures one says how many are.
                 <div class="form-field">
                     <label class="form-label">
                         {self.l10n.text("session-people-label")}

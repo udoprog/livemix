@@ -1,25 +1,10 @@
 @use 'variables' as *;
 
-// The same two-column arrangement the effects window uses, and for the same
-// reason: what is being chosen stays on screen beside what is being changed.
-// The rail is narrower than the chain's, because a page name is a word where a
-// chain slot is a whole control.
 .settings-window {
     display: grid;
     grid-template-columns: minmax(8rem, 11rem) minmax(0, 1fr);
     gap: $padding-lg;
-    // No ceiling on the width. A window is given its width by the manager (a
-    // dock's share of the viewport, or a floating window's own stored box), so
-    // nothing here is ever sized by what it holds, and a maximum only leaves the
-    // page narrower than the room it was handed. That was invisible for as long
-    // as every page was prose and a form of short controls; the raw page is a
-    // table of stored payloads, and it is the one that notices.
     min-width: 0;
-    // The rail belongs to the window, not to the page: it stays put while the
-    // page moves under it. That only holds if this is given the whole of the box
-    // it is in: grown past it, the window body scrolls instead and takes the
-    // rail away with everything else, which is exactly what a rail is for not
-    // doing.
     grid-template-rows: minmax(0, 1fr);
     height: 100%;
     min-height: 0;
@@ -31,73 +16,36 @@
     gap: $padding-sm;
     min-width: 0;
     min-height: 0;
-    // More pages than the window is tall is the rail's problem to scroll, not
-    // the page's.
     overflow: auto;
     list-style: none;
 
-    // The shared `.tab` marks the selected one underneath, which is right for a
-    // row and wrong for a column: down the side of a page, the edge facing it is
-    // the one that says which page it is, the same way a chain slot is marked
-    // on the side of the fader it sits on.
     .tab {
         width: 100%;
     }
 }
 
-// The one thing here that scrolls.
 .settings-page {
     min-width: 0;
     min-height: 0;
     overflow: auto;
 }
 
-// Too narrow to hold a page beside the rail, so the rail becomes a row across
-// the top, the same shape as the window tabs, and read the same way. A page
-// squeezed into what is left of a narrow window is a page that cannot be read
-// at all, which is worse than a row of tabs costing it a little height.
-//
-// Set by the component, from a measurement of this window. Not a container
-// query: `container-type` would make this a containing block for the
-// `position: fixed` menus inside it, and a query cannot restyle the container
-// whose columns are the thing that has to change.
 .settings-window.settings-narrow {
     grid-template-columns: minmax(0, 1fr);
-    // The rail takes what it needs at the top and the page takes the rest, so
-    // the tabs stay on screen however far down the page is read.
     grid-template-rows: auto minmax(0, 1fr);
 
     .settings-tabs {
         flex-direction: row;
         flex-wrap: wrap;
-        // A row of five is a row; nothing here needs to scroll on its own.
         overflow: visible;
 
-        // Back to what a tab is everywhere else: sized by its own name and
-        // marked underneath, since the page is now below it rather than beside.
         .tab {
             width: auto;
         }
     }
 
-    // **And a form stacks, for the reason the rail moved.** A form is a label
-    // column as wide as its widest label against whatever is left, which in a
-    // side dock is a control column narrower than the control: the UDP switch
-    // read `nable UD`, this machine's key came down in seven-character shreds,
-    // and a device's role button said `ur`. A page squeezed into what is left
-    // of a narrow window is a page that cannot be read at all.
-    //
-    // The principle is `.form-reading-row`'s, one file over and settled long
-    // before this: *a narrow page puts the button under the path rather than
-    // cutting the path to fit it*. This is that applied to the form itself
-    // rather than to the one row somebody noticed it on.
     .form {
         grid-template-columns: minmax(0, 1fr);
-        // Tighter between a label and its own control than between one field
-        // and the next, which is what stacking costs and what keeps a column of
-        // them readable as fields rather than as a list of alternating lines.
-        // The wide form has no such problem: there, two halves of a field are
-        // side by side and the gap between rows *is* the gap between fields.
         row-gap: $padding-xs;
     }
 
@@ -110,21 +58,12 @@
     }
 }
 
-// A value the page reports rather than sets: where livemix actually resolved
-// something to, beside the field that chooses it. Drawn as text rather than as
-// a disabled input, because a control that cannot be worked is a control that
-// asks to be tried.
 .form-reading {
     font-family: $monospace-font;
     word-break: break-all;
     opacity: 0.85;
 }
 
-// A reading with the one thing that can be done about it beside it: the log
-// directory and the button that opens it. Wrapping rather than shrinking the
-// path, because a path is the half worth reading whole and a button carries its
-// own label — a narrow page puts the button under the path rather than cutting
-// the path to fit it.
 .form-reading-row {
     display: flex;
     flex-wrap: wrap;
@@ -136,17 +75,6 @@
     }
 }
 
-// Where one link to another livemix stands, drawn wherever a peer is named.
-//
-// **One rule for every place it appears**, which is the whole argument for there
-// being one state: a matrix that coloured a peer live while the settings page
-// knew it was down would be a mixer lying about where the signal is going, and
-// the surest way to prevent that is for both to be reading this.
-//
-// Four states and three colours, because two of them mean the same thing to the
-// eye and different things to the person: `Down` comes back on its own and wants
-// no attention, and `Refused` never will and wants some. So the second is the
-// desk's warning colour and the first is merely dim.
 .peer-state {
     flex: 0 0 auto;
     font-size: $font-size-sm;
@@ -160,9 +88,6 @@
         color: $warning-color;
     }
 
-    // The same warning colour as `Refused`, and for the same reason: a link
-    // losing signal will not stop on its own, and what it wants is somebody
-    // looking at it. Not the danger colour, because the link is still carrying.
     &.faulted {
         color: $warning-color;
     }

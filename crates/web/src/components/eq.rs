@@ -82,9 +82,6 @@ impl Section {
 
     /// What this section is, and where: `Bell at 800 Hz`.
     pub(crate) fn title(self, plugin: &Plugin, l10n: &L10n) -> String {
-        // A band's shape is named by the descriptor, which is the same table the
-        // audio engine works from: a term of art rather than a phrase, and the
-        // one thing here that is not translated.
         let kind = match self {
             Section::HighPass => l10n.text("eq-highpass"),
             Section::LowPass => l10n.text("eq-lowpass"),
@@ -271,10 +268,6 @@ impl Component for EqPlot {
 
                 let freq = clamp(param(drag.section.freq()), freq as f32);
 
-                // Whatever the plot shows can be dragged to: the level under the
-                // pointer is the level the band is set to, right down to the
-                // bottom of the axis. Only what the parameter itself cannot hold
-                // is taken off.
                 let gain = drag
                     .section
                     .gain()
@@ -284,8 +277,6 @@ impl Component for EqPlot {
                     return false;
                 }
 
-                // A press which became a drag must not combine with the next
-                // click into an accidental toggle.
                 self.last_press = None;
                 self.drag = Some(Drag { freq, gain, ..drag });
 
@@ -297,9 +288,6 @@ impl Component for EqPlot {
 
                 true
             }
-            // Resolved against the model's own Q rather than against a value the
-            // press carried: the wheel is a movement from wherever the band is,
-            // and only the model knows that.
             Msg::Resonance(section, steps) => {
                 let index = section.q();
                 let desc = param(index);
@@ -312,9 +300,6 @@ impl Component for EqPlot {
                     return false;
                 }
 
-                // The section being worked on follows the hand, exactly as it
-                // does for a press: a band whose width is being set is the band
-                // whose controls should be under the plot.
                 ctx.props().onselect.emit(section);
                 ctx.props().onresonate.emit(Resonate { section, q });
                 false
@@ -362,20 +347,9 @@ impl Component for EqPlot {
             <div {class}>
                 <crate::components::rta::Rta
                     target={Some(props.target)}
-                    // The target is this equalizer itself (see [`Props::target`]),
-                    // and a plugin has one output, so there is no point to
-                    // choose between. `SampleTarget::tap` is what both ends of
-                    // the wire agree that resolves to.
                     insertion={Insertion::Unknown}
                     equalizers={vec![props.plugin.clone()]}
                     sample_rate={props.rate}
-                    // The plot covers the whole of the gain a band can be
-                    // dialled to and no more, so every value a handle can be
-                    // dragged to is somewhere on it and none of the height goes
-                    // to gains it cannot reach. Symmetric, because the range is:
-                    // a cut is drawn as far from unity as the boost that matches
-                    // it. The spectrum behind keeps its own range; see the
-                    // analyzer's `floor_db`.
                     ceiling_db={f64::from(eq::MAX_GAIN_DB)}
                     floor_db={Some(f64::from(-eq::MIN_GAIN_DB))}
                     overlay={Some(overlay)}
@@ -413,8 +387,6 @@ fn handles(
 ) -> Html {
     let dots = Section::all(plugin)
         .map(|section| {
-            // A handle being dragged is drawn where the pointer has put it,
-            // rather than where the last broadcast said it was.
             let held = drag.filter(|drag| drag.section == section);
 
             let freq = match held {
@@ -433,14 +405,10 @@ fn handles(
 
             let enabled = plugin.flag(section.enabled());
             let onpointerdown = link.callback(move |e: PointerEvent| {
-                // Preventing the native pointer action also prevents its focus
-                // behavior, so focus the handle explicitly before doing so.
                 if let Some(handle) = e.target_dyn_into::<HtmlElement>() {
                     _ = handle.focus();
                 }
 
-                // Otherwise the browser starts a selection or a native drag out
-                // of the gesture.
                 e.prevent_default();
 
                 Msg::Press(section, e.time_stamp(), e.client_x(), e.client_y())
@@ -448,12 +416,6 @@ fn handles(
             let onfocus = link.callback(move |_: FocusEvent| Msg::Focus(section));
             let ondblclick = Callback::from(|event: MouseEvent| event.stop_propagation());
 
-            // **The third dimension of a band, on the gesture that has nowhere
-            // else to go.** A handle is dragged across frequency and up and down
-            // gain, which is both axes the plot has; how sharp it is had to be
-            // dialled in the panel underneath. `Notch` consumes the event
-            // whenever it answers it, so the panel behind does not scroll out
-            // from under the hand setting it.
             let onwheel = link.batch_callback(move |e: WheelEvent| {
                 Some(Msg::Resonance(section, Q_NOTCH.steps(&e)?))
             });
@@ -482,9 +444,6 @@ fn handles(
         })
         .collect::<Html>();
 
-    // While a handle is held, one surface over the whole plot takes the pointer.
-    // The gesture then continues wherever it goes, and cannot be interrupted by
-    // whatever it happens to pass over on the way.
     let shield = drag.is_some().then(|| {
         let view = *view;
 
@@ -607,12 +566,9 @@ mod tests {
             "a band's handle is dragged in two directions"
         );
 
-        // A pass filter's slope is among its controls; that it was not is the
-        // reason a low-pass could only ever be 12 dB/octave.
         assert!(Section::LowPass.params().contains(&eq::LOWPASS_SLOPE));
         assert_eq!(param(eq::LOWPASS_SLOPE).key, "lowpass.slope");
 
-        // A section never offers its own enable toggle as a control.
         for section in [Section::HighPass, Section::LowPass, Section::Band(0)] {
             assert!(!section.params().contains(&section.enabled()));
         }

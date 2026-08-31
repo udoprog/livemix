@@ -23,12 +23,6 @@ pub(crate) fn setting(
     };
 
     html! {
-        // Named by its own message key, which is what the row *is* — the same
-        // naming `settings-tab-{name}` already uses, and the only thing on a
-        // settings row that does not change with the language it is read in.
-        // Prefixed, because a row and the one control in it are two elements:
-        // several controls already carry their setting's name, and a row
-        // answering to it as well is one selector matching both.
         <div class="form-field" data-test={format!("setting-{label}")} {title} {ondblclick}>
             <label class="form-label">
                 {l10n.text(label)}

@@ -2,20 +2,11 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// A knob whose angle is its value.
-//
-// The dial is drawn rather than imaged: a conic gradient fills the arc from the
-// detent to where the pointer stands, so the amount of colour on the ring is the
-// size of the correction being made, the same thing a meter's height says, and
-// legible at the same glance.
 .rotary {
     position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
-    // Centred, so a knob given more room than it needs stands in the middle of
-    // it rather than at the top. On a strip the box is the knob's own size and
-    // there is nothing to centre.
     justify-content: center;
     gap: $text-gap-xs;
     padding: $padding-sm $padding-xs;
@@ -24,15 +15,8 @@
     user-select: none;
     touch-action: none;
 
-    // How big the dial is drawn, and the whole of how big the knob is: every
-    // part of it is a share of this. The size a knob is drawn at on a strip,
-    // which is where most of them are; a knob filling a box overwrites it with
-    // what it measured (`Rotary`'s `fill`).
     --rotary-size: 1.9em;
 
-    // The colour a knob lights up in. Green while the correction is one nobody
-    // would question, amber where it is worth noticing, red at the point where
-    // the knob has nearly nothing left to give.
     --rotary-color: #{$success-color};
 
     &.rotary-warn {
@@ -50,15 +34,6 @@
     }
 }
 
-// A knob that takes the box it is in rather than the size a knob is drawn at on
-// a strip; see `Rotary`'s `fill`.
-//
-// **This rule is what makes the measurement honest.** The box has to be one the
-// parent decides, or the knob would be measuring its own dial coming back: every
-// other knob in the application stands in a box sized by what is in it — two of
-// them sharing a strip's width, one beside a run of buttons in a lane's head —
-// and growing into one of those is a knob chasing itself. Here the cell is a
-// size somebody chose, and this says so.
 .rotary-fill {
     flex: 1 1 auto;
     width: 100%;
@@ -66,16 +41,6 @@
     min-height: 0;
 }
 
-// Sized as artwork rather than as a control, like the fader it sits above: what
-// a knob is read by is the angle of its pointer against the arc behind it, and
-// two of them share the width of a 64px strip. A dial at a control's height
-// would leave the pair of them with nothing between and push the fader down.
-//
-// One number for both axes, because a dial is a circle: see `--rotary-size`.
-// A dial is a circle, so it never becomes an ellipse: the height is taken from
-// the ratio rather than stated, which is what makes a box too narrow for the
-// knob clamp *both* axes. Stated twice, the width would clamp and the height
-// would not — which is the one way a knob can come out looking broken.
 .rotary-dial {
     position: relative;
     flex: 0 0 auto;
@@ -86,21 +51,9 @@
     border-radius: 50%;
 }
 
-// **The dial's own face, on a layer with nothing under it.**
-//
-// The gradients and the fade were on `.rotary-dial` itself, and an `opacity`
-// below one makes a compositing group: nothing inside can be drawn brighter than
-// the group. The range ring lives inside the dial -- which is what makes it
-// square, the dial being the only square box here -- so it faded with the knob,
-// and so did the yellow ring that says a range is being edited. Blue on this
-// desk means the desk is telling you something, and it should not dim because a
-// knob happens to be sitting at its detent.
-//
-// Taking the ring *out* of the dial would fix the fade and bring back the
-// ellipse, the rotary around it being a column. So the fade moves instead, onto
-// a layer that has no descendants to take with it. A positioned `::before` is
-// first in tree order, so it paints under the pointer and the ring without a
-// `z-index`, and the dial is left an ordinary opaque box that traps nothing.
+// The face is on a pseudo-element because opacity below one makes a
+// compositing group: with the fade on .rotary-dial itself, the range ring
+// mounted inside it could not draw brighter than the knob.
 .rotary-dial::before {
     content: '';
     position: absolute;
@@ -122,26 +75,15 @@
             $sunken-deep-color 315deg
         );
 
-    // The ring is only as bright as the knob is far from its detent, so a
-    // centred knob is a plain dial and a maxed one glows.
     opacity: calc(0.45 + (var(--rotary-level, 0) * 0.55));
 }
 
-// The line that says where the knob is pointing. Rotated about the dial's
-// centre, so the angle is the whole of what it reports.
-//
-// **Everything about it is a share of the dial**, so a knob drawn four times the
-// size is the same drawing four times the size rather than the same hairline on
-// a bigger circle. The two percentage widths resolve against the dial, which is
-// square, so they are the same fraction the height ones are.
 .rotary-pointer {
     position: absolute;
     left: 50%;
     top: 12%;
     width: 9%;
     height: 34%;
-    // Half its own width, and a percentage margin resolves against the
-    // containing block's width — which is the dial, and the dial is square.
     margin-left: -4.5%;
     min-width: 2px;
     border-radius: $border-radius-sm;
@@ -149,11 +91,6 @@
     transform-origin: 50% 147%;
     transform: rotate(var(--rotary-turn, 0deg));
 
-    // **Its own copy of the dial's fade**, now that the dial does not carry one.
-    // The indicator faded because it was inside the opacity; keeping it means
-    // the knob looks exactly as it did and the single thing that changed is that
-    // the range ring no longer dims. `--rotary-level` is set on the dial and
-    // custom properties inherit, so this is the same number the face uses.
     opacity: calc(0.45 + (var(--rotary-level, 0) * 0.55));
 }
 
@@ -164,14 +101,6 @@
     letter-spacing: 0.02em;
 }
 
-// The value while the knob is being read or turned. It sits over the strip
-// rather than in it, the same trick as a context menu, so reading what you are
-// setting never costs the strip a row it has to keep when nobody is setting
-// anything.
-//
-// Shown on hover as well as while turning, because the wheel is a way of setting
-// one of these that has no gesture to hang a readout off: the pointer is over
-// the knob or the wheel would have gone somewhere else.
 .rotary-bubble {
     position: absolute;
     left: 50%;
@@ -184,12 +113,6 @@
 
     padding: $padding-xs $padding-sm;
     border-radius: $border-radius;
-    // **An overlay, not a scrim.** What this stands over is the desk — a knob on
-    // a strip, on a surface cell, in a plugin's panel — so it is the same thing
-    // a menu and a bubble are, and takes the same ground. It was `$scrim-color`,
-    // which is black four fifths of the way and belongs to what is dropped over
-    // a *plot*: with `$text-color` on it, a light desk drew a near-black reading
-    // on a near-black chip, so turning a trim knob printed nothing at all.
     background: $overlay-color;
     color: $text-color;
     font-weight: bold;
@@ -197,8 +120,6 @@
     white-space: nowrap;
     pointer-events: none;
 
-    // The edge and the drop a thing put up in front of the work carries, which
-    // is what the ring alone was standing in for.
     @include raised($lifted: true);
 }
 

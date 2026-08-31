@@ -52,15 +52,10 @@ impl Readout {
         match self {
             Readout::TrimDb => format!("{} dB", gain::to_trim_db(knob)),
             Readout::Balance => gain::to_balance_label(knob).to_string(),
-            // Exactly what the strip prints under its own fader, `to_db`
-            // carrying both the precision and the `-∞` at the floor.
             Readout::Gain => format!(
                 "{} dB",
                 gain::to_db(gain::to_gain(knob.max(0) as u32, gain::FADER_STEPS))
             ),
-            // Through `value_at` rather than straight to `from_slider`, so a
-            // parameter counted in whole things reads as the thing it is on
-            // rather than as a thousandth of its travel.
             Readout::Param(desc) => param::format_value(desc, param::value_at(desc, knob)),
         }
     }
@@ -82,7 +77,6 @@ pub(crate) enum Msg {
     Move(PointerEvent),
     Up(PointerEvent),
     Set(i32),
-    /// Grow or shrink this knob's mapped range, about its middle.
     ResizeRange(ControlAddress, (i32, i32), i32),
     Reset,
     SetL10n(L10n),
@@ -114,13 +108,7 @@ pub(crate) struct Props {
 }
 
 pub(crate) struct Rotary {
-    /// Whether this is the control livemix is waiting to learn. Watched here
-    /// rather than handed down, for the reason `Slider` gives.
     learning: bool,
-    /// **Whether this knob's *range* is being edited**, in which case the knob
-    /// itself does not turn: range editing is a mode and the control under it
-    /// goes inert. Watched here for the same reason `learning` is -- the state
-    /// is the desk's and changes without this component's props moving.
     editing: bool,
     global: Global,
     _global_handle: ContextHandle<Global>,
@@ -195,33 +183,19 @@ impl Component for Rotary {
             }
             Msg::LearnChanged => self.reread_learning(ctx),
             Msg::EditingChanged => self.reread_editing(ctx),
-            // **The knob's own range, written straight to the mapping.** It
-            // comes back round through the config topic, so there is nothing
-            // local to keep in step; see `range_strip::resize`, which the ring
-            // calls too so that either path is the same answer.
             Msg::ResizeRange(address, span, steps) => {
                 crate::components::range_strip::resize(&self.global, address, span, steps);
                 false
             }
-            // **Inert while its own range is being edited.** Editing a range is
-            // a mode, and the whole reason it can be a mode is that the control
-            // stops competing for the gesture -- which is what makes the target
-            // the size of the knob rather than the three pixels of a strip
-            // drawn under it. See `components::range_strip`.
             Msg::Down(event) => {
                 if ctx.props().disabled || self.editing {
                     return false;
                 }
 
-                // The gesture follows the pointer wherever it goes, including
-                // off the knob and out of the window: a knob is small and a
-                // full sweep of one is not.
                 if let Some(element) = event.target_dyn_into::<Element>() {
                     _ = element.set_pointer_capture(event.pointer_id());
                 }
 
-                // Otherwise the press begins a text selection or a native drag
-                // of whatever it landed on.
                 event.prevent_default();
 
                 self.drag = Some(Drag {
@@ -240,8 +214,6 @@ impl Component for Rotary {
                 let props = ctx.props();
                 let span = f64::from(props.max - props.min);
 
-                // Up is more, which is the way every knob on a console turns.
-                // Shift is the fine pass over the same travel.
                 let travel = if event.shift_key() {
                     TRAVEL_PX * 4.0
                 } else {
@@ -261,8 +233,6 @@ impl Component for Rotary {
                 self.drag = None;
                 true
             }
-            // The wheel and the double-click go the same way as the drag while
-            // the range is being edited; see `Msg::Down`.
             Msg::Set(value) => {
                 if ctx.props().disabled || self.editing {
                     return false;
@@ -275,8 +245,6 @@ impl Component for Rotary {
                     return false;
                 }
 
-                // A double-click delivers a press first, which has already
-                // taken the knob for a drag that never happened.
                 self.drag = None;
                 self.set(ctx, ctx.props().detent)
             }
@@ -284,10 +252,6 @@ impl Component for Rotary {
                 self.l10n = l10n;
                 true
             }
-            // **The dial is compared, not the box.** An observer reports every
-            // frame a window edge is being dragged, and a surface is a grid of
-            // these; a dial a pixel different is the same dial. Same discipline
-            // as the fader's, and the same reason.
             Msg::Resize(width, height) => {
                 let dial = dial_of(width, height);
 
@@ -304,8 +268,6 @@ impl Component for Rotary {
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
         let moved = self.knob.offer(ctx.props().value);
 
-        // A knob handed a different address is a different control, so what it
-        // says about being learned has to move with it.
         let relearned = ctx.props().address != old.address && self.reread_learning(ctx);
 
         moved || relearned || ctx.props().disabled != old.disabled || ctx.props().class != old.class
@@ -327,27 +289,11 @@ impl Component for Rotary {
         });
 
         let onwheel = {
-            // Two different questions, so two different notches: how far a turn
-            // moves the knob, and how far it opens or closes a range. See
-            // `range_strip::range_notch`.
             let notch = Notch::new(props.step);
             let range_notch = props.address.map(|address| {
                 crate::components::range_strip::range_notch(address, (props.min, props.max))
             });
 
-            // **The knob answers for its own range**, rather than going inert and
-            // hoping the ring gets the event instead.
-            //
-            // Going inert was worse than doing nothing. `Notch::steps` is what
-            // calls `prevent_default`, and returning early never reached it -- so
-            // a wheel over the dial while the range was open was handed straight
-            // back to the browser, the panel scrolled, and the knob went out from
-            // under the pointer. What that reads as is the edit ending and some
-            // other control moving, because by the second turn the pointer is
-            // over one.
-            //
-            // The ring is a child of this element and stops what it catches, so
-            // whichever of the two the browser picks now does the same thing.
             let editing = self.editing;
             let address = props.address;
             let span = (props.min, props.max);
@@ -366,9 +312,6 @@ impl Component for Rotary {
         let turn = turn_of(value, props.min, props.max);
         let level = level_of(value, props.min, props.max, props.detent);
 
-        // The one number a filling knob writes on itself; everything the dial is
-        // drawn from is a share of it, so the drawing follows in one step. The
-        // stylesheet's own value stands until a box has been measured.
         let size = self
             .dial
             .filter(|_| props.fill)
@@ -411,14 +354,6 @@ impl Component for Rotary {
                     <span class="rotary-pointer" />
 
                     if let Some(address) = props.address {
-                        // **Inside the dial, which is the circle it rings.** The
-                        // dial is square by `aspect-ratio` and the rotary around
-                        // it is not -- it is a column holding the dial, the label
-                        // and the bubble -- so a ring inset against the rotary
-                        // took that column's shape and came out an ellipse.
-                        //
-                        // Told the sweep the indicator above uses, so the arc
-                        // marks the positions the knob actually reaches.
                         <RangeStrip
                             {address}
                             min={props.min}
@@ -430,12 +365,6 @@ impl Component for Rotary {
 
                 <span class="rotary-label">{&props.label}</span>
 
-                // The value sits over the strip rather than in it, so reading
-                // it never costs the strip a row it would have to keep forever.
-                // Always rendered, and shown by CSS whenever the knob is under
-                // the pointer or being turned, which covers the wheel, where
-                // there is no gesture to hang it off but the pointer is on the
-                // knob by definition.
                 <span class="rotary-bubble">{readout}</span>
 
             </rotary>
@@ -538,7 +467,6 @@ mod tests {
         assert_eq!(turn_of(-100, -100, 100), -135.0);
         assert_eq!(turn_of(100, -100, 100), 135.0);
 
-        // A knob whose range is a point is drawn rather than dividing by zero.
         assert_eq!(turn_of(5, 5, 5), 0.0);
     }
 

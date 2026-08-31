@@ -127,8 +127,6 @@ impl Component for Inspector {
             wired: None,
         };
 
-        // A window opened *by* a press that named something starts with it
-        // open, rather than one press away from it.
         this.aim(ctx);
         this
     }
@@ -138,10 +136,6 @@ impl Component for Inspector {
             self.aim(ctx);
         }
 
-        // The layout is the session's, so this moves when another screen looking
-        // through it opens a row, and when this window is rebuilt from a stored
-        // arrangement. Adopted rather than reported back: it is already what is
-        // recorded.
         if ctx.props().toggled != old.toggled {
             self.toggled = (*ctx.props().toggled).clone();
         }
@@ -156,9 +150,6 @@ impl Component for Inspector {
 
         self.scroll = false;
 
-        // To the top of the view rather than merely inside it: what was pressed
-        // was a name in another window, and what is wanted is that row and
-        // everything it just opened underneath it.
         if let Some(element) = self.revealed.cast::<Element>() {
             element.scroll_into_view();
         }
@@ -195,9 +186,6 @@ impl Component for Inspector {
                 true
             }
             Msg::Filter(text) => {
-                // An empty field is no rule at all rather than a rule matching
-                // everything, which is the same answer here and a different one
-                // for the press beside it: there is nothing to give a channel.
                 if text.is_empty() {
                     self.rule = None;
                 } else if let Ok(rule) = Rule::parse(&text) {
@@ -206,8 +194,6 @@ impl Component for Inspector {
 
                 self.filter = text;
 
-                // A tick beside a channel says *that rule went there*, so it is
-                // gone the moment the rule is not that rule any more.
                 self.wired = None;
                 true
             }
@@ -229,9 +215,6 @@ impl Component for Inspector {
                     return false;
                 };
 
-                // The very request the matrix's own press sends, so a rule
-                // written here and a link adopted there are one row on the
-                // server and one reconciler settles both.
                 self.global.add_graph_link(port, channel, rule);
                 self.wired = Some((port, channel));
                 true
@@ -251,15 +234,6 @@ impl Component for Inspector {
         let nodes = self.global.graph_nodes().borrow();
         let ports = self.global.graph_ports().borrow();
 
-        // Narrowed to the ports asked for, and to the nodes that own one of
-        // them. A node with nothing in scope is not drawn at all: an empty
-        // device in a list of what a rule matched would read as a match.
-        //
-        // **A node with no ports at all is still a node**, and the window draws
-        // it (`inspector-no-ports`) — so nothing is narrowed until something is
-        // narrowing. What a rule can reach is a *port*, since that is what a
-        // link is made to and what `matched` reads the node's own properties
-        // through, so a device publishing none is one no rule catches.
         let scoped = |node: &GraphNode| {
             if ctx.props().only.is_none() && self.rule.is_none() {
                 return true;
@@ -270,11 +244,6 @@ impl Component for Inspector {
                 .any(|port| port.node == node.id && self.in_scope(ctx, node, port))
         };
 
-        // By what the node is called rather than by id, which is the order the
-        // daemon happened to build the graph in. Two nodes can be called the
-        // same thing, so the id breaks the tie and also puts them side by side,
-        // which is exactly where you want them when working out what tells them
-        // apart.
         let mut listed = nodes
             .values()
             .filter(|node| scoped(node))
@@ -282,19 +251,11 @@ impl Component for Inspector {
         listed.sort_by_key(|node| (node.label(), node.id.get()));
 
         if listed.is_empty() {
-            // Only the window says so. Embedded, the surface around it has
-            // already said that a rule matched nothing, and saying it twice in
-            // two voices is worse than once.
             if ctx.props().only.is_some() {
                 return Html::default();
             }
         }
 
-        // **Which nothing this is.** An empty graph and a rule that caught none
-        // of it are two different answers, and the second one is about something
-        // the reader has just typed: told "nothing is in the graph yet" with
-        // four devices a keystroke away, they would go looking for the fault
-        // anywhere but in the field.
         let rows = if listed.is_empty() {
             let empty = if self.rule.is_some() {
                 "inspector-filter-none"
@@ -310,15 +271,10 @@ impl Component for Inspector {
                 .collect::<Html>()
         };
 
-        // Embedded, it is part of what is around it: no page padding and no
-        // explanation, because the rule above it is the explanation.
         if ctx.props().only.is_some() {
             return html! { <div class="data-table">{rows}</div> };
         }
 
-        // The one thing the window offers about *itself*: whether the keys that
-        // only identify an object to PipeWire are on show. A switch, because it
-        // is on or off; see `components::Switch`.
         let ontoggle = ctx.link().callback(Msg::SetBookkeeping);
 
         html! {
@@ -356,23 +312,8 @@ impl Inspector {
             Msg::Filter(input.value())
         });
 
-        // A field holding something that does not parse says so, exactly as the
-        // rules window's does. Empty is not an error: it is the ordinary state
-        // of a window nobody is narrowing.
         let invalid = !self.filter.is_empty() && Rule::parse(&self.filter).is_err();
 
-        // **Joined to the field, because it is about what is in it.** A rule
-        // tried against every node on the machine at once and found to catch the
-        // right ones is a rule somebody wants to keep, and what keeping one
-        // means is putting it on a channel — so the press is here rather than
-        // in a rules window aimed at a port chosen before the rule was written.
-        //
-        // Inert rather than absent while there is no rule, which is
-        // `ColorInput`'s rule and the lane menu's: a control that comes and goes
-        // as a field is typed into is a row that reflows under the pointer. What
-        // counts as no rule is an *empty* field — text that does not parse
-        // leaves the last rule that did standing, which is what the list is
-        // showing.
         let armed = self.rule.is_some();
 
         let onwire = ctx
@@ -424,10 +365,6 @@ impl Inspector {
             return Html::default();
         };
 
-        // Nothing to hand over is nothing to ask about. It cannot normally
-        // happen — the press that opens this is inert without a rule — but the
-        // field is still live behind the menu, and emptying it while one is up
-        // would otherwise leave a menu whose every row does nothing.
         if self.rule.is_none() {
             return Html::default();
         }
@@ -437,15 +374,6 @@ impl Inspector {
 
         let body = match picking {
             Picking::Strip => {
-                // Both directions, each under its own heading. Which of them a
-                // rule belongs on is the rule's own answer — a livemix input is
-                // wired from the graph's outputs — and a list that guessed would
-                // be hiding half the desk on the strength of a rule naming
-                // something that is not plugged in, which is the case a rule is
-                // *for*.
-                //
-                // Headed in the mixer's own words: a second key spelling
-                // *Inputs* is a second key that can be translated differently.
                 let side = |direction: Direction, heading: &'static str| -> Html {
                     let rows = ports
                         .values()
@@ -453,8 +381,6 @@ impl Inspector {
                         .map(|port| {
                             let (id, channels) = (port.id, port.kind.channels());
 
-                            // A mono port is the whole of itself, so its row
-                            // writes rather than opening a face.
                             let onclick = link.callback(move |_: MouseEvent| {
                                 if channels > 1 {
                                     Msg::Pick(Some(Picking::Side(id)))
@@ -471,8 +397,6 @@ impl Inspector {
                                 }
                             });
 
-                            // A tick where this is where the rule went, and a
-                            // chevron where there is a side still to pick.
                             let mark = if self.wired == Some((id, 0)) {
                                 html! { <span class="icon check" /> }
                             } else if channels > 1 {
@@ -569,12 +493,6 @@ impl Inspector {
             }
         };
 
-        // A noun phrase naming the question, which is how every other picker
-        // here is headed ("Which channel this track records"). Deliberately no
-        // `label`: that draws a *subject* with a question mark after it, and the
-        // subject of this one is the rule, which would then read as the thing
-        // being wired *to*. It is in the field this menu was opened from, a
-        // finger's width away.
         let prompt = match picking {
             Picking::Strip => self.l10n.text("inspector-wire-prompt"),
             Picking::Side(id) => AttrValue::from(self.l10n.msg(
@@ -646,18 +564,6 @@ impl Inspector {
 
     /// A property set as rows of the table it is placed in.
     fn properties(&self, ctx: &Context<Self>, props: &api::Props) -> Html {
-        // **What is left once the bookkeeping is out of the way**, which is what
-        // the emptiness below is asked about: an object whose every property
-        // identifies it and says nothing else is one this window has nothing to
-        // show, and drawing the heading over an empty table would be worse than
-        // saying so.
-        // **Everything, where a property is being *picked*.** Embedded in the
-        // rules window this list is what a rule matched, narrowed to a handful
-        // of ports, and it is the one place a property is pressed to become a
-        // condition — `object.path` among them, which is a perfectly good thing
-        // to write a rule against. Hiding a key where it is chosen from would be
-        // hiding it for good, since the switch that brings it back is on the
-        // window and the window is not what is on screen.
         let hiding = ctx.props().only.is_none() && !self.bookkeeping;
 
         let shown = props
@@ -754,8 +660,6 @@ impl Inspector {
         let id = node.id;
         let open = self.is_open(ctx, id);
 
-        // Its own ports, in the order the node published them, which is the
-        // order a device numbers its channels in, and only those in scope.
         let owned = ports
             .values()
             .filter(|port| port.node == id)
@@ -840,14 +744,8 @@ impl Inspector {
     ) -> Html {
         let onclick = ctx.link().callback(move |_: MouseEvent| Msg::Toggle(id));
 
-        // Embedded, this list is narrowed to what a rule matched, so the one
-        // thing it cannot show is the port next to a match that *did not*
-        // match, which is exactly what somebody looks for when a rule reaches
-        // less than they meant. That is what the window is for, and this is the
-        // way out to it.
         let whole = ctx.props().only.is_some().then(|| {
             let onclick = ctx.link().callback(move |e: MouseEvent| {
-                // The row underneath opens on the same press otherwise.
                 e.stop_propagation();
                 Msg::Whole(id)
             });
@@ -864,8 +762,6 @@ impl Inspector {
             }
         });
 
-        // Only the row that was asked for carries the ref, so there is one
-        // element to scroll to rather than whichever was drawn last.
         let revealed = self.revealing(ctx) == Some(id);
 
         let node_ref = if revealed {
@@ -916,9 +812,6 @@ mod tests {
             assert!(identifies(key), "{key} should be hidden");
         }
 
-        // Everything a rule names, and everything that says what a thing *is*.
-        // `application.name` is here because it is the one `application.*` key
-        // the registry announces, and it is what tells two streams apart.
         for key in [
             "node.name",
             "node.description",

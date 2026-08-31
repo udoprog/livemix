@@ -72,22 +72,12 @@ pub(crate) fn format_value(param: &ParamDesc, value: f32) -> String {
             .to_owned(),
         Unit::Hz if value >= 1000.0 => format!("{:.2} kHz", value / 1000.0),
         Unit::Hz => format!("{value:.0} Hz"),
-        // No slope left is a step, which is a gate and not a very steep
-        // expander; see `dsp::INFINITE_RATIO`. Nothing *stores* this — the
-        // expander's gate is a switch of its own — but the row reading beside
-        // that switch is this same function asked what the ratio now is.
         Unit::Ratio if value >= dsp::INFINITE_RATIO => "∞:1".to_owned(),
         Unit::Ratio => format!("{value:.1}:1"),
         Unit::Ms if value < 10.0 => format!("{value:.1} ms"),
         Unit::Ms => format!("{value:.0} ms"),
         Unit::Q => format!("Q {value:.2}"),
         Unit::Percent => format!("{value:.0} %"),
-        // **Both ends of what a decibel can say.** At the bottom of a gain's
-        // travel the signal is gone rather than very quiet; a *depth* as deep as
-        // that floor is one that takes the signal away entirely, which is an
-        // expander's range shutting rather than leaving a trickle. Reading
-        // either as a number invites the question of whether a little more would
-        // do it.
         Unit::Db if value <= dsp::SILENCE_DB => "-∞ dB".to_owned(),
         Unit::Db if value >= -dsp::SILENCE_DB => "∞ dB".to_owned(),
         Unit::Db => format!("{value:.1} dB"),
@@ -141,7 +131,6 @@ pub(crate) fn label_of(key: &str) -> String {
         }
     }
 
-    // Only the first letter is capitalized: these read as phrases, not titles.
     let mut chars = out.chars();
 
     match chars.next() {
@@ -198,16 +187,12 @@ mod tests {
     fn only_a_bipolar_gain_that_reaches_silence_is_tapered() {
         assert!(is_deep_db(&DEEP));
 
-        // The equalizer's gains are dialled across the whole of their span, so
-        // they stay linear: nothing below the deep line to keep out of the way.
         assert!(!is_deep_db(param(PluginKind::Eq, eq::OUTPUT_GAIN)));
         assert!(!is_deep_db(param(
             PluginKind::Eq,
             eq::band(0, eq::BAND_GAIN)
         )));
 
-        // A threshold runs from silence up to zero and is dialled across its
-        // whole span, so it stays linear like every other console's.
         assert!(!is_deep_db(param(
             PluginKind::Compressor,
             compressor::THRESHOLD
@@ -223,14 +208,10 @@ mod tests {
     fn a_tapered_gain_keeps_its_useful_region_at_full_resolution() {
         let p = &DEEP;
 
-        // Unity sits where the deep tail leaves off plus its share of what
-        // remains, not at 120/144 of the travel.
         assert_eq!(to_slider(p, dsp::DEEP_CUT_DB), DEEP_SHARE * STEPS);
         assert_eq!(from_slider(p, 0.0), p.min);
         assert_eq!(from_slider(p, STEPS), p.max);
 
-        // A decibel either side of unity is still a distinct position, which is
-        // the whole point of not spending the slider on the tail.
         assert_ne!(to_slider(p, 0.0), to_slider(p, 1.0));
         assert_ne!(to_slider(p, 0.0), to_slider(p, -1.0));
     }

@@ -1,19 +1,5 @@
 @use 'variables' as *;
 
-// The edit window has only this one piece of its own. Everything else in it is
-// the shared form grid, which is the point: what a strip *is* is a list of
-// fields, and it was only ever a dialog because there was nowhere to put it.
-//
-// There was a heading here too, naming what the window was pointed at — the
-// string it carried as its title back when it was a dialog. The titlebar is
-// named after that now, so the heading was the name a hand's breadth below
-// itself.
-
-// Open with nothing to show: the layout puts the window back before anything has
-// been pressed, and whatever it was aimed at may since have been removed. It
-// says which press fills it rather than standing empty, because an empty panel
-// reads as one that is broken. Shared with the session window, which is aimed
-// the same way and can be left pointing at nothing for the same two reasons.
 .config-empty {
     color: $hint-color;
 }

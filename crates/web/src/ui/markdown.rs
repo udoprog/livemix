@@ -50,12 +50,7 @@ impl Builder<'_> {
     fn push(&mut self, node: VNode) {
         match self.stack.last_mut() {
             Some(Frame::Tag(tag)) => tag.add_child(node),
-            // An image's children are its alt text and nothing else; a node
-            // inside one is a nested image or a link, neither of which an `alt`
-            // can carry.
             Some(Frame::Image { .. }) => {}
-            // A demo's body is its name and nothing else, exactly as an image's
-            // is its alt text.
             Some(Frame::Demo { .. }) => {}
             None => self.root.push(node),
         }
@@ -82,9 +77,6 @@ impl Builder<'_> {
             return;
         };
 
-        // Matched case-insensitively over the lowercased copy, and *sliced* out
-        // of the original: what is drawn is what the document says, however it
-        // was typed into the field.
         let haystack = text.to_lowercase();
         let needle = highlight.needle.to_lowercase();
         let mut rest = 0usize;
@@ -93,10 +85,6 @@ impl Builder<'_> {
             let start = rest + found;
             let end = start + needle.len();
 
-            // A lowercasing that changed a string's length would put the two out
-            // of step, and slicing on a boundary that is not one panics. Rare
-            // (the Turkish dotless i, the German sharp s), and the honest answer
-            // is to stop marking rather than to mark the wrong characters.
             if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
                 break;
             }
@@ -112,8 +100,6 @@ impl Builder<'_> {
             mark.add_attribute("class", "help-hit");
             mark.add_child(VNode::VText(VText::new(text[start..end].to_owned())));
 
-            // The one the reader was sent to says so, and carries the reference
-            // the page is scrolled by.
             if nth == highlight.at {
                 mark.add_attribute("class", "help-hit help-hit-current");
                 mark.node_ref = highlight.anchor.clone();
@@ -147,10 +133,6 @@ impl Builder<'_> {
         match frame {
             Frame::Tag(tag) => self.push(VNode::VTag(Rc::new(tag))),
             Frame::Image { src, alt } => {
-                // A name the caller does not answer for draws nothing. Not a
-                // broken-image placeholder: the document is livemix's own, so a
-                // missing picture is a mistake in the build rather than
-                // something a reader can do anything about.
                 let Some(src) = src else {
                     return;
                 };
@@ -163,9 +145,6 @@ impl Builder<'_> {
             Frame::Demo { name } => {
                 let name = name.trim();
 
-                // A name the caller does not answer for is drawn as the block it
-                // was written as, so a page naming a demo this build has none of
-                // says so rather than showing a hole.
                 let Some(demo) = (self.links.demo)(name) else {
                     let mut code = VTag::new("code");
                     code.add_child(VNode::VText(VText::new(name.to_owned())));
@@ -239,13 +218,7 @@ pub(crate) fn render(source: &str, links: &Links<'_>, highlight: Option<&Highlig
                 Tag::BlockQuote(_) => {
                     b.open("blockquote");
                 }
-                // `<pre>` holding a `<code>`, which is what every stylesheet in
-                // the world expects a code block to be. The language, when the
-                // fence names one, rides as a class so a highlighter added later
-                // has somewhere to look; nothing reads it today.
                 Tag::CodeBlock(kind) => {
-                    // A demo is a fence of its own, and what is inside it is the
-                    // name of what to draw; see [`Links::demo`].
                     if matches!(&kind, CodeBlockKind::Fenced(lang) if lang.as_ref() == DEMO_LANG) {
                         b.stack.push(Frame::Demo {
                             name: String::new(),
@@ -265,8 +238,6 @@ pub(crate) fn render(source: &str, links: &Links<'_>, highlight: Option<&Highlig
                 Tag::List(Some(start)) => {
                     let list = b.open("ol");
 
-                    // Only when it is not the one a browser would assume, so an
-                    // ordinary list stays an ordinary element.
                     if start != 1 {
                         list.add_attribute("start", start.to_string());
                     }
@@ -286,20 +257,10 @@ pub(crate) fn render(source: &str, links: &Links<'_>, highlight: Option<&Highlig
                 Tag::Strikethrough => {
                     b.open("del");
                 }
-                // Opened in another tab and told not to carry the page it left
-                // with it. livemix is a mixer somebody is *using*: a link that
-                // navigated away would take a running desk off the screen.
-                // **A link that goes somewhere in the application is a press,
-                // not an address.** One that leaves is an ordinary link opened
-                // in a tab of its own; see the arm's own note.
                 Tag::Link { dest_url, .. } => match (b.links.go)(&dest_url) {
                     Some(onclick) => {
                         let link = b.open("a");
                         link.add_attribute("class", "help-link");
-                        // A real `href` would navigate on the press this is
-                        // already answering, and an anchor without one is not
-                        // something a keyboard reaches. `role` and `tabindex`
-                        // are what make it a control rather than decoration.
                         link.add_attribute("role", "link");
                         link.add_attribute("tabindex", "0");
                         link.add_listener(Rc::new(onclick::Wrapper::new(onclick)));
@@ -318,25 +279,12 @@ pub(crate) fn render(source: &str, links: &Links<'_>, highlight: Option<&Highlig
                         alt: String::new(),
                     });
                 }
-                // Wrapped, because a wide table scrolls *inside* the document
-                // rather than widening it — and the scrolling has to be the
-                // wrapper's: `display: block` on a `<table>` takes it out of the
-                // layout that makes a row a row. See `.help-table`.
                 Tag::Table(_) => {
                     let wrapper = b.open("div");
                     wrapper.add_attribute("class", "help-table");
 
-                    // **Not `.data-table`**, which it wore and which is not a
-                    // table at all: that class is a two-column *grid* over
-                    // `display: contents` rows, the shape the inspector's
-                    // properties take. Given to a real `<table>` it lays out the
-                    // `<thead>` and the `<tbody>` as its two cells, which is
-                    // every heading running into the one beside it. A document's
-                    // table is a table, and is styled as one.
                     b.open("table");
                 }
-                // A heading row is stated as a `thead` holding cells, with no
-                // row of its own, so the row is opened here and closed with it.
                 Tag::TableHead => {
                     b.open("thead");
                     b.open("tr");
@@ -348,23 +296,15 @@ pub(crate) fn render(source: &str, links: &Links<'_>, highlight: Option<&Highlig
                 Tag::TableCell => {
                     b.open(if b.heading_row { "th" } else { "td" });
                 }
-                // Everything an option this build does not turn on would
-                // produce: footnotes, definition lists, maths, metadata blocks,
-                // and raw HTML blocks. Opening nothing means whatever is inside
-                // still arrives, so the text of one is kept and its markup is
-                // not.
                 _ => {}
             },
             Event::End(end) => match end {
                 TagEnd::TableHead => {
                     b.heading_row = false;
-                    // The row, then the `thead` around it.
                     b.close();
                     b.close();
                 }
                 TagEnd::CodeBlock => {
-                    // A demo is one frame; a code block is the `code` and the
-                    // `pre` around it.
                     if matches!(b.stack.last(), Some(Frame::Demo { .. })) {
                         b.close();
                         continue;
@@ -374,7 +314,6 @@ pub(crate) fn render(source: &str, links: &Links<'_>, highlight: Option<&Highlig
                     b.close();
                 }
                 TagEnd::Table => {
-                    // The `table`, then the wrapper it scrolls in.
                     b.close();
                     b.close();
                 }
@@ -398,8 +337,6 @@ pub(crate) fn render(source: &str, links: &Links<'_>, highlight: Option<&Highlig
                 b.text(&text);
                 b.close();
             }
-            // A break inside a line, which HTML collapses to a space; the source
-            // wrapping at eighty columns is not something a reader should see.
             Event::SoftBreak => b.text("\n"),
             Event::HardBreak => {
                 b.open("br");
@@ -409,14 +346,10 @@ pub(crate) fn render(source: &str, links: &Links<'_>, highlight: Option<&Highlig
                 b.open("hr");
                 b.close();
             }
-            // Raw HTML, and everything the disabled options would emit. Dropped
-            // rather than rendered; see this module's own documentation.
             _ => {}
         }
     }
 
-    // A document that ends inside something is a parser bug rather than a
-    // reason to lose the text: close whatever is still open, innermost first.
     while !b.stack.is_empty() {
         b.close();
     }
@@ -513,9 +446,6 @@ mod tests {
     fn a_table_gets_the_row_its_heading_is_missing() {
         assert_eq!(
             elements("| a | b |\n| - | - |\n| 1 | 2 |\n"),
-            // The wrapper first: a wide table scrolls inside the document
-            // rather than widening it, and the scrolling has to be something
-            // other than the table. See `.help-table`.
             ["div", "table", "thead", "tr", "th", "th", "tr", "td", "td"]
         );
     }
@@ -568,7 +498,6 @@ mod tests {
         assert_eq!(attr("src"), Some("data:,x"));
         assert_eq!(attr("alt"), Some("a picture"));
 
-        // A name nobody answers for leaves the paragraph and nothing in it.
         assert_eq!(elements("![a picture](missing)"), ["p"]);
     }
 
@@ -596,7 +525,6 @@ mod tests {
             "a drawn demo is the caller's node in a wrapper"
         );
 
-        // And unanswered, the block it was written as.
         let mut tags = Vec::new();
         walk(&render(source, &nowhere(), None), &mut |tag, _| {
             tags.push(tag.to_owned())
@@ -604,7 +532,6 @@ mod tests {
 
         assert_eq!(tags, ["pre", "code"]);
 
-        // An ordinary fence is still an ordinary fence.
         let mut tags = Vec::new();
         walk(&render("```sh\nls\n```\n", &drawn, None), &mut |tag, _| {
             tags.push(tag.to_owned())

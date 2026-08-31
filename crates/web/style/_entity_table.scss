@@ -2,24 +2,6 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// A table of things you *manage*: rows that are edited, presses that act on the
-// row, and a place where the next one is made.
-//
-// **Not `.data-table`, and that distinction is the whole reason this file
-// exists.** A data table is a *reading* — its own note says it holds "what
-// something says about itself and is only read", a column of names beside a
-// column of values. Borrowing it for a row of eight controls means overriding
-// the one thing it is: its grid. That was done twice here, and both times the
-// rows came out wrapped onto three lines with no two of them agreeing about
-// where anything was.
-//
-// So: one shape, said once, for every list on the desk that edits, adds and
-// removes entities.
-//
-// **The columns are the only thing a page says**, and it says them inline as a
-// custom property, the way a matrix group head already gives its own span. Every
-// other decision — that rows line up, that the presses are last, that the ghost
-// spans the width — belongs to the shape rather than to the page.
 .entity-table {
     display: grid;
     grid-template-columns: var(--entity-columns, auto minmax(0, 1fr) auto);
@@ -28,21 +10,10 @@
     min-width: 0;
 }
 
-// A row is a grouping and not a box, so its parts sit in the table's own grid
-// and line up with every other row's. The same argument `.data-row` makes, and
-// the reason a row cannot carry a background of its own: see `.entity-row` on
-// hover below, which tints its *cells*.
 .entity-row {
     display: contents;
 }
 
-// **Every press in the one column, at the end.** A row reads left to right as
-// *what this is* and then *what can be done to it*, and putting the presses in
-// one column is what keeps them at the same place down a table where some rows
-// offer more than others.
-//
-// Glyphs, not words: anything that needs a sentence is a context menu, which is
-// somewhere to put the sentence that is not the width of every row.
 .entity-actions {
     display: flex;
     align-items: center;
@@ -50,10 +21,6 @@
     gap: $text-gap-sm;
 }
 
-// Where the next row goes. The look is `ghost-add`'s, shared with every other
-// ghost on the desk; what is here is only what makes it a *row*.
-//
-// Across the whole width, because that is the row it stands in for.
 .entity-ghost {
     @include ghost-add;
 
@@ -62,8 +29,6 @@
     border-radius: $border-radius-sm;
 }
 
-// What stands where the rows would, in a table with nothing in it yet. Across
-// the width for the reason the ghost is: it is standing in for a row.
 .entity-empty {
     grid-column: 1 / -1;
     min-width: 0;
@@ -71,7 +36,6 @@
     font-size: $font-size-sm;
 }
 
-// A heading over a group of rows, where one table holds more than one group.
 .entity-heading {
     grid-column: 1 / -1;
     min-width: 0;
@@ -81,26 +45,11 @@
 
     @include helped;
 
-    // A heading that is not the first thing in its table is closing one group
-    // off from the next, and the table's own row gap is the spacing *within* a
-    // group; without this the heading sits as close to the row above it as that
-    // row does to the one above that, and the group it names reads as belonging
-    // to the one before it. The same rule `.data-heading` follows.
     &:not(:first-child) {
         margin-top: $padding;
     }
 }
 
-// **A mappings group wears its controller's own colour**, which is what tells
-// one surface from another wherever it is named -- the controllers page, the
-// routing matrix, the traffic window. The heading carries the controller's two
-// meters as well, so a run of mappings lights up while the surface above it is
-// being touched.
-//
-// The colour is a `port_style` written on the element by the component, so what
-// is here is only how to wear it.
-// **A column, so the meters sit under the name they belong to.** Beside it they
-// had only what the heading had left over, which on a narrow window is nothing.
 .entity-heading.midi-group {
     display: flex;
     flex-direction: column;
@@ -109,10 +58,6 @@
     color: var(--port-color, #{$heading-color});
 }
 
-// Stacked and stretched, so each side of the controller gets the whole width of
-// the heading rather than a share of what the name left. Scoped here rather than
-// on `.controller-meters.line`, because the routing matrix draws the same
-// component in a line cell where a fixed width is right.
 .midi-group .controller-meters {
     flex-direction: column;
     align-items: stretch;
@@ -129,10 +74,6 @@
     white-space: nowrap;
 }
 
-// What the row *is*, in the first column. The name a person knows the thing by,
-// and where a table is keyed by something written down rather than named — a
-// stored key, a control's address — it is monospaced, because those are read
-// character by character and compared against something else on screen.
 .entity-name {
     grid-column: 1;
     justify-self: start;
@@ -142,9 +83,6 @@
     font-size: $font-size-sm;
 }
 
-// A cell between the name and the presses. Wraps rather than being cut off: a
-// stored payload is occasionally a whole command line, and a truncated one is a
-// value you cannot read at the moment you went looking for it.
 .entity-cell {
     min-width: 0;
     overflow-wrap: anywhere;
@@ -153,9 +91,6 @@
     color: $text-color;
 }
 
-// The same cell where it is written into rather than only read: the field takes
-// the width and the marks that say why it will not save sit at the end of it,
-// beside what they are about rather than in a column of their own.
 .entity-edit {
     display: flex;
     align-items: center;
@@ -165,21 +100,11 @@
         flex: 1;
     }
 
-    // A block is read down, so the marks belong at its top line rather than
-    // centred against the whole of it.
     &:has(.entity-area) {
         align-items: flex-start;
     }
 }
 
-// A value that can be typed into. It sits in the cell and has to *be* that
-// cell: a table where the editable rows are narrower than the ones beside them
-// is a column that is not a column.
-//
-// Drawn as the text it replaces until it is touched (no border, no box), so a
-// table of these still reads as a list of values rather than as a form. What
-// says it can be edited is that a caret goes in it, which is what somebody
-// looking for that will try.
 .entity-input {
     width: 100%;
     min-width: 0;
@@ -205,62 +130,30 @@
         @include ring($primary-color);
     }
 
-    // What is typed cannot be stored: the server drops a payload that is not
-    // JSON without a word, so the refusal has to be visible here. Marked rather
-    // than blocked: it is a value part-way through being typed, and most of the
-    // way to a valid one is invalid.
     &.invalid,
     &.invalid:focus {
         border-color: $danger-color;
     }
 }
 
-// The same field, given the room to show a payload laid out rather than as the
-// one line it is stored as. A stored arrangement is a hundred characters of
-// JSON, and reading one through a field a few words wide is what the button
-// that opens this is for.
 .entity-area {
     display: block;
     width: 100%;
     resize: vertical;
     white-space: pre;
-    // Wraps nowhere and scrolls sideways instead: a pretty-printed payload is
-    // read by its indentation, and a line folded back to the left margin is a
-    // line that has lost its place in the tree.
     overflow-wrap: normal;
     overflow-x: auto;
 }
 
-// One press in the actions column. The same gesture a reading table's row press
-// is, which is why both take it from the one mixin.
 .entity-action {
     @include row-action;
 
-    // What the row is *for* while it is being edited, so it is the one button
-    // there that is not dimmed away, and it says plainly when it cannot be
-    // pressed, since a press that silently does nothing is indistinguishable
-    // from one that did not land.
     &.entity-action-primary:not([disabled]) {
         color: $primary-color;
         opacity: 1;
     }
 }
 
-// **How hard the control this row listens for was last hit.**
-//
-// Mapping a controller by hand is reading a manual and typing numbers, and the
-// only way to find out whether they were the right numbers was to try the knob
-// and watch for something else to move. The row answers instead, so a controller
-// can be mapped out by sweeping it.
-//
-// It was a line down the row's leading edge, which said *something arrived* and
-// nothing about what -- while the velocity was already being polled and thrown
-// away. This is the meter every MIDI reading on the desk is drawn as, in the
-// colour it is drawn in everywhere else: a flat yellow band with no fader, which
-// is what says *this is MIDI* rather than a level.
-//
-// A meter and not a wash, so the row's three controls and its name keep their
-// contrast -- which is what the mark it replaces was avoiding.
 .midi-hit {
     align-self: stretch;
     width: $range-strip-size;
@@ -268,9 +161,6 @@
     background: $sunken-deep-color;
     overflow: hidden;
 
-    // Nothing has arrived recently, so there is no reading -- drawn as an empty
-    // well rather than as nothing, or the row would change width as a surface
-    // was swept.
     &::after {
         content: '';
         display: block;

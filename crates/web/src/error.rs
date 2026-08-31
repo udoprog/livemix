@@ -260,7 +260,6 @@ impl core::error::Error for Error {
         match self.source.as_ref()?.as_ref() {
             Source::Web(e) => Some(e),
             Source::Detail(e) => Some(e),
-            // A `JsValue` is not a `core::error::Error`, so it ends the chain.
             Source::JsValue(..) => None,
         }
     }

@@ -46,10 +46,6 @@ pub(crate) struct ChannelProps {
 
 #[function_component]
 pub(crate) fn Channel(props: &ChannelProps) -> Html {
-    // Out of the flow in both shapes, so the name stays in the middle of the
-    // band rather than being shouldered aside by a bar sitting beside it.
-    // A controller first: it has a pair rather than a level, and the pair is drawn
-    // by the same rule the single bar below it follows.
     let meter = match props.controller {
         Some(controller) => Some(html! {
             <controllers::ControllerMeters {controller} line={!props.vertical} />
@@ -72,9 +68,6 @@ pub(crate) fn Channel(props: &ChannelProps) -> Html {
         props.class.clone(),
         props.vertical.then_some("vertical"),
         props.onclick.is_some().then_some("clickable"),
-        // What the stylesheet takes the meter's room back with. Written here
-        // rather than asked of the caller, because the caller says what the band
-        // *reads*, and whether that comes to a meter is this component's answer.
         meter.is_none().then_some("unmetered"),
     );
 

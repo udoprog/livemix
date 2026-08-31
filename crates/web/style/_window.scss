@@ -3,10 +3,6 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// What stands in the workspace's place until the server has finished stating
-// both the machine and the session. It takes the same grid area the row does, so
-// the toolbar above it does not move when the surface arrives; a shell that
-// grew a workspace under it would put the whole surface up with a jump.
 .workspace-loading {
     grid-area: workspace;
     display: flex;
@@ -28,14 +24,6 @@
     }
 }
 
-// A dock: a column of the workspace row that holds docked panels and collapses
-// to nothing when empty. There are three; the two sides are each given a share
-// of the viewport and the centre takes what they leave over.
-//
-// A dock spaces the panels it holds and nothing else. What is around it (the
-// seam it shares with the next dock, and the frame around all three) is the
-// workspace row's, which is the only way one gap is one gap: a dock that padded
-// itself would meet the dock beside it and make the seam twice the gap.
 .window-dock {
     position: relative;
     display: flex;
@@ -48,56 +36,26 @@
     overflow: auto;
     z-index: $layer-dock;
 
-    // The sides are each given their own share of the viewport, inline, and
-    // neither is ever defined in terms of the other. The centre takes what they
-    // leave over, which is what makes it the surface rather than a panel.
     &-left,
     &-right {
         flex: 0 0 auto;
     }
 
-    // A dock divides its height between the boxes in it and never scrolls: a
-    // box is a share of the column, so there is nothing to scroll *to*, and a
-    // column that scrolled would be one whose bottom box could be pushed off
-    // the end by opening another.
     overflow: hidden;
 
     &-center {
         flex: 1 1 0;
 
-        // Whatever is in the centre gets all of the height, always. That is what
-        // the centre is for, and it is why nothing there is given a share.
         > .window {
             flex: 1 1 0;
         }
     }
 
-    // A box fills the room its side gives it. The share is set inline, per box
-    // (equal until a divider between two of them is dragged), and a basis of
-    // zero rather than of content is what says the room is the dock's to divide
-    // and not the window's to claim.
     > .window {
         flex: 1 1 0;
         min-height: 0;
     }
 
-    // Where a window being dragged would land, standing in the column as the
-    // box it would become.
-    //
-    // **It takes the room the drop gives it**, which is the room its share says
-    // (`shares_around_drop`) — so the boxes beside it move aside exactly as far
-    // as they will once it is let go, and an empty dock coming forward pushes
-    // the centre over by its own width. A preview drawn as an outline over
-    // things that had not moved was a preview of nothing in particular: it said
-    // *this dock* where the question being asked is *where in it*.
-    //
-    // Nothing eases into place. A region tracks the pointer, so an animated one
-    // is a preview of where the pointer was rather than of where it is, and a
-    // gesture is read by looking at what is under the hand now.
-    //
-    // The same drawing as the mixer's own gaps and the slot that adds a strip: a
-    // dashed edge saying a thing could go here, over the wash that says it is
-    // being aimed at.
     &-drop-region {
         flex: 1 1 0;
         min-height: 0;
@@ -105,19 +63,10 @@
         background: theme.alpha($primary-color, 22%);
         pointer-events: none;
 
-        // Two pixels, not the hairline a ring is elsewhere: this is drawn over
-        // a workspace of panels that are themselves edged, at the size of a
-        // panel, and at one pixel it read as one more empty box rather than as
-        // a place being offered.
         @include dashed-ring($primary-color, 2px);
     }
 }
 
-// A box: the tab strip naming what is taking turns in it, and the panel showing
-// whichever of them is in front. **Everything about where the box is lives
-// here** (fixed while floating, a share of a column while docked, over the
-// whole workspace while maximized), which is what lets the strip sit outside
-// the panel's frame and still be carried by whatever moves the box.
 .window {
     position: relative;
     display: flex;
@@ -125,97 +74,43 @@
     min-width: 0;
     min-height: 0;
 
-    // What a drag is carrying. The box is not moved until the drop, so this is
-    // the only thing on it that says it has been picked up.
     &-dragging {
         opacity: 0.5;
     }
 
-    // A *maximized* box is over the whole workspace, so a drag of one would be
-    // aimed at docks it is covering: the region saying where the drop lands
-    // would be drawn behind the very window being carried. It goes under them
-    // for the length of the gesture — the drop is about to restore it anyway,
-    // and half-lit under the docks is what a box being carried already looks
-    // like everywhere else.
     &-maximized#{&}-dragging {
         z-index: $layer-carried-maximized;
     }
 
-    // Chrome is for windows that are over something. A docked panel is not: it
-    // is set into the surface, and a *border* around every one of them only
-    // draws boxes around the parts of one screen. That was said of the tinted
-    // head too, and it was wrong about that one — a dock of three panels with
-    // no heads is one undivided sheet; see `.window-title`, which every panel
-    // wears now and this one wears deeper.
     &-floating {
-        // Positioned against the viewport; left/top are set inline as the user
-        // drags. Sits above the dock and page content.
         position: fixed;
         min-width: min(22rem, calc(100vw - #{$padding-xl * 2}));
         min-height: 12rem;
         max-width: 100vw;
         max-height: 100vh;
 
-        // **The frame is the box's, not the panel's inside it**, so the corners
-        // and the edge belong to the window rather than to the thing inside it.
-        //
-        // The ground is the workspace's rather than the panel's: it is what the
-        // window is *on*, and it is what shows through for the moment between a
-        // corner being rounded and the panel filling the rest.
-        //
-        // The tabs are no part of this any more — they are in the titlebar, in
-        // both docked and floating boxes alike, and the tab that is up is lit
-        // rather than being continuous with anything; see `.window-tabs`.
         background: var(--background-color);
         border-radius: $border-radius-lg;
-        // One declaration; see `menu`. The edge is drawn inside the box
-        // rather than around it, so a floating window is exactly as big as a
-        // docked one holding the same thing.
         @include raised;
-        // The corners belong to the box now, so the panel filling it cannot
-        // paint over them.
         overflow: hidden;
 
-        // The head every panel now carries, taken deeper: a floating box is
-        // over something rather than set into the surface, so it is the one
-        // that earns real chrome. The rule under it is `.window-title`'s own.
         > .window-panel > .window-title {
             background: $sunken-deep-color;
         }
     }
 
-    // Over the whole workspace, above every other window but below the menus
-    // opened from one. Positioned against the workspace row rather than the
-    // viewport, so it covers the surface and not the toolbar above it.
-    //
-    // **And it paints the ground it covers.** A box is a tab strip and a panel,
-    // and only the panel has a background — so a maximized box holding tabs was
-    // a full-width band of nothing across the top, through which the titlebar of
-    // whatever it was covering could be read. Painted in the workspace's own
-    // colour rather than the panel's, because what this is standing in for is
-    // the workspace: one panel, and the ground around it.
     &-maximized {
         position: absolute;
         inset: 0;
         z-index: $layer-maximized;
         background: var(--background-color);
 
-        // **Nothing is cut to a corner that has nothing to be a corner of.**
-        // An absolutely positioned box is laid against its ancestor's *padding*
-        // box, so a maximized window covers the workspace's own margin and ends
-        // flush with the viewport on three sides and the toolbar on the
-        // fourth. A radius there is a rounded corner against a square screen,
-        // with the page showing through the notch — which is what a window that
-        // is standing over everything is precisely not.
         > .window-panel {
             border-radius: 0;
         }
     }
 }
 
-// The framed thing a box holds. Relative so a floating window's resize handles
-// have the panel's own edges to stand against rather than the box's, whose top
-// edge is a row of tabs.
 .window-panel {
     position: relative;
     display: flex;
@@ -224,42 +119,16 @@
     min-width: 0;
     min-height: 0;
     background: $input-background-color;
-    // A surface's corner, which is a step softer than the controls standing on
-    // it: a panel cut to the same radius as the button inside it reads as a
-    // bigger button. A docked panel deliberately carries no chrome — no border,
-    // no tinted bar — but a corner is geometry rather than chrome, and it was
-    // the one square-cut thing on a surface where everything down to a 4px
-    // meter rule is rounded. `overflow: hidden` was already here, so the
-    // corners clip whatever the panel holds.
-    //
-    // **The box's own frame is cut to the same radius** (`.window-floating`),
-    // and has to be: the panel fills the frame and the frame clips it, so two
-    // radii would show as a sliver of the workspace's colour in each corner.
     border-radius: $border-radius-lg;
     overflow: hidden;
 }
 
-// A drop offering to make this box a group of two.
-//
-// **On the titlebar, because that is the region.** A drop is measured against a
-// titlebar or a tab strip and nothing else (`tab_target_at`), so a ring around
-// the whole panel was an offer over the body of a window that the body would not
-// have taken — a window aimed at anywhere but its bar lit up and then refused.
-//
-// The bar filled rather than merely ringed, which is the same answer the drop
-// regions in a dock give: what is being offered is a *place*, and a place reads
-// as ground rather than as an edge. Nothing here grows — `dashed-ring` is drawn
-// inside the bar's own edge and the wash is behind what the bar already holds —
-// because a bar that gained a border or a strip would move the very thing being
-// aimed at.
 .window-joining {
     background: theme.alpha($primary-color, 25%);
 
     @include dashed-ring(rgba($primary-color, 0.75));
 }
 
-// What a drag is carrying, hung off the pointer. Only ever drawn for a box that
-// is staying where it is; a floating window is itself what follows the pointer.
 .window-ghost {
     position: fixed;
     z-index: $layer-ghost;
@@ -267,9 +136,6 @@
     align-items: center;
     gap: $text-gap-sm;
     max-width: 16rem;
-    // Off the pointer rather than under it: what is being aimed at is a dock
-    // band or a titlebar, and a chip sitting on the point doing the aiming
-    // covers the answer.
     margin: $padding-lg 0 0 $padding-lg;
     padding: $padding-sm $padding;
     border-radius: $border-radius;
@@ -277,10 +143,6 @@
     font-weight: bold;
     white-space: nowrap;
     pointer-events: none;
-    // The same height a floating window stands at, which is what it is about to
-    // become. No edge of its own: it is a label hung off the pointer rather than
-    // a box, so the ring is passed `transparent` and what is left is the lit top
-    // and the two shadows.
     @include raised(transparent);
 
     .icon {
@@ -289,19 +151,7 @@
     }
 }
 
-// The divider between two boxes down one side of the workspace.
-//
-// Drawn *between* them rather than along the bottom of each, because what it
-// moves is the seam the two of them share: a handle belonging to one would be
-// two handles over one boundary, disagreeing about which way is bigger. The
-// same reasoning, and the same drawing, as the seam between two docks; that
-// one runs down a gap and this one runs across it.
 .window-stack-seam {
-    // No height of its own: the dock already puts a gap between what it holds,
-    // and a handle that added one would make the seam between two boxes twice
-    // the seam between a box and the edge. It lays itself *over* that gap
-    // instead, which is also what makes grabbing it grabbing the space between
-    // the panels rather than a strip of one of them.
     flex: 0 0 0;
     position: relative;
     z-index: 3;
@@ -316,9 +166,6 @@
         height: $padding * 2;
     }
 
-    // Nothing is drawn until it is pointed at. A line standing permanently
-    // across every one of these would be the chrome the docks deliberately do
-    // without.
     &::after {
         content: '';
         position: absolute;
@@ -331,9 +178,6 @@
     }
 
     &:hover::after,
-    // Held visible for the length of the drag: the catcher that captures the
-    // pointer is over the whole viewport, so nothing is hovering the handle any
-    // more once the seam is actually moving.
     &-active::after {
         opacity: 1;
     }
@@ -343,45 +187,14 @@
     display: flex;
     align-items: center;
     gap: $text-gap;
-    // **One number, both ways.** It was `$padding-sm $padding`, and what that
-    // reads as is a bar padded twice as far at the ends as at the edges: a
-    // titlebar button is a square with its own glyph inset, so the ink at the
-    // right stood sixteen pixels from the panel while the ink at the top stood
-    // twelve. The even one is the larger, not the smaller — at four the cross
-    // that closes the window is against the corner of the panel, and this is
-    // the inset `.window-body` keeps below, so the name in the head and the
-    // first thing under it now begin at the same place.
     padding: $padding;
     font-weight: bold;
     user-select: none;
     cursor: grab;
 
-    // **A panel needs a head.** A docked one had none — no ground, no rule —
-    // on the argument that chrome is for windows standing over something, and
-    // that is still right about a *border*, which draws a box around a part of
-    // one screen. It is not right about the bar: a dock holding three panels
-    // was one undivided sheet with three names down it, and which name went
-    // with which body was a question you answered by reading them.
-    //
-    // Faint on purpose, and darker rather than lighter: the workspace showing
-    // between two panels is the lighter of the two grounds, so a head lifted
-    // toward it would close the seam it is there to make legible. A floating
-    // box takes the same head deeper below — it is over something, so it earns
-    // the chrome a docked one does not.
     background: $sunken-color;
-    // A rule *across* the panel rather than around it: it separates two things
-    // stacked in a box, and nothing about it meets a corner. This was the
-    // floating bar's alone and is the same line for the same reason.
     border-bottom: $ring-width solid $border-color;
 
-    // The window's own picture. Sized here because `.icon` is `height: 100%` by
-    // default, which in a flex row with no definite height resolves to no
-    // height at all: the glyph was in the markup and painted nothing. The same
-    // declaration a tab's icon carries, so a window's title and its tab wear it
-    // at the same size.
-    //
-    // The direct child only. A titlebar button sizes its own glyph against the
-    // control it sits in (`.window-btn`).
     > .icon {
         flex: 0 0 auto;
         height: 1em;
@@ -397,11 +210,6 @@
     display: flex;
     align-items: center;
     gap: $text-gap-sm;
-    // Against the far edge whether or not there is a name to push it there. A
-    // window taking turns in a box is named on its tab and not again below it,
-    // so its titlebar is the buttons alone — and buttons that fell back to the
-    // near edge would put a window's chrome somewhere else the moment it was
-    // grouped.
     margin-left: auto;
 }
 
@@ -427,9 +235,6 @@
         background: $hover-color;
     }
 
-    // A titlebar button that is not an action but a state: the mixer's Edit
-    // stays lit for as long as the surface is unlocked, which is the only thing
-    // saying that it is.
     &.active {
         opacity: 1;
         background: rgba($primary-color, 0.35);
@@ -437,15 +242,10 @@
     }
 }
 
-// A window's own edges say what they do with the cursor alone. Only the docks
-// draw themselves, because only they divide the screen: a window edge sits at
-// the boundary of something already visible, where a dock's is the boundary.
 .window-resize-handle {
     position: absolute;
     z-index: 2;
 
-    // An edge runs the length of the side it is on, held clear of both corners
-    // so that what is on a corner is the corner's own handle.
     &.window-resize-north,
     &.window-resize-south {
         left: $padding;
@@ -460,8 +260,6 @@
         width: $padding;
     }
 
-    // A corner is a square, and bigger than an edge is thick: it is the smallest
-    // of the eight and the only one that has to be hit rather than swept into.
     &.window-resize-north-west,
     &.window-resize-north-east,
     &.window-resize-south-west,
@@ -471,9 +269,6 @@
     }
 }
 
-// Which sides of the window each of the eight stands against. A corner names
-// two and stands against both, which is the whole of the difference between a
-// corner and an edge once the sizes above are given.
 $resize-sides: (
     'north': top,
     'south': bottom,
@@ -485,11 +280,6 @@ $resize-sides: (
     'south-east': bottom right,
 );
 
-// What the pointer says over each. Said once for the handle on the window and
-// for the overlay that holds the pointer for the length of the drag: they are
-// two elements spelling the same eight directions two ways, and a diagonal that
-// disagreed between them would be a cursor that flipped the moment the drag
-// began.
 $resize-cursors: (
     'north': ns-resize,
     'south': ns-resize,
@@ -516,15 +306,6 @@ $resize-cursors: (
     }
 }
 
-// What the box shows, under the head naming it.
-//
-// **The inset is this element's, and only this element's.** Every window used to
-// pay it twice — the body's, plus whatever the thing inside restated on top: a
-// mixer stood its strips twenty-four pixels below the rule and eight from the
-// name above them, so the head read as a bar laid on the panel rather than as
-// the top of it. The same argument the workspace row makes about the gaps
-// between docks, one level in: one number is one distance only while one element
-// owns it.
 .window-body {
     flex: 1 1 auto;
     min-height: 0;
@@ -532,18 +313,9 @@ $resize-cursors: (
     overflow: auto;
 }
 
-// Full-viewport transparent overlay active only while a window is being
-// dragged, so pointer movement is captured no matter what it passes over.
-//
-// Moving a window is what it says by itself; a resize says which edge is being
-// held, and that comes from `$resize-cursors` above rather than from here, so
-// the handle that started the drag and the overlay that took the pointer off it
-// cannot say two different things.
 .window-drag-catcher {
     position: fixed;
     inset: 0;
-    // Above every floating panel and every menu: while a window is being
-    // dragged, nothing else is being aimed at.
     z-index: $layer-drag-catcher;
     cursor: grabbing;
     background: transparent;

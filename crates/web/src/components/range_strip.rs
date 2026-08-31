@@ -1,41 +1,5 @@
 //! **How much of a control's travel a MIDI mapping reaches, drawn on the
 //! control.**
-//!
-//! A mapping sweeps the whole of what it names unless somebody narrows it, and
-//! narrowing is what makes a short throw useful: a fader given the six decibels
-//! either side of unity moves the mix by an amount a hand can place, where the
-//! same fader over the whole travel spends most of its length in the range
-//! nobody mixes in. That is worth nothing if it cannot be seen, so it is drawn
-//! where the control is.
-//!
-//! # Editing a range is a mode, and while it is on the control does not act
-//!
-//! **Nothing is drawn until somebody asks**, through *Edit range* on the
-//! control's own menu. Armed, the strip appears and the control underneath goes
-//! inert: no turning the knob, no moving the fader. Let go -- by losing focus,
-//! clicking anywhere else, tabbing away -- and the strip disappears again.
-//!
-//! **This is the second design, and the first is worth knowing about.** The
-//! strip used to be visible on every mapped control all the time and armed only
-//! for gestures, and the two gestures were kept *separable*: armed, the wheel
-//! over the strip moved the range and the wheel over the fader still moved the
-//! fader. That is what made a three-pixel hit target acceptable, and it is what
-//! made the strip unusable on a **rotary** -- a knob's strip is drawn under it,
-//! so anywhere a hand actually goes is the knob, and editing a knob's range just
-//! turned the knob. Panning the range wanted the middle button for the same
-//! reason, which was a second lock on a door the mode had already shut.
-//!
-//! An exclusive mode costs the separability and buys a hit target the size of
-//! the control, which is the only way the knob case works at all. What it also
-//! costs is the at-a-glance sign that a range is narrowed; that is read in the
-//! mapping window now, and was given up deliberately.
-//!
-//! # It draws nothing until there is something to draw
-//!
-//! A control nothing is mapped to renders an empty node, so every fader and knob
-//! on the desk can carry one of these for the cost of a config lookup. Which is
-//! the point: the strip has to be on every mappable control or it is a feature
-//! that only exists where somebody remembered to put it.
 
 use wasm_bindgen::JsCast;
 use web_sys::{Element, PointerEvent, WheelEvent};
@@ -53,19 +17,6 @@ use crate::wheel::Notch;
 const MIN_SPAN: i32 = 1;
 
 /// **How far one turn of the wheel moves a range's ends.**
-///
-/// Not the control's own notch, which is what this used. A trim's notch is ten
-/// of a four-hundred-and-eighty-step travel, and both ends moving ten is about
-/// eleven degrees of a knob's two-hundred-and-seventy-degree sweep -- a couple of
-/// pixels of arc on a knob drawn at twenty-three, with nothing printing the ends.
-/// One turn looked like nothing happening, which is a control that reads as
-/// broken rather than as fine.
-///
-/// A share of the travel instead, so a turn is the same visible amount on any
-/// control however it is counted. The control's own notch is the *floor*, since
-/// a share smaller than the smallest move a position can make would be a turn
-/// that genuinely does nothing; and the fine pass is that notch, which is where
-/// the old behaviour lives on for somebody who wants it.
 pub(crate) fn range_notch(address: ControlAddress, span: (i32, i32)) -> Notch {
     /// How many turns it takes to close a whole travel.
     const TURNS: i32 = 24;
@@ -77,19 +28,6 @@ pub(crate) fn range_notch(address: ControlAddress, span: (i32, i32)) -> Notch {
 }
 
 /// **Grow or shrink every range on one control, about its own middle.**
-///
-/// A free function and not a message, because the range is one of the things a
-/// control *is* rather than a thing sitting on it: a knob has to be able to
-/// answer for its own range without a child component racing it for the same
-/// wheel. `Rotary` calls this, and so does the strip -- so which of the two the
-/// browser hands the event to stops mattering.
-///
-/// Both ends move, by half the amount each. It used to move *one* end,
-/// whichever the pointer was nearer, so the same gesture did two different
-/// things depending on a pixel -- and from the whole travel two of the four
-/// combinations were clamped to nothing at all.
-///
-/// Positive grows. Answers whether anything moved.
 pub(crate) fn resize(
     global: &Global,
     address: ControlAddress,
@@ -107,9 +45,6 @@ pub(crate) fn resize(
                 return;
             }
 
-            // A range that says nothing the control does not already say is
-            // stored as nothing, so one opened back up to its whole travel reads
-            // as one that was never narrowed.
             mapping.range = (!api::MidiRange::whole(span).eq(&next)).then_some(next);
             moved = true;
         });
@@ -119,21 +54,13 @@ pub(crate) fn resize(
 }
 
 /// One range, grown by `steps` about its middle and held inside the travel.
-///
-/// The ends are not sorted on the way out: which way round they are is how a
-/// mapping says it is inverted, and sorting here would silently un-invert one
-/// the moment it was touched.
 fn grown(range: api::MidiRange, steps: i32, span: (i32, i32)) -> api::MidiRange {
     let inverted = range.high < range.low;
     let (low, high) = (range.low.min(range.high), range.low.max(range.high));
 
-    // Half each way, with the odd step going to the low end so that a single
-    // notch is never a no-op.
     let low = low.saturating_sub(steps - steps / 2).clamp(span.0, span.1);
     let high = high.saturating_add(steps / 2).clamp(span.0, span.1);
 
-    // Shrunk past nothing, the two meet rather than crossing: crossing them
-    // would invert a range nobody asked to invert.
     let (low, high) = match high - low < MIN_SPAN {
         true => {
             let middle = (low + high) / 2;
@@ -153,16 +80,10 @@ fn grown(range: api::MidiRange, steps: i32, span: (i32, i32)) -> api::MidiRange 
 
 pub(crate) enum Msg {
     Changed,
-    /// One end of one mapping's range, moved by so many steps.
-    /// Grow or shrink every range on this control about its middle.
     Resize(i32),
-    /// The middle button gone down on one mapping's strip, and where.
     Grab(api::MidiBindingId, PointerEvent),
-    /// The pointer moved while a strip is held.
     Slide(PointerEvent),
     Release(PointerEvent),
-    /// The whole range moved by a keyboard, which has no half of the strip to
-    /// be over and so gets the one gesture that needs no aim.
     Shift(api::MidiBindingId, i32),
     ArmedChanged,
     Done,
@@ -172,11 +93,6 @@ pub(crate) enum Msg {
 
 /// A shift in progress: which mapping, where the pointer went down, how long the
 /// strip is, and where the range stood when it was grabbed.
-///
-/// The ends are held from the moment of the grab rather than read back each
-/// move, so the drag is measured against one origin: reading them back
-/// accumulates the clamp at either end, and a range dragged into the bottom and
-/// out again comes back narrower than it went in.
 #[derive(Clone, Copy)]
 struct Drag {
     id: api::MidiBindingId,
@@ -189,25 +105,12 @@ struct Drag {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) address: ControlAddress,
-    /// The control's whole travel, which is what a range is a part of.
     pub(crate) min: i32,
     pub(crate) max: i32,
-    /// Whether the control it sits on runs bottom to top rather than left to
-    /// right. A fader is vertical; a knob's strip is drawn under it.
     #[prop_or_default]
     pub(crate) vertical: bool,
-    /// **How wide an arc the control sweeps, in degrees**, for a control that
-    /// is round. `None` is a straight one and draws a bar.
-    ///
-    /// Handed down rather than assumed, because it is the *rotary* that decides
-    /// where its own indicator points: a ring drawn on its own idea of the
-    /// geometry would mark a range that does not line up with the positions the
-    /// knob reaches.
     #[prop_or_default]
     pub(crate) sweep: Option<f64>,
-    /// **Editable without being armed**, for the one place where editing the
-    /// range is the whole reason the strip is on screen: the mapping's own
-    /// window. There is no fader under it there to protect from a stray scroll.
     #[prop_or_default]
     pub(crate) always: bool,
 }
@@ -219,9 +122,6 @@ pub(crate) struct RangeStrip {
     _armed: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    /// Whether this strip is the one open for editing. Held rather than read at
-    /// render so that arming it can also *focus* it, which is what makes losing
-    /// focus the way out.
     armed: bool,
     node: NodeRef,
     drag: Option<Drag>,
@@ -238,7 +138,6 @@ impl Component for RangeStrip {
             .context::<Global>(link.callback(Msg::SetGlobal))
             .expect("missing global");
 
-        // A mapping is a config row, so this is the only thing that moves it.
         let _configs = global.on_config(link.callback(|_| Msg::Changed));
         let _armed = global.on_midi_range_edit(link.callback(|()| Msg::ArmedChanged));
 
@@ -273,8 +172,6 @@ impl Component for RangeStrip {
             return;
         };
 
-        // Only where it is not already: focusing on every render would take the
-        // caret back off whatever the page moved it to.
         if let Some(document) = web_sys::window().and_then(|w| w.document())
             && document.active_element().as_ref() != Some(element.as_ref())
         {
@@ -294,16 +191,12 @@ impl Component for RangeStrip {
 
                 self.armed = armed;
 
-                // A strip let go of mid-drag keeps no grip on the pointer.
                 if !armed {
                     self.drag = None;
                 }
 
                 true
             }
-            // Blur, or Escape. Not a second press on the strip: the press that
-            // ends an edit is the press that starts whatever comes next, and it
-            // has already landed somewhere else by the time this arrives.
             Msg::Done => {
                 if ctx.props().always {
                     return false;
@@ -345,22 +238,9 @@ impl Component for RangeStrip {
                 let span = (ctx.props().min, ctx.props().max);
                 resize(&self.global, ctx.props().address, span, steps);
 
-                // The write is announced by the config topic, which is what
-                // brings this back round; see `Global::set_config`.
                 false
             }
-            // **Only a range that is narrower than the travel can be moved.** A
-            // range that is the whole travel has nowhere to go, and a drag that
-            // does nothing is worse than one that is refused: it reads as a
-            // control that has stopped answering.
             Msg::Grab(id, event) => {
-                // **A plain drag, because being armed is already the lock.**
-                // This wanted the middle button as well, which was a second
-                // lock on a door the mode had shut: the strip refuses every
-                // gesture unless armed, so nothing was being protected from a
-                // stray press. It was also required in the mapping window,
-                // where `armed` is always true and there was never anything
-                // underneath to protect at all.
                 if !self.armed {
                     return false;
                 }
@@ -383,28 +263,11 @@ impl Component for RangeStrip {
                     return false;
                 };
 
-                // The control underneath does not act while its range is being
-                // edited, but the *browser* still would: a drag over a widget
-                // selects text unless it is told not to.
                 event.prevent_default();
                 event.stop_propagation();
 
-                // Held, so the drag keeps arriving after the pointer has left
-                // the three pixels the strip is wide.
                 let _ = target.set_pointer_capture(event.pointer_id());
 
-                // **Measured on the strip, never on what was pressed.** A drag
-                // is scaled by the travel it is moving the range along, and
-                // `event.target()` is whichever element the pointer landed on --
-                // which for a press on the blue indicator is the *indicator*.
-                // Scaling by that measures the mapped part instead of the whole,
-                // so a range narrowed to a tenth of its travel panned ten times
-                // too fast: grabbing the thing you can see was the one place the
-                // gesture flew away.
-                //
-                // The padded hit band either side is drawn by the strip's own
-                // `::before`, which is not a target, so a press on the grey came
-                // out right and hid this.
                 let measured = self
                     .node
                     .cast::<Element>()
@@ -439,8 +302,6 @@ impl Component for RangeStrip {
                 let span = (ctx.props().min, ctx.props().max);
 
                 let moved = match ctx.props().vertical {
-                    // Up is more, which is the way the strip is drawn and the
-                    // way every control on a console goes.
                     true => drag.origin - f64::from(event.client_y()),
                     false => f64::from(event.client_x()) - drag.origin,
                 };
@@ -467,8 +328,6 @@ impl Component for RangeStrip {
         let props = ctx.props();
         let span = (props.min, props.max);
 
-        // Nothing to narrow. A switch is one step wide, and a range across it
-        // would be a strip that cannot be moved and says nothing.
         if props.max.saturating_sub(props.min) <= MIN_SPAN {
             return Html::default();
         }
@@ -479,21 +338,10 @@ impl Component for RangeStrip {
             return Html::default();
         }
 
-        // **Drawn only while it is being edited.** It used to be on every mapped
-        // control all the time, so a mixer wore a row of blue marks nobody was
-        // reading -- and the one moment they say something is the moment
-        // somebody is moving them. Where a range is narrowed is read in the
-        // mapping window instead; that is the deliberate cost.
-        //
-        // `always` is the mapping window's own strip, where editing the range is
-        // the whole reason the window is open.
         if !self.armed {
             return Html::default();
         }
 
-        // **A share of the travel, not the control's own notch.** A notch is
-        // tuned to moving a control, and moving a *range* by it was a couple of
-        // pixels of arc; see `range_notch`.
         let notch = range_notch(props.address, span);
         let vertical = props.vertical;
         let armed = self.armed;
@@ -502,23 +350,12 @@ impl Component for RangeStrip {
             let range = mapping.range.unwrap_or(api::MidiRange::whole(span));
             let (low, high) = range.within(span);
 
-            // Drawn from the lower of the two so an inverted range is the same
-            // strip in the same place: which way round the ends are is what the
-            // *mapping* does with them, not where the strip is.
             let (start, end) = (low.min(high), low.max(high));
             let width = f64::from(props.max - props.min).max(1.0);
 
             let from = f64::from(start - props.min) / width * 100.0;
             let size = f64::from(end - start) / width * 100.0;
 
-            // **A knob's range is an arc around the knob**, not a bar beneath
-            // it -- the same shape as the thing it describes, and a target the
-            // size of the control rather than three pixels under it.
-            //
-            // The geometry comes from the *rotary*, which is what decides where
-            // its own indicator points. Computed here so that one sweep answers
-            // for both: a ring drawn on its own numbers would mark a range that
-            // does not line up with the positions the knob actually reaches.
             let style = match (props.sweep, vertical) {
                 (Some(sweep), _) => {
                     let turn = sweep / 360.0;
@@ -542,10 +379,6 @@ impl Component for RangeStrip {
 
             let onblur = ctx.link().callback(|_: FocusEvent| Msg::Done);
 
-            // **The keyboard gets the gesture that needs no aim.** Which end the
-            // wheel moves is which half of the strip the pointer is over, and a
-            // keyboard is over nothing -- so the arrows move the whole window,
-            // which is the one whole-range act there is.
             let onkeydown = ctx.link().batch_callback(move |e: KeyboardEvent| {
                 let step = match e.key().as_str() {
                     "Escape" => return Some(Msg::Done),
@@ -554,16 +387,10 @@ impl Component for RangeStrip {
                     _ => return None,
                 };
 
-                // Or the arrows scroll the panel this is on.
                 e.prevent_default();
                 Some(Msg::Shift(id, step))
             });
 
-            // **The same call the control itself makes**, so whichever of the
-            // two the browser hands the event to, the answer is identical and
-            // the ordering stops mattering. `steps` is what calls
-            // `prevent_default`, so reaching it is also what keeps the page from
-            // scrolling out from under the gesture.
             let onwheel = ctx.link().batch_callback(move |e: WheelEvent| {
                 let steps = notch.steps(&e)?;
                 e.stop_propagation();
@@ -612,16 +439,10 @@ fn armed(global: &Global, address: ControlAddress) -> bool {
 
 /// **The same range, `steps` further along**, held to `span` without changing
 /// how wide it is.
-///
-/// Clamped as a window rather than end by end: clamping each end on its own
-/// squeezes the range against the end of the travel, so a range dragged into the
-/// bottom and back out comes back narrower than it went in. The width is what a
-/// shift is *not* allowed to change, so it is the thing the clamp preserves.
 fn shifted(from: (i32, i32), steps: i32, span: (i32, i32)) -> api::MidiRange {
     let (low, high) = from;
     let (bottom, top) = (low.min(high), low.max(high));
 
-    // How far it can go each way before an end of the window leaves the travel.
     let room = (span.0 - bottom, span.1 - top);
     let steps = steps.clamp(room.0, room.1);
 
@@ -650,11 +471,6 @@ mod tests {
     }
 
     /// **Driven into an end and back out, it is the range it started as.**
-    ///
-    /// The clamp is on the window rather than on each end, because clamping the
-    /// ends separately squeezes the range flat against the end of the travel and
-    /// there is nothing to open it back up with -- the width having been lost on
-    /// the way in.
     #[test]
     fn a_shift_into_an_end_and_back_is_where_it_started() {
         let span = (0, 1000);
@@ -666,7 +482,6 @@ mod tests {
         let top = shifted(from, 5000, span);
         assert_eq!((top.low, top.high), (500, 1000));
 
-        // And a shift of nothing is exactly what it was.
         let still = shifted(from, 0, span);
         assert_eq!((still.low, still.high), from);
     }

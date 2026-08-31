@@ -1,30 +1,5 @@
 //! **One controller, and everything that can be done to it, wherever it is
 //! named.**
-//!
-//! A controller is named in four places -- the controllers page, the mappings
-//! window's group headings, the traffic log's lines, and the source table beside
-//! them -- and until now only the first could act on one. The other three drew a
-//! name and offered nothing, so finding a surface in the log and wanting to see
-//! what answers to it meant going and finding it again somewhere else.
-//!
-//! # It is a menu rather than a run of presses
-//!
-//! The controllers page carried these as seven buttons on its row, which is what
-//! a page with room can do. A log line has no room, and a group heading has less
-//! -- and the moment a line offers two of them it is choosing between a second
-//! button and a menu. So it is a menu, and the page wears it too: one list to
-//! keep in step rather than a row and three shorter copies of it.
-//!
-//! # Remove is on it everywhere
-//!
-//! Which is the one row that reads differently depending on where it is pressed.
-//! On the controllers page the row disappears, which is the obvious result. In
-//! the log the line stays -- it is a message that has already happened -- and in
-//! the mappings window the mappings being read are what is left naming nothing.
-//!
-//! It is offered anyway, with the confirm it already had: that confirm names how
-//! many mappings the removal will orphan, which is what makes it safe to press
-//! from a window where the consequence is not on screen.
 
 use web_sys::MouseEvent;
 use yew::prelude::*;
@@ -54,7 +29,6 @@ pub(crate) enum Msg {
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
     pub(crate) controller: api::ControllerId,
-    /// Where the menu is drawn, which is where the pointer was.
     pub(crate) at: (f64, f64),
     pub(crate) on_close: Callback<()>,
 }
@@ -66,9 +40,6 @@ pub(crate) struct ControllerMenu {
     _l10n_handle: ContextHandle<L10n>,
     open_windows: OpenWindows,
     _open_windows_handle: ContextHandle<OpenWindows>,
-    /// **Whether Remove has been pressed once.** The confirm is a second press on
-    /// the same row rather than a dialog, which is the shape the controllers page
-    /// already uses; see `Confirm`.
     confirming: bool,
 }
 
@@ -118,8 +89,6 @@ impl Component for ControllerMenu {
                 self.open_windows = open_windows;
                 false
             }
-            // The routing matrix, aimed at the one port and narrowed to the
-            // devices: the press means "what feeds this", not "show me routing".
             Msg::Wire(port, direction) => {
                 self.open_windows.show_routing(RoutingFilter::wiring(
                     match direction {
@@ -135,9 +104,6 @@ impl Component for ControllerMenu {
                 ctx.props().on_close.emit(());
                 false
             }
-            // Narrowed *and* opened, which is the whole of the press: a window
-            // opened on everything would leave the reader doing the narrowing
-            // the press was for.
             Msg::Mappings => {
                 self.global.set_midi_filter(Some(id));
                 self.open_windows.show(WindowKind::Midi);
@@ -193,8 +159,6 @@ impl Component for ControllerMenu {
 
         let name = controllers::label(id, &held);
 
-        // How many mappings the removal would leave naming nothing, which is
-        // what the confirm is for.
         let mappings = crate::components::midi_mappings::mappings(&self.global)
             .into_iter()
             .filter(|(_, mapping)| mapping.controller == id)
@@ -285,9 +249,6 @@ impl Component for ControllerMenu {
                     </button>
                 </menu-group>
 
-                // **Remove, and what it costs said before it happens.** The
-                // second press is the confirm; see the module header for why it
-                // is offered from windows where the row will not disappear.
                 <menu-group>
                     if self.confirming {
                         <menu-note>{self.l10n.msg(

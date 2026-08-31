@@ -1,27 +1,4 @@
 //! **One mapping, with room to say all of it.**
-//!
-//! The list next door is a table: a row per mapping, the few things worth
-//! comparing down a column, and the switch worth flipping without opening
-//! anything. Everything else is here, because everything else is a *form* --
-//! which message, read how, over how much of the travel -- and a form standing
-//! in a row is what turned that list into a wall of controls nobody could read
-//! across.
-//!
-//! # What it edits and how
-//!
-//! A mapping is a keyed row in the global config table, so this reads and writes
-//! the setting directly (`midi_mappings::edit`): the row is decoded, the field
-//! is moved, and the whole mapping goes back the way any other setting does. The
-//! server acts on what it reads from the table, so it needs no telling.
-//!
-//! # The range wants the control, not the mapping
-//!
-//! How far a mapping reaches is a fraction of a travel that belongs to the
-//! *control*, and what that travel is is only knowable from the address: a fader
-//! is a thousand steps, a trim is six hundred tenths of a decibel, and a plugin
-//! parameter's is its descriptor's. So the range half of this form is drawn only
-//! where the control it names can still be read, and it says so rather than
-//! offering two number fields against a travel nobody knows.
 
 use web_sys::MouseEvent;
 use yew::prelude::*;
@@ -44,15 +21,6 @@ const POLL_MS: i32 = 100;
 const MOVING_MS: u64 = 400;
 
 /// **One trigger read in a protocol**, keeping the half that is not in force.
-///
-/// `Trigger` holds both a raw channel-and-number and a remembered MCU control,
-/// and `raw` says which answers; see `api::Trigger::raw`. So switching protocol
-/// is not a conversion and nothing is thrown away -- an MCU trigger given a raw
-/// controller keeps its control for the day it goes back.
-///
-/// **An MCU trigger has to name a control**, since one naming none listens to
-/// nothing. The first fader is the plainest thing to land on and every part of
-/// it is pickable from the rows below.
 pub(crate) fn trigger_for(protocol: api::MidiProtocol, trigger: api::Trigger) -> api::Trigger {
     let mcu = protocol == api::MidiProtocol::Mcu;
 
@@ -77,8 +45,6 @@ pub(crate) enum Msg {
     SetMode(api::MidiMode),
     SetTakeover(api::Takeover),
     SetRange(Option<api::MidiRange>),
-    /// What is in the address field, which is text: half an address is a
-    /// perfectly good thing to be holding while one is being typed.
     TypeAddress(String),
     Copy,
     ShowControl,
@@ -106,17 +72,7 @@ pub(crate) struct MidiMappingConfig {
     _buses: Listener<Change<api::BusId>>,
     confirm_clear: bool,
     clear_anchor: NodeRef,
-    /// **What is being typed into the address field**, or `None` where it is
-    /// showing the mapping's own address.
-    ///
-    /// Held rather than written straight through, because most of what a person
-    /// types on the way to an address is not one -- and a mapping rewritten at
-    /// every keystroke would be pointed at nothing for as long as it took.
     typing: Option<AttrValue>,
-    /// **What each of this controller's controls is doing**, polled the way the
-    /// mappings window polls it, so a note being held can be lit in the list a
-    /// note is picked from. Only asked for while that list is on screen; see
-    /// `Msg::Poll`.
     sources: Vec<api::MidiSource>,
     now: u64,
     ticker: Ticker,
@@ -141,9 +97,6 @@ impl Component for MidiMappingConfig {
             .context::<OpenWindows>(link.callback(Msg::SetOpenWindows))
             .expect("missing open windows");
 
-        // The mapping is a config row; the control it names is a port or a bus,
-        // and what that control is called and how far it travels is what half
-        // this form is drawn against.
         let ticker = Ticker::every(ctx, POLL_MS, || Msg::Poll);
 
         let _configs = global.on_config(link.callback(|_| Msg::Changed));
@@ -172,9 +125,6 @@ impl Component for MidiMappingConfig {
     fn update(&mut self, ctx: &Context<Self>, msg: Msg) -> bool {
         let id = ctx.props().id;
 
-        // Written whole and redrawn by the config topic coming back, which is
-        // why none of these say yes: saying yes here would draw the form once
-        // against what it used to say. See `midi_mappings::edit`.
         match msg {
             Msg::Changed => true,
             Msg::SetGlobal(global) => {
@@ -193,11 +143,6 @@ impl Component for MidiMappingConfig {
                 midi_mappings::edit(&self.global, id, |m| m.enabled = enabled);
                 false
             }
-            // **The trigger follows the controller.** A mapping moved to a
-            // controller of the other protocol would otherwise go on describing
-            // a message that controller cannot send, which is a mapping that
-            // silently never fires. Only the half in force moves; both are kept,
-            // so moving back finds what was there.
             Msg::SetController(controller) => {
                 let protocol = controllers::held(&self.global, controller)
                     .map(|held| held.protocol)
@@ -214,21 +159,6 @@ impl Component for MidiMappingConfig {
                 midi_mappings::edit(&self.global, id, |m| m.trigger = trigger);
                 false
             }
-            // **Listen for whatever is moved next, and write it here.**
-            //
-            // The desk already had this, armed from a control's own menu -- but
-            // that arming *makes* a mapping, so a person with a mapping already
-            // open and the wrong trigger in it had to go to the control, learn a
-            // second mapping onto it, and delete the first. Armed against this
-            // binding it replaces the trigger and leaves everything else alone.
-            //
-            // A press while it is already armed lets go, so the button is the way
-            // out as well as the way in: an arming lapses on its own, but thirty
-            // seconds is a long time to be unable to touch a surface.
-            // **Only while a note is being picked.** Every other row of this
-            // form is a stored fact, and asking the desk what is moving ten times
-            // a second to draw a form that cannot use the answer would be a
-            // window costing something for nothing.
             Msg::Poll => {
                 if !self.wants_traffic(ctx) || !self.ticker.claim() {
                     return false;
@@ -239,9 +169,6 @@ impl Component for MidiMappingConfig {
 
                 false
             }
-            // The reasoning here is `midi_mappings`', which does the same thing
-            // for the same reason: the desk's clock rather than the newest stamp,
-            // and both clocks, because going dark is a redraw too.
             Msg::Arrived(response) => {
                 self.ticker.release();
 
@@ -285,19 +212,11 @@ impl Component for MidiMappingConfig {
                 midi_mappings::edit(&self.global, id, |m| m.range = range);
                 false
             }
-            // **Written only when it is an address that names something.** Most
-            // of what is typed on the way to one is not, and a mapping rewritten
-            // at every keystroke would be pointed at nothing for as long as it
-            // took to finish. What is held meanwhile is the text.
             Msg::TypeAddress(text) => {
                 match text.parse::<ControlAddress>() {
                     Ok(control) if control.read(&self.global).is_some() => {
                         midi_mappings::edit(&self.global, id, |m| m.control = control);
 
-                        // The field goes back to showing the mapping's own
-                        // address, which is now this one -- so a picked address
-                        // is drawn the way the desk spells it rather than the
-                        // way it was typed.
                         self.typing = None;
                     }
                     _ => self.typing = Some(text.into()),
@@ -312,8 +231,6 @@ impl Component for MidiMappingConfig {
 
                 false
             }
-            // The window the control lives in, so a mapping answering to the
-            // wrong thing can be looked at rather than only read about.
             Msg::ShowControl => {
                 let Some(mapping) = self.mapping(ctx) else {
                     return false;
@@ -329,8 +246,6 @@ impl Component for MidiMappingConfig {
                 self.confirm_clear = armed;
                 true
             }
-            // The window goes with the mapping: it is a form aimed at one row,
-            // and a form over a row that no longer exists has nothing to say.
             Msg::Clear => {
                 self.confirm_clear = false;
                 midi_mappings::clear(&self.global, id);
@@ -363,23 +278,12 @@ impl MidiMappingConfig {
     /// The mapping this form is aimed at, or nothing where it has been forgotten
     /// since the window was opened.
     /// Whether this mapping is the one the desk is waiting to write into.
-    ///
-    /// Read off the control it names rather than kept here: learning is a mode
-    /// the *server* is in, and a second browser arming something else has to take
-    /// this press's light with it.
-    /// Whether this form is drawing anything the traffic could light up, which
-    /// is the note list and nothing else.
     fn wants_traffic(&self, ctx: &Context<Self>) -> bool {
         self.mapping(ctx)
             .is_some_and(|m| m.trigger.mcu().is_none() && m.trigger.note)
     }
 
     /// **Whether this note is sounding on the mapping's own controller.**
-    ///
-    /// Keyed by the controller rather than by the port, which is what a source is
-    /// and what a mapping names. The channel is not compared: a person hunting
-    /// for a note presses it, and which channel their surface sends on is the
-    /// thing they are least likely to know.
     fn sounding(&self, controller: api::ControllerId, note: u8) -> bool {
         self.sources
             .iter()
@@ -408,12 +312,6 @@ impl MidiMappingConfig {
     }
 
     /// **What it moves, and the address it moves it by.**
-    ///
-    /// Both, because they answer different questions: the name says which fader
-    /// on which channel, and the address is what is compared against a cell, a
-    /// log line or another mapping when two of them disagree. It is monospaced
-    /// and it can be copied, for the same reason the control menu's own *copy
-    /// address* exists.
     fn subject(&self, ctx: &Context<Self>, mapping: &api::MidiMapping) -> Html {
         let link = ctx.link();
         let address = mapping.control;
@@ -437,12 +335,6 @@ impl MidiMappingConfig {
                 <span class="form-label">{self.l10n.text("midi-config-address")}</span>
 
                 <span class="segmented">
-                    // **Typed rather than read-only**, which is what lets a
-                    // mapping be built by hand rather than only learned: a
-                    // mapping made from the ghost has no control until one is
-                    // named here. It offers what the desk actually holds and
-                    // marks an address that names nothing; see
-                    // `components::address_field`.
                     <AddressField
                         value={self.typing.clone().unwrap_or_else(|| address.to_string().into())}
                         test="midi-config-address"
@@ -479,9 +371,6 @@ impl MidiMappingConfig {
                 </span>
             }
 
-            // The same switch the row carries, here because this is the form
-            // that says all of a mapping and leaving one field out of it would
-            // make the two disagree about what a mapping is.
             <div class="form-field">
                 <span class="form-label">{self.l10n.text("midi-config-enabled")}</span>
                 <Switch
@@ -512,10 +401,6 @@ impl MidiMappingConfig {
             <>
             <span class="form-heading">{self.l10n.text("midi-config-listens")}</span>
 
-            // **The press that fills the rows below in by being shown.** Every
-            // row under this says the same thing a gesture on the surface says,
-            // and typing a channel and a number out of a manual is the slow way
-            // to say it.
             <div class="form-field">
                 <span class="form-label">
                     {self.l10n.text("midi-config-learn")}
@@ -547,23 +432,6 @@ impl MidiMappingConfig {
                     onchange={link.callback(Msg::SetController)} />
             </div>
 
-            // **Which of the two halves is in force, and it can be changed.**
-            // A mapping learned from an MCU surface used to be stuck in MCU for
-            // good: the form picked its half from `trigger.mcu` and nothing
-            // moved it. Both halves are kept either way, so flipping to look and
-            // flipping back loses nothing; see `api::Trigger::raw`.
-            //
-            // **A select rather than a switch**, because these are two
-            // vocabularies and not a thing against its own absence -- the form
-            // draws a different set of rows under each, which is the tell. See
-            // `components::switch`, which says the same rule from the other
-            // side.
-            //
-            // **Asked as `trigger.mcu()` and not as `!trigger.raw`.** They
-            // differ in exactly one state -- no MCU control remembered and `raw`
-            // false, which is what `Trigger::default()` is -- and the body below
-            // has always asked the first. Asking the second here is what had a
-            // hand-built mapping say MCU and draw the raw fields.
             <div class="form-field">
                 <span class="form-label">
                     {self.l10n.text("midi-trigger-mode")}
@@ -621,9 +489,6 @@ impl MidiMappingConfig {
             .map(|kind| Choice::new(kind, self.l10n.text(mcu::kind_key(kind))))
             .collect::<Vec<_>>();
 
-        // As many as the protocol has of this control, which is nine for a
-        // fader because the ninth is the master. A control that is not one of a
-        // run has no strip to be wrong about.
         let strips = (0..mcu.kind.count())
             .map(|strip| {
                 let label = match strip == api::McuControl::MASTER {
@@ -648,10 +513,6 @@ impl MidiMappingConfig {
                     prompt={self.l10n.text("midi-trigger-mcu-group")}
                     test="midi-trigger-mcu-group"
                     onchange={link.callback(move |group: api::McuGroup| {
-                        // The first control of the block, because a block is
-                        // chosen to get at what is on it: leaving the old
-                        // control standing would be a press that changed
-                        // nothing and said nothing about why.
                         let kind = group.kinds().next().unwrap_or(mcu.kind);
 
                         Msg::SetTrigger(api::Trigger {
@@ -672,9 +533,6 @@ impl MidiMappingConfig {
                     prompt={self.l10n.text("midi-trigger-mcu-kind")}
                     test="midi-trigger-mcu-kind"
                     onchange={link.callback(move |kind| {
-                        // Brought back into range, since the run moved to may be
-                        // shorter than the one moved from: strip 6 of the play
-                        // key is a mapping that answers to nothing.
                         Msg::SetTrigger(api::Trigger {
                             mcu: Some(mcu::clamped(api::McuControl { kind, ..mcu })),
                             ..trigger
@@ -715,14 +573,6 @@ impl MidiMappingConfig {
 
         html! {
             <>
-            // Note or controller first, because it decides what the number
-            // beside it *means*: the same 7 is a middle-ish key or the volume
-            // controller depending on this.
-            // **A select, for the reason the protocol row above it is one.** A
-            // note and a control change are two kinds of message, not a thing
-            // against its own absence, and the field under this means a different
-            // number depending which is chosen -- which is the tell. See
-            // `components::switch`, which states the rule.
             <div class="form-field">
                 <span class="form-label">
                     {self.l10n.text("midi-config-kind")}
@@ -741,9 +591,6 @@ impl MidiMappingConfig {
                     })} />
             </div>
 
-            // Counted from one, as every controller's manual counts them, and
-            // from zero on the wire. This window is the one place that has to
-            // translate.
             <div class="form-field">
                 <span class="form-label">{self.l10n.text("midi-config-channel")}</span>
                 <NumberField<u8>
@@ -760,13 +607,6 @@ impl MidiMappingConfig {
                     })} />
             </div>
 
-            // **A note is picked as a note, and a control as a number.** The
-            // same seven bits mean a pitch under one answer and a controller
-            // under the other, and only one of the two has names somebody knows
-            // it by. A hundred and twenty-eight is more answers than a `Select`
-            // is meant to hold -- its own doc says a hundred wants a field to
-            // type in -- and it is worth the exception here, because the note
-            // being pressed lights up in the list.
             if trigger.note {
                 <div class="form-field">
                     <span class="form-label">
@@ -845,10 +685,6 @@ impl MidiMappingConfig {
             })
             .collect::<Vec<_>>();
 
-        // Only where the mode has two positions to be between. A switch is
-        // pressed and a control with no travel has nothing to catch up to, so
-        // offering a take-over rule for one would be a control that does nothing
-        // whichever way it is set.
         let sweeping = mapping.mode.is_absolute();
 
         html! {
@@ -884,11 +720,6 @@ impl MidiMappingConfig {
     }
 
     /// **How much of the control's travel it reaches.**
-    ///
-    /// Drawn against the control rather than in the abstract: the two ends are
-    /// numbers on that control's own travel, and the strip is the same one the
-    /// control itself carries -- one drawing, so what is set here is what is
-    /// seen there.
     fn range(&self, ctx: &Context<Self>, mapping: &api::MidiMapping) -> Html {
         let link = ctx.link();
         let address = mapping.control;
@@ -897,7 +728,6 @@ impl MidiMappingConfig {
             return Html::default();
         };
 
-        // A switch has one step of travel and nothing to narrow.
         if reading.max.saturating_sub(reading.min) <= 1 {
             return Html::default();
         }
@@ -948,9 +778,6 @@ impl MidiMappingConfig {
                     test="midi-range-invert"
                     title={self.l10n.text("midi-config-invert-hint")}
                     onchange={link.callback(move |_| {
-                        // The two ends swapped rather than a flag set: which way
-                        // round they are *is* the inversion, which is what makes
-                        // it one fact rather than two that can disagree.
                         Msg::SetRange(Some(api::MidiRange {
                             low: high,
                             high: low,
@@ -1023,8 +850,6 @@ pub(crate) fn control_name(
                 ("strip", reading.label.clone()),
             ]),
         )),
-        // A parameter, a lane, an effect and a crossing all name themselves
-        // fully already -- there is no strip to add.
         None => named.name,
     }
 }
@@ -1038,8 +863,6 @@ fn window_of(address: ControlAddress) -> Option<WindowKind> {
         ControlAddress::Track { .. } => WindowKind::Tracks,
         ControlAddress::Param { host, plugin, .. }
         | ControlAddress::Plugin { host, plugin, .. } => WindowKind::Plugin(host, plugin),
-        // A strip is drawn on every mixer there is, so there is no one window
-        // that is *the* place it lives; the desk is already showing it.
         ControlAddress::Strip { .. } | ControlAddress::Global { .. } => return None,
     })
 }

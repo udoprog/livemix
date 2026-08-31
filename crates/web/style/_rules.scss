@@ -1,8 +1,6 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// The rules window: one section per channel, one row per rule, and under each
-// rule what it is reaching right now.
 .rules-page {
     padding: $padding-lg;
 }
@@ -15,16 +13,6 @@
         padding-top: $padding-lg;
     }
 
-    // **A channel the port does not have right now.**
-    //
-    // Its rules are kept — narrowing a port and widening it again is meant to be
-    // non-destructive — and they take effect the moment it comes back. Faded
-    // rather than hidden, because a rule that reads as in force and is not is
-    // exactly the confusion this is here to end, and one that is not drawn at
-    // all is one you cannot edit or delete.
-    //
-    // Faded and *not* struck through or tinted a warning colour: nothing is
-    // wrong, the channel is simply somewhere else in the topology.
     &.absent {
         .rules-port,
         .rules-direction {
@@ -33,8 +21,6 @@
     }
 }
 
-// Said beside the channel rather than under the rules, so it is read before them
-// rather than after.
 .rules-absent {
     flex: 0 1 auto;
     min-width: 0;
@@ -42,10 +28,6 @@
     font-size: $font-size-sm;
 }
 
-// The channel a rule is on, drawn as the strip draws it: the same element and
-// the same colours, so the rules for a port are recognisably that port's. It
-// narrows the window to itself, which is the same act as narrowing a links
-// window to one strip.
 .rules-port {
     flex: none;
 
@@ -54,31 +36,16 @@
     }
 }
 
-// Which way the channel faces, and therefore which side of the graph its rules
-// reach. Set quietly: it is a reminder rather than a heading.
 .rules-direction {
     font-size: $font-size-sm;
     color: $hint-color;
 }
 
-// A rule and what is said about it read as one block: the field, then the
-// marker under it, then the message, then the matches. Tighter than the gap
-// between two rules, which is what tells one block from the next.
 .rules-rule {
     gap: $padding-sm;
     padding: $padding 0;
 }
 
-// The field a rule is typed into is `.input-text.input-rule`, in `_input.scss`:
-// it is monospaced because a rule is punctuation as much as it is words and
-// because the marker line below it only lines up if both are set in the same
-// cell width, and the inspector's own filter is the same field for the same
-// reasons.
-
-// The marker sits directly under the field and has to start at the same x, so
-// it carries the input's own horizontal padding and border width. It is
-// decoration for the message below it, so it is out of the accessibility tree
-// entirely.
 .rules-marker {
     margin: 0;
     padding: 0 calc(#{$padding} + #{$ring-width});
@@ -95,10 +62,6 @@
     color: $danger-color;
 }
 
-// What the rule reaches, set off from the rule itself by a rule down its left.
-// The heading and what is under it are two things rather than one, so they are
-// a row-gap apart; what is under it is the inspector, narrowed to those matches
-// and bringing its own spacing.
 .rules-matches {
     gap: $padding;
     padding: $padding-sm 0 $padding-sm $padding-lg;

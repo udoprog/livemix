@@ -2,13 +2,6 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// Everything livemix ships to be read: the introduction, the notes that arrive
-// with a new feature, and the manual behind both.
-//
-// **The one thing in livemix drawn over the workspace instead of docked in it.**
-// Every panel is a window somebody arranged for themselves — which is exactly
-// what a first-run introduction is *about*, so help that had to be found among
-// the windows would be help nobody found. See `components/help.rs`.
 help-overlay {
     position: fixed;
     inset: 0;
@@ -19,31 +12,19 @@ help-overlay {
     justify-content: center;
     padding: $padding-xl;
 
-    // Everything behind it goes dim rather than away: what the prose is about is
-    // the desk underneath, and a reader has to be able to see the thing being
-    // named while they are being told its name.
     background: $scrim-color;
 }
 
-// The sheet itself, on the ground every panel in the application stands on and
-// wearing the edge and the lift a menu does — this is the same kind of thing,
-// raised off the page and answered before anything else.
 help-panel {
     display: flex;
     flex-direction: column;
     gap: $padding-xl;
 
-    // Wide enough for prose and no wider: a line of text that runs the width of
-    // a workstation display is one a reader loses their place in. The height is
-    // what is left of the viewport, and the body inside it scrolls.
     width: min(44rem, 100%);
     max-height: 100%;
     min-height: 0;
 
     padding: $padding-xl;
-    // Its own ladder, for the reason `menu` states: a card put up in
-    // front of the work is a surface, and the controls on it are drawn against
-    // *it*.
     --input-background-color: var(--overlay-color);
     --raised-color: var(--overlay-raised-color);
 
@@ -57,8 +38,6 @@ help-panel {
         gap: $text-gap;
 
         > .icon {
-            // The heading's own glyph, sized by the line it stands beside, the
-            // same declaration a menu header's makes.
             flex: 0 0 auto;
             height: 1.6em;
             color: $primary-color;
@@ -80,16 +59,6 @@ help-panel {
     }
 }
 
-// The field that searches the manual, and the two presses that walk what it
-// found. In the header rather than over the page, because it is about the
-// *manual* and not about the page that happens to be up: what it finds sends the
-// reader to whichever page holds it.
-// The field that filters the manual, standing over the contents it filters.
-//
-// A column of two runs rather than one long row: the field with the press that
-// empties it, and under it what was found with the two presses that walk it.
-// One run of all four would be a field a few characters wide, since what they
-// share is the width of the rail.
 help-search {
     display: flex;
     flex-direction: column;
@@ -103,15 +72,10 @@ help-search {
     }
 
     .input-text {
-        // The field takes the rest of its run; what is beside it is one square
-        // button. `$field-width-sm` was what it took beside the title, where the
-        // room belonged to the title.
         min-width: 0;
     }
 }
 
-// How many occurrences there are and which one the reader is on — a number the
-// controls beside it move, which is what `reading` is for.
 .help-hits {
     @include reading;
     @include control-height;
@@ -120,8 +84,6 @@ help-search {
     white-space: nowrap;
 }
 
-// One occurrence, marked where it is drawn. Dimmer than the one being read, so
-// a page of matches still says which of them the reader was sent to.
 .help-hit {
     border-radius: $border-radius-sm;
     background: rgba($warning-color, 0.28);
@@ -133,9 +95,6 @@ help-search {
     color: $dark-text-color;
 }
 
-// A link from one page of the manual to another. It goes there rather than
-// navigating (see `markdown::Links`), so it is a press — and it says so the way
-// every link does, because that is what it reads as.
 .help-link {
     color: $link-color;
     cursor: pointer;
@@ -145,17 +104,10 @@ help-search {
     }
 }
 
-// The manual is wider than the introduction, because it has a rail down the side
-// that the introduction does not: the *column of prose* is the same width in
-// both, which is the measurement that matters and the reason neither is stated
-// as a whole-panel width twice.
 help-panel.help-manual {
     width: min(58rem, 100%);
 }
 
-// The rail and the page beside it. One row, and on a panel with no rail it is
-// the page and nothing else — which is why the body's own rules are on the body
-// rather than here.
 help-content {
     display: flex;
     flex-direction: row;
@@ -163,20 +115,11 @@ help-content {
     min-height: 0;
 
     @include on-mobile {
-        // With the rail gone there is nothing left to stand beside the page, so
-        // the field goes over it rather than in a column of its own.
         flex-direction: column;
         gap: $padding;
     }
 }
 
-// The table of contents: every page livemix ships, in the order they read in.
-//
-// A column of rows rather than a row of tabs, because a manual's contents are
-// read down and a title is a phrase rather than a word — the same argument the
-// settings window's own rail makes, and the same shape.
-// The column the search and the contents share: two ways to the same place, one
-// over the other.
 help-nav {
     display: flex;
     flex-direction: column;
@@ -186,8 +129,6 @@ help-nav {
     min-height: 0;
 
     @include on-mobile {
-        // The rail goes (see below), so what is left is the field, and a column
-        // of its own width for one field is a page squeezed for nothing.
         width: auto;
     }
 }
@@ -201,16 +142,10 @@ help-rail {
     overflow-y: auto;
 
     @include on-mobile {
-        // A rail beside a page on a phone is two columns where there is barely
-        // room for one, so it goes above instead and wraps.
         display: none;
     }
 }
 
-// One page in that rail. A button that says which page it is and whether it is
-// the one on screen, which is `.form-toggle`'s job everywhere else — said again
-// here because a row of the contents is as wide as the rail and reads from the
-// start, where a toggle is as wide as its word and reads from the middle.
 .help-page {
     @include bare-button;
     @include control-height(min-height);
@@ -247,9 +182,6 @@ help-rail {
     }
 }
 
-// How far through a run of owed pages the reader is. A reading rather than a row
-// of stops: the buttons either side of it are what move it, and there is nothing
-// here to press.
 .help-position {
     @include reading;
     @include control-height;
@@ -257,31 +189,16 @@ help-rail {
     min-width: 4ch;
 }
 
-// The rendered markdown.
-//
-// **The only place in the application where prose sets its own shape**, so the
-// element rules that would be a smell anywhere else are the whole of what this
-// is: what arrives here is a document rather than a surface, and it is drawn
-// with the same words the rest of the stylesheet uses for colour, spacing and
-// corners.
 help-body {
     display: block;
-    // The column of prose: it takes what the rail leaves, and `min-width` is
-    // what stops a long word or a wide table widening it instead of scrolling.
     flex: 1 1 auto;
     min-width: 0;
     min-height: 0;
     overflow-y: auto;
     line-height: $line-height-prose;
 
-    // Room for the scrollbar, so that what is as wide as the column — a picture
-    // at `max-width: 100%`, a table — is not the thing the scrollbar is drawn
-    // over. Only on the side the bar is on: a document centred by a gutter it
-    // has on one side only is a document that moves when it grows.
     padding-right: $padding;
 
-    // The gap between blocks, said once. Everything below only says whether it
-    // is *more* than that.
     > * + * {
         margin-top: $padding;
     }
@@ -294,8 +211,6 @@ help-body {
         color: $heading-color;
     }
 
-    // A heading after a paragraph starts a new section; the rule above would
-    // otherwise put it as close to the text it follows as to the text it heads.
     * + h1,
     * + h2,
     * + h3,
@@ -334,8 +249,6 @@ help-body {
         padding: $padding;
         border-radius: $border-radius;
         background: $sunken-color;
-        // A code block is the one thing here that may be wider than the sheet,
-        // and it takes its own scrollbar rather than giving the page one.
         overflow-x: auto;
 
         > code {
@@ -356,8 +269,6 @@ help-body {
         border-top: $ring-width solid $border-color;
     }
 
-    // A picture is bundled with the frontend and drawn at whatever width is
-    // left, never past it; which is what `help::image` answers with.
     img {
         display: block;
         max-width: 100%;
@@ -365,32 +276,11 @@ help-body {
         border-radius: $border-radius;
     }
 
-    // A table in a document is a real table, drawn in the same colours and
-    // spacings as everything else here.
-    //
-    // **It used to wear `.data-table` and that is not a table**: that class is a
-    // two-column *grid* over `display: contents` rows — the shape the inspector's
-    // properties take — so a real `<table>` given it laid out its `<thead>` and
-    // its `<tbody>` as the two cells, and every heading ran into the one beside
-    // it. Nothing shipped a table until the manual did, which is why it looked
-    // fine.
-    //
-    // **The scrolling is the wrapper's, never the table's**, for the same kind
-    // of reason: `display: block` on a `<table>` is the usual one-liner for a
-    // wide one and it takes the element out of the layout that makes a row a
-    // row.
     .help-table {
         max-width: 100%;
         overflow-x: auto;
     }
 
-    // A live part of the application, standing in the prose that is about it.
-    //
-    // Set into the page rather than run flush with it, because what is inside is
-    // a *surface* and everything around it is a document: without the ground and
-    // the rule around it a matrix reads as the page having changed its mind
-    // about what it is. Held to a height, since a window that fills its dock is
-    // not something a paragraph can be followed past.
     .help-demo {
         max-height: 22rem;
         padding: $padding;
@@ -401,17 +291,11 @@ help-body {
         @include ring($border-color);
     }
 
-    // A strip is taller than the cap above, and the cap exists to stop a
-    // *window* filling the page. Scrolling a fader in half says nothing about
-    // either, so the demos that draw strips take the room they need.
     .help-demo[data-demo="solo"],
     .help-demo[data-demo="midi"] {
         max-height: none;
     }
 
-    // The demos that draw strips and bands directly rather than a whole window
-    // still need them laid out. That lives here rather than in `demo.rs` so a
-    // demo stays the application's own component and nothing wrapped around it.
     .demo-strips,
     .demo-bands {
         display: flex;
@@ -422,16 +306,10 @@ help-body {
         align-items: flex-start;
     }
 
-    // Bands stack, because a band is a row wherever it is drawn: it carries a
-    // line meter beside its name rather than a ladder under it.
     .demo-bands {
         flex-direction: column;
     }
 
-    // The lamp is drawn only while something is soloed, so the row it sits in
-    // holds its height either way. Without that the strips below it jump down
-    // the page on the first press, which reads as the demo breaking rather than
-    // as the toolbar answering.
     .demo-toolbar {
         display: flex;
         justify-content: flex-end;
@@ -442,8 +320,6 @@ help-body {
 
     table {
         border-collapse: collapse;
-        // As wide as it needs to be, and the wrapper scrolls: a table squeezed
-        // into the column wraps every cell onto four lines instead.
         min-width: 100%;
     }
 
@@ -461,8 +337,6 @@ help-body {
         white-space: nowrap;
     }
 
-    // The last row has the panel under it rather than another row, so a rule
-    // there is a line under the table rather than between two of anything.
     tr:last-child > td {
         border-bottom: 0;
     }

@@ -262,10 +262,8 @@ mod tests {
     fn a_slowed_attack_rises_at_the_selected_rate_without_overshooting() {
         let b = Ballistics::new(Attack::Medium, Release::Medium);
 
-        // Medium crosses the span in 0.15s, so a tenth of that covers 40 dB.
         assert!((b.advance(-60.0, 0.0, 0.015, SPAN) - -54.0).abs() < 1e-4);
 
-        // A rise smaller than the step lands exactly on the target.
         assert_eq!(b.advance(-60.0, -59.0, 0.015, SPAN), -59.0);
     }
 
@@ -273,7 +271,6 @@ mod tests {
     fn release_falls_at_the_selected_rate_without_undershooting() {
         let b = Ballistics::new(Attack::Fast, Release::Fast);
 
-        // Fast crosses the span in 0.15s.
         assert!((b.advance(0.0, -60.0, 0.015, SPAN) - -6.0).abs() < 1e-4);
         assert_eq!(b.advance(0.0, -1.0, 0.015, SPAN), -1.0);
     }
@@ -282,19 +279,16 @@ mod tests {
     fn a_peak_marker_holds_then_falls_to_meet_the_level() {
         let mut peak = PeakMarker::default();
 
-        // A new high is taken outright.
         assert_eq!(
             peak.advance(-10.0, 0.0, PeakHold::Short, Release::Fast, SPAN),
             Some(-10.0)
         );
 
-        // Within the hold it does not move, however far the level drops.
         assert_eq!(
             peak.advance(-60.0, 0.5, PeakHold::Short, Release::Fast, SPAN),
             Some(-10.0)
         );
 
-        // Past it, the marker falls, and stops at the level rather than below.
         peak.advance(-60.0, 0.6, PeakHold::Short, Release::Fast, SPAN);
         assert!(peak.value < -10.0);
         assert!(peak.value >= -60.0);
@@ -312,7 +306,6 @@ mod tests {
             Some(-3.0)
         );
 
-        // Well inside a long hold, so nothing has begun to fall.
         assert_eq!(
             peak.advance(-40.0, 0.5, PeakHold::Long, Release::Fast, SPAN),
             Some(-3.0)

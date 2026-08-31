@@ -1,42 +1,4 @@
 //! Typing a control address, with the desk offering what it could be.
-//!
-//! **Not [`crate::components::address_menu`]**, which is about *network*
-//! addresses -- where livemix binds and which machine a peer is. Same word, and
-//! the only thing the two have in common is that a person has to name something.
-//! This one names a control of the mixer: `in:7/gain`.
-//!
-//! # It completes a segment at a time, and keeps no list
-//!
-//! **A menu, and not a `datalist`.** The browser's own completion filters on the
-//! option's *value* -- the machine address -- rather than on the name beside it,
-//! groups nothing, and has no notion of one component and then the next. So what
-//! it drew was a column of `in:...` tokens with names attached somewhere the
-//! browser chose, which is a list of everything rather than a way through.
-//!
-//! An address is a strip and a control. This offers the strips by the names
-//! somebody knows them by, appends the one chosen, and then offers the controls
-//! that strip has. Two presses and no typing, and typing still works throughout
-//! for a pasted address.
-//!
-//! There is deliberately no registry of addressable controls anywhere in the
-//! application. The control menu reaches every control by *delegation* and says
-//! so: "the delegation is what makes that true, and there is no list here to
-//! keep up with it". Building one here would be a second thing to keep in step
-//! with the first, and it would go stale the day a control was added.
-//!
-//! So the offers are derived, one segment at a time, from state that already
-//! exists: the kinds are [`api::ControlStrip`]'s own vocabulary, the identifiers
-//! are whatever `ports()`, `buses()` and `dcas()` hold right now, and the
-//! controls after the `/` come off the per-kind enums. Nothing here knows what a
-//! control *is* -- only how an address is spelled and where the pieces come
-//! from.
-//!
-//! # Naming a thing that is not there is not an error while it is being typed
-//!
-//! Half an address is always unreadable, and a field that shouted at every
-//! keystroke would shout through the whole of every edit. So the mark is drawn
-//! for an address that *parses* and names nothing -- which is a real mistake and
-//! the one worth catching -- and never for one that is merely unfinished.
 
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
@@ -48,8 +10,6 @@ use crate::ui::ContextMenu;
 
 #[derive(Properties, Clone, PartialEq)]
 pub(crate) struct Props {
-    /// What is in the field, which is text rather than an address: half of one
-    /// is a perfectly good thing to be holding mid-edit.
     pub(crate) value: AttrValue,
     pub(crate) onchange: Callback<String>,
     #[prop_or_default]
@@ -61,16 +21,9 @@ pub(crate) struct Props {
 /// How an address a person is typing reads against the desk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Standing {
-    /// Nothing typed yet.
     Empty,
-    /// Not an address at all -- which is what half of one looks like, so it is
-    /// drawn as nothing rather than as a fault.
     Unfinished,
-    /// An address, naming a control this desk has.
     Real,
-    /// An address, naming nothing. **The one worth marking**: it is spelled
-    /// correctly and there is no such control, which is what a mapping left
-    /// behind by a removed strip looks like.
     Absent,
 }
 
@@ -84,9 +37,6 @@ pub(crate) fn standing(global: &Global, text: &str) -> Standing {
         return Standing::Unfinished;
     };
 
-    // **`read` is the existence test and always was.** It is the same question
-    // the mapping window asks to mark a control as gone, so a field and a row
-    // cannot disagree about whether something is there.
     match address.read(global).is_some() {
         true => Standing::Real,
         false => Standing::Absent,
@@ -168,7 +118,6 @@ mod tests {
         assert_eq!(standing(&global, ""), Standing::Empty);
         assert_eq!(standing(&global, "   "), Standing::Empty);
 
-        // Every prefix of a real address, none of which is a fault.
         for half in ["i", "in", "in:", "in:7", "in:7/"] {
             assert_eq!(
                 standing(&global, half),
@@ -177,13 +126,9 @@ mod tests {
             );
         }
 
-        // A decimal identifier parses even though the desk prints base64, so
-        // both spellings of the same control read as real.
         assert_eq!(standing(&global, "in:7/gain"), Standing::Real);
         assert_eq!(standing(&global, &gain()), Standing::Real);
 
-        // Spelled correctly, names nothing: a port this desk does not have, and
-        // a control this strip does not carry.
         assert_eq!(standing(&global, "in:99/gain"), Standing::Absent);
         assert_eq!(standing(&global, "in:7/monitor"), Standing::Absent);
     }
@@ -208,7 +153,6 @@ mod tests {
 
         assert!(all.contains(&gain()), "{all:?}");
 
-        // And nothing this strip does not carry: a monitor is an output's.
         assert!(
             !all.iter().any(|a| a.ends_with("/monitor")),
             "a monitor was offered on an input: {all:?}"
@@ -229,9 +173,6 @@ mod tests {
         let global = desk();
         let l10n = L10n::new(crate::l10n::Locale::EN_US);
 
-        // **By name, which is what a person has.** An identifier prints as
-        // base64, so a list that matched only the printed address would narrow
-        // for nobody who did not already have it.
         let by_name = strips(&global, &l10n, "kick");
 
         assert!(!by_name.is_empty(), "nothing matched a name that is there");
@@ -249,7 +190,6 @@ mod tests {
             "matching is case-sensitive"
         );
 
-        // And by the address itself, so a pasted one still narrows.
         let printed = gain();
         let head = printed.split('/').next().expect("an address has a strip");
 
@@ -260,8 +200,6 @@ mod tests {
             "a pasted address does not narrow to itself"
         );
 
-        // A prefix nothing answers to narrows to nothing, rather than falling
-        // back to everything.
         assert!(strips(&global, &l10n, "nonesuch").is_empty());
     }
 
@@ -292,11 +230,6 @@ mod tests {
 }
 
 /// **One strip the desk holds, and what it is called.**
-///
-/// The identifier prints as base64, so a list of them is a list of nothing a
-/// person recognises; the name is what somebody has. Ports, buses and DCAs are
-/// asked of the live collections rather than of a registry, for the reason the
-/// module header gives.
 pub(crate) fn strips(
     global: &Global,
     l10n: &L10n,
@@ -333,8 +266,6 @@ pub(crate) fn strips(
         }
     }
 
-    // A strip nobody has named is drawn by what it is rather than by an empty
-    // row: the identifier is not a name, but it is what there is.
     for (strip, name) in &mut out {
         if name.trim().is_empty() {
             *name = strip.to_string();
@@ -343,15 +274,6 @@ pub(crate) fn strips(
 
     let _ = l10n;
 
-    // **Narrowed by what is typed, by name and by address alike.** An identifier
-    // prints as base64, so a list that matched only the printed address would
-    // narrow for nobody who did not already have it -- and a pasted address must
-    // still find itself.
-    //
-    // **Only the head of it**, which is the half this step is about. A field
-    // holding a whole address narrowed by the whole of it matched nothing, and an
-    // empty first step is a picker that cannot be started -- which is what a
-    // mapping arriving on `global/play` did.
     let typed = typed
         .trim()
         .split('/')
@@ -372,9 +294,6 @@ pub(crate) fn strips(
 
 /// **The desk's own controls**, which stand on no strip and so have no first
 /// step to choose: the whole address is one press.
-///
-/// `offers` had these and the picker must not lose them -- a mapping onto the
-/// transport is what a new mapping arrives holding.
 pub(crate) fn globals(global: &Global, typed: &str) -> Vec<ControlAddress> {
     let typed = typed
         .trim()
@@ -392,15 +311,6 @@ pub(crate) fn globals(global: &Global, typed: &str) -> Vec<ControlAddress> {
 }
 
 /// **What one strip actually carries.**
-///
-/// Not every control that can be spelled: a monitor is an output's, a take is a
-/// lane's, and an address built out of a strip that does not carry the control
-/// reads as nothing. Offering one would be offering a mapping that never fires,
-/// which is what `nothing_is_offered_that_the_desk_would_not_move` is for.
-///
-/// `read` is the existence test, the same question the field's own mark asks --
-/// so a control offered here and a control the desk says is gone cannot
-/// disagree.
 pub(crate) fn controls(
     global: &Global,
     strip: api::ControlStrip,
@@ -414,10 +324,6 @@ pub(crate) fn controls(
 
 /// **Which half of an address has been typed**, so the picker knows what to
 /// offer next.
-///
-/// This is the whole of what makes it a picker rather than a list: an address is
-/// a strip and a control, and until the strip is known there is nothing useful
-/// to say about the control.
 pub(crate) fn step(text: &str) -> Option<api::ControlStrip> {
     let (head, _) = text.trim().split_once('/')?;
     head.parse().ok()
@@ -442,9 +348,6 @@ pub(crate) fn AddressField(props: &Props) -> Html {
         })
     };
 
-    // **The menu, and where it has got to.** An address is a strip and a
-    // control; until the strip is known there is nothing useful to say about the
-    // control, so `step` is what decides which list is offered.
     let open = use_state(|| false);
     let chosen = step(&text);
 
@@ -458,8 +361,6 @@ pub(crate) fn AddressField(props: &Props) -> Html {
         Callback::from(move |()| open.set(false))
     };
 
-    // Picking a strip writes it and the separator, which parses as unfinished --
-    // no mark, and the menu moves on to the controls that strip has.
     let pick_strip = {
         let onchange = props.onchange.clone();
 
@@ -478,17 +379,12 @@ pub(crate) fn AddressField(props: &Props) -> Html {
         })
     };
 
-    // **A complete address is not a filter.** A field holding one and narrowing
-    // the first step by it shows only what it already says -- and a mapping
-    // arrives holding `global/play`, so the picker opened on nothing but the
-    // desk's own controls. An address that is finished means "start again".
     let needle = match standing {
         Standing::Real | Standing::Absent => String::new(),
         _ => text.clone(),
     };
 
     let rows = match chosen {
-        // The second step: what this strip has, by name.
         Some(strip) => controls(&global, strip)
             .into_iter()
             .map(|(address, control)| {
@@ -512,10 +408,6 @@ pub(crate) fn AddressField(props: &Props) -> Html {
                 }
             })
             .collect::<Html>(),
-        // The first: every strip the desk holds, by the name somebody has for
-        // it rather than by the base64 its identifier prints as -- and the
-        // desk's own controls beside them, which stand on no strip and so are
-        // one press rather than two.
         None => {
             let strips = strips(&global, &l10n, &needle)
                 .into_iter()

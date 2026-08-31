@@ -27,9 +27,6 @@ pub(crate) enum ConfigTarget {
     Bus(BusId),
     Dca(DcaId),
     Controller(ControllerId),
-    /// One device out in the graph. Not this desk's, which is what leaves its
-    /// page holding only the two things this desk gets to say about it: what to
-    /// call it, and what colour to draw it.
     Node(NodeId),
 }
 
@@ -114,9 +111,6 @@ impl Component for Config {
             .context::<Global>(Callback::noop())
             .expect_throw("missing global");
 
-        // What a controller *is* lives in the config store, so without this the
-        // window reads a row nothing tells it has changed: the mouth port lands
-        // in a second event, and a redraw on ports alone happens before it.
         let _configs = global.on_config(ctx.link().callback(|_| Msg::Changed));
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _buses = global.on_buses(ctx.link().callback(|_| Msg::Changed));
@@ -150,7 +144,6 @@ impl Component for Config {
     }
 
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
-        // Nothing typed against one target carries over to another.
         if ctx.props().target != old.target {
             self.name = None;
         }
@@ -169,8 +162,6 @@ impl Component for Config {
                 false
             }
             Msg::Changed => {
-                // Let go of the typed name once the server is showing it, so
-                // the field goes back to following the model.
                 if self.name.is_some() && self.name == self.identity(ctx).map(|id| id.name) {
                     self.name = None;
                 }
@@ -184,9 +175,6 @@ impl Component for Config {
                         self.global.set_bus_input_meter(bus_id, from_port, meter)
                     }
                     ConfigTarget::Bus(bus_id) => self.global.set_bus_meter(bus_id, meter),
-                    // A DCA has no meter, and a controller carries nothing that
-                    // is mixed, so neither page draws the control this comes
-                    // from.
                     ConfigTarget::Dca(..)
                     | ConfigTarget::Controller(..)
                     | ConfigTarget::Node(..) => (),
@@ -211,16 +199,10 @@ impl Component for Config {
             }
             Msg::EditName(name) => {
                 self.name = Some(name);
-                // No redraw: the field already holds this, being where it came
-                // from, and the rest of the dialog says nothing about it.
                 false
             }
             Msg::CommitName => {
                 self.commit_name(ctx);
-                // The draft is given up once it has been sent, so the field goes
-                // back to following the model, which now holds the committed
-                // name, applied locally on the way out. Keeping it would mean a
-                // rename arriving from another client never reached the field.
                 self.name = None;
                 false
             }
@@ -258,9 +240,6 @@ impl Component for Config {
 
                 false
             }
-            // A drawn colour is a pair, and the ink is only right for the
-            // background it was drawn with. Sent back through the two arms above
-            // so which target is written stays stated in one place.
             Msg::SetStyle(style) => {
                 ctx.link().send_message(Msg::SetColor(style.color));
                 ctx.link().send_message(Msg::SetTextColor(style.text_color));
@@ -296,11 +275,6 @@ impl Component for Config {
                 self.set_config_value(ctx, ConfigField::Midi, api::Value::i64(midi.to_stored()));
                 false
             }
-            // A controller is a stored row rather than a keyed strip setting, so
-            // these three go through `controllers`, which is the one door every
-            // window writing a controller uses. Redrawn from the config
-            // listener like everything else here, so the answer on screen is the
-            // one the store now holds rather than the one this press asked for.
             Msg::SetProtocol(protocol) => {
                 if let ConfigTarget::Controller(id) = ctx.props().target {
                     controllers::set_protocol(&self.global, id, protocol);
@@ -342,8 +316,6 @@ impl Component for Config {
                 "config-trim",
                 self.l10n.text("config-trim-hint"),
                 trim_control(&self.l10n, trim, on_trim),
-                // Unity, which is what the readout's own click already resets
-                // to; `0` is the knob's centre rather than a gain.
                 ctx.link().callback(|()| Msg::SetTrim(0)),
             )
         });
@@ -352,9 +324,6 @@ impl Component for Config {
             let onchange = ctx.link().callback(Msg::SetInsertion);
             let hint = self.l10n.text("config-insertion-hint");
 
-            // No `help` on the menu: a form row explains itself behind the mark
-            // beside its label, and the same sentence in both places is the
-            // setting saying itself twice.
             self.setting(
                 "config-insertion",
                 hint,
@@ -365,16 +334,11 @@ impl Component for Config {
                         test="config-insertion"
                         {onchange} />
                 },
-                // What routing a channel somewhere ordinarily means: the source
-                // as it finally leaves the strip. See `BusInput::default`.
                 ctx.link()
                     .callback(|()| Msg::SetInsertion(Insertion::PostFaderEffects)),
             )
         });
 
-        // A route has no chain of its own for a tap to sit after, so its meter
-        // only offers the two fader-relative points. A DCA has no meter at all,
-        // so the field is absent rather than present and inert.
         let meter_field = meter.map(|meter| {
             let hint = self.l10n.text(if meter_effects {
                 "config-meter-hint-effects"
@@ -393,38 +357,16 @@ impl Component for Config {
                         test="config-meter"
                         onchange={on_meter} />
                 },
-                // Where every insertion in livemix defaults to: the finished
-                // signal as it leaves the strip.
                 ctx.link()
                     .callback(|()| Msg::SetMeter(Insertion::PostFaderEffects)),
             )
         });
 
-        // A port is the only target this dialog can define rather than merely
-        // configure: a bus is edited on the buses page, and a route is nothing
-        // but the pairing of a port with a bus.
         let identity = self.identity(ctx);
 
-        // A port and a bus are each a thing in their own right, with a name and
-        // a channel layout that this dialog is now the only place to set. A
-        // route through a bus is neither, and has none of this.
         let identity_fields = identity.clone().map(|id| {
-            // The draft while there is one, the model's name otherwise — but always
-            // a value. Yew's `Value::apply_diff` writes an empty string when a value
-            // it had goes away, so omitting it wipes the field on every redraw
-            // arriving mid-word.
             let name = self.name.clone().unwrap_or(id.name);
 
-            // **A device's name is an override, and the field says so twice.**
-            // What it reads as when empty is the name the device publishes, on
-            // the `placeholder`, so leaving it blank is visibly a choice rather
-            // than an omission — and the `Help` beside the label says what that
-            // means, since a placeholder alone reads as a default somebody
-            // failed to fill in.
-            //
-            // Nothing else this dialog opens on has a name it falls back to: a
-            // port and a bus are this desk's own and are called what they are
-            // called, so neither the hint nor the placeholder belongs there.
             let published = match ctx.props().target {
                 ConfigTarget::Node(id) => nodes::held(&self.global, id).map(|held| held.node),
                 _ => None,
@@ -449,8 +391,6 @@ impl Component for Config {
 
             let onkind = ctx.link().callback(Msg::SetKind);
 
-            // A DCA carries no signal, so it has no layout to choose. The field
-            // is absent rather than present and meaningless.
             let layout_field = id.kind.map(|kind| {
                 let layout_hint = self.l10n.text(match id.noun {
                     "config-noun-port" => "config-layout-hint-port",
@@ -468,8 +408,6 @@ impl Component for Config {
                 }
             });
 
-            // Only a port sits somewhere in the graph; a bus is a mix, and has
-            // no single position to be mapped to.
             let channel_field = id
                 .port
                 .filter(|_| !id.kind.is_some_and(Kind::is_stereo))
@@ -489,9 +427,6 @@ impl Component for Config {
                     }
                 });
 
-            // A monitor is where solo is heard, so only somewhere a signal
-            // leaves for can be one: the field is absent on an input port
-            // rather than there and refusing to do anything.
             let monitor_field = id
                 .port
                 .filter(|port| matches!(port.direction, Direction::Output))
@@ -520,9 +455,6 @@ impl Component for Config {
                     )
                 });
 
-            // Both a port and a bus are drawn in colours of their own: one the
-            // band beside the name, one the name itself. Either can be cleared
-            // back to none, which is what a freshly added one starts at.
             let oncolor = ctx.link().callback(Msg::SetColor);
             let ontextcolor = ctx.link().callback(Msg::SetTextColor);
             let onstyle = ctx.link().callback(Msg::SetStyle);
@@ -583,10 +515,6 @@ impl Component for Config {
             }
         });
 
-        // What a controller is, spelled out: the controllers page is a list, and
-        // what a row there means has nowhere to go in a cell. Under the name and
-        // colours every target shares, and above nothing — a controller has none of
-        // the strip fields below.
         let controller_fields = self.controller(ctx).map(|(_, held)| {
             let protocols = MidiProtocol::ALL
                 .into_iter()
@@ -604,9 +532,6 @@ impl Component for Config {
                         test="config-protocol"
                         onchange={ctx.link().callback(Msg::SetProtocol)} />
                 },
-                // Raw is what a controller speaks until somebody says otherwise:
-                // the vocabularies are read *into*, and reading a keyboard as an
-                // MCU is a claim about the hardware.
                 ctx.link()
                     .callback(|()| Msg::SetProtocol(MidiProtocol::default())),
             );
@@ -671,43 +596,23 @@ impl Component for Config {
                 ctx.link().callback(|()| Msg::SetAdvertise(false)),
             );
 
-            // **A reading, not a setting**, which is why it is a `.data-table`
-            // and carries no control: a controller's ports are drawn by the
-            // server and written back to its row (see `api::Controller`), so
-            // there is nothing here for a hand to change. It is here because
-            // "which ports is this thing actually on" is the first question
-            // asked of a controller that is not working, and the row on the
-            // page cannot answer it in the space it has.
             let ports = self.global.ports().borrow();
 
             let side = |direction: Direction| {
                 let id = controllers::side(&held, direction)?;
                 let port = ports.get(&id)?;
 
-                // **Named by what it is joined to, not by itself.** A
-                // controller's ports carry the controller's own name, so drawing
-                // one by `port.name` answered "which ports is this on" with the
-                // name of the thing being asked about. The machine's side of the
-                // link is the answer; where there is no link there is nothing to
-                // name, and the row says so.
                 let joined = self.joined_to(id, direction, port.kind.channels());
 
                 Some((id, joined, port.style))
             };
 
-            // Drawn as a port is drawn everywhere else on the desk, meter and
-            // all, rather than as its name in text. It stays a reading: no
-            // `onclick`, so the band never wears `clickable`.
             let port_row = |label: &str,
                             hint: &str,
                             port: Option<(PortId, Vec<String>, Style)>,
                             test: &'static str,
                             ghost: &'static str,
                             wire: Option<Callback<MouseEvent>>| {
-                // **Joined to nothing reads the same as having no port at
-                // all**: either way the question "which device is this" has no
-                // answer yet, and either way the way to give it one is the same
-                // press. A name is drawn only where there is a device to name.
                 let joined = port
                     .as_ref()
                     .map(|(_, joined, _)| joined)
@@ -729,13 +634,6 @@ impl Component for Config {
                                 data_test={test}
                             >{name}</Channel>
                         } else if let Some(wire) = wire {
-                            // **A ghost where the device goes**, which is how a
-                            // thing is added everywhere else: a dashed press
-                            // standing in the room the answer will fill. It
-                            // opens the matrix with this controller's port
-                            // already pinned, so the only thing left to pick is
-                            // the device — see `components::controllers`, which
-                            // carries the same press on the row.
                             <button
                                 type="button"
                                 class="entity-ghost"
@@ -746,8 +644,6 @@ impl Component for Config {
                                 <span class="icon plus" />
                             </button>
                         } else {
-                            // A band with nothing in it reads as a port that has
-                            // no name, so the side with no port stays words.
                             <span class="data-value" data-test={test}>
                                 {self.l10n.text("config-controller-no-port")}
                             </span>
@@ -756,10 +652,6 @@ impl Component for Config {
                 }
             };
 
-            // **The same two presses the controllers page carries**, and the
-            // same filters: the control port is pinned across the top, where it
-            // stands to meet what a device publishes, and the feedback port
-            // down the side. See `components::controllers`.
             let wire = |direction: Direction| {
                 let id = controllers::side(&held, direction)?;
                 let open_windows = self.open_windows.clone();
@@ -817,11 +709,6 @@ impl Component for Config {
             }
         });
 
-        // Solo safe is what a strip *is* rather than something mixed on, which
-        // is why it is here and not a button on the surface: it is set once,
-        // when a return or a talkback is patched, and then left alone. Every
-        // strip can be one, sends included, so unlike the monitor field above
-        // this is never absent.
         let solo_safe_field = self.solo_safe(ctx).map(|solo_safe| {
             let onclick = ctx
                 .link()
@@ -846,11 +733,6 @@ impl Component for Config {
             )
         });
 
-        // Which strips the desktop draws as volume sliders. Here for the reason solo
-        // safe is: a decision about what the desk is, made once when a channel is
-        // patched. Per strip rather than a list on the settings page, the question
-        // being asked of the strip already on screen. A send is not offered, being a
-        // route into a bus; see `api::DesktopTarget`.
         let desktop_field = self.desktop(ctx).map(|desktop| {
             let onclick = ctx
                 .link()
@@ -875,12 +757,6 @@ impl Component for Config {
             )
         });
 
-        // Whether this port stands in the graph as a node of its own. Beside
-        // `desktop`, the two being how this strip meets the desktop, and not one
-        // switch: being mixed from the panel and being selectable as a device are
-        // different things. Only a port has one, a media class being carried by a
-        // node. Disabled rather than taken away where the running backend cannot
-        // offer one, since the setting is stored either way.
         let backend = self.global.clock().borrow().backend;
 
         let publishes_devices = backend
@@ -892,8 +768,6 @@ impl Component for Config {
                 .link()
                 .callback(move |_: MouseEvent| Msg::SetDevice(!device));
 
-            // The hint is what says *why* the control is dead, so it is the hint
-            // that changes rather than a second line appearing beside it.
             let hint = if publishes_devices {
                 self.l10n.text("config-device-hint")
             } else {
@@ -925,10 +799,6 @@ impl Component for Config {
             )
         });
 
-        // Whether this strip draws a MIDI meter beside its audio one. A setting
-        // rather than something worked out: the routing matrix refuses to join two
-        // ends carrying different signals, so nothing routed into a channel can say
-        // anything its own signal did not. See `api::MidiMeter`.
         let midi_field = self.midi(ctx).map(|midi| {
             let onchange = ctx.link().callback(Msg::SetMidi);
 
@@ -940,9 +810,6 @@ impl Component for Config {
             )
         });
 
-        // Which DCAs ride this strip, set beside the groups it is in for the
-        // same reason and read as the other half of the same question: a group
-        // moves this fader, a DCA scales what passes it.
         let dcas_field = ctx.props().target.dca_target().map(|target| {
             html! {
                 <div class="form-field">
@@ -955,8 +822,6 @@ impl Component for Config {
             }
         });
 
-        // The other end of the same membership: a DCA has no strip of its own
-        // to point at, so its page is where what it rides is listed.
         let rides_field = matches!(ctx.props().target, ConfigTarget::Dca(_)).then(|| {
             let ConfigTarget::Dca(dca_id) = ctx.props().target else {
                 return Html::default();
@@ -974,11 +839,6 @@ impl Component for Config {
         });
 
         html! {
-            // **No heading.** The titlebar is already named after the strip this
-            // window is aimed at (`WindowManager::window_title`), so one here
-            // was the same name a hand's breadth below itself — and the name
-            // field in the form below is a third copy of it, the one you can
-            // actually change.
             <div class="form">
                 {identity_fields}
                 {controller_fields}
@@ -1017,12 +877,6 @@ struct PortIdentity {
 impl Config {
     /// The target's identity as the model currently holds it.
     /// **What one of this desk's ports is joined to out in the machine.**
-    ///
-    /// A controller's ports are named after the controller, so a row drawn by
-    /// `port.name` answers "which ports is this on" with the name of the thing
-    /// being asked about. The device at the far end of the link is the answer,
-    /// found the way the matrix finds it: ask each node whether any of its
-    /// endpoints is linked to this port.
     fn joined_to(&self, port: PortId, direction: Direction, channels: usize) -> Vec<String> {
         let graph_ports = self.global.graph_ports().borrow();
         let graph_nodes = self.global.graph_nodes().borrow();
@@ -1092,27 +946,16 @@ impl Config {
 
                 Some(Identity {
                     name: d.name.clone(),
-                    // A DCA carries no signal, so it has no layout: the layout
-                    // field is simply not there rather than being there and
-                    // meaning nothing.
                     kind: None,
                     style: d.style,
                     port: None,
                     noun: "config-noun-dca",
                 })
             }
-            // A controller is named, coloured and told apart exactly as a strip
-            // is, so it answers here — and answers `None` to everything that is
-            // about a *signal*, which is what leaves its page holding only what
-            // a controller is.
             ConfigTarget::Controller(id) => {
                 let held = controllers::held(&self.global, id)?;
 
                 Some(Identity {
-                    // What was typed, and empty for one nobody has named:
-                    // `controllers::label` falls back to the identifier for
-                    // *drawing* a controller, and putting that in the field
-                    // would offer somebody their own identifier to edit.
                     name: held.name.clone().unwrap_or_default(),
                     kind: None,
                     style: held.style(),
@@ -1120,18 +963,10 @@ impl Config {
                     noun: "config-noun-controller",
                 })
             }
-            // **A device is named and coloured and nothing else**, which is
-            // the whole of what this desk is entitled to say about a thing it
-            // did not make: everything below about a signal answers `None`, and
-            // what is left is the page.
             ConfigTarget::Node(id) => {
                 let held = nodes::held(&self.global, id)?;
 
                 Some(Identity {
-                    // Empty for a device nobody has renamed, so the field
-                    // offers a fresh answer rather than the published name for
-                    // somebody to edit into a near-copy of itself. What it
-                    // reads as when empty is on the `placeholder`.
                     name: held.name.clone().unwrap_or_default(),
                     kind: None,
                     style: held.style(),
@@ -1219,8 +1054,6 @@ impl Config {
                     .get(&port)?
                     .solo_safe,
             ),
-            // A controller carries nothing that is soloed, so the field is
-            // absent rather than there and meaning nothing.
             ConfigTarget::Controller(..) | ConfigTarget::Node(..) => None,
         }
     }
@@ -1237,14 +1070,7 @@ impl Config {
             ConfigTarget::Port(port_id) => self.global.set_port_config(port_id, field.key(), value),
             ConfigTarget::Bus(bus_id) => self.global.set_bus_config(bus_id, field.key(), value),
             ConfigTarget::Dca(dca_id) => self.global.set_dca_config(dca_id, field.key(), value),
-            // A device out in the graph is a stored row of this desk's own, not
-            // a strip with settings on the server; what it holds is written
-            // through `nodes`, which is the one door for it.
             ConfigTarget::Node(..) => (),
-            // A route through a bus is none of these, and has no configuration
-            // of its own to set. A controller has one and it is not keyed
-            // against a strip: every field of it is written through
-            // `controllers`, and the presses that do so never reach here.
             ConfigTarget::BusInput(..) | ConfigTarget::Controller(..) => (),
         }
     }
@@ -1255,9 +1081,6 @@ impl Config {
             return;
         };
 
-        // A device's name is an *override*: emptying the field hands it back
-        // the name it publishes rather than leaving it answering to nothing,
-        // which is why this does not go through `ConfigField::Name`.
         if let ConfigTarget::Node(id) = ctx.props().target {
             nodes::set_name(&self.global, id, &name);
             return;
@@ -1338,9 +1161,6 @@ impl Config {
                     trim: None,
                 }
             }
-            // Nothing passes a DCA and nothing that is mixed passes a
-            // controller, so neither has anything to meter, a trim to correct on
-            // the way in, or a route to place.
             ConfigTarget::Dca(..) | ConfigTarget::Controller(..) | ConfigTarget::Node(..) => {
                 Current {
                     meter: None,

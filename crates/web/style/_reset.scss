@@ -1,6 +1,6 @@
 // http://meyerweb.com/eric/tools/css/reset/
-//  v2.0 | 20110126
-//  License: none (public domain)
+// v2.0 | 20110126
+// License: none (public domain)
 
 html, body, div, span, applet, object, iframe,
 h1, h2, h3, h4, h5, h6, p, blockquote, pre,
@@ -22,7 +22,6 @@ time, mark, audio, video {
   font: inherit;
   vertical-align: baseline;
 }
-// HTML5 display-role reset for older browsers
 article, aside, details, figcaption, figure,
 footer, header, hgroup, menu, nav, section {
   display: block;
@@ -46,23 +45,6 @@ table {
   border-spacing: 0;
 }
 
-// Not Meyer's — his predates the property. **A length in this application is
-// the size of the box, padding and edge included.**
-//
-// It was already the rule, said sixteen times: `div, section` took it at the
-// root and fifteen more rules restated it for whatever they happened to be on.
-// Which is the shape of a convention nothing enforces — the ones that
-// *remembered* were the ones somebody had already seen come out wrong, and
-// what the other kind looks like is `.form-toggle`, two pixels taller than the
-// `.btn` beside it because its outline was added to a `control-height` whose
-// whole reason for existing is that a row of controls is only a row while they
-// agree. Also `.data-input`, a field at `width: 100%` overflowing its own
-// column by its padding, and `help-panel` at `min(44rem, 100%)` overflowing
-// the viewport by its own on a narrow one.
-//
-// The pseudo-elements too: half the rings, caps and hatches in this
-// application are drawn in one, and a length on those means the same thing it
-// means anywhere else.
 *,
 *::before,
 *::after {

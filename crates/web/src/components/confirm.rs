@@ -34,11 +34,6 @@ pub(crate) fn Confirm(props: &Props) -> Html {
         >
             <menu-note data-test="confirm-cost">{props.cost.clone()}</menu-note>
 
-            // The one button, and it carries the danger tint every irreversible
-            // press in the application does. There is no *cancel* beside it: the
-            // way out is anywhere else, which is where a hand that has changed
-            // its mind is already going, and a second button would be a choice
-            // between two things where there is one.
             <button
                 type="button"
                 class="btn btn-danger"

@@ -1,37 +1,16 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// What the surfaces are sending: a table of where every control stands, over a
-// list of the messages themselves.
-//
-// The same frame the log window uses — it fills the window and the list scrolls
-// inside itself rather than scrolling the panel, so the bar that says what is in
-// the list does not scroll away from it.
 .midi-monitor-page {
     height: 100%;
     min-height: 0;
 }
 
-// **The live half, and it is the half that must not reflow.** Somebody watching
-// this is turning a knob with one hand and looking for the row that moves, so
-// the sources sit in a grid that grows across before it grows down: a column
-// that re-wrapped every time a surface touched a new control would move the row
-// being watched out from under the eye.
 .midi-sources {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
     gap: $padding;
 
-    // **The live half, and it is the half that takes the room.** A surface that
-    // has swept every controller it has is a hundred rows, and this used to be
-    // held to 40% of the page so that those rows could not push the message list
-    // off the bottom of the window.
-    //
-    // The log's own cap does that job now, so the two have swapped: this grows
-    // into whatever the log does not take, and scrolls inside itself when the
-    // rows outrun even that. Which also settles the older hazard the 40% needed
-    // a `flex-shrink: 0` to answer -- there is no longer anything below it that
-    // grows, so there is nothing to be compressed by.
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
@@ -44,8 +23,6 @@
     min-width: 0;
 }
 
-// The head is the press that narrows the list, so it is a button — but one
-// shaped like a heading, since what it says is what this group *is*.
 .midi-source-head {
     display: flex;
     align-items: baseline;
@@ -64,9 +41,6 @@
         background: $hover-color;
     }
 
-    // Narrowed to this one, which is a state and not a hover: the list below is
-    // showing this device and nothing else, and the row that says so has to go
-    // on saying it while the pointer is somewhere else.
     &.active {
         border-color: $primary-color;
         background: $hover-color;
@@ -91,11 +65,6 @@
     gap: 1px;
 }
 
-// One control: what it is, where it is, and a bar drawing the same number.
-//
-// **The columns are fixed and the bar takes the rest.** A value that pushed the
-// bar left as it grew from 9 to 100 would be a row that jitters while somebody
-// turns the knob, which is exactly when it is being read.
 .midi-control {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 3.5em minmax(4em, 6em);
@@ -121,9 +90,6 @@
 .midi-control-value {
     text-align: right;
     color: $text-color;
-    // The one number on the row that changes under the eye, so it is set in
-    // tabular figures: digits that changed width would shuffle the column every
-    // time a value crossed ten.
     font-variant-numeric: tabular-nums;
 }
 
@@ -138,15 +104,8 @@
     display: block;
     height: 100%;
     background: $hint-color;
-    // Not animated. What this draws is where a control *is*, and a bar easing
-    // towards a value is one that is wrong for as long as the ease lasts —
-    // which on the window whose job is to be believed is the one thing it may
-    // not be.
 }
 
-// **Moving and held are two different facts and are drawn differently.** A key
-// can be down without moving (which is most of a held chord), and a knob is
-// never held — so a single "active" would answer neither question.
 .midi-control[data-moving='true'] > .midi-control-fill {
     background: $primary-color;
 }
@@ -162,9 +121,6 @@
 .midi-monitor-bar {
     @include toolbar;
 
-    // The readings sit at the left and the presses at the right, which is what
-    // the gap between them does; the log window's bar does the same with its
-    // search.
     > .form-hint {
         flex: 0 1 auto;
         min-width: 0;
@@ -175,27 +131,7 @@
     }
 }
 
-// The list is the scrolling part and is a box rather than a run of text, for
-// the reason `.logs-list` is one: what is in it is read rather than acted on,
-// and its foot is a place the window keeps returning to.
 .midi-log {
-    // **Capped, and the table above takes what the cap gives back.**
-    //
-    // A cap stood here once and was removed, correctly at the time: with the log
-    // as the only `flex: 1 1 auto` in the column, stopping it at 24rem left the
-    // rest of the window empty underneath — a dead band on anything taller than
-    // about 640px, and nothing at all on a short one, so it was invisible
-    // exactly where it was tested.
-    //
-    // What was missing was somewhere for the freed height to go. The log is
-    // ringed at both ends (`KEEP_EVENTS`, server and frontend, deliberately
-    // matched) so it is bounded either way; what a cap is for is keeping the
-    // live half of the window — the table of where each control stands — from
-    // being pushed down by traffic. So the two swap roles: the log takes what it
-    // needs up to the cap, and `.midi-sources` above is what grows.
-    //
-    // Check both ends when touching this. The previous attempt was right on a
-    // short window and wrong on a tall one.
     flex: 0 1 auto;
     min-height: 0;
     max-height: 24rem;
@@ -207,18 +143,8 @@
     padding: $padding-sm;
 }
 
-// One message, laid out as one line: everything before the reading keeps its
-// own column so a run of them reads down as well as across.
-//
-// The bytes are last and fixed: they are the same few characters on every row,
-// and what gives is the reading — which is prose and wraps.
 .midi-line {
     display: grid;
-    // Time, device, ear, reading, what answered, bytes. The answered column is
-    // `auto` and empty on most lines, which costs a gap -- and it has to be a
-    // column of its own rather than sharing the reading's, or a line that
-    // answered something would put every line after it out of step with the ones
-    // above.
     grid-template-columns: auto auto auto minmax(0, 1fr) auto auto;
     align-items: baseline;
     gap: $padding-xs $padding;
@@ -239,17 +165,6 @@
     white-space: nowrap;
 }
 
-// Which device said it, set as the identifier it is and dimmed: on most lines
-// the reading beside it is the answer and this is only where it came from —
-// the log's own `.log-target`, and the same argument.
-// **The controller a line belongs to, in its own colour.** Drawn wherever a
-// controller is named -- the controllers page, the routing matrix, beside its
-// mappings -- and this was the one named place that drew it plain.
-//
-// The colour is read here rather than supplied here: the element carries a
-// `port_style` that only *sets* `--port-color`, so a rule has to consume it or
-// the style attribute does nothing at all. Falls back to the hint colour, which
-// is what a watched port and a controller since removed both get.
 .midi-device {
     color: var(--port-color, #{$hint-color});
     white-space: nowrap;
@@ -258,10 +173,6 @@
     text-overflow: ellipsis;
 }
 
-// **The same box whether it opens anything or not.** A line is a row of a grid,
-// so a cell that was a button on some rows and a span on others would put every
-// line after it out of step -- the hazard `.midi-ear` is drawn empty for. All
-// this adds is that it can be pressed.
 .midi-device-open {
     display: block;
     min-width: 0;
@@ -278,12 +189,6 @@
     }
 }
 
-// **What the desk did with the message**, which is the question this window is
-// most often open to settle: "I pressed it -- did it reach anything?"
-//
-// Empty on most lines, and that is a reading too: a message nothing answers is a
-// mapping that is not listening for what the surface actually sends, which is
-// the fault somebody came here to find.
 .midi-answered {
     display: flex;
     align-items: center;
@@ -291,8 +196,6 @@
     min-width: 0;
 }
 
-// One mapping that answered. Pressable, since the mapping is where the fault
-// usually is and the log is where it is noticed.
 .midi-answer {
     display: inline-flex;
     align-items: center;
@@ -320,23 +223,12 @@
         text-decoration: underline;
     }
 
-    // **Matched, and switched off.** It listens for this message and did
-    // nothing, which is a different fact from not matching at all -- and it is
-    // the one somebody is hunting when a knob does nothing. Struck through
-    // rather than hidden.
     &.off {
         color: $hint-color;
         text-decoration: line-through;
     }
 }
 
-// Which of a surface's ears one line came in on, beside the surface's own name.
-//
-// **Quieter than the name, because it is the answer to a narrower question.**
-// The surface is what a mapping names and what somebody is looking for; the
-// port is what answers *why is nothing arriving* on a surface heard on two, and
-// a run of them at the same weight as the names would be two columns competing
-// to be read first.
 .midi-ear {
     color: $hint-color;
     font-size: $font-size-xs;
@@ -352,22 +244,11 @@
     overflow-wrap: anywhere;
 }
 
-// The bytes the reading was read from, which is what makes the reading
-// checkable. Dimmed and last, because they are what somebody falls back to
-// rather than what they scan.
 .midi-bytes {
     color: $hint-color;
     white-space: nowrap;
 }
 
-// What a surface is saying and what it is being told, drawn as a pair wherever
-// a surface is named: the controllers page, its line on the matrix, the traffic
-// window and the mapping list.
-//
-// **Narrow, because it is a glance rather than a reading.** Nobody takes a
-// value off a MIDI meter -- what these answer is *is anything happening*, and
-// which way -- so they are two thin bands beside a name rather than two meters
-// with room to be read.
 .surface-meters {
     display: flex;
     flex-direction: row;
@@ -381,9 +262,6 @@
         flex: 0 0 auto;
     }
 
-    // Stacked and turned, for a line of a matrix: the two have to fit where a
-    // port draws one band, and the answer is how they are drawn rather than a
-    // second set of rules for that one place.
     &.line {
         flex-direction: column;
         gap: 1px;
@@ -397,14 +275,6 @@
     }
 }
 
-// One MIDI mapping's value column: what it listens to, then the two fields that
-// say how the message is read.
-//
-// **The cell that says what a row listens to**, which is a mark, the
-// controller's own meters, and the sentence saying what it sent. A flex row and
-// not a grid now: the row's own columns are the table's, and the three things in
-// here are read left to right as one sentence rather than as three fields to
-// line up against the row below.
 .midi-mapping {
     display: flex;
     flex-direction: row;
@@ -413,10 +283,6 @@
     min-width: 0;
 }
 
-// **What the row is about, said twice.** The name is what a person reads; the
-// address under it is what is compared against a cell, a log line or another
-// mapping when two of them disagree, so it is monospaced and dimmed -- present
-// to be checked against, not to be read every time.
 .midi-subject {
     display: flex;
     flex-direction: column;
@@ -427,9 +293,6 @@
 .midi-subject-name {
     min-width: 0;
     overflow: hidden;
-    // The name is a sentence and the column is not wide; cut it here rather than
-    // let it wrap, since the address under it is what makes the row unambiguous
-    // anyway.
     text-overflow: ellipsis;
     white-space: nowrap;
     color: $heading-color;
@@ -445,9 +308,6 @@
     font-size: $font-size-sm;
 }
 
-// How the message is read, and how much of the travel it reaches. Two readings
-// rather than two fields: what they say is changed in the mapping's own window,
-// which is what the button at the end of the row opens.
 .midi-reading {
     display: flex;
     flex-direction: column;
@@ -461,32 +321,22 @@
     font-size: $font-size-sm;
 }
 
-// The switch sits in its own column and is not a field to be filled, so it takes
-// its own width rather than the column's.
 .midi-switch {
     display: flex;
     align-items: center;
     justify-content: center;
 }
 
-// **A mapping switched off is dimmed, not hidden.** It is still a row: it is
-// kept precisely so it can be switched back on, and a row that vanished when it
-// was silenced would be indistinguishable from one that was forgotten.
 .midi-row[data-enabled='false'] > .entity-name,
 .midi-row[data-enabled='false'] > .entity-cell {
     opacity: 0.5;
 }
 
-// The strip on the mapping's own window, which has no control under it to lie
-// along -- so it is given a line of its own to stand on.
 .midi-range-preview {
     position: relative;
     height: $padding-lg;
 }
 
-// **What the mappings window is narrowed to, and the way out.** A filter that
-// cannot be seen is a window that has quietly stopped showing things, so it
-// says so on its own line with the clear beside it.
 .midi-filter {
     display: flex;
     align-items: center;

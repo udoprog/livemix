@@ -36,14 +36,6 @@
 @use 'midi_monitor';
 @use 'help';
 
-// **The palette, and the one place a desk is dark or light.** Everything else in
-// the application names a custom property; see `_theme.scss` for what a theme
-// *is* and why a step away from the ground is a different direction on each of
-// them.
-//
-// Marked on the root element rather than on the body, so the browser has the
-// ground before the first paint and there is no flash of the other desk on the
-// way in; `crate::theme` is what writes it.
 :root {
     @include theme.dark;
 }
@@ -56,26 +48,10 @@ html {
     width: 100%;
     height: 100%;
 
-    // Both are inherited, so the root says it once for every scroll container
-    // in the application: a thin thumb in the hand's own wash, on no track — the
-    // browser's own light chrome was the one element on the desk still drawn
-    // for a white page. Thin rather than none: `scrollbar-width: none` stays a
-    // per-place decision (the strip run hides its own on purpose), where this
-    // is only how the ones that remain are dressed.
-    //
-    // **The wash and not white.** It was `rgba($light-color, 0.18)`, which is a
-    // thumb the desk can be read through on a dark panel and a thumb that is not
-    // there at all on a light one — the browser's own chrome put back, one desk
-    // later. `$hover-color` is the theme's answer to "a wash over whatever this
-    // happens to be on", which is exactly what a scrollbar is drawn over.
     scrollbar-width: thin;
     scrollbar-color: $hover-color transparent;
 }
 
-// What being selected looks like: the accent, as a wash rather than the
-// browser's own blue — the one ground on the desk that never came from a
-// token. The text keeps its colour; a third of the primary is a marker over
-// it, not a new surface under it.
 ::selection {
     background: rgba($primary-color, 0.35);
 }
@@ -85,28 +61,12 @@ body {
     height: 100%;
     overflow: hidden;
     font-size: $font-size;
-    // Once, here: everything else inherits, and the two places that mean the
-    // monospace face say `$monospace-font`.
     font-family: $font-stack;
-    // **Every sentence in the application was set solid.** Meyer's reset puts
-    // `line-height: 1` on the body — right for 2011, where a reset's job was to
-    // take the browser's own leading off before a page put its own back, and
-    // this tree never put any back. So a hint that wrapped, a refusal, an empty
-    // panel's explanation and every menu row long enough to run to two lines had
-    // their descenders against the next line's ascenders. The manual was the one
-    // place that noticed, and it says `1.55` locally.
-    //
-    // A line is set once, here, and given up only where leading is not a height:
-    // the six rules that already pin `1` are readings and glyphs sized by
-    // their own box, and `vertical-text` gives it up because a sideways line's
-    // leading is measured *across* the column.
     line-height: $line-height;
     color: $text-color;
     background-color: var(--background-color);
 }
 
-// Sizes only. The reset above has already taken the margin and the padding off
-// every one of these, and restating that here was the same fact written twice.
 h1,
 h2,
 h3,
@@ -114,8 +74,6 @@ h4,
 h5,
 h6 {
     color: $heading-color;
-    // Short, large, and taken in at once, so it closes up: the leading that is
-    // right for a wrapped sentence is a gap between two lines of a title.
     line-height: $line-height-heading;
 }
 
@@ -132,10 +90,6 @@ h6 {
 }
 
 .container {
-    // Viewport-filling app shell. The toolbar spans the top, and everything
-    // below it is the workspace the window manager arranges. There is no nav:
-    // everything livemix shows is a window, opened from the toolbar or by the
-    // surface that owns it.
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: min-content minmax(0, 1fr);
@@ -147,21 +101,8 @@ h6 {
     min-height: 0;
 }
 
-// The row the three docks share. A flex row rather than grid columns because
-// each side dock's width is a share of the viewport, and a percentage only means
-// a share when it is measured against a definite width.
-//
-// The spacing between panels is *this* element's, not the docks'. A dock that
-// pads itself pays the gutter twice wherever two of them meet (one gap of left
-// dock plus one of centre), so the seam between docks came out at double the gap
-// between two panels stacked in one of them. Owning both here is what makes one
-// number mean one distance everywhere on the surface.
 .workspace-row {
     grid-area: workspace;
-    // The frame a maximized window is placed against, so that filling the
-    // workspace means exactly that and not covering the toolbar too. It is
-    // the padding box that frames it, so a maximized window keeps the same
-    // margin from the edges as a docked one.
     position: relative;
     display: flex;
     flex-direction: row;
@@ -172,11 +113,6 @@ h6 {
     min-height: 0;
 }
 
-// Everything between the two side docks: the centre dock. Always present even
-// when it holds nothing, because the sides are each a fixed share of the row and
-// it is this that holds the rest of it open: without it the right dock has
-// nothing pushing it right and slides across the screen the moment the centre
-// empties.
 .workspace-center {
     display: flex;
     flex: 1 1 0;
@@ -184,19 +120,9 @@ h6 {
     align-items: stretch;
     min-width: 0;
     min-height: 0;
-    // The seams below are hung off this, reaching out into the gap on either
-    // side of it.
     position: relative;
 }
 
-// The handle that moves a side dock's share, drawn down the middle of the seam
-// between that dock and the centre.
-//
-// It hangs off the centre rather than off the dock it moves, because the gap is
-// the workspace's and not either dock's, and because a dock scrolls what it
-// holds, so a handle of its own reaching out into that gap would be clipped at
-// the very edge it was reaching past, leaving the line a few pixels inside the
-// panel instead of between the two.
 .window-dock-seam {
     position: absolute;
     top: 0;
@@ -205,10 +131,6 @@ h6 {
     z-index: 3;
     cursor: ew-resize;
 
-    // The handle *is* the gap: as wide as it and laid directly over it, so the
-    // line down its centre is the middle of the seam however wide the gap is
-    // set, and grabbing the seam means grabbing the space between the panels
-    // rather than a strip of one of them.
     &-left {
         right: 100%;
     }
@@ -217,27 +139,18 @@ h6 {
         left: 100%;
     }
 
-    // The seam draws itself only while it is being pointed at or moved. Without
-    // the docks' borders there is nothing to say an edge can be dragged at all,
-    // and a line standing permanently down every one of them would be the chrome
-    // that was just taken away.
     &::before {
         content: '';
         position: absolute;
         top: 0;
         bottom: 0;
         left: 50%;
-        // Its own width is what the line is centred in, so half a border back
-        // puts the stroke itself on the middle rather than beside it.
         margin-left: -$ring-width;
         border-left: 2px dotted rgba($light-text-color, 0.4);
         opacity: 0;
     }
 
     &:hover::before,
-    // Held visible for the length of the drag: the catcher that captures the
-    // pointer is over the whole viewport, so nothing is hovering the handle any
-    // more once the seam is actually moving.
     &-active::before {
         opacity: 1;
     }
@@ -253,10 +166,6 @@ h6 {
     }
 }
 
-// A run of controls joined into one. There were four of these (a button group,
-// the window tabs, a form's toggles and the analyzer's ballistics), each
-// spelling out the same four corner rules, and each one a place for the run to
-// come apart differently from the other three.
 .segmented {
     @include segmented;
 }
@@ -269,8 +178,6 @@ h6 {
     display: flex;
     align-items: center;
     justify-content: center;
-    // What separates a glyph from the word beside it is a space in a line of
-    // text, so it is measured in one.
     gap: $text-gap;
 
     border-width: 0;
@@ -281,12 +188,6 @@ h6 {
     text-align: center;
     overflow: hidden;
 
-    // **The application's own font, whatever element this is on.** The reset
-    // this tree uses is Meyer's, which predates `button` being something anybody
-    // styled and leaves it out — so a `<button class="btn">` took the browser's
-    // font and a `<span class="btn">` took the page's, and the two looked
-    // different while claiming to be one control. Which is how half of these
-    // came to be spans: a span was the one that matched.
     font: inherit;
 
     user-select: none;
@@ -315,74 +216,27 @@ h6 {
     }
 }
 
-// **A button that is *in* a state says so, and it says so off the attribute that
-// already knows.**
-//
-// Eight buttons across the settings pages carried a `pressed` class that no
-// stylesheet has ever defined — a MIDI device's role, its motors, its sharing, a
-// subscription, the UDP switch, the jitter depth. Every one of them set
-// `aria-pressed` correctly beside it, so a screen reader could say which was on
-// and a person could not: the buttons were identical whatever they were set to.
-// That is the whole of the complaint they generated.
-//
-// Read off `aria-pressed` rather than by giving that class a rule at last, and
-// the difference is the point: the class was a second place to say the same
-// thing and it is the one that fell out of step. What is on the element is now
-// the only answer, so a control drawn as pressed *is* announced as pressed and
-// the two cannot silently part company again. `_matrix.scss` already reads the
-// same attribute for the same reason.
-//
-// The fill is `.form-toggle.active`'s, since the two are the same claim, and a
-// desk with two shades of "this one is on" is a desk where neither reads as a
-// state and both read as a colour.
 .btn[aria-pressed='true'] {
     background: $primary-color;
     color: $dark-text-color;
 
-    // What is drawn on a fill takes the colour of what is written on it; see
-    // `.form-toggle`, where the same override is argued at length.
     .icon,
     .tap {
         --icon-color: currentColor;
     }
 }
 
-// A run of chips, wrapping onto as many lines as it needs. Unlike `.segmented`
-// these stay separate controls: what is being picked is one of several things
-// that go on existing, not one setting out of a list of its possible values.
 .chips {
     display: flex;
     flex-wrap: wrap;
     gap: $padding-sm;
 }
 
-// **A button whose label takes the line reads from the left.**
-//
-// `.btn` centres what is in it, which is right for a button sized by its own
-// word and wrong the moment something in it `.fill`s: a swatch and a name in a
-// list come out centred in whatever width the row happens to have, so a column
-// of them has every name starting somewhere different.
-//
-// Decided by what is *in* the button rather than by a class the caller adds —
-// the same answer `row:has(> block.fill)` gives one square along, and for the
-// same reason: it is a fact about the contents either way, and a flag is one
-// more thing to forget.
 .btn:has(> .fill) {
     justify-content: start;
     text-align: start;
 }
 
-// **A colour, drawn as a colour and nothing else** (`components::Swatch`): what
-// tells two things with the same name apart. A surface's, wherever one is named.
-//
-// Sized off the line it stands on rather than in pixels, so it is the same
-// weight beside a menu row's text as beside a settings page's, and round because
-// it is a mark against a name rather than a control to be pressed — every square
-// thing in this application is something a hand can do something to.
-//
-// It carries an edge of its own, and needs one: a swatch is at its most useful
-// on a colour nobody chose, and one of those may land arbitrarily close to the
-// ground it is drawn on.
 .swatch {
     flex: 0 0 auto;
     display: inline-block;
@@ -394,9 +248,6 @@ h6 {
     @include ring(theme.alpha($text-color, 25%));
 }
 
-// A small pressable label: one band of an equalizer, one attack time for the
-// analyzer's bars. They were two rules a couple of tenths of a rem apart, saying
-// the same thing about the same kind of control.
 .chip {
     padding: $padding-sm $padding;
     border: 0;
@@ -415,21 +266,10 @@ h6 {
         background: $hover-background-color;
     }
 
-    // **A chip that cannot be pressed is not a chip that is off.** The one case
-    // there is is the analyzer's last reading standing, which has to go on
-    // saying *this is what is showing* — so it keeps its ground and gives up
-    // only the answer to the pointer. Dimming is what `.bypassed` below means
-    // here, and it would say the opposite.
     &:disabled {
         cursor: default;
     }
 
-    // The chosen one: the accent washed into the chip's own ground, and the
-    // accent itself at its edge. It was `sink($link-color, 30%)` — the accent
-    // carried toward the desk — which on a dark desk is a teal chip read with
-    // white on it and on a light one is a mid teal read with near-black on it,
-    // and the second of those is a muddy button rather than a chosen one. See
-    // `theme.wash`.
     &.selected {
         background: theme.wash($primary-color, 22%, $sunken-color);
         color: $light-text-color;
@@ -437,13 +277,10 @@ h6 {
         @include ring($primary-color);
     }
 
-    // Bypassed, or out of circuit: it keeps its place and its name, so what it
-    // would do stays legible while it is not doing it.
     &.bypassed {
         opacity: 0.5;
     }
 
-    // Somewhere another one can be made, rather than one that is there.
     &-dashed {
         @include dashed-ring($border-color);
 
@@ -455,14 +292,6 @@ h6 {
     @include color-variants();
 }
 
-// **The application's own bar**, across the top: livemix's readings, the
-// transport, and the one button every window is opened from.
-//
-// `toolbar`, the element, is this one and only this one. `@include toolbar` is a
-// different thing at a different scale — a row of controls about whatever panel
-// is *under* it (a mixer's edit bar, a matrix's filters, the analyzer's) — and
-// the two do not meet: one is an element, the other a mixin, and neither is a
-// class either could pick up by accident.
 toolbar {
     grid-area: toolbar;
     display: flex;
@@ -472,41 +301,18 @@ toolbar {
     padding: $padding;
     background-color: $input-background-color;
 
-    // Every glyph in the bar stands at the height of the line it is on, and that
-    // is the bar's business rather than each glyph's: an `.icon` is `height:
-    // 100%` of whatever holds it, and the bar is the only thing here with an
-    // opinion about how tall that line is. This is what `.item-inline` was for,
-    // and why wrapping a lone icon in a span to size it is gone.
-    //
-    // There was already a rule saying exactly this, written as an id selector.
-    // There is no `id` attribute anywhere in this application, so it had never
-    // applied.
     .icon,
     .tap {
         height: 1.1em;
     }
 }
 
-// One indicator in the bar: a glyph, and the reading beside it when there is one
-// to give: the buffer size, the glitch count. Set tighter than the bar's own
-// gap, which is the whole of why it is an element at all: at the bar's spacing a
-// count would sit as far from its icon as from the next indicator along, and
-// read as a third thing rather than as this one's number.
 .toolbar-item {
     display: inline-flex;
     align-items: center;
     gap: $text-gap-sm;
 }
 
-// **Something is soloed, said where it cannot be missed.**
-//
-// Drawn only while it is true, so it is not furniture — and blinking, because a
-// steady lamp becomes furniture within a minute and this one exists to be
-// noticed by somebody who has forgotten they pressed anything. Solo is the one
-// control that changes what is heard from a window that may not even be open.
-//
-// The solo colour, so the lamp and the switches that lit it are recognisably
-// about the same thing; see `components/clear_solo.rs`.
 .toolbar-solo {
     display: flex;
     align-items: center;
@@ -531,18 +337,11 @@ toolbar {
         cursor: default;
     }
 
-    // **A hand on it stops the blinking.** Something being aimed at must hold
-    // still — a target that is disappearing every half second is one the press
-    // lands beside — and by the time the pointer is on it the message has been
-    // received.
     &:hover,
     &:focus-visible {
         animation: none;
     }
 
-    // Nothing here moves or resizes: a control that changed size on a timer
-    // would push the bar beside it about twice a second, and the row it stands
-    // in is read.
     @media (prefers-reduced-motion: reduce) {
         animation: none;
     }
@@ -552,31 +351,10 @@ toolbar {
     50% {
         background-color: transparent;
         color: $solo-color;
-        // The house's own line, not a hand-written one a pixel wide: this is
-        // the last `inset 0 0 0` in the tree that was not `ring`, and a lamp
-        // blinking at a weight nothing else on the desk uses is a lamp that
-        // stops matching it the day the weight changes.
         @include ring($solo-color);
     }
 }
 
-// There is no rule for the windows the toolbar can open, and that is the
-// point: they were a run of nine glyphs kept together by one, and they are one
-// button opening one `menu` now. What lays the menu out is
-// `<menu-group>` and `.menu-item`, which every other menu in the application is
-// already built from.
-
-// Pushed to the far end of the bar, however few or many indicators precede it:
-// what is in here is a choice about this browser rather than a reading from the
-// running system, and the gap says so.
-//
-// **`.toolbar-solo` is the one thing in here that is neither**, and it is in here
-// because of what `margin-left: auto` does: the group is flush right and grows
-// *leftward*, so a lamp that comes and goes at the head of it moves nothing.
-// Anywhere in the run of readings, it shoved every control after it sideways as
-// it appeared — the windows button most of all, which is the one thing in the
-// bar a hand goes to by position. The far end is also where the eye ends its
-// sweep, which is where a lamp that must be noticed belongs.
 .toolbar-end {
     display: flex;
     align-items: center;
@@ -585,94 +363,28 @@ toolbar {
     gap: $text-gap;
 }
 
-// The tabs naming the windows taking turns in one box.
-//
-// **Above the panel and outside it.** The strip is the box's rather than the
-// showing window's: drawn inside the panel it was a row of tabs within the very
-// The tabs a box's titlebar holds: the windows taking turns in it, named where a
-// single window's own title is drawn.
-//
-// **In the titlebar, not above it.** They were a strip of their own outside the
-// frame, which made a box holding two windows a taller thing than one holding
-// one, and left a row hanging over the panel it belonged to. A tab names a
-// window and so does a titlebar; there is one row, and which of the two it draws
-// depends only on how many windows are in the box.
-//
-// It is a row of tabs rather than a segmented run of buttons, so each keeps its
-// own edges: what they are joined to is the titlebar, not each other.
 .window-tabs {
     display: flex;
     flex-direction: row;
-    // **A tab is a control**, so it stands at the height every other control in
-    // the application does and the titlebar is as tall as it needs to be to hold
-    // one with room around it — the same thing the buttons at the other end of
-    // the bar already do (`.window-btn`). It is pressed, and on a touch screen
-    // it is pressed with a thumb, which is the whole of what `control-height` is
-    // for; a tab sized to its own text was the one thing in that row that had an
-    // opinion of its own about how big a target should be.
     align-items: center;
-    // **Takes the room the buttons do not, and gives it up first.** The actions
-    // beside it are fixed squares; the names are what can be shortened, which is
-    // what makes a box with six windows in it still a titlebar.
     flex: 0 1 auto;
     min-width: 0;
-    // **Wider apart than the smallest step there is.** At two pixels the space
-    // between two tabs was the narrowest distance anywhere in the titlebar —
-    // narrower than the gap between the window's own icon and the row, which is
-    // the bar's `$text-gap` — so a run of tabs read as one control that had been
-    // cut up rather than as several. Half the bar's own gap: they are a run and
-    // belong together, and it is the tabs' padding below that does most of the
-    // separating.
     gap: $padding-sm;
-    // A row of tabs is read across; one that wrapped would push the panel under
-    // it down every time another was added.
     overflow-x: auto;
-    // The scrollbar is the last resort — a row is shortened before it is
-    // scrolled — and one drawn across a titlebar is a line through the names.
     scrollbar-width: none;
 
     > .tab {
-        // Dragged like the titlebar it stands in, so it says so the same way.
         cursor: grab;
-        // Shrinks to its icon and no further: what is left when the names have
-        // gone is what a tab is, and a tab narrower than its own glyph is
-        // nothing to press.
         flex: 0 1 auto;
         min-width: 0;
-        // Across only: the height is `.tab`'s, which is every control's.
-        //
-        // **And the same number the bar itself is inset by.** At four the name
-        // on a lit tab stood half as far from its own edge as the name in a
-        // titlebar stands from the panel's, which is the argument
-        // `.window-title` already makes about its own padding: a tab is a
-        // smaller thing than a titlebar, not a differently proportioned one.
-        // Narrower than `.tab`'s own `$padding-lg`, since these take turns in a
-        // row that has the window's buttons to fit beside it.
         padding: 0 $padding;
         border-radius: $border-radius;
         box-shadow: none;
 
-        // **A tab holding a close button gives up half its end padding to it**,
-        // so that the button is inset the same amount on every side. Two
-        // different numbers decided that before, and neither knew about the
-        // other: the padding here set the distance from the end of the tab, and
-        // the button's own height set the distance from the top and bottom of
-        // it. They came out at eight pixels and two and a half — a square that
-        // very nearly touches the row above and below while standing a clear
-        // gap from the end, which is what "the margin is not the same
-        // vertically as horizontally" was.
-        //
-        // Asked of what the tab *holds* rather than of which row it is in,
-        // because that is the actual reason: the ghost of a drop is a tab with
-        // no button in it and keeps the whole padding, and so would a tab
-        // anywhere else that never grew one.
         &:has(> .tab-close) {
             padding-right: $padding-sm;
         }
 
-        // **Unselected tabs melt into the titlebar.** What a row of tabs has to
-        // say is which one is showing; every other one is a way to get
-        // somewhere, and a box of six equally-lit buttons says neither.
         background: transparent;
         color: $hint-color;
 
@@ -681,49 +393,18 @@ toolbar {
             color: $text-color;
         }
 
-        // **The one showing is lit, not merely a different shade.**
-        //
-        // The same ground every selected tab in the application takes, rather
-        // than a colour of its own: this is `.tab.active` said again because the
-        // row around it drops the ring, not because a window's tab is a
-        // different kind of thing from a settings page's.
-        //
-        // Lighter than the bar **either way the box is drawn**, which is the
-        // whole reason it is stated as a lift rather than as one of the two bar
-        // colours: a docked titlebar is the panel's own ground and a floating one
-        // is darker than it, and the tab that is up has to read against both. It
-        // was the panel's colour, which docked was the colour of the bar itself.
         &.active {
             background: $raised-color;
             color: $light-text-color;
             box-shadow: none;
         }
 
-        // The one being carried. It keeps its place in the row for the length of
-        // the drag, exactly as the box a dragged window came out of keeps its
-        // place in its dock.
         &.tab-dragging {
             opacity: 0.5;
         }
     }
 }
 
-// One tab, wherever there are tabs: the row above the centre dock naming the
-// windows taking turns in it, and the rail naming the pages of the settings
-// window. They were two classes saying almost the same thing, which is two
-// places to change and two ways for the same control to end up looking like
-// two different controls.
-//
-// The rail is the one that differs, and it says so where it is defined: a
-// column of tabs marks the selected one on the edge facing its page, and a row
-// marks it underneath.
-// **A tab is a control and stands at a control's height**, everywhere there is
-// one: the settings rail, the tracks window, a box of windows. It is pressed,
-// and on a touch screen it is pressed with a thumb, which is the whole of what
-// `control-height` is for. Sized by its own text it came out at about
-// `$input-height` on a desktop by arithmetic — the line plus its padding — and
-// stayed there on a phone, where every button beside it grew to
-// `$input-height-touch`.
 .tab {
     display: flex;
     align-items: center;
@@ -757,12 +438,6 @@ toolbar {
         background: $raised-color;
     }
 
-    // **The one being read**, and it has to say so from across the room: a
-    // window's tab row and the settings rail are both read by finding the one
-    // that is up. The accent's own wash under it as well as around it — a ring
-    // alone is a one-pixel line, which on the dark desk had the panel's own
-    // step to help it and on a light one had a white tab on a near-white panel
-    // and nothing else.
     &.active {
         background: theme.wash($primary-color, 14%, $raised-color);
         color: $light-text-color;
@@ -771,14 +446,6 @@ toolbar {
     }
 }
 
-// A tab's name is shortened rather than allowed to widen the row it is in: what
-// is beside it is what needs the room.
-//
-// **Shortened all the way to nothing**, which is what leaves a crowded titlebar
-// a row of icons: the name has no floor of its own, so the tabs give up their
-// text before the row gives up a tab. What a tab is called is on the tab itself
-// as a `title`, so the name a hand is looking for is one hover away whatever is
-// left of it; see `render_tabs`.
 .tab-text {
     min-width: 0;
     overflow: hidden;
@@ -786,47 +453,11 @@ toolbar {
     text-overflow: ellipsis;
 }
 
-// The cross that closes the window a tab names.
-//
-// **On the tab in front and on the one under the pointer, and nowhere else.** A
-// cross on every tab is a row of crosses to read past to find out which window
-// is up, which is the one thing a row of tabs has to say; and it is a
-// destructive control standing where a hand is already reaching to *raise*
-// something.
-//
-// It never shrinks. The row gives up its names before it gives up a tab, so on a
-// crowded titlebar the tab in front is its icon and this — which is exactly the
-// row where closing something is what somebody is trying to do.
-// **It keeps its room whether or not it is showing.** Hidden by taking it out of
-// the row, every tab would change width under the pointer — and the row is what
-// a drop into it is measured across, so a hover would move the very place a drag
-// is being aimed at. Shown by fading in, and not pressable while it is faded
-// out: an invisible control that closes a window is worse than no control.
 .tab-close {
     @include bare-button;
 
     flex: 0 0 auto;
 
-    // **A square, cornered like everything else that is pressed.** It was a
-    // glyph with a little padding either side, so what lit under the pointer
-    // was a squat rectangle the height of the cross — narrower than it was
-    // wide, cut to a radius small enough to read as square, and nothing like
-    // the buttons at the other end of the same bar. A target is a shape, not a
-    // margin around a picture: the box is stated here and the cross is centred
-    // in it, the same way `.window-btn` holds its own glyph.
-    //
-    // **Inset by the same amount on every side**, which is `$padding-sm` and is
-    // said in one direction only: the tab gives up half its end padding above,
-    // and the square takes whatever height is left after the same gap top and
-    // bottom. It was `1.5em` square, which is a size that knows nothing about
-    // the row it stands in — at the titlebar's type it came out two and a half
-    // pixels from the top and bottom of a tab standing eight from the end.
-    //
-    // Stretched and margined rather than given a height, because the number that
-    // is actually known is the *gap*: a tab is `control-height` and that changes
-    // with the screen, so a square stated in `em` is one that agrees with it at
-    // one type size. `aspect-ratio` is what keeps it square without a second
-    // length to keep in step, the same way `.icon` does it.
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -857,21 +488,9 @@ toolbar {
     pointer-events: auto;
 }
 
-// The tab a drop would make, standing in the place it would take. It is a tab in
-// every respect that decides how wide it is — the same padding, the same icon,
-// the same name — because what it is showing is the row as it will be, and a
-// preview narrower than the thing it previews moves everything after it a second
-// time on the drop.
-//
-// Drawn rather than merely marked: see `render_tabs` for why a row that shifts
-// under the pointer converges instead of chasing it.
-// Both classes, because the row it stands in tints what it holds
-// (`.window-tabs > .tab`) and a ghost tinted like a tab is a tab.
 .tab.tab-ghost {
     @include dashed-ring(rgba($primary-color, 0.75));
 
-    // The same wash every other offered place wears (`.window-joining`, a
-    // dock's drop region): a ghost is a place, and a place is ground.
     background: theme.alpha($primary-color, 25%);
     color: rgba($light-text-color, 0.75);
     pointer-events: none;
@@ -887,24 +506,12 @@ toolbar {
     text-align: center;
 }
 
-// A banner that is a warning rather than an explanation: it is not saying what
-// a page is for, it is saying what the setting above it costs. Tinted and set
-// left, because it is a paragraph to be read rather than a heading to be taken
-// in: a sentence about giving up every protection livemix has is not something
-// to centre.
 .banner-warning {
     font-size: 1em;
     text-align: left;
     color: $warning-color;
 }
 
-// Motion is a courtesy, and this is the floor under all of it: a desk asked to
-// hold still holds still. One guard rather than an opt-out per animation,
-// which is how two of the three animations came to have none. Durations are
-// collapsed rather than the animations removed, so anything that ends in a
-// state (a spinner's angle, a pulse's resting opacity) lands there instead of
-// sticking mid-frame; the `!important` is the point — this outranks every
-// declaration above by design.
 @media (prefers-reduced-motion: reduce) {
     *,
     *::before,

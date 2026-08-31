@@ -1,20 +1,12 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// A group that says its headline while it is shut; see `components::Expander`.
-//
-// It is a *seam* rather than a box: a panel of these drawn as cards would be a
-// column of boxes inside a window that is already a box, and the readings inside
-// one would then be two frames deep. What separates two of them is the rule
-// above the head, which is the same rule a form draws between its groups.
 .expander + .expander,
 .form-rule + .expander {
     border-top: $ring-width solid $border-color;
 }
 
 .expander {
-    // A member of the form's own grid rather than a box laid over it, so a
-    // section's head lines up with the rows above and below it.
     grid-column: 1 / -1;
     min-width: 0;
 }
@@ -27,8 +19,6 @@
     padding: $padding-sm 0;
 }
 
-// The name, which is the one part that never moves: it is there whether the
-// section is open, shut, or has nothing to report.
 .expander-title {
     flex: 0 0 auto;
     min-width: 0;
@@ -39,10 +29,6 @@
     @include helped;
 }
 
-// **The headline, and it takes the slack**, so a run of sections has every
-// summary ending at the same edge and the column can be read straight down —
-// which is the whole gesture this is for: run down the right, open the one that
-// is not zero.
 .expander-summary {
     flex: 1 1 auto;
     min-width: 0;
@@ -54,14 +40,10 @@
     font-size: $font-size-sm;
 }
 
-// A head with nothing to say closed still has to push the button to the far
-// edge, so the gap the summary would have filled is held open by the title.
 .expander-head:not(:has(> .expander-summary)) > .expander-title {
     flex: 1 1 auto;
 }
 
-// Sized like the glyph buttons on a titlebar rather than like a form control: it
-// is a press *about* the row it is on, not one of the readings in it.
 .expander-toggle {
     flex: 0 0 auto;
     padding: 0 $padding-sm;
@@ -71,14 +53,6 @@
     }
 }
 
-// **A grid of its own, on the same two columns the form has.** A section's rows
-// are `.form-field`s, which are `display: contents` and place their parts by
-// grid column — so a body that was not itself a grid would scatter every label
-// and value into whatever box happened to be the nearest one.
-//
-// Its own grid rather than the window's, for the reason a nested `.data-table`
-// has one: a device's counter names have no business widening the column the
-// headroom reading is in.
 .expander-body {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
@@ -88,8 +62,6 @@
     padding-bottom: $padding;
 }
 
-// A chart, a note, or anything else that is about the section rather than one
-// row of it.
 .expander-body > .form-hint,
 .expander-body > .form-wide,
 .expander-body > .expander {

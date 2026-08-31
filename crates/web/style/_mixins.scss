@@ -8,22 +8,6 @@
     }
 }
 
-// The height a control stands at, and the taller one it takes where a finger is
-// doing the pointing.
-//
-// One mixin rather than a height per component, because a row of controls is
-// only a row while they agree: a button, the field beside it and the toggle
-// after that are read across, and one of them an em shorter than its neighbours
-// reads as a mistake rather than as a smaller control. It is also the only way
-// the touch size cannot be forgotten: it used to be spelled out beside two of
-// these and omitted from the other nine.
-//
-// `min-height` for anything that has to be able to grow: a control holding two
-// lines is still a control, and a fixed height would clip it.
-// The width of a button that is pressed rather than read across; see
-// `$control-min-width`. A mixin rather than the variable used directly, because
-// the touch bump goes with it — a target that is comfortable on a desk is not
-// one under a thumb, and the two numbers are one decision.
 @mixin control-min-width($property: min-width) {
     #{$property}: $control-min-width;
 
@@ -40,16 +24,6 @@
     }
 }
 
-// A `<button>` drawn as whatever it stands in.
-//
-// **Anything pressed is a button** — that is what puts it in the tab order and
-// what says so to anything reading the page — but most of what livemix presses
-// is not drawn as one: a glyph in a line, a name down a rail, a reading beside a
-// slider. The browser's own button is a grey box in its own font, so this is the
-// difference between the two, said once rather than at each of them.
-//
-// The ground, the ring and the padding are the caller's, since what those are is
-// the whole of what makes one of these different from the next.
 @mixin bare-button {
     padding: 0;
     border: 0;
@@ -60,77 +34,22 @@
     cursor: pointer;
 }
 
-// Text stood on its side, reading up the page: the label of a matrix column,
-// which is named by something far wider than the column beneath it.
-//
-// `writing-mode` rather than a quarter turn, because a transform paints an
-// element somewhere other than where it was laid out and leaves a box the size
-// it was *before* the turn: a header rotated that way cannot size the row it is
-// in, so every matrix had to reserve a height it guessed at and clip whatever
-// did not fit. A vertical writing mode is ordinary layout (the box really is
-// as long as the name), so the row is as tall as its longest label and no
-// taller.
-//
-// The half turn is what makes it read *up* rather than down, so a name begins
-// against the column it names. `sideways-lr` says the same thing in one
-// declaration and without a transform, but is younger than the browsers this is
-// likely to be opened in. Keep it on a leaf: a transform is a containing block
-// for `position: fixed`, and every menu in the app is fixed and placed from
-// viewport coordinates.
-// **Leading is a width here, not a height**, which is the one thing that makes
-// this different from ordinary text: the line box of a sideways line is
-// measured across the column it stands in, so the body's leading would widen
-// every name column in every matrix by nearly half. A vertical header is one
-// line and never wraps, so it has no leading to give up.
 @mixin vertical-text {
     writing-mode: vertical-rl;
     transform: rotate(180deg);
     line-height: 1;
 }
 
-// A label that carries its own explanation. The question mark sits immediately
-// after the text, so it is read as part of the label rather than lining up in a
-// column of its own away from it.
 @mixin helped {
     display: flex;
     align-items: center;
     gap: $text-gap-sm;
 }
 
-// A line drawn *on* a box rather than around it.
-//
-// Every corner in this application is rounded, and a border on a rounded box is
-// the one thing that must never mark a state: the stroke is mitred at each
-// corner, so it thickens exactly where the eye is drawn, and turning it on for a
-// hover or a selection reflows everything inside the box by its width. An inset
-// shadow is painted against the padding box, so it follows the radius exactly,
-// costs no layout, and can be swapped for another colour without anything
-// moving.
-//
-// This is what a resting outline is drawn with as well, not only a highlight,
-// so that lighting one up is a change of colour rather than a change of
-// technique.
 @mixin ring($color, $width: $ring-width) {
     box-shadow: inset 0 0 0 $width $color;
 }
 
-// Something standing off the page: its edge, its lit top, and the two shadows
-// it casts. **One declaration, because it has to be one property** — a `ring`
-// written separately replaces the drop rather than joining it, and the box
-// loses its shadow the moment somebody gives it an edge. That was already
-// known: five rules spelled the pair out with a comment on each saying "One
-// declaration; see `menu`", which is a mixin that never got written.
-//
-// **Two heights and no more.** A floating window and the ghost a drag carries
-// are *on* the surface and lifted just clear of it; a menu, a bubble and the
-// help card are over everything, put up in front of the work and taken down
-// again, so they stand further off and are the `$lifted` half. Anything asking
-// for a third height is asking to be one of these two.
-//
-// The edge is the caller's, since the three bubbles differ in nothing else: a
-// mistake is ringed in the danger colour and a conflict in the warning one, and
-// under this they say that and nothing about shadows. `transparent` is what a
-// box with no edge of its own passes.
 @mixin raised($edge: $border-color, $lifted: false) {
     @if $lifted {
         box-shadow:
@@ -147,38 +66,17 @@
     }
 }
 
-// The ring keyboard focus wears, wherever it lands.
-//
-// Only where it was reached *by keyboard* — a control is lit by being pressed,
-// and a ring left behind by a pointer is a second thing on screen claiming to
-// be the current one. Outside the box rather than inset, because a control's
-// own tint is a fill: an inset ring on a lit mute is a line inside a red
-// square, which is the one place it cannot be seen.
-//
-// This was `Block`'s treatment, hand-written there and at two other sites while
-// everything else pressed fell back to the browser's own ring — a grey box
-// around some controls and nothing around others is two answers to where the
-// hand is. Fields and the fader keep their inset swap (`ring($primary-color)`
-// on `:focus`): a field's outline is already a ring, and lighting it is a
-// change of colour rather than a second line around the first.
 @mixin focus-ring($offset: 1px) {
     &:focus {
         outline: none;
     }
 
     &:focus-visible {
-        // `$focus-ring-width`, not the edge weight: this ring is not describing
-        // a box, it is answering "which control am I on" from wherever the
-        // reader is looking. See the token.
         outline: $focus-ring-width solid $primary-color;
         outline-offset: $offset;
     }
 }
 
-// How a control answers the hand: the wash and the tint arrive over
-// `$transition-fast` rather than snapping. Only colour and opacity — never a
-// length or a position, which on a control would put the target itself in
-// motion under the pointer aiming at it.
 @mixin control-motion {
     transition:
         background-color $transition-fast ease,
@@ -186,62 +84,18 @@
         opacity $transition-fast ease;
 }
 
-// What being *held* looks like, which until now was nothing at all: the three
-// `:active` rules in this tree are all `cursor: grabbing`, so every button in
-// the application answered the hand hovering over it and none of them answered
-// the press. On a desk that matters more than it does elsewhere — what a press
-// asks for is a round trip away, so between the press and the answer there was
-// no evidence the press had landed, which is exactly the moment a control is
-// pressed a second time.
-//
-// A wash laid over whatever ground the control has rather than a colour
-// replacing it, so this is one declaration for a glyph on a titlebar, a tinted
-// block, a lit mute and a tab alike — the four have no ground in common and
-// nothing else to say it with. `background-image` because that is the layer
-// above `background-color`: a variant's own tint, a strip's port colour and a
-// disabled control's wash are all set there and none of them is disturbed.
-//
-// **Not a transform and not a filter**, for the reason `control-motion` gives
-// and one more: both make an element a containing block for `position: fixed`,
-// and every menu in this application is fixed and placed from viewport
-// coordinates.
-//
-// `aria-disabled` counts beside the other two: a control that stays hoverable so
-// that it can say why it is inert (see `.matrix-open`) is still one that must not
-// answer a press with the wash that means it took one.
 @mixin press-response {
     &:active:not(:disabled):not(.disabled):not([aria-disabled='true']) {
         background-image: linear-gradient($press-color, $press-color);
     }
 }
 
-// Everything a control does about the hand: the ring where it was reached by
-// keyboard, the wash under a hover, and the deeper one while it is held.
-//
-// Nine rules already asked for the first two together, one after the other,
-// which is a vocabulary in everything but name — and the day a fourth answer is
-// added it is these nine that have to be found again.
 @mixin pressable($offset: 1px) {
     @include focus-ring($offset);
     @include control-motion;
     @include press-response;
 }
 
-// **A number the controls beside it move**: the playhead's clock, the zoom's
-// span. Not a control — there is nowhere to press — but part of the run all the
-// same, so it stands on the ground a control does at the same height with the
-// same corners. A reading on the window's own colour between two runs of buttons
-// reads as a caption that happens to have been put there.
-//
-// A mixin because two of these had already drifted: the clock and the span were
-// the same nine declarations written twice, and one of them had picked up a
-// weight from the bar it was standing in while the other had not — which is the
-// same reading looking like two different things depending on where it was.
-//
-// Tabular figures so the digits do not shift under each other as it runs, which
-// is the one thing that makes a moving number unreadable. The weight is
-// `.form-value`'s, which is what every other reading in the application is set
-// in; how *wide* it is is the caller's, since that depends on what it says.
 @mixin reading {
     display: flex;
     align-items: center;
@@ -249,12 +103,6 @@
 
     padding: 0 $padding;
     border-radius: $border-radius;
-    // **A well, not the panel.** It was `$input-background-color` — the panel
-    // itself — so a reading standing in a toolbar on that panel had no ground at
-    // all and read as a caption that happened to be bold. A number a control
-    // moves is an instrument display, and a display is set *into* a desk;
-    // `--sunken-color` is the theme's own answer to that on either desk, where a
-    // panel-on-panel is only invisible on both.
     background-color: $sunken-color;
 
     @include ring($border-color);
@@ -266,22 +114,6 @@
     text-align: right;
 }
 
-// The same line, dashed: somewhere a thing can be *put* rather than something
-// that is there. A shadow cannot be dashed, so this is an outline pulled back
-// inside its own edge (the one other stroke that follows a radius), and the
-// offset is what keeps it off the neighbours in a run.
-// A toolbar: a row of controls about whatever is under it, rather than a form's
-// column of fields.
-//
-// What it changes for the toggles in it is that each is **sized by what it
-// says**. `.form-toggle` shares a form's row out between its options, which
-// across a whole panel is a handful of labels stretched to the width of the
-// window — and it is the mixer's edit bar and the routing window's filters
-// asking the same question, which is why this is one declaration rather than
-// each of them saying it again.
-//
-// The height is left to `.form-toggle`'s own `control-height`: a toolbar is not
-// where the rule about how tall a pressed thing stands gets restated.
 @mixin toolbar {
     display: flex;
     flex-wrap: wrap;
@@ -302,16 +134,6 @@
     }
 }
 
-// A press that acts on one row of a table, in the column at the end of it.
-//
-// **Shared by the reading table and the entity table, because it is one
-// gesture.** A row's press looks the same whether the row is a property being
-// copied into a rule or an entity being removed; what differs is the table
-// around it, and a near-copy of this in two files is how two tables come to
-// disagree about what a row press looks like.
-//
-// Dimmed until it is wanted: one sits on every row, and a column of bright
-// buttons would compete with the values they belong to.
 @mixin row-action($primary: false) {
     display: inline-flex;
     flex: none;
@@ -357,29 +179,6 @@
     outline-offset: -$width;
 }
 
-// **The place a new thing would go, drawn as a place.** Every ghost add on the
-// desk wears this: the empty slot at the end of the mixer's run, the next row
-// of an entity table, the matrix's new line, the next lane in the tracks
-// editor.
-//
-// Drawn where the thing *would be* rather than as a press elsewhere that says
-// one will appear — dashes say a thing could go here, so they go where it would
-// go. A button in a heading has to be read to find out what it does to the list
-// under it.
-//
-// **Lit by a wash, never by its outline hardening to solid.** An outline that
-// stops being dashed under the pointer is one that stops saying "a thing could
-// go here" at the moment it is aimed at, which is when it most needs to say it.
-// This was written out three times and contradicted a fourth, in the one ghost
-// that did not share this, so it lives here now and there is nothing to keep in
-// step.
-//
-// `$icon-size` is the caller's because a ghost the size of a strip and a ghost
-// the size of a table row want different glyphs; everything else is the same in
-// all four. **A size at all is not optional**: `.icon` is `height: 100%` sized
-// entirely by what holds it (`_icons.scss`), and a percentage height against an
-// auto-height flex line resolves to nothing — so a ghost that set only the
-// colour drew a dashed box with an invisible glyph in it.
 @mixin ghost-add($icon-size: 1em) {
     display: flex;
     align-items: center;
@@ -404,14 +203,6 @@
     }
 }
 
-// A run of controls joined into one: a button group, a row of tabs, a segmented
-// toggle. Only the ends of the run are rounded, so what is between them reads as
-// one control divided rather than as several sitting in a row.
-//
-// The members keep their own radius and this takes the inner corners off them,
-// rather than the members being square and this putting corners back on the
-// ends. That way a control is the same control in a group or out of one, and
-// there is nothing to restore when it is used alone.
 @mixin segmented($vertical: false) {
     display: flex;
 
@@ -442,9 +233,6 @@
     }
 }
 
-// The four things a control can be saying, named once. Both sets of variants
-// below are the same four in the same order; spelling them out twice was two
-// lists to keep in step and two places for one of them to be missing a colour.
 $variants: (
     'success': $success-color,
     'danger': $danger-color,
@@ -461,27 +249,6 @@ $variants: (
     }
 }
 
-// A tinted control: its own colour carried most of the way to the desk for the
-// ground, the colour itself for the word, and **a hairline of the same colour
-// around it**.
-//
-// The hairline is what makes one of these a control rather than a stain. A wash
-// at three tenths is a shape with no edge — on a dark desk that reads as a
-// slightly warmer patch of panel, and on a light one, where the same three
-// tenths of a near-white ground lands a good deal further from the panel, it
-// reads as a *disabled* button, which is exactly the wrong thing for a mute to
-// say. One line of its own colour at the edge is the cheapest thing that says
-// "this is a switch, and it is off".
-//
-// It is an inset shadow because every edge in this application is (see `ring`),
-// and because a block's lit state is a fill: a line inside the fill goes on
-// saying where the control ends when its ground has become the accent itself.
-//
-// **The colour is published as `--block-edge`** as well as drawn, because a
-// block in a joined `row` has to draw the same hairline on fewer sides; see
-// `row` in `_controls.scss`. A property rather than a second spelling of the
-// colour there, which would be a hairline that could come to disagree with
-// itself depending on how many neighbours a block happened to have.
 @mixin block-variant($color, $hover: false) {
     @include colorize($color);
 
@@ -500,19 +267,6 @@ $variants: (
     border-width: 0;
 }
 
-// A control with nothing to say about itself: a menu button, the effects rail,
-// the window a strip opens. **A ground of its own rather than a tint of its
-// text**, which is what these were — `block-variant($text-color)`, the text
-// carried seven tenths of the way to the desk, so a plain button's ground was
-// derived from the colour of the writing on it.
-//
-// That was near enough on the dark desk, where the panel is already most of the
-// way to black and three tenths of a near-white text lands a shade above it. It
-// is not near enough on a light one: three tenths of a near-black text over
-// white is a mid grey, and a row of mid-grey buttons on a pale panel is the
-// look of a form that has been switched off. `--raised-color` is the theme's
-// own answer to "a control standing on the panel", and it is one step in the
-// right direction on both desks.
 @mixin block-plain {
     color: $text-color;
     background-color: $raised-color;
@@ -521,11 +275,6 @@ $variants: (
 
     @include ring(var(--block-edge));
 
-    // Lit is a **swap of ends with the desk**, which is what these have always
-    // done: a plain block has no colour of its own to turn up. How far it swaps
-    // is `--block-lit-color`, and it is the theme's rather than `lift($text-color,
-    // 20%)`, which was the same arithmetic on both — a lamp on a dark desk and a
-    // hole cut in a light one. See the token.
     &.active {
         color: $dark-text-color;
         background-color: $block-lit-color;
@@ -554,38 +303,10 @@ $variants: (
     }
 }
 
-// The colours a strip is drawn in, taken from the custom properties
-// `Style::port_style` writes.
-//
-// One definition rather than the same two declarations wherever a strip is
-// named: the band on the surface, and every control that stands for one. A
-// colour that was never chosen falls back to an ordinary control, so an
-// uncoloured strip still reads as a strip rather than disappearing into
-// whatever it is drawn on.
 @mixin port-colour {
     background-color: var(--port-color, #{$input-background-color});
     color: var(--port-text-color, inherit);
 
-    // **And a glyph standing in that colour is drawn in that colour's text.**
-    // `.icon` defaults `--icon-color` to the body text colour, which is picked
-    // against the *panel*: on a strip somebody has coloured, that is a symbol
-    // drawn in whatever contrast happens to be left over, and on a pale channel
-    // colour there is none at all. `currentColor` is the answer every other
-    // tinted control already gives (`block > .icon`, a drop zone's, the
-    // transport's), said once here rather than at each call site — a control
-    // that takes a strip's colours and forgets its glyph is a control with an
-    // invisible half.
-    //
-    // **Except a glyph saying something by its colour.** The four modifiers
-    // mean danger, warning and so on wherever they are, and that outranks the
-    // surface they happen to be standing on. Written with `:where` so the
-    // exception costs no specificity.
-    //
-    // **A tap glyph is one of these too.** It is mechanically an `.icon` — a
-    // mask painted in `--icon-color` — and only wears a class of its own
-    // because livemix draws these four itself, so a rule naming `.icon` alone
-    // walked straight past the one glyph a strip's own colour is most likely to
-    // be behind. It carries no meaning in its colour, so it has no exception.
     .icon:where(:not(.primary, .success, .danger, .warning)),
     .tap {
         --icon-color: currentColor;

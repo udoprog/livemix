@@ -1,7 +1,4 @@
 //! A colour, drawn as a colour and nothing else.
-//!
-//! What a thing nobody has coloured is drawn in is [`api::Style::seeded`], which
-//! is the desk's one answer for every entity that has a colour.
 
 use api::Color;
 use yew::prelude::*;

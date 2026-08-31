@@ -51,9 +51,6 @@ pub(crate) enum WindowKind {
     Dsp,
     Logs,
     Midi,
-    /// One mapping, with room to say all of it. Keyed by the mapping, so two
-    /// open at once is two windows rather than one that changes what it is
-    /// about; the list next door is where they are opened from.
     MidiMapping(api::MidiBindingId),
     MidiMonitor,
     Controllers,
@@ -61,29 +58,12 @@ pub(crate) enum WindowKind {
 }
 
 /// **What one axis of the routing matrix is narrowed to.**
-///
-/// A row is a `From` and a column is a `To`, so the same head pressed down the
-/// side and pressed across the top ask two different questions - what this
-/// delivers, and what feeds it. A bus and a device each had one field answering
-/// for both axes, so a press meant for one narrowed the grid twice over, and
-/// the bar had nowhere to name what had happened: a chip belongs beside the
-/// switches for the axis it decides.
-///
-/// Stored with the rest of the window, a device included. It was left out once
-/// on the grounds that a device may not be plugged in next time - but a
-/// window's arrangement is written back on every change to it, so anything not
-/// stored is lost the first time something else about the window moves.
-/// Collapsing a run was enough.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum RoutingEnd {
-    /// Everything the axis's own switches allow, which is what an axis nobody
-    /// has narrowed shows.
     #[default]
     All,
     Port(PortId),
     Bus(BusId),
-    /// Kept as the node's own id rather than as an `Endpoints`, since a device
-    /// is narrowed to whole and its ports are how far it is opened out.
     Device(GlobalId),
 }
 
@@ -172,39 +152,12 @@ impl fmt::Display for RoutingEnd {
 pub(crate) struct RoutingFilter {
     pub(crate) from: RoutingEnd,
     pub(crate) to: RoutingEnd,
-    /// **Both sides of one effect**, and the one narrowing that is not a press
-    /// on a head: an effect is a line inside a run rather than a run of its
-    /// own, and it has an end on either axis - its detector across the top, its
-    /// outputs down the side. So it narrows neither axis, and is named on both.
     pub(crate) effect: Option<(ChainHost, PluginId)>,
-    /// **What the press asked each axis to show, seeded onto the window's own
-    /// toggles.**
-    ///
-    /// Unlike the three above, this is not read by the matrix: it is spent when
-    /// the window opens, writing [`RoutingKinds`] rather than standing beside
-    /// them. The switches are a thing a hand throws and they persist, so a
-    /// second answer to the same question read from here would be one the bar
-    /// could not turn off. It is `None` everywhere but the press that sets it,
-    /// and it is not stored - what survives a reload is what it wrote.
-    ///
-    /// It is a whole [`RoutingKinds`] because the two axes want different
-    /// answers: a press that pins one end asks for the machine on the side the
-    /// end does not stand on, and for the end's own kind on the side it does.
-    /// A seed written as one signal for both sides said "MIDI devices" over an
-    /// axis narrowed to a controller's port, which draws no devices at all.
     pub(crate) seed: Option<RoutingKinds>,
 }
 
 /// Which side of the routing matrix a filter is about: what runs down the left,
 /// or what runs across the top.
-///
-/// **The matrix is read from inputs to outputs**: a row is a `From` and a column
-/// is a `To`, and that is this desk's input side and its output side. The
-/// machine facing it is the other way round — livemix captures from what a
-/// device puts out and plays into what one takes in — so the rows are the input
-/// axis while the device run leading them is an output in graph terms. `desk`
-/// and `machine` are the two halves of that rule, and everything needing it
-/// reads one of them rather than restating the mapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub(crate) enum RoutingAxis {
@@ -249,16 +202,8 @@ impl RoutingAxis {
 /// routing window names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum RoutingKind {
-    /// **Two switches and not one**, because a port stands on both axes: the
-    /// line it routes from, and the line it shows the machine. `In` and `Out`
-    /// are each offered on either side, so the far-side appearance can be turned
-    /// off and on deliberately rather than following the devices switch about.
     Ports(api::Direction),
     Buses,
-    /// **Two switches, for the same reason a port has two.** A controller owns
-    /// the port it is heard on and the port it is told through, and both stand
-    /// on both axes; without the direction they came back as one switch drawing
-    /// two rows under one name.
     Control(api::Direction),
     Devices,
 }
@@ -268,11 +213,6 @@ impl RoutingKind {
     /// runs in: in from the machine, out of an input, through a bus, into an
     /// output and back out to the machine — and then the one that is no part of
     /// that run at all.
-    ///
-    /// **`Devices` leads the run because it leads the flow**, and on the `To`
-    /// axis it closes it: what the machine publishes is where a signal enters
-    /// this desk and where it leaves. It is the one kind whose lines are not
-    /// livemix's own.
     pub(crate) const ALL: [Self; 6] = [
         Self::Devices,
         Self::Ports(api::Direction::Input),
@@ -315,20 +255,12 @@ impl RoutingKind {
     /// The glyph it is drawn as, which is what a filter is read by: a run of
     /// them stands against the axis it narrows, each with its abbreviation
     /// beside it and the whole word on the `title`.
-    ///
-    /// A port is drawn as the direction it runs in — arriving on the way in,
-    /// leaving on the way out — which it now carries, so no glyph here depends
-    /// on the side any more. A bus is a stack because that is what a mix is, and
-    /// a control is the same knobs a controller is drawn by everywhere else.
     pub(crate) fn icon(self) -> &'static str {
         match self {
             RoutingKind::Ports(api::Direction::Input) => "arrow-right-end-on-rectangle",
             RoutingKind::Ports(api::Direction::Output) => "arrow-right-start-on-rectangle",
             RoutingKind::Buses => "rectangle-stack",
             RoutingKind::Control(_) => "adjustments-horizontal",
-            // What is not this desk, drawn as the machine it is on. Unlike a
-            // port, a device does not change what it is depending on which way
-            // the signal is going through it.
             RoutingKind::Devices => "cpu-chip",
         }
     }
@@ -363,16 +295,6 @@ impl RoutingKind {
 
 /// **One of the two kinds of signal a line carries**, which is a different
 /// question from what kind of *thing* it is and so a run of its own.
-///
-/// It only narrows devices. The switches are drawn next to the devices switch
-/// and are hidden with it, so filtering anything wider would be a control
-/// acting on things it does not sit with.
-///
-/// It used to narrow the whole axis, on the argument that a MIDI desk has no
-/// use for the audio half of either end. That was wrong about which end:
-/// livemix's own ports and buses are the desk being wired, not part of the
-/// machine being filtered, and filtering them out left the matrix showing
-/// nothing but devices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum RoutingSignal {
     Audio,
@@ -436,29 +358,16 @@ impl RoutingSignal {
 pub(crate) struct RoutingSide {
     #[musli(default = shown)]
     pub(crate) ports: bool,
-    // **The lines a port shows the machine**, which had no switch of its own
-    // while `met` stood in for one; see `port_run`. Stored beside `ports` rather
-    // than in place of it, so a side written when there was one port switch
-    // keeps that answer for the lines it was an answer about.
     #[musli(default = shown)]
     pub(crate) facing: bool,
     #[musli(default = shown)]
     pub(crate) buses: bool,
     #[musli(default = shown)]
     pub(crate) control: bool,
-    // The control port this axis shows the machine, as `facing` is for a port.
     #[musli(default = shown)]
     pub(crate) control_facing: bool,
-    // **Absent from every row already written, and shown when it is.** The
-    // patchbay was a window of its own when these rows were stored, so a desk
-    // whose arrangement predates the merge has no answer for this — and the
-    // answer it should come back with is the one that puts what used to be a
-    // whole window on screen.
     #[musli(default = shown)]
     pub(crate) devices: bool,
-    // Both signals, for the reason every kind above is: a filter that can empty
-    // a view has to survive emptying it, and one that comes back off after a
-    // reload would be a narrowing nobody could undo.
     #[musli(default = shown)]
     pub(crate) audio: bool,
     #[musli(default = shown)]
@@ -630,22 +539,9 @@ impl RoutingKinds {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub(crate) enum Opened {
-    Channels {
-        host: ChainHost,
-    },
-    /// **Kept per axis, because the two sides are two questions.** An effect's
-    /// outputs are rows and its detector is a column, so revealing the one is
-    /// not asking for the other: with a single flag, expanding a channel's
-    /// effects down the side grew a key line across the top that nobody had
-    /// asked for. Each axis's head carries its own press, and each answers only
-    /// for the side it stands on.
-    Effects {
-        host: ChainHost,
-        axis: RoutingAxis,
-    },
-    Node {
-        id: GlobalId,
-    },
+    Channels { host: ChainHost },
+    Effects { host: ChainHost, axis: RoutingAxis },
+    Node { id: GlobalId },
 }
 
 impl Opened {
@@ -702,14 +598,6 @@ impl RoutingFilter {
     /// **The view a press asking where one end of the desk is wired opens**:
     /// that end pinned on the axis it stands on, and across from it only the
     /// kinds it could be wired to.
-    ///
-    /// `axis` is the side the end is pinned on, which is what the question
-    /// decides rather than what the end is: `To` for what feeds it, `From` for
-    /// what it feeds. `pinned` is the switch that draws the end there - without
-    /// it the press pins a line on an axis that then refuses to draw it - and
-    /// `facing` is what stands opposite to choose from. `carrying` narrows the
-    /// machine to one signal and belongs only to a `facing` that holds
-    /// [`RoutingKind::Devices`]; nothing else on the desk is narrowed by it.
     pub(crate) fn wiring(
         axis: RoutingAxis,
         end: RoutingEnd,
@@ -748,11 +636,6 @@ impl RoutingFilter {
 /// **The glyph a side of the desk is known by**, wherever one is named away
 /// from the matrix: a run of strips in the mixer's own view, and the arrow on a
 /// rule saying which way it reaches.
-///
-/// The filter bar's own, rather than a second pair chosen to match: a port is
-/// drawn as the direction it runs in, and that is one picture per direction for
-/// the whole application. It used to be the patchbay window's icon, which is
-/// why it needed a name of its own once that window stopped existing.
 pub(crate) fn direction_icon(direction: Direction) -> &'static str {
     RoutingKind::Ports(direction).icon()
 }
@@ -764,17 +647,6 @@ pub(crate) enum RulesFilter {
     All,
     Port(PortId),
     Link(GraphLinkId),
-    /// **Every rule that catches one device, wherever it is written.**
-    ///
-    /// The other two narrow by where a rule *lives* — a port of this desk, or
-    /// one rule on one of its channels. This narrows by what a rule *reaches*,
-    /// which is the question a device raises: a device is caught by rules
-    /// written on any number of ports, and nothing else here gathers them.
-    ///
-    /// It is not stored. A `GlobalId` is the graph's own numbering and means
-    /// nothing after a restart, so a row written with one would come back
-    /// narrowed to a device that is not there; the window keeps its box and
-    /// comes back showing everything instead.
     Device(GlobalId),
 }
 
@@ -1396,8 +1268,6 @@ impl WindowKind {
                 let (key, port) = match rules {
                     RulesFilter::All => return l10n.text("window-rules"),
                     RulesFilter::Port(port) => ("window-rules-port", port),
-                    // Named by the device rather than by a port, being the one
-                    // narrowing here that is not about one of this desk's.
                     RulesFilter::Device(node) => {
                         let nodes = global.graph_nodes().borrow();
 
@@ -1627,8 +1497,6 @@ struct StoredLayout {
 }
 
 /// The edit window's aim, as stored.
-// `PartialEq` so that `is_default` can ask whether the field holding one is
-// worth writing; see `crate::stored`.
 #[derive(Debug, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 enum StoredConfigTarget {
@@ -1757,10 +1625,6 @@ enum StoredWindowKind {
 }
 
 /// A routing window's filter, as stored.
-///
-/// `from` and `to` are [`RoutingEnd`] tokens, and a bare id in either is a
-/// port - which is the only thing an axis could name while these were two
-/// `PortId`s, so a filter written then still reads.
 #[derive(Debug, Default, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 struct StoredFilter {
@@ -1768,14 +1632,10 @@ struct StoredFilter {
     from: Option<String>,
     #[musli(default, skip_encoding_if = is_default)]
     to: Option<String>,
-    /// **A narrowing to a bus from when one was about both axes at once.** Read
-    /// and never written again: a bus now stands in `from` and `to` like
-    /// anything else an axis can be narrowed to.
     #[musli(default, skip_encoding_if = is_default)]
     bus: Option<String>,
     #[musli(default, skip_encoding_if = is_default)]
     effect: Option<StoredEffect>,
-    /// A narrowing to a device, and read as `bus` is.
     #[musli(default)]
     device: Option<String>,
 }
@@ -1805,10 +1665,6 @@ impl StoredFilter {
             device,
         } = self;
 
-        // **What a filter written before an axis could name anything else
-        // holds.** A bus and a device were a field apiece and narrowed both
-        // axes at once, so both axes are what they come back as - which is the
-        // window the reader left, rather than a window narrowed to half of it.
         let both = bus
             .and_then(|id| id.parse().ok())
             .map(RoutingEnd::Bus)
@@ -1827,8 +1683,6 @@ impl StoredFilter {
             from: end(from),
             to: end(to),
             effect: effect.and_then(StoredEffect::into_target),
-            // Spent when the window opened; see `RoutingFilter::seed`. What it
-            // wrote is on this row already.
             seed: None,
         }
     }
@@ -1975,22 +1829,16 @@ impl StoredWindow {
                         port = Some(id.to_string());
                         StoredWindowKind::Rules
                     }
-                    // Written down as the unnarrowed window; see
-                    // `RulesFilter::Device`.
                     RulesFilter::Device(_) => StoredWindowKind::Rules,
                     RulesFilter::Link(id) => {
                         link = Some(id.to_string());
                         StoredWindowKind::Rules
-                    } // Its own kind rather than a sentinel in `port`: an
-                      // unparseable `port` falls back to showing everything, so an
-                      // unknown spelling would silently widen the window.
+                    }
                 };
 
                 (kind, None)
             }
             WindowKind::Routing(routing) => {
-                // An empty filter has to become `None` so the skip sees it;
-                // `into_window` reads an absent filter as the whole matrix.
                 let stored = StoredFilter::from_filter(routing);
                 filter = (!is_default(&stored)).then_some(stored);
                 (StoredWindowKind::Routing, None)
@@ -2058,16 +1906,12 @@ impl StoredWindow {
 
         let open = self.open;
         let id = match self.kind {
-            // An unparseable number falls back to the default mixer rather than
-            // failing the load.
             StoredWindowKind::Mix => WindowKind::Mix(
                 self.view
                     .as_deref()
                     .and_then(|id| id.parse().ok())
                     .unwrap_or(FIRST_VIEW),
             ),
-            // No fallback, unlike a mixer: surfaces are made, not shipped, so
-            // there is no first one to fall back to.
             StoredWindowKind::Surface => {
                 WindowKind::Surface(self.view.as_deref().and_then(|id| id.parse().ok())?)
             }
@@ -2080,17 +1924,12 @@ impl StoredWindow {
             StoredWindowKind::Inspector => WindowKind::Inspector,
             StoredWindowKind::Logs => WindowKind::Logs,
             StoredWindowKind::Midi => WindowKind::Midi,
-            // No fallback: the window is *about* one mapping, and one with no
-            // mapping named would be a form over nothing.
             StoredWindowKind::MidiMapping => {
                 WindowKind::MidiMapping(self.view.as_deref()?.parse().ok()?)
             }
             StoredWindowKind::MidiMonitor => WindowKind::MidiMonitor,
             StoredWindowKind::Controllers => WindowKind::Controllers,
-            // An unaimed row is the machine's own settings.
             StoredWindowKind::Raw => WindowKind::Raw(self.raw.unwrap_or(api::RawTarget::Global)),
-            // The rule first, being the narrower of the two. An unparseable id
-            // leaves the window showing everything; see `StoredFilter`.
             StoredWindowKind::Rules => WindowKind::Rules(
                 match self.link.and_then(|id| id.parse::<GraphLinkId>().ok()) {
                     Some(link) => RulesFilter::Link(link),
@@ -2099,25 +1938,6 @@ impl StoredWindow {
                     ),
                 },
             ),
-            // **A patchbay row comes back as the matrix that swallowed it.**
-            // The two windows are gone, but the rows are not: an arrangement
-            // saved before the merge names them, and a kind nothing answers for
-            // is a row dropped — which would cost somebody their workspace
-            // rather than one window of it.
-            //
-            // `RoutingFilter::port` already means what `GraphFilter::port`
-            // meant, down to which axis a side narrows: the Inputs patchbay
-            // narrowed to a port is the matrix narrowed to that source, and the
-            // Outputs patchbay to that destination. So the port survives the
-            // move and lands on the right axis without being reinterpreted.
-            //
-            // Two of them saved together both come back as the same unfiltered
-            // matrix, which is a duplicate rather than a problem: the workspace
-            // already drops the second row showing what the first does, and
-            // forgets it so it does not return on the next join.
-            //
-            // An unparseable id leaves the window showing the whole matrix; see
-            // `StoredFilter`.
             StoredWindowKind::GraphInputs => WindowKind::Routing(RoutingFilter::port(
                 Direction::Input,
                 self.port.and_then(|id| id.parse().ok()).unwrap_or_default(),
@@ -2137,8 +1957,6 @@ impl StoredWindow {
                 let id = self.view?.parse().ok()?;
                 WindowKind::Plugins(ChainHost::Bus { id })
             }
-            // Both halves or nothing; there is nowhere to put a half-named
-            // window.
             StoredWindowKind::PortPlugin => {
                 let id = self.view.as_deref()?.parse().ok()?;
                 let plugin = self.plugin.as_deref()?.parse().ok()?;
@@ -2160,8 +1978,6 @@ impl StoredWindow {
                 WinUi {
                     floating: self.floating,
                     dock: self.dock,
-                    // An unparseable region is a box of its own, which is what
-                    // every window is anyway.
                     region: self.region.and_then(|region| region.parse().ok()),
                     maximized: self.maximized,
                     x: finite_or(self.x, default.x),
@@ -2169,8 +1985,6 @@ impl StoredWindow {
                     width: finite_or(self.width, default.width),
                     height: finite_or(self.height, default.height),
                     sized: self.sized,
-                    // A share outside the dock is one no divider could have
-                    // reached, and leaves the stacks under it no room.
                     share: self
                         .share
                         .filter(|share| share.is_finite())
@@ -2178,14 +1992,10 @@ impl StoredWindow {
                     dock_order: self.dock_order,
                     z: self.z,
                     arranged: self.arranged,
-                    // An unparseable id is dropped rather than failing the load;
-                    // the panel opens with nothing chosen. See
-                    // `StoredFilter::into_filter`.
                     selected: self.selected.and_then(|plugin| plugin.parse().ok()),
                     section: self.section.map(StoredSection::into_section),
                     toggled: self.toggled.into_iter().map(GlobalId::new).collect(),
                     settings_tab: self.settings_tab,
-                    // Deliberately not stored; see `WinUi::settings_device`.
                     settings_device: None,
                     config_target: self.config_target.and_then(StoredConfigTarget::into_target),
                     session_target: self.session_target.and_then(|id| id.parse().ok()),
@@ -2221,10 +2031,6 @@ impl DecodedLayout {
                 api::WindowId::new(1),
                 Window::opened(WindowKind::Mix(FIRST_VIEW)),
             )]),
-            // **One matrix, where a satellite used to come up with two
-            // patchbays.** A machine that is only a pair of ears and a pair of
-            // hands is opened on what it is for -- what is wired to what -- and
-            // that is now one window rather than the two halves of one.
             true => HashMap::from([(
                 api::WindowId::new(1),
                 Window::opened(WindowKind::Routing(RoutingFilter::default())),
@@ -2446,15 +2252,10 @@ fn resized_dock(side: DockSide, start_percent: f64, dx: f64, viewport_width: f64
     let width = viewport_width.max(1.0);
     let maximum = ((width - MIN_MAIN_WIDTH) / width * 100.0).clamp(1.0, 100.0);
 
-    // The floor must not forbid the shipped width: `MIN_DOCK_WIDTH` is pixels
-    // and the default is a share, and below ~1600px the pixels are larger — so a
-    // bare click on the seam would widen the dock without being dragged.
     let minimum = (MIN_DOCK_WIDTH / width * 100.0)
         .min(maximum)
         .min(DEFAULT_DOCK_PERCENT);
 
-    // The handles are on opposite edges, so the same drag grows one dock and
-    // shrinks the other.
     let moved = match side {
         DockSide::Left => dx,
         DockSide::Center | DockSide::Right => -dx,
@@ -2472,8 +2273,6 @@ fn stack_shares(shares: &[Option<f64>]) -> Vec<f64> {
 
     let held = shares.iter().flatten().sum::<f64>();
     let free = shares.iter().filter(|share| share.is_none()).count();
-    // What the stacks with no share of their own divide. Clamped at zero: a
-    // column read back from a narrower screen can overflow.
     let each = if free > 0 {
         ((100.0 - held) / free as f64).max(MIN_STACK_PERCENT)
     } else {
@@ -2485,8 +2284,6 @@ fn stack_shares(shares: &[Option<f64>]) -> Vec<f64> {
         .map(|share| share.unwrap_or(each))
         .collect::<Vec<_>>();
 
-    // Normalized rather than trusted: individually clamped shares need not sum
-    // to anything in particular.
     let total = resolved.iter().sum::<f64>();
 
     if total <= 0.0 {
@@ -2506,8 +2303,6 @@ fn resized_stack(shares: &[f64], index: usize, dy: f64, height: f64) -> Option<(
     let pair = above + below;
     let moved = dy / height.max(1.0) * 100.0;
 
-    // On a screen too short for two minimums the seam simply does not move,
-    // rather than the clamp inverting and swapping the stacks over.
     let low = MIN_STACK_PERCENT.min(pair / 2.0);
     let high = (pair - low).max(low);
     let above = (above + moved).clamp(low, high);
@@ -2530,8 +2325,6 @@ fn contained(mut ui: WinUi, viewport: (f64, f64)) -> WinUi {
 
 /// Centre a window on the viewport at the size it asks for.
 fn centered(mut ui: WinUi, hint: (f64, f64), viewport: (f64, f64)) -> WinUi {
-    // The hint is capped rather than taken as given; see `FIRST_FLOAT_SHARE`. A
-    // size set by hand is never capped.
     if !ui.sized {
         ui.width = hint.0.min(viewport.0 * FIRST_FLOAT_SHARE);
         ui.height = hint.1.min(viewport.1 * FIRST_FLOAT_SHARE);
@@ -2743,8 +2536,6 @@ fn order_in_stack(
         stack.retain(|window_id| *window_id != id);
     }
 
-    // A stack emptied by the window leaving it is dropped: a hole in the column
-    // is a divider with nothing on one side of it.
     let removed = stacks
         .iter()
         .take(stack)
@@ -2797,17 +2588,12 @@ fn dock_window_at(
         };
 
         window.ui.floating = false;
-        // A window carried somewhere is a window restored: left maximized it
-        // would cover the workspace wherever it landed, so the drag would appear
-        // to do nothing. Joining a box is the exception, handled by the box.
         window.ui.maximized = false;
 
         if alone {
             window.ui.region = None;
         }
 
-        // The old stack's share stays with it; a new stack asks for a share of
-        // the side like any other that has never been dragged.
         window.ui.share = None;
     }
 }
@@ -2823,8 +2609,6 @@ fn dock_insertion_index(pointer: f64, midpoints: &[f64]) -> usize {
 
 fn resized(start: WinUi, edges: ResizeEdges, dx: f64, dy: f64, viewport: (f64, f64)) -> WinUi {
     let mut ui = start.clone();
-    // From here the size is the user's, not the hint's, so a later
-    // dock-and-pop-out cycle brings this box back.
     ui.sized = true;
     let (viewport_width, viewport_height) = viewport;
 
@@ -3181,8 +2965,6 @@ impl WindowManager {
     /// order. Floating windows retain that order for when they are docked
     /// again.
     fn present_windows(&self) -> Vec<(api::WindowId, Window)> {
-        // Nothing is here unconditionally: while the mixer was, closing the last
-        // one put it straight back.
         let mut present = self
             .windows
             .iter()
@@ -3305,19 +3087,6 @@ impl WindowManager {
         let rect = layout.row;
 
         let side = DockSide::HIT_ORDER.into_iter().find(|side| {
-            // A side dock holding something is aimed at over the whole strip it
-            // occupies; the centre only over an edge, leaving the
-            // middle of the screen free to drag through. Never less than
-            // `DOCK_EDGE`, so a dock dragged down to nothing can still be
-            // dropped into.
-            //
-            // A side dock with nothing on screen in it claims only its edge; see
-            // `EMPTY_DOCK_EDGE`. A dock holding the room the dragged window came
-            // out of is on screen and claims its whole strip, the same as one
-            // holding a panel. One already offering the drop claims its whole
-            // strip too, which is the hysteresis the preview needs: it stands at
-            // the width the dock will have. It cannot oscillate — going in wants
-            // the edge, coming out the whole strip.
             let near = match side.width_index() {
                 Some(_)
                     if self.docked_stacks(*side, Some(dragged)).is_empty()
@@ -3333,14 +3102,8 @@ impl WindowManager {
             side.contains_pointer(&rect, x, y, near, DOCK_EDGE)
         })?;
 
-        // In draw order and without the dragged window: exactly what is on
-        // screen to drop between.
         let stacks = self.docked_stacks(side, Some(dragged));
 
-        // Down the stacks, each half of a box targeting the gap on that side,
-        // and a drop past the bottom one going under the column. The centre
-        // answers the same way: opening into it still makes a tab, and only a
-        // drop aimed above or below a box divides it.
         let midpoints = stacks
             .iter()
             .filter_map(|stack| {
@@ -3364,17 +3127,10 @@ impl WindowManager {
     /// Close one window, whatever closing it means for its kind.
     fn close_window(&mut self, id: WindowKind) {
         match id {
-            // Closing the analyzer stops the analysis too, or the backend would
-            // go on computing spectra nothing draws. The panel goes now, not
-            // when the last request comes back.
             WindowKind::Rta => {
                 self.rta_open = false;
                 self.close_rta();
             }
-            // A mixer given over to a strip's routes is a panel a Feeds press
-            // put up, aimed at whatever was last looked at, so closing it ends it
-            // — arrangement and window row alike. Here rather than in `prune`
-            // because the next press draws a new identifier.
             WindowKind::Mix(view) if self.view.feeding(view).is_some() => {
                 self.open_windows.close(id);
                 self.view.remove_view(view);
@@ -3383,10 +3139,6 @@ impl WindowManager {
                     self.forget(window);
                 }
             }
-            // Every other mixer is kept, as a surface is: it is arranged, and
-            // closing the box it was drawn in is not a decision to throw that
-            // away. The windows menu is where a closed one is reopened or unmade,
-            // and `prune` takes the row away once the mixer has gone.
             id => self.open_windows.close(id),
         }
     }
@@ -3405,8 +3157,6 @@ impl WindowManager {
         let link = ctx.link();
         let ui = self.ui(id);
 
-        // A press that *does* something to the box takes the menu down with it,
-        // the same rule a strip's menu follows.
         let row =
             |test: &'static str, icon: &'static str, label: AttrValue, msg: fn(Aim) -> Msg| {
                 let aim = Aim { id, kind };
@@ -3452,8 +3202,6 @@ impl WindowManager {
             |aim| Msg::ToggleFloat(aim.id),
         );
 
-        // Only where there is a way back to offer: a window sitting where its
-        // kind puts it has nothing to restore.
         let restore = self.misplaced(kind, &ui).then(|| {
             row(
                 "window-menu-restore",
@@ -3463,8 +3211,6 @@ impl WindowManager {
             )
         });
 
-        // The one row that is not a button from somewhere else, and the reason
-        // the tab row has a menu at all.
         let others = (self.group_members(Group::of(id, &ui)).len() > 1).then(|| {
             row(
                 "window-menu-close-others",
@@ -3521,10 +3267,6 @@ impl WindowManager {
                 layout.tabs.insert(id, rect.mid_x());
             }
 
-            // The titlebar, and the whole of it: only the window in front has
-            // one, so this is one entry per box. Not the tab strip, which is
-            // drawn inside the titlebar at `flex: 0 1 auto` and so covers only
-            // its own tabs — the rest of the bar would answer no drop at all.
             if let Some(rect) = DragRect::of(&self.title_ref(id)) {
                 layout.hit.insert(group, rect);
             }
@@ -3569,9 +3311,6 @@ impl WindowManager {
     ) -> Option<DockTarget> {
         let dragged_group = Group::of(dragged, &self.ui(dragged));
 
-        // Except when one *tab* of that box is being dragged, which is how the
-        // row is put in order. A box carried by its titlebar is still not
-        // offered: there is nothing in it to reorder.
         let reorder = self
             .drag
             .is_some_and(|drag| drag.id == dragged && drag.from == DragFrom::Tab);
@@ -3583,8 +3322,6 @@ impl WindowManager {
                 continue;
             }
 
-            // The strip when the box has one, otherwise the titlebar; both are
-            // the same offer. Measured when the drag began; see `DragLayout`.
             let Some(hit) = layout.hit.get(&group) else {
                 continue;
             };
@@ -3593,9 +3330,6 @@ impl WindowManager {
                 continue;
             }
 
-            // The box as it will be after the drop, without the dragged window:
-            // counting with its own tab still in would be out by one for every
-            // tab past it. See `mark` in `render_tabs`.
             let mut stack = self.group_members(group);
             stack.retain(|id| *id != dragged);
 
@@ -3603,8 +3337,6 @@ impl WindowManager {
                 continue;
             }
 
-            // Across the tabs where there are any, onto the end where the box is
-            // one window.
             let midpoints = stack
                 .iter()
                 .filter_map(|id| layout.tabs.get(id).copied())
@@ -3624,9 +3356,6 @@ impl WindowManager {
 
     /// Put one window into a box that is already on screen, as a tab at `index`.
     fn join_group(&mut self, id: api::WindowId, group: Group, index: usize) {
-        // Whatever else is in the box, never the window being put into it:
-        // taking the first member would have a tab moved along its own row
-        // measured against itself and refused.
         let Some(&host) = self
             .group_members(group)
             .iter()
@@ -3638,8 +3367,6 @@ impl WindowManager {
         let region = group.region(&self.windows);
         let placement = self.ui(host);
 
-        // Both boxes: the old one may now hold a single window, and the new
-        // one's region is new when it did.
         self.set_group_ui(host, |ui| ui.region = Some(region));
 
         if let Some(window) = self.windows.get_mut(&id) {
@@ -3656,8 +3383,6 @@ impl WindowManager {
             self.dirty.borrow_mut().insert(id);
         }
 
-        // A floating box has no column to renumber, but its tabs use the same
-        // number, so the box itself is still put back in order.
         if placement.floating {
             let mut members = self.group_members(group);
             members.retain(|member| *member != id);
@@ -3723,20 +3448,12 @@ impl WindowManager {
     /// Take a window out of the box it was in and leave it floating where the
     /// drag let go of it.
     fn float_at(&mut self, drag: Drag, carried: &[api::WindowId]) {
-        // Out of its box before placement is written: placement is carried
-        // across every window of a box, so a tab that floats while still naming
-        // its region would take the rest of the box with it. Unless the box
-        // itself is being carried, where the region is what holds it together
-        // and `set_ui` below writes placement to all of it.
         if let Some(window) = self.windows.get_mut(&drag.id) {
             if carried.len() == 1 {
                 window.ui.region = None;
             }
 
             window.ui.share = None;
-            // Carried out of its box and let go, which restores it; see
-            // `dock_window_at`. Maximized and floating would cover the workspace,
-            // hiding the corner it was dropped at.
             window.ui.maximized = false;
             self.dirty.borrow_mut().insert(drag.id);
         }
@@ -3810,10 +3527,6 @@ impl WindowManager {
             (layout, windows, docks)
         };
 
-        // Nothing at all is the surface being told nothing, not told to put
-        // itself away: rows are dropped and re-announced on every reconnect, so
-        // acting on an absence would close what is open on no evidence. A reset
-        // is a session change, seen in `changed`.
         let Some(layout) = layout else {
             self.stored.borrow_mut().clear();
             self.layout_payload = None;
@@ -3825,22 +3538,14 @@ impl WindowManager {
         let mut by_kind = HashMap::new();
         let mut duplicates = Vec::new();
 
-        // Sorted, so which of two rows showing the same thing is kept does not
-        // depend on `HashMap` order; the same reason `find` answers the lowest.
         let mut windows = windows;
         windows.sort_by_key(|(id, _)| *id);
 
         for (id, payload) in windows {
-            // An unreadable row is dropped rather than failing the workspace:
-            // one unknown window costs that window, not the arrangement.
             let Some(window) = decode_window(&payload) else {
                 continue;
             };
 
-            // The invariant `find` keeps, applied to what arrives: a press
-            // cannot produce two windows showing the same thing, but two
-            // browsers pressing at once each mint an identifier and both rows
-            // are written. The second is dropped rather than drawn.
             if let Some(&first) = by_kind.get(&window.kind) {
                 duplicates.push((id, first));
                 continue;
@@ -3851,8 +3556,6 @@ impl WindowManager {
             stored.insert(id, payload);
         }
 
-        // Forgotten rather than ignored, or the row is read again on the next
-        // join and the duplicate comes back.
         for (id, first) in duplicates {
             tracing::debug!(
                 ?id,
@@ -3863,8 +3566,6 @@ impl WindowManager {
             self.global.remove_config(api::window_key(id), LAYOUT_SCOPE);
         }
 
-        // A version this build does not read discards the arrangement: the
-        // rows beside it mean something else.
         if !decode_layout(&layout) {
             return;
         }
@@ -3874,9 +3575,6 @@ impl WindowManager {
                 continue;
             };
 
-            // Not the side under the hand: the row still says where the seam was
-            // when the drag started, so applying it would make the dock shudder
-            // for as long as it is resized.
             if self.dock_resize.map(|resize| resize.side) == Some(side) {
                 continue;
             }
@@ -3892,10 +3590,6 @@ impl WindowManager {
             self.dock_widths[index] = percent;
         }
 
-        // What this browser has changed and not yet written wins over what
-        // arrives, as a fader mid-drag does: a gesture outruns the write, so rows
-        // arriving during one state the arrangement from before it. The write at
-        // the end of the gesture settles it.
         for id in self.dirty.borrow().iter().copied() {
             let Some(window) = self.windows.get(&id) else {
                 continue;
@@ -3904,8 +3598,6 @@ impl WindowManager {
             next.insert(id, window.clone());
         }
 
-        // Our own rows come back byte for byte; what is left is what somebody
-        // else moved. Applying ours would lag every drag by a round trip.
         let mine = self.stored.borrow();
         let changed = next.iter().any(|(id, window)| {
             mine.get(id) != stored.get(id) || self.windows.get(id) != Some(window)
@@ -3933,8 +3625,6 @@ impl WindowManager {
             .filter(|(_, window)| match window.kind {
                 WindowKind::Plugins(ChainHost::Port { id }) => ports.get(&id).is_none(),
                 WindowKind::Plugins(ChainHost::Bus { id }) => buses.get(&id).is_none(),
-                // Both are checked: a chain can lose one slot with the strip
-                // still there.
                 WindowKind::Plugin(host, plugin) => {
                     let hosted = match host {
                         ChainHost::Port { id } => ports.get(&id).is_some(),
@@ -3950,7 +3640,6 @@ impl WindowManager {
                             .iter()
                             .any(|p| p.id == plugin)
                 }
-                // A rule can go the way a port can.
                 WindowKind::Rules(RulesFilter::Port(port)) => ports.get(&port).is_none(),
                 WindowKind::Rules(RulesFilter::Link(link)) => {
                     self.global.graph_links().borrow().get(&link).is_none()
@@ -3962,13 +3651,7 @@ impl WindowManager {
                     .into_iter()
                     .filter_map(RoutingEnd::to_bus)
                     .any(|bus| buses.get(&bus).is_none()),
-                // An unmade surface can never be shown again. Handled here
-                // rather than beside the removal, since the menu has no window
-                // manager to ask.
                 WindowKind::Surface(surface) => !self.surfaces.exists(surface),
-                // The same for mixers, which now outlive their windows. Every
-                // mixer on screen has a stored row, so a Mix window naming
-                // nothing is one somebody unmade.
                 WindowKind::Mix(view) => !self.view.exists(view),
                 _ => false,
             })
@@ -4013,8 +3696,6 @@ impl WindowManager {
     /// Write one window's row, and nothing else.
     fn persist_window(&mut self, id: api::WindowId) {
         let Some(window) = self.windows.get(&id) else {
-            // Nothing left to write. The row stays so reopening puts the window
-            // back where it was; `prune` is what removes one.
             return;
         };
 
@@ -4041,9 +3722,6 @@ impl WindowManager {
             return;
         }
 
-        // The `layout` row is what marks a session arranged; without it the
-        // session reads as untouched and comes back showing what livemix ships.
-        // Written once: the payload is compared before it is sent.
         self.persist_layout();
 
         for id in dirty {
@@ -4147,8 +3825,6 @@ impl WindowManager {
             return;
         };
 
-        // Arranging anything is what makes a session arranged; see
-        // `persist_dirty`.
         self.persist_layout();
 
         self.global
@@ -4175,26 +3851,16 @@ impl WindowManager {
         let on_close = link.callback(move |_| Msg::Close(kind));
         let on_release = link.callback(|_: MouseEvent| Msg::DragEnd(true));
 
-        // The middle button closes, on the titlebar as on a tab: a box holding
-        // one window draws its name in the titlebar instead of a tab, so a
-        // tab-only gesture would stop working on the likeliest box to close.
         let on_drag_start = link.callback(move |e: MouseEvent| {
-            // A middle press is never a drag, and taking it here keeps the
-            // browser from arming autoscroll over the surface.
             if e.button() == MIDDLE_BUTTON {
                 e.prevent_default();
                 return Msg::Nothing;
             }
 
-            // The right button is the window menu's; see `SECONDARY_BUTTON`.
             if e.button() == SECONDARY_BUTTON {
                 return Msg::Nothing;
             }
 
-            // Double-clicking a titlebar maximizes and restores. Counted off the
-            // press rather than waited for as a `dblclick`: a drag's catcher
-            // takes the release, so no `click` ever lands on the bar. `detail` is
-            // the count the browser already keeps.
             if e.detail() >= 2 {
                 e.prevent_default();
                 return Msg::ToggleMaximize(id);
@@ -4237,8 +3903,6 @@ impl WindowManager {
             WindowKind::Tracks => html! {
                 <Tracks ready={ctx.props().ready} />
             },
-            // Every callback below is cloned rather than made: see
-            // `plugin_selects` for what building one here costs.
             WindowKind::Rta => html! {
                 <Rta
                     attack={Some(ui.rta_attack)}
@@ -4269,8 +3933,6 @@ impl WindowManager {
                 />
             },
             WindowKind::Plugins(host) => {
-                // Written as well as read: a press on a slot both opens that
-                // effect's window and marks the slot.
                 let focus = ui.selected;
                 let section = ui.section;
                 let onselect = self.plugin_select(ctx, host);
@@ -4279,9 +3941,6 @@ impl WindowManager {
                     <Plugins mode={PluginsMode::Chain} {host} {focus} {section} {onselect} {onsection} />
                 }
             }
-            // The same component showing its other half. The effect is the
-            // window's identity, so it is handed down rather than remembered:
-            // there is nothing for `onselect` to report back.
             WindowKind::Plugin(host, plugin) => {
                 let section = ui.section;
                 let onsection = self.plugin_section(ctx, WindowKind::Plugin(host, plugin));
@@ -4295,9 +3954,6 @@ impl WindowManager {
                     />
                 }
             }
-            // One window aimed at one strip at a time, and it can be open with
-            // nothing to show, so it says so rather than draw a form over
-            // nothing.
             WindowKind::Config => match self.config_aim() {
                 Some(target) => {
                     html! { <Config {target} /> }
@@ -4328,8 +3984,6 @@ impl WindowManager {
                     />
                 }
             }
-            // Aimed at one session at a time, and empty for the same reasons the
-            // edit window is.
             WindowKind::Session => match self.session_aim() {
                 Some(session_id) => html! { <SessionConfig {session_id} /> },
                 None => html! {
@@ -4355,13 +4009,8 @@ impl WindowManager {
                 .collect::<Html>()
         });
 
-        // A docked box stays put for the length of the drag, so dimming what the
-        // window came out of is the only sign it has been picked up.
         let dragging = self.drag.is_some_and(|drag| drag.id == id && drag.moved);
 
-        // A box with tabs already names each window on its tab, so the panel
-        // below does not name the front one twice. The row itself stays either
-        // way, for the buttons and the handle a tab cannot carry.
         let title = tabs.is_none().then(|| {
             html! {
                 <>
@@ -4371,11 +4020,6 @@ impl WindowManager {
             }
         });
 
-        // A drop offering to make this box a group of two, said on the titlebar
-        // because that is the region `tab_target_at` measures against. The
-        // fallback rather than the answer: a box with a strip says it with the
-        // ghost instead (see `render_tabs`), so `tabs.is_none()` leaves this for
-        // the box that has no strip to draw one in.
         let joining = matches!(
             self.dock_target,
             Some(DockTarget::Tab { group, .. }) if group == Group::of(id, &ui)
@@ -4407,18 +4051,12 @@ impl WindowManager {
                 )),
             )
         } else {
-            // A docked box takes its share of the side's height, equal until a
-            // divider is dragged; no window has a height of its own. The centre
-            // is given no share and takes the room.
             (
                 classes!("window", dragging.then_some("window-dragging")),
                 share.map(|share| format!("flex: 0 0 {share}%; min-height: 0;")),
             )
         };
 
-        // The dock is the top corner of the screen, so docking is a move up and
-        // out to it and popping out is a move down into the middle of the
-        // workspace. The arrow says which of the two the press does.
         let toggle_icon = if ui.floating {
             "icon arrow-up-right"
         } else {
@@ -4443,8 +4081,6 @@ impl WindowManager {
             }
         });
 
-        // Only where there is a way back to offer: a window sitting where its
-        // kind puts it has nothing to restore.
         let restore = self.misplaced(kind, &ui).then(|| {
             html! {
                 <span
@@ -4536,14 +4172,8 @@ impl WindowManager {
             ConfigTarget::Port(id) => self.global.ports().borrow().get(&id).is_some(),
             ConfigTarget::Bus(id) => self.global.buses().borrow().get(&id).is_some(),
             ConfigTarget::Dca(id) => self.global.dcas().borrow().get(&id).is_some(),
-            // A controller is a stored row; see `controllers::remove`.
             ConfigTarget::Controller(id) => controllers::held(&self.global, id).is_some(),
-            // So is a device, and it outlives the device being unplugged: what
-            // the row holds is what to call one *when it comes back*, so
-            // closing the window because the interface is off would throw away
-            // the setting at the moment it is least wanted.
             ConfigTarget::Node(id) => nodes::held(&self.global, id).is_some(),
-            // A route outlives neither end of it.
             ConfigTarget::BusInput(bus, port) => self
                 .global
                 .buses()
@@ -4586,21 +4216,12 @@ impl WindowManager {
     }
 
     fn window_title(&self, id: WindowKind) -> AttrValue {
-        // Titled after itself, like a mixer after its view: that is what tells
-        // two of them apart on a row of tabs.
         if let WindowKind::Surface(surface) = id {
             return self.surfaces.name_of(surface, &self.l10n);
         }
 
-        // Titled after the view it shows. The name is the view's, not the
-        // window's: renaming a tab changes the arrangement it holds.
         if let WindowKind::Mix(view) = id {
-            // Except a mixer given over to a bus's sends, which is named after
-            // that bus. A target that has gone falls through to the ordinary
-            // name; the window is on its way out (`App::close_sends`).
             if let Some(feeding) = self.view.feeding(view) {
-                // The name and the direction: a strip has two sets of routes,
-                // and the name alone would title both the same.
                 let named = match feeding {
                     Feeding::Dca(dca_id) => {
                         let dcas = self.global.dcas().borrow();
@@ -4617,7 +4238,6 @@ impl WindowManager {
                                 let buses = self.global.buses().borrow();
                                 buses.get(&id).map(|bus| bus.name.clone())
                             }
-                            // A DCA is never a route; see `Feeding`.
                             StripKey::Dca(_) => None,
                         };
 
@@ -4643,9 +4263,6 @@ impl WindowManager {
             return self.view.name_of(view, &self.l10n);
         }
 
-        // Named after the session it shows, as the edit window is after its
-        // strip: one window, so the name is what tells you
-        // which of them you are looking at.
         if let WindowKind::Session = id {
             let Some(name) = self.session_aim().and_then(|id| self.session_name(id)) else {
                 return self.l10n.text("window-session");
@@ -4680,8 +4297,6 @@ impl WindowManager {
             ConfigTarget::Port(port_id) => {
                 Some(self.global.ports().borrow().get(&port_id)?.name.clone())
             }
-            // Named after both ends, unlike its strip: the send is the pairing,
-            // and there is no heading left to say so.
             ConfigTarget::BusInput(bus_id, port_id) => {
                 let from = self.global.ports().borrow().get(&port_id)?.name.clone();
                 let to = self.global.buses().borrow().get(&bus_id)?.name.clone();
@@ -4697,15 +4312,10 @@ impl WindowManager {
             ConfigTarget::Dca(dca_id) => {
                 Some(self.global.dcas().borrow().get(&dca_id)?.name.clone())
             }
-            // What somebody called it, else its identifier; see
-            // `controllers::label`.
             ConfigTarget::Controller(id) => {
                 let held = controllers::held(&self.global, id)?;
                 Some(controllers::label(id, &held))
             }
-            // What somebody called the device, else what the device calls
-            // itself — which is the published name, and is what the row holds
-            // whether or not the device is plugged in at this moment.
             ConfigTarget::Node(id) => {
                 let held = nodes::held(&self.global, id)?;
                 Some(held.label(&held.node).to_owned())
@@ -4730,10 +4340,6 @@ impl WindowManager {
     /// What the edit window's own buttons act on: the end whose wiring it can
     /// follow, what that end carries, and the noun to call it when asking
     /// whether to delete it.
-    ///
-    /// The same end a strip's own two presses pin, so the edit window opens the
-    /// same two views rather than a third reading of the question; see
-    /// [`Wired::matrix`].
     fn config_actions(&self, target: ConfigTarget) -> Option<(Wired, Signal, AttrValue)> {
         match target {
             ConfigTarget::Port(port_id) => {
@@ -4756,14 +4362,6 @@ impl WindowManager {
                     self.l10n.text("config-noun-bus"),
                 ))
             }
-            // A DCA carries no signal, so it has no routes to show; deleting
-            // one is the strip's own danger button. A controller has no line on
-            // the matrix of its own, being reached through the port it owns.
-            //
-            // A device *does* have a line, and still answers `None`: what these
-            // buttons offer is a removal, and a device is not this desk's to
-            // remove. Unplugging it is the only thing that takes it off the
-            // matrix, and no button here can do that.
             ConfigTarget::BusInput(..)
             | ConfigTarget::Dca(..)
             | ConfigTarget::Controller(..)
@@ -4821,17 +4419,6 @@ impl WindowManager {
     fn window_tools(&self, ctx: &Context<Self>, id: WindowKind) -> Html {
         let link = ctx.link();
 
-        // **The rules press left the titlebar for the lines it is about.** It
-        // asked its question of whatever the *window* was narrowed to, so on an
-        // unnarrowed matrix — which is how the window opens — it led to every
-        // rule on the desk and named none of them. A rule holds one crossing,
-        // and the crossing is on the grid: the press is on the line's own menu
-        // now, and says which rules it means. See `Routing::line_menu`.
-        //
-        // Kept in the titlebar as well as in the filter run, where the matrix
-        // draws its own: the clear is the press every filtered window carries,
-        // and dropping it here would single this one window out of a vocabulary
-        // the whole workspace shares.
         if let WindowKind::Routing(_) = id {
             let clear = id
                 .unfiltered()
@@ -4845,8 +4432,6 @@ impl WindowManager {
             };
         }
 
-        // Rules name properties and the inspector is the only place to read
-        // them.
         if let WindowKind::Rules(_) = id {
             let clear = id
                 .unfiltered()
@@ -4860,12 +4445,7 @@ impl WindowManager {
             };
         }
 
-        // The controls say what a parameter is; what is stored is a number under
-        // a key. This button shows the second.
         if let WindowKind::Plugin(host, plugin) = id {
-            // And where the effect is wired. Reached from here for the links
-            // window's reason: this is where a detector listening to the wrong
-            // thing is noticed.
             let routes = WindowKind::Routing(RoutingFilter::effect(host, plugin));
 
             return html! {
@@ -4885,31 +4465,22 @@ impl WindowManager {
             };
         }
 
-        // The settings window's own rows, which is where this window came from.
         if id == WindowKind::Settings {
             return self.raw_button(ctx, api::RawTarget::Global);
         }
 
-        // Only for the session being looked through: a client reads and writes
-        // the settings of the session it has joined and no other, so a button
-        // over somebody else's would open a window showing this one's.
         if id == WindowKind::Session && self.session_aim() == Some(ctx.props().session) {
             return self.raw_button(ctx, api::RawTarget::Session);
         }
 
-        // A window narrowed to part of the graph can be widened back. In the
-        // titlebar because what it clears is the window's own identity.
         if let Some(whole) = id.unfiltered() {
             return self.clear_filter(ctx, id, whole);
         }
 
-        // The edit window's acts that are not edits: following the strip to its
-        // wiring, either way along it, and deleting it.
         if id == WindowKind::Config
             && let Some(target) = self.config_aim()
             && let Some((wired, signal, noun)) = self.config_actions(target)
         {
-            // The same [`Confirm`] every other removal puts up.
             let confirm = self.confirm_remove.then(|| {
                 html! {
                     <Confirm
@@ -4927,8 +4498,6 @@ impl WindowManager {
                 }
             });
 
-            // The same pair the strip's own menu carries, wearing the same two
-            // arrows in the same order: what feeds this, and what it feeds.
             let wiring = |axis: RoutingAxis, test, hint, icon| {
                 let routes = wired.matrix(axis, signal);
 
@@ -4977,9 +4546,6 @@ impl WindowManager {
             };
         }
 
-        // A control surface carries the same pencil: every cell on one is a
-        // working control, so the lock is what says whether a press works it or
-        // moves it.
         if let WindowKind::Surface(surface) = id {
             let editing = self.surfaces.editing(surface);
 
@@ -5004,8 +4570,6 @@ impl WindowManager {
             };
         }
 
-        // The lock is this mixer's, not the mixers': the pencil is in one
-        // titlebar and what it unlocks is the arrangement under it.
         let WindowKind::Mix(view) = id else {
             return html!();
         };
@@ -5036,27 +4600,16 @@ impl WindowManager {
         front: Option<api::WindowId>,
         dropping: Option<usize>,
     ) -> Option<Html> {
-        // A box holding one window has no strip, except while it is the box the
-        // drop is offered to: then it grows one, so joining it draws the same
-        // ghost as reordering a tab does. It costs no height — a strip stands
-        // where the title would have, which
-        // `mixer::a_tab_row_is_part_of_the_titlebar` asserts.
         if stack.len() < 2 && dropping.is_none() {
             return None;
         }
 
-        // What the drag is carrying, still standing in this row: a tab is not
-        // moved until the drop. Unless the drop is offered in this very row,
-        // where it steps aside for its own ghost; see `mark` below.
         let carried = self
             .drag
             .filter(|drag| drag.moved)
             .map(|drag| drag.id)
             .filter(|id| stack.contains(id));
 
-        // A drop names a place in the row the tab has left, and this is the row
-        // it is still in, so only the tabs that would remain are counted. The
-        // same remapping `mark` in `view` does for a column.
         let mark = dropping.map(|slot| {
             let mut remaining = slot;
 
@@ -5075,11 +4628,6 @@ impl WindowManager {
             stack.len()
         });
 
-        // The tab the drop would make, drawn at the place it would take with
-        // everything after it shifted along. The row moving under the pointer
-        // converges rather than chases: every tab shifts by exactly the ghost's
-        // width, so a pointer past a midpoint stays past it once that midpoint
-        // slides away.
         let ghost = mark
             .and(self.drag)
             .and_then(|drag| self.kind(drag.id))
@@ -5099,10 +4647,6 @@ impl WindowManager {
                 tabs.extend(ghost.clone());
             }
 
-            // The tab being carried gives its place to its own ghost. Aimed
-            // elsewhere it stays put and dimmed; aimed here the two would be one
-            // tab drawn twice in a row one longer than it can end up. It also
-            // keeps the row's width, since the ghost is the same tab.
             if carried == Some(id) && mark.is_some() {
                 continue;
             }
@@ -5113,14 +4657,7 @@ impl WindowManager {
 
             let onclick = ctx.link().callback(move |_: MouseEvent| Msg::Focus(id));
 
-            // A tab is the window, so it drags like its titlebar. Below the drag
-            // threshold the press is still just a press, leaving `onclick`
-            // alone. The middle button closes it, taken on mousedown as well so
-            // the browser never arms autoscroll over the surface.
             let ondrag = ctx.link().callback(move |e: MouseEvent| {
-                // The titlebar above drags the box, and a press on a tab is a
-                // press on that window: without this, one gesture would start two
-                // drags. The same thing `.window-actions` does.
                 e.stop_propagation();
 
                 if e.button() == MIDDLE_BUTTON {
@@ -5128,7 +4665,6 @@ impl WindowManager {
                     return Msg::Nothing;
                 }
 
-                // And the right one is the menu's; see `SECONDARY_BUTTON`.
                 if e.button() == SECONDARY_BUTTON {
                     return Msg::Nothing;
                 }
@@ -5137,8 +4673,6 @@ impl WindowManager {
             });
 
             let onauxclick = ctx.link().batch_callback(move |e: MouseEvent| {
-                // The titlebar behind closes on the middle button too, and both
-                // handlers taking one press would close two windows.
                 e.stop_propagation();
 
                 (e.button() == MIDDLE_BUTTON && kind.closable()).then(|| {
@@ -5147,20 +4681,8 @@ impl WindowManager {
                 })
             });
 
-            // The other half of the race the comment on `Msg::DragStart`
-            // describes. The catcher is what normally hears the release, but it
-            // is put there by a render, and a quick press releases before that
-            // render lands — so the `mouseup` arrives here instead, on the very
-            // element the press started on. Without this it arrives nowhere, the
-            // gesture never ends, and the catcher that appears a moment later
-            // sits over the whole viewport swallowing every press after it.
-            //
-            // Exactly one of the two fires: while the catcher is up it is on
-            // top, and while it is not, this is.
             let onrelease = ctx.link().callback(|_: MouseEvent| Msg::DragEnd(true));
 
-            // The keyboard half of what a `<div>` gives up by not being a
-            // `<button>`; see the tab's own markup for why it is one.
             let onkeydown = ctx.link().batch_callback(move |e: KeyboardEvent| {
                 matches!(e.key().as_str(), "Enter" | " ").then(|| {
                     e.prevent_default();
@@ -5168,10 +4690,6 @@ impl WindowManager {
                 })
             });
 
-            // A tab closes from the tab: the bar's own button closes whatever is
-            // in front, so a background tab could only be closed by raising it.
-            // Shown on the front tab and the one under the pointer, and never
-            // allowed to shrink — the row gives up its names first.
             let close = kind.closable().then(|| {
                 html! {
                     <button
@@ -5220,8 +4738,6 @@ impl WindowManager {
             });
         }
 
-        // A drop past the last tab lands on the end of the row, the one place
-        // the walk above has no tab to put it before.
         if mark == Some(stack.len()) {
             tabs.extend(ghost);
         }
@@ -5252,17 +4768,13 @@ impl WindowManager {
             }
         }
 
-        // In front of whatever it shares a box with.
         self.raise(id);
 
-        // Written now rather than left dirty: `load_layout` runs straight after
-        // and rebuilds the map from the rows.
         self.persist_dirty();
     }
 
     /// Disable analysis on every currently-analyzed target.
     fn close_rta(&mut self) {
-        // Snapshot the ids first so the borrows are released before we send.
         let mut port_ids = Vec::new();
         let mut bus_ids = Vec::new();
         let mut bus_input_ids = Vec::new();
@@ -5344,9 +4856,6 @@ impl Component for WindowManager {
             .context::<SurfaceView>(ctx.link().callback(Msg::SetSurfaceView))
             .expect("missing surface view");
 
-        // The surface as it ships, before anything stored is read over it: an
-        // unarranged session announces no layout, and a workspace that came up
-        // empty would have no way back, since what opens the windows is in them.
         let default = DecodedLayout::shipped(global.server().borrow().satellite);
 
         let mut manager = Self {
@@ -5405,9 +4914,6 @@ impl Component for WindowManager {
         };
         manager.load_layout();
 
-        // Said here as well as in `load_layout`, because a session with nothing
-        // stored takes the early way out of that and the shipped mixer above
-        // would be open without anything else having been told.
         manager.publish_open();
         manager
     }
@@ -5446,27 +4952,15 @@ impl Component for WindowManager {
     /// date. Told to this component rather than inferred from a missing layout,
     /// which also happens while a write is in flight.
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
-        // A dropped connection puts the windows away; the layout announced on
-        // the way back puts them up again. The remembered payload has to go with
-        // the connection, or the re-announcement reads as an echo and leaves the
-        // surface empty.
         if !ctx.props().ready {
             self.layout_payload = None;
             return true;
         }
 
-        // An unarranged session announces no layout, so joining is what puts the
-        // surface back to what it ships as; whatever layout it does have lands on
-        // top a moment later. Becoming ready counts as well as changing session:
-        // a first connect joins the session it already thought it was in.
         if ctx.props().session != old.session || !old.ready {
             self.apply_layout(self.shipped());
             self.layout_payload = None;
 
-            // And the unwritten edits go with them: `load_layout` re-applies
-            // every dirty window over what arrives, but an edit to the session
-            // being left is not an edit to the one being joined. Left behind, the
-            // entry never clears and is re-applied on every load from then on.
             self.dirty.borrow_mut().clear();
             self.stored.borrow_mut().clear();
         }
@@ -5481,13 +4975,9 @@ impl Component for WindowManager {
                 self.l10n = l10n;
                 true
             }
-            // Not persisted: a browser resize is a stream of these, and the moved
-            // geometry is in `windows` for the next write to carry anyway.
             Msg::ViewportResized => {
                 let mut changed = self.contain_floating();
 
-                // Each stored share still holds, but what it comes out as in
-                // pixels may no longer be a dock that can be used.
                 let viewport_width = viewport_size().0;
 
                 for side in DockSide::ALL {
@@ -5506,8 +4996,6 @@ impl Component for WindowManager {
                 changed
             }
             Msg::Changed => {
-                // The transition opens the panel, not the state: closing it turns
-                // the sources off, and those updates must not reopen it.
                 let active = self.rta_active();
 
                 if active && !self.rta_was_active {
@@ -5519,16 +5007,12 @@ impl Component for WindowManager {
 
                 self.load_layout();
 
-                // A closed window whose subject is gone can never be opened
-                // again, so its row goes.
                 self.prune();
                 true
             }
             Msg::SetOpenWindows(open_windows) => {
                 let should_persist =
                     self.open_windows.persistence_revision() != open_windows.persistence_revision();
-                // Everything just opened, whether or not it has ever been placed;
-                // the two are not the same question.
                 let opened = open_windows
                     .open_windows()
                     .difference(self.open_windows.open_windows())
@@ -5544,9 +5028,6 @@ impl Component for WindowManager {
 
                 self.open_windows = open_windows;
 
-                // A window replaced in place is the same window showing something
-                // else: same box, same position, and its one row changes what it
-                // says the window shows.
                 if let Some((from, to)) = self.open_windows.retargeted()
                     && let Some(id) = self.find(from)
                     && let Some(window) = self.windows.get_mut(&id)
@@ -5555,13 +5036,6 @@ impl Component for WindowManager {
                     self.dirty.borrow_mut().insert(id);
                 }
 
-                // **A press asking to see one part of the graph throws the
-                // switches and is spent.** The window it named has had its kind
-                // put where it belongs by one of the two branches around this,
-                // whether it was retargeted in place or opened fresh; what is
-                // left is the seed. Applied here rather than read by the matrix
-                // so that the bar's own toggles stay the one answer to the
-                // question. See `RoutingFilter::seed`.
                 if should_persist
                     && let Some(WindowKind::Routing(filter)) = self.open_windows.asked_for()
                     && let Some(seed) = filter.seed
@@ -5576,11 +5050,6 @@ impl Component for WindowManager {
                     }
                 }
 
-                // Closed windows keep their record, so reopening puts one back
-                // where it was left. Behind the same gate as the opens: a set
-                // arriving without the revision moving is the app restating what
-                // it holds, and read as presses a stale restatement would close
-                // everything it does not mention.
                 if should_persist {
                     for kind in closed {
                         if let Some(id) = self.find(kind)
@@ -5593,9 +5062,6 @@ impl Component for WindowManager {
                     }
                 }
 
-                // The aim is adopted onto the window that will show it, so its
-                // row stores it. Before the persist below, or the write would
-                // carry the previous aim.
                 if let Some(target) = self.open_windows.config_of() {
                     let id = self.find_or_create(WindowKind::Config);
 
@@ -5616,8 +5082,6 @@ impl Component for WindowManager {
                     }
                 }
 
-                // Aims the settings window and turns it to the page that can do
-                // it, or the press appears to do nothing.
                 if let Some(device) = self.open_windows.device_of() {
                     let id = self.find_or_create(WindowKind::Settings);
 
@@ -5632,9 +5096,6 @@ impl Component for WindowManager {
 
                 if should_persist {
                     for kind in opened {
-                        // Takes over the window already showing it rather than
-                        // making a second. Asked of the slot, not the exact kind,
-                        // so narrowing counts as the same window; see `find_slot`.
                         let id = self.find_or_create(kind);
 
                         if let Some(window) = self.windows.get_mut(&id) {
@@ -5643,15 +5104,7 @@ impl Component for WindowManager {
 
                         self.dirty.borrow_mut().insert(id);
 
-                        // A window opens as a tab of the dock's first box, so it
-                        // has the whole of it rather than a share of a column. On
-                        // every open until a hand has said otherwise, which is
-                        // what `arranged` says — a mere record is conjured by
-                        // anything that aims a window.
                         if !self.ui(id).arranged {
-                            // A maximized box takes it as a tab too: placed into
-                            // a dock behind one, the window would open where
-                            // nothing can be seen.
                             match self.maximized_group(id) {
                                 Some(group) => {
                                     let index = self.group_members(group).len();
@@ -5665,9 +5118,6 @@ impl Component for WindowManager {
                         }
                     }
 
-                    // Whatever the press asked to see is brought forward, opened
-                    // by it or not: being open is not being looked at, since the
-                    // windows of a box take turns.
                     if let Some(kind) = self.open_windows.asked_for()
                         && let Some(id) = self.find(kind)
                     {
@@ -5695,8 +5145,6 @@ impl Component for WindowManager {
                 self.view.set_editing(view, editing);
                 false
             }
-            // Opens rather than toggles: a window already up on another page is
-            // not an answer to a press naming one.
             Msg::SetSettingsTab(tab) => {
                 let id = self.find_or_create(WindowKind::Settings);
                 let Some(ui) = self.ui_mut(id) else {
@@ -5712,8 +5160,6 @@ impl Component for WindowManager {
                 true
             }
             Msg::Nothing => false,
-            // An effect is a window of its own, so the press names it directly
-            // and there is nothing to remember.
             Msg::Press(id, press) => {
                 self.open_windows.press(id, press);
                 false
@@ -5725,7 +5171,6 @@ impl Component for WindowManager {
             Msg::RemoveTarget => {
                 self.confirm_remove = false;
 
-                // Gone, so the window stops being aimed at it and says so.
                 let taken = self
                     .find(WindowKind::Config)
                     .and_then(|id| self.ui_mut(id))
@@ -5747,18 +5192,12 @@ impl Component for WindowManager {
                         }
                         ConfigTarget::Bus(bus_id) => self.global.remove_bus(bus_id),
                         ConfigTarget::Dca(dca_id) => self.global.remove_dca(dca_id),
-                        // Its ports go with it; see `controllers::remove`.
                         ConfigTarget::Controller(id) => {
                             controllers::remove(&self.global, id);
                         }
-                        // Neither is this desk's to unmake: a route is a
-                        // pairing rather than a thing, and a device belongs to
-                        // whatever published it.
                         ConfigTarget::BusInput(..) | ConfigTarget::Node(..) => {}
                     }
 
-                    // Deleting from here closes the window, which would otherwise
-                    // be left empty; the strip's own danger button leaves it up.
                     self.open_windows.close(WindowKind::Config);
                 }
 
@@ -5766,14 +5205,10 @@ impl Component for WindowManager {
                 true
             }
             Msg::Retarget(from, to) => {
-                // Through the same press everything else goes through, so the
-                // open set and the box move together.
                 self.open_windows.retarget(from, to);
                 false
             }
             Msg::SelectPlugin(host, plugin) => {
-                // `entry` conjures defaults if the window has never been placed,
-                // which is the common case for a panel only just opened.
                 let window = self.find_or_create(WindowKind::Plugins(host));
                 let Some(ui) = self.ui_mut(window) else {
                     return false;
@@ -5787,11 +5222,6 @@ impl Component for WindowManager {
                 self.persist_dirty();
                 true
             }
-            // The section beside the slot: both say what one plugin window is
-            // showing. Written on the row of the window that reported it, which
-            // is the effect's own and not the rail's, and the two now read their
-            // own
-            // rows back.
             Msg::SelectSection(kind, section) => {
                 let window = self.find_or_create(kind);
                 let Some(ui) = self.ui_mut(window) else {
@@ -5806,8 +5236,6 @@ impl Component for WindowManager {
                 self.persist_dirty();
                 true
             }
-            // What an inspecting window has open, written where every other
-            // thing a window shows is: on that window's own row.
             Msg::SetToggled(id, toggled) => {
                 let Some(ui) = self.ui_mut(id) else {
                     return false;
@@ -5821,10 +5249,6 @@ impl Component for WindowManager {
                 self.persist_dirty();
                 true
             }
-            // On the keying window's own row, like every other aim. It was a
-            // field of the layout while "there is one of that window" was a fact
-            // about identity; it is a rule the manager keeps now, so the answer
-            // lives where the window does.
             Msg::SetRoutingKinds(id, kinds) => {
                 let Some(ui) = self.ui_mut(id) else {
                     return false;
@@ -5838,8 +5262,6 @@ impl Component for WindowManager {
                 self.persist_dirty();
                 true
             }
-            // And what it has unfolded, on the same row, so how far a matrix is
-            // opened out survives a close and reaches the screen beside it.
             Msg::SetRoutingOpen(id, open) => {
                 let Some(ui) = self.ui_mut(id) else {
                     return false;
@@ -5860,9 +5282,6 @@ impl Component for WindowManager {
                     let ui = self.float_geometry(id, ui);
                     self.set_ui(id, ui);
                 } else {
-                    // The dock button has no pointer position to target, so the
-                    // box goes under whatever that dock holds, as a stack of its
-                    // own.
                     let stacks = self.docked_stacks(ui.dock, Some(id));
                     let index = stacks.len();
                     dock_window_at(&mut self.windows, ui.dock, stacks, &[id], index);
@@ -5871,16 +5290,11 @@ impl Component for WindowManager {
                         .extend(docked_ids(&self.windows, ui.dock));
                 }
 
-                // Either way round: both are a hand saying where the window goes,
-                // and a window docked by this button would otherwise be tabbed
-                // back to the top of the column by the next open.
                 self.mark_arranged(id, true);
                 self.raise(id);
                 self.persist_dirty();
                 true
             }
-            // Everything about where a window is, put back at once; what it shows
-            // and what it is aimed at are untouched.
             Msg::RestoreLayout(id) => {
                 let Some(kind) = self.kind(id) else {
                     return false;
@@ -5888,8 +5302,6 @@ impl Component for WindowManager {
 
                 let default = kind.default_ui();
 
-                // Out of its box first, as `float_at` does: placement is carried
-                // across every window of a box.
                 if let Some(window) = self.windows.get_mut(&id) {
                     window.ui.region = None;
                     window.ui.share = None;
@@ -5902,21 +5314,13 @@ impl Component for WindowManager {
                     self.dirty.borrow_mut().insert(id);
                 }
 
-                // Into the dock it opens in, exactly as a window that has never
-                // been placed arrives there; `place_in_dock` also clears
-                // `floating`.
                 let side = self.dock_for(kind);
                 self.place_in_dock(id, side);
-                // Back to a window nobody has placed: giving up the arrangement
-                // rather than making one more.
                 self.mark_arranged(id, false);
                 self.raise(id);
                 self.persist_dirty();
                 true
             }
-            // Focusing renumbers every window's `z`, so every row moved. Tabs and
-            // titlebars have already answered the press by now (see
-            // `Msg::DragStart`); this is kept for the presses that have not.
             Msg::Focus(id) => {
                 let changed = self.raise(id);
 
@@ -5926,9 +5330,6 @@ impl Component for WindowManager {
 
                 changed
             }
-            // Maximizing does not move the window, only draws it over everything
-            // until it is put back, and it takes the whole box: the tabs go with
-            // it, so the others stay one press away.
             Msg::ToggleMaximize(id) => {
                 let mut ui = self.ui(id);
                 ui.maximized = !ui.maximized;
@@ -5971,8 +5372,6 @@ impl Component for WindowManager {
                     return false;
                 };
 
-                // Reads the set and flips it rather than being told which way to
-                // go; see the house rule about `Msg::ToggleMute`.
                 if !ui.rta_hidden.remove(&target) {
                     ui.rta_hidden.insert(target);
                 }
@@ -5994,8 +5393,6 @@ impl Component for WindowManager {
                 self.persist_dirty();
                 true
             }
-            // Written on the release, which is what the panel reports: every one
-            // of these is a config row.
             Msg::SetRtaSplit(split) => {
                 let id = self.find_or_create(WindowKind::Rta);
                 let Some(ui) = self.ui_mut(id) else {
@@ -6024,11 +5421,6 @@ impl Component for WindowManager {
                 self.persist_dirty();
                 true
             }
-            // A press on a tab or a titlebar takes effect here, on the way down,
-            // not on the click that follows: this puts the drag catcher over the
-            // viewport, so the `mouseup` lands there instead and no `click` is
-            // ever delivered. Raised through `raise`, which marks the rows
-            // `bring_to_front` renumbers.
             Msg::DragStart(id, from, e) => {
                 self.remember_docked_geometry(id);
                 let ui = self.ui(id);
@@ -6043,10 +5435,6 @@ impl Component for WindowManager {
                     self.persist_dirty();
                 }
 
-                // What was taken hold of, not what it names: a background tab's
-                // panel is out of the document, and measuring it would pin the
-                // window to the corner. A tab is measured wherever its box is,
-                // floating included.
                 let held = match from {
                     DragFrom::Tab => Some(self.tab_ref(id)),
                     DragFrom::Titlebar if !ui.floating => Some(self.window_ref(id)),
@@ -6083,8 +5471,6 @@ impl Component for WindowManager {
                     return false;
                 };
 
-                // Below the threshold the press is still a press: a click must
-                // not pull a tab out or light the workspace up with drop targets.
                 if !drag.moved {
                     let moved_x = (e.client_x() as f64 - drag.start_x).abs();
                     let moved_y = (e.client_y() as f64 - drag.start_y).abs();
@@ -6100,12 +5486,6 @@ impl Component for WindowManager {
                 drag.y = e.client_y() as f64;
                 self.drag = Some(drag);
 
-                // A docked box is not touched until the drop: it keeps its dock,
-                // place and share for the whole gesture, and a ghost follows the
-                // pointer (see `Drag::x`), because every drop target is measured
-                // off boxes that are on screen. An already-floating box displaces
-                // nothing and follows the pointer — unless it is carried by a
-                // tab, where moving it would take the rest of the box along.
                 if self.ui(drag.id).floating && drag.from == DragFrom::Titlebar {
                     let mut ui = self.ui(drag.id);
                     let (viewport_width, viewport_height) = viewport_size();
@@ -6123,10 +5503,6 @@ impl Component for WindowManager {
                 self.drag_layout = None;
 
                 if let Some(drag) = drag {
-                    // A titlebar carries the box and everything taking turns in
-                    // it; a tab is the only gesture that takes a box apart. Read
-                    // in draw order before anything moves, so what is carried is
-                    // the box as it stood when it was let go of.
                     let carried = match drag.from {
                         DragFrom::Titlebar => {
                             self.group_members(Group::of(drag.id, &self.ui(drag.id)))
@@ -6135,11 +5511,7 @@ impl Component for WindowManager {
                     };
 
                     let placed = match dock_target.filter(|_| allow_dock) {
-                        // Let go over the very place it is standing: nothing to
-                        // apply and nothing to record.
                         Some(DockTarget::Stay) => false,
-                        // A box of its own, dividing the side between the stacks
-                        // that were there and this one.
                         Some(DockTarget::Stack { side, index }) => {
                             let stacks = self.docked_stacks(side, Some(drag.id));
                             dock_window_at(&mut self.windows, side, stacks, &carried, index);
@@ -6148,28 +5520,17 @@ impl Component for WindowManager {
                                 .extend(docked_ids(&self.windows, side));
                             true
                         }
-                        // A turn in a box that is already there, so everything
-                        // about where that box is comes across with it.
                         Some(DockTarget::Tab { group, index }) => {
                             let mut group = group;
 
                             for (offset, member) in carried.iter().copied().enumerate() {
                                 self.join_group(member, group, index + offset);
 
-                                // The box a member has just joined is the box the
-                                // next one joins; asking the original group again
-                                // would mint a second region.
                                 group = Group::of(member, &self.ui(member));
                             }
 
                             true
                         }
-                        // Carried out of its dock and let go over nothing, which
-                        // is the whole of how a window comes to float. Here rather
-                        // than as the pointer moved, so the dock it is leaving
-                        // stays as it was until the gesture ends; `allow_dock` is
-                        // false for a drag abandoned by the pointer leaving the
-                        // browser.
                         None if allow_dock
                             && drag.moved
                             && (drag.undock
@@ -6179,15 +5540,9 @@ impl Component for WindowManager {
                             self.float_at(drag, &carried);
                             true
                         }
-                        // Already moved as the pointer went (`Msg::DragMove`
-                        // writes a floating corner live), so nothing is left to do
-                        // but record that a hand decided where it goes.
                         None => allow_dock && drag.moved && self.ui(drag.id).floating,
                     };
 
-                    // A drop is a hand deciding where the window goes, so it stays
-                    // there rather than being placed again on the next open. Never
-                    // for a drag that decided nothing.
                     if placed {
                         self.mark_arranged(drag.id, true);
                     }
@@ -6213,8 +5568,6 @@ impl Component for WindowManager {
                 self.stack_resize = None;
                 self.dock_target = None;
 
-                // Marked but not written: the resize itself writes when the
-                // pointer is let go, and every row this moved goes with it.
                 self.raise(id);
 
                 let ui = self.ui(id);
@@ -6270,8 +5623,6 @@ impl Component for WindowManager {
                 true
             }
             Msg::EvenDock(side) => {
-                // The first press of the pair began a resize; ending it here
-                // stops the reset being dragged straight back out.
                 self.dock_resize = None;
 
                 let Some(index) = side.width_index() else {
@@ -6287,13 +5638,8 @@ impl Component for WindowManager {
                 true
             }
             Msg::EvenStacks(side, index) => {
-                // See `EvenDock`: the press before this one began a resize.
                 self.stack_resize = None;
 
-                // Both of them, since a seam is what the two share. With no share
-                // of their own they divide what the dragged stacks leave over,
-                // which is what makes this a way back rather than one more number
-                // to undo.
                 let stacks = self.docked_stacks(side, None);
 
                 let mut evened = false;
@@ -6337,13 +5683,7 @@ impl Component for WindowManager {
                 );
                 true
             }
-            // Every window closed and every dock back to its share. The analyzer
-            // and the mixer survive it, being open by nobody's choice.
             Msg::ResetLayout => {
-                // Every window this session had is closed rather than deleted:
-                // the rows are the session's and a reset is an arrangement, not
-                // an erasure. What was there keeps its box, so a window reopened
-                // afterwards is where it was left.
                 for window in self.windows.values_mut() {
                     window.open = false;
                 }
@@ -6366,14 +5706,10 @@ impl Component for WindowManager {
                     return false;
                 };
 
-                // The side that was dragged, and nothing else: the centre is what
-                // the two leave over, so no other side is defined in terms of it.
                 self.persist_dock(resize.side);
                 true
             }
             Msg::StackResizeStart(side, index, e) => {
-                // Every dock, the centre included: one holding a single box has
-                // no seam, but a divided centre is a column like any other.
                 let stacks = self.docked_stacks(side, None);
                 let shares = self.shares_in(&stacks);
 
@@ -6390,8 +5726,6 @@ impl Component for WindowManager {
                 self.dock_resize = None;
                 self.dock_target = None;
 
-                // Resolved rather than read back, so the first drag in an
-                // untouched column starts from the equal shares it is showing.
                 self.stack_resize = Some(StackResize {
                     side,
                     index,
@@ -6407,8 +5741,6 @@ impl Component for WindowManager {
 
                 let stacks = self.docked_stacks(resize.side, None);
 
-                // Measured against the dock rather than the viewport, since the
-                // seam divides the dock.
                 let height = stacks
                     .first()
                     .and_then(|stack| self.front_of(stack))
@@ -6425,8 +5757,6 @@ impl Component for WindowManager {
                     return false;
                 };
 
-                // Both stacks, since a seam is what the two share: written to one
-                // only, the column no longer adds up to the dock.
                 for (index, share) in [(resize.index, above), (resize.index + 1, below)] {
                     let Some(id) = stacks.get(index).and_then(|stack| stack.first()).copied()
                     else {
@@ -6452,8 +5782,6 @@ impl Component for WindowManager {
                 true
             }
             Msg::CloseOthers(id) => {
-                // Every other window in this one's box, in draw order. Read out
-                // first, since closing one changes the box.
                 let group = Group::of(id, &self.ui(id));
 
                 let others = self
@@ -6472,8 +5800,6 @@ impl Component for WindowManager {
                 true
             }
             Msg::ShowWindowMenu(id, e) => {
-                // The browser's own menu offers a page's gestures, which is not
-                // what a press on a window's bar is asking for.
                 e.prevent_default();
                 e.stop_propagation();
 
@@ -6489,7 +5815,6 @@ impl Component for WindowManager {
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
-        // A box that is not in a dock: floating, or drawn over the workspace.
         let mut loose: Vec<(Group, Vec<api::WindowId>)> = Vec::new();
 
         for (id, window) in self.present_windows() {
@@ -6528,8 +5853,6 @@ impl Component for WindowManager {
             let tabs = self.render_tabs(ctx, &stack, Some(front), dropping);
             let node = self.render_window(ctx, front, window, tabs, None);
 
-            // Drawn over the whole workspace, so it leaves its dock rather than
-            // stretching it; where it belongs is untouched.
             if window.ui.maximized {
                 maximized.push(node);
             } else {
@@ -6585,8 +5908,6 @@ impl Component for WindowManager {
         let mut docks = DockSide::ALL.into_iter().map(|side| {
             let stacks = self.docked_stacks(side, None);
 
-            // Where a new stack would be stood up, if that is what the drag is
-            // offering; a drop onto a box's tabs is drawn by `render_tabs`.
             let slots = match self.dock_target {
                 Some(DockTarget::Stack {
                     side: target,
@@ -6601,10 +5922,6 @@ impl Component for WindowManager {
                     .and_then(|target| target.side(self))
                     .is_some_and(|target| target == side);
 
-            // A drop is resolved against the column as it will be, and this is
-            // the column as it is, so only the boxes that would remain are
-            // counted. Drawing at the offered index directly would be a place out
-            // for every box the drag passes in its own dock.
             let carried = self.drag.map(|drag| drag.id);
 
             let mark = slots.map(|slot| {
@@ -6615,8 +5932,6 @@ impl Component for WindowManager {
                         return index;
                     }
 
-                    // A box that is nothing but the dragged window would not be
-                    // there; one it is merely a tab of keeps its place.
                     if carried.is_some_and(|id| stack.len() == 1 && stack[0] == id) {
                         continue;
                     }
@@ -6627,13 +5942,8 @@ impl Component for WindowManager {
                 stacks.len()
             });
 
-            // The column as the drop would leave it, region and all; see
-            // `shares_around_drop`.
             let (shares, region) = self.shares_around_drop(&stacks, mark);
 
-            // A dock divides its height between its boxes. A centre holding one
-            // thing is given no share and lets it take the room; a divided centre
-            // is a column like any other.
             let divided =
                 side != DockSide::Center || stacks.len() + usize::from(region.is_some()) > 1;
 
@@ -6678,8 +5988,6 @@ impl Component for WindowManager {
 
                 nodes.push(self.render_window(ctx, front, window, tabs, share));
 
-                // Between the two stacks rather than under each, since what it
-                // moves is the seam they share.
                 if index + 1 < stacks.len() {
                     nodes.push(html! {
                         <div
@@ -6712,24 +6020,12 @@ impl Component for WindowManager {
 
             let occupied = !stacks.is_empty();
 
-            // The dock being dragged out of keeps its room for the length of the
-            // drag: a maximized box is drawn over the workspace rather than in
-            // its dock, so dragging one out of an otherwise empty dock would
-            // collapse it under the gesture. `dock_target_at` asks the same
-            // question of the same method.
             let reserved = !occupied && self.dock_reserved(side);
 
-            // A share of the viewport rather than a pixel width, so the browser
-            // holds the proportion through a window resize on its own. The
-            // centre is given none and takes what is left.
             let style = self
                 .dock_width(side)
                 .map(|percent| format!("flex: 0 0 {percent}%; width: {percent}%;"));
 
-            // Rendered when it holds windows, when a drag is offering it one, or
-            // when it is holding the room a drag took out of it; otherwise it
-            // collapses. A drag's target is worked out from the workspace, so an
-            // absent dock can still be aimed at.
             (occupied || targeted || reserved).then(|| {
                 html! {
                     <div class={classes!("window-dock", side.class())} style={style}>
@@ -6743,10 +6039,6 @@ impl Component for WindowManager {
         let center = docks.next().flatten();
         let right = docks.next().flatten();
 
-        // One handle per side dock on screen; the centre is what the sides leave
-        // over, so its edges are dragged whenever theirs are. Drawn from the
-        // centre rather than the dock, because what it drags is the seam and a
-        // dock clips anything reaching out into the gap.
         let seam = |side: DockSide, present: bool| {
             present.then(|| {
                 html! {
@@ -6775,9 +6067,6 @@ impl Component for WindowManager {
         let left_seam = seam(DockSide::Left, left.is_some());
         let right_seam = seam(DockSide::Right, right.is_some());
 
-        // What the drag is carrying: a box stays put for the whole gesture, so
-        // without this nothing follows the pointer. A floating box carried by its
-        // titlebar already does, but a tab pulled off one does not.
         let ghost = self
             .drag
             .filter(|drag| {
@@ -6861,20 +6150,10 @@ mod tests {
     /// axis that side used to be. The windows are gone; the rows are not, and a
     /// kind nothing answers for is a row dropped — which costs somebody their
     /// whole workspace rather than one window of it.
-    ///
-    /// Read the port off the axis rather than off the kind, because that is the
-    /// half a rename could quietly get wrong: an Inputs patchbay narrowed to a
-    /// port is that port as a *source*, and putting it on `to` would silently
-    /// show the matrix narrowed to the wrong end of the desk.
     #[test]
     fn a_patchbay_row_comes_back_as_the_matrix() {
         let port = PortId::new(4);
 
-        // A row of that vintage. The envelope comes from the current encoder
-        // and only the `kind` is of the old spelling, so this tests the
-        // migration rather than a hand-written payload's fidelity — a row
-        // missing a field the encoder now writes would fail for the wrong
-        // reason and prove nothing about the kind.
         let envelope = encode_window(&Window {
             kind: WindowKind::Tracks,
             ui: window(),
@@ -6908,9 +6187,6 @@ mod tests {
             WindowKind::Routing(RoutingFilter::port(Direction::Output, port)),
         );
 
-        // Unfiltered, both sides are the whole matrix — which is a duplicate
-        // rather than a problem: the workspace drops the second row showing
-        // what the first does, and forgets it so it does not come back.
         let whole = WindowKind::Routing(RoutingFilter::default());
 
         assert_eq!(row("graph-inputs", None).kind, whole);
@@ -6983,12 +6259,7 @@ mod tests {
             WindowKind::Inspector,
             WindowKind::Rules(RulesFilter::All),
             WindowKind::Rules(RulesFilter::Port(PortId::new(3))),
-            // The narrower of the two, and what a row carrying both answers with.
             WindowKind::Rules(RulesFilter::Link(GraphLinkId::new(5))),
-            // **Each axis narrowed to a different kind of thing**, which is
-            // what the tokens have to keep apart: a bare id is a port and the
-            // rest carry a prefix, so a bus coming back as a port would be a
-            // window narrowed to something else entirely.
             WindowKind::Routing(RoutingFilter {
                 from: RoutingEnd::Port(PortId::new(1)),
                 to: RoutingEnd::Bus(BusId::new(3)),
@@ -7001,8 +6272,6 @@ mod tests {
                 effect: None,
                 seed: None,
             }),
-            // The effect a routing window can be narrowed to, which is the
-            // window the sidechain grids became.
             WindowKind::Routing(RoutingFilter::effect(
                 ChainHost::Bus { id: BusId::new(2) },
                 PluginId::new(21),
@@ -7040,12 +6309,8 @@ mod tests {
 
         assert!(!stored.ui.floating);
         assert!(stored.ui.sized);
-        // Whether anybody put this window where it is: a row that lost it goes
-        // back to opening as a tab, having been dragged out on purpose.
         assert!(stored.ui.arranged);
         assert_eq!(stored.ui.dock, DockSide::Left);
-        // Which box this window takes its turn in, and how much of the side that
-        // box has; a row that lost either comes back ungrouped.
         assert_eq!(stored.ui.region, Some(api::RegionId::new(0x2a)));
         assert_eq!(stored.ui.share, Some(42.0));
         assert_eq!(stored.ui.dock_order, 4);
@@ -7130,14 +6395,8 @@ mod tests {
     /// written, so no stored side has an answer for `devices`, `audio` or
     /// `midi` — and the answer they have to come back with is the one that puts
     /// what used to be a whole window on screen.
-    ///
-    /// Got wrong, this fails silently and in the worst possible way: the
-    /// routing window opens, draws, and is simply missing every device, with no
-    /// error and nothing on screen saying a filter is in force.
     #[test]
     fn a_routing_side_stored_before_the_merge_still_shows_the_machine() {
-        // A side as it was written then: the three kinds that existed, and
-        // nothing else.
         let old = api::value_of(&OldRoutingSide {
             ports: true,
             buses: true,
@@ -7156,8 +6415,6 @@ mod tests {
         assert!(side.audio, "a stored arrangement came back with no audio");
         assert!(side.midi, "a stored arrangement came back with no MIDI");
 
-        // And what *was* written is still honoured, or this would be passing by
-        // ignoring the row rather than by defaulting the part of it that is new.
         assert!(side.ports);
         assert!(side.buses);
         assert!(
@@ -7214,13 +6471,6 @@ mod tests {
     }
 
     /// **A wiring press asks for a different thing on each axis.**
-    ///
-    /// `Set feedback device` pins the controller's feedback port down the side
-    /// and wants the machine's MIDI half across the top. The seed used to be
-    /// one signal thrown onto both axes, which said "MIDI devices" over the
-    /// side that had just been narrowed to a control port -- an axis that draws
-    /// no devices at all, so the switches there were narrowing nothing and
-    /// reading as a filter the window was not applying.
     #[test]
     fn a_wiring_seed_answers_each_axis_on_its_own() {
         let filter = RoutingFilter::wiring(
@@ -7236,14 +6486,10 @@ mod tests {
 
         let seed = filter.seed.expect("a wiring press seeds the switches");
 
-        // The pinned side draws the port and says nothing about devices, which
-        // is what both signals being off means.
         assert!(seed.shows(RoutingAxis::From, RoutingKind::Control(Direction::Output)));
         assert!(!seed.from.audio && !seed.from.midi);
         assert!(!seed.from.buses && !seed.from.ports);
 
-        // And the machine stands opposite, narrowed to the half a controller
-        // could be on.
         assert!(
             seed.to.devices,
             "the devices are what there is to pick from"
@@ -7290,8 +6536,6 @@ mod tests {
                 host: ChainHost::Port { id: PortId::new(9) },
                 axis: RoutingAxis::From,
             },
-            // Both sides of one channel, since they are kept apart and a row
-            // that folded them together would lose one of them.
             Opened::Effects {
                 host: ChainHost::Port { id: PortId::new(9) },
                 axis: RoutingAxis::To,
@@ -7308,8 +6552,6 @@ mod tests {
         })
         .unwrap();
 
-        // Written as what it is rather than as a pair of numbers, so the row can
-        // be read against the desk it describes.
         let json = payload.to_json().unwrap();
 
         assert!(
@@ -7349,9 +6591,6 @@ mod tests {
 
         assert!(decode_window(&payload).is_some());
 
-        // Against whatever the current version is: pinning the number would stop
-        // substituting the day `WINDOW_VERSION` moves, leaving the test passing
-        // while checking nothing.
         let json = payload.to_json().unwrap();
 
         let ahead = json.replace(
@@ -7392,8 +6631,6 @@ mod tests {
         assert_eq!(payload.to_json().unwrap(), "30.0");
         assert_eq!(decode_dock(DockSide::Left, &payload), Some(30.0));
 
-        // Nothing usable falls back to the shipped share: one bad dock is not a
-        // reason to give up the arrangement around it.
         assert_eq!(
             decode_dock(DockSide::Left, &encode_dock(f64::NAN).unwrap()),
             Some(super::DEFAULT_DOCK_PERCENT)
@@ -7460,16 +6697,11 @@ mod tests {
             WindowKind::Surface(SurfaceId::new(1)),
             WindowKind::Routing(RoutingFilter::default()),
             WindowKind::Rules(RulesFilter::All),
-            // A ruler is only readable if the whole of it is on screen at once.
             WindowKind::Tracks,
         ] {
             assert_eq!(id.default_ui().dock, DockSide::Center);
         }
 
-        // The two side docks used to be the patchbay's, reading across the
-        // workspace in the direction the signal travels. One matrix draws that
-        // direction along its own axes instead, so it opens centre with
-        // everything else that is read rather than glanced at.
         assert_eq!(
             WindowKind::Routing(RoutingFilter::default())
                 .default_ui()
@@ -7512,8 +6744,6 @@ mod tests {
     /// Rust's spelling and is read back by nothing.
     #[test]
     fn a_stored_window_spells_its_keys_in_kebab_case() {
-        // Every field asserted on below is moved off its default, since a
-        // defaulted one is deliberately not written at all.
         let payload = encode_window(&Window {
             kind: WindowKind::Settings,
             ui: WinUi {
@@ -7553,7 +6783,6 @@ mod tests {
     /// number says anything about the other's.
     #[test]
     fn each_side_dock_tracks_its_own_inner_edge() {
-        // A drag of a tenth of the screen moves the share by ten points.
         assert_eq!(resized_dock(DockSide::Left, 30.0, 192.0, 1920.0), 40.0);
         assert_eq!(resized_dock(DockSide::Left, 30.0, -192.0, 1920.0), 20.0);
         assert_eq!(resized_dock(DockSide::Right, 30.0, -192.0, 1920.0), 40.0);
@@ -7580,7 +6809,6 @@ mod tests {
         assert_eq!(resized_dock(DockSide::Right, 30.0, 0.0, 1280.0), 30.0);
         assert_eq!(resized_dock(DockSide::Right, 30.0, 0.0, 800.0), 30.0);
 
-        // The shipped share is reachable by hand on every screen.
         assert_eq!(
             resized_dock(DockSide::Right, 30.0, 1920.0, 1280.0),
             DEFAULT_DOCK_PERCENT
@@ -7597,8 +6825,6 @@ mod tests {
         assert_eq!(stack_shares(&[None, None]), vec![50.0, 50.0]);
         assert_eq!(stack_shares(&[None, None, None]).len(), 3);
 
-        // One dragged to 70 leaves 30 for the other, so the two still add up to
-        // the dock rather than leaving a gap at the bottom.
         assert_eq!(stack_shares(&[Some(70.0), None]), vec![70.0, 30.0]);
 
         let three = stack_shares(&[Some(50.0), None, None]);
@@ -7615,13 +6841,10 @@ mod tests {
         let (above, below) = resized_stack(&shares, 0, 108.0, 1080.0).unwrap();
         assert_eq!((above, below), (60.0, 40.0));
 
-        // Dragged past what the box below can give up: the divider stops rather
-        // than the box inverting.
         let (above, below) = resized_stack(&shares, 0, 10_000.0, 1080.0).unwrap();
         assert_eq!(above, 100.0 - super::MIN_STACK_PERCENT);
         assert_eq!(below, super::MIN_STACK_PERCENT);
 
-        // The seam below the last box is not a seam.
         assert_eq!(resized_stack(&shares, 1, 10.0, 1080.0), None);
     }
 
@@ -7645,7 +6868,6 @@ mod tests {
         assert_eq!((ui.x, ui.y), (200.0, 200.0));
         assert_eq!((ui.width, ui.height), (600.0, 400.0));
 
-        // A viewport smaller than the window takes the window with it.
         let ui = contained(ui, (400.0, 300.0));
         assert_eq!((ui.x, ui.y), (0.0, 0.0));
         assert_eq!((ui.width, ui.height), (400.0, 300.0));
@@ -7892,8 +7114,6 @@ mod tests {
         assert_eq!(windows[&inserted].ui.dock_order, 1);
         assert_eq!(windows[&last].ui.dock_order, 2);
         assert!(!windows[&inserted].ui.floating);
-        // A box of its own: the drop that lands between boxes, and how a window
-        // is taken back out of a group.
         assert_eq!(windows[&inserted].ui.region, None);
     }
 

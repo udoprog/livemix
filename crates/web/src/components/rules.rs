@@ -108,10 +108,6 @@ impl Component for Rules {
                 false
             }
             Msg::Filter(target) => {
-                // The same panel showing less rather than a second one beside
-                // it, which is the same act as narrowing a links window to one
-                // strip and is said by the same call: there is one rules window,
-                // so asking to see part of what it is about navigates it.
                 let filter = match target {
                     RuleTarget::Channel(port, _) => RulesFilter::port(port),
                 };
@@ -121,13 +117,6 @@ impl Component for Rules {
                 false
             }
             Msg::AddCondition(id, key, value) => {
-                // Built as a *rule* and then written out, rather than by
-                // appending ` and …` to the text: the language is what a tree is
-                // written as, so the tree is what is changed and the field is
-                // told what it now says. Quoting, precedence and the flattening
-                // of a run of `and` all come out of that for nothing, where a
-                // string append would have to get each of them right, and would
-                // get `a or b` wrong on the first press.
                 let Some(current) = self.current_rule(id) else {
                     return false;
                 };
@@ -139,9 +128,6 @@ impl Component for Rules {
                 true
             }
             Msg::Changed => {
-                // Let go of a draft once the link is showing what it says, so a
-                // rule edited from another browser is not held off the screen by
-                // a field somebody typed into and left.
                 let links = self.global.graph_links().borrow();
 
                 self.drafts.retain(|id, draft| match id {
@@ -154,11 +140,6 @@ impl Component for Rules {
             }
             Msg::Edit(id, text) => {
                 self.drafts.insert(id, text);
-                // Redrawn, unlike the name fields elsewhere: what is under the
-                // field is an answer to what is *in* it, and an error and a
-                // match list that lagged a keystroke behind would be worse than
-                // none. The field itself is given its value back unchanged, so
-                // the caret stays where it is.
                 true
             }
             Msg::Commit(id) => {
@@ -182,9 +163,6 @@ impl Component for Rules {
                 self.global.set_graph_link_enabled(id, enabled);
                 true
             }
-            // Nothing is drawn differently for it: what changes is out in the
-            // graph, and the match list under the rule already says what is
-            // wired once the server has answered.
             Msg::Reapply(id) => {
                 self.global.reapply_graph_link(id);
                 false
@@ -194,11 +172,6 @@ impl Component for Rules {
 
                 match id {
                     RuleId::Link(id) => {
-                        // A window showing one rule has nothing left to show the
-                        // moment that rule is deleted, so it widens to the port
-                        // the rule was on. Read before the removal, since
-                        // afterwards there is nothing left to ask which port
-                        // that was.
                         if ctx.props().filter == RulesFilter::Link(id) {
                             let port = self
                                 .global
@@ -214,20 +187,12 @@ impl Component for Rules {
                         }
 
                         self.global.remove_graph_link(id);
-                    } // Retired, not deleted: a mapping names its device by the
-                      // identifier its row is keyed by, so dropping the row orphans
-                      // every mapping learned against it. Marking lives behind one call
-                      // rather than at each caller.
+                    }
                 }
 
                 true
             }
             Msg::Add(target) => {
-                // Matching nothing, so that adding one connects nothing until
-                // it has been written. The alternative, starting from a rule
-                // that matches everything, would patch the whole graph into a
-                // channel the moment the button was pressed — and, on a control
-                // device, would name every keyboard on the machine at once.
                 match target {
                     RuleTarget::Channel(port, channel) => {
                         self.global.add_graph_link(port, channel, Rule::never());
@@ -245,14 +210,6 @@ impl Component for Rules {
         let ports = self.global.ports().borrow();
         let graph_links = self.global.graph_links().borrow();
 
-        // **Which rules the window is narrowed to, where it is narrowed to any.**
-        // One rule named outright, or every rule that catches one device — which
-        // is a set, since a device is reached by rules written on any number of
-        // this desk's ports. Asked of the model rather than carried in the
-        // filter: a rule lives on a channel of a port, and which channel that is
-        // is the model's answer rather than the press's. A rule deleted from
-        // this window widens it (see `Msg::Remove`), so what is left here was
-        // deleted from somewhere else.
         let only = match filter {
             RulesFilter::Link(id) => match graph_links.get(&id) {
                 Some(_) => Some(BTreeSet::from([id])),
@@ -266,8 +223,6 @@ impl Component for Rules {
             RulesFilter::All | RulesFilter::Port(_) => None,
         };
 
-        // The channels those rules stand on, which is what a narrowed window
-        // draws a section for.
         let on = only.as_ref().map(|only| {
             only.iter()
                 .filter_map(|id| graph_links.get(id))
@@ -275,27 +230,16 @@ impl Component for Rules {
                 .collect::<BTreeSet<_>>()
         });
 
-        // One section per channel of every port in scope, whether or not it has
-        // any rules: a channel with none is exactly where one is most likely to
-        // be wanted, and a section that appeared only once something was in it
-        // would be a channel with nowhere to press Add.
         let sections = ports
             .values()
             .filter(|p| match filter {
                 RulesFilter::All => true,
                 RulesFilter::Port(port) => p.id == port,
-                // One rule is one channel of one port, so the port's other
-                // channels are no more part of what was asked for than another
-                // port's are — and a device answers the same way, over as many
-                // ports as its rules were written on.
                 RulesFilter::Link(_) | RulesFilter::Device(_) => on
                     .as_ref()
                     .is_some_and(|on| on.iter().any(|&(port, _)| port == p.id)),
             })
             .flat_map(|p| {
-                // Past the port's own width, as far as its rules reach: narrowing a
-                // port keeps the rules for the channels it lost, and at the current
-                // width those would be drawn nowhere while still stored.
                 let present = p.channels().len();
 
                 let named = graph_links
@@ -339,9 +283,6 @@ impl Component for Rules {
             })
             .collect::<Vec<_>>();
 
-        // Filtered to a port that is no longer there, or open before there are
-        // any ports at all. Says which press fills it rather than drawing an
-        // empty page, exactly as the edit window does.
         if sections.is_empty() {
             return html! {
                 <p class="config-empty">{self.l10n.text("rules-no-port")}</p>
@@ -381,13 +322,6 @@ impl Rules {
     }
 
     /// **Every rule that catches one device as the graph stands.**
-    ///
-    /// Read rather than recorded, which is the whole of what "references it"
-    /// can mean here: a rule is a set of conditions over what a port publishes,
-    /// so nothing in one names a device except by matching it. The same reading
-    /// `Rules::matches` does for one rule, asked of every rule against one
-    /// device's ports — so a rule catching the device by its node name and one
-    /// catching it by a property nobody thought of are both found.
     fn catching(
         &self,
         node: GlobalId,
@@ -421,9 +355,6 @@ impl Rules {
     }
 
     /// The rules on one channel of one port, and the button that adds another.
-    // Every argument is one axis of the grid or one thing drawn against it.
-    // A struct would be the same list named twice, on a function with one
-    // caller.
     #[allow(clippy::too_many_arguments)]
     fn section(
         &self,
@@ -432,7 +363,6 @@ impl Rules {
         label: &str,
         direction: Direction,
         style: Style,
-        // Whether the port still has this channel; see the caller.
         present: bool,
         graph_links: &BTreeMap<GraphLinkId, GraphLink>,
         only: Option<&BTreeSet<GraphLinkId>>,
@@ -450,8 +380,6 @@ impl Rules {
 
         let onfilter = ctx.link().callback(move |()| Msg::Filter(target));
 
-        // What this channel already looks for, so the hardware menu beside Add
-        // does not offer a device that is patched here already.
         let claimed = Rc::new(
             graph_links
                 .values()
@@ -460,10 +388,6 @@ impl Rules {
                 .collect::<Vec<_>>(),
         );
 
-        // The channel is drawn as the strip draws it, which strip a rule is on being
-        // the first thing to know. The arrow is the one that side of the desk is
-        // drawn by everywhere, with the direction in words beside it: a rule on
-        // an input reaches graph outputs.
         let arrow = direction_icon(direction);
 
         html! {
@@ -530,9 +454,6 @@ impl Rules {
         enabled: bool,
         direction: Direction,
     ) -> Html {
-        // The draft while there is one, what the rule says otherwise; but
-        // always a value, never an absent one, or a redraw arriving mid-word
-        // wipes the field. See `components::config`, where the same holds.
         let stored = rule.to_string();
         let text = self.drafts.get(&id).cloned().unwrap_or(stored);
 
@@ -548,8 +469,6 @@ impl Rules {
         let onkeydown = ctx.link().batch_callback(move |e: KeyboardEvent| {
             match e.key().to_ascii_lowercase().as_str() {
                 "enter" => Some(Msg::Commit(id)),
-                // A field being escaped out of goes back to what the link says,
-                // which is the only way back once a rule has been typed over.
                 "escape" => Some(Msg::Revert(id)),
                 _ => None,
             }
@@ -629,8 +548,6 @@ impl Rules {
             return Html::default();
         };
 
-        // An empty field is a rule that has not been written yet rather than a
-        // mistake, so it says what to do instead of what is wrong.
         if text.trim().is_empty() {
             return html! {
                 <span class="form-hint">{self.l10n.text("rules-empty")}</span>
@@ -679,10 +596,6 @@ impl Rules {
 
         let count = found.len();
 
-        // The inspector itself, narrowed to what this rule matched. The same
-        // component the window is, so a property read here is the property read
-        // there, and handed a callback, which is what puts a button beside
-        // every one of them.
         let inspector = (count > 0).then(|| {
             let on_add = ctx
                 .link()
@@ -716,9 +629,6 @@ impl Rules {
 fn marker(text: &str, span: Span) -> String {
     let before = text.get(..span.start).unwrap_or("").chars().count();
 
-    // An error at the end of the input covers nothing, and a marker of no
-    // width points at nothing: one caret says "here" where a run of them says
-    // "this bit".
     let width = text
         .get(span.range())
         .map(|s| s.chars().count())

@@ -55,10 +55,6 @@ pub(crate) fn TextInput(props: &Props) -> Html {
     let onblur = props.onblur.reform(|_: FocusEvent| ());
     let onkeydown = props.onkeydown.clone();
 
-    // Judged on what is *shown* rather than on what is stored: a draft typed
-    // over an empty name is something to give up too, and a button that went
-    // dead the moment a field it is joined to was typed into would be reading
-    // the wrong half of the pair.
     let empty = props.value.is_empty();
 
     let reset = props.onreset.as_ref().map(|onreset| {

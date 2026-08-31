@@ -3,43 +3,22 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// The DSP window is a `.form`, because that is what it is: every line of it is a
-// name and a reading, which is the one shape a form has. It used to be seven
-// classes of its own (a panel, three groups, a row, a name and a value)
-// spacing themselves with paddings and ruling themselves off with borders, all
-// to arrive at a label column and a value column.
-//
-// What is left here is only what a form has no word for: the bar the load fills,
-// the size the headroom is set at, and the share a cycle time amounts to.
-
-// The reading the window exists for. Large because it is the one figure worth
-// crossing the room to read; everything else on the page is what it was worked
-// out from.
 .dsp-headroom-value {
     font-size: $font-size-xl;
     line-height: 1;
 }
 
-// A measured time and, beside it, the share of a cycle it came to. Two readings
-// about one thing, so they are one cell of the form rather than two.
 .dsp-reading {
     display: flex;
     align-items: center;
     gap: $text-gap;
 }
 
-// The share of a cycle a time amounts to. It is the figure that means something
-// on its own, but it is the time that was measured, so it reads as an annotation
-// ahead of it rather than as a second column of equals.
 .dsp-timing-share {
     font-variant-numeric: tabular-nums;
     font-size: $font-size-note;
 }
 
-// The track the load fills. Its height is deliberately modest and is one of the
-// few things here not sized like a control: this is a reading restated once a
-// second, not something to be pressed, and a bar the height of a button would
-// invite it to be watched like a meter.
 .dsp-bar {
     position: relative;
     height: $padding-lg;
@@ -49,9 +28,6 @@
 
     @include ring($border-color);
 
-    // Where the warning band begins. Marked on the track rather than left to the
-    // fill's colour alone, so the line a bar is heading for can be seen before it
-    // is crossed.
     &::after {
         content: '';
         position: absolute;
@@ -63,9 +39,6 @@
     }
 }
 
-// Filled by the load rather than drained by the headroom, so it grows as things
-// get worse. Eased because it moves once a second: a jump between two readings a
-// second apart reads as a fault of its own.
 .dsp-bar-fill {
     height: 100%;
     transition:
@@ -85,15 +58,10 @@
     }
 }
 
-// The plot and the two readings that say what its height means. Positioned
-// against this rather than drawn into the SVG, because the drawing is stretched
-// (`preserveAspectRatio: none`) and text inside it would be stretched with it.
 .dsp-chart-wrap {
     position: relative;
 }
 
-// The top and bottom of the scale. Quiet: they are there to be consulted once,
-// not read across like the columns are.
 .dsp-chart-label {
     position: absolute;
     right: $padding-sm;
@@ -109,70 +77,40 @@
     top: $padding-xs;
 }
 
-// The foot of the cycle-time scale, which is the bottom of the box: the whole
-// height is cycle times now that the glitches are a chart of their own
-// underneath rather than a lane squeezed into this one.
 .dsp-chart-label-bottom {
     bottom: $padding-xs;
 }
 
-// The last windows measured, one column each and the newest at the right.
-//
-// Stretched to whatever width the panel gives it, which is why the drawing is
-// done in its own units and `preserveAspectRatio` is off: a column is read by
-// how far up the plot it stands, and nothing about it means anything across.
 .dsp-chart {
     display: block;
     width: 100%;
     height: 6rem;
     background: $plot-background-color;
     border-radius: $border-radius;
-    // A column is drawn past the top when a cycle overruns the scale; the plot
-    // is what cuts it off, exactly as it is on the analyzer.
     overflow: hidden;
-    // The gesture the plot offers, said by the pointer before anything is
-    // pressed: this is a surface to drag a region out of.
     cursor: crosshair;
-    // A drag that selected the panel's text as it went would leave the window
-    // highlighted behind the band.
     user-select: none;
     touch-action: none;
 
-    // While a band is being pulled out, what the pointer is doing is setting its
-    // two edges rather than picking a point.
     &.dragging {
         cursor: ew-resize;
     }
 }
 
-// The column under the pointer. Behind the bars: a wash the reading sits on,
-// not a box drawn over it.
 .dsp-chart-hover {
     fill: $light-text-color;
     opacity: 0.08;
-    // It moves with the pointer, so it must never be what the pointer lands on.
     pointer-events: none;
 }
 
-// The band being dragged out. Over everything, because it is the only thing on
-// the plot that is not a reading: it says what is about to be looked at.
 .dsp-chart-selection {
     fill: theme.fade($link-color, 80%);
     stroke: $link-color;
     stroke-width: 1;
     vector-effect: non-scaling-stroke;
-    // The band belongs to the hand, and the hand is over the plot: letting it
-    // take the pointer would break the drag that is drawing it.
     pointer-events: none;
 }
 
-// The tint a column takes from its own worst cycle, so a run of them reads the
-// same way the headroom bar above does. One custom property rather than three
-// fills, because the three shapes in a column are one reading drawn three ways.
-// The plot's own three and not the desk's: a column stands on `.dsp-chart`,
-// which is `$plot-background-color` on either desk, and the light desk's warning
-// is a dark ochre that a near-black ground gives nothing back. See
-// `$plot-accent-color` for the rule these four belong to.
 .dsp-chart-column {
     --dsp-band-color: #{$plot-success-color};
 
@@ -185,27 +123,20 @@
     }
 }
 
-// Fastest to slowest: the whole of what the window contained, drawn thin so the
-// spread box stands out of it rather than beside it.
 .dsp-chart-range {
     fill: var(--dsp-band-color);
     opacity: 0.45;
 }
 
-// A standard deviation either side of the average: where the cycles actually
-// were, as opposed to where the two extremes reached.
 .dsp-chart-spread {
     fill: var(--dsp-band-color);
     opacity: 0.55;
 }
 
-// The average itself, drawn solid across the box: the one line in the column
-// that is a number rather than a range.
 .dsp-chart-average {
     fill: $light-color;
 }
 
-// The line none of them may cross.
 .dsp-chart-deadline {
     stroke: $plot-rule-color;
     stroke-width: 1;
@@ -213,10 +144,6 @@
     vector-effect: non-scaling-stroke;
 }
 
-// **The health chart**, drawn on the same columns the cycle plot is and standing
-// directly under it, so that reading straight down a column is reading one
-// stretch of time. Stretched to the panel's width the same way, which is what
-// keeps the two aligned at every size without either knowing the other's box.
 .dsp-health {
     display: flex;
     flex-direction: column;
@@ -224,10 +151,6 @@
     min-width: 0;
 }
 
-// A little over a third of the cycle plot's own 6rem: this is read for where the
-// bars are and how tall against each other, which needs far less height than a
-// range, a spread and an average per column do. It shares that plot's ground so
-// the two read as one picture in two panes.
 .dsp-health-plot {
     display: block;
     width: 100%;
@@ -236,8 +159,6 @@
     border-radius: $border-radius;
 }
 
-// One counter's own lane, on the row that names it. Shorter, because a lane
-// holds one series and is read beside the name and the figure on its line.
 .dsp-health-lane {
     display: block;
     flex: 1 1 auto;
@@ -245,9 +166,6 @@
     height: 1rem;
 }
 
-// The lane and the figure it comes to, on one line: the lane takes the slack so
-// that every figure in a run of counters ends at the same edge, which is what
-// lets the column be read down.
 .dsp-health-row {
     display: flex;
     align-items: center;
@@ -255,11 +173,6 @@
     min-width: 0;
 }
 
-// **Banded by what kind of trouble it is**, which is the whole of what the
-// colours on this chart say; see `components::dsp::Family`. Plot inks rather
-// than the desk's accents, for the reason every other mark on a plot uses them:
-// what a plot is drawn in is the plot's answer and is the same picture on either
-// desk.
 .dsp-family-mix {
     fill: $plot-danger-color;
     background: $plot-danger-color;
@@ -275,17 +188,11 @@
     background: $plot-accent-color;
 }
 
-// Not a fault and never in the stack; it has a colour only because the expanded
-// lane that draws it has to be drawn in something, and that something must not
-// be one of the three above.
 .dsp-family-transient {
     fill: $plot-grid-color;
     background: $plot-grid-color;
 }
 
-// What each colour on the stack is, and only the ones actually on it: a key
-// naming a band nobody can see is a key that has to be read to discover it says
-// nothing.
 .dsp-legend {
     display: flex;
     flex-wrap: wrap;
@@ -307,10 +214,6 @@
     border-radius: $border-radius-sm;
 }
 
-// The way through to the page that can change what a device is running at,
-// drawn on the section's own head beside the button that opens it. A glyph
-// button, because it is a press *about* the row rather than one of the readings
-// in it — the same shape a titlebar's own buttons take.
 .expander-action {
     flex: 0 0 auto;
     padding: 0 $padding-sm;
@@ -320,8 +223,6 @@
     }
 }
 
-// The glitch count beside the toolbar's DSP icon. Present only when something
-// has actually been dropped, so it reads as an alarm rather than as a reading.
 .toolbar-count {
     font-variant-numeric: tabular-nums;
     font-weight: 600;

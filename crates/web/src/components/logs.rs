@@ -1,27 +1,5 @@
 //! What the server has been saying about itself, without going and finding a
 //! file.
-//!
-//! livemix writes a log per run (see `livemix::logging`), and on Windows a
-//! desktop launch has no terminal beside it — so reading it meant a file browser
-//! in a data directory most people have never seen, and over the network it meant
-//! not at all. The last few hundred lines are kept in memory by the subscriber
-//! that writes them, and this window asks for them.
-//!
-//! It asks on a clock, once a second, carrying the sequence it already holds; see
-//! [`api::LogsRequest`] for why the log is not pushed. A poll that brings nothing
-//! redraws nothing, which is most of them. The lines it holds are the window's own
-//! and go when it closes.
-//!
-//! The search and the follow switch are modes forgotten with the window. The level
-//! is not: it was a filter over lines already in hand, which could only hide
-//! things — asking for `debug` filtered a ring with no `debug` in it. So it is
-//! `api::ServerConfig::level`, a stored setting the server acts on, which is why
-//! it persists and updates live.
-//!
-//! It is still a filter here as well, and both halves are wanted: the server
-//! decides what is written and this decides what is shown of it. A ring filled at
-//! `trace` and turned down to `info` still holds those lines, and turning it back
-//! up shows them again without waiting for the server.
 
 use std::collections::VecDeque;
 
@@ -99,23 +77,19 @@ impl Component for Logs {
         let _connection = global.on_connection(ctx.link().callback(|()| Msg::Reconnected));
         let _server = global.on_server(ctx.link().callback(|()| Msg::ServerChanged));
 
-        // Narrowed to the one row this window reads, because every application
-        // setting there is arrives on this topic and a log that redrew for the
-        // meter ballistics would be redrawing a couple of thousand lines for
-        // something it does not draw.
-        let _config = global.on_config(ctx.link().batch_callback(|change: Change<ConfigKey>| {
-            match change {
-                Change::One(key) => (key == api::ServerConfig::KEY).then_some(Msg::LevelChanged),
-                // Everything at once, which is a reconnection restating the
-                // model. The row may well be in there.
-                Change::All => Some(Msg::LevelChanged),
-            }
-        }));
+        let _config =
+            global.on_config(
+                ctx.link()
+                    .batch_callback(|change: Change<ConfigKey>| match change {
+                        Change::One(key) => {
+                            (key == api::ServerConfig::KEY).then_some(Msg::LevelChanged)
+                        }
+                        Change::All => Some(Msg::LevelChanged),
+                    }),
+            );
 
         let ticker = Ticker::every(ctx, POLL_MS, || Msg::Poll);
 
-        // Opened rather than waited a second for: what a reader wants first is
-        // whatever has already happened.
         ctx.link().send_message(Msg::Poll);
 
         Self {
@@ -161,12 +135,6 @@ impl Component for Logs {
                 self.take(response)
             }
             Msg::Reconnected => {
-                // Whatever was asked for over the connection that has gone is
-                // never answered — the queue it was in is dropped with it — so
-                // the turn has to be given back here or this window would go
-                // quiet for the life of the page. What it holds is *not* thrown
-                // away: a reconnection to the same run continues the same log,
-                // and one to a restarted run is caught by `take`.
                 self.ticker.release();
                 ctx.link().send_message(Msg::Poll);
                 false
@@ -180,16 +148,7 @@ impl Component for Logs {
                 }
 
                 let Some(payload) = api::ServerConfig {
-                    // Stored as an answer somebody gave, even where it is the
-                    // level the server would have used anyway: the field's
-                    // absence means *nobody has said*, which hands the run back
-                    // to `RUST_LOG`. Somebody who has just picked `Info` in a
-                    // window has said.
                     level: Some(level),
-                    // The rest of the row read now and put straight back, the
-                    // way the settings page does it: three settings share this
-                    // envelope, and one written against a stale copy of the
-                    // others would quietly move an address.
                     ..config
                 }
                 .encode() else {
@@ -199,16 +158,9 @@ impl Component for Logs {
                 self.global
                     .set_config(api::ServerConfig::KEY, payload, api::ServerConfig::SCOPE);
 
-                // Nothing drawn here: the write announces itself, and
-                // `Msg::LevelChanged` is where both that and somebody else's
-                // arrive.
                 false
             }
             Msg::LevelChanged => {
-                // Whether it *moved* is not asked, because there is nowhere here
-                // that would remember: the level is read out of the model at
-                // draw time. What this costs when the row moved for some other
-                // reason is one render of a list that comes out identical.
                 self.scroll = self.follow;
                 true
             }
@@ -227,8 +179,6 @@ impl Component for Logs {
                 }
 
                 self.follow = follow;
-                // Pressing it is asking to be taken there, where letting go of
-                // it is only asking to be left alone.
                 self.scroll = follow;
                 true
             }
@@ -240,7 +190,6 @@ impl Component for Logs {
                 }
 
                 self.follow = follow;
-                // Nothing to scroll: the reader is the one who moved.
                 true
             }
             Msg::OpenFolder => {
@@ -265,16 +214,8 @@ impl Component for Logs {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
 
-        // Out of the model rather than out of this window, which is the whole of
-        // why the picker now does anything; see this module's own
-        // documentation. Nothing stored reads as `Info`, which is what the
-        // server writes at when nobody has said — so the picker shows what is
-        // actually happening rather than an empty box.
         let level = self.global.server_config().level.unwrap_or_default();
 
-        // Folded once rather than per line: the list is up to `KEEP_LINES` long,
-        // and a lowercased copy of the needle for each of them is a couple of
-        // thousand allocations every time a line arrives.
         let needle = self.search.to_lowercase();
 
         let shown = self
@@ -283,9 +224,6 @@ impl Component for Logs {
             .filter(|line| shows(line, level, &needle))
             .collect::<Vec<_>>();
 
-        // What the count is a count *of*, said before the list rather than as a
-        // list that is quietly shorter than it was: a filter that has hidden
-        // everything and a run that has logged nothing look the same otherwise.
         let count = self.l10n.msg(
             "logs-count",
             &args([
@@ -294,8 +232,6 @@ impl Component for Logs {
             ]),
         );
 
-        // Only where something actually rolled out of the server's ring. What it
-        // says is that this is a tail and the file is the run.
         let missed = (self.missed > 0).then(|| {
             html! {
                 <span class="form-hint" data-test="logs-missed">
@@ -319,13 +255,6 @@ impl Component for Logs {
             .map(|level| Choice::new(level, self.l10n.text(level_key(level))).key(level.key()))
             .collect::<Vec<_>>();
 
-        // Said only where it is being paid, which is the point of saying it at
-        // all: below `info` the audio thread reaches a layer that allocates and
-        // takes a lock, and a mixer can drop cycles for it. See
-        // `livemix::logging`'s `Collector`. Not a reason to refuse the setting —
-        // it is exactly what somebody chasing a fault wants, and `RUST_LOG` has
-        // always been able to do it — but it is a reason not to let it be
-        // discovered as an xrun an hour later.
         let cost = (level > api::LogLevel::Info).then(|| {
             html! {
                 <Note
@@ -400,11 +329,6 @@ impl Component for Logs {
 impl Logs {
     /// Take what the server answered with.
     fn take(&mut self, response: api::LogsResponse) -> bool {
-        // **The run this window was reading is not the run answering.** A
-        // restart closes the socket, so this arrives just after a reconnection,
-        // and the sequences the two runs hand out are both counted from one:
-        // read as a continuation, the new run's opening lines would be dropped
-        // as ones already held and the window would sit there empty.
         if response.next < self.after {
             self.lines.clear();
             self.after = 0;
@@ -461,12 +385,6 @@ impl Logs {
                 type="button"
                 class="form-toggle"
                 data-test="logs-folder"
-                // What the press does, and then where. The path alone was the
-                // whole title, which answers the second question and leaves the
-                // first — *whose* file browser — to be found out by pressing it
-                // from another machine and watching nothing happen. That is
-                // exactly what `logs-folder-hint` says, and it was written and
-                // then never shown.
                 title={format!("{}\n{path}", self.l10n.text("logs-folder-hint"))}
                 onclick={ctx.link().callback(|_: MouseEvent| Msg::OpenFolder)}
             >
@@ -489,8 +407,6 @@ impl Logs {
 
 /// Whether one line is one of the ones on show.
 fn shows(line: &api::LogEntry, level: api::LogLevel, needle: &str) -> bool {
-    // Ordered by severity, so "this level and above" is the comparison rather
-    // than a table; see `api::LogLevel`.
     if line.level > level {
         return false;
     }
@@ -499,9 +415,6 @@ fn shows(line: &api::LogEntry, level: api::LogLevel, needle: &str) -> bool {
         return true;
     }
 
-    // Over the target as well as the message, because half of what somebody
-    // types here is the part of livemix they are asking about — `audio`,
-    // `schedule` — which is what a target is.
     line.message.to_lowercase().contains(needle) || line.target.to_lowercase().contains(needle)
 }
 

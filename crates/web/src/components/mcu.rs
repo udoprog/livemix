@@ -1,16 +1,5 @@
 //! What one named Mackie Control control is called, for the two windows that
 //! name one.
-//!
-//! **The mapping window and the traffic window have to say the same thing.** A
-//! mapping row says what it is listening for and the log says what arrived, and
-//! the whole use of the pair is holding one against the other: a row reading
-//! "Fader 3" over a log reading "Bend on channel 3" is the two halves of the
-//! answer written in different languages, which is the question restated rather
-//! than answered. Named twice, they would drift on one control eventually.
-//!
-//! The vocabulary itself is the `midi` crate's `mcu`, which is where the note
-//! table and its tests are, and which `api` restates. This is only how it reads
-//! on screen.
 
 use api::{McuControl, McuGroup, McuKind};
 
@@ -20,14 +9,10 @@ use crate::l10n::{L10n, args};
 pub(crate) fn name(l10n: &L10n, mcu: McuControl) -> String {
     let kind = l10n.text(kind_key(mcu.kind));
 
-    // The ninth of nine is the master, which is named rather than numbered:
-    // nobody calls it fader 9.
     if mcu.is_master() {
         return l10n.msg("midi-mcu-master", &args([("kind", kind.to_string())]));
     }
 
-    // **A key of the surface's own is one key.** Numbering it would put a strip
-    // on the play button, and a "Play 1" is a strip somebody goes looking for.
     if !mcu.numbered() {
         return kind.to_string();
     }
@@ -36,8 +21,6 @@ pub(crate) fn name(l10n: &L10n, mcu: McuControl) -> String {
         "midi-mcu-strip",
         &args([
             ("kind", kind.to_string()),
-            // Counted from one, which is how every controller's manual numbers
-            // its strips.
             ("strip", (mcu.strip + 1).to_string()),
         ]),
     )
@@ -45,10 +28,6 @@ pub(crate) fn name(l10n: &L10n, mcu: McuControl) -> String {
 
 /// The same control moved onto a kind that may have fewer of it, with the strip
 /// brought back into range.
-///
-/// What the mapping window needs when somebody picks a different control for a
-/// row: strip 6 of a run of eight is a real control, and strip 6 of the play
-/// key is a mapping that answers to nothing.
 pub(crate) fn clamped(mcu: McuControl) -> McuControl {
     McuControl {
         strip: mcu.strip.min(mcu.kind.count().saturating_sub(1)),

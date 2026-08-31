@@ -1,48 +1,4 @@
 //! The fader: one control, drawn to whatever box it is given.
-//!
-//! It is handed a position in whatever integer steps its caller works in, it
-//! owns that position while a hand is on it, and it reports where it has been
-//! moved to. Everything about what the number *means* — decibels, a parameter's
-//! unit, where unity is — stays with the caller, which is what lets one
-//! component serve a gain, a trim and a plugin's threshold alike.
-//!
-//! Named for the gesture rather than for the job, because a fader is only one
-//! of the things drawn this way — and because [`Fader`] is already the gain,
-//! mute and solo a strip carries, and one word meaning two things in one file
-//! is a rename waiting to happen.
-//!
-//! [`Fader`]: crate::state::Fader
-//!
-//! # Why this is not an `<input type="range">`
-//!
-//! It was one, on both surfaces, and what it cost was every question of size.
-//! A range element's thumb is a browser pseudo-element — `::-webkit-slider-thumb`
-//! and `::-moz-range-thumb`, one rule each — which can be given a width and a
-//! height and nothing else: not a size that follows the element's own, not two
-//! layers, not a position expressed in the travel it is standing in. So the
-//! thumb was a fixed 56 by 28 pixels, the scale beside it was a drawing scaled
-//! to that height, and the group had to be pinned at exactly the height the
-//! artwork was cut for (`$fader-height`, 400px) or its own picture clipped.
-//! A fader on a control surface was therefore the mixer's fader with an
-//! `aspect-ratio` holding it to the strip's proportions, which is a cell of
-//! whatever size somebody chose being told what shape it may be.
-//!
-//! Owning the pointer instead costs the keyboard handling and the focus ring
-//! that came free, and buys the two things this control is actually about: a
-//! thumb sized from the box it is in, and a scale laid out from
-//! [`api::fader::FADER_STEPS`] rather than drawn against it by hand. The old
-//! `notches.svg` was that drawing, and its marks agreed with the taper to
-//! within a pixel — which is a fact nothing checked and nothing would have said
-//! had the table been relaid.
-//!
-//! # The travel, and the meters beside it
-//!
-//! The thumb is **centred on its position** rather than travelling between two
-//! ends inset by its own height, and the travel is inset by [`TRAVEL_INSET`] at
-//! each end so that a thumb standing on either extreme is still inside the box.
-//! That inset is the same one `controls > .meter` is given, so a fader and the
-//! meters it is read against are two readings on one axis at every size — which
-//! is the whole claim the group makes about itself.
 
 use std::fmt::Write;
 
@@ -133,12 +89,6 @@ const MINORS: &[(f32, f32, f32)] = &[
     (-10.0, 10.0, 1.0),
     (-30.0, -10.0, 2.0),
     (-60.0, -30.0, 2.5),
-    // **Twelve, so the marks land on round numbers.** The step is walked *up*
-    // from the floor, so a stretch whose span is not a whole number of steps
-    // puts every mark in it at an odd figure: at ten, -144 marks -134, -124 and
-    // so on down the bottom of every fader on the desk. Eighty-four decibels is
-    // seven twelves exactly, and twelve is two bits a mark — which is the same
-    // thing the floor itself is measured in. See `api::fader::FADER_SILENCE_DB`.
     (api::fader::FADER_SILENCE_DB, -60.0, 12.0),
 ];
 
@@ -164,10 +114,6 @@ struct Mark {
 impl Scale {
     /// Every mark this scale could carry, before any of them are given up.
     fn marks(self, min: i32, max: i32, detent: i32) -> Vec<Mark> {
-        // A decibel ladder is a fact about *this* travel, so a control that is
-        // not on it gets the marks that are true of any travel. Nothing offers
-        // that combination today; it is here because a scale that quietly
-        // mislabels is worse than one that says less.
         let scale = match self {
             Scale::Fader if min == 0 && max == gain::FADER_MAX as i32 => Scale::Fader,
             _ => Scale::Plain,
@@ -189,8 +135,6 @@ impl Scale {
                 for &(from, to, step) in MINORS {
                     let count = ((to - from) / step).round() as i32;
 
-                    // The ends of each stretch are somebody else's mark: they are
-                    // the numbered ones this one runs between.
                     for n in 1..count {
                         marks.push(Mark {
                             at: at_db(from + step * n as f32),
@@ -221,9 +165,6 @@ impl Scale {
                     },
                 ];
 
-                // The detent goes in first and is never given up: on a control
-                // with no unit it is the only mark that says anything, and it is
-                // what a double-click returns to.
                 if span > 0.0 {
                     marks.insert(
                         0,
@@ -301,9 +242,6 @@ impl Drawn {
     fn of(marks: &[Mark], width: f64, height: f64) -> Self {
         let travel = height * (1.0 - TRAVEL_INSET * 2.0);
 
-        // How big a number can be set here, which is what the column it stands
-        // in will hold. Below the floor it is a smudge rather than a number, and
-        // a fader that narrow has no room for a scale at all.
         let label = step((width * LABEL_OF_WIDTH).min(LABEL_MAX), LABEL_STEP);
 
         Self {
@@ -381,34 +319,12 @@ pub(crate) struct Props {
     pub(crate) onchange: Callback<i32>,
     #[prop_or_default]
     pub(crate) class: Classes,
-    /// **Laid along the row rather than up it.**
-    ///
-    /// A fader is a vertical thing and everything about this was written that
-    /// way -- the travel is measured from the bottom, the thumb is placed by its
-    /// `bottom`, and the scale is a column of numbers. A plugin's parameter is a
-    /// *row*, though, and the desk's last controls that were not this component
-    /// were rows of `<input type="range">` for exactly that reason.
-    ///
-    /// What changes is the axis and nothing else: the same travel, the same
-    /// notches, the same range strip, the same learning and range-editing modes.
-    /// A horizontal fader carries no scale -- the row it stands in has a column
-    /// for the reading, and a run of numbers under a parameter would be a second
-    /// answer to what the value is.
     #[prop_or_default]
     pub(crate) horizontal: bool,
 }
 
 pub(crate) struct Slider {
-    /// **Whether this is the control livemix is waiting to learn.**
-    ///
-    /// Watched here rather than handed down, the way `Block` is handed it: a
-    /// fader is drawn by four different components and a `Look` in each of them
-    /// would be four places to forget. The listener is per fader and fires only
-    /// when something is armed, which is a press rather than a frame.
     learning: bool,
-    /// **Whether this fader's *range* is being edited**, in which case the
-    /// fader does not move: range editing is a mode and the control under it
-    /// goes inert. See `components::range_strip`.
     editing: bool,
     global: Global,
     _global_handle: ContextHandle<Global>,
@@ -453,9 +369,6 @@ fn position(event: &PointerEvent, grabbing: bool) -> Option<i32> {
     let element = fader_of(event)?;
     let rect = element.get_bounding_client_rect();
 
-    // Asked of the element rather than handed down, because this is a free
-    // function reached from a listener that has only the event. The attribute is
-    // on the fader either way, being what tells a screen reader the same thing.
     let horizontal = element.get_attribute("aria-orientation").as_deref() == Some("horizontal");
 
     let length = match horizontal {
@@ -471,11 +384,6 @@ fn position(event: &PointerEvent, grabbing: bool) -> Option<i32> {
     let max = attr_number(&element, "aria-valuemax")?;
 
     if !grabbing {
-        // The press that begins a drag has to be one aimed at the fader. Once
-        // one is under way the pointer is captured and may go anywhere.
-        //
-        // The slop is *before* the thumb along the travel, which is above it on a
-        // vertical fader and to the left of it on a horizontal one.
         if let Some(thumb) = element.query_selector("fader-thumb").ok().flatten() {
             let thumb = thumb.get_bounding_client_rect();
 
@@ -490,9 +398,6 @@ fn position(event: &PointerEvent, grabbing: bool) -> Option<i32> {
         }
     }
 
-    // Both axes run from the low end to the high one; they simply disagree about
-    // which way that is on screen. A fader's nothing is at the bottom, a row's is
-    // at the left.
     let along = match horizontal {
         true => f64::from(event.client_x()) - rect.left(),
         false => rect.bottom() - f64::from(event.client_y()),
@@ -514,27 +419,15 @@ impl Presses {
     fn new(link: &html::Scope<Slider>, notch: Notch) -> Self {
         Self {
             down: link.batch_callback(move |e: PointerEvent| {
-                // Left the way to a right-click, which is how a surface borrows
-                // this control: the menu is a document listener that walks up to
-                // `data-control`, and a fader that answered every button would
-                // move under the press that was asking about it.
                 if e.button() != 0 {
                     return None;
                 }
 
                 let element = fader_of(&e)?;
 
-                // Whatever the press turns out to mean, it is not a text
-                // selection and it is not the start of a drag belonging to
-                // anything this stands in.
                 e.prevent_default();
                 _ = element.dyn_ref::<HtmlElement>().map(HtmlElement::focus);
 
-                // The two positions worth hitting exactly are the detent and the
-                // bottom of the travel, and neither is easy to drag onto. A
-                // modifier press jumps straight to one: shift for the detent,
-                // ctrl for the end. Both take the place of the drag the press
-                // would otherwise begin.
                 if e.shift_key() {
                     return Some(Msg::Reset);
                 }
@@ -545,16 +438,11 @@ impl Presses {
 
                 let value = position(&e, false)?;
 
-                // From here the pointer belongs to this fader wherever it goes,
-                // which is what lets a drag run off the end of a strip and keep
-                // moving the one it started on.
                 _ = element.set_pointer_capture(e.pointer_id());
 
                 Some(Msg::Grab(e.pointer_id(), value))
             }),
             moved: link.batch_callback(|e: PointerEvent| {
-                // A pointer merely passing over is not a drag, and answering it
-                // would cost a fader a measurement per mouse move.
                 if e.buttons() == 0 {
                     return None;
                 }
@@ -623,13 +511,8 @@ impl Component for Slider {
     fn changed(&mut self, ctx: &Context<Self>, old: &Props) -> bool {
         let props = ctx.props();
 
-        // Offered rather than assigned: a position of ours coming back is the
-        // model catching up, and anything else arriving mid-drag is somewhere
-        // the control has already been.
         let mut moved = self.knob.offer(props.value.clamp(props.min, props.max));
 
-        // A fader handed a different address is a different control, so what it
-        // says about being learned has to move with it.
         if props.address != old.address {
             self.learning = learning(&self.global, props.address);
             self.editing = editing(&self.global, props.address);
@@ -641,10 +524,6 @@ impl Component for Slider {
             || props.max != old.max
             || props.detent != old.detent
         {
-            // A different travel is different marks, so the drawing has to be
-            // built again whatever the box works out to — which is what putting
-            // it back to nothing says. Comparing what was drawn is only a way of
-            // ignoring a *resize*, and this is not one.
             self.marks = props.scale.marks(props.min, props.max, props.detent);
             self.drawn = Drawn::default();
             self.lay_out(props.horizontal);
@@ -656,11 +535,6 @@ impl Component for Slider {
     fn update(&mut self, ctx: &Context<Self>, msg: Msg) -> bool {
         let props = ctx.props();
 
-        // **Inert while its own range is being edited.** Editing a range is a
-        // mode and the control under it stops competing for the gesture, which
-        // is what lets the range take the whole of the control as its target
-        // rather than the few pixels of a strip beside it. See
-        // `components::range_strip`.
         if self.editing
             && matches!(
                 msg,
@@ -691,9 +565,6 @@ impl Component for Slider {
                 self.editing = editing;
                 return true;
             }
-            // **A resize is answered only if it would draw something else.**
-            // The observer reports every frame a window edge is being dragged,
-            // and a mixer has one of these per strip; see [`Drawn`].
             Msg::Resize(width, height) => {
                 if self.measured == Some((width, height)) {
                     return false;
@@ -718,16 +589,6 @@ impl Component for Slider {
                 self.holding = None;
                 return false;
             }
-            // From where the control *is*, not from where the model last said it
-            // was: the hand is ahead of the round trip for the whole of a drag.
-            // Home and End arrive as a whole travel's worth of steps, which
-            // saturates and is then clamped to the end it was aimed at — one
-            // path rather than two more arms saying the ends by name.
-            // **The fader answers for its own range while one is being edited**,
-            // rather than moving. It had no guard at all: a wheel over a fader
-            // whose range was open moved the fader, which is the control the mode
-            // exists to hold still. See `Rotary`, which had the guard and still
-            // leaked the event to the page.
             Msg::Nudge(steps) if self.editing => {
                 let Some(address) = props.address else {
                     return false;
@@ -735,15 +596,6 @@ impl Component for Slider {
 
                 let span = (props.min, props.max);
 
-                // **Scaled to the range's notch, not the fader's own.** A step
-                // tuned to moving a fader is a sliver of the travel when it is
-                // opening and closing a range instead; see
-                // `range_strip::range_notch`. Both the wheel and the keys send
-                // this message carrying the fader's own step, so the scaling is
-                // here rather than said twice at the two senders.
-                //
-                // Floored at one, so a fader whose step is already the coarser
-                // of the two moves by it rather than by nothing.
                 let own = props.notch.coarse().max(1);
 
                 let scale = (crate::components::range_strip::range_notch(address, span).coarse()
@@ -791,21 +643,11 @@ impl Component for Slider {
             0.0
         };
 
-        // The thumb's *centre* stands on the position, through the very
-        // function that places the marks — which is what puts the two, and the
-        // meters beside them, on one axis; see the module header.
         let (height, width) = self.thumb;
         let bottom = at_travel(at);
 
-        // The corner in pixels rather than in per cent: a percentage radius
-        // resolves against each axis on its own, so it is an *ellipse* the
-        // moment the box is not square — which is the distortion the drawing
-        // was replaced to be rid of. See `THUMB_CORNER`.
         let corner = height * THUMB_CORNER;
 
-        // The two axes swap which measurement is the travel and which is the
-        // thickness: a vertical thumb is placed by its `bottom` and is as wide as
-        // the fader, a horizontal one by its `left` and as tall as it.
         let thumb = match props.horizontal {
             true => format!(
                 "left:{bottom:.3}%;width:{height:.2}px;height:{width:.2}px;\
@@ -847,9 +689,6 @@ impl Component for Slider {
                 onpointerup={presses.up.clone()}
                 onpointercancel={presses.up.clone()}
             >
-                // No scale along a row: the row has a column for the reading,
-                // and a run of numbers under a parameter would be a second answer
-                // to what its value is. See `Props::horizontal`.
                 if !props.horizontal {
                     {self.scale.clone()}
                 }
@@ -899,12 +738,6 @@ impl Slider {
             return false;
         };
 
-        // **The two axes swap what they mean, so the box is handed over
-        // swapped.** Everything below is written for a fader -- the travel is the
-        // height, the thumb's thickness comes off the width and is capped by the
-        // travel -- and a horizontal one is that turned a quarter turn, not a
-        // different drawing. Turning the box here keeps it one piece of
-        // arithmetic rather than two that have to agree.
         let (width, height) = match horizontal {
             true => (height, width),
             false => (width, height),
@@ -936,8 +769,6 @@ fn scale_of(marks: &[Mark], drawn: &Drawn, width: f64, height: f64) -> Html {
     for &index in &drawn.ticks {
         let mark = &marks[index];
 
-        // Down the box, where the marks are placed up it: the viewport's origin
-        // is its top corner and a fader's travel is read from the bottom.
         let y = height * (1.0 - at_travel(mark.at) / 100.0);
 
         let (length, into) = if mark.major {
@@ -955,8 +786,6 @@ fn scale_of(marks: &[Mark], drawn: &Drawn, width: f64, height: f64) -> Html {
         );
     }
 
-    // Stretched to the box rather than fitted to it, so one drawing serves every
-    // size between two rebuilds; see above.
     html.push(html! {
         <svg
             class="fader-ticks"

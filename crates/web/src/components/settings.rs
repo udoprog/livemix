@@ -45,10 +45,6 @@ pub(crate) enum SettingsTab {
     Startup,
     Server,
     Tracks,
-    /// The takes the reaping pass has set aside. Its own page rather than a
-    /// block on the tracks page: it is a list that manages something, it is
-    /// read while somebody is working out where a recording went, and the
-    /// tracks page is about where takes are *written*.
     RetiredTakes,
     Layout,
     Network,
@@ -57,22 +53,12 @@ pub(crate) enum SettingsTab {
 impl SettingsTab {
     const ALL: [Self; 10] = [
         Self::Meters,
-        // Beside the meters: both are about how a level is *read*, and the one
-        // answer they share — the headroom — is on the page above.
         Self::Analyzer,
         Self::Solo,
         Self::Audio,
-        // Beside the audio page: both are about what livemix does with the
-        // machine it is running on rather than with the mix.
         Self::Tracks,
-        // And directly under it, being about the same directory read from the
-        // other end: what is in it that nothing plays any more.
         Self::RetiredTakes,
-        // Beside startup rather than the clock: both are about how this server is
-        // reached and run rather than what it does to audio.
         Self::Server,
-        // And beside it: one is where this machine listens and the other what it
-        // dials.
         Self::Network,
         Self::Startup,
         Self::Layout,
@@ -116,25 +102,13 @@ impl SettingsTab {
     fn icon(self) -> &'static str {
         match self {
             Self::Meters => "adjustments-vertical",
-            // The analyzer window's own picture, so a tab is recognizable from
-            // the plot it is about.
             Self::Analyzer => "chart-bar",
             Self::Solo => "speaker-wave",
-            // The stack livemix runs on, the same picture the DSP panel wears. It
-            // leads the page and the buffers under it are what it decides, so the
-            // tab wears its picture rather than the clock's.
             Self::Audio => "cpu-chip",
             Self::Startup => "power",
             Self::Server => "globe-alt",
-            // Two of something joined, against the server page's globe.
             Self::Network => "link",
-            // The glyph a MIDI strip wears on the desk, so the page and the
-            // channels it is about are recognizable as one subject.
-            // The same picture the tracks window wears, so a tab is
-            // recognizable from whatever led here.
             Self::Tracks => "film",
-            // The bin, which is the one thing on the rail that is about
-            // something already gone.
             Self::RetiredTakes => "trash",
             Self::Layout => "rectangle-group",
         }
@@ -200,9 +174,7 @@ pub(crate) enum Msg {
     SetSatellite(bool),
     OpenLogs,
     ResetLayout,
-    /// The set-aside takes came back from the server; see `retired_page`.
     RetiredTakes(Rc<Vec<api::RetiredTake>>, Rc<str>),
-    /// Arm removing one for good, or all of them. `None` disarms.
     ArmRemoveRetired(Option<RetiredTarget>),
     RemoveRetired(RetiredTarget),
 }
@@ -261,9 +233,6 @@ pub(crate) struct Settings {
     peer_adding: bool,
     confirm_peer: Option<api::PeerId>,
     peer_anchor: NodeRef,
-    /// The set-aside takes as the server last answered, and where it keeps
-    /// them. `None` until the page has asked, which is what tells "none of
-    /// them" from "not asked yet".
     retired: Option<Rc<Vec<api::RetiredTake>>>,
     retired_directory: Rc<str>,
     confirm_retired: Option<RetiredTarget>,
@@ -318,17 +287,9 @@ impl Component for Settings {
 
         let _clock = global.on_clock(ctx.link().callback(|()| Msg::Changed));
         let _autostart = global.on_autostart(ctx.link().callback(|()| Msg::Changed));
-        // The addresses this machine has, which move when a cable is plugged in
-        // or a tunnel comes up, and where the server actually ended up.
         let _server = global.on_server(ctx.link().callback(|()| Msg::Changed));
         let _peers = global.on_peers(ctx.link().callback(|()| Msg::Changed));
-        // What the joined machines are sharing, which moves when one of them is
-        // edited or when a link comes up or goes.
-        // The solo page lists which output ports are monitors, so it follows
-        // the ports as well as the setting it edits.
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
-        // The devices under the clock page: what each endpoint will take and what
-        // it was granted both move without anything else here moving.
         let _graph = global.on_graph(ctx.link().callback(|()| Msg::Changed));
 
         let (l10n, _l10n_handle) = ctx
@@ -356,8 +317,6 @@ impl Component for Settings {
             _view_handle,
             sizes_open: false,
             sizes_anchor: NodeRef::default(),
-            // Whatever the press that opened this window named, and nothing where
-            // nobody named one. See `Props::device`.
             device: ctx.props().device.as_deref().unwrap_or_default().to_owned(),
             device_sizes_open: false,
             device_sizes_anchor: NodeRef::default(),
@@ -388,8 +347,6 @@ impl Component for Settings {
     /// endpoint every time anything else on the page moved. What is compared is
     /// therefore the *change*, exactly as the inspector compares its `reveal`.
     fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
-        // Leaving the page forgets what it read, so coming back reads the
-        // directory again rather than drawing what was true last time.
         if ctx.props().tab != old.tab && !matches!(ctx.props().tab, SettingsTab::RetiredTakes) {
             self.retired = None;
             self.confirm_retired = None;
@@ -400,9 +357,6 @@ impl Component for Settings {
         {
             self.device = device.to_owned();
 
-            // A menu standing open over a row that is now about another device
-            // would be a press landing somewhere nobody aimed it; the same rule
-            // `Msg::PickDevice` keeps.
             self.device_sizes_open = false;
         }
 
@@ -416,11 +370,6 @@ impl Component for Settings {
             ctx.link().callback(Msg::SetNarrow),
         );
 
-        // **Asked for on arrival, and only on arrival.** The set-aside takes
-        // are read off the disk each time, so asking on every render would be a
-        // directory walk per redraw of a window that redraws on the clock.
-        // `self.retired` being unset is what says the page has not asked yet,
-        // and a removal clears it again by asking directly.
         if matches!(ctx.props().tab, SettingsTab::RetiredTakes) && (first || self.retired.is_none())
         {
             self.ask_retired(ctx);
@@ -551,8 +500,6 @@ impl Component for Settings {
                 true
             }
             Msg::SetQuantum(quantum) => {
-                // Picking closes the menu, including picking what was already
-                // chosen.
                 let redraw = mem::take(&mut self.sizes_open);
                 self.store_graph(
                     ctx,
@@ -570,8 +517,6 @@ impl Component for Settings {
 
                 self.device = device;
 
-                // A menu standing open over a row that is now about another
-                // device would be a press landing somewhere nobody aimed it.
                 self.device_sizes_open = false;
                 true
             }
@@ -584,15 +529,12 @@ impl Component for Settings {
                 true
             }
             Msg::SetDevicePeriod(period) => {
-                // Picking closes the menu, exactly as the desk's own size does.
                 let redraw = mem::take(&mut self.device_sizes_open);
 
                 if self.device.is_empty() {
                     return redraw;
                 }
 
-                // Read, changed and written whole: one row holds every device's
-                // answer.
                 let mut periods = self.device_periods();
                 periods.set(&self.device, period);
 
@@ -634,8 +576,6 @@ impl Component for Settings {
                     ..props.graph
                 },
             ),
-            // Read out of the props rather than carried on the message: Apply means
-            // the clock as it is currently selected.
             Msg::Force => {
                 let graph = props.graph;
                 self.global.force_clock(graph.quantum, graph.rate);
@@ -650,8 +590,6 @@ impl Component for Settings {
                 false
             }
             Msg::SetHost(host) => {
-                // An emptied field is not an address to store, so the setting stays
-                // where it was.
                 if host.is_empty() {
                     return false;
                 }
@@ -674,8 +612,6 @@ impl Component for Settings {
             Msg::SetTracksDirectory(directory) => {
                 let directory = directory.trim();
 
-                // Empty is the choice being given up, so what livemix picks for
-                // itself stands again.
                 let next = api::TracksConfig {
                     directory: (!directory.is_empty()).then(|| std::path::PathBuf::from(directory)),
                     ..ctx.props().tracks.clone()
@@ -693,11 +629,6 @@ impl Component for Settings {
                 true
             }),
             Msg::SetDatagrams(on) => {
-                // Switching it back on returns to whatever port was last set
-                // rather than to the default, so that somebody who set a port,
-                // turned this off and turned it on again does not have to set
-                // the number a second time. The stored config says `None` while
-                // it is off and so cannot hold it, which is why the page does.
                 let fallback = self.datagram_port.unwrap_or(DATAGRAM_PORT);
                 let mut previous = None;
 
@@ -721,8 +652,6 @@ impl Component for Settings {
                 changed
             }
             Msg::SetDatagramHost(host) => {
-                // An emptied field is every interface rather than nothing, which is
-                // the default this setting exists to move off.
                 let wanted = (!host.is_empty()).then_some(host);
 
                 self.edit_peer_config(|mine| {
@@ -743,8 +672,6 @@ impl Component for Settings {
                 true
             }
             Msg::SetDatagramPort(port) => self.edit_peer_config(|mine| {
-                // Only while it is on: the field is disabled when it is off, so
-                // a message arriving then is not a person typing.
                 if mine.datagrams.is_none() || mine.datagrams == Some(port) {
                     return false;
                 }
@@ -763,8 +690,6 @@ impl Component for Settings {
 
                 true
             }
-            // Cleared on the way out, so adding two peers does not have the second
-            // editing the first's key.
             Msg::AddPeer => {
                 let Some(peer) = self.peer_draft.peer() else {
                     return false;
@@ -785,8 +710,6 @@ impl Component for Settings {
             Msg::AddingPeer(adding) => {
                 self.peer_adding = adding;
 
-                // Emptied on the way out as well as in: a row abandoned half-typed
-                // is not one anybody wants back.
                 if !adding {
                     self.peer_draft = PeerDraft::default();
                 }
@@ -841,8 +764,6 @@ impl Component for Settings {
                     return false;
                 }
 
-                // The rest of the row untouched: they are two settings that happen
-                // to share one.
                 self.store_server(
                     ctx,
                     api::ServerConfig {
@@ -855,8 +776,6 @@ impl Component for Settings {
             }
             Msg::ClearBind => {
                 self.host_menu = false;
-                // The address alone: clearing it must not turn a satellite back into
-                // a mixer.
                 self.store_server(
                     ctx,
                     api::ServerConfig {
@@ -867,8 +786,6 @@ impl Component for Settings {
                 true
             }
             Msg::ApplyRestart => {
-                // Started before the request, so this page never sits on a dead
-                // socket with nothing watching for the new address.
                 self.restarting = Some(match self.restart_origin(ctx) {
                     Some(origin) => {
                         crate::ui::follow(origin.clone());
@@ -897,10 +814,6 @@ impl Component for Settings {
                 self.confirm_retired = target;
                 true
             }
-            // **Asked for again rather than struck out of what is held.** The
-            // list is read while somebody is working out where a recording
-            // went, so it answers with the directory as it now is and never
-            // with this browser's idea of it.
             Msg::RemoveRetired(target) => {
                 match &target {
                     RetiredTarget::One(file) => self.global.remove_retired_take(file.clone()),
@@ -994,8 +907,6 @@ impl Settings {
                     link.callback(Msg::SetPeak),
                     link.callback(move |()| Msg::SetPeak(fresh.peak)))}
 
-                // The two answers that are values rather than words; see
-                // `Headroom::label`.
                 {self.chooser("meters-headroom", "meters-headroom-hint",
                     valued(Headroom::ALL, |value| value.label()),
                     config.headroom,
@@ -1016,9 +927,6 @@ impl Settings {
         let config = ctx.props().analyzer;
         let link = ctx.link();
 
-        // The same component the analyzer itself draws. Only the ballistics differ:
-        // this page edits the defaults a fresh analyzer opens at, where the panel
-        // edits the window it is in.
         html! {
             <div class="form">
                 <Note
@@ -1071,8 +979,6 @@ impl Settings {
         let clock = self.global.clock().borrow();
         let link = ctx.link();
 
-        // A not-yet rather than a machine with none: the burst carrying the backends
-        // is the one that carries the clock.
         if clock.backends.is_empty() {
             return html! {
                 <div class="form">
@@ -1100,8 +1006,6 @@ impl Settings {
             })
             .collect::<Html>();
 
-        // Said only when it is the answer: wanted and running disagreeing is the
-        // whole reason the stored value is never rewritten.
         let mismatch = wanted
             .filter(|&kind| clock.backend != Some(kind))
             .map(|kind| {
@@ -1111,8 +1015,6 @@ impl Settings {
                     .find(|status| status.kind == kind)
                     .map(|status| &status.availability);
 
-                // Absent and merely-not-running read differently on purpose: one
-                // is worth waiting for and the other is not.
                 let key = match availability {
                     Some(api::Availability::Absent) => "clock-backend-absent",
                     _ => "clock-backend-unavailable",
@@ -1151,8 +1053,6 @@ impl Settings {
 
                 {self.buffers(ctx, &clock)}
 
-                // livemix's own thread rather than the stack's, and last for that
-                // reason. Asked whichever backend is running, the null one included.
                 {self.realtime_setting(ctx, &clock)}
             </div>
         }
@@ -1176,9 +1076,6 @@ impl Settings {
             </>
         };
 
-        // A backend with no device to ask has no section here, only an explanation:
-        // every reading below would say "not known yet" for ever, which reads as a
-        // failure rather than as nothing to know.
         if !control.is_settable() {
             return html! {
                 <>
@@ -1191,14 +1088,6 @@ impl Settings {
             };
         }
 
-        // What the desk is running under either backend: the cycle, the rate and
-        // the negotiated format, all read off what the last cycle actually saw
-        // rather than off any one device. The rows under them are a graph's alone —
-        // a backend that opens its own devices has each of them per endpoint, so
-        // they are read on the device below, off that
-        // device's own row. Printed here they were one endpoint's numbers —
-        // whichever the cycle happened to be paced by, chosen without anybody
-        // being asked — standing in for every device's.
         let readings = html! {
             <>
                 {self.named_reading(self.word("clock-quantum", shared_graph),
@@ -1226,8 +1115,6 @@ impl Settings {
                     </>
                 }
 
-                // What the clock reports, closed off from what livemix asks below: a
-                // wanted size that has not been applied must not read as in force.
                 <div class="form-rule" />
             </>
         };
@@ -1240,10 +1127,6 @@ impl Settings {
                     anchor={self.sizes_anchor.clone()}
                     quantum={config.quantum}
                     rate={clock.rate}
-                    // No periods, because the desk's size is nobody's device's: on a
-                    // graph any number in the window is one the daemon takes, and
-                    // otherwise the cycle is livemix's own block size. A device's
-                    // list is narrowed on its own row below.
                     on_pick={link.callback(Msg::SetQuantum)}
                     on_close={link.callback(|()| Msg::ToggleSizes(false))}
                 />
@@ -1260,17 +1143,12 @@ impl Settings {
 
         let wanted = config.quantum;
 
-        // Every dead control says why it is dead, next to itself. Held apart
-        // because they are different answers: one is "not yet" and the other "not
-        // here", and only the first is worth waiting on.
         let backend = clock
             .backend
             .map(|kind| kind.title())
             .unwrap_or_default()
             .to_owned();
 
-        // The line, and the paragraph behind the mark. The detail key is the line's
-        // own with `-detail` on the end; see `components::Note`.
         let why = |key: &str| {
             let args = args([("backend", backend.clone())]);
 
@@ -1282,7 +1160,6 @@ impl Settings {
             }
         };
 
-        // One rule, said once and checked without a browser. See `remedies`.
         let (can_enforce, can_apply) =
             remedies(control, clock.writable, clock.forced_quantum == wanted);
 
@@ -1290,8 +1167,6 @@ impl Settings {
 
         let apply_why = match (shared_graph, clock.writable) {
             (false, _) => Some(why("clock-apply-unavailable")),
-            // The daemon's settings object is not bound, which may come back on its
-            // own.
             (true, false) => Some(html! {
                 <Note
                     text={self.l10n.text("clock-unavailable")}
@@ -1305,15 +1180,8 @@ impl Settings {
             <>
                 {heading}
 
-                // Which backend is running decides what the size is, and the two
-                // answers have nothing in common: one warns that a force outlives
-                // livemix, the other that only livemix is affected.
                 {{
                     let (key, args) = match clock.backend {
-                        // Nothing running yet, said plainly rather than dressed as
-                        // the graph's answer.
-                        // The pending line names no backend, since naming one is
-                        // the whole of what it is waiting for.
                         None => ("clock-backend-pending-hint", args([("backend", "")])),
                         Some(kind) => (
                             if shared_graph { "clock-global-hint" } else { "clock-own-hint" },
@@ -1332,9 +1200,6 @@ impl Settings {
 
                 {readings}
 
-                // Hand-rolled rather than through `setting`: the hint is computed
-                // from the wanted quantum rather than being one fixed string. The
-                // reset is the same gesture — back to no opinion.
                 <div
                     class="form-field"
                     title={self.l10n.text("settings-reset-hint")}
@@ -1362,21 +1227,13 @@ impl Settings {
                     {sizes}
                 </div>
 
-                // Only where the size is one thing the machine agrees on: whether a
-                // size is reachable is a device's answer under a backend that opens
-                // its own, so it is said beside that device. See
-                // `device_out_of_range` and `device_running`.
                 if shared_graph {
                     {self.out_of_range(wanted, clock)}
                 }
 
-                // Beside the size, being one question asked twice: a size is frames
-                // and only a rate turns it into a time.
                 {self.rate_setting(ctx, config.rate)}
                 {self.rate_refused(config.rate, clock, shared_graph)}
 
-                // Nothing to hold it against where the size is livemix's alone:
-                // enforcing is a remedy for a graph other clients can move.
                 {self.setting(
                     "clock-enforce",
                     "clock-enforce-hint",
@@ -1394,9 +1251,6 @@ impl Settings {
                 {enforce_why}
 
                 <div class="form-field">
-                    // One action, always "make the graph match what is selected",
-                    // `Auto` included. Nothing to write when the graph is already
-                    // where it is wanted.
                     <button
                         type="button"
                         class="btn"
@@ -1410,8 +1264,6 @@ impl Settings {
                     {apply_why}
                 </div>
 
-                // The devices, under everything that is the desk's. Only on a backend
-                // that opens its own: a graph has one quantum for the machine.
                 if !shared_graph {
                     {self.device_setting(ctx, clock)}
                 }
@@ -1444,8 +1296,6 @@ impl Settings {
                     Some(link.callback(|()| Msg::SetRealtime(GraphConfig::default().realtime))),
                 )}
 
-                // What was actually granted, which on a machine with no realtime to
-                // give is not what was asked. Below the switch, being its answer.
                 {self.reading("clock-realtime-state", self.l10n.text(match clock.realtime {
                     api::Realtime::Normal => "clock-realtime-normal",
                     api::Realtime::Direct => "clock-realtime-direct",
@@ -1454,8 +1304,6 @@ impl Settings {
                     api::Realtime::Denied => "clock-realtime-denied",
                 }))}
 
-                // Said only when it is the answer, and it is the one state here
-                // nobody can do anything about from inside livemix.
                 {(clock.realtime == api::Realtime::Denied).then(|| html! {
                     <Note
                         text={self.l10n.text("clock-realtime-denied")}
@@ -1471,8 +1319,6 @@ impl Settings {
         let autostart = self.autostart();
         let link = ctx.link();
 
-        // A platform livemix cannot install itself into gets an explanation instead
-        // of a dead switch.
         if !autostart.supported {
             return html! {
                 <div class="banner">
@@ -1508,9 +1354,6 @@ impl Settings {
         let link = ctx.link();
         let peers = self.peers();
 
-        // What this machine answers with. Absent only between a fresh database and
-        // the write that seeds one, which nobody will see. See
-        // `livemix::shared::peer`.
         let mine = self
             .global
             .configs()
@@ -1526,8 +1369,6 @@ impl Settings {
             "peers-own-key-hint",
             html! {
                 <div class="form-reading-row">
-                    // Monospace and shown in full: this is read off one screen and
-                    // typed into another.
                     <span class="form-reading" data-test="peers-own-key">{key.clone()}</span>
                     <button
                         type="button"
@@ -1543,16 +1384,8 @@ impl Settings {
             },
         );
 
-        // The fast path is switched on where datagrams are received: that end binds
-        // the socket and opens the firewall, so it decides. A port rather than a
-        // switch, because a firewall rule wants a number.
         let udp_on = mine.datagrams.is_some();
 
-        // Asked for and not bound: the socket is opened when the setting is, so an
-        // address this machine does not have stops datagrams and the page would
-        // otherwise look like one that is working. Said only when the server
-        // reports nothing bound, since the two numbers differ for the moment a
-        // move takes.
         let unbound = udp_on && self.global.server().borrow().datagrams.is_none();
 
         let datagrams = {
@@ -1577,12 +1410,7 @@ impl Settings {
             )
         };
 
-        // A field rather than a reading: it is what somebody opens in a firewall,
-        // and a machine with 8141 already spoken for has to be able to say so.
-        // Shown greyed while off rather than gone, or it could not be found again.
         let datagram_port = {
-            // Whatever is set, or the port that would be taken if this were switched
-            // on, which is what the disabled field shows.
             let showing = mine
                 .datagrams
                 .or(self.datagram_port)
@@ -1590,8 +1418,6 @@ impl Settings {
 
             let onport = link.callback(move |e: Event| {
                 let input: HtmlInputElement = e.target_unchecked_into();
-                // Something that is not a port leaves it where it was: there is
-                // nowhere here to say no.
                 let port = input.value().trim().parse::<u16>().unwrap_or(showing);
                 Msg::SetDatagramPort(port)
             });
@@ -1614,11 +1440,7 @@ impl Settings {
             )
         };
 
-        // Beside the port, and picked from the menu the Address page picks from:
-        // one question, so one shape of control.
         let datagram_host = {
-            // Every interface unless somebody pinned one, which is what the
-            // stored `None` means and what the menu draws as picked.
             let host = mine
                 .datagram_host
                 .clone()
@@ -1660,15 +1482,6 @@ impl Settings {
             )
         };
 
-        // Beside the port, because it is only worth setting where datagrams
-        // are: nothing arrives out of order on the control socket, so a buffer
-        // there would hold nothing and cost the holding.
-        //
-        // Disabled where they are not, rather than taken off the page. It used
-        // to be hidden, which made turning UDP on grow a row underneath it —
-        // a page that rearranges itself as you use it, and a setting nobody
-        // knew was coming. Greyed, it says what it is and that it is waiting on
-        // the switch above.
         let jitter = {
             let depth = mine.jitter;
 
@@ -1704,8 +1517,6 @@ impl Settings {
         let states = self.global.peers().borrow();
 
         let rows = peers.into_iter().map(|(id, peer)| {
-            // The question this row's trash press puts up: neither the address nor
-            // the credential is anywhere on this desk once the row is gone.
             let armed = self.confirm_peer == Some(id);
 
             let confirm = armed.then(|| {
@@ -1722,23 +1533,15 @@ impl Settings {
                 }
             });
 
-            // Where it stands, which is the server's answer. One not yet reported on
-            // reads as `Connecting`.
             let link_state = states.iter().find(|link| link.id == id);
             let state = link_state.map(|link| link.state).unwrap_or_default();
 
-            // Whether it is carrying over datagrams, which is not where it stands: a
-            // link that gave up on that still carries over the control socket.
             let fast = link_state.is_some_and(|link| link.fast);
 
-            // What it has failed to carry, which is otherwise invisible: a link
-            // losing signal goes on working.
             let faults = link_state.map(|link| link.faults).unwrap_or_default();
 
             let address = peer.address.to_string();
 
-            // The address tells one row from another until somebody names it, so an
-            // unnamed peer is headed by it rather than drawn with it twice.
             let (name, reading) = match &peer.name {
                 Some(name) => (name.clone(), Some(address)),
                 None => (address, None),
@@ -1749,9 +1552,6 @@ impl Settings {
                     <span class="entity-name">{name}</span>
 
                     <span class="entity-cell form-reading-row">
-                        // One word for where the link stands. The state rides the
-                        // attribute rather than the class alone, so a browser test
-                        // asks the question a person asks.
                         <span
                             class={classes!("peer-state", state.short())}
                             data-test="peer-state"
@@ -1760,7 +1560,6 @@ impl Settings {
                             {self.l10n.text(peer_state_key(state))}
                         </span>
 
-                        // Only when it is on: a badge on every link would say nothing.
                         if fast {
                             <span
                                 class="peer-state"
@@ -1771,8 +1570,6 @@ impl Settings {
                             </span>
                         }
 
-                        // Only where there is something to say: a zero on every link
-                        // is a number nobody reads.
                         if faults.any() {
                             <span
                                 class={classes!("peer-state", "faulted")}
@@ -1841,8 +1638,6 @@ impl Settings {
                     detail={self.l10n.text("peers-hint-detail")}
                 />
 
-                // Said on the page and not only in the manual: a credential trusted
-                // for more than it is worth is worse than none.
                 <div class="banner banner-warning form-wide" data-test="peers-trust">
                     {self.l10n.text("peers-trust")}
                     <Help text={self.l10n.text("peers-trust-detail")} />
@@ -1854,8 +1649,6 @@ impl Settings {
                 {datagram_port}
 
                 if unbound {
-                    // Under the two settings it is about rather than at the top of
-                    // the page, where it would point backwards.
                     <div class="banner banner-warning form-wide" data-test="peers-udp-unbound">
                         {self.l10n.text("peers-udp-unbound")}
                         <Help text={self.l10n.text("peers-udp-unbound-detail")} />
@@ -1866,12 +1659,9 @@ impl Settings {
 
                 <div class="form-heading">{self.l10n.text("peers-joined")}</div>
 
-                // The list and the place the next one goes, in one grid: the fields
-                // are the row, drawn where it will be, and the ghost opens them.
                 <div
                     class="entity-table form-wide"
                     data-test="peers-table"
-                    // What it is called, where it stands, and the one press.
                     style="--entity-columns: auto minmax(0, 1fr) auto;"
                 >
                     if peers_empty {
@@ -1881,8 +1671,6 @@ impl Settings {
                     {for rows}
 
                     if self.peer_adding {
-                        // Three fields and the press, in the shape of the row it
-                        // stands in.
                         <div class="entity-row" data-test="peer-draft">
                             <span class="entity-name">
                                 <input
@@ -1919,9 +1707,6 @@ impl Settings {
                             </span>
 
                             <span class="entity-actions">
-                                // Shown while it cannot be pressed rather than
-                                // withheld, or it is a button somebody spends the
-                                // half-typed row looking for.
                                 <button
                                     type="button"
                                     class="entity-action entity-action-primary"
@@ -1987,8 +1772,6 @@ impl Settings {
         let stored = props.server.bind.clone();
         let bind = stored.clone().unwrap_or_else(api::Bind::local);
 
-        // The list belongs to the menu, which is the one the UDP setting opens. What
-        // is left here is the line saying where livemix listens, and the press.
         let host_menu = self.host_menu.then(|| {
             html! {
                 <AddressMenu
@@ -2003,11 +1786,6 @@ impl Settings {
             }
         });
 
-        // What the button says is the address itself rather than the name of the
-        // choice that picked it. A row is read as a name against a number in the
-        // menu, but the setting standing alone on the page is the number: it is
-        // what somebody checks against a bookmark, and "All interfaces" is not
-        // something that can be checked against anything.
         let host_button = html! {
             <>
                 <button
@@ -2026,14 +1804,10 @@ impl Settings {
 
         let auto = bind.is_random();
 
-        // What the Fixed row's field holds: whatever is set, or the port livemix
-        // used to have, which is the number an old bookmark holds.
         let fixed = if auto { SUGGESTED_PORT } else { bind.port };
 
         let onport = link.callback(move |e: Event| {
             let input: HtmlInputElement = e.target_unchecked_into();
-            // Something that is not a number leaves the port where it was; refusing
-            // it outright would need somewhere to say so.
             let port = input.value().trim().parse::<u16>().unwrap_or(fixed);
             Msg::SetPort(Some(port))
         });
@@ -2050,9 +1824,6 @@ impl Settings {
             />
         };
 
-        // livemix has no authentication of any kind, so this is not a footnote:
-        // anything that can reach the address can mix, mute and reconfigure the
-        // audio on this machine.
         let warning = (!bind.is_local()).then(|| {
             html! {
                 <div class="banner banner-warning form-wide" data-test="server-remote-warning">
@@ -2062,8 +1833,6 @@ impl Settings {
             }
         });
 
-        // Nothing stored is not `localhost:0` stored, though the controls show the
-        // same for both: one follows the default, the other is a decision.
         let unset = stored.is_none().then(|| {
             html! {
                 <Note
@@ -2075,11 +1844,6 @@ impl Settings {
             }
         });
 
-        // Both halves of the row, and either can be waiting. The address is compared
-        // against what is in force rather than what this process was launched with,
-        // which would report every address as waiting once one had been changed.
-        // What it still catches is an address that could not be bound, where stored
-        // and in-force disagree.
         let pending = stored != server.binding || ctx.props().server.satellite != server.satellite;
 
         let satellite = {
@@ -2108,8 +1872,6 @@ impl Settings {
                     {self.l10n.msg("server-restarting", &args([("url", origin.clone())]))}
                 </span>
             }),
-            // Nothing to watch for, said plainly rather than by leaving a page that
-            // never moves.
             Some(Restarting::Lost) => Some(html! {
                 <span class="form-value" data-test="server-restarting">
                     {self.l10n.text("server-restarting-lost")}
@@ -2135,17 +1897,12 @@ impl Settings {
         let pending_field =
             action.map(|action| self.field("server-pending", "server-pending-hint", action));
 
-        // The path and a button, rather than either alone: the button opens the
-        // folder on the machine livemix runs on, which is the wrong machine when
-        // this page is open over the network.
         let logs = server.logs.clone().map(|path| {
             self.field(
                 "server-logs",
                 "server-logs-hint",
                 html! {
                     <div class="form-reading-row">
-                        // The same monospace the tracks directory is shown in: a path
-                        // the server resolved, which may be typed elsewhere.
                         <span class="form-reading" data-test="server-logs">{path}</span>
                         <button
                             type="button"
@@ -2227,15 +1984,10 @@ impl Settings {
     fn restart_origin(&self, ctx: &Context<Self>) -> Option<String> {
         let bind = ctx.props().server.bind.as_ref()?;
 
-        // A port the machine picks is one nothing knows until it has been
-        // picked, and the server that would have said is the one restarting.
         if bind.is_random() {
             return None;
         }
 
-        // A wildcard is not somewhere a browser can be sent, nor a move: a server
-        // listening on every interface still listens on the one this page arrived
-        // over.
         let host = if is_wildcard(&bind.host) {
             crate::ui::current_host()?
         } else {
@@ -2274,8 +2026,6 @@ impl Settings {
             })
             .collect::<Vec<_>>();
 
-        // The same question `SoloMode::Auto` asks, off the same list, so the
-        // page cannot say one thing while the audio backend does another.
         let has_monitor = !monitors.is_empty();
 
         let monitors = if monitors.is_empty() {
@@ -2297,9 +2047,6 @@ impl Settings {
             .map(|mode| Choice::new(mode, self.l10n.text(mode_label(mode))))
             .collect::<Vec<_>>();
 
-        // `Auto` is the one mode whose meaning depends on the machine: flagging an
-        // output as a monitor changes what solo does, so which of the two is in
-        // force is said.
         let in_force = matches!(solo.mode, SoloMode::Auto).then(|| {
             let routing = solo.mode.resolve(has_monitor);
 
@@ -2312,10 +2059,6 @@ impl Settings {
             }
         });
 
-        // In place there is no cue to trim, so the control is absent rather than
-        // dead.
-        // What a double-click puts back. Read off the `Default` the payload is
-        // decoded against, so a default that moves takes the reset with it.
         let fresh = SoloConfig::default();
 
         let level_field = (!solo.mode.resolve(has_monitor).is_in_place()).then(|| {
@@ -2341,8 +2084,6 @@ impl Settings {
                     detail={self.l10n.text("solo-hint-detail")}
                 />
 
-                // The same control every other closed choice is, with the reading
-                // under it saying what `Auto` resolved to; see `Settings::chooser`.
                 {self.setting("solo-mode", "solo-mode-hint", html! {
                     <>
                         <Select<SoloMode>
@@ -2356,8 +2097,6 @@ impl Settings {
                     </>
                 }, Some(link.callback(move |()| Msg::SetSoloMode(fresh.mode))))}
 
-                // The same button and menu the strip's own tap uses: the same four
-                // points on the same strip.
                 {self.setting("solo-tap", "solo-tap-hint", html! {
                     <TapSelect
                         current={solo.insertion}
@@ -2417,21 +2156,12 @@ impl Settings {
     }
 
     /// **Every take the reaping pass set aside, and what took it.**
-    ///
-    /// The page exists to be read rather than to tidy: recordings were going
-    /// missing and nothing anywhere said what had taken them, so what is worth
-    /// having here is the reason and the hour beside each name. Removing them
-    /// is offered because a directory that only grows is its own problem, not
-    /// because clearing it is the point.
     fn retired_page(&self, ctx: &Context<Self>) -> Html {
         let link = ctx.link();
 
         let takes = self.retired.clone().unwrap_or_default();
         let empty = takes.is_empty();
 
-        // Nothing asked for yet reads as nothing to say, not as an empty
-        // directory: the two are different answers and only one of them is
-        // worth drawing a note for.
         let asked = self.retired.is_some();
 
         let rows = takes.iter().map(|take| {
@@ -2543,8 +2273,6 @@ impl Settings {
                 <div
                     class="entity-table form-wide"
                     data-test="retired-table"
-                    // The name, then the three readings that say what happened
-                    // to it, then the size, then the one press.
                     style="--entity-columns: minmax(0, 1fr) auto auto auto auto auto;"
                 >
                     if empty && asked {
@@ -2585,8 +2313,6 @@ impl Settings {
             .map(|p| p.display().to_string())
             .unwrap_or_default();
 
-        // On change rather than input, like the address field: storing every
-        // keystroke would write a row every other browser is watching, per letter.
         let onchange = link.callback(Msg::SetTracksDirectory);
         let onreset = link.callback(|()| Msg::SetTracksDirectory(String::new()));
 
@@ -2603,9 +2329,6 @@ impl Settings {
                     "tracks-directory",
                     "tracks-directory-detail",
                     html! {
-                        // Joined to the button that gives the path up, which is what
-                        // says there is a default: the double-click that resets every
-                        // other row selects a word in a text field.
                         <TextInput
                             test="tracks-directory"
                             placeholder={self.l10n.text("tracks-directory-default")}
@@ -2618,8 +2341,6 @@ impl Settings {
                     Some(link.callback(|()| Msg::SetTracksDirectory(String::new()))),
                 )}
 
-                // What is actually being written into. Empty on a machine with no
-                // data directory, where recording is unavailable.
                 {self.field("tracks-directory-in-use", "tracks-directory-in-use-hint", html! {
                     <span class="form-reading" data-test="tracks-directory-in-use">
                         {if in_use.is_empty() {
@@ -2632,8 +2353,6 @@ impl Settings {
 
                 <div class="form-rule" />
 
-                // A zoom has to hold something still, and which depends on what the
-                // hand is doing; see `api::ZoomFocus`.
                 {self.chooser("tracks-zoom-focus", "tracks-zoom-focus-hint",
                     self.named(api::ZoomFocus::ALL, |focus| match focus {
                         api::ZoomFocus::Playhead => "tracks-zoom-focus-playhead",
@@ -2645,8 +2364,6 @@ impl Settings {
                         Msg::SetZoomFocus(api::TracksConfig::default().zoom_focus)
                     }))}
 
-                // Rehearsing a passage against editing one; see
-                // `api::TracksConfig::return_on_stop`.
                 {self.setting(
                     "tracks-return",
                     "tracks-return-hint",
@@ -2676,8 +2393,6 @@ impl Settings {
                     detail={self.l10n.text("layout-hint-detail")}
                 />
 
-                // Which desk this is read on, beside the arrangement: both are what
-                // the workspace looks like and both are the session's.
                 {self.chooser("theme", "theme-hint",
                     themes,
                     ctx.props().theme.theme,
@@ -2894,8 +2609,6 @@ impl Settings {
                 .map(|rate| Choice::new(Some(rate), hz(rate)).key(rate.to_string())),
         );
 
-        // Or a typed rate leaves the button naming nothing. `None` sorts first,
-        // which is where Auto is already drawn.
         if let Some(rate) = current {
             include_current(&mut options, current, hz(rate), rate.to_string());
         }
@@ -2973,8 +2686,6 @@ impl Settings {
             return false;
         }
 
-        // A payload that will not serialize is a bug, and sending nothing beats
-        // sending something unreadable to every client.
         let Some(payload) = next.encode() else {
             return false;
         };
@@ -3128,8 +2839,6 @@ impl Settings {
             };
         }
 
-        // The row that stands for none of them, and where the section starts: naming
-        // one unasked would be the page picking an endpoint out of a hat.
         let mut options = vec![Choice::new(
             String::new(),
             self.l10n.text("clock-device-pick"),
@@ -3138,8 +2847,6 @@ impl Settings {
         let stored = self.device_periods();
 
         for device in &devices {
-            // What it is, because the name does not say: a sound card is published
-            // twice under one friendly name on Windows.
             let label = match device.role {
                 Some(api::Role::Sink) => AttrValue::from(self.l10n.msg(
                     "clock-device-playback",
@@ -3152,8 +2859,6 @@ impl Settings {
                 None => AttrValue::from(device.label.clone()),
             };
 
-            // What it has been asked for, on the row that names it, so the picker
-            // says which devices have an answer without being opened.
             let label = match stored.get(&device.name) {
                 Some(period) => AttrValue::from(self.l10n.msg(
                     "clock-device-at",
@@ -3192,13 +2897,8 @@ impl Settings {
 
         let label = &chosen.label;
 
-        // This device's own rate, not the desk's: only a rate turns a period into a
-        // time, and a microphone at 44.1k beside speakers at 48k is an ordinary
-        // laptop.
         let rate = chosen.rate;
 
-        // What this device says it will take, so its menu offers sizes it takes
-        // rather than the powers of two everything else thinks in.
         let reports = chosen.periods;
 
         let wanted = stored.get(&chosen.name);
@@ -3222,35 +2922,16 @@ impl Settings {
                 self.l10n
                     .msg("clock-frames", &args([("frames", period.to_string())])),
             ),
-            // Not `Auto`, which on the desk's row means livemix picking; here it
-            // means this device takes the desk's, a number one row up.
             None => self.l10n.text("clock-device-desk"),
         };
 
-        // What this device is doing, and then what it will do, in the order the
-        // desk's own rows are in: asked-for and running are two facts, and the
-        // first must
-        // never be read as the second.
-        //
-        // Every one of them is `clock-unknown` where the device did not say,
-        // rather than the row being absent — a machine older than
-        // `IAudioClient3` answers none of the period questions, and a section
-        // whose rows come and go is one nobody can tell "not asked" from "not
-        // answered" in.
         let readings = html! {
             <>
                 {self.reading("clock-device-running", match chosen.running {
                     Some(period) => frames(&self.l10n, Some(period), rate),
-                    // Nothing is patched through it. It is still a device with a
-                    // size to set — the size is what it will be opened at — so
-                    // the row says why it is blank rather than saying nothing.
                     None => self.l10n.text("clock-device-closed"),
                 })}
 
-                // The buffer audio actually moves through, which is not the period
-                // above: the period is how often the device wakes livemix, and this
-                // is what that wake is served out of. A shared-mode engine holds
-                // several periods' worth.
                 {self.reading("clock-device-buffer", match chosen.buffer {
                     Some(buffer) => frames(&self.l10n, Some(buffer), rate),
                     None => self.l10n.text("clock-device-closed"),
@@ -3267,8 +2948,6 @@ impl Settings {
                 {self.reading("clock-device-default",
                     frames(&self.l10n, reports.map(|p| p.default), rate))}
 
-                // The range this device reports, and the unit that makes it a list:
-                // "128 to 480" on a device counting in 128s is three sizes.
                 {self.reading("clock-device-range", match reports {
                     Some(periods) => AttrValue::from(self.l10n.msg(
                         "clock-limits-value-step",
@@ -3318,9 +2997,6 @@ impl Settings {
                     {menu}
                 </div>
 
-                // Beside the size they are about, which is this device's. Out of
-                // range first: a size the device will not run is a bigger fact than
-                // one it rounded.
                 {self.device_out_of_range(wanted, reports)}
                 {self.device_running(wanted, chosen.running, reports)}
             </>
@@ -3367,8 +3043,6 @@ impl Settings {
         let running = running?;
         let hint = device_running_hint(wanted, running, reports)?;
 
-        // The unit is only named by `clock-rounded`, which is the branch that has
-        // one to name.
         let args = args([
             ("frames", wanted.to_string()),
             ("running", running.to_string()),
@@ -3568,8 +3242,6 @@ fn device_running_hint(
         }
     }
 
-    // Reachable and not reached: Windows lets the shared engine's period move only
-    // while nothing else is using the device.
     Some("clock-device-refused")
 }
 
@@ -3710,18 +3382,12 @@ mod tests {
         assert_eq!(mic_row.periods, Some(mic));
         assert_eq!(interface_row.periods, Some(interface));
 
-        // The rate too, which is the desk's on neither: livemix asks the engine to
-        // convert.
         assert_eq!(mic_row.rate, Some(44_100));
         assert_eq!(interface_row.rate, Some(48_000));
 
-        // And what is open is not what is merely reported: the interface has a
-        // stream on it and the microphone has not.
         assert_eq!(interface_row.running, Some(144));
         assert_eq!(mic_row.running, None);
 
-        // The buffer that period is served out of, which is its own number: a device
-        // woken every 144 frames holds three of them.
         assert_eq!(interface_row.buffer, Some(432));
         assert_eq!(mic_row.buffer, None);
     }
@@ -3781,14 +3447,11 @@ mod tests {
 
         let listed = devices_of(nodes.iter(), Some(api::AudioBackendKind::Wasapi));
 
-        // Read in the order a person reads them, not by an identifier that on
-        // Windows is a GUID.
         assert_eq!(
             listed.iter().map(|d| d.label.as_str()).collect::<Vec<_>>(),
             ["Line In", "Speakers"]
         );
 
-        // And a backend that is not running has no devices to offer.
         assert!(devices_of(nodes.iter(), None).is_empty());
     }
 
@@ -3868,12 +3531,8 @@ mod tests {
 
         assert_eq!(remedies(graph, true, false), (true, true));
 
-        // Nothing to write is not a refusal: the button has no work until the wanted
-        // size moves off the one in force.
         assert_eq!(remedies(graph, true, true), (true, false));
 
-        // The daemon's settings object is not bound. Worth waiting on, so the switch
-        // stays.
         assert_eq!(remedies(graph, false, false), (true, false));
     }
 
@@ -3924,8 +3583,6 @@ mod tests {
             );
         }
 
-        // And the buffer section's own names are not among them: it is headed inside
-        // the page.
         for control in [
             api::QuantumControl::Negotiated,
             api::QuantumControl::PerStream,
@@ -3960,11 +3617,8 @@ mod tests {
     fn a_size_the_device_takes_is_never_reported_as_rounded() {
         let periods = counting_in(32);
 
-        // Reachable and reached, which is the ordinary case and says nothing.
         assert_eq!(device_running_hint(288, 288, Some(periods)), None);
 
-        // Reachable and not reached: something else has the engine, which is what is
-        // said rather than a rounding.
         assert_eq!(
             device_running_hint(288, 256, Some(periods)),
             Some("clock-device-refused")
@@ -3983,8 +3637,6 @@ mod tests {
             Some("clock-rounded")
         );
 
-        // The unit is the whole of the explanation, so a device that never said what
-        // it counts in cannot be given it.
         assert_eq!(
             device_running_hint(288, 256, None),
             Some("clock-device-refused")
@@ -4019,14 +3671,11 @@ fn peer_state_key(state: api::PeerState) -> &'static str {
 /// **When a take was set aside, in the reader's own zone**, as a date and a
 /// time: what is being worked out here is which run of livemix took it, and a
 /// clock with no day on it cannot answer that.
-///
-/// Zero is a clock the server could not read rather than 1970, and says so.
 fn when(at: u64, l10n: &L10n) -> String {
     if at == 0 {
         return l10n.text("retired-when-unknown").to_string();
     }
 
-    // Unix *seconds* over the wire, milliseconds in a `Date`.
     let date = js_sys::Date::new(&JsValue::from_f64(at as f64 * 1000.0));
 
     format!(

@@ -1,9 +1,3 @@
-// The transport: four buttons and a reading, drawn the same wherever it stands.
-//
-// It heads the tracks window and it sits in the toolbar, and it is one
-// component rather than two because a control that looked different in the two
-// places would be saying they were two controls; see `components/transport.rs`.
-
 @use 'variables' as *;
 @use 'mixins' as *;
 
@@ -13,34 +7,13 @@
     gap: $padding;
 }
 
-// Where the playhead is.
-//
-// Tabular figures so the digits do not shift under each other as it runs, which
-// is the one thing that makes a moving clock unreadable, and a fixed width so
-// the controls beside it do not slide as the minutes tick over.
-//
-// **The same reading wherever it stands**, which is the whole of `reading`: it
-// heads the tracks window and it sits in the toolbar, and a bar that made
-// everything in it bold was enough to make one clock look like a different
-// control from the other. What it says about itself now is only how wide it is.
 .transport-clock {
     @include reading;
     @include control-height;
 
-    // `h:mm:ss.mmm` — the whole reading, so the controls beside it do not slide
-    // as the hours tick over.
     min-width: 11ch;
 }
 
-// The same position in bars and beats, beside the clock and only while the grid
-// is musical.
-//
-// Narrower than the clock and by its own number: `bar.beat` is two small figures
-// where a timecode is eleven characters, and a reading given the clock's width
-// would be a number with a hand's breadth of nothing after it. Tabular for the
-// reason the clock is — the digits must not shift under each other as it runs —
-// and a minimum rather than a fixed width, since a bar count grows without
-// bound where an hour count does not.
 .transport-bars {
     @include reading;
     @include control-height;
@@ -48,9 +21,6 @@
     min-width: 5ch;
 }
 
-// The same box when it is being typed into, so pressing it does not move
-// anything: a field that resized on the way in would make the button beside it
-// jump out from under the pointer that had just been aimed at the reading.
 input.transport-clock {
     border: 1px solid $border-color;
     color: $text-color;
@@ -62,34 +32,13 @@ input.transport-clock {
     }
 }
 
-// In the toolbar the buttons are the height of the bar's own controls rather
-// than a strip's, since what they stand among is indicators rather than faders.
-// A row shares its width between its blocks, so the run is given a width to
-// share rather than each button being sized.
 .toolbar-transport {
     gap: $padding-sm;
 
-    // A width for the run to share between its blocks, rather than a width per
-    // button: a row divides what it is given, so this is the one number that
-    // decides how big the transport is in the bar.
     > row {
         width: 11rem;
     }
 
-    // **Except the panic, which is a run of one.** The width above is five
-    // buttons' worth for five buttons to divide, and the panic arrived later as
-    // a run of its own — so it was taking all of it, one glyph in a slab as wide
-    // as the whole transport beside it.
-    //
-    // Named by what is in it rather than by where it falls in the bar, which is
-    // how `row:has(> block.fill)` tells the two sizings apart in
-    // `_controls.scss`: a run is what its blocks make it, and a rule counting
-    // children breaks the day another reading is added between them.
-    //
-    // Per button from here, which is what `.tracks-transport` already does and
-    // for the reason it gives: a bar whose runs are different lengths, and which
-    // appear and disappear — this one only on a desk with MIDI on it — has no
-    // one run to hand a width to.
     > row:has(> block.panic) {
         width: auto;
 

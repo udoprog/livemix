@@ -10,7 +10,5 @@ pub(crate) fn page(page: &str) {
         return;
     };
 
-    // Nothing in the application reads this back, so failing to write it is not
-    // worth reporting anywhere.
     _ = body.set_attribute("data-page", page);
 }

@@ -1,19 +1,7 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// The handles a cell grows while the surface is being arranged. Big enough to
-// aim at, small enough to leave the control under it readable — which is the
-// whole of what went wrong with the bin: `.icon` is `height: 100%` with a square
-// ratio, and on an absolutely positioned element that is the height of the cell,
-// so the bin was drawn the size of the control it removes and over the top of
-// it. A glyph that is the whole of a control is not a button, it is a curtain.
 $surface-handle: 20px;
-
-// The control surface: a grid of borrowed controls.
-//
-// The tracks are written inline by the component, because only the model knows
-// how many columns a surface has and auto-placement never *creates* columns —
-// the same rule `_matrix.scss` is written under.
 
 .surface {
   position: relative;
@@ -21,12 +9,9 @@ $surface-handle: 20px;
   flex-direction: column;
   gap: $padding;
   height: 100%;
-  // The window body's inset is the one there is; see `.window-body`.
   overflow: auto;
 }
 
-// What the surface *is* — its name and how wide it reads — as opposed to what
-// is on it. Only while unlocked.
 .surface-bar {
   display: flex;
   flex: 0 0 auto;
@@ -34,28 +19,17 @@ $surface-handle: 20px;
   align-items: center;
   gap: $padding;
 
-  // The name is what grows to fill the bar — and it is joined to the button
-  // that gives it up, so that is the *group* rather than the field: inside it
-  // the field takes the room the button does not, which `.segmented >
-  // .input-text` already states. Said on the field instead, the two rules tie
-  // on specificity and whichever module is emitted last wins.
   .segmented:has(> .input-text) {
     flex: 1 1 auto;
     min-width: 0;
   }
 
-  // The two numbers are numbers: the name is what grows to fill the bar, where a
-  // `Select` fills its row by default because a form row is one control wide.
-  // Held to a width so that four and sixteen are the same button and the bar
-  // does not shuffle as the grid is changed.
   > .btn.value-select {
     flex: 0 0 auto;
     min-width: 6rem;
   }
 }
 
-// The sign between the two runs of numbers, which is the whole of what says
-// which run is which: columns × rows, as a grid has always been written down.
 .surface-by {
   flex: 0 0 auto;
   font-size: $font-size-sm;
@@ -66,8 +40,6 @@ $surface-handle: 20px;
   display: grid;
   flex: 1 1 auto;
   gap: $padding-sm;
-  // Every square the same size, so a run of faders can be read across for the
-  // reason a run of strips can: they start and end at the same height.
   grid-auto-rows: minmax(0, 1fr);
   min-height: 0;
 }
@@ -86,15 +58,11 @@ $surface-handle: 20px;
   background-color: $input-background-color;
   overflow: hidden;
 
-  // Only while the surface is being arranged. A cell that offers to be dragged
-  // whenever the pointer is over it is a cell that cannot be worked.
   &.arranging {
     cursor: grab;
     @include dashed-ring($hint-color, $ring-width);
   }
 
-  // The cell stays exactly where it is for the whole gesture; what moves is the
-  // ghost. See `components/surface.rs`.
   &.dragging {
     opacity: 0.4;
   }
@@ -112,21 +80,11 @@ $surface-handle: 20px;
   min-height: 0;
 }
 
-// A cell waiting for a control surface to send something. The pulse itself is
-// `_controls.scss`, said once for every place an addressed control is drawn;
-// what is here is the two things that are the *cell's*.
-//
-// The outline is drawn inside rather than around it, because a cell is a square
-// of a grid with a neighbour on each side and a ring outside the one being
-// learned would sit on top of them. A cell drawn as a bare reading has no block
-// in it to mark, which is why the cell wears this at all.
 .control.learning {
   outline-offset: -1px;
   border-radius: $border-radius-sm;
 }
 
-// What the control is called, which is the strip's name or the parameter's. One
-// line: a surface is read by where the controls are, not by reading labels.
 .control-label {
   max-width: 100%;
   overflow: hidden;
@@ -142,17 +100,6 @@ $surface-handle: 20px;
   font-variant-numeric: tabular-nums;
 }
 
-// The fader and the meters it is read against, which is the mixer's own group
-// (`_controls.scss`) given the whole cell instead of the strip's fixed height.
-//
-// **This is the one place a fader is asked to grow**, and it is the case that
-// asked for it: a cell on a surface is a size somebody chose on purpose, where a
-// strip's column is a stack whose spare height belongs to the chain. It used to
-// carry `aspect-ratio: $strip-width / $fader-height`, holding a cell of any
-// shape to the strip's proportions — because the scale beside the fader was a
-// drawing scaled to the height, and a group made taller without being made wider
-// clipped its own artwork. Nothing here is a drawing now, so nothing here has an
-// opinion about the shape of the cell it was put in.
 .control-fader {
   flex: 1 1 auto;
   justify-content: center;
@@ -160,13 +107,6 @@ $surface-handle: 20px;
   width: 100%;
 }
 
-// A block on a surface takes the whole cell rather than one control's height: a
-// surface is a grid whose squares somebody sized on purpose, and a mute drawn an
-// input tall in the middle of a square four times that is a control ignoring
-// what it was asked for. The glyph inside is a share of the block, so it is
-// capped at the size it wears on a strip — a picture the height of a cell says
-// no more than one the height of a button, and stops reading as something to
-// press.
 .control > block {
   flex: 1 1 auto;
   width: 100%;
@@ -182,9 +122,6 @@ $surface-handle: 20px;
   }
 }
 
-// A cell whose control is gone. Drawn rather than dropped, because a port that
-// has come and gone is a cell somebody put there on purpose, and it is theirs to
-// take away.
 .control-missing {
   display: flex;
   align-items: center;
@@ -198,16 +135,12 @@ $surface-handle: 20px;
   text-overflow: ellipsis;
 }
 
-// The empty squares, shown only while arranging. What reveals them is a mode,
-// never a hover.
 .surface-empty {
   border-radius: $border-radius;
   @include dashed-ring($hint-color, $ring-width);
   opacity: 0.35;
 }
 
-// Where the cell would land. Over the grid rather than in it, so nothing it says
-// takes any room and the square being aimed at stays where it was.
 .surface-ghost {
   pointer-events: none;
   border-radius: $border-radius;
@@ -220,18 +153,10 @@ $surface-handle: 20px;
   position: absolute;
   right: 0;
   bottom: 0;
-  // Over the control it is a handle for, never under it: a cell is a working
-  // control, and the handles are the only part of it a press means something
-  // else on.
   z-index: 2;
-  // The same size as the bin, because it is the same kind of thing and because
-  // this is the gesture that gives a fader the two or three squares it wants —
-  // a corner too small to find is a cell that can only ever be one square.
   width: $surface-handle;
   height: $surface-handle;
   cursor: nwse-resize;
-  // The corner drawn as two edges meeting, which is what it is: the right edge
-  // and the bottom one are dragged together here.
   border-right: 2px solid $primary-color;
   border-bottom: 2px solid $primary-color;
   border-bottom-right-radius: $border-radius;
@@ -242,9 +167,6 @@ $surface-handle: 20px;
   }
 }
 
-// The bin, which is a *button* holding a glyph rather than a glyph pretending to
-// be one. It is sized here and the glyph is a share of it; see `$surface-handle`
-// for what a bare `.icon` does when it is positioned over a cell.
 .surface-remove {
   display: flex;
   position: absolute;
@@ -281,9 +203,6 @@ $surface-handle: 20px;
   text-align: center;
 }
 
-// One element over the grid takes the pointer for the whole gesture, so a move
-// that leaves the cell it began on is still heard. The same idiom the window
-// manager's drag catcher and the equalizer's handle shield use.
 .surface-shield {
   position: absolute;
   inset: 0;
@@ -292,10 +211,6 @@ $surface-handle: 20px;
   background: transparent;
 }
 
-// The zero-size element a pointer-placed menu is anchored to. It exists so that
-// `ui::popover::place` — which measures an element and clamps it to the viewport
-// — can place a menu at a *point* without a second positioning path being
-// written for it.
 .context-anchor {
   position: fixed;
   width: 0;

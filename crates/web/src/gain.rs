@@ -127,14 +127,6 @@ fn test_trim_knob_spans_the_api_range() {
     assert_eq!(TRIM_MIN, (api::MIN_TRIM_DB * TRIM_PER_DB) as i32);
     assert_eq!(TRIM_MAX, (api::MAX_TRIM_DB * TRIM_PER_DB) as i32);
 
-    // The ends of the travel are the gains the server clamps to, so a knob at
-    // either extreme survives the round trip untouched.
-    //
-    // Compared relatively rather than to a fixed epsilon: the constants in `api`
-    // are the conversion written out, because a `powf` cannot be a `const fn`,
-    // and at a gain of ~16 one f32 step is already larger than an absolute 1e-6.
-    // A fixed epsilon there would be asserting that two spellings of the same
-    // number round to the same bits, which is not what this is about.
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() <= b.abs() * 4.0 * f32::EPSILON
     }

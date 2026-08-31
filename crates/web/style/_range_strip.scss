@@ -2,25 +2,10 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// **How much of a control's travel a MIDI mapping reaches.**
-//
-// A thin bar laid along the control's own travel, with the mapped part of it
-// filled. It is the only blue on a strip that is not a focus ring, deliberately:
-// blue on this desk means *the desk is telling you something about this control*
-// rather than *this control is on*, which is what every other tint here means.
-//
-// **It is not drawn at all until it is asked for.** `Edit range`, on the
-// control's own menu, is what brings it out; see `components/range_strip.rs`.
-// While it is out the control underneath does not act, so the strip can take
-// the whole gesture rather than sharing it -- which is what the padded hit area
-// below is for, and what makes the round case possible at all.
 range-strip {
     position: absolute;
     display: block;
-    // Put back by `.editing`, and by nothing else.
     pointer-events: none;
-    // Under the control by default, which is where a knob's goes. A fader's is
-    // turned by `.vertical` below.
     left: 0;
     right: 0;
     bottom: 0;
@@ -29,22 +14,14 @@ range-strip {
     border-radius: $range-strip-size;
     background: theme.fade($text-color, 85%);
 
-    // The strip takes the wheel, so the browser must not decide the gesture was
-    // a scroll of the panel behind it.
     touch-action: none;
 
-    // **A strip is a few pixels tall and a pointer is not.** The bar stays thin
-    // because it is a reading rather than a control to look at, and the thing
-    // that is aimed at is this: an invisible band either side of it, which is
-    // what the wheel actually lands on.
     &::before {
         content: '';
         position: absolute;
         inset: (-$range-strip-reach) 0;
     }
 
-    // A fader runs bottom to top, so its strip does too and stands against the
-    // travel rather than under it.
     &.vertical {
         top: 0;
         bottom: 0;
@@ -58,11 +35,6 @@ range-strip {
         }
     }
 
-    // **Being edited**, which is a state with a way out rather than a mode: it
-    // is let go of by looking anywhere else. Marked by a ring in the same
-    // yellow a control being learned wears, because it is the same kind of fact
-    // -- the desk is waiting on this one thing -- and a second colour for it
-    // would be two marks to learn for one state.
     &.editing {
         pointer-events: auto;
         cursor: ew-resize;
@@ -81,15 +53,12 @@ range-strip {
     }
 }
 
-// The mapped part of the travel. Positioned by the component in per cent, which
-// is why it says nothing about where it starts here.
 range-span {
     position: absolute;
     display: block;
     border-radius: inherit;
     background: $primary-color;
 
-    // Horizontal by default; the vertical case swaps which axis is spanned.
     top: 0;
     bottom: 0;
 
@@ -101,49 +70,17 @@ range-span {
     }
 }
 
-// **A knob's range is an arc around the knob.**
-//
-// A bar under a round control was the shape that made this unusable on one: it
-// is thin, it is not where a hand goes, and anywhere a hand does go is the knob
-// -- so editing a knob's range just turned the knob. An annulus outside the dial
-// is the same shape as the thing it describes and is a target the size of the
-// control.
-//
-// The three custom properties are the component's, computed from the *rotary's*
-// own sweep so the arc marks the positions the knob actually reaches; see
-// `components/range_strip.rs`.
-//
-// **Drawn against the dial, which is a circle, and not against the rotary.**
-// `.rotary` is a column holding the dial, its label and its bubble, so a ring
-// inset against it took that column's shape -- taller than it was wide -- and
-// `border-radius: 50%` on a box that is not square is an ellipse. The dial is
-// square by `aspect-ratio`, so insetting against it gives a circle by
-// construction rather than by two lengths that have to be kept in step. See
-// `.rotary-dial`, which makes the same argument for itself.
+// Inset against the dial, the only square box here, or the ring is an
+// ellipse. height: auto is load-bearing: the base rule sets a height, and
+// top plus bottom plus height over-constrains the box.
 range-strip.round {
-    // **Inset against the dial, which is the box that is actually there.**
-    //
-    // Sized off `--rotary-size` once, and that is the size the dial *asks* for
-    // rather than the one it gets: `.rotary-dial` carries `max-width: 100%`, so
-    // in a box too narrow for the knob the dial is clamped and the ring was not
-    // -- a ring drawn well outside the knob it rings, which is what a knob on a
-    // surface does.
-    //
-    // The dial is square by its own `aspect-ratio`, so insetting against it is
-    // square by construction and follows the clamp for free.
     inset: -$range-strip-reach;
 
-    // **Load-bearing.** The base rule above gives every strip a height, being a
-    // thin bar, and a box with `top`, `bottom` *and* a height is
-    // over-constrained -- the height wins, `bottom` is thrown away, and what is
-    // drawn is a three-pixel sliver as wide as the dial sitting above it, which
-    // `border-radius: 50%` turns into an ellipse.
     height: auto;
 
     border-radius: 50%;
     background: none;
 
-    // The whole annulus is the target, so there is no separate padded band.
     &::before {
         inset: 0;
     }
@@ -160,8 +97,6 @@ range-strip.round > range-span {
         transparent var(--range-to) 100%
     );
 
-    // Cut the middle out, leaving a ring: a filled disc would cover the knob it
-    // is describing.
     mask: radial-gradient(
         closest-side,
         transparent calc(100% - #{$range-strip-size}),
@@ -169,10 +104,6 @@ range-strip.round > range-span {
     );
 }
 
-// **A range narrower than the travel can be slid along it**, both ends at once,
-// by dragging it. Marked by the cursor, which is the only place a gesture with
-// no visible control of its own can say it is there -- and only where there is
-// room to slide, since a range that is the whole travel has nowhere to go.
 range-strip[data-movable='true'] {
     cursor: grab;
 
@@ -181,16 +112,10 @@ range-strip[data-movable='true'] {
     }
 }
 
-// An armed strip is drawn a shade heavier, since it is being aimed at with a
-// pointer rather than merely read.
 range-strip.editing > range-span {
     box-shadow: 0 0 0 1px $primary-color;
 }
 
-// **A range whose ends are the other way round**, which is a mapping inverted on
-// purpose: the hardware opens as the control closes. Drawn as the same strip
-// striped, rather than in a second colour -- it is the same fact about the same
-// mapping, and a colour of its own would read as a different kind of thing.
 range-strip[data-inverted='true'] > range-span {
     background: repeating-linear-gradient(
         135deg,

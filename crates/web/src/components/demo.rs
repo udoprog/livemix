@@ -101,13 +101,6 @@ fn graph(global: &Global) {
                     "node.name",
                     "alsa_input.usb-Focusrite_Scarlett_2i2_USB-00.analog-stereo",
                 ),
-                // **As long as a real one.** What PipeWire publishes as a
-                // description is a device's own words for itself, and they run
-                // to a line — *Scarlett 2i2 USB Analog Stereo*, *Family 17h/19h
-                // HD Audio Controller Analog Stereo*. A demo whose names are all
-                // one word is one that looks nothing like the machine it is
-                // teaching, and it is the one place the matrix's cap on how
-                // wide a name may be can be seen doing anything.
                 ("node.description", "Scarlett 2i2 USB Analog Stereo"),
                 ("media.class", "Audio/Source"),
                 ("object.path", "alsa:pcm:1:front:1:capture"),
@@ -132,8 +125,6 @@ fn graph(global: &Global) {
                 ("media.class", "Stream/Output/Audio"),
             ],
             direction: Direction::Output,
-            // Two it plays and two it monitors, which is what the page's last
-            // example is about excluding.
             ports: &[
                 ("out_FL", "FL"),
                 ("out_FR", "FR"),
@@ -141,14 +132,6 @@ fn graph(global: &Global) {
                 ("monitor_FR", "FR"),
             ],
         },
-        // **And one device publishing a single port**, which is what a webcam,
-        // a headset or a phone plugged in actually is. The page's own table of
-        // properties names `MONO` as a value `audio.channel` takes, and until
-        // this was here nothing on the demo graph published one.
-        //
-        // It is also the only row where the press that opens a run out has
-        // nothing to open, so it is the one place that press can be seen saying
-        // so — see `GraphLinks::open_press`.
         Device {
             props: &[
                 (
@@ -168,8 +151,6 @@ fn graph(global: &Global) {
     let mut nodes = global.graph_nodes().borrow_mut();
     let mut ports = global.graph_ports().borrow_mut();
 
-    // Numbered as the daemon numbers them: one counter over everything, so a
-    // node and its ports are near each other and nothing shares an id.
     let mut next = 30u32;
 
     for device in DEVICES {
@@ -207,12 +188,6 @@ fn graph(global: &Global) {
         }
     }
 
-    // **And one pairing wired by something that is not livemix**, so the
-    // matrix's third state is on the page that explains it. A rule is what the
-    // manual is teaching, and the case a reader most needs to recognise is the
-    // one where the signal really is travelling and nothing here asked for it:
-    // Firefox's left channel into the first strip, as a patchbay or `pw-link`
-    // would leave it.
     global
         .foreign_links()
         .borrow_mut()
@@ -257,21 +232,11 @@ fn strip(
 /// The desk every demo is played on: a few channels and somewhere for them to
 /// go, which is the smallest thing a matrix can be read against.
 fn desk() -> Global {
-    // The sink is a callback nobody hears: a demo has no server to fail to reach
-    // and nothing here is an error worth putting on the page a reader is in the
-    // middle of.
-    //
-    // Detached, which is what lets a press that *creates* something land — the
-    // one edit a browser leaves to the server. See `Global::detached`.
     let global = Global::detached(ErrorSink::new(Callback::noop()));
 
     {
         let mut ports = global.ports().borrow_mut();
 
-        // **One of them stereo**, because a desk of nothing but mono strips is
-        // one where the matrices never draw the thing they are mostly read for:
-        // a run of channels under one name, and the press that opens it. An
-        // overhead pair is what a stereo input on a small desk actually is.
         let inputs = [
             ("Vocal", Kind::Mono),
             ("Guitar", Kind::Mono),
@@ -299,12 +264,6 @@ fn desk() -> Global {
 }
 
 /// The desk the MIDI page is drawn on: one audio channel and two MIDI ones.
-///
-/// Both kinds of meter are on the page at once deliberately. The difference
-/// between a green ladder that says *how loud* and a yellow bar that says
-/// *something went past* is the whole of what that section is explaining, and it
-/// is a difference a reader can see in a second and would take a paragraph to be
-/// told.
 fn midi_desk() -> Global {
     let global = Global::detached(ErrorSink::new(Callback::noop()));
 
@@ -349,10 +308,6 @@ const COMPRESSOR: PluginId = PluginId::new(2);
 
 /// The desk the effects pages are drawn on: one channel with a chain already on
 /// it, since an empty chain teaches nothing.
-///
-/// **Both sides of the fader are used.** Which side a plugin runs on is the one
-/// thing its place in the chain decides, so a demo chain that sat entirely on
-/// one side would draw the fader as a line with nothing on the far side of it.
 fn effects_desk() -> Global {
     let global = Global::detached(ErrorSink::new(Callback::noop()));
 
@@ -389,9 +344,6 @@ fn effects_desk() -> Global {
                     insertion: *insertion,
                     order: n as u32,
                     enabled: true,
-                    // Empty is not unset: a parameter nothing has written reads
-                    // as its descriptor's default, so a seeded plugin is one at
-                    // its factory settings rather than one at zero.
                     settings: BTreeMap::new(),
                     sidechain: Sidechain::NONE,
                     output: 0,
@@ -415,43 +367,25 @@ fn programme(frame: u64, seed: f32) -> f32 {
     let slow = (t * 0.41 + seed * 2.3).sin();
     let fast = (t * 1.70 + seed).sin();
 
-    // Weighted toward the slow one, so a peak is something that builds.
     let shape = ((0.6 * slow + 0.4 * fast) + 1.0) * 0.5;
 
-    // Up to a few dB below the top, and down to where a meter reads as quiet
-    // rather than as nothing: a bar that empties every couple of seconds is one
-    // a reader sees as broken.
     crate::gain::from_db(-42.0 + shape * 39.0)
 }
 
 /// What a MIDI meter reads at `frame`: a note now and then, and nothing in
 /// between.
-///
-/// A MIDI bar is driven by velocity rather than by a level, and zero is the
-/// reserved *nothing arrived* — so what makes it look like MIDI is the gaps. A
-/// bar held up continuously would be the audio meter drawn in yellow, which is
-/// exactly the reading the page is trying to talk a reader out of.
 fn note(frame: u64, seed: u64) -> f32 {
-    // Coprime-ish periods, so the two MIDI strips drift against each other
-    // instead of striking together for ever like one part played twice.
     let period = 13 + seed * 5;
 
     if frame % period != 0 {
         return 0.0;
     }
 
-    // A player's range, not the whole of it: velocities that vary a little are
-    // what a phrase looks like, and a bar that hits the top every time reads as
-    // a stuck meter.
     let nth = (frame / period + seed) % 5;
     0.45 + nth as f32 * 0.11
 }
 
 /// Which desk a demo is played on.
-///
-/// A page about strips wants different ports from a page about the matrix, and
-/// seeding the union of them would leave every demo drawing the parts of the
-/// desk that belong to somewhere else.
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Desk {
     #[default]
@@ -475,16 +409,12 @@ impl Desk {
 #[derive(Properties, PartialEq)]
 struct BenchProps {
     children: Html,
-    /// The desk to play on.
     #[prop_or_default]
     desk: Desk,
 }
 
 #[function_component]
 fn Bench(props: &BenchProps) -> Html {
-    // Built once for the life of the panel, or every render would hand the
-    // component a desk with nothing on it and undo whatever had just been
-    // pressed.
     let global = use_memo(props.desk, |desk| desk.build());
     let samples = use_state(GlobalSamples::new);
 
@@ -493,9 +423,6 @@ fn Bench(props: &BenchProps) -> Html {
         let samples = samples.clone();
 
         use_effect_with((), move |()| {
-            // Every strip on the desk, in the order the surface draws them —
-            // which is what `values` answers — so which of them is loud is a
-            // fact about the strip rather than about when the page was opened.
             let targets = global
                 .ports()
                 .borrow()
@@ -514,18 +441,11 @@ fn Bench(props: &BenchProps) -> Html {
                     .enumerate()
                     .map(|(n, (id, signal))| {
                         let levels = match signal {
-                            // A MIDI strip carries no level at all, so the two
-                            // readings are not two views of one number: a note
-                            // arrives or it does not.
                             Signal::Midi => MeterLevels {
                                 left: 0.0,
                                 right: 0.0,
                                 midi: note(at, n as u64),
                             },
-                            // The second channel is the same signal a moment
-                            // later, which is what two microphones in one room
-                            // sound like and what keeps a stereo meter from
-                            // reading as one bar drawn twice.
                             Signal::Audio => MeterLevels {
                                 left: programme(at, n as f32),
                                 right: programme(at.wrapping_add(4), n as f32),
@@ -563,11 +483,6 @@ fn Bench(props: &BenchProps) -> Html {
         });
     }
 
-    // **The view is the demo's own.** A strip reads out of the ambient
-    // `MixView` whether it is on show and whether its mixer is unlocked, so a
-    // demo drawn against the reader's session would come out one way for a
-    // reader who had left their own mixer unlocked and another for everyone
-    // else. It is still the real state, kept here rather than in the session.
     let configs = use_state(|| Rc::new(MixConfigs::default()));
     let editing = use_state(|| Rc::new(BTreeSet::<MixViewId>::new()));
     let drag = use_state(|| Option::<Drag>::None);
@@ -618,10 +533,6 @@ fn Bench(props: &BenchProps) -> Html {
 fn RoutingDemo() -> Html {
     html! {
         <Bench>
-            // Ready, because the desk is: what that flag says is whether the
-            // server has stated the model yet, and this one was stated here.
-            // Nothing can raise a websocket error on a connection there is none
-            // of, so the sink is a callback nobody hears.
             <Routing ready={true} onwebsocketerror={Callback::noop()} />
         </Bench>
     }
@@ -642,11 +553,6 @@ fn InspectorDemo() -> Html {
 }
 
 /// Three channels and the warning that one of them is soloed.
-///
-/// The lamp is the point. `ClearSolo` draws nothing at all until something on
-/// the desk is soloed, so a page that only described it would be describing a
-/// control the reader cannot find, and the way to find it is to press solo and
-/// watch it arrive.
 #[function_component]
 fn SoloDemo() -> Html {
     html! {

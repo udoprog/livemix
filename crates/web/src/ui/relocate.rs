@@ -33,9 +33,6 @@ fn attempt(origin: String, tries: u32) {
 
     let arrived = origin.clone();
 
-    // Answered, so there is something to go to. The socket is left to be
-    // collected with the page: closing it politely is work on behalf of a
-    // document that is on its way out.
     let onopen = Closure::<dyn FnMut()>::new(move || {
         if let Some(window) = web_sys::window()
             && let Err(error) = window.location().assign(&arrived)
@@ -47,10 +44,6 @@ fn attempt(origin: String, tries: u32) {
     socket.set_onopen(Some(onopen.as_ref().unchecked_ref()));
     onopen.forget();
 
-    // Refused, which is the ordinary state of a port between the old process
-    // letting go of it and the new one taking it. Only `onerror` is watched:
-    // a failed connection raises it and then closes, so watching both would
-    // schedule two attempts for one failure.
     let onerror = Closure::<dyn FnMut()>::new(move || {
         schedule(origin.clone(), tries + 1, RETRY_MS);
     });
@@ -61,8 +54,6 @@ fn attempt(origin: String, tries: u32) {
 
 /// A socket at the address livemix serves its own clients on.
 fn probe(origin: &str) -> Option<WebSocket> {
-    // The scheme has to move with it: a `wss` page cannot open a `ws` socket,
-    // and this is derived from the origin rather than assumed for that reason.
     let ws = match origin.strip_prefix("https://") {
         Some(rest) => format!("wss://{rest}/ws"),
         None => format!("ws://{}/ws", origin.strip_prefix("http://")?),

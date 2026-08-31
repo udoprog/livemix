@@ -46,11 +46,7 @@ impl Group {
     pub(crate) fn icon(self) -> &'static str {
         match self {
             Group::Ports(direction) => direction_icon(direction),
-            // Sources summed into one signal, which is the whole of what a bus
-            // is.
             Group::Buses => "square-3-stack-3d",
-            // A set of strips ridden together. Not a fader: a DCA carries no
-            // signal, only the strips under it.
             Group::Dcas => "rectangle-group",
         }
     }
@@ -84,10 +80,6 @@ impl Group {
 
     /// How long the run this group is ordered within is, counted over exactly
     /// what [`StripKey::index`] counts positions in.
-    ///
-    /// **Which is the run the mixer draws, not every port of that side.** A
-    /// controller's ports are not strips (see `Mix::view`), and a length that
-    /// counted them would put the last place on a page past the end of it.
     pub(crate) fn run_len(self, global: &Global) -> usize {
         match self {
             Group::Ports(direction) => {
@@ -143,10 +135,6 @@ impl Feeding {
         let (flow, rest) = match token.split_at_checked(1)? {
             ("<", rest) => (Flow::Receives, rest),
             (">", rest) => (Flow::Sends, rest),
-            // No arrow is a DCA's assignments, which is the one reading with no
-            // direction to it. A payload from before routes had a direction
-            // spelled a bus here and meant its sends, so that is what it still
-            // reads as.
             _ => {
                 return match StripKey::from_token(token)? {
                     StripKey::Dca(id) => Some(Feeding::Dca(id)),
@@ -157,7 +145,6 @@ impl Feeding {
         };
 
         match StripKey::from_token(rest)? {
-            // A DCA is never a route; see the type's own note.
             StripKey::Dca(_) => None,
             key => Some(Feeding::Routes(key, flow)),
         }
@@ -214,10 +201,6 @@ impl StripKey {
 
     /// Where this strip stands within its own run, counting only the strips it
     /// is ordered against.
-    ///
-    /// **A controller's ports are not among them**, and this has to agree with
-    /// [`Group::run_len`] and with the predicate `Global::reorder_port` moves a
-    /// port within, or a drag past one of them lands a place out.
     pub(crate) fn index(self, global: &Global) -> Option<usize> {
         match self {
             StripKey::Port(direction, port_id) => {
@@ -354,8 +337,6 @@ impl Default for MixConfig {
         Self {
             name: String::new(),
             color: api::Color::EMPTY,
-            // The ports on either side and the strip of every bus: the whole
-            // signal path at a glance, without the routes inside each bus.
             show_inputs: true,
             show_outputs: true,
             show_buses: true,
@@ -535,9 +516,6 @@ pub(crate) struct MixConfigs {
 }
 
 impl MixConfigs {
-    // There is no one key these are stored under: each view is `mix[<id>]`, and
-    // `api::mix_key` is where that is spelled. See `MixConfigs::encode`.
-
     /// Which strips are on show is the whole of what a session is for, so it is
     /// stored per session rather than once for the machine: two people on the
     /// same mixer are expected to be looking at different parts of it.
@@ -772,9 +750,6 @@ impl MixView {
         if let Some(id) = self.sends() {
             let config = self.configs.get(id);
 
-            // Only when it moved: a second press on the same strip is a press
-            // asking to see what is already on screen, and writing the row again
-            // would put a mixer's own settings through the transaction for it.
             if config.feeding != Some(feeding) {
                 self.set_config(id, config.with_feeding(feeding));
             }
@@ -886,11 +861,6 @@ mod tests {
 
     /// **A strip is spelled the same way here as in an address**, which
     /// [`StripKey::to_token`] says it is and nothing checked.
-    ///
-    /// The two are hand-written in different files, and they drifted the moment
-    /// the address vocabulary was spelled out -- `pi:` became `in:` in `api` and
-    /// stayed `pi:` here. A stored payload then held two spellings of one port.
-    /// This is the guard that comment always implied.
     #[test]
     fn a_strip_token_is_spelled_as_an_address_spells_it() {
         use api::{ControlAddress, ControlStrip, StripControl};
@@ -925,8 +895,6 @@ mod tests {
         ];
 
         for (key, strip) in cases {
-            // The address's own spelling of the strip half, which is everything
-            // before the slash.
             let address = ControlAddress::Strip {
                 strip,
                 control: StripControl::Gain,
@@ -942,8 +910,6 @@ mod tests {
                 key.to_token()
             );
 
-            // And it reads back, so the pair is a round trip and not just two
-            // strings that happen to start alike.
             assert_eq!(StripKey::from_token(&key.to_token()), Some(key));
         }
     }
@@ -986,8 +952,6 @@ mod tests {
         assert_eq!(config.page_range(0, 9), (0, 4));
         assert_eq!(config.page_range(2, 9), (8, 9));
 
-        // A page past the end shows nothing rather than reaching past it, which
-        // is what a group that has just lost its last strips leaves behind.
         assert_eq!(config.page_range(9, 9), (9, 9));
     }
 
@@ -1001,12 +965,8 @@ mod tests {
         assert_eq!(config.page_label(0, 10), Some((1, 4)));
         assert_eq!(config.page_label(1, 10), Some((5, 8)));
 
-        // Two of them, so the button says so rather than naming the two slots
-        // beside them that hold nothing.
         assert_eq!(config.page_label(2, 10), Some((9, 10)));
 
-        // One strip left over reads as one number, which the button draws on a
-        // single line.
         assert_eq!(config.page_label(2, 9), Some((9, 9)));
 
         assert_eq!(config.page_label(9, 9), None);
@@ -1043,9 +1003,6 @@ mod tests {
                 },
             );
 
-        // A row each, so this is a round trip per view rather than one for the
-        // set. A mixer this build cannot read costs that mixer and not the rest
-        // of them, which is the point of the split.
         let read = MixConfigs::from_rows(configs.ids().into_iter().map(|id| {
             let payload = configs.encode(id).expect("a stored view");
             (id, MixConfigs::decode(&payload).expect("decodes"))
@@ -1067,9 +1024,6 @@ mod tests {
     /// read back by nothing.
     #[test]
     fn a_stored_view_spells_its_keys_in_kebab_case() {
-        // Every field is moved off its default, because one at its default is
-        // deliberately *not* written, so a view built any other way would be
-        // asserting that keys nobody stored are spelled correctly.
         let configs = MixConfigs::default().with(
             FIRST_VIEW,
             MixConfig {
@@ -1110,10 +1064,6 @@ mod tests {
     #[test]
     fn send_to_fader_survives_the_round_trip() {
         for feeding in [
-            // Every reading there is: a DCA's assignments, and each of the four
-            // ways a strip's routes can be looked at. The *direction* is the
-            // part worth asserting — a token that stored only which strip would
-            // read a mixer showing what a bus sends back as what feeds it.
             super::Feeding::Dca(api::DcaId::new(9)),
             super::Feeding::Routes(StripKey::Bus(api::BusId::new(3)), Flow::Receives),
             super::Feeding::Routes(StripKey::Bus(api::BusId::new(3)), Flow::Sends),
@@ -1159,9 +1109,6 @@ mod tests {
 
         assert_eq!(read.page(group), 2);
 
-        // The first page is stored as nothing at all, since that is already
-        // what a run nobody has turned reads as. Two spellings of one page
-        // would be two payloads for one arrangement.
         let back = read.with_page(group, 0);
         assert!(back.pages.is_empty());
 
@@ -1221,8 +1168,6 @@ mod tests {
         assert_eq!(configs.without(second).ids(), vec![FIRST_VIEW]);
         assert!(configs.without(FIRST_VIEW).without(second).ids().is_empty());
 
-        // A row that says nothing but its version is a mixer showing
-        // everything, which is what a tab nobody has narrowed is.
         let read = MixConfigs::decode(&stored(r#"{"version":3}"#)).expect("decodes");
         assert_eq!(read, MixConfig::default());
     }
@@ -1247,8 +1192,6 @@ mod tests {
         assert!(MixConfigs::default().ids().is_empty());
         assert!(MixConfigs::from_rows([]).ids().is_empty());
 
-        // Unstored still reads as a mixer showing everything, which is what a
-        // window opened before its row is written draws.
         assert_eq!(MixConfigs::default().get(FIRST_VIEW), MixConfig::default());
     }
 
@@ -1267,15 +1210,11 @@ mod tests {
             "a colour nobody chose was written down: {payload}"
         );
 
-        // Distinct from `EMPTY`, which is what the row holds: an identifier with
-        // no colour against it still draws as something.
         assert_ne!(
             api::Style::seeded(FIRST_VIEW.get()).color,
             api::Color::EMPTY
         );
 
-        // And it is the identifier's, not the position's: two mixers made one
-        // after the other are the case the whole colour exists for.
         assert_ne!(
             api::Style::seeded(FIRST_VIEW.get()).color,
             api::Style::seeded(MixId::new(0x20).get()).color

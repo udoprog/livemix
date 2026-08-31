@@ -37,8 +37,6 @@ impl Notch {
     /// How many steps a wheel event moves the control by, or `None` when there is
     /// nothing in it to act on.
     pub(crate) fn steps(self, event: &WheelEvent) -> Option<i32> {
-        // Left to the browser: a page that cannot be zoomed is worse than a
-        // control that cannot be nudged.
         if event.ctrl_key() {
             return None;
         }
@@ -49,9 +47,6 @@ impl Notch {
             self.coarse
         };
 
-        // Up is more, which is the way every control on a console goes. A
-        // trackpad reports a stream of fractional deltas, so anything short of a
-        // notch is a scroll that happens to pass over the control.
         let steps = match event.delta_y() {
             delta if delta >= 1.0 => -step,
             delta if delta <= -1.0 => step,
@@ -78,8 +73,6 @@ mod tests {
             }
         );
 
-        // A control already stepping in its smallest unit has nothing finer to
-        // offer, and must not be shifted into standing still.
         assert_eq!(Notch::new(1), Notch { coarse: 1, fine: 1 });
     }
 }

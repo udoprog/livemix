@@ -120,9 +120,6 @@ impl Component for SessionSelector {
                 false
             }
             Msg::Added(session_id) => {
-                // A new session is empty and unnamed, so joining it and opening
-                // it for naming is the whole of what asking for one meant. The
-                // naming half waits for the join; see `changed`.
                 self.open = false;
                 self.naming = Some(session_id);
                 ctx.props().onselect.emit(session_id);
@@ -131,8 +128,6 @@ impl Component for SessionSelector {
             Msg::Configure(session_id) => {
                 self.open_windows.edit_session(session_id);
 
-                // The window is what is being looked at now, so the dropdown it
-                // was asked from gets out of the way.
                 self.open = false;
                 true
             }
@@ -154,8 +149,6 @@ impl Component for SessionSelector {
 
         let joined = sessions.iter().find(|s| s.id == current);
 
-        // A session this client has not been told about yet is drawn in no
-        // colour at all rather than in the last one's.
         let joined_style = joined.map(|s| s.style).unwrap_or_default().port_style();
 
         let options = sessions.iter().map(|session| {
@@ -168,11 +161,6 @@ impl Component for SessionSelector {
                 .callback(move |_: MouseEvent| Msg::Configure(session_id));
 
             html! {
-                // **The colour is on the row, not on half of it.** Both
-                // buttons stand on the session, so both take its background and
-                // both draw their glyphs in the text colour that was chosen to
-                // sit on it -- which the settings icon beside the name did not,
-                // being a sibling of the half that carried the style.
                 <div class="session-option" key={session_id} style={session.style.port_style()}>
                     <button
                         class={classes!("menu-item", "session-join", active.then_some("active"))}
@@ -181,8 +169,6 @@ impl Component for SessionSelector {
                         <span class="session-name">{name(session)}</span>
                         {self.people(presence.get(&session_id).copied().unwrap_or(0))}
                     </button>
-                    // The window's own icon, not a cog: what you press and what
-                    // appears wear the same picture.
                     <button
                         class="menu-item session-configure"
                         data-test="session-configure"
@@ -195,9 +181,6 @@ impl Component for SessionSelector {
             }
         });
 
-        // The count beside the button is of the session being looked through,
-        // which is the one thing about the others worth knowing without opening
-        // anything: whether you are alone in here.
         let here = presence.get(&current).copied().unwrap_or(0);
 
         html! {

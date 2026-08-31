@@ -29,8 +29,6 @@ pub(crate) fn toggle(props: &ToggleProps) -> Html {
     let (class, icon, default_title) = match (props.checked, props.by_rule, props.unadopted) {
         (true, true, _) => ("link-toggle on by-rule", "icon bolt", "toggle-by-rule"),
         (true, false, _) => ("link-toggle on", "icon link", "toggle-connected"),
-        // Ahead of the empty cell, since what it is *not* is unwired: a faint
-        // plus over a link carrying audio is the one reading that is wrong.
         (false, _, true) => (
             "link-toggle unadopted",
             "icon question-mark-circle",

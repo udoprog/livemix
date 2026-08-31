@@ -314,9 +314,6 @@ fn counters(health: &api::HealthEvent) -> [Counter; 13] {
         drift_starved,
     } = *health;
 
-    // The family is what the chart bands a counter by and what says whether a
-    // non-zero reading is a fault; see `Family`. The groups below are the ones
-    // the comments here already named in prose.
     let mix = |name, value| Counter {
         name,
         value,
@@ -329,22 +326,14 @@ fn counters(health: &api::HealthEvent) -> [Counter; 13] {
         mix("dsp-health-input-size", input_size_mismatch),
         mix("dsp-health-output-size", output_size_mismatch),
         mix("dsp-health-output-stalled", output_stalled),
-        // The one counter here that is *expected* to move. See `Family::Transient`.
         Counter {
             name: "dsp-health-input-inactive",
             value: input_inactive,
             family: Family::Transient,
         },
         mix("dsp-health-output-inactive", output_inactive),
-        // Beside the other output counters, because it is one: a message livemix
-        // was handed and did not pass on. What is merely *late* — a cycle's
-        // events that did not fit and lead the next one — is not counted at all,
-        // which is why a busy MIDI port leaves this at zero.
         mix("dsp-health-output-events-dropped", output_events_dropped),
         mix("dsp-health-cycles-skipped", cycles_skipped),
-        // The two the disk can cause. Last, because they are the only ones here
-        // that say nothing about whether the *mix* is running: a recording that
-        // lost a block is a hole in a file, not a gap in what was heard.
         Counter {
             name: "dsp-health-track-overruns",
             value: track_overruns,
@@ -355,10 +344,6 @@ fn counters(health: &api::HealthEvent) -> [Counter; 13] {
             value: track_underruns,
             family: Family::Disk,
         },
-        // And the two that only a backend opening its own devices can report: a
-        // capture clock and a render clock that are not the same clock. A graph
-        // server hides this by being the one clock everything runs on, so on
-        // PipeWire these stay at zero.
         Counter {
             name: "dsp-health-drift-dropped",
             value: drift_dropped,
@@ -383,16 +368,12 @@ fn device_counters(role: api::Role, counts: DeviceCounts) -> Vec<Counter> {
         starved,
     } = counts;
 
-    // Audio that did not change hands in time, whichever way it was going: the
-    // desk was late to the device, or the device to the desk.
     let mix = |name, value| Counter {
         name,
         value,
         family: Family::Mix,
     };
 
-    // A sink is played into, so it is the side that can be short or late; a
-    // source is read, so it is the side that can drop or miss.
     let mut counters = match role {
         api::Role::Sink => vec![mix("dsp-device-short", short), mix("dsp-device-late", late)],
         api::Role::Source => vec![
@@ -401,10 +382,6 @@ fn device_counters(role: api::Role, counts: DeviceCounts) -> Vec<Counter> {
         ],
     };
 
-    // Both sides have buffering in front of them, and both can overrun and
-    // underrun it, so these are asked of every device. The drift loop is what
-    // fills and empties it, which is why they band with the desk's own clock
-    // counters rather than with the two above.
     counters.push(Counter {
         name: "dsp-device-dropped",
         value: dropped,
@@ -446,9 +423,6 @@ impl DeviceCounts {
             missed,
             dropped,
             starved,
-            // Not a counter and not a fault: it is what the device had left
-            // rather than what it lost, and it is drawn above these with the
-            // sizes it is a margin against.
             slack: _,
         } = *health;
 
@@ -465,8 +439,6 @@ impl DeviceCounts {
     /// And the same six over one published window, which is what a column of the
     /// chart is drawn from.
     fn of_window(window: &api::DeviceWindow) -> Self {
-        // By reference rather than by value: a window carries the name it is
-        // matched by, so it is not `Copy`.
         let api::DeviceWindow {
             device: _,
             role: _,
@@ -670,9 +642,6 @@ impl Component for Dsp {
             plot: NodeRef::default(),
             open_windows,
             _open_windows_handle,
-            // Everything folded away, which is what "condensed by default"
-            // means: what a panel of diagnostics opens showing is the handful of
-            // figures that decide whether anything else is worth reading.
             open: BTreeSet::new(),
         }
     }
@@ -704,19 +673,11 @@ impl Component for Dsp {
                     return false;
                 }
 
-                // A frozen view is widened about its middle rather than about
-                // its right-hand edge, so that whatever it was pointed at is
-                // still on it afterwards. Anchoring on the edge would push that
-                // off the left of a chart that had just been asked to show
-                // *more*. A live one keeps its edge, because its edge is now.
                 let end = view.end.map(|end| {
                     let centre = end.saturating_sub(view.span.max(COLUMNS) / 2);
                     centre.saturating_add(span.max(COLUMNS) / 2)
                 });
 
-                // Nothing is written here. The view belongs to the layout, so it
-                // comes back as a property, which is also what carries it to
-                // every other browser in the session.
                 ctx.props().onview.emit(View { span, end });
                 false
             }
@@ -729,22 +690,15 @@ impl Component for Dsp {
                 false
             }
             Msg::Home => {
-                // A double-click delivers a press first, which has already taken
-                // the plot for a drag that was never meant.
                 self.drag = None;
                 ctx.props().onview.emit(View::DEFAULT);
                 true
             }
             Msg::Down(event) => {
-                // The gesture follows the pointer off the plot, a band being dragged
-                // to an edge as often as not. Captured on the plot rather than the
-                // bar the press landed on: the bars are redrawn by the very drag
-                // being tracked, and a capture goes with the element holding it.
                 if let Some(plot) = self.plot.cast::<Element>() {
                     _ = plot.set_pointer_capture(event.pointer_id());
                 }
 
-                // Otherwise the press begins a text selection over the panel.
                 event.prevent_default();
 
                 let Some(across) = self.across(event.client_x()) else {
@@ -774,9 +728,6 @@ impl Component for Dsp {
                     .as_mut()
                     .filter(|drag| drag.pointer == event.pointer_id())
                 {
-                    // Redrawn on every move while dragging, not only when the
-                    // column under the pointer changes: it is the band that is
-                    // following the hand, and it is drawn where the hand is.
                     drag.to = across;
                     moved = true;
                 }
@@ -797,9 +748,6 @@ impl Component for Dsp {
                 true
             }
             Msg::Leave => {
-                // Not while a band is being dragged out: the pointer leaving the
-                // plot is half of how a band reaches its edge, and the drag is
-                // captured precisely so that it survives.
                 if self.drag.is_some() || self.hover.is_none() {
                     return false;
                 }
@@ -830,24 +778,12 @@ impl Component for Dsp {
             self.hover,
         );
 
-        // What the readings below the chart are of. Until the first window has
-        // been published there is no chart and no region, so they report the
-        // live second, which is also all the panel ever had before the chart
-        // could be pointed at a stretch of the past.
         let focus = frame
             .as_ref()
             .map_or_else(|| timings.sample(), |f| f.focus.clone());
 
-        // The glitches over the last minute, which is the server's reading and so
-        // the tray's — deliberately not the region's, this being the one figure that
-        // has to agree with the tray and the toolbar. A rolling minute rather than a
-        // total, so there is nothing to clear.
         let recent = timings.health.total();
 
-        // Each counter gets its value (danger-highlighted when non-zero) and,
-        // behind the mark beside its name, what having moved at all would mean.
-        // A counter is read by whether it is zero; the paragraph saying why it
-        // might not be is only wanted once it isn't.
         let row = |counter: Counter| {
             let value_color = (counter.fault() && counter.value > 0).then_some("text-danger");
             let Counter { name, value, .. } = counter;
@@ -863,9 +799,6 @@ impl Component for Dsp {
             }
         };
 
-        // A measured time, and once there is a budget to hold it against, the
-        // share of a cycle it is. The share is the reading that means something
-        // on its own; the time is what it was worked out from, so it trails it.
         let reading = |label: &str, value: u64| {
             let share = load.map(|load| {
                 let share = load.share(value);
@@ -888,18 +821,10 @@ impl Component for Dsp {
             }
         };
 
-        // How much of a cycle the worst one took, and what this particular
-        // reading has to say for itself. What headroom *is* stays behind the
-        // mark beside the heading; a fault and a missing reading are not
-        // explanations of the panel but reports about the moment, so they are
-        // said outright.
         let (band, worst, state) = match load {
             Some(load) => {
                 let band = load.band();
 
-                // A panel that says "0% headroom" and leaves it at that has
-                // reported a fault without naming it. This is the one state
-                // worth spending a sentence on what to do about.
                 let state = matches!(band, Band::Over).then(|| {
                     let args = args([("percent", load.percent()), ("budget", load.budget())]);
 
@@ -911,8 +836,6 @@ impl Component for Dsp {
 
                 (Some(band), Some(load.worst_share()), state)
             }
-            // Without a budget there is no share of anything to report, so the
-            // bar stays empty and says why instead.
             None => (
                 None,
                 None,
@@ -923,13 +846,8 @@ impl Component for Dsp {
             ),
         };
 
-        // The bar fills with the load rather than draining with the headroom: a
-        // bar that emptied as the headroom ran out would be at its calmest at
-        // the very moment of the fault.
         let fill = worst.unwrap_or(0.0).clamp(0.0, 1.0) * 100.0;
 
-        // Floored, so headroom is never rounded up into looking roomier than it
-        // is.
         let headroom = match worst {
             Some(worst) => {
                 let left = ((1.0 - worst) * 100.0).max(0.0).floor();
@@ -950,10 +868,6 @@ impl Component for Dsp {
             _ => l10n.text("dsp-unknown"),
         };
 
-        // A form, because every line of this window is a name and a reading,
-        // which is the one shape a form has. The groups are told apart by a rule
-        // across the two columns rather than by each one padding itself and
-        // drawing a border under what it holds.
         html! {
             <div class="form">
                 <div class="form-field">
@@ -991,22 +905,12 @@ impl Component for Dsp {
                     <span class="form-value">{budget}</span>
                 </div>
 
-                // Beside the budget rather than down among the region's own
-                // counters, because like the headroom above it this is a reading
-                // of *now*: what the machine is doing this minute, which is the
-                // question the toolbar's badge and the tray icon are both
-                // answering with this very number.
                 {row(Counter { name: "dsp-recent", value: recent, family: Family::Mix })}
 
                 {self.chart(ctx, load, frame.as_ref())}
 
                 <div class="form-rule" />
 
-                // Everything from here down is a reading of the stretch named on
-                // this line, and everything above it is a reading of now. The
-                // rule and this row are the seam between the two, which is why
-                // the figures were moved below the chart: a reading that follows
-                // the pointer has to be beside the thing the pointer is on.
                 <div class="form-field">
                     <span class="form-label">
                         {l10n.text("dsp-region")}
@@ -1019,10 +923,6 @@ impl Component for Dsp {
                     <span class="form-hint">{l10n.text("dsp-region-empty")}</span>
                 } else {
                     <>
-                        // What the cycles under this stretch came to, as one line until
-                        // it is asked about: the chart has already drawn their shape,
-                        // and printing all four put the device sections below the
-                        // fold.
                         {self.section(
                             ctx,
                             Section::Cycles,
@@ -1049,17 +949,10 @@ impl Component for Dsp {
                             },
                         )}
 
-                        // And the same stretch's health, as a chart on the very
-                        // columns the one above is drawn on.
                         {self.health(ctx, frame.as_ref(), &focus)}
                     </>
                 }
 
-                // **Which device, under what the desk as a whole did.** The
-                // counters above say the machine glitched; these say which
-                // endpoint and which way round, which is the difference between
-                // a reading and a diagnosis on a backend that opens several
-                // devices with a buffer size each.
                 {self.devices(ctx, frame.as_ref())}
             </div>
         }
@@ -1104,8 +997,6 @@ impl Dsp {
 
         let columns = frame.map_or(0, |frame| frame.columns.len());
 
-        // One series per counter, in `counters`' own order and folded from the
-        // very columns the plot above was drawn from.
         let series = Series::fold(columns, |column| {
             let window = frame.map(|frame| &frame.columns[column]);
             counters(&window.map(|w| w.health).unwrap_or_default())
@@ -1113,10 +1004,6 @@ impl Dsp {
 
         let worst = worst_column(&series, columns);
 
-        // A lane and a figure per counter, every one of them, including the ones
-        // that never moved: what opening this is *for* is completeness, and a
-        // list that quietly left out its zeroes would be one where a counter
-        // reading zero and a counter that is not reported look the same.
         let lanes = series.iter().map(|s| {
             let value_color = (s.family.fault() && s.total > 0).then_some("text-danger");
 
@@ -1136,9 +1023,6 @@ impl Dsp {
             }
         });
 
-        // What each colour on the stack is. Only the families actually on the
-        // chart: a key naming a band nobody can see is a key that has to be read
-        // to discover it says nothing.
         let legend = Family::STACKED
             .into_iter()
             .filter(|family| series.iter().any(|s| s.family == *family && s.total > 0))
@@ -1156,8 +1040,6 @@ impl Dsp {
 
         html! {
             <>
-                // The chart first and the fold under it: what is drawn is the
-                // subject, and the press is an offer to say more about it.
                 <div class="dsp-health form-wide">
                     {stacked(&series, columns)}
                     if !legend.is_empty() {
@@ -1205,28 +1087,14 @@ impl Dsp {
                 .map(api::GraphNode::label)
                 .unwrap_or_else(|| health.device.clone());
 
-            // A sound card is published twice under one friendly name — once to
-            // play into and once to read from — so what it is is part of
-            // naming it and not decoration. The same two phrasings the settings
-            // page picks a device by.
             let title = match health.role {
                 api::Role::Sink => l10n.msg("clock-device-playback", &args([("device", label)])),
                 api::Role::Source => l10n.msg("clock-device-capture", &args([("device", label)])),
             };
 
-            // **This device's own rate, not the desk's.** Every number below is
-            // a count of frames and only a rate turns one into a time — and a
-            // microphone at 44.1k beside speakers at 48k is the ordinary shape
-            // of a laptop, so the desk's rate would put the wrong milliseconds
-            // against half the list.
             let rate = node.as_ref().and_then(api::GraphNode::rate);
             let frames = |value: u32| clock::frames(l10n, Some(value), rate);
 
-            // **This device's own history, on the desk's own columns.** Matched
-            // out of each window by name, and a window in which the endpoint was
-            // not open at all contributes zeroes rather than shifting the run —
-            // which is what makes a device that was plugged in half way along
-            // draw its bars under the minutes it was actually there for.
             let series = Series::fold(columns, |column| {
                 let window = frame.and_then(|frame| {
                     frame.columns[column]
@@ -1262,13 +1130,8 @@ impl Dsp {
                 }
             });
 
-            // The two figures that decide whether to open it, and deliberately not
-            // the same kind of number: the slack is how close this endpoint has come
-            // to a fault, and the total is what has already gone wrong.
             let slack = match health.slack {
                 Some(slack) => frames(slack),
-                // Nothing has been through it yet, which is a device with no
-                // reading rather than one with no room.
                 None => l10n.text("dsp-unknown"),
             };
 
@@ -1297,10 +1160,6 @@ impl Dsp {
                         self.configure(ctx, &health.device),
                         html! {
                             <>
-                                // What it is running at, beside what that cost:
-                                // a fault count means nothing without the size
-                                // it was counted at, and the size is the thing
-                                // somebody came here to change.
                                 <div class="form-field">
                                     <span class="form-label">
                                         {l10n.text("clock-device-running")}
@@ -1315,10 +1174,6 @@ impl Dsp {
                                     <span class="form-value">{frames(health.buffer)}</span>
                                 </div>
 
-                                // The one reading here that answers before anything has
-                                // gone wrong, which is what somebody choosing a buffer
-                                // size is asking. Above the counters, being the reading
-                                // still useful when they are all zero.
                                 <div class="form-field">
                                     <span class="form-label">
                                         {l10n.text("dsp-device-slack")}
@@ -1335,9 +1190,6 @@ impl Dsp {
             }
         });
 
-        // The desk's counters are drawn against the stretch the chart is pointed at;
-        // a device's totals are since it was opened, which is why they stand under
-        // their own heading. Its chart is on the same columns as everything else.
         html! {
             <>
                 <div class="form-rule" />
@@ -1392,8 +1244,6 @@ impl Dsp {
 
         let from = elapsed(frame.live.saturating_sub(frame.focused.start));
 
-        // The newest end of the newest column is *now*, and "0s ago" is a
-        // reading somebody has to stop and work out.
         let to = if frame.focused.end >= frame.live {
             l10n.text("dsp-span-now").to_string()
         } else {
@@ -1417,10 +1267,6 @@ impl Dsp {
         let lo = was.start + (drag.lo() * span).round() as u64;
         let hi = was.start + (drag.hi() * span).round() as u64;
 
-        // A column cannot stand for less than one window, because there is
-        // nothing finer to draw. A band narrower than that is widened about its
-        // own centre rather than refused: the gesture said where to look, and
-        // only how closely was out of reach.
         let (lo, hi) = if hi - lo < COLUMNS {
             let lo = ((lo + hi) / 2).saturating_sub(COLUMNS / 2);
             (lo, lo + COLUMNS)
@@ -1430,8 +1276,6 @@ impl Dsp {
 
         View {
             span: hi - lo,
-            // A band dragged out to the live edge is a request to go on
-            // watching, not to freeze one second short of now.
             end: (hi < first + len).then_some(hi),
         }
     }
@@ -1445,10 +1289,6 @@ impl Dsp {
 
         let samples = &frame.columns;
 
-        // How much time is on the chart. A run of `.chip`s, like every other
-        // small run of choices in the application, and only a run of spans:
-        // *where* it is looking is said by dragging, which is a question with an
-        // answer already on the screen.
         let spans = SPANS.iter().map(|&(span, label)| {
             let selected = ctx.props().view.span == span;
             let onclick = ctx.link().callback(move |_: MouseEvent| Msg::SetSpan(span));
@@ -1465,10 +1305,6 @@ impl Dsp {
             }
         });
 
-        // Offered only once the view has been frozen by a drag. A chart that is
-        // already following the newest window has nothing to say about going
-        // back to it, and a permanently lit "live" button would be one more
-        // thing on the panel that is only ever a statement.
         let follow = ctx.props().view.end.is_some().then(|| {
             let onclick = ctx.link().callback(|_: MouseEvent| Msg::Live);
 
@@ -1484,12 +1320,6 @@ impl Dsp {
             }
         });
 
-        // Scaled to what is in it, not to the deadline: a cycle takes a small
-        // fraction of its budget, so a plot from zero to the deadline is a smear
-        // along the bottom edge. The headroom bar above says how the readings sit
-        // against the deadline; this says how they sit against each other. Only
-        // columns that hold something take part, or an empty one's zero drags the
-        // floor down.
         let lo = samples
             .iter()
             .filter(|s| !s.is_empty())
@@ -1499,11 +1329,6 @@ impl Dsp {
 
         let hi = samples.iter().map(|s| s.max).max().unwrap_or(0);
 
-        // A little room at each end, so the tallest column is not flush against
-        // the top and the shortest is not standing on the floor. A run in which
-        // every cycle took exactly the same time has no range to scale to and
-        // would divide by zero, so it is given a span of its own size: the flat
-        // line then lands across the middle rather than nowhere.
         let span = hi.saturating_sub(lo) as f64;
 
         let pad = if span > 0.0 {
@@ -1516,19 +1341,11 @@ impl Dsp {
         let ceiling = hi as f64 + pad;
         let range = (ceiling - floor).max(1.0);
 
-        // The whole height is cycle times: the gutter that used to count glitches is
-        // the health chart underneath, on the same columns and at a scale that says
-        // which kind of trouble it was. The two plots share an x-axis, so reading
-        // straight down a column still answers both.
         let y_of = |nanos: u64| {
             let y = PLOT_HEIGHT - ((nanos as f64 - floor) / range) * PLOT_HEIGHT;
             y.clamp(0.0, PLOT_HEIGHT)
         };
 
-        // Every column keeps its place, and one standing for a stretch nothing
-        // was measured in is simply not drawn. Packing what there is to one end
-        // would move every bar sideways as the history filled, which is exactly
-        // what a zoom into a moment cannot survive.
         let bars = samples.iter().enumerate().filter_map(|(index, sample)| {
             if sample.is_empty() {
                 return None;
@@ -1543,17 +1360,10 @@ impl Dsp {
             let bottom = y_of(sample.min);
             let average = y_of(mean);
 
-            // A deviation is a distance either side of the average, and it is
-            // drawn as one, but a window whose cycles all took the same time has
-            // a deviation of zero, and a box of no height is a box that is not
-            // there. The floor is what keeps the average's own mark legible.
             let spread_top = y_of(mean.saturating_add(deviation));
             let spread_bottom = y_of(mean.saturating_sub(deviation));
             let spread_height = (spread_bottom - spread_top).max(1.0);
 
-            // The column is banded by its *worst* cycle, exactly as the headroom
-            // reading above is: a window is as bad as the one cycle in it that
-            // came closest to the deadline.
             let band = load.map(|load| Band::of(load.share(sample.max)).fill());
 
             Some(html! {
@@ -1583,15 +1393,6 @@ impl Dsp {
             })
         });
 
-        // Where the deadline sits on the scale, drawn only when it is actually
-        // on the scale.
-        //
-        // Now that the plot is scaled to its own readings, a healthy graph puts
-        // the deadline far above the top of it, and a line pinned to the ceiling
-        // would be a permanent warning that the cycles were about to overrun
-        // when they were nowhere near it. It appears when the readings climb far
-        // enough to be worth measuring against, which is the only time it says
-        // anything.
         let deadline = load
             .map(|load| load.budget)
             .filter(|&budget| budget >= floor && budget <= ceiling)
@@ -1611,9 +1412,6 @@ impl Dsp {
 
         let width = COLUMNS as f64 * SLOT;
 
-        // The column under the pointer, marked behind the bars rather than
-        // around them: what is being read is the bar, and a box drawn over it
-        // would be between the eye and the reading.
         let marked = self.hover.map(|column| {
             html! {
                 <rect
@@ -1626,9 +1424,6 @@ impl Dsp {
             }
         });
 
-        // The band being dragged out, over everything, and only once it is wide
-        // enough to be a zoom, so a press that has not travelled yet shows
-        // nothing rather than flickering a sliver.
         let selection = self.drag.filter(|drag| drag.is_zoom()).map(|drag| {
             html! {
                 <rect
@@ -1645,11 +1440,6 @@ impl Dsp {
 
         html! {
             <>
-                // The two ends of the scale, said outright. A plot scaled to its
-                // own readings has no fixed meaning for a height, so without
-                // these a column standing twice as tall as its neighbour could be
-                // twice the work or a fifth of a percent more of it.
-                //
                 <div class="dsp-chart-wrap form-wide">
                     <svg
                         ref={self.plot.clone()}
@@ -1726,10 +1516,6 @@ fn stacked(series: &[Series], columns: usize) -> Html {
     let worst = worst_column(series, columns);
 
     let bars = (0..columns).flat_map(|column| {
-        // Stacked from the foot up in one fixed order, so a column with two
-        // families in it puts them in the same order as every other column: a
-        // stack whose bands changed places would be one where a colour has to
-        // be looked up rather than recognised.
         let mut y = HEALTH_HEIGHT;
 
         Family::STACKED
@@ -1879,7 +1665,6 @@ mod tests {
 
     #[test]
     fn a_cycle_time_is_only_a_load_once_the_graph_is_known() {
-        // 256 frames at 48 kHz is 5.333ms per cycle.
         let l = load(1_333_333, Some(256), Some(48000)).expect("a load");
         assert_eq!(l.percent(), "25");
         assert_eq!(l.budget(), "5.333ms");
@@ -1898,9 +1683,6 @@ mod tests {
             Some(Band::Tight)
         );
 
-        // Exactly on the deadline is already too late: the graph has moved on.
-        // Measured at 48 frames, which is exactly 1ms; 256 frames at this rate
-        // is 5.333…ms, a deadline no whole number of nanoseconds lands on.
         assert_eq!(
             load(1_000_000, Some(48), Some(48000)).map(Load::band),
             Some(Band::Over)
@@ -1914,8 +1696,6 @@ mod tests {
 
     #[test]
     fn a_load_of_zero_is_still_a_reading() {
-        // A window did happen, it was just fast. That is not the same as having
-        // no window at all, which `new` reports as `None`.
         let l = load(0, Some(1024), Some(44100)).expect("a load");
         assert_eq!(l.percent(), "0");
         assert_eq!(l.band(), Band::Clear);
@@ -1944,15 +1724,9 @@ mod tests {
             end: None,
         };
 
-        // Whatever the history has grown to, the right-hand edge is the end of
-        // it and the span is measured back from there.
         assert_eq!(view.range(3_600, 100), 3_640..3_700);
         assert_eq!(view.range(3_600, 200), 3_740..3_800);
 
-        // Reaching back further than livemix has been running is not an error:
-        // the columns before it began are simply empty. What must not happen is
-        // the span changing to fit, which would leave a column standing for a
-        // different amount of time from the one beside it.
         assert_eq!(view.range(3_600, 10), 3_550..3_610);
     }
 
@@ -1963,15 +1737,9 @@ mod tests {
             end: Some(3_700),
         };
 
-        // The ring rolls forward under it (sixty more windows published, sixty
-        // dropped off the front), and the view is still on the same sixty. Held
-        // as an index from the front of the ring, this is where it would have
-        // slid a whole minute to the left.
         assert_eq!(view.range(3_600, 200), 3_640..3_700);
         assert_eq!(view.range(3_660, 200), 3_640..3_700);
 
-        // Except that it cannot outrun the history in either direction: an end
-        // ahead of the newest window is clamped back to it.
         assert_eq!(
             View {
                 span: 60,
@@ -1984,7 +1752,6 @@ mod tests {
 
     #[test]
     fn a_column_is_everything_under_it_including_the_glitches() {
-        // Four windows, one of which dropped a cycle.
         let history = (0..4u64)
             .map(|at| api::TimingSample {
                 sum: 100 + at,
@@ -2000,8 +1767,6 @@ mod tests {
             })
             .collect::<VecDeque<_>>();
 
-        // A view wide enough that every column holds more than one window, so
-        // the merge is what is being tested rather than a pass-through.
         let view = View {
             span: COLUMNS * 4,
             end: Some(3_604),
@@ -2010,8 +1775,6 @@ mod tests {
         let out = columns(&history, 3_600, &view.range(3_600, 4));
         assert_eq!(out.len() as u64, COLUMNS);
 
-        // Everything folds into one reading of the four windows: the fastest and
-        // the slowest of them, and the one glitch, wherever it fell.
         let mut whole = api::TimingSample::default();
 
         for column in &out {
@@ -2027,7 +1790,6 @@ mod tests {
 
     #[test]
     fn an_unmeasured_stretch_is_a_column_with_nothing_in_it() {
-        // One window, and a view reaching back past the start of the history.
         let history = VecDeque::from([api::TimingSample {
             sum: 100,
             sum_squares: 10_000,
@@ -2044,9 +1806,6 @@ mod tests {
 
         let out = columns(&history, 3_600, &view.range(3_600, 1));
 
-        // Still the full run of columns (the width of one is the only thing
-        // saying how much time stands behind it), with everything before
-        // livemix started empty.
         assert_eq!(out.len() as u64, COLUMNS);
         assert!(out[..COLUMNS as usize - 1].iter().all(|c| c.is_empty()));
         assert_eq!(out[COLUMNS as usize - 1].count, 1);

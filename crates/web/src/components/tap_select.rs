@@ -25,16 +25,8 @@ pub(crate) struct Props {
 /// Where a signal is tapped, as the one button saying where it is tapped now.
 #[function_component]
 pub(crate) fn TapSelect(props: &Props) -> Html {
-    // Only to ask whether this control is the one being learned; see
-    // `Block::address`. Read during a render the *strip* drove — a tap point is
-    // drawn by its strip, and the strip is what watches the arming.
     let global = use_context::<Global>().expect_throw("missing global");
 
-    // Which of the points this actually is. `Unknown` is a decoding sentinel
-    // rather than a fifth point, and a target with no chains has only the two
-    // fader-relative ones, so both are resolved before anything is drawn: the
-    // glyph, the label and the point lit in the menu are then one answer rather
-    // than three readings of the stored value.
     let current = if props.effects {
         Insertion::from_tap_index(props.current.tap_index())
     } else {
@@ -49,8 +41,6 @@ pub(crate) fn TapSelect(props: &Props) -> Html {
 
     let options = insertion_choices(points.iter().copied());
 
-    // On a rail, the glyph alone on a block; in a form, `Select`'s own button
-    // carrying the answer. Same menu either way; see `Props::purpose`.
     let button = props.purpose.map(|purpose| {
         let prompt = props.prompt.clone();
         let address = props.address;

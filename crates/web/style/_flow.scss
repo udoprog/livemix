@@ -1,9 +1,5 @@
 @use 'variables' as *;
 
-// The two directions anything is laid out in, and the one word for taking up the
-// slack. There is no `-center` modifier: `.columns` already centres what is on
-// it, so `.columns-center` said nothing, and `.rows-center` was never asked for
-// by anything.
 .columns, .rows {
     display: flex;
     gap: $padding;
@@ -18,43 +14,14 @@
     align-items: center;
 }
 
-// **A run that goes to the next line rather than off the end of one.**
-//
-// One word beside `.columns`, because whether a run may wrap is a fact about
-// what is in it: a row of controls about one thing can be read on two lines, and
-// a row whose members only mean anything side by side cannot. A settings page in
-// a side dock is the case that wanted it — a run that would not wrap gave the
-// panel a horizontal scrollbar, which is the one direction a page of settings
-// has no business moving in.
 .columns.wrap {
     flex-wrap: wrap;
 }
 
-// **Take the room the rest of the line does not need.**
-//
-// One word, everywhere something is laid out beside something else: a member of
-// a `.columns` or a `.rows`, the block in a `row` that carries a name while the
-// glyphs beside it keep their square (`Block::fill`, `style/_controls.scss`),
-// and the button in a form that is showing a *value* rather than doing something
-// (`style/_input.scss`). Three shapes of container and one question in each of
-// them — which of these is the elastic one — so it is one class and not three.
-//
-// It was scoped inside `.columns, .rows`, which meant the same word had to be
-// re-declared by whatever else wanted to ask it, under a different name each
-// time. Flex properties are simply ignored where the parent is not a flex
-// container, so the grid cases state their own answer beside this one rather
-// than fighting it.
 .fill {
     flex: 1;
 }
 
-// **There, and not on screen.** For a control the browser owns and draws its own
-// way: the file picker an import goes through is a `<input type="file">` whose
-// dialog is opened by a press somewhere else entirely, and the input itself has
-// nothing anyone should see.
-//
-// Taken out of the flow rather than `display: none`, because a hidden input is
-// one some browsers will not open a dialog for.
 .offscreen {
     position: absolute;
     width: 1px;

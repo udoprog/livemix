@@ -39,11 +39,8 @@ pub(crate) fn place(anchor: &HtmlElement, popover: &HtmlElement) -> Result<(), E
     let trig = anchor.get_bounding_client_rect();
     let m = popover.get_bounding_client_rect();
 
-    // Line up with the trigger's left edge, then slide left only as much as
-    // needed to keep the whole popover on-screen.
     let left = trig.left().min(vw - m.width() - MARGIN).max(MARGIN);
 
-    // Prefer below the trigger; flip above if it would overflow the bottom.
     let top = if trig.bottom() + m.height() + GAP + MARGIN <= vh {
         trig.bottom() + GAP
     } else if trig.top() - m.height() - GAP >= MARGIN {

@@ -38,9 +38,6 @@ where
     /// Offer the server's position, reporting whether the control should move.
     pub(crate) fn offer(&mut self, value: T) -> bool {
         if self.pending {
-            // Our own position coming back means the server has caught up.
-            // Anything else is an echo of somewhere the control has already
-            // been, and is worth nothing to a knob that is still being turned.
             self.pending = self.value != value;
             return false;
         }
@@ -74,12 +71,10 @@ mod tests {
         assert!(knob.set(20));
         assert!(knob.set(30));
 
-        // The positions passed through on the way to 30 arrive after it.
         assert!(!knob.offer(10));
         assert!(!knob.offer(20));
         assert_eq!(knob.get(), 30);
 
-        // Once the server has caught up the knob follows it again.
         assert!(!knob.offer(30));
         assert!(knob.offer(5));
         assert_eq!(knob.get(), 5);
@@ -89,8 +84,6 @@ mod tests {
     fn test_setting_the_current_position_does_not_take_ownership() {
         let mut knob = Knob::new(7);
 
-        // Nothing is sent, so nothing will be echoed; the knob must not be left
-        // waiting on an acknowledgement that cannot arrive.
         assert!(!knob.set(7));
         assert!(knob.offer(9));
         assert_eq!(knob.get(), 9);

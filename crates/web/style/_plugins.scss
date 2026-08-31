@@ -3,13 +3,9 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// The editor is deliberately a two-column layout: the chain remains visible
-// while adjusting a slot.
 .plugin-window {
     display: grid;
     grid-template-columns: minmax(12rem, 16rem) minmax(22rem, 1fr);
-    // See `.settings-window`: the chain is the window's and stays put, the slot
-    // being edited is what scrolls.
     grid-template-rows: minmax(0, 1fr);
     gap: $padding-lg;
     min-width: 0;
@@ -17,26 +13,15 @@
     min-height: 0;
 }
 
-// One thing in the box rather than two: the rail and one effect's controls are
-// separate windows (`ui::window::WindowKind::Plugin`), so each takes the whole
-// of whatever it was given. The two-column rule above is what is left of their
-// having been one panel, and it is still what a chain window uses when it is
-// wide enough to be worth it.
 .plugin-window.plugin-chain-only,
 .plugin-window.plugin-editor-only {
     grid-template-columns: minmax(0, 1fr);
 }
 
-// Too narrow to hold the settings beside the chain, so the chain goes above
-// them. What is left of a squeezed column is not a chain you can read, and the
-// slot being edited is what the window is open for. Set by the component; see
-// `.settings-narrow` for why this is not a container query.
 .plugin-window.plugin-narrow {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
 
-    // A row of slots across the top is as much of the window as it needs; what
-    // is being edited gets the rest.
     .plugin-chains {
         overflow: visible;
     }
@@ -48,20 +33,15 @@
     gap: $padding;
     min-width: 0;
     min-height: 0;
-    // A chain longer than the window is the chain's problem to scroll.
     overflow: auto;
 }
 
-// The reset above has already taken the margin and the padding off every list,
-// so all that is left to say here is that this one is not bulleted.
 .plugin-slots {
     display: flex;
     flex-direction: column;
     list-style: none;
 }
 
-// One addressable gap in a side of the chain, and the whole of how both a drop
-// and an add are aimed. Closed to the rail's own spacing at rest.
 .plugin-drop-zone {
     position: relative;
     flex: 0 0 $padding-sm;
@@ -71,38 +51,20 @@
         background $transition-fast ease,
         outline-color $transition-fast ease;
 
-    // Transparent until the chain is asked where things can go, so the gap holds
-    // its size and the outline is only ever a change of colour.
     @include dashed-ring(transparent);
 }
 
-// The `+` a revealed gap holds. Absent from the picture until the chain has
-// been asked to show where things can go.
 .plugin-drop-add {
     position: absolute;
     top: 50%;
     left: 50%;
     translate: -50% -50%;
-    // A share of the gap it is in; see `.chain-add`, which is the same glyph in
-    // the same place at the width a strip has.
     height: 78%;
     opacity: 0;
-    // The gap itself takes the press; a glyph that took it would be a target
-    // the size of the glyph rather than the size of the gap.
     pointer-events: none;
     transition: opacity $transition-fast ease;
 }
 
-// Revealed by a *mode* (add mode, or a drag in progress) and never by a
-// hover. A rail that opens under the pointer moves the very slots being aimed
-// at, and what a chain is read for is its order.
-//
-// One size and one appearance for both modes, because they are the same places:
-// somewhere an effect can go. Which side of the fader that is comes across in
-// the colours the slots already carry, so a gap is read the way its neighbours
-// are. This replaced a drop zone that grew to four times this height to hold the
-// words "Drop pre-fader", which said the same thing and moved the chain to say
-// it.
 .plugin-chains.adding .plugin-drop-zone,
 .plugin-chains.dragging .plugin-drop-zone {
     flex-basis: 1.1rem;
@@ -122,10 +84,6 @@
     }
 }
 
-// The one being aimed at: hovered in add mode, carrying the open menu, or under
-// a drag. `.picking` is what keeps it marked once the pointer has left the
-// chain to reach that menu; otherwise the question is on screen with nothing
-// left saying what it is about.
 .plugin-chains.adding .plugin-drop-zone:hover,
 .plugin-chains.adding .plugin-drop-zone.picking,
 .plugin-chains.dragging .plugin-drop-zone.target {
@@ -278,8 +236,6 @@
     }
 }
 
-// Both of these are square cells the full height of the slot, so their glyph is
-// a share of that rather than a size of its own.
 .plugin-power {
     .icon {
         height: 50%;
@@ -293,26 +249,15 @@
     }
 }
 
-// The same red the analyzer's own remove button turns, rather than a lighter one
-// hand-picked here: two buttons that do the same thing said it in two colours.
 .plugin-remove:hover .icon {
     --icon-color: #{$danger-color};
 }
 
-// One button, where there used to be a row holding every kind of effect there
-// is. It still spans the chain it belongs to: it is the window's answer to
-// "add something", and a small button floating under a full-width list would
-// read as belonging to whichever slot it happened to sit under.
 .plugin-adds {
     display: flex;
     gap: $padding-sm;
 }
 
-// A `.btn`, and `.btn` is emitted after every module, so a bare `.plugin-add`
-// ties with it on specificity and loses. Everything here that a button already
-// has an opinion about has to be said as `.btn.plugin-add` or it is not said at
-// all: this block used to set a height, a padding and an alignment, and none of
-// the three ever reached the screen.
 .btn.plugin-add {
     flex: 1 1 auto;
     padding: $padding-sm $padding;
@@ -325,9 +270,6 @@
 }
 
 .plugin-add {
-    // Held down for as long as the chain is showing where things can go. A mode
-    // with nothing on screen saying it is on is a mode you leave by accident,
-    // and this one changes what a press on the chain means.
     &.active {
         background: theme.alpha($primary-color, 22%);
         color: $primary-color;
@@ -340,21 +282,14 @@
     }
 }
 
-// The menu of kinds. Nothing left but how wide it stands: the rows are
-// `.menu-item`s now, which are already a column read down with every row
-// starting at the same place — which is what the two rules here were reaching
-// for by overriding a `.btn` that centres its label.
 .plugin-picker {
     min-width: 11rem;
 }
 
-// Its own size, being a list of eight names rather than the handful of words a
-// menu row usually carries.
 .plugin-pick {
     font-size: $font-size-detail;
 }
 
-// The one thing here that scrolls.
 .plugin-editor {
     display: flex;
     flex-direction: column;
@@ -385,14 +320,6 @@
     white-space: nowrap;
 }
 
-// Every parameter in a panel shares one grid: name, control, reading. Sizing
-// the name column per row let a long name push its own control out of line with
-// the row above it, which is the one thing a rack of faders must not do.
-// The sidechain link sits above the parameter grid rather than in it: it is not
-// a parameter, and a full-width control is what says so at a glance.
-// It is separated from the parameters under it by the editor's own column gap,
-// not by a margin of its own: the editor is a flex column, so a margin here was
-// that distance stated a second time and added to the first.
 .plugin-sidechain {
     display: flex;
     align-items: center;
@@ -412,10 +339,6 @@
 
         @include port-colour;
 
-        // The point the key is taken at, said beside the source rather than
-        // only inside the menu: a link read as "input1" alone is half a link.
-        // Sized off the line it stands on, as the tap in a menu's heading is,
-        // and tinted by `port-colour` along with every other glyph here.
         > .tap {
             flex: 0 0 auto;
             height: 1.5em;
@@ -423,10 +346,6 @@
     }
 }
 
-// Which of the plugin's outputs the rest of the strip reads. Drawn like the key
-// beside it and above the parameters, because the two are the same kind of fact
-// (where the signal comes from, where it goes on to) and neither is a number
-// in a range.
 .plugin-output {
     display: flex;
     align-items: center;
@@ -443,10 +362,6 @@
     }
 }
 
-// What each of the plugin's outputs is producing, and where it goes: the
-// effect's own reading of the wiring the routing window makes. Below the
-// parameters because none of it is one — the controls above shape the signal,
-// and this says what is leaving with it.
 .plugin-outs {
     display: flex;
     flex-direction: column;
@@ -458,9 +373,6 @@
     color: $hint-color;
 }
 
-// One output: its band, with the meter reading what it is producing, and the
-// links standing on it beside it. The band takes a fixed share so the rows
-// line up down the panel; the chips wrap in the room that is left.
 .plugin-out-row {
     display: flex;
     align-items: center;
@@ -478,9 +390,6 @@
     }
 }
 
-// The chain carrying on with an output is a link like the taps beside it, but
-// it is set elsewhere (the row above the parameters), so it reads rather than
-// presses.
 .plugin-out-chain {
     display: inline-flex;
     align-items: center;
@@ -493,10 +402,6 @@
     }
 }
 
-// A destination a tap delivers into, in that port's own colours; pressing it
-// opens the routing window narrowed to this effect, which is where the link is
-// made and broken. The compound selector is what lets the port's colour win
-// over `.chip`'s own ground, which is emitted after this partial.
 .chip.plugin-out-tap {
     display: inline-flex;
     align-items: center;
@@ -509,35 +414,11 @@
     }
 }
 
-// A source *is* its strip's colour rather than carrying a swatch of it, the
-// same way a band on the surface is. That is how one is picked out of a
-// console's worth of them before its name is read, and a button the colour of
-// the strip needs nothing beside it saying which colour that was.
-//
-// Scoped under the menu, and that is load-bearing rather than tidiness: the
-// inline `style` a source carries only *supplies* `--port-color`, so the rule
-// that reads it has to outrank whatever else is painting the row. That used to
-// mean out-ranking `.btn`, which is emitted after this file; it now means
-// out-ranking `.menu-item:hover`, which is two classes. Either way a bare
-// `.plugin-source` loses the background it is trying to set, and the extra class
-// is what makes the colouring stick.
 .plugin-source-menu {
-    // **The one place a `menu-group`'s rows are not flush.** Every row here
-    // carries a port's own colour, and run together they read as one block of
-    // colour rather than as a list of names. Everywhere else what tells one row
-    // from the next is the wash that arrives under the pointer, which needs no
-    // help; here the rows are already filled, so it is the gap that does it.
     .plugin-sources {
         gap: $padding-sm;
     }
 
-    // The name takes the line and is cut rather than widening the menu — a run
-    // of colours down one edge, all starting at the same place, is read as a
-    // list, and sized to their names they would be a ragged stack of swatches.
-    //
-    // The rest of what this said — that it is a row, how tall, where it starts —
-    // is `.menu-item`'s now. It was six declarations restating a shape the menu
-    // vocabulary did not have when they were written.
     .plugin-source > .fill {
         flex: 1;
         text-align: left;
@@ -545,8 +426,6 @@
         text-overflow: ellipsis;
     }
 
-    // Every source but "its own input", which is the absence of one rather than
-    // one of them and so stays an ordinary row.
     .plugin-source:not(.plugin-source-none) {
         @include port-colour;
     }
@@ -554,25 +433,16 @@
 
 .plugin-params {
     display: grid;
-    // Name, control, reading, and the press that answers for a control where
-    // one has one. The fourth is empty on almost every row and costs a gap;
-    // see `.plugin-param-beside`.
     grid-template-columns: auto minmax(7rem, 1fr) minmax(4.7rem, max-content) auto;
     align-items: center;
     gap: $padding-sm $padding;
     font-size: $font-size-detail;
 }
 
-// A row is a grouping, not a box: its three cells are placed in the panel's
-// grid. The row keeps its `title` and its double-click to reset, neither of
-// which needs a box of its own.
 .plugin-param {
     display: contents;
 }
 
-// A name wraps rather than widening its column past what the panel can hold.
-// The column is sized to the longest name unwrapped, so it only ever wraps in a
-// panel too narrow for one.
 .plugin-param-name {
     white-space: normal;
 }
@@ -587,34 +457,12 @@
     color: theme.sink($text-color, 20%);
 }
 
-// **The press that answers for a control, in a column of its own.**
-//
-// It shared the control's cell once, and the comment here defended that: a press
-// given its own cell would move one row's reading out of the column the rest are
-// read down, and a press under the control would make one row of the panel two
-// lines tall. Both were true of a *three*-column grid. With a fourth column that
-// every row has and almost every row leaves empty, neither happens -- and the
-// ratio stops being shorter than every fader above and below it.
 .plugin-param-beside {
     display: flex;
     align-items: center;
     min-width: 0;
 }
 
-// Sized down to the row it stands in, which is the detail size: a `.chip` is
-// drawn at the size of the run it belongs to, and this one belongs to a
-// parameter rather than to a bar of them.
-//
-// **Narrowed to its two glyphs**, because it shares the ratio's cell and every
-// pixel it takes is one the ratio does not have. Reported as the ratio being
-// squeezed: the fader beside it already grows and this already refuses to, so
-// what was left to give was the padding around a label that is `∞:1`.
-//
-// The cell-sharing itself is unchanged and is a deliberate trade -- a press
-// given a column of its own moves one row's reading out of the column the rest
-// are read down, and a press *under* the control makes one row of the panel two
-// lines tall. See `.plugin-param-run`, and TODO.md, which holds the question of
-// whether that trade is still the right one.
 .plugin-param-gate {
     flex: 0 0 auto;
     padding: 0 $padding-xs;
@@ -623,21 +471,10 @@
     line-height: 1;
 }
 
-// A fader whose answer is being given by the press beside it. Dimmed and out
-// of the way rather than hidden: what it is holding is the ratio that comes
-// back the moment the gate is let go, and a control that disappeared would take
-// that with it. `fader` says this itself through `aria-disabled`; what is here
-// is only that a parameter's is dimmed further than the default.
 .plugin-param fader[aria-disabled='true'] {
     opacity: 0.4;
     cursor: default;
 }
-
-
-// One button per section of an equalizer, each saying what it is and where it
-// sits, so the panel below only has to hold one section's controls. They are
-// `.chip`s in a `.chips` run: the analyzer's ballistics were the same control
-// written out a second time, a couple of tenths of a rem apart.
 
 .eq-section-head {
     display: grid;
@@ -655,27 +492,14 @@
     color: $heading-color;
 }
 
-// A section's handle, sitting on the plot at the frequency and gain it is set
-// to. HTML rather than SVG because the plot is stretched to its panel, which
-// would squash a circle drawn inside it into an ellipse.
-//
-// Sized against the *plot* rather than as a control: it is dragged over a
-// spectrum it has to leave visible, and eight handles at a button's diameter
-// would cover the reading they are being set against.
 .eq-handle {
     position: absolute;
     display: grid;
     place-items: center;
-    // The **drawn** diameter, outline included — a handle always carries one of
-    // the two 2px borders below, so under border-box the number here is what
-    // lands on the plot rather than what is left inside the stroke. Kept at the
-    // size it has been drawn at all along; only what the number counts changed.
     width: 1.7rem;
     height: 1.7rem;
     border-radius: 50%;
     transform: translate(-50%, -50%);
-    // Sized and weighted to be read against a moving spectrum rather than a
-    // blank background, which is the only place these are ever seen.
     font-size: $font-size-sm;
     font-weight: 700;
     line-height: 1;
@@ -685,29 +509,12 @@
     user-select: none;
     touch-action: none;
 
-    // Dark on light and light on dark: the plot's own colours sit between the
-    // two, so a handle is legible whatever it happens to be sitting over.
-    //
-    // **Both of these are the plot's inks and never the desk's.** A handle
-    // stands *on* the analyzer, which is the one surface here that does not turn
-    // over (see `$plot-background-color`), so a colour taken from the theme is a
-    // colour picked against the wrong ground: `$light-text-color` on the `.off`
-    // handle below is the brightest thing the theme has on a dark desk and the
-    // *darkest* on a light one, so a light desk drew near-black numbers on a
-    // near-black disc and the six band labels simply vanished.
-    //
-    // A border is right here and nowhere else in the application: a circle has no
-    // corners for one to mitre at, and this one is the handle's own outline
-    // rather than a state laid on top of it, which is what `.selected` below
-    // is, and why that one is a shadow.
     &.on {
         border: 2px solid rgba($dark-color, 0.55);
         background: $plot-accent-color;
         color: $plot-background-color;
     }
 
-    // Engaged or not, a handle stays where it is and stays draggable. Filled
-    // dark is how it says it is not doing anything to the signal yet.
     &.off {
         border: 2px dashed rgba($light-color, 0.8);
         background: $scrim-color;
@@ -721,8 +528,6 @@
     }
 }
 
-// Takes the pointer for the whole of a drag, so the gesture is not interrupted
-// by whatever the pointer passes over on the way.
 .eq-handle-shield {
     position: absolute;
     inset: 0;
@@ -739,13 +544,6 @@
     text-align: center;
 }
 
-// Input level across, output level up, at the same scale on both, which is the
-// only reason the plot can be read at a glance: unity is the diagonal, and a
-// ratio is a slope against it. A box of any other shape tilts that diagonal, so
-// the square is held by the element's own aspect rather than left to whatever
-// width the column happens to give it. The cap is on the width for the same
-// reason: capping the height instead leaves the width free and the box stops
-// being square at exactly the sizes the cap was for.
 .transfer-plot {
     display: block;
     aspect-ratio: 1;
@@ -754,22 +552,11 @@
     background: $plot-background-color;
     border-radius: $border-radius;
 
-    // The curve is drawn past the edges on purpose (see
-    // `plugin_curve::bounded`), so the square is what cuts it off. This is the
-    // browser default for an outermost `svg`, restated because the drawing now
-    // depends on it rather than merely tolerating it.
     overflow: hidden;
 
-    // Not stretched with the rest of the row: it is what *sets* the row's
-    // height, from its own width and aspect. Stretching it would give it a
-    // definite height as well, and a box with both is no longer square.
     align-self: start;
 }
 
-// The reading itself, and so the plot's own accent rather than the desk's: this
-// is drawn on the analyzer, which is the same dark picture in daylight, and the
-// light desk's link is a deep teal that a near-black ground swallows. See
-// `$plot-accent-color`.
 .plugin-curve,
 .transfer-curve {
     fill: none;
@@ -778,34 +565,15 @@
     vector-effect: non-scaling-stroke;
 }
 
-// The departure from flat, filled between the curve and unity. Faint on
-// purpose: it is read as a shape against the spectrum underneath it, and the
-// curve drawn over it is what carries the exact value. The colour comes from
-// the curve it belongs to, inline, so a channel's fill and its curve are the
-// one colour.
 .plugin-curve-area {
     stroke: none;
     fill-opacity: 0.16;
 }
 
-// What a pass filter has removed. The fill is a gradient named on the element,
-// so nothing here may set `fill`: a CSS declaration would win over the
-// attribute and paint the band flat. What it is made of belongs to the stops.
 .plugin-eq-stopband {
     pointer-events: none;
 }
 
-// The shading's colour. Every stop is this; what varies between them is only
-// opacity, which follows the filter's rolloff and is capped well short of
-// opaque; see `PASS_SHADE_MAX`. The spectrum underneath has to stay readable:
-// it is what says whether there is anything down there left to cut.
-//
-// **The plot's own ground, not the theme's.** What this draws is a band being
-// taken *away*, which is the picture fading back toward what it is painted on —
-// and the picture is the same dark plot on either desk. It was
-// `$dark-text-color`, near-black in both themes back when that token did not
-// turn over; the day it did, a light desk shaded a stopband by making it
-// brighter than the spectrum around it.
 .plugin-eq-stopband-fade stop {
     stop-color: $plot-background-color;
 }
@@ -815,32 +583,12 @@
     opacity: 0.45;
 }
 
-// Two columns: the plot, and the run of meters read against it. Stretched
-// rather than bottom-aligned so every meter stands the full height of the plot:
-// a meter is read by how far up it the bar is, and one two thirds the height of
-// its neighbour is a different scale, not a shorter one.
 .transfer {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: stretch;
 }
 
-// **One grid for the whole run, three rows deep**: the labels, the bars, and the
-// figures. Every meter puts its parts in those rows rather than in a box of its
-// own, so the three lines are three lines across the run instead of three per
-// meter that happen to line up — which is also what lets the unit stand at the
-// end of the figures and belong to all of them.
-//
-// A meter is either readable or it is nothing, so the run holds its width and
-// the plot beside it gives way instead; it is the one thing here that can be
-// read at any size. The row floor keeps the bars readable when the plot has been
-// squeezed to nothing; above it they simply take the plot's height.
-//
-// The gutter is small and there is one of them. It was `$padding-xl` before the
-// run and `$padding-lg` between each, which put the levels at the far side of
-// the panel from the curve they are read against; what tells the reduction from
-// the levels is its own wider bar, which says it where it is read rather than by
-// spending a third of the width saying it.
 .transfer-readout {
     display: grid;
     grid-auto-flow: column;
@@ -853,17 +601,10 @@
     font-variant-numeric: tabular-nums;
 }
 
-// A grouping and not a box, exactly as a `.form-field` is: its three parts are
-// the run's own grid items, which is the whole reason every label, bar and
-// figure stands on one line with its neighbours'.
 .transfer-level-group {
     display: contents;
 }
 
-// The unit, once, at the end of the figures. On their row and not centred in a
-// column of its own: it is read as the last word of the line of readings, which
-// is what makes it belong to all of them rather than to the meter it happens to
-// stand nearest.
 .transfer-readout-unit {
     grid-row: 3;
     align-self: end;
@@ -871,28 +612,10 @@
     color: $hint-color;
 }
 
-// Wide enough to be read from where a mixer is actually sat, which the 4px the
-// channel meters use is not: those are read as a wall, this one is read on its
-// own.
 .transfer-level-prominent {
     width: 0.85rem;
     border-radius: $border-radius-sm;
 
-    // **One colour, the whole way up, and not the meter's three bands.**
-    //
-    // Those bands mean *comfortable*, *getting loud* and *clipping*: they are a
-    // statement about a level against full scale, placed where the headroom
-    // setting says (see `meter_stops`). Gain reduction is not a level against
-    // full scale — it is how far the plugin is pulling one down — so banded, the
-    // ladder read as though a little reduction were safe and a lot were a fault,
-    // which is a reading of a signal that is not there. It also moved with a
-    // setting that has nothing to do with it.
-    //
-    // Red because that is what reduction is drawn in on every desk that draws
-    // it, and because the one thing this bar *does* mean is "the plugin is
-    // acting" — which is the same red the meters spend on the level that means
-    // something is happening. The rungs stay: it is the same ladder, read the
-    // same way, and only the ink is flat.
     &::before {
         background-image: none;
         background-color: $meter-over-color;
@@ -903,14 +626,6 @@
     color: $hint-color;
 }
 
-// Room for `-77.6` and no more. **Reserved rather than fitted**, so a column
-// cannot change width as its reading swings between `0.0` and `-12.3` — which
-// would be the plot beside it resizing while the music plays.
-//
-// It was `4.3rem`, which is what `-77.6 dB` asks for, and that reservation is
-// what ruled the run: a bar is a tenth of an inch wide and every one of them was
-// held four times its own width apart by the figure underneath. The unit is said
-// once at the end of the row now; see `fmt_db`.
 .transfer-readout-value {
     min-width: 2.9rem;
     text-align: center;
@@ -939,9 +654,6 @@
         grid-template-columns: 1fr;
     }
 
-    // Too narrow for the plot to keep a column to itself, so it takes the whole
-    // width and the meters fall in underneath it, still in the same order, and
-    // still with the reduction leading them.
     .transfer {
         grid-template-columns: minmax(0, 1fr);
         row-gap: $padding;
@@ -952,18 +664,12 @@
         align-self: center;
     }
 
-    // Under the plot now rather than beside it, so the gutter that held it off
-    // the plot's right edge is a gutter to nothing.
     .transfer-readout {
         margin-left: 0;
         justify-self: center;
     }
 }
 
-// A drop that would *copy* rather than move. The gap is already saying where,
-// and the cursor is already saying which; this says it a third time, where the
-// eye actually is. Neutral rather than a third colour of its own: which side of
-// the fader a gap is stays the thing its tint means.
 .plugin-chains.dragging .plugin-drop-zone.target.copying {
     outline-style: solid;
     outline-color: $primary-color;

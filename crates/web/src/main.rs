@@ -99,18 +99,10 @@ enum Changed {
 impl Changed {
     fn of(event: &api::StateEvent) -> Self {
         match event {
-            // Everything was just dropped, or everything has just been stated.
-            // `SessionStated` is here rather than beside `SessionJoined`: nothing
-            // was woken for the rows that arrived under the join, so this is the
-            // one announcement all of them get.
             api::StateEvent::Connected
             | api::StateEvent::Started
             | api::StateEvent::SessionStated => Changed::Everything,
             api::StateEvent::PortUpdated(e) => Changed::Port(Change::One(e.port_id)),
-            // A recording is drawn only through the takes that play it, so what
-            // wakes for one is the lanes. `Change::All` because a recording
-            // names no lane: after a cut two takes play one, and a copy may put
-            // those two on different lanes.
             api::StateEvent::RecordingUpdated(_) | api::StateEvent::RecordingRemoved(_) => {
                 Changed::Track(Change::All)
             }
@@ -121,15 +113,10 @@ impl Changed {
             api::StateEvent::BusConfigUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
             api::StateEvent::BusInputUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
             api::StateEvent::BusOutputUpdated(e) => Changed::Bus(Change::One(e.bus_id)),
-            // Held on the source, so that is what changed. The destination
-            // draws nothing of its own from a direct out — the matrix reads the
-            // route off the source's row.
             api::StateEvent::PortOutputUpdated(e) => Changed::Port(Change::One(e.from_port)),
             api::StateEvent::DcaUpdated(e) => Changed::Dca(Change::One(e.dca_id)),
             api::StateEvent::DcaRemoved(e) => Changed::Dca(Change::One(e.dca_id)),
             api::StateEvent::DcaConfigUpdated(e) => Changed::Dca(Change::One(e.dca_id)),
-            // Membership is drawn by the DCA's own strip and by the strip it
-            // names; the latter reads it out of the DCA, so one topic covers it.
             api::StateEvent::DcaAssigned(e) => Changed::Dca(Change::One(e.dca_id)),
             api::StateEvent::PortsOrdered(..)
             | api::StateEvent::BusesOrdered(..)
@@ -159,8 +146,6 @@ impl Changed {
             api::StateEvent::TimingsUpdated(..)
             | api::StateEvent::TimingsHistory(..)
             | api::StateEvent::TimingsWindows(..)
-            // The same reading broken down by device, arriving on the same tick
-            // and drawn by the same panel, so it wakes the same watchers.
             | api::StateEvent::DevicesHealthUpdated(..) => Changed::Timings,
             api::StateEvent::TrackUpdated(e) => Changed::Track(Change::One(e.track_id)),
             api::StateEvent::TrackRemoved(e) => Changed::Track(Change::One(e.track_id)),
@@ -200,9 +185,6 @@ impl Changed {
             Changed::Plugins(change) => global.plugins_changed(change),
             Changed::Graph => global.graph_changed(),
             Changed::Sessions => global.sessions_changed(),
-            // A join drops everything the last session was showing and states the
-            // new one's behind it, so what moved is exactly what is not about to be
-            // announced: a key the new session never stored has no event of its own.
             Changed::Joined => {
                 global.sessions_changed();
                 global.config_changed(Change::All);
@@ -330,9 +312,6 @@ impl App {
                     .get(&api::TracksConfig::KEY)
                     .and_then(api::TracksConfig::decode)
                     .unwrap_or_default(),
-                // A row that is not there is somebody who has never been told
-                // anything, which is exactly what the default says; see
-                // `api::TutorialConfig`.
                 configs
                     .get(&TutorialConfig::KEY)
                     .and_then(TutorialConfig::decode)
@@ -340,10 +319,6 @@ impl App {
             )
         };
 
-        // The desk itself, which is the session's as much as the arrangement is.
-        // Applied here rather than by whoever changed it: a change made on
-        // another screen arrives as a stored row like any other, and this is the
-        // one door every one of them comes through.
         let theme = self
             .global
             .session_configs()
@@ -356,17 +331,11 @@ impl App {
             theme::apply(theme.theme);
         }
 
-        // Which strips are on show is one person's view of a mixer everyone is
-        // sharing, so it is the one of the three kept per session. Assembled
-        // from a row per mixer rather than decoded from one payload: a mixer
-        // this build cannot read costs that mixer and not the rest of them.
         let mix =
             MixConfigs::from_rows(self.global.session_configs().borrow().iter().filter_map(
                 |(key, payload)| Some((api::mix_of(key)?, MixConfigs::decode(payload)?)),
             ));
 
-        // A row per surface, scanned through the same door and refused the same
-        // way: one surface this build cannot read costs that surface alone.
         let surfaces =
             SurfaceConfigs::from_rows(self.global.session_configs().borrow().iter().filter_map(
                 |(key, payload)| Some((api::surface_of(key)?, SurfaceConfigs::decode(payload)?)),
@@ -459,11 +428,6 @@ impl Component for App {
     type Properties = ();
 
     fn create(ctx: &Context<Self>) -> Self {
-        // A self-describing format, because a configuration value is dynamic:
-        // decoding a `musli::value::Value` asks the decoder what it is looking at.
-        // Negotiated before either side writes anything, so it is what the whole
-        // connection speaks. Descriptive unless the address asks for JSON, which is
-        // there to be read by eye; see `crate::query`.
         let service = ws::connect(ws::Connect::location("ws"))
             .format(crate::query::format())
             .on_error(ctx.link().callback(Msg::WebSocketError))
@@ -489,16 +453,10 @@ impl Component for App {
 
         let link = ctx.link();
 
-        // Made before the model, which holds it: a mutation reports its own
-        // failure rather than handing the plumbing back to whoever asked.
         let errors = ErrorSink::new(link.callback(Msg::Error));
 
         let global = Global::new(errors.clone());
 
-        // A change this client made is never reported back to it, so a local
-        // write announces itself on this topic instead. Without it the settings
-        // decoded here would only ever move on somebody else's edit, and the
-        // surface that made the change would be the one place it did not reach.
         let config = global.on_config(link.callback(|_| Msg::ConfigChanged));
         let midi_learn = global.on_midi_learn(link.callback(|()| Msg::MidiLearnChanged));
 
@@ -578,10 +536,6 @@ impl Component for App {
                     self.stated = false;
                 }
 
-                // A channel belongs to one connection, so it is asked for as soon as
-                // there is one and let go the moment there is not. Requests made
-                // before it opens are attributed to nobody, which is the safe
-                // direction: they are reported back like anyone else's.
                 if self.open {
                     self.open_channel = self
                         .service
@@ -600,9 +554,6 @@ impl Component for App {
                 true
             }
             Msg::ChannelOpen(Ok(channel)) => {
-                // Carried in the model rather than kept here, because the model
-                // is what every component already holds and requests are about
-                // to be made through it.
                 self.global.set_channel(channel);
                 true
             }
@@ -611,10 +562,6 @@ impl Component for App {
                 true
             }
             Msg::StateUpdate(Ok(packet)) => {
-                // A change this client asked for is one it already made for itself,
-                // and the server stamps its reports with the channel that caused
-                // them. Dropping our own stops a report in flight from being applied
-                // over the top of the change.
                 let channel = self.global.channel();
 
                 if channel != ws::ChannelId::NONE && packet.channel() == channel {
@@ -629,15 +576,8 @@ impl Component for App {
                     }
                 };
 
-                // Whether this component's own state moved, as opposed to the
-                // model's: the model announces on topics, but the settings decoded
-                // here, the session and the open windows are handed down as props
-                // and context and nothing else announces them.
                 let mut redraw = false;
 
-                // Decided before the event is consumed below, and emitted after
-                // it has been applied, so a component woken by it reads a model
-                // that already holds the change.
                 let changed = Changed::of(&event);
 
                 match event {
@@ -653,23 +593,13 @@ impl Component for App {
                         self.global.graph_ports().borrow_mut().clear();
                         self.global.foreign_links().borrow_mut().clear();
                         self.global.plugins().borrow_mut().clear();
-                        // Hosts are re-announced after a reconnect, so windows must
-                        // not point at the previous graph. The whole set goes; the
-                        // layout is re-announced and puts them back.
                         self.open_windows = Rc::new(BTreeSet::new());
                         self.started = false;
                         self.stated = false;
                         redraw = true;
 
-                        // Nothing about a session is sent until one is asked
-                        // for, so this is what makes the surface appear at all,
-                        // on a first connect and on every reconnect alike.
                         self.join(self.session);
                     }
-                    // Half of the answer each, and neither is worth anything without
-                    // the other; see `App::ready`. Everything arriving before the
-                    // second was applied without waking anybody, so whichever
-                    // completes the pair puts the surface up.
                     api::StateEvent::Started => {
                         self.started = true;
                         redraw = true;
@@ -697,30 +627,19 @@ impl Component for App {
                     api::StateEvent::PortRemoved(api::PortRemovedEvent { port_id }) => {
                         self.global.ports().borrow_mut().remove(&port_id);
 
-                        // The server cascades a removed port out of every bus it
-                        // was routed through and sends no event per link, so the
-                        // same cascade happens here.
                         for bus in self.global.buses().borrow_mut().values_mut() {
                             bus.inputs.remove(&port_id);
                             bus.outputs.remove(&port_id);
                         }
 
-                        // And out of every direct out naming it, on both sides:
-                        // the ones leaving it went with the port itself, and
-                        // these are the ones aimed at it.
                         for port in self.global.ports().borrow_mut().values_mut() {
                             port.outputs.remove(&port_id);
                         }
 
-                        // The same cascade, for the same reason: a port that has
-                        // gone is under no DCA, and no event says so per DCA.
                         for dca in self.global.dcas().borrow_mut().values_mut() {
                             dca.targets.remove(&api::DcaTarget::Port { id: port_id });
                         }
 
-                        // A mixer given over to this port's routes shows a strip that
-                        // is not there; see `close_sends`. Both directions and both
-                        // sides, since nothing here knows which of the four it was.
                         for direction in [api::Direction::Input, api::Direction::Output] {
                             for flow in [Flow::Receives, Flow::Sends] {
                                 let key = StripKey::Port(direction, port_id);
@@ -756,10 +675,6 @@ impl Component for App {
                             Entry::Occupied(e) => {
                                 let port = e.into_mut();
 
-                                // Control state is restated in bulk on every knob
-                                // change anywhere, so most of what arrives already
-                                // matches and rendering would fight the control being
-                                // turned.
                                 if port.direction == direction
                                     && port.order == order
                                     && port.kind == kind
@@ -793,10 +708,6 @@ impl Component for App {
                                 moved
                             }
                             Entry::Vacant(e) => {
-                                // Name, channel and colours follow as their own
-                                // events, so a fresh port starts at its defaults. The
-                                // signal is read here and nowhere else, being fixed
-                                // when the port is made.
                                 e.insert(Port {
                                     direction,
                                     id: port_id,
@@ -815,25 +726,16 @@ impl Component for App {
                                     solo_safe,
                                     record,
                                     fader: Fader { gain, mute, solo },
-                                    // All of these follow as their own events,
-                                    // exactly as the name and colours do: a
-                                    // direct out is a link of its own, and the
-                                    // flags and the MIDI setting are keyed.
                                     desktop: false,
                                     device: false,
                                     midi: api::MidiMeter::Auto,
                                     outputs: HashMap::new(),
                                 });
 
-                                // Inserting sorts, having just put one in.
                                 false
                             }
                         };
 
-                        // A port stating a new place has to be put in it. The
-                        // collection is read in order and nothing downstream
-                        // sorts again, so an order set and left unsorted is a
-                        // strip that stays where it was.
                         if moved {
                             ports.sort();
                         }
@@ -883,18 +785,12 @@ impl Component for App {
                                 moved
                             }
                             Entry::Vacant(e) => {
-                                // Name, colours, `desktop` and the MIDI meter
-                                // setting follow as their own events: every one
-                                // of them is a keyed setting.
                                 e.insert(state::Bus {
                                     id: bus_id,
                                     order,
                                     name: String::new(),
                                     style: api::Style::default(),
                                     kind,
-                                    // Read here and nowhere else: fixed when the
-                                    // bus was made, so the arm above neither
-                                    // compares nor re-assigns it.
                                     signal,
                                     meter,
                                     analyze,
@@ -912,13 +808,10 @@ impl Component for App {
                             }
                         };
 
-                        // See `PortUpdated`.
                         if moved {
                             buses.sort();
                         }
                     }
-                    // Configuration arrives keyed, so a value added later needs
-                    // no new arm, only a `ConfigField` and somewhere to put it.
                     api::StateEvent::PortConfigUpdated(api::PortConfigUpdatedEvent {
                         port_id,
                         key,
@@ -951,17 +844,12 @@ impl Component for App {
                     }
                     api::StateEvent::BusRemoved(api::BusRemovedEvent { bus_id }) => {
                         _ = self.global.buses().borrow_mut().remove(&bus_id).is_some();
-                        // A bus that has gone is under nothing.
                         for dca in self.global.dcas().borrow_mut().values_mut() {
                             dca.targets.remove(&api::DcaTarget::Bus { id: bus_id });
                         }
                         let host = api::ChainHost::Bus { id: bus_id };
                         self.global.plugins().borrow_mut().remove_host(host);
                         redraw |= self.close_plugin_window(host);
-                        // Both ways round: a bus that is gone has neither the
-                        // sends feeding it nor the outputs it fed, and a mixer
-                        // left showing either is a stored row that comes back on
-                        // the next join naming a bus that is not there.
                         for flow in [Flow::Receives, Flow::Sends] {
                             let feeding = Feeding::Routes(StripKey::Bus(bus_id), flow);
                             redraw |= self.close_sends(ctx, feeding);
@@ -981,9 +869,6 @@ impl Component for App {
                             Entry::Occupied(e) => {
                                 let d = e.into_mut();
 
-                                // Re-stated in bulk on every knob change
-                                // anywhere, exactly as a port and a bus are; see
-                                // `PortUpdated`.
                                 if d.order == order
                                     && d.solo_safe == solo_safe
                                     && d.fader == (Fader { gain, mute, solo })
@@ -999,8 +884,6 @@ impl Component for App {
                                 moved
                             }
                             Entry::Vacant(e) => {
-                                // Name and colours follow as their own events,
-                                // and membership as its own too.
                                 e.insert(state::Dca {
                                     id: dca_id,
                                     order,
@@ -1016,7 +899,6 @@ impl Component for App {
                             }
                         };
 
-                        // See `PortUpdated`.
                         if moved {
                             dcas.sort();
                         }
@@ -1085,8 +967,6 @@ impl Component for App {
                         in_chain,
                         taps,
                     }) => {
-                        // See `PortUpdated`: every chain is repeated in the
-                        // bulk re-state, so most of these change nothing.
                         if !self.global.plugins().borrow_mut().update(
                             host,
                             state::Plugin {
@@ -1110,9 +990,6 @@ impl Component for App {
                             return false;
                         }
 
-                        // An effect is a window, so an effect that is gone is a
-                        // window showing controls for nothing. Closed by whoever
-                        // noticed, exactly as a removed host's chain is.
                         redraw |= self.close_plugin(host, id);
                     }
                     api::StateEvent::ConfigUpdated(api::ConfigUpdatedEvent {
@@ -1120,9 +997,6 @@ impl Component for App {
                         value,
                         scope,
                     }) => {
-                        // Kept apart so that leaving a session can drop
-                        // everything it was showing without having to know
-                        // which of the settings were its.
                         match scope {
                             api::ConfigScope::Global => {
                                 self.global.configs().borrow_mut().insert(key, value);
@@ -1135,17 +1009,8 @@ impl Component for App {
                             }
                         }
 
-                        // Read back out of the store rather than off the event, so a
-                        // change from elsewhere and one made here land by the same
-                        // door; see `reload_configs`. The answer is kept: the topic
-                        // below comes back as `Msg::ConfigChanged` and by then finds
-                        // nothing moved, so dropping it here renders nothing.
                         redraw |= self.reload_configs();
                     }
-                    // Gone rather than changed. Taken out of the same store it
-                    // would have been put into, and read back the same way, so a
-                    // removal reaches every decoded copy by the door a write
-                    // does.
                     api::StateEvent::ConfigRemoved(api::ConfigRemovedEvent { key, scope }) => {
                         let removed = match scope {
                             api::ConfigScope::Global => {
@@ -1166,8 +1031,6 @@ impl Component for App {
                         redraw |= self.reload_configs();
                     }
                     api::StateEvent::SessionUpdated(api::SessionUpdatedEvent { session_id }) => {
-                        // Its name and colours follow as their own events, so a
-                        // session starts out as nothing but its identifier.
                         self.global
                             .sessions()
                             .borrow_mut()
@@ -1197,66 +1060,15 @@ impl Component for App {
                             .remove(&session_id);
                     }
                     api::StateEvent::SessionJoined(api::SessionJoinedEvent { session_id }) => {
-                        // Everything this session is showing arrives between here and
-                        // the `SessionStated` that closes the join, one row at a
-                        // time. Nothing is woken for any of it: drawing an
-                        // arrangement as it is assembled is a stutter.
                         self.stated = false;
 
-                        // A join that does not move the session is a
-                        // *confirmation*, not a change. One is asked for on
-                        // every connect and every reconnect (that is what
-                        // makes the surface appear at all), and it lands some
-                        // way behind the first render, so throwing the view away
-                        // here would throw away whatever has been done to the
-                        // surface in between. It was: pressing the mixer's
-                        // pencil in that window unpressed itself a moment later,
-                        // and the browser tests, which press it the instant the
-                        // surface is up, failed in a different subset each run.
-                        //
-                        // Nothing has to be put back for a session already
-                        // joined, either: a reconnect has cleared the settings
-                        // above already, and each of them arrives again behind
-                        // this and reloads itself (see `ConfigUpdated`).
                         if self.session != session_id {
-                            // Everything the new session is showing arrives
-                            // right behind this, so what the last one was
-                            // showing goes now: a setting the new session never
-                            // stored has to read as its default rather than as
-                            // what was there.
                             self.global.session_configs().borrow_mut().clear();
 
-                            // Read back against the now-empty set rather than
-                            // restated one field at a time: whatever is decoded
-                            // from a session-scoped setting goes to its default
-                            // by the same door every other change to it arrives
-                            // through, and a setting added later is covered
-                            // without this arm being remembered.
                             _ = self.reload_configs();
 
-                            // A lock names a view, and a view id only means
-                            // anything within the session that numbered it:
-                            // kept, it would arm whichever mixer of the new
-                            // session happened to take the same number. It is
-                            // the one thing about a mixer that is not stored, so
-                            // it is the one thing this has to say; the rest went
-                            // with the settings above.
                             self.editing = Rc::new(BTreeSet::new());
 
-                            // Which windows are open is the session's too, and
-                            // for a sharper reason than the lock: kept, it is
-                            // the *previous* session's answer, and the window
-                            // manager reads a window missing from it as one that
-                            // has just been closed. The arrangement arriving for
-                            // the new session then puts a window up and this
-                            // immediately closes it again — which is what made a
-                            // session forget what it was showing after having
-                            // been left once.
-                            //
-                            // Emptied rather than guessed at: the manager
-                            // publishes what it holds the moment it has read the
-                            // new session's rows, so this is only ever blank for
-                            // the instant between.
                             self.open_windows = Rc::new(BTreeSet::new());
                             self.shown = None;
                             self.config_target = None;
@@ -1266,12 +1078,6 @@ impl Component for App {
                             session::store(session_id);
                         }
 
-                        // The session is a prop of the window manager and of the
-                        // toolbar, and moving it is the whole of what puts
-                        // the surface back: without a render here the manager is
-                        // never told it has changed session, so a session that
-                        // has never been arranged goes on showing the last one's
-                        // windows.
                         redraw = true;
                     }
                     api::StateEvent::SessionsPresence(api::SessionsPresenceEvent { counts }) => {
@@ -1308,8 +1114,6 @@ impl Component for App {
                             channels,
                         };
 
-                        // See `PortUpdated`: the bulk re-state repeats every
-                        // route on every knob change.
                         if bus.inputs.get(&from_port) == Some(&input) {
                             return false;
                         }
@@ -1350,8 +1154,6 @@ impl Component for App {
                             insertion,
                         };
 
-                        // See `PortUpdated`: the bulk re-state repeats every
-                        // direct out on every knob change anywhere.
                         if port.outputs.get(&to_port) == Some(&output) {
                             return false;
                         }
@@ -1388,11 +1190,6 @@ impl Component for App {
                         max,
                         health,
                     }) => {
-                        // The live reading only. What joins the history is what
-                        // the server says it stored, which arrives separately:
-                        // this tick and the audio thread's are two one-second
-                        // clocks that drift, so appending whatever was last
-                        // measured stored some windows twice and missed others.
                         *self.global.timings().borrow_mut() = GlobalTimings {
                             sum,
                             sum_squares,
@@ -1403,17 +1200,12 @@ impl Component for App {
                         };
                     }
                     api::StateEvent::DevicesHealthUpdated(api::DevicesHealthEvent { devices }) => {
-                        // Sent whole and only when it changes, so it is stored
-                        // whole rather than merged: what is not in it is a
-                        // device that is no longer open.
                         *self.global.device_health().borrow_mut() = devices;
                     }
                     api::StateEvent::TimingsHistory(api::TimingsHistoryEvent {
                         first,
                         samples,
                     }) => {
-                        // Sent once, on connect. Everything after it arrives as
-                        // windows to append.
                         self.global.set_timings_history(first, samples);
                     }
                     api::StateEvent::TimingsWindows(api::TimingsWindowsEvent {
@@ -1456,11 +1248,6 @@ impl Component for App {
                             Entry::Occupied(e) => {
                                 let t = e.into_mut();
 
-                                // The playback fader is restated in bulk on every
-                                // knob change anywhere, so most of what arrives
-                                // here already matches; redrawing for it would
-                                // fight whichever control is being turned. Same
-                                // guard, same reason, as `PortUpdated`.
                                 if t.order == order
                                     && t.target == target
                                     && t.insertion == insertion
@@ -1490,13 +1277,9 @@ impl Component for App {
                                 moved
                             }
                             Entry::Vacant(e) => {
-                                // Name and colours follow as their own events,
-                                // and the takes as theirs.
                                 e.insert(state::Track {
                                     id: track_id,
                                     order,
-                                    // Name, colours and height follow as their
-                                    // own config events.
                                     name: String::new(),
                                     style: api::Style::default(),
                                     height: 0,
@@ -1516,8 +1299,6 @@ impl Component for App {
                             }
                         };
 
-                        // See `PortUpdated`: a lane stating a new place has to
-                        // be put in it, or the window draws it where it was.
                         if moved {
                             tracks.sort();
                         }
@@ -1538,8 +1319,6 @@ impl Component for App {
                         }
                     }
                     api::StateEvent::TrackRemoved(api::TrackRemovedEvent { track_id }) => {
-                        // The takes go with it: they are held inside the lane,
-                        // so there is nothing left over to tidy.
                         self.global.tracks().borrow_mut().remove(&track_id);
                     }
                     api::StateEvent::TracksOrdered(api::TracksOrderedEvent { orders }) => {
@@ -1577,22 +1356,12 @@ impl Component for App {
                             parts,
                         };
 
-                        // A take that is still being written restates its length
-                        // several times a second. Redrawing the whole window for
-                        // one that has not actually moved is the same waste the
-                        // fader guard above avoids.
                         if track.snippets.get(&snippet_id) == Some(&snippet) {
                             return false;
                         }
 
                         track.snippets.insert(snippet_id, snippet);
 
-                        // **A take is in one lane, so arriving in this one is
-                        // leaving every other.** A move across lanes is one
-                        // event carrying where it ended up; without this the
-                        // take is inserted here and left behind there, and the
-                        // browser that did not make the move draws it twice —
-                        // in both lanes, playing in both, until a reload.
                         for track in tracks.values_mut() {
                             if track.id != track_id {
                                 track.snippets.remove(&snippet_id);
@@ -1630,10 +1399,6 @@ impl Component for App {
                             frames,
                         };
 
-                        // A recording being written restates its length four
-                        // times a second, so a restatement that changed nothing
-                        // must not redraw — the same guard the take beside it
-                        // has, and for the same reason.
                         let mut recordings = self.global.recordings().borrow_mut();
 
                         if recordings.get(&recording_id) == Some(&recording) {
@@ -1661,11 +1426,6 @@ impl Component for App {
                     }) => {
                         let mut current = self.global.transport().borrow_mut();
 
-                        // The position is *not* taken from here. It arrives with
-                        // the meters sixty times a second, and this event is
-                        // rare; letting a stale one write it back would jump the
-                        // playhead backwards every time the transport was
-                        // reported.
                         let position = current.transport.position;
 
                         current.transport = transport;
@@ -1696,10 +1456,6 @@ impl Component for App {
                     api::StateEvent::GraphLinkRemoved(api::GraphLinkRemovedEvent { id }) => {
                         self.global.graph_links().borrow_mut().remove(&id);
                     }
-                    // The graph is the server's observation of PipeWire, so it
-                    // is stored exactly as it arrives. A node always precedes
-                    // its ports and outlives them, which is what lets anything
-                    // drawing a port look its node up unconditionally.
                     api::StateEvent::GraphNodeUpdated(node) => {
                         self.global.graph_nodes().borrow_mut().insert(node.id, node);
                     }
@@ -1713,9 +1469,6 @@ impl Component for App {
                         self.global.graph_ports().borrow_mut().remove(&id);
                     }
                     api::StateEvent::ForeignLinksUpdated(api::ForeignLinksEvent { links }) => {
-                        // Keyed as a cell is keyed, since that is the only
-                        // question asked of them: the set arrives whole, so it
-                        // is rebuilt rather than merged.
                         *self.global.foreign_links().borrow_mut() = links
                             .into_iter()
                             .map(|fl| ((fl.port, fl.channel, fl.peer), fl.id))
@@ -1723,16 +1476,10 @@ impl Component for App {
                     }
                 }
 
-                // The model has been changed above; this is what wakes whoever
-                // reads the part of it that moved. Nothing is woken before the
-                // server has finished stating everything.
-
                 if self.ready() {
                     changed.emit(&self.global);
                 }
 
-                // Rendering the model is a listener's business; this component's
-                // own state is nobody else's, so it says here when it moved.
                 redraw
             }
             Msg::OutputSamples(Err(error)) => {
@@ -1759,16 +1506,6 @@ impl Component for App {
                     borrow.replace_plugins(&plugins);
                 }
 
-                // The playhead rides the meter frame, so it is written straight
-                // into the model without waking the transport topic: whatever
-                // draws it is already being re-rendered at frame rate by the
-                // meters beside it, and a topic firing sixty times a second
-                // would be every listener redrawing for a number it is reading
-                // anyway.
-                //
-                // Absorbed rather than assigned, because this is the one channel
-                // that carries no attribution and so cannot be dropped by the
-                // browser that caused it; see `GlobalTransport::seeking`.
                 self.global.transport().borrow_mut().absorb(transport);
 
                 if self.ready() {
@@ -1852,8 +1589,6 @@ impl Component for App {
                             open.insert(id);
                         }
                     }
-                    // A press that names what to look at has asked to see it, so
-                    // it opens the window rather than toggling one shut.
                     Press::Show
                     | Press::ShowConfig(_)
                     | Press::ShowSession(_)
@@ -1864,8 +1599,6 @@ impl Component for App {
                     Press::Close => {
                         open.remove(&id);
                     }
-                    // One window becomes another, in the box the first was in.
-                    // The pair is remembered below so the manager can move it.
                     Press::Retarget(to) => {
                         open.remove(&id);
                         open.insert(*to);
@@ -1877,9 +1610,6 @@ impl Component for App {
                     _ => None,
                 };
 
-                // What this press asked to see, which is what gets brought
-                // forward. A press that has just put a window away asked for the
-                // opposite, so it names nothing.
                 self.shown = match &press {
                     Press::Retarget(to) => Some(*to),
                     Press::Close => None,
@@ -1887,23 +1617,14 @@ impl Component for App {
                     _ => Some(id),
                 };
 
-                // Not cleared by the next press elsewhere. There is one edit
-                // window and it stays aimed where it was put; the window manager
-                // writes the same target into the layout, and clearing this on
-                // every other press would have the two disagree for as long as
-                // the window stayed up.
                 if let Press::ShowConfig(target) = &press {
                     self.config_target = Some(*target);
                 }
 
-                // The same, for the same reason: one session window, aimed
-                // where it was last put.
                 if let Press::ShowSession(session_id) = &press {
                     self.session_target = Some(*session_id);
                 }
 
-                // And one settings window, aimed at the device somebody pressed
-                // through to from its readings.
                 if let Press::ShowDevice(device) = &press {
                     self.settings_device = Some(device.clone());
                 }
@@ -1911,9 +1632,6 @@ impl Component for App {
                 self.open_windows = Rc::new(open);
                 self.open_windows_revision = self.open_windows_revision.wrapping_add(1);
 
-                // Stamped with the revision the press bumped, so that pressing
-                // the same object twice is two different answers and the second
-                // press takes you there again.
                 if let Press::Inspect(aim) = &press {
                     self.inspect = Some((aim.clone(), self.open_windows_revision));
                 }
@@ -1929,12 +1647,6 @@ impl Component for App {
                 true
             }
             Msg::ConfigChanged => self.reload_configs(),
-            // Started and stopped by what it is timing, so an arming re-aimed at
-            // another control gets the whole timeout rather than the tail of the
-            // last one's — which is what somebody re-aiming it is asking for.
-            //
-            // Nothing is redrawn here: whoever draws the control is watching the
-            // same topic that woke this.
             Msg::MidiLearnChanged => {
                 let armed = self.global.midi_learn().borrow().is_some();
 
@@ -1946,9 +1658,6 @@ impl Component for App {
 
                 false
             }
-            // The clock is dropped by the write below, which clears the arming
-            // and comes back through `MidiLearnChanged` — so this fires once
-            // however long it is left.
             Msg::MidiLearnLapsed => {
                 if self.global.midi_learn().borrow().is_some() {
                     *self.global.midi_learn().borrow_mut() = None;
@@ -1962,15 +1671,6 @@ impl Component for App {
                     return false;
                 }
 
-                // Only the mixers that actually moved. Kept where the rest of
-                // the application's settings are, so the surface comes back the
-                // way it was left rather than the way it ships; against the
-                // session rather than the machine, since what is on show is one
-                // person's view of a mixer everyone is sharing.
-                //
-                // A row each, so hiding a strip in one mixer writes that mixer.
-                // Written together, every such press restated every tab the
-                // session had and handed all of them to every other screen.
                 for id in mix.ids() {
                     if self.mix.ids().contains(&id) && self.mix.get(id) == mix.get(id) {
                         continue;
@@ -1982,8 +1682,6 @@ impl Component for App {
                     }
                 }
 
-                // A mixer that is gone is a row that is gone. Left behind, it is
-                // read back on the next join and the tab comes back.
                 for id in self.mix.ids() {
                     if !mix.ids().contains(&id) {
                         self.global
@@ -2014,9 +1712,6 @@ impl Component for App {
                     return false;
                 }
 
-                // Only the surfaces that actually moved, a row each, exactly as
-                // the mixers above: moving one cell writes that surface and
-                // hands that surface to the other screens.
                 for id in surfaces.ids() {
                     if self.surfaces.ids().contains(&id)
                         && self.surfaces.get(id) == surfaces.get(id)
@@ -2030,8 +1725,6 @@ impl Component for App {
                     }
                 }
 
-                // A surface that is gone is a row that is gone; left behind, it
-                // is read back on the next join and the window comes back.
                 for id in self.surfaces.ids() {
                     if !surfaces.ids().contains(&id) {
                         self.global
@@ -2070,9 +1763,6 @@ impl Component for App {
                     return false;
                 }
 
-                // Remembered here rather than when the server answers, so a
-                // reload lands where you asked to be even if the answer has not
-                // arrived yet. What is actually shown still waits for it.
                 session::store(session_id);
                 self.join(session_id);
                 false
@@ -2080,8 +1770,6 @@ impl Component for App {
         }
     }
 
-    // Nothing here reaches for the link: every callback this hands down was made
-    // once, in `create`. See the fields it is kept in for why that matters.
     fn view(&self, _: &Context<Self>) -> Html {
         let ready = self.ready();
 
@@ -2299,14 +1987,9 @@ fn Toolbar(props: &ToolbarProps) -> Html {
     let l10n = use_context::<L10n>().expect("Expected l10n in context");
     let global = use_context::<Global>().expect("Expected global in context");
 
-    // The toolbar reads the DSP load and the clock it is judged against.
-    // Autostart is no longer shown here, and the session picker beside it
-    // watches the sessions itself.
     use_changes(|on| global.on_timings(on));
     use_changes(|on| global.on_clock(on));
 
-    // Whether the error detail popover is open. Starts closed on every new error:
-    // an error is worth showing, not worth interrupting for.
     let open = use_state(|| false);
     let anchor = use_node_ref();
 
@@ -2320,7 +2003,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         Callback::from(move |()| open.set(false))
     };
 
-    // Dismissing the error takes the popover with it.
     let on_clear = {
         let open = open.clone();
         let onclearerror = props.onclearerror.clone();
@@ -2331,44 +2013,13 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         })
     };
 
-    // Everything livemix shows is a window, so everything it shows is opened
-    // from here — as **one menu**, not as a row of glyphs.
-    //
-    // A row of icons is read at a glance for as long as it is short. Nine of
-    // them is not a row, it is a bar that has to be learned: each picture is the
-    // only thing saying what it opens, so the only way to find out is to hover
-    // every one of them in turn, and the readings beside it — the clock, the
-    // load, the transport — are crowded out by a set that has nothing to do with
-    // them. A menu says it in words, keeps the same pictures beside those words,
-    // groups them by what they are about, and costs the bar one button.
     let windows = use_context::<OpenWindows>().expect("Expected open windows in context");
 
     let windows_open = use_state(|| false);
     let windows_anchor = use_node_ref();
 
-    // **Which of the menu's two faces is showing.** A mixer and a surface are
-    // things somebody *made*, so the row naming each is a way in to the run of
-    // them rather than a press that makes another; everything else in the menu
-    // is one window and opens straight away.
-    //
-    // The body swaps in place rather than opening a second popover beside the
-    // first. One menu is one backdrop, one Escape and one arrow walk — all three
-    // of which `ui::ContextMenu` already keeps — where two stacked popovers are
-    // two of each, and nothing else in the application nests one menu in
-    // another. Reset whenever the menu is put away: a menu that came back on the
-    // page it was left on is one that opens somewhere different depending on
-    // what was done last.
     let pane = use_state(|| Pane::Root);
 
-    // **What a copy leaves behind to look at**, which is nothing at all: it
-    // writes a row into a session this browser is not looking through, so the
-    // only thing that can say it happened is the row that was pressed.
-    //
-    // Held as the pair rather than as the session alone, so that walking into
-    // another thing's run of sessions is a tick that no longer matches anything
-    // rather than a tick left standing beside the wrong name. Put down with the
-    // menu for the reason the pane is, being a fact about a press rather than
-    // about the desk.
     let sent = use_state(|| Option::<(Made, SessionId)>::None);
 
     let on_windows = {
@@ -2395,16 +2046,9 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         })
     };
 
-    // Which removal is armed, and the button it is armed on. **The prompt is
-    // drawn outside the menu** and anchored back into it: `Confirm` is itself a
-    // popover, and one written among the menu's own children would be laid out
-    // by the menu it is asking about. Same shape the tracks window uses for the
-    // bin inside a lane's menu.
     let forget = use_state(|| Option::<Made>::None);
     let forget_anchor = use_node_ref();
 
-    // A press that opens something takes the menu down with it, exactly as
-    // every other row in this menu does.
     let on_show_tutorial = {
         let windows_open = windows_open.clone();
         let onshowtutorial = props.onshowtutorial.clone();
@@ -2415,10 +2059,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         })
     };
 
-    // Both runs are managed here rather than in a mixer's or a surface's own
-    // titlebar, because no mixer and no surface is special and every one of them
-    // can be closed: a button that lived on one would be unreachable from the
-    // one state that most needs it, which is a workspace with none left.
     let mix_view = use_context::<MixView>().expect("Expected mix view in context");
     let surface_view = use_context::<SurfaceView>().expect("Expected surface view in context");
 
@@ -2444,37 +2084,23 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         })
     };
 
-    // **Taking one off this session**, which is the last step of a move as much
-    // as it is the whole of an unmaking: a mixer that has gone somewhere else
-    // and one that has gone for good leave by the same door, and the only
-    // difference between them is whether anything was written down first.
     let unmake = {
         let windows = windows.clone();
         let mix_view = mix_view.clone();
         let surface_view = surface_view.clone();
 
-        Callback::from(move |made: Made| {
-            // Closed first, then unmade, which is the order
-            // `WindowManager::prune` needs: it forgets a *closed* window whose
-            // subject has gone, and says nothing about one still on screen — so
-            // a panel drawing a mixer that no longer exists is what the removal
-            // has to take away first.
-            match made {
-                Made::Mix(id) => {
-                    windows.close(WindowKind::Mix(id));
-                    mix_view.remove_view(id);
-                }
-                Made::Surface(id) => {
-                    windows.close(WindowKind::Surface(id));
-                    surface_view.remove_surface(id);
-                }
+        Callback::from(move |made: Made| match made {
+            Made::Mix(id) => {
+                windows.close(WindowKind::Mix(id));
+                mix_view.remove_view(id);
+            }
+            Made::Surface(id) => {
+                windows.close(WindowKind::Surface(id));
+                surface_view.remove_surface(id);
             }
         })
     };
 
-    // Do it, and stay on the list: unmaking one of several is usually unmaking
-    // two of several, and a menu that put itself away after each would be the
-    // whole walk again for the second.
     let on_forget = {
         let unmake = unmake.clone();
         let forget = forget.clone();
@@ -2493,14 +2119,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         Callback::from(move |()| forget.set(None))
     };
 
-    // One row of the menu: what is opened, said in a word, with the window's own
-    // picture beside it and the whole of what it is a hover away.
-    //
-    // The icon is the window's own, not this row's: the thing you press and the
-    // thing that appears wear the same picture because there is only one answer
-    // to what that picture is. It is the ordinary `.menu-item` every other
-    // menu in the application is built from, so a window is picked here the same
-    // way a buffer size or a session is.
     let window_row = |icon: &'static str,
                       label: &'static str,
                       hint: &'static str,
@@ -2521,15 +2139,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         }
     };
 
-    // Opens; never closes. These are the windows with nowhere else to be asked
-    // for, and more than one of them is a normal thing to want up at once: a
-    // press that put the last one away would be spending the row on undoing
-    // itself. A window is closed from its own titlebar, which is where closing
-    // anything else lives too.
     let window_entry = |id: WindowKind, label: &'static str, hint: &'static str| {
-        // Marked by the window rather than by what it is showing: a links window
-        // narrowed to one port is the links window, so the row is marked and
-        // pressing it widens that window back to the whole side.
         let open = windows.showing(id);
 
         let onclick = {
@@ -2545,18 +2155,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         window_row(id.icon(), label, hint, open, onclick)
     };
 
-    // One thing somebody made, on a row of its own: its colour, its name, the
-    // colour picker and the bin.
-    //
-    // A `<menu-identity>` rather than a `.menu-item`, for the reason the take
-    // menu's is one — what a list of made things is *for* is getting back to one
-    // of them, so the name is the press, and what can be done *to* the name
-    // stands beside it. A `.menu-item` is a `<button>`, and the picker and the
-    // bin cannot go inside one.
-    //
-    // The colour is here as well as on the thing's own edit bar because this is
-    // the one place a *closed* mixer or surface can be reached at all, and
-    // telling one from the next is exactly what the run of them is read for.
     let made_row = |made: Made,
                     color: api::Color,
                     chosen: api::Color,
@@ -2610,13 +2208,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         }
     };
 
-    // Back out of a pane to the one it was reached through. First row rather
-    // than last: it is where a hand that came in one press ago is, and it is the
-    // one row of a pane that is not about the things in it.
-    //
-    // Told where to go rather than always the menu's first face, because the run
-    // of sessions is reached from a run rather than from the root: a Back that
-    // skipped the list a hand had just been walking would be the walk again.
     let back_row = |to: Pane, hint: &'static str| {
         let pane = pane.clone();
         let forget = forget.clone();
@@ -2633,7 +2224,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         )
     };
 
-    // Every mixer there is, open or not, and the one press that makes another.
     let mixers_pane = || {
         let rows = mix_view.listed().into_iter().map(|id| {
             let made = Made::Mix(id);
@@ -2681,8 +2271,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
             )
         });
 
-        // A workspace with no mixer left in it is exactly the state this run has
-        // to be usable from, so it says so rather than showing an empty box.
         let list = if mix_view.listed().is_empty() {
             html! { <menu-note>{l10n.text("mixers-none")}</menu-note> }
         } else {
@@ -2709,11 +2297,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         }
     };
 
-    // The same run for surfaces. Two spellings of one list, and deliberately so:
-    // they are the same *kind* of thing said about two different things, and a
-    // helper generic over both would take a colour, a name, four message keys
-    // and three callbacks to say which — which is the row builder above, and is
-    // where the sharing already is.
     let surfaces_pane = || {
         let rows = surface_view.ids().into_iter().map(|id| {
             let made = Made::Surface(id);
@@ -2787,17 +2370,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         }
     };
 
-    // **Every other session, as somewhere to put this one thing.**
-    //
-    // Two verbs on each row rather than a mode chosen first: *copy* and *move*
-    // are one press apart and differ in exactly one thing — whether it is still
-    // here afterwards — so a pane that had to be told which it was would be a
-    // question asked before the one that matters, which is where.
-    //
-    // The session this browser is looking through is left out. Sending a thing
-    // to where it already is means nothing for a move, and for a copy it is a
-    // duplicate — a different offer, and one the run of made things has no row
-    // for.
     let send_pane = |made: Made| {
         let words = made.words();
 
@@ -2819,10 +2391,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                     AttrValue::from(session.name.clone())
                 };
 
-                // **Nothing is sent that is not stored.** A row this browser
-                // cannot encode is a row it has not got, and every mixer the run
-                // lists has one (`MixView::ensure`); the buttons go dead rather
-                // than sending an empty arrangement over the top of somebody's.
                 let sending = value.clone();
 
                 let onsend = |keep: bool| {
@@ -2840,22 +2408,12 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                         let pane = pane.clone();
                         let sent = sent.clone();
 
-                        // **The answer is waited for, and this is the whole
-                        // reason there is one**: the unmaking of a move happens
-                        // only once the copy exists, so a session removed
-                        // between the press and the write cannot take the
-                        // arrangement with it.
                         let on_landed = Callback::from(move |landed: bool| {
                             if !landed {
                                 return;
                             }
 
                             if keep {
-                                // A copy leaves nothing to see — what it wrote
-                                // is in a session this browser is not looking
-                                // through — so the row says so, and the pane
-                                // stays up because sending one thing to two
-                                // sessions is one press more from here.
                                 sent.set(Some((made, session_id)));
                                 return;
                             }
@@ -2870,18 +2428,10 @@ fn Toolbar(props: &ToolbarProps) -> Html {
 
                 let landed = *sent == Some((made, session_id));
 
-                // Nothing to send is drawn as nothing to press, rather than as
-                // two live buttons that do nothing when they are pressed.
                 let dead = value.is_none().then_some("disabled");
 
                 html! {
                     <menu-identity key={session_id}>
-                        // **Wearing the colour, not merely carrying it.** The
-                        // style sets `--port-color` and `--port-text-color`, and
-                        // a rule has to read them or nothing happens; the mixin
-                        // is what reads them, and it draws glyphs in the text
-                        // colour too -- a control that takes a colour and
-                        // forgets its glyph has an invisible half.
                         <span class="fill session-identity" style={session.style.port_style()}>
                             <Swatch color={session.style.color} label={name.clone()} />
                             <span class="fill">{name.clone()}</span>
@@ -2915,10 +2465,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
             })
             .collect::<Vec<_>>();
 
-        // One session is the ordinary state of a livemix nobody has arranged, so
-        // the pane says where another comes from rather than showing an empty
-        // box: the picker at the other end of the bar is not somewhere a hand
-        // that came in this way would think to look.
         let list = if rows.is_empty() {
             html! { <menu-note>{l10n.text("send-none")}</menu-note> }
         } else {
@@ -2935,10 +2481,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         }
     };
 
-    // A row that leads into a run rather than opening a window. It wears the
-    // window's own picture like every other row, and says so with a caret: what
-    // separates it from the rows around it is that something else happens in the
-    // same box rather than on the desk behind it.
     let run_row = |icon: &'static str, label: &'static str, hint: &'static str, to: Pane| {
         let onclick = {
             let pane = pane.clone();
@@ -2961,8 +2503,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         }
     };
 
-    // What the menu is headed with and what is in it, which is the whole of what
-    // a pane is.
     let (menu_icon, menu_prompt, menu_help, menu_body) = match *pane {
         Pane::Mixers => (
             WindowKind::Mix(FIRST_VIEW).icon(),
@@ -2976,9 +2516,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
             l10n.text("surfaces-hint"),
             surfaces_pane(),
         ),
-        // Headed with what is being sent rather than with the word *Sessions*:
-        // the run is the same run the picker shows, and what tells this reading
-        // of it from that one is the thing in hand.
         Pane::SendTo(made) => (
             made.icon(),
             AttrValue::from(l10n.msg(
@@ -3085,28 +2622,14 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         ("signal-slash", "danger", l10n.text("toolbar-disconnected"))
     };
 
-    // Cycle times and glitch counters are worth a glance, not a permanent row
-    // of numbers across the toolbar. They live behind one indicator, which opens
-    // the window they are reported in: there is more to say about them than a
-    // popover can hold, and it is worth leaving up beside the mixer while
-    // changing what is on it.
     let dsp = props.ready.then(|| {
         let t = global.timings().borrow();
 
-        // Already the count since the last clear; the server keeps it.
         let total = t.health.total();
 
-        // Whether the slowest recent cycle is anywhere near the time a cycle has.
-        // `None` until both the graph and the DSP have reported: no reading is not
-        // the same as a good one, so an unknown load colours the same as a clear
-        // one but explains nothing.
         let load = Load::new(&t, &global.clock().borrow());
         let band = load.map(Load::band);
 
-        // A DSP that cannot finish inside a cycle is the worst thing this bar can
-        // report, worse than the glitches it causes, because it is the reason for
-        // them and the thing that can be acted on. So it owns the colour, and the
-        // tooltip says what it means rather than leaving red to be guessed at.
         let (color, title) = match (band, total) {
             (Some(Band::Over), _) => {
                 let load = load.expect("a band implies a load");
@@ -3140,17 +2663,11 @@ fn Toolbar(props: &ToolbarProps) -> Html {
             _ => ("text-success", l10n.text("toolbar-dsp-open")),
         };
 
-        // Toggled, not shown: this indicator *stands for* the window rather than
-        // naming something to look at, so pressing it again is asking for it to
-        // go away. See the window buttons above, which open and never close.
         let ondsp = {
             let windows = windows.clone();
             Callback::from(move |_: MouseEvent| windows.toggle_window(WindowKind::Dsp))
         };
 
-        // The glitch count is the one thing worth surfacing without opening
-        // anything, and only when there is something to report: a glitch has to be
-        // noticeable from across the room, a clean run needs no number at all.
         html! {
             <span
                 class={classes!("toolbar-item", "clickable", color)}
@@ -3167,7 +2684,6 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         }
     });
 
-    // What the learn picker hangs off, which is the toolbar's own mark.
     html! {
         <toolbar>
             <span class={classes!("icon", icon, icon_color)} {title} />

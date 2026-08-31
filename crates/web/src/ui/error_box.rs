@@ -18,8 +18,6 @@ pub(crate) fn ErrorBox(props: &Props) -> Html {
         Callback::from(move |_| onclearerror.emit(()))
     };
 
-    // The first source is our own `Message`, which we localize; the rest are
-    // causes handed to us by libraries (websocket), left in their own text.
     let head = l10n.text(props.error.message.key());
     let causes = props.error.sources().skip(1);
 

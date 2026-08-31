@@ -1,18 +1,6 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// Readings laid out the way `.form` lays out fields: one grid, a column of
-// names and a column of values, so every value in a table starts at the same
-// place however long the longest name is. The difference is what they hold (a
-// form holds controls and is written into, a data table holds what something
-// *says about itself* and is only read) and that a table can nest.
-//
-// Nesting is why this is not just `.form` with different colours. A node has
-// properties, and ports, and each port has properties of its own, which is
-// three depths of the same shape. Each nested table is its own grid: a port's
-// keys have no business widening the column its node's keys are in, and a name
-// column sized by the deepest thing under it leaves the top level reading as a
-// wide empty margin.
 .data-table {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
@@ -21,8 +9,6 @@
     min-width: 0;
 }
 
-// A row is a grouping and not a box, exactly as `.form-field` is: its parts sit
-// in the table's grid so that they line up with every other row's.
 .data-row {
     display: contents;
 }
@@ -36,9 +22,6 @@
     font-size: $font-size-sm;
 }
 
-// Values wrap rather than being cut off or scrolling the window sideways: a
-// PipeWire property is occasionally a whole command line, and a truncated one
-// is a value you cannot read at the moment you went looking for it.
 .data-value {
     grid-column: 2;
     min-width: 0;
@@ -48,21 +31,12 @@
     color: $text-color;
 }
 
-// A value that *is* a port, standing in the value column itself rather than
-// inside a `.data-value`. The band brings its own colours and its own reading,
-// and a `.data-value` around it would set both back to the table's monospace.
-//
-// Sized to the name rather than stretched across the column, because that is
-// the width a band has everywhere else it is drawn; the column still caps it,
-// and the whole of a name too long for it is on the element's title.
 .data-port {
     grid-column: 2;
     justify-self: start;
     min-width: 0;
 }
 
-// Anything that is about the table rather than about one row of it: a heading
-// over a group, a note where a group is empty.
 .data-table > .data-heading,
 .data-table > .data-empty,
 .data-table > .data-nested {
@@ -70,9 +44,6 @@
     min-width: 0;
 }
 
-// Carries its own explanation the same way a form's heading does, since a group
-// of rows can need one as readily as a group of fields can, and a sentence set
-// between two groups instead is what holds the rows themselves apart.
 .data-heading {
     color: $heading-color;
     font-weight: bold;
@@ -80,11 +51,6 @@
 
     @include helped;
 
-    // A heading that is not the first thing in its table is closing one group
-    // off from the next, and the table's own row gap is the spacing *within* a
-    // group. Without this the heading sits as close to the last row above it as
-    // that row does to the one above that, and the group it names reads as
-    // belonging to the one before it.
     &:not(:first-child) {
         margin-top: $padding;
     }
@@ -95,10 +61,6 @@
     font-size: $font-size-sm;
 }
 
-// A second level of heading, for a group inside a group: one effect's
-// parameters under the heading that says these are effects at all. Set in the
-// body colour rather than the heading one, so the two levels are told apart by
-// weight and not only by indent.
 .data-subheading {
     grid-column: 1 / -1;
     min-width: 0;
@@ -110,9 +72,6 @@
     font-weight: bold;
 }
 
-// A table whose rows can be acted on: the action sits in a column of its own at
-// the end, so the values stay in one column whether or not a row carries a
-// button, and a table that grows one does not reflow.
 .data-table.actionable {
     grid-template-columns: auto minmax(0, 1fr) auto;
 }
@@ -122,19 +81,12 @@
 
     @include row-action;
 
-    // What the row is *for* while it is being edited, so it is the one button
-    // there that is not dimmed away, and it says plainly when it cannot be
-    // pressed, since a press that silently does nothing is indistinguishable
-    // from one that did not land.
     &.data-action-primary:not([disabled]) {
         color: $primary-color;
         opacity: 1;
     }
 }
 
-// The way out of a narrowed list to the window that holds all of it. Sits at the
-// end of the row it belongs to, dimmed like the action column and for the same
-// reason.
 .data-elsewhere {
     display: inline-flex;
     align-items: center;
@@ -153,9 +105,6 @@
     }
 }
 
-// A row that opens. A button rather than a div with a click handler, so it is
-// reachable and operable from the keyboard for nothing, and `aria-expanded`
-// says which way it is facing without a second source of truth.
 .data-open {
     display: flex;
     align-items: center;
@@ -187,8 +136,6 @@
     }
 }
 
-// What the row is called, and what is worth knowing about it without opening
-// it. The name takes the room; the aside keeps to its own width at the end.
 .data-open-name {
     flex: 1;
     min-width: 0;
@@ -206,16 +153,10 @@
     font-size: $font-size-sm;
 }
 
-// The row a press in another window asked to be taken to. Marked for as long as
-// it is the answer to that press, so that a list scrolled to the middle says
-// which of the rows now on screen was the one asked for.
 .data-open.revealed .data-open-name {
     color: $primary-color;
 }
 
-// What an opened row holds, which is another table. Indented by a rule down its
-// left rather than by a margin: at three depths a margin is guesswork about how
-// far in something is, where a line says exactly which row it belongs to.
 .data-nested {
     display: flex;
     flex-direction: column;
@@ -226,8 +167,6 @@
     min-width: 0;
 }
 
-// The inspector is one long list read down, and the table inside it has the
-// width. The inset is the window body's; see `.window-body`.
 .inspector-page {
     min-width: 0;
 }

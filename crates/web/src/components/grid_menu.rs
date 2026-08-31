@@ -70,9 +70,6 @@ impl Component for GridMenu {
             Msg::SetGrid(grid) => {
                 let mut next = self.global.tracks_config();
 
-                // **A spacing gives the tempo up.** A grid is one set of lines,
-                // and two answers to how far apart they are is a grid that has
-                // to be asked twice; see `api::TracksConfig::tempo`.
                 next.grid = Some(grid);
                 next.tempo = None;
                 self.store(next);
@@ -98,21 +95,10 @@ impl Component for GridMenu {
 
         let current = config.grid();
 
-        // **Three sections, because there are three answers.** No grid, a grid
-        // of clock time, and a grid of beats — and they are not variations of
-        // one setting, they are different things to place against. Run together
-        // as one list, a row of spacings and a row of number fields read as one
-        // form with no idea which half is in force.
-        //
-        // The same shape the strip picker uses for inputs, outputs and buses:
-        // a heading, then what is under it; see `Tracks::picker`.
         let none = html! {
             <>
                 <menu-note>{self.l10n.text("tracks-grid-none-hint")}</menu-note>
                 <menu-group>
-                    // A choice rather than an absence: a timeline with no lines
-                    // is an ordinary way to work, since you land on the playhead
-                    // and on other takes instead.
                     <button
                         type="button"
                         class={classes!("menu-item", (!config.has_grid()).then_some("active"))}
@@ -125,37 +111,13 @@ impl Component for GridMenu {
             </>
         };
 
-        // **The spacings are behind one button showing the answer**, which is
-        // what every other closed choice in the application is
-        // (`components::Select`). They were a run of six, and a run of buttons
-        // is a column of which all but one are always wrong — here inside a menu
-        // that is already several sections tall, so the one question anybody
-        // opens it for was the longest thing in it.
-        //
-        // A `Select<f64>` rather than `NumberSelect`, which is this filled in
-        // for a *count*: a spacing is read in seconds or milliseconds depending
-        // on which side of a second it falls, and what it is held to is the
-        // ruler's business rather than a plain integer range.
         let stops = TracksConfig::GRIDS
             .into_iter()
             .map(|grid| Choice::new(grid, grid_label(grid)).key(grid_label(grid)))
             .collect::<Vec<_>>();
 
-        // What the button reads. Whichever stop is in force, or the typed number
-        // when it is none of them — and nothing at all while the grid is off or
-        // musical, since the answer then is in another section and a button
-        // naming a spacing that is not being used is a second answer on screen.
         let spacing = (config.has_grid() && config.bar().is_none()).then_some(current);
 
-        // The field for a spacing none of the stops names, in the menu under
-        // them. Three quarters of a second is an ordinary thing to place against
-        // and was simply unreachable, which makes a run of stops a setting that
-        // only works for the material somebody happened to think of.
-        //
-        // `Select`'s own `extra`, so committing what was typed puts the menu
-        // away exactly as picking a stop does. It was a form row *outside* the
-        // list, where nothing marked it as the answer and what was in force had
-        // to be read off which stop was lit.
         let custom = {
             let link = link.clone();
             let title = self.l10n.text("tracks-grid-custom");
@@ -163,9 +125,6 @@ impl Component for GridMenu {
             Callback::from(move |close: Callback<()>| {
                 let link = link.clone();
 
-                // `onchange` rather than `oninput`, as `NumberSelect`'s is: a
-                // number is only a number once it is finished, and every
-                // keystroke of `0.75` is a grid on the way past.
                 let commit = Callback::from(move |e: Event| {
                     let input: web_sys::HtmlInputElement = e.target_unchecked_into();
 
@@ -197,15 +156,6 @@ impl Component for GridMenu {
             })
         };
 
-        // **A grid of beats, which is a different question about the same
-        // lines.** Even seconds say where things are; beats say where they
-        // *belong*, and a take placed against a bar line is placed musically
-        // rather than to the clock.
-        //
-        // It overrides the spacings above rather than sitting beside them: a
-        // grid is one set of lines, and two answers to how far apart they are is
-        // a grid that has to be asked twice. Pressing a spacing gives the tempo
-        // up, and pressing this takes it back.
         let tempo = config.tempo.unwrap_or_default();
         let musical = config.tempo.is_some();
 
@@ -244,10 +194,6 @@ impl Component for GridMenu {
 
                 <menu-label>{self.l10n.text("tracks-grid-beats")}</menu-label>
                 <menu-group>
-                    // Turning it on is a press like every other answer here, so
-                    // it reads as one of them rather than as a switch beside
-                    // them. What it *is* — how fast, and how many of what — is
-                    // the row beneath, which is a form and is drawn as one.
                     <button
                         type="button"
                         class={classes!("menu-item", musical.then_some("active"))}
@@ -274,7 +220,6 @@ impl Component for GridMenu {
                         />
                     </label>
 
-                    // The signature, read as it is written: how many of what.
                     <label class="menu-field">
                         <span class="form-hint">{self.l10n.text("tracks-tempo-meter")}</span>
 

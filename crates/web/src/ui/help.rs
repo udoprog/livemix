@@ -133,8 +133,6 @@ impl Component for Mark {
     }
 
     fn rendered(&mut self, _: &Context<Self>, _: bool) {
-        // A closed bubble has no size to remember, and forgetting it here is
-        // what makes the next opening place itself again.
         if !self.open() {
             self.placed = None;
             return;
@@ -173,8 +171,6 @@ impl Component for Mark {
                 ref={self.anchor.clone()}
                 tabindex="0"
                 role={kind.role()}
-                // The bubble is the only description there is, so it is what a
-                // screen reader is given rather than the word "help".
                 aria-label={text.clone()}
                 onmouseenter={link.callback(|_: MouseEvent| Msg::Hover(true))}
                 onmouseleave={link.callback(|_: MouseEvent| Msg::Hover(false))}

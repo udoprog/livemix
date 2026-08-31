@@ -85,12 +85,8 @@ fn bundle(lang: Locale, source: &'static str) -> FluentBundle<FluentResource> {
 
     let mut bundle = FluentBundle::new(vec![langid(lang)]);
 
-    // A `.ftl` we shipped ourselves; a parse error is a build-time mistake, but
-    // there is nothing a running user can do about it, so keep whatever parsed.
     let _ = bundle.add_resource(resource);
 
-    // These render into HTML text nodes, so the bidi isolation marks Fluent adds
-    // around placeables would surface as stray control characters.
     bundle.set_use_isolating(false);
     bundle
 }
@@ -215,8 +211,6 @@ mod tests {
 
     #[test]
     fn every_english_key_resolves() {
-        // A key that renders to itself means the message is missing or the file
-        // failed to parse. `bundle` swallows parse errors, so this is the guard.
         let l10n = L10n::new(Locale::EN_US);
 
         for key in keys(EN) {

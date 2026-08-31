@@ -2,25 +2,6 @@
 @use 'variables' as *;
 @use 'mixins' as *;
 
-// The controls themselves: one pressable block, and the fader group.
-//
-// Both were written inside `_mix.scss`, scoped to `strip`, because the mixer was
-// the only thing that drew them. A control surface draws the same controls —
-// `components::Block` says as much, and it is the whole claim the surface makes:
-// a mute on a surface and the mute on the strip it was taken from are one
-// control, not two pictures of one value. A control that came out looking
-// different on one of the two surfaces would be that claim being false on sight.
-//
-// So the geometry and the tints live here, above both, and what each surface
-// says is only where its controls sit.
-
-// One pressable block, and the whole of what a button is.
-//
-// The cog, the routes button, mute, solo, the analyzer toggle, FX, the sources
-// button, the eye, the link and the bin are one object drawn ten ways: same
-// height, same corners, same centring, differing only in tint and glyph. They
-// were ten elements each restating that geometry, and nine ways for one of them
-// to drift out of line with the rest.
 block {
     display: flex;
     align-items: center;
@@ -32,20 +13,8 @@ block {
     user-select: none;
     cursor: pointer;
 
-    // **A block a hand can reach without a pointer says where the hand is.**
-    // The ring is the house's own; see `focus-ring`, which this treatment
-    // became.
     @include pressable;
 
-    // A block whose whole label is a glyph: inset it so it reads as a symbol on
-    // a button rather than as a filled tile, and paint it in the colour the
-    // block's own tint already sets on its text.
-    //
-    // A tap glyph is one of these: it is livemix's own drawing rather than a
-    // borrowed icon, but it is a glyph on a block like any other. It is given a
-    // little more of the block's height because it is a *diagram* (a fader, a
-    // star and a caret) where the rest are single symbols, and at 60% the caret
-    // that carries the whole meaning is the first thing to close up.
     > .icon {
         height: 60%;
         --icon-color: currentColor;
@@ -56,11 +25,6 @@ block {
         --icon-color: currentColor;
     }
 
-    // Present, but with nothing to act on. A control that cannot act is removed
-    // rather than drawn inert; what stays is what would move everything below it
-    // by going. On a surface it is also the whole of what being *arranged* looks
-    // like: every cell is a working control, so a press is either working it or
-    // moving it, and this is what stops it being both.
     &.unavailable {
         opacity: 0.5;
         pointer-events: none;
@@ -68,22 +32,6 @@ block {
     }
 }
 
-// One line of blocks, and the only shape a line of one ever takes.
-//
-// The blocks in it share the width between them, so a row of two gives each half
-// and a row of one gives it the lot. Every button on a strip is in one of these,
-// including the ones that stand alone, because that is what makes a strip
-// carrying two buttons exactly as tall there as a strip carrying one, and a run
-// of strips is only readable across if every strip's fader starts at the same
-// height. It was four separate rules that happened to agree.
-//
-// Here rather than under `strip`, and that is the same move `block` above
-// already made: `components::row` sits beside `Block` in `block.rs` and is what
-// *every* surface with buttons builds a line out of — the tracks window's lane
-// heads among them. Scoped to `strip`, a `<row>` anywhere else was an unknown
-// element, which is `display: inline`, so the blocks inside it laid out on one
-// line on top of each other. A shape a shared helper draws cannot be described
-// by only one of the places that draws it.
 row {
     display: flex;
     flex-direction: row;
@@ -104,25 +52,6 @@ row {
         border-bottom-left-radius: 0;
     }
 
-    // **A run is one control, so the hairline goes round the run** — not round
-    // each block in it. The corners above already say that; the edge did not.
-    //
-    // Every block draws `block-variant`'s or `block-plain`'s hairline on all
-    // four sides, which between two blocks that abut is a double line saying
-    // nothing. Where the run is all one tint that is invisible and harmless.
-    // Where it is *not* — the transport, which is four plain buttons and the
-    // record button — the tinted one is the only block in the run wearing a
-    // line anybody can see, so it reads as a box drawn round one button and,
-    // beside neighbours that have no edge at all, as a bigger button. It is not
-    // bigger: all five are the same rect to the pixel, which is what made this
-    // worth chasing rather than adjusting.
-    //
-    // Restated per position rather than subtracted, because a `box-shadow` is
-    // one list and there is no way to drop a side from it. `--block-edge` is
-    // what makes that safe: the colour is still stated once, by the variant.
-    //
-    // A `row` holding one block is `:first-child` *and* `:last-child`, so it
-    // keeps all four sides — which is most rows on a strip.
     > block:not(:first-child):not(:last-child) {
         box-shadow:
             inset 0 $ring-width 0 0 var(--block-edge),
@@ -144,17 +73,6 @@ row {
     }
 }
 
-// **A row sized by what its blocks hold**, rather than by dividing the line
-// equally between them.
-//
-// An equal share is right on a strip, where every block is a glyph: eight
-// squares across a channel, and each one as easy to hit as the last. It is wrong
-// in two places, and for the same reason both times — the line is wider than the
-// buttons have any business being.
-//
-// The glyphs keep the one width every icon-only button in the application has
-// (`control-height`, the same declaration `.window-btn` and `.btn` make), and
-// whatever carries a name takes the rest.
 @mixin row-fitted {
     > block {
         flex: 0 0 auto;
@@ -169,110 +87,30 @@ row {
     }
 }
 
-// **A row holding a block that carries a name**, anywhere. A glyph is a square
-// whatever happens and a name is as long as it is, so half each put "Main out"
-// in a box it had to be clipped into while the caret beside it sat in four times
-// the room it needed.
-//
-// Decided by what is in the row rather than by the caller saying which sort of
-// row it is: the answer is a fact about the contents either way, and a flag
-// would be one more thing to forget.
 row:has(> block.fill) {
     @include row-fitted;
 }
 
-// **And every row in a menu**, whether or not anything in it is named. A menu is
-// as wide as its widest line — a path, a form of three fields — and a row of
-// three glyphs given a share each became three buttons the width of a filename.
-// A strip's row divides its line because the strip *is* that narrow; a menu's
-// has no such excuse.
 menu row {
     @include row-fitted;
 
-    // Left where the reading starts, like every other line in the menu, rather
-    // than centred in a width that has nothing to do with them.
     justify-content: start;
 }
 
-// **And a knob in a menu is sized by itself, like everything else in one.**
-//
-// `row-fitted` says that for blocks and stops there, so a `.rotary` kept the
-// base row's `flex: 1 1 0`: it took a share of the line and centred its dial in
-// it. One knob in a field then stood in the middle of a menu whose every other
-// line starts at the left margin — and the fix for *that* was to centre the
-// blocks beside it as well (`.menu-field row { justify-content: center }`), which
-// put two controls on an axis of their own and left the headings above them on
-// the menu's. Two answers to one question.
-//
-// Sized by itself, the knob starts where the reading starts, `menu row`
-// above needs no exception, and a section's heading and its control line up —
-// which is what the centring was reaching for.
-//
-// Here rather than in `row-fitted`, because a knob sharing a line *is* right
-// where the line is a strip's or a lane head's: those are sized by the box, and
-// a menu is sized by what it holds.
 menu row > .rotary {
     flex: 0 0 auto;
 }
 
-// **A block standing alone in a menu keeps its height.**
-//
-// A `<menu-group>` is a flex column, so a block in one is a flex item — and a flex
-// item shrinks. The menu it is in has a `max-height` and scrolls, and what a
-// column does on the way to scrolling is squash whatever will give: the lane
-// menu's Import came out two thirds the height of every other button in the same
-// menu, which is a control that is quietly the wrong shape rather than one that
-// is missing.
-//
-// `row-fitted` already says this for the blocks that stand in a `row`; this says
-// it for the ones that are a row by themselves.
-//
-// **The second selector is what makes the first one true, and it is not
-// redundant.** What this is actually fighting is `.fill`, which is `flex: 1` —
-// basis zero, so it overrides the block's own height on the column's main axis.
-// A single class outranks any number of type selectors, so `menu menu-group >
-// block` at (0,0,3) *loses* to `.fill` at (0,1,0); naming `.fill` here takes it
-// to (0,1,2) and wins. The rule this replaced was `.context-menu .menu-list >
-// block`, two classes, which won by accident of how it was written -- so the
-// rename to element selectors silently reintroduced the very bug the comment
-// above describes, and it came back as Import at 25px against its neighbours'
-// 32px.
-//
-// `.fill` means "take a share of the *row*". In a column it is sizing the wrong
-// axis, and a `menu-group` has to say so.
 menu menu-group > block,
 menu menu-group > block.fill {
     flex: 0 0 auto;
 }
 
-// **A block in a menu carries a name beside its glyph.** A strip's rail is one
-// control wide, so a button there is its picture and nothing else; a menu has a
-// line per button and can say which is which. The same argument
-// `components::TapSelect` makes for carrying its label in a form, and the gap is
-// what a picture and a word need between them — a strip's blocks never have
-// both, so `block` itself states none.
-//
-// Only the named ones: an unnamed block in a menu keeps the square every
-// icon-only button in the application is, and padding inside a fixed width would
-// come out of the glyph.
 menu block.fill {
     gap: $text-gap;
     padding: 0 $padding;
 }
 
-// What each block *is*, one line per purpose, and the shape they share is
-// `block`'s above.
-//
-// The press that opens the strip's menu, and the one that opens its effects.
-// Both stand on the rail and open something to read about this strip rather
-// than changing what it sounds like, so both are tinted alike and told apart by
-// their icons.
-//
-// Six purposes stood here until the strip's menu stopped drawing its openers as
-// blocks: what the strip is, where it is wired, the rules behind that, what is
-// stored, and the pair saying what is on the other end. They are `.menu-item`
-// rows now, like every other menu row in the application, so a rule tinting a
-// block for them had nothing left to match. See `strip::MenuRow`.
 block.menu,
 block.plugins {
     @include block-plain;
@@ -282,24 +120,14 @@ block.mute {
     @include block-variant($mute-color, $hover: true);
 }
 
-// Solo, and the one part of solo that is per-strip. Tinted alike because solo
-// safe is an answer to solo and to nothing else.
 block.solo,
 block.solo-safe {
     @include block-variant($solo-color, $hover: true);
 }
 
-// Arming, and the transport that acts on it. The one switch on a strip whose
-// consequence is a file rather than a sound, which is why it is neither of the
-// two colours above.
 block.record {
     @include block-variant($record-color, $hover: true);
 
-    // Armed *and rolling*: a take is being written right now, as opposed to the
-    // lit-but-idle arm beside it. It pulses, because the difference between
-    // "the next pass is a take" and "this is on tape" is the one thing here you
-    // must not have to look twice to tell — and because a still brighter red
-    // would be a third shade of the same colour to learn.
     &.capturing {
         animation: record-pulse 1.4s ease-in-out infinite;
     }
@@ -311,18 +139,6 @@ block.record {
     }
 }
 
-// The control livemix is waiting for a surface to move, wherever it is drawn: a
-// block on a strip, a block on the transport bar, or the widget inside a surface
-// cell (`_surface.scss` puts the same outline on the cell around it, since a
-// cell drawn as a bare reading has no block inside it to mark).
-//
-// **An outline and not a colour**, because a block's colour is what it *is* — a
-// mute is red and a solo is amber — and repainting one to say something about
-// the desk would be the block lying about itself for as long as the arming
-// lasts. It pulses because armed is a state with a clock on it: it times out.
-// A fader and a knob mark themselves the same way, and for the same reason they
-// carry their own address: a control that can be learned has to be able to say
-// that it is being learned, wherever on the desk it is drawn.
 block.learning,
 fader.learning,
 .rotary.learning,
@@ -338,26 +154,11 @@ fader.learning,
     }
 }
 
-// The record circle: a ring with a disc inside it, the way a transport has
-// always drawn it, and livemix's own because no general set has one — heroicons
-// has `play-circle`, `pause-circle` and `stop-circle`, and stops there.
-//
-// Named by hand rather than generated, which is the one difference from every
-// other `.icon`: `_icons_generated.scss` is *heroicons' names*, so a glyph that
-// is not a heroicon cannot be in it. Everything else about it — the size, the
-// aspect, the tint through `--icon-color` — is `.icon`'s, because the only thing
-// that differs about a drawing is the drawing.
 .icon.record-circle {
     mask-image: url('/static/glyphs/record-circle.svg');
     background-color: var(--icon-color);
 }
 
-// Putting the playhead at a take's start, and at its end. Livemix's own for the
-// same reason the record circle is: heroicons has arrows and it has chevrons,
-// but nothing that says *a position* being moved to an edge — and the shape that
-// does is the one every transport has used for it, a bar with a triangle running
-// at it. Which side the bar is on is the whole of the difference, which is what
-// makes the pair readable as a pair.
 .icon.playhead-start {
     mask-image: url('/static/glyphs/playhead-start.svg');
     background-color: var(--icon-color);
@@ -368,22 +169,11 @@ fader.learning,
     background-color: var(--icon-color);
 }
 
-// The die that rolls a colour. Livemix's own for the same reason as the two
-// above: heroicons has no die, and the nearest it offers are a cube and a pair
-// of sparkles, which say a shape and a flourish rather than a roll.
-//
-// Five pips rather than one or six: the quincunx is the face that still reads
-// as a die at the size a button is drawn, where a single pip reads as a dot and
-// six as a texture. The pips are holes cut with `fill-rule="evenodd"`, since a
-// glyph here is a mask and only its alpha survives.
 .icon.dice {
     mask-image: url('/static/glyphs/dice.svg');
     background-color: var(--icon-color);
 }
 
-// The rest of the transport. Tinted like the plain controls: what they do is
-// obvious from the glyph, and three coloured buttons in a row would be saying
-// three times over that this window is about recording.
 block.play,
 block.stop,
 block.rewind,
@@ -391,124 +181,62 @@ block.cut,
 block.remove,
 block.remove-snippet,
 block.export,
-// Moving something among its neighbours: a take up or down its lane's stack, a
-// lane up or down the column. The same tint, because the glyph already says what
-// it does and a colour would be saying it twice — and *some* tint, because a
-// purpose with none is a `block` with no ground at all, which among other things
-// leaves a joined pair of them with nothing to look joined.
 block.reorder {
     @include block-plain;
 }
 
-// The analyzer, where it and the meter above it read from, and whether the port
-// is somewhere the cue is heard. Tinted alike because they are all questions
-// about listening rather than about the mix: moving the tap moves both the meter
-// and the analyzer, which is also why those two share a row on a strip.
 block.analyze,
 block.meter-tap,
 block.monitor {
     @include block-variant($primary-color, $hover: true);
 }
 
-// Where a *route* is taken from the strip it leaves. Tinted with the route
-// colour rather than with the one above, because unlike the tap beside it this
-// is a question about the mix: moving it changes what travels, not what is
-// watched.
 block.source-tap {
     @include block-variant($bus-color, $hover: true);
 }
 
-// Whether a drag lands on things, and how far apart the grid lines are.
-//
-// The same tint, because they are the same kind of question: about the surface
-// and how it is worked on, never about the signal. A purpose with no variant at
-// all is a `block` with no ground, no hover and no lit state — which is what
-// these were, and which reads as markup rather than as a button.
 block.snap {
     @include block-variant($primary-color, $hover: true);
 }
 
-// Revealing a bus's sources is a change of what the surface shows, not of the
-// signal, so it is tinted with the bus colour the strips it reveals are grouped
-// under rather than with a control colour.
 block.sources {
     @include block-variant($bus-color, $hover: true);
 }
 
-// Which strip a recording lane taps. Tinted like the plain controls, because
-// what it opens is a list of channels rather than anything about the mix — and
-// tinted *at all* because a purpose with no variant is a `block` with no ground,
-// no hover and no pressed state, which reads as a caption floating among the
-// buttons rather than as one of them. That is what this was.
 block.source {
     @include block-plain;
 }
 
-// Polarity, one button per channel at the head of the strip. Tinted like the
-// plain controls rather than given a colour of its own, because the glyph is
-// already the state: a circle with a line through it against one with a level
-// row of dots. A colour would be saying the same thing a second time, and a lit
-// button on a row of two says which *side* is flipped less clearly than two
-// different pictures do.
 block.polarity {
     @include block-plain;
 }
 
-// Taking the strip off the surface. Drawn in the danger colour throughout rather
-// than only on hover: it is the one control on a strip that does not change the
-// mix but ends it, and it sits at the top, a whole strip's height away from the
-// fader and the mutes that get used.
 block.remove {
     @include block-variant($danger-color, $hover: true);
 }
 
-// Whether the strip is wired to whatever the mixer is showing the sends of.
-// About the surface rather than the sound, so it is not tinted like a control:
-// it carries no colour of its own until there is something to say, and it stands
-// in a run of route strips where the tick is the whole of the reading.
 block.link {
     &:hover {
         background: $hover-background-color;
     }
 }
 
-// Whether *this mixer* draws the strip at all, which is the same kind of
-// question the two above are: about the surface and how it is worked on, never
-// about the signal.
-//
-// It used to be ungrounded beside `block.link`, which was right where it stood —
-// at the top of a strip's column, among faders that gave it its context. It is
-// in the strip's own menu now, where a block carries its name, and an ungrounded
-// block there is a line of text among the buttons.
 block.shown {
     @include block-variant($primary-color, $hover: true);
 }
 
-// A strip hidden in this view is still drawn while the surface is unlocked, and
-// says so by being faded: it is here to be brought back, not to be mixed on. The
-// eye carries the warning, not the row behind it.
 .menu-item.strip-hidden > .icon {
     --icon-color: #{$warning-color};
 }
 
-// Routed, or ridden. The tick is the same one the assignment lists use, so a
-// strip that is in and a row that is in look alike.
 block.link.active > .icon {
     --icon-color: #{$success-color};
 }
 
-// A control livemix has no button of its own for anywhere — a plugin's switch, a
-// choice stepped round its names — which is the one thing a control surface
-// draws that no strip does. Tinted like the plain controls, because what it is
-// is whatever the plugin called it and there is no colour that could say so.
 block.control-plain {
     @include block-plain;
 }
 
-// The fader and the meters it is read against, which are one group and never
-// two: a fader is read by how far up its own meter the bar is, so a fader drawn
-// without one is a fader that cannot be read. The mixer and a control surface
-// both draw this; what differs is only how much room it is given.
 controls {
     display: flex;
     flex-direction: row;
@@ -516,13 +244,6 @@ controls {
     gap: $text-gap-xs;
     min-height: 0;
 
-    // Inset at each end, because the fader's travel is: the thumb stands centred
-    // on its position, so half of it hangs past either end and a meter ruled the
-    // whole way up would read high at the top and low at the bottom against it.
-    //
-    // One number, `$fader-inset`, said here and in `components/slider.rs`, where
-    // the marks and the thumb are placed by it. It was a `6%` here and a
-    // hard-coded thumb height there, which agreed at exactly one size.
     > .meter,
     > meters > .meter {
         top: $fader-inset;
@@ -530,16 +251,6 @@ controls {
     }
 }
 
-// **Every meter a strip has, side by side and all on one side of the fader.**
-// A stereo strip put one either side, which made the pair a frame around the
-// fader rather than a reading: two channels are read against each other, and
-// two bars with a fader between them cannot be. Which side the run takes is the
-// markup's (`components/strip.rs`), and has moved once; that they stand
-// together is what this box is for.
-//
-// `position: relative` so the inset above is measured from this box: the meters
-// are placed inside it now rather than directly in the row, and an offset from
-// the row would put them a fader's worth of padding out.
 meters {
     position: relative;
     display: flex;
@@ -549,39 +260,16 @@ meters {
     gap: $text-gap-xs;
 }
 
-// **A mono strip's one bar is as wide as a stereo strip's two.**
-//
-// With the meters all on one side, a mono strip would otherwise leave the room
-// its second bar would have taken — which reads as a channel that is *missing*
-// rather than as a strip that has one. A single wide bar says mono at a glance,
-// and a run of strips keeps one width whatever each of them is, so the faders
-// beside them still line up.
-//
-// The width is stated as the two it replaces and the gutter between them, so it
-// follows `$meter-width` rather than being a third number that has to be kept in
-// step with it.
-//
-// `calc`, because the two are not the same kind of length and cannot be added
-// here: a bar is `4px` and the gutter between two of them is `0.125em`, which is
-// a share of whatever the strip is set in and is not known until the browser has
-// it. Sass adding them is a compile error, which is the correct answer — the sum
-// is genuinely a runtime one.
 meters.mono > .meter {
     width: calc(#{$meter-width} * 2 + #{$text-gap-xs});
 }
 
-// The fader itself: a box with a scale drawn in it and a thumb standing on the
-// position. Every length in it comes off the measurement the component takes of
-// this element, so what is stated here is only what does not depend on the size.
 fader {
     flex: 1 1 auto;
     position: relative;
     min-width: 0;
 
     cursor: pointer;
-    // The control owns its pointer, so the browser must not decide that a drag
-    // down a fader was a scroll of the panel behind it and take the gesture
-    // away halfway through.
     touch-action: none;
     user-select: none;
 
@@ -590,8 +278,6 @@ fader {
         pointer-events: none;
     }
 
-    // It is a control that takes focus now, and one that is worked with the
-    // arrow keys, so it has to say when it has it.
     &:focus-visible {
         outline: none;
 
@@ -599,22 +285,10 @@ fader {
     }
 }
 
-// **The same fader laid along a row.** A plugin's parameter is a row and the
-// desk's last raw `<input type="range">` controls were rows for that reason; what
-// changes here is the axis and nothing else. See `Slider`'s `horizontal` prop,
-// which carries the whole argument.
-//
-// The thumb swaps which of its two measurements is the travel: placed by `left`
-// rather than `bottom`, and centred across the fader's height rather than its
-// width. It carries no scale, so there is no ladder to turn.
 fader.horizontal {
     flex: 1 1 auto;
     min-width: 0;
 
-    // **It has to have a box.** A vertical fader is stretched by the column it
-    // stands in; a fader laid along a row has nothing giving it a height, so
-    // without this it is a control of zero height -- unmeasurable, and a pointer
-    // cannot land on it at all.
     height: 1.35em;
 
     > fader-thumb {
@@ -624,10 +298,6 @@ fader.horizontal {
     }
 }
 
-// The ladder: one stroked path per thickness, filling the box. Where each mark
-// stands and how long it is are in the path the component builds; how thick it
-// is rides on the path as one inline number. See `scale_of` for why it is a
-// drawing rather than a box per mark.
 .fader-ticks {
     position: absolute;
     inset: 0;
@@ -636,17 +306,12 @@ fader.horizontal {
     pointer-events: none;
 }
 
-// A mark is centred on the level it names, which is what a stroke down the
-// middle of a line already is; the round cap is the radius the boxes had.
 .fader-tick {
     fill: none;
     stroke: $text-color;
     stroke-linecap: round;
 }
 
-// And the number beside it, set against the left edge of the fader so the marks
-// keep the middle. Bold and tabular, because it is read as a scale rather than
-// as text, and dimmer than the marks so the ladder is what the eye follows.
 fader-label {
     display: block;
     position: absolute;
@@ -661,18 +326,6 @@ fader-label {
     pointer-events: none;
 }
 
-// The cap.
-//
-// **Drawn, not stretched.** It was `thumb.svg`, a picture cut at two-to-one and
-// scaled to whatever box it was given — so the one width it could be drawn at
-// was half its height, and anything else took its corners and its grooves out of
-// round with it. It is a banded gradient in a rounded box now: every band is a
-// share of the height, the sides are a share of the width, and the corner is the
-// one length that is neither (`--thumb-corner`, written by the component off the
-// height alone). A wider cap is the same cap with more of it in the middle.
-//
-// Two layers and no elements: `::before` is the cap and `::after` is the line
-// across it, so a thumb costs one node however it is drawn.
 fader-thumb {
     display: block;
     position: absolute;
@@ -686,20 +339,6 @@ fader-thumb {
         position: absolute;
     }
 
-    // The body: the two caps and the bands between them, flattened into one
-    // run of stops.
-    //
-    // **Every stop is `theme.gloss()` of one colour**, where they were nineteen
-    // hardcoded greys — a photograph of a cap for a dark room, which is what a
-    // light desk inherited: a charred block sitting in a pale well, and the one
-    // control on the surface that plainly had not been told the desk had
-    // changed. The amounts are that drawing measured back out of it, so the dark
-    // cap is the same cap to the byte and a light desk gets the same object in
-    // its own material. See `--fader-cap-color`.
-    //
-    // The margin the artwork carried inside its own box — ten units of two
-    // hundred across and of four hundred down — kept, so that every fader on
-    // the surface stands exactly where it stood.
     &::before {
         inset: 2.5% 5%;
         border-radius: var(--thumb-corner, 2px);
@@ -707,14 +346,11 @@ fader-thumb {
             to bottom,
             theme.gloss($fader-cap-color, 22.3%) 0%,
             theme.gloss($fader-cap-color, -14.5%) 20%,
-            // The lit rule under the top cap.
             theme.gloss($fader-cap-color, -25%) 20%,
             theme.gloss($fader-cap-color, 15.1%) 20.5%,
             theme.gloss($fader-cap-color, -56.6%) 21.05%,
             theme.gloss($fader-cap-color, -19.7%) 21.05%,
             theme.gloss($fader-cap-color, -19.7%) 27.89%,
-            // A groove: dark at its top edge, light at its bottom, which is what
-            // makes it read as cut into the cap rather than laid on it.
             theme.gloss($fader-cap-color, -61.8%) 27.89%,
             theme.gloss($fader-cap-color, 3.9%) 30%,
             theme.gloss($fader-cap-color, -19.7%) 30%,
@@ -725,7 +361,6 @@ fader-thumb {
             theme.gloss($fader-cap-color, 7.8%) 42.63%,
             $fader-cap-color 42.63%,
             $fader-cap-color 46.32%,
-            // The seat the line sits in.
             theme.gloss($fader-cap-color, -42.1%) 46.32%,
             theme.gloss($fader-cap-color, 9.5%) 53.68%,
             $fader-cap-color 53.68%,
@@ -740,7 +375,6 @@ fader-thumb {
             theme.gloss($fader-cap-color, 17.3%) 72.11%,
             theme.gloss($fader-cap-color, 18.4%) 72.11%,
             theme.gloss($fader-cap-color, 18.4%) 78.95%,
-            // And the lit rule over the bottom cap.
             theme.gloss($fader-cap-color, 7.8%) 78.95%,
             theme.gloss($fader-cap-color, 21.2%) 79.5%,
             theme.gloss($fader-cap-color, -10.5%) 80%,
@@ -748,18 +382,9 @@ fader-thumb {
             theme.gloss($fader-cap-color, -19.7%) 100%
         );
 
-        // The cap stands off the scale it is read against, which on a pale desk
-        // is the only thing separating a light cap from the light well behind
-        // it. Contact only: a cap is *on* the fader, not floating over it.
         box-shadow: 0 1px 2px $shadow-contact-color;
     }
 
-    // The line across the middle, which is what a hand reads the position off.
-    // Inset from the sides of the cap rather than the box, and rounded in
-    // proportion to the cap's own corner.
-    // The line across the middle, which is what a hand reads the position off.
-    // Placed in the box the whole drawing is measured in, like everything else
-    // here, and rounded in proportion to the cap's own corner.
     &::after {
         top: 47.5%;
         height: 5%;
@@ -770,34 +395,14 @@ fader-thumb {
     }
 }
 
-// The boundary between two things stacked in one box, dragged to divide it.
-//
-// **It lays itself over the boundary rather than beside it**, so grabbing it is
-// grabbing the space between the two rather than a strip of one of them, and
-// nothing it does moves either of them. `top` is written inline by whoever owns
-// the division, since only they know where it currently stands.
-//
-// The same drawing the workspace's own seams wear (`.window-stack-seam`), and
-// for the same reasons: nothing until it is pointed at, because a line standing
-// permanently across a picture is chrome over the very thing being read; and
-// held visible for the length of the drag, because a pointer captured by the
-// handle is no longer hovering anything.
 .seam {
     position: absolute;
     left: 0;
     right: 0;
     height: $padding * 2;
-    // Centred on the division rather than hanging below it: what is being
-    // aimed at is the line, and a band that started there would put the line
-    // at the very top edge of its own target.
     transform: translateY(-50%);
-    // Over both drawings it stands between, which is the whole of what it is
-    // laid on. A sibling-local ordering, so a small bare number; see the
-    // layer ladder in `_variables.scss` for the ones that are not.
     z-index: 5;
     cursor: ns-resize;
-    // A drag of this is a drag and not a scroll. Without it a touch on the
-    // handle scrolls whatever is behind it and the division never moves.
     touch-action: none;
 
     &::after {

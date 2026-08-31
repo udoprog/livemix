@@ -13,8 +13,6 @@ use api::{
     PluginKind, PluginLevels, PluginTap, Polarity, PortId, RecordingId, Rule, SampleTarget,
     SessionId, Sidechain, Signal, SnippetId, Style, TrackId, TrackTarget, TransportState, ValueExt,
 };
-// `ws::Channel` and `api::Channel` are unrelated — a connection and a channel of
-// audio — so both are always written with their prefix here.
 use musli_web::web03::prelude::*;
 
 /// What moved in one part of the model.
@@ -55,8 +53,6 @@ impl<T> Topic<T> {
     where
         T: Clone,
     {
-        // Taken out from under the borrow first: being told is free to drop a
-        // listener or take another.
         let listeners = self
             .listeners
             .borrow()
@@ -105,8 +101,6 @@ where
 {
     let redraw = use_force_update();
 
-    // Held by the hook rather than by this binding: dropping a listener is how
-    // you stop watching, and the binding goes at the end of the render.
     let _listener = use_memo((), move |()| {
         subscribe(Callback::from(move |_: T| redraw.force_update()))
     });
@@ -295,8 +289,6 @@ impl Track {
         match field {
             ConfigField::Name => set(&mut self.name, value.as_string()),
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
-            // Zero is "never set": a stored zero and an absent row have to mean the
-            // same thing, or a lane dragged to nothing comes back as nothing.
             ConfigField::Height => match value.as_i64() {
                 Some(height) => set(
                     &mut self.height,
@@ -319,11 +311,6 @@ impl Track {
 }
 
 /// **One stretch of one recording inside a take.**
-///
-/// The wire's own type, used here rather than mirrored: this browser applies an
-/// edit the moment a hand finishes it and the desk applies the same edit when it
-/// hears about it, so a second definition would be a second thing to keep in
-/// step. What a part means, and every edit that moves one, is in [`api::parts`].
 pub(crate) use api::SnippetPart as Part;
 
 /// One take, or one piece of one.
@@ -334,7 +321,6 @@ pub(crate) struct Snippet {
     pub(crate) ord: u32,
     pub(crate) recording: bool,
     pub(crate) muted: bool,
-    /// What it plays, in order. Never empty; see [`api::SnippetUpdatedEvent`].
     pub(crate) parts: Vec<Part>,
 }
 
@@ -423,12 +409,6 @@ impl Peaks {
         min: &[f32],
         max: &[f32],
     ) -> bool {
-        // Whether this carries straight on from what is held; anything else
-        // replaces, or the waveform's halves are drawn to two scales. Asked in the
-        // recording as well as the take: a take cut under a request in flight has
-        // its buckets renumbered, so an answer about somewhere else could land on
-        // the index this leaves off at. `origin` is where the reply begins in the
-        // recording, and either test alone can be satisfied by accident.
         let ends_at = self.origin + self.len() as u64 * u64::from(self.bucket.max(1));
 
         let carries_on = bucket == self.bucket
@@ -758,8 +738,6 @@ impl Plugins {
             return false;
         }
 
-        // Closing the gap the way the server does, so a chain edited here and one
-        // restated from there are numbered alike.
         api::renumber_chain(chain);
 
         if chain.is_empty() {
@@ -957,8 +935,6 @@ impl Samples {
         self.sample_rate = sample_rate;
         self.spectrum_bands.clear();
         self.spectrum_bands.extend_from_slice(bands);
-        // Every wire frame is a complete snapshot, and clearing keeps the previous
-        // resolution's magnitudes from surviving a filter-bank rebuild.
         self.spectra.clear();
 
         for s in spectra {
@@ -1113,7 +1089,6 @@ where
         collection.data.push(value);
         collection.sort();
 
-        // Looked up again rather than kept by index: sorting decides where it went.
         let at = collection.mapping[&id];
         &mut collection.data[at]
     }
@@ -1212,7 +1187,6 @@ where
             return false;
         };
 
-        // Read off `data`, which is already in order.
         let mut run = self
             .data
             .iter()
@@ -1224,7 +1198,6 @@ where
             return false;
         };
 
-        // Past either end is the end.
         let to = from.saturating_add_signed(delta).min(run.len() - 1);
         let moved = run.remove(from);
         run.insert(to, moved);
@@ -1364,11 +1337,6 @@ impl GlobalTransport {
             self.seeking = None;
             self.transport = transport;
         }
-
-        // Otherwise the frame is dropped whole: built before this browser's command
-        // was applied, it is stale in every respect and not only the position —
-        // "return on stop" is a flag and a seek together. Nothing stays stuck: any
-        // seek moves the generation, and `TransportUpdated` restates once a second.
     }
 
     /// Note that this browser has just asked the playhead to move.
@@ -1395,8 +1363,6 @@ impl GlobalTimings {
             min: self.min,
             max: self.max,
             health: api::HealthEvent::default(),
-            // And the devices for the same reason: the live reading is a set of
-            // running totals, and the per-window difference is the server's to take.
             devices: Vec::new(),
         }
     }
@@ -1407,14 +1373,6 @@ impl GlobalTimings {
 struct GlobalState {
     configs: RefCell<BTreeMap<ConfigKey, api::Value>>,
     session_configs: RefCell<BTreeMap<ConfigKey, api::Value>>,
-    /// **How many settings writes this client has sent for each key.**
-    ///
-    /// The desk handles a connection's requests a task each and in no order
-    /// anyone promised, so two writes to one key can be applied the wrong way
-    /// round and leave it holding a value this client has already moved past.
-    /// The number travels with the write and the desk drops anything behind
-    /// what it has already taken. Per key and per scope, so that settings
-    /// nobody is racing on never wait on each other.
     config_seq: RefCell<BTreeMap<(api::ConfigScope, ConfigKey), u64>>,
     sessions: RefCell<BTreeMap<SessionId, Session>>,
     session_presence: RefCell<BTreeMap<SessionId, u32>>,
@@ -1430,42 +1388,15 @@ struct GlobalState {
     timings_first: Cell<u64>,
     clock: RefCell<GlobalClock>,
     midi_learn: RefCell<Option<api::ControlAddress>>,
-    /// **Which controller the mappings window is narrowed to**, or `None` for
-    /// all of them.
-    ///
-    /// The browser's own, like `midi_range_edit` above and unlike anything the
-    /// desk holds: what a window is *showing* is not a fact about the desk, and
-    /// two browsers narrowing one window to different controllers is two people
-    /// reading, not a conflict.
-    ///
-    /// **Not stored, and that is settled rather than pending.** It lasts as long
-    /// as the window does. Giving it a longer life means giving
-    /// `WindowKind::Midi` a payload -- and a window's kind is its *identity*, so
-    /// a filtered and an unfiltered mappings window would be two windows rather
-    /// than one showing something different.
-    ///
-    /// What that would buy is cheap anyway: narrowing to a controller is one
-    /// press from the controllers page, the traffic log and this window's own
-    /// group headings, so a window reopening on whatever was read an hour ago
-    /// would be more surprising than useful.
     midi_filter: RefCell<Option<api::ControllerId>>,
-    /// **The one control whose mapped range is open for editing.**
-    ///
-    /// Purely the browser's, unlike `midi_learn` beside it: what a range *is*
-    /// is stored on the mapping and the server acts on it, but whether somebody
-    /// is currently aiming at one is a fact about this page. Nothing is told.
     midi_range_edit: RefCell<Option<api::ControlAddress>>,
     peers: RefCell<Vec<api::PeerLink>>,
     shared_devices: RefCell<Vec<api::SharedDevice>>,
     autostart: RefCell<GlobalAutostart>,
     server: RefCell<GlobalServer>,
     graph_links: RefCell<BTreeMap<GraphLinkId, GraphLink>>,
-    // What livemix can see of the PipeWire graph, held as it arrived; there is
-    // nothing here for this model to decide. Ordered by id, as the daemon built it.
     graph_nodes: RefCell<BTreeMap<GlobalId, api::GraphNode>>,
     graph_ports: RefCell<BTreeMap<GlobalId, api::GraphPort>>,
-    // Links onto livemix's ports that livemix did not make, keyed the way a
-    // matrix cell is so a cell is one lookup.
     foreign_links: RefCell<HashMap<(PortId, u32, GlobalId), GlobalId>>,
     plugins: RefCell<Plugins>,
     naming: Cell<Option<u64>>,
@@ -1519,8 +1450,6 @@ impl GlobalState {
 
                     state.requests.borrow_mut().remove(&key);
 
-                    // Both halves are a failure of the same thing: a reply that
-                    // never came, and one that came back saying no.
                     let failed = result.and_then(|packet| packet.decode::<api::Empty>());
 
                     if let Err(error) = failed {
@@ -1530,9 +1459,6 @@ impl GlobalState {
             ))
             .send();
 
-        // Dropping the handle cancels the reply, so it is held until one comes. A
-        // send over a socket that is not up answers before there is anything to
-        // hold, hence the ask.
         if request.is_pending() {
             state.requests.borrow_mut().insert(key, request);
         }
@@ -1639,7 +1565,6 @@ impl Global {
         let open = channel.id() != ws::ChannelId::NONE;
         *self.state.channel.borrow_mut() = channel;
 
-        // Taken out from under the borrow first: a send is free to ask for another.
         let waiting = self
             .state
             .pending
@@ -1648,20 +1573,12 @@ impl Global {
             .collect::<Vec<_>>();
 
         if open {
-            // In the order they were asked for, so deferring changes when a request
-            // goes out and nothing about the order.
             for send in waiting {
                 send(&self.state);
             }
 
-            // Said after the queue has gone out, so a re-registration lands behind
-            // what was already asked for.
             self.state.connection_changed.emit(());
         }
-
-        // Otherwise the channel has gone rather than arrived, and `waiting` is
-        // dropped here: the connection those requests belonged to is over, and
-        // everything the server holds is restated on the way back.
     }
 
     /// The channel naming this browser, or [`ws::ChannelId::NONE`] before one
@@ -1808,10 +1725,6 @@ impl Global {
     }
 
     /// **Open one control's mapped range for editing, or close it.**
-    ///
-    /// One at a time, which is what makes this an address rather than a flag: a
-    /// strip is a few pixels wide, so aiming at one is a deliberate act and two
-    /// of them live at once would be two things a stray scroll could land on.
     #[inline]
     pub(crate) fn set_midi_range_edit(&self, control: Option<api::ControlAddress>) {
         if *self.state.midi_range_edit.borrow() == control {
@@ -1830,10 +1743,6 @@ impl Global {
     }
 
     /// **Arm learning, and say which mapping is to hold what arrives.**
-    ///
-    /// `None` makes a mapping, which is what arming from a control's own menu
-    /// means. `Some` rewrites what that mapping listens for and leaves the rest
-    /// of it alone; see `api::SetMidiLearnRequest::binding`.
     pub(crate) fn set_midi_learn_into(
         &self,
         control: Option<api::ControlAddress>,
@@ -2010,11 +1919,6 @@ impl Global {
         from_port: PortId,
         channels: ChannelMap,
     ) {
-        // Applied here as it goes; see `set_port_analyze`. A crosspoint's whole
-        // appearance is the value it sets, so one that does not reach this copy
-        // will not toggle. The route is created if it is not there yet, as the
-        // server does it. The source's width is read before the buses are
-        // borrowed, coming from the ports.
         let from = self
             .ports()
             .borrow()
@@ -2026,13 +1930,8 @@ impl Global {
                 let to = bus.kind.channels();
                 let input = bus.inputs.entry(from_port).or_default();
 
-                // Whether the route carries anything is the map's to say: an unset
-                // map routes everything, so it is resolved before it is asked. The
-                // server decides it the same way.
                 let enabled = !channels.resolve(from, to).is_empty(from, to);
 
-                // `|` rather than `||`, or a map that changed while the flag did not
-                // would go unannounced.
                 set(&mut input.channels, Some(channels)) | set(&mut input.enabled, Some(enabled))
             }
             None => false,
@@ -2060,11 +1959,6 @@ impl Global {
         to_port: PortId,
         channels: ChannelMap,
     ) {
-        // See `set_bus_input_channels`, including the creation. A destination has
-        // no fader and no enabled flag, so the map is the whole of it. Whether the
-        // row was there is part of the change: `ChannelMap`'s default is `AUTO`, so
-        // a route at the natural fold writes what a defaulted entry already holds
-        // and the values alone would answer "nothing moved".
         let changed = match self.buses().borrow_mut().get_mut(&bus_id) {
             Some(bus) => {
                 bus.outputs
@@ -2098,13 +1992,8 @@ impl Global {
         to_port: PortId,
         channels: ChannelMap,
     ) {
-        // Whether the row was there is part of the change; see
-        // [`Self::set_bus_output_channels`], which this is the busless half of.
         let changed = match self.ports().borrow_mut().get_mut(&from_port) {
             Some(port) => {
-                // Whether the row was there is part of the change, asked before the
-                // entry is made: a route at the natural fold writes what a defaulted
-                // row already holds.
                 let existed = port.outputs.contains_key(&to_port);
                 let output = port.outputs.entry(to_port).or_default();
                 let moved = output.channels != channels;
@@ -2138,7 +2027,6 @@ impl Global {
     ) {
         let changed = match self.ports().borrow_mut().get_mut(&from_port) {
             Some(port) => {
-                // Assigning nothing, so choosing a point does not wire the route.
                 let output = port.outputs.entry(to_port).or_insert(PortOutput {
                     channels: ChannelMap::NONE,
                     insertion,
@@ -2167,8 +2055,6 @@ impl Global {
 
     /// Link one of livemix's ports to whatever a rule names out in the graph.
     pub(crate) fn add_graph_link(&self, port: PortId, channel: u32, rule: Rule) {
-        // A detached model names it here, because nothing else will. Enabled, as
-        // the server makes a new one.
         if let Some(id) = self.name_one() {
             self.graph_links().borrow_mut().insert(
                 GraphLinkId::new(id),
@@ -2237,8 +2123,6 @@ impl Global {
     /// Drop a link to a port out in the graph.
     #[inline]
     pub(crate) fn remove_graph_link(&self, id: GraphLinkId) {
-        // Gone here as it goes; see `remove_port`. Adding one is the other way
-        // round, since the server names the link; see `add_graph_link`.
         if self.graph_links().borrow_mut().remove(&id).is_some() {
             self.graph_changed();
         }
@@ -2257,8 +2141,6 @@ impl Global {
         insertion: Insertion,
         position: u32,
     ) {
-        // Normalized to one of the two chains, as `place_plugin` does: otherwise
-        // the same side is counted twice.
         if self
             .plugins()
             .borrow_mut()
@@ -2281,8 +2163,6 @@ impl Global {
     /// Take an effect out of a host's chain.
     #[inline]
     pub(crate) fn remove_plugin(&self, host: ChainHost, plugin_id: PluginId) {
-        // Gone here as it goes; see `remove_port`. The chain is restated to everyone
-        // else but never to us, so this copy is the only one that drops it.
         if self.plugins().borrow_mut().remove(host, plugin_id) {
             self.plugins_changed(Change::One(host));
         }
@@ -2304,14 +2184,9 @@ impl Global {
         position: u32,
         transfer: api::Transfer,
     ) {
-        // Normalized to one of the two chains, as the server does before placing,
-        // or the same plugin lands in two places.
         let chain = insertion.to_chain();
 
         let changed = match transfer {
-            // A drop back into the chain it came from has to be a reorder: `place`
-            // takes an index back when something travels toward the tail of its own
-            // side, which a detach-then-attach has already spent.
             api::Transfer::Move if from == to => self
                 .plugins()
                 .borrow_mut()
@@ -2324,7 +2199,6 @@ impl Global {
         };
 
         if changed {
-            // Both ends of a move, so the strip it left redraws without it.
             self.plugins_changed(Change::One(from));
 
             if to != from {
@@ -2348,7 +2222,6 @@ impl Global {
     /// Engage or bypass one effect.
     #[inline]
     pub(crate) fn set_plugin_enabled(&self, host: ChainHost, plugin_id: PluginId, enabled: bool) {
-        // Applied here as it goes; see `remove_plugin`.
         let changed = self
             .plugins()
             .borrow_mut()
@@ -2376,15 +2249,12 @@ impl Global {
         plugin_id: PluginId,
         sidechain: Sidechain,
     ) {
-        // A link to the strip the plugin runs on is not a link. Said here as well as
-        // by the server, so the control never shows a source about to vanish.
         let sidechain = match host {
             ChainHost::Port { id } if id == sidechain.port => Sidechain::NONE,
             _ if !sidechain.is_keyed() => Sidechain::NONE,
             _ => sidechain,
         };
 
-        // Applied here as it goes; see `remove_plugin`.
         let changed = self
             .plugins()
             .borrow_mut()
@@ -2464,8 +2334,6 @@ impl Global {
         to_port: PortId,
         channels: ChannelMap,
     ) {
-        // A tap into the port the plugin runs on is a feedback path and the server
-        // refuses one; said here so the grid never shows a tick about to vanish.
         if matches!(host, ChainHost::Port { id } if id == to_port) {
             return;
         }
@@ -2560,10 +2428,6 @@ impl Global {
             }
         }
 
-        // An exclusive solo clears every other one. The server's own answer comes
-        // back on the coalesced re-broadcast, which is attributed to whoever asked
-        // and dropped by them, so without applying it here the cancelled strips
-        // would stay lit on this screen alone.
         if solo && self.solo_config().exclusive {
             self.clear_other_solos(target);
         }
@@ -2602,8 +2466,6 @@ impl Global {
 
     /// Take everything out of solo.
     pub(crate) fn clear_solos(&self) {
-        // Collected before anything is written: `update_state` borrows each of these
-        // maps in turn.
         let mut targets = Vec::new();
 
         for port in self.ports().borrow().values() {
@@ -2679,8 +2541,6 @@ impl Global {
             }
         }
 
-        // Emitted after the borrows are given back: a topic runs its listeners
-        // synchronously, and one reading the model would find it still borrowed.
         for id in ports {
             self.port_changed(Change::One(id));
         }
@@ -2697,9 +2557,6 @@ impl Global {
     /// Set an input port's trim.
     #[inline]
     pub(crate) fn set_port_trim(&self, port_id: PortId, trim: f32) {
-        // Applied here as it goes; see `set_port_analyze`. Knob-rate, so this copy
-        // is what the control reads back mid-drag: the server's coalesced
-        // re-broadcast is attributed to us and dropped like any other.
         let changed = self
             .ports()
             .borrow_mut()
@@ -2731,8 +2588,6 @@ impl Global {
                 set(&mut p.polarity, Some(next))
             });
 
-        // Nothing to send for a port this client has never heard of: the set would
-        // be built from a default rather than from the port.
         let Some(polarity) = polarity else {
             return;
         };
@@ -2750,7 +2605,6 @@ impl Global {
     /// Set a port's balance.
     #[inline]
     pub(crate) fn set_port_balance(&self, port_id: PortId, balance: f32) {
-        // See `set_port_trim`.
         let changed = self
             .ports()
             .borrow_mut()
@@ -2770,7 +2624,6 @@ impl Global {
     /// Set a bus's balance.
     #[inline]
     pub(crate) fn set_bus_balance(&self, bus_id: BusId, balance: f32) {
-        // See `set_port_trim`.
         let changed = self
             .buses()
             .borrow_mut()
@@ -2790,7 +2643,6 @@ impl Global {
     /// Set the balance of one source feeding a bus.
     #[inline]
     pub(crate) fn set_bus_input_balance(&self, bus_id: BusId, from_port: PortId, balance: f32) {
-        // See `set_port_trim`.
         let changed = self
             .buses()
             .borrow_mut()
@@ -2815,8 +2667,6 @@ impl Global {
     /// Turn a port's analyzer on or off.
     #[inline]
     pub(crate) fn set_port_analyze(&self, port_id: PortId, analyze: bool) {
-        // Applied here as it goes; see `set_port_config`. This also decides whether
-        // the analyzer window is on screen at all.
         let changed = self
             .ports()
             .borrow_mut()
@@ -2836,7 +2686,6 @@ impl Global {
     /// Turn a bus's analyzer on or off.
     #[inline]
     pub(crate) fn set_bus_analyze(&self, bus_id: BusId, analyze: bool) {
-        // See `set_port_analyze`.
         let changed = self
             .buses()
             .borrow_mut()
@@ -2856,7 +2705,6 @@ impl Global {
     /// Turn the analyzer of one source feeding a bus on or off.
     #[inline]
     pub(crate) fn set_bus_input_analyze(&self, bus_id: BusId, from_port: PortId, analyze: bool) {
-        // See `set_port_analyze`.
         let changed = self
             .buses()
             .borrow_mut()
@@ -2919,7 +2767,6 @@ impl Global {
     /// Remove a DCA. Every strip under it goes back to its own fader.
     #[inline]
     pub(crate) fn remove_dca(&self, dca_id: DcaId) {
-        // Applied here as it goes; see `set_port_analyze`.
         if self.dcas().borrow_mut().remove(&dca_id).is_some() {
             self.dca_changed(Change::One(dca_id));
         }
@@ -2930,7 +2777,6 @@ impl Global {
     /// Move a DCA by a signed number of places.
     #[inline]
     pub(crate) fn reorder_dca(&self, dca_id: DcaId, delta: i32) {
-        // See `reorder_bus`. DCAs are one run, like buses.
         let changed = self.dcas().borrow_mut().reorder(dca_id, delta, |_| true);
 
         if changed {
@@ -2945,9 +2791,6 @@ impl Global {
 
     /// Arm a strip for recording, or disarm it.
     pub(crate) fn set_strip_record(&self, target: TrackTarget, record: bool) {
-        // The button is a proxy, so pressing it arms the lanes here too: the server
-        // reports each lane attributed to whoever asked, so the browser that
-        // pressed drops it. Mirrors `SharedState::set_strip_record`.
         let armed = self
             .tracks()
             .borrow()
@@ -2968,9 +2811,6 @@ impl Global {
             }
         }
 
-        // Set outright rather than derived from the lanes above: arming a strip
-        // with none makes one, and that lane is the server's to name, so deriving
-        // would put the button out again for a round trip.
         match target {
             TrackTarget::Port { id } => {
                 let changed = self
@@ -3013,7 +2853,6 @@ impl Global {
 
     /// Store one of a track's configuration values.
     pub(crate) fn set_track_config(&self, track_id: TrackId, key: ConfigKey, value: api::Value) {
-        // Applied here as it goes; see `set_port_config`.
         let changed = self
             .tracks()
             .borrow_mut()
@@ -3059,8 +2898,6 @@ impl Global {
                 moved
             });
 
-        // Both ends, as the server does: the channel it left goes out and the one
-        // it joins lights up.
         if changed && was != target {
             if let Some(was) = was {
                 self.sync_strip_record(was);
@@ -3135,9 +2972,6 @@ impl Global {
         if changed {
             self.track_changed(Change::One(track_id));
 
-            // The mixer's button is this lane's arm seen from the other side, and it
-            // is derived, so it is derived here too: the server's answer comes back
-            // attributed and is dropped by this browser.
             if let Some(target) = target {
                 self.sync_strip_record(target);
             }
@@ -3234,14 +3068,11 @@ impl Global {
 
     /// Remove a track, and every take on it.
     pub(crate) fn remove_track(&self, track_id: TrackId) {
-        // Applied here as it goes, like every other removal.
         let target = self.tracks().borrow().get(&track_id).and_then(|t| t.target);
 
         if self.tracks().borrow_mut().remove(&track_id).is_some() {
             self.track_changed(Change::One(track_id));
 
-            // Removing the last armed lane on a channel puts that channel's button
-            // out, here as on the server.
             if let Some(target) = target {
                 self.sync_strip_record(target);
             }
@@ -3252,9 +3083,6 @@ impl Global {
 
     /// Move a track within the lanes.
     pub(crate) fn reorder_track(&self, track_id: TrackId, delta: i32) {
-        // Through `reorder` rather than by writing an order: `ById` keeps itself
-        // sorted and `values()` is what the window draws off. One run, like buses
-        // and DCAs.
         let changed = self
             .tracks()
             .borrow_mut()
@@ -3275,9 +3103,6 @@ impl Global {
         if let Some(track_id) = self.track_of(snippet_id) {
             let mut tracks = self.tracks().borrow_mut();
 
-            // Where it actually ends up, so a lane that has gone leaves the take
-            // where it is. The same fallback the server applies, and the two have to
-            // agree.
             let to = to.filter(|to| tracks.get(to).is_some()).unwrap_or(track_id);
 
             let moved = tracks
@@ -3286,8 +3111,6 @@ impl Global {
                 .is_some_and(|s| !s.recording && (set(&mut s.at, Some(at)) || to != track_id));
 
             if moved && to != track_id {
-                // Taken out and put back rather than edited in place: a lane owns its
-                // takes.
                 if let Some(snippet) = tracks
                     .get_mut(&track_id)
                     .and_then(|t| t.snippets.remove(&snippet_id))
@@ -3300,7 +3123,6 @@ impl Global {
             drop(tracks);
 
             if moved {
-                // Both lanes, since the one it left has a take missing from it.
                 self.track_changed(Change::One(track_id));
 
                 if to != track_id {
@@ -3335,7 +3157,6 @@ impl Global {
         let offset = offset.min(recording.frames);
         let len = len.min(recording.frames.saturating_sub(offset));
 
-        // A take of nothing is one you cannot get hold of again.
         if len == 0 {
             return;
         }
@@ -3361,10 +3182,6 @@ impl Global {
             }
         }
 
-        // Sent only when asked to, unlike every other mutator here: a resize is a
-        // drag, and sending each pointer event would be dozens of requests and
-        // dozens of undo steps for one gesture. The surface follows the pointer
-        // from the local model above; the wire hears once, on release.
         if send {
             self.send(
                 Message::UpdatingMix,
@@ -3449,10 +3266,6 @@ impl Global {
                         return false;
                     }
 
-                    // The head of the cut, worked out by the same arithmetic the
-                    // desk will use on it; what the tail plays is dropped, since
-                    // the take it belongs to arrives from the desk with an
-                    // identifier only it can mint.
                     api::parts::split(&mut s.parts, at - s.at);
                     true
                 });
@@ -3470,17 +3283,6 @@ impl Global {
 
     /// **Join a run of overlapping takes into one, crossfading where they
     /// share.**
-    ///
-    /// Applied here as well as sent, so the run reads as one take the moment the
-    /// press lands; the desk answers with the same take and the two agree, the
-    /// arithmetic being `api::parts`' and not this side's own.
-    ///
-    /// **One request for the whole run**, which is what stops the two
-    /// disagreeing. It was a request per pair, each judged on the desk against
-    /// the take as it stood and in whatever order the wire delivered them -- so a
-    /// join the desk refused was one this side had already applied, and the lane
-    /// went on to ask for the waveform of a part the desk had none of. A flat
-    /// line, always on the last take of the run.
     pub(crate) fn join_snippets(&self, snippets: &[SnippetId], shape: api::FadeShape) {
         let mut ordered = snippets.to_vec();
         ordered.sort_by_key(|id| (self.snippet_span(*id).map(|(at, _)| at), *id));
@@ -3496,9 +3298,6 @@ impl Global {
                 tracks.get_mut(&track_id).map(|track| {
                     let mut joined = false;
 
-                    // Folded in the same order the desk folds it, onto the same
-                    // survivor: whichever starts first keeps its identity, so a
-                    // run named in transport order names one take throughout.
                     for &next in rest {
                         let Some(taken) = track.snippets.get(&next).cloned() else {
                             continue;
@@ -3508,9 +3307,6 @@ impl Global {
                             continue;
                         };
 
-                        // They have to reach each other: what they share is the
-                        // crossfade, and takes with a gap between them share
-                        // nothing.
                         let Some(start) = taken.at.checked_sub(kept.at) else {
                             continue;
                         };
@@ -3627,8 +3423,6 @@ impl Global {
             return;
         }
 
-        // Between its neighbours, which is the same guard the desk keeps: a part
-        // slid past one of them would reorder what is played without saying so.
         let bounds = self.tracks().borrow().values().find_map(|track| {
             let snippet = track.snippets.get(&snippet_id)?;
 
@@ -3709,14 +3503,6 @@ impl Global {
     /// keeping one per take is what makes a second ask about a take *replace*
     /// the first instead of racing it, and what makes a take that goes away take
     /// its question with it.
-    ///
-    /// **Nothing is queued for a socket that is not open.** Every other request
-    /// here defers until one is, which is right for a change somebody made and
-    /// wrong for this: a queued ask is one the lane has no handle for and cannot
-    /// take back, and the queue is dropped wholesale when a connection ends. A
-    /// lane that had marked the take as asked would then wait for an answer that
-    /// was never going to come. `None` says nothing went, and the lane asks
-    /// again when the connection is announced.
     pub(crate) fn snippet_peaks(
         &self,
         snippet_id: SnippetId,
@@ -3765,11 +3551,6 @@ impl Global {
                             min: response.min,
                             max: response.max,
                         })),
-                        // **Answered either way.** It is the reply that lets the
-                        // next ask go, so a request that failed silently left
-                        // that take unable to ask again for the rest of the
-                        // session -- a waveform that has stopped following its
-                        // take.
                         Err(error) => {
                             state.errors.emit(Error::new(Message::UpdatingMix, error));
                             on_peaks.emit(None);
@@ -3779,8 +3560,6 @@ impl Global {
             ))
             .send();
 
-        // Answered already, or never sent: either way there is nothing to hold,
-        // and a lane holding no handle is a lane that will ask again.
         request.is_pending().then_some(request)
     }
 
@@ -3850,17 +3629,11 @@ impl Global {
         {
             let mut transport = self.transport().borrow_mut();
 
-            // What the server was last reporting, taken before the local edit
-            // moves it; see `GlobalTransport::seeking`.
             let served = transport.transport.generation;
             let t = &mut transport.transport;
 
-            // The same rules the server applies: this is what the surface draws from
-            // until the report comes back. See `SharedState::set_transport`.
             match command {
                 api::TransportCommand::Play => {
-                    // Where this pass begins, so stopping can come back to it.
-                    // Only on the edge into rolling; see the server's own copy.
                     if !t.playing {
                         t.mark = t.position;
                     }
@@ -3869,13 +3642,10 @@ impl Global {
                     t.recording = t.armed;
                 }
                 api::TransportCommand::Stop => {
-                    // The arm is a mode and survives stopping.
                     let rolling = t.playing;
                     t.playing = false;
                     t.recording = false;
 
-                    // Applied here too, so the playhead does not jump a round trip
-                    // after the press. Read from the model rather than held.
                     if rolling && self.tracks_config().return_on_stop {
                         t.position = t.mark;
                         t.generation = t.generation.wrapping_add(1);
@@ -3885,21 +3655,15 @@ impl Global {
                 api::TransportCommand::Record => {
                     t.armed = !t.armed;
 
-                    // Armed while rolling is a punch-in; disarmed while rolling
-                    // is a punch-out. Neither moves the playhead.
                     if t.playing {
                         t.recording = t.armed;
                     }
                 }
                 api::TransportCommand::Seek { position } => {
-                    // A seek ends a take, as on the server: the frames either side
-                    // are not contiguous.
                     t.recording = false;
                     t.position = position;
                     t.generation = t.generation.wrapping_add(1);
 
-                    // Moving the playhead chooses where the pass begins, so it is
-                    // what stopping comes back to.
                     t.mark = position;
 
                     transport.seeked(served);
@@ -3914,7 +3678,6 @@ impl Global {
     /// Store one of a DCA's configuration values.
     #[inline]
     pub(crate) fn set_dca_config(&self, dca_id: DcaId, key: ConfigKey, value: api::Value) {
-        // Applied here as it goes; see `set_port_config`.
         let changed = self
             .dcas()
             .borrow_mut()
@@ -3934,7 +3697,6 @@ impl Global {
     /// Put a strip under a DCA, or take it back out.
     #[inline]
     pub(crate) fn assign_dca(&self, dca_id: DcaId, target: DcaTarget, assigned: bool) {
-        // Applied here as it goes; see `set_port_analyze`.
         let changed = self.dcas().borrow_mut().get_mut(&dca_id).is_some_and(|d| {
             if assigned {
                 d.targets.insert(target)
@@ -3961,7 +3723,6 @@ impl Global {
     /// being one.
     #[inline]
     pub(crate) fn set_port_monitor(&self, port_id: PortId, monitor: bool) {
-        // Applied here as it goes; see `set_port_analyze`.
         let changed = self
             .ports()
             .borrow_mut()
@@ -4037,13 +3798,8 @@ impl Global {
     /// Move a port by a signed number of places within its own group.
     #[inline]
     pub(crate) fn reorder_port(&self, direction: Direction, port_id: PortId, delta: i32) {
-        // The run is the mixer's, so a controller's ports are not in it: the delta
-        // arriving here was measured over the run that is drawn
-        // (`StripKey::index`), and the server leaves them out of the same run.
         let owned = crate::components::controllers::owned_ports(self);
 
-        // Applied here as it goes; see `set_port_analyze`. A strip only orders
-        // against its own side.
         let changed = self.ports().borrow_mut().reorder(port_id, delta, |port| {
             port.direction == direction && !owned.contains(&port.id)
         });
@@ -4065,8 +3821,6 @@ impl Global {
     /// Move a bus by a signed number of places.
     #[inline]
     pub(crate) fn reorder_bus(&self, bus_id: BusId, delta: i32) {
-        // See `reorder_port`. Buses are one run, having no sides to order
-        // against.
         let changed = self.buses().borrow_mut().reorder(bus_id, delta, |_| true);
 
         if changed {
@@ -4082,8 +3836,6 @@ impl Global {
     /// Where a port's meter taps its signal.
     #[inline]
     pub(crate) fn set_port_meter(&self, port_id: PortId, meter: Insertion) {
-        // Applied here as it goes; see `set_port_analyze`. This also decides where
-        // the analyzer reads from, the meter and spectrum sharing one tap.
         let changed = self
             .ports()
             .borrow_mut()
@@ -4103,7 +3855,6 @@ impl Global {
     /// Where a bus's meter taps its signal.
     #[inline]
     pub(crate) fn set_bus_meter(&self, bus_id: BusId, meter: Insertion) {
-        // See `set_port_meter`.
         let changed = self
             .buses()
             .borrow_mut()
@@ -4123,7 +3874,6 @@ impl Global {
     /// Where the meter of one source feeding a bus taps its signal.
     #[inline]
     pub(crate) fn set_bus_input_meter(&self, bus_id: BusId, from_port: PortId, meter: Insertion) {
-        // See `set_port_meter`.
         let changed = self
             .buses()
             .borrow_mut()
@@ -4153,7 +3903,6 @@ impl Global {
         from_port: PortId,
         insertion: Insertion,
     ) {
-        // See `set_port_meter`.
         let changed = self
             .buses()
             .borrow_mut()
@@ -4178,9 +3927,6 @@ impl Global {
     /// Store one of a port's configuration values.
     #[inline]
     pub(crate) fn set_port_config(&self, port_id: PortId, key: ConfigKey, value: api::Value) {
-        // Applied here as it goes, for the same reason a setting is: the server
-        // does not report a change back to whoever made it, so this copy is the
-        // only one that will ever hold it until the connection is remade.
         let changed = self
             .ports()
             .borrow_mut()
@@ -4204,7 +3950,6 @@ impl Global {
     /// Store one of a bus's configuration values.
     #[inline]
     pub(crate) fn set_bus_config(&self, bus_id: BusId, key: ConfigKey, value: api::Value) {
-        // See `set_port_config`.
         let changed = self
             .buses()
             .borrow_mut()
@@ -4224,8 +3969,6 @@ impl Global {
     /// Set a port's channel layout.
     #[inline]
     pub(crate) fn set_port_kind(&self, port_id: PortId, kind: Kind) {
-        // Applied here as it goes; see `set_port_analyze`. What the layout took with
-        // it is the server's to work out and arrives as its own events.
         let changed = self
             .ports()
             .borrow_mut()
@@ -4245,7 +3988,6 @@ impl Global {
     /// Set a bus's channel layout.
     #[inline]
     pub(crate) fn set_bus_kind(&self, bus_id: BusId, kind: Kind) {
-        // See `set_port_kind`.
         let changed = self
             .buses()
             .borrow_mut()
@@ -4265,8 +4007,6 @@ impl Global {
     /// Remove a port.
     #[inline]
     pub(crate) fn remove_port(&self, direction: Direction, port_id: PortId) {
-        // Gone here as it goes; see `set_port_config`. Its routes and chain are the
-        // server's to work out and arrive as their own events.
         if self.ports().borrow_mut().remove(&port_id).is_some() {
             self.port_changed(Change::One(port_id));
         }
@@ -4280,7 +4020,6 @@ impl Global {
     /// Remove a bus, and with it everything routed through it.
     #[inline]
     pub(crate) fn remove_bus(&self, bus_id: BusId) {
-        // See `remove_port`.
         if self.buses().borrow_mut().remove(&bus_id).is_some() {
             self.bus_changed(Change::One(bus_id));
         }
@@ -4307,8 +4046,6 @@ impl Global {
 
         stored.borrow_mut().insert(key, value.clone());
 
-        // Announced as well as stored, since nothing is coming back to announce it
-        // and whoever keeps one decoded is watching this topic.
         self.config_changed(Change::One(key));
 
         self.send(
@@ -4363,8 +4100,6 @@ impl Global {
         key: &'static str,
         value: api::Value,
     ) {
-        // Resolved through `SampleTarget::tap` on the way out, and the sampler keys
-        // the frame the same way, so the two never name different points.
         let insertion = target.map_or(insertion, |target| target.tap(insertion));
 
         self.send(
@@ -4414,9 +4149,6 @@ impl Global {
     /// Remove a session. Whoever was in it is moved to the default one.
     #[inline]
     pub(crate) fn remove_session(&self, session_id: SessionId) {
-        // Applied here as it goes, as `remove_port` is: the server's report is
-        // attributed to whoever asked and dropped by them, so without this the
-        // picker goes on offering a session that is gone.
         if self.sessions().borrow_mut().remove(&session_id).is_some() {
             self.session_presence().borrow_mut().remove(&session_id);
             self.sessions_changed();
@@ -4436,8 +4168,6 @@ impl Global {
         key: ConfigKey,
         value: api::Value,
     ) {
-        // See `remove_session`, and `set_port_config` for the same three steps on a
-        // strip.
         let changed = self
             .sessions()
             .borrow_mut()
@@ -4619,12 +4349,6 @@ impl Global {
     }
 
     /// **Ask for every take the reaping pass has set aside.**
-    ///
-    /// Asked for rather than pushed, and asked again after each removal: the
-    /// list is read while somebody is working out where a recording went, so
-    /// what it must not do is disagree with the directory. See
-    /// `tracks::retired` on the server, which is where the argument for keeping
-    /// them at all is written down.
     pub(crate) fn retired_takes(&self, on_takes: Callback<api::RetiredTakesResponse>) {
         self.when_open(move |state| {
             let key = state.next_request.get();
@@ -4778,9 +4502,6 @@ impl Global {
             .map(|plugin| plugin.settings.insert(key.to_owned(), value.clone()))
             .is_some_and(|previous| previous.as_ref() != Some(&value));
 
-        // The write above is not an announcement. Only the editor that moved a
-        // parameter reads it back today, and it redraws on its own message, but
-        // that is a fact about who is looking rather than about the model.
         if changed {
             self.plugins_changed(Change::One(host));
         }
@@ -4935,9 +4656,6 @@ impl Global {
     pub(crate) fn push_timings(&self, first: u64, samples: Vec<api::TimingSample>) {
         let mut history = self.state.timings_history.borrow_mut();
 
-        // A run that does not carry on from where the last stopped means windows
-        // this client never saw; appending anyway would draw an hour with a piece
-        // silently missing from the middle.
         if first != self.state.timings_first.get() + history.len() as u64 {
             self.state.timings_first.set(first);
             history.clear();
@@ -5021,21 +4739,14 @@ mod tests {
     fn a_summary_grows_only_where_its_own_audio_ends() {
         let mut peaks = Peaks::default();
 
-        // The first answer always replaces, which is what puts a summary where
-        // it belongs at all.
         assert!(!peaks.absorb(0, 64, 1, 640, &[-0.5, -0.5], &[0.5, 0.5]));
         assert_eq!(peaks.len(), 2);
         assert_eq!(peaks.origin, 640);
 
-        // The tail of a take being recorded: the next two buckets, at the next
-        // index and the frame where these end.
         assert!(peaks.absorb(2, 64, 1, 640 + 128, &[-0.5], &[0.5]));
         assert_eq!(peaks.len(), 3);
         assert_eq!(peaks.origin, 640, "still placed where it started");
 
-        // And an answer continuing the index while naming audio from somewhere else,
-        // which is a take re-cut while the request was out. Replaced rather than
-        // appended.
         assert!(!peaks.absorb(3, 64, 1, 9_999, &[-0.25], &[0.25]));
         assert_eq!(peaks.len(), 1);
         assert_eq!(peaks.origin, 9_999);

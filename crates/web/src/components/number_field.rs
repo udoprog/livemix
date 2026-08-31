@@ -25,12 +25,6 @@ where
     let min = props.min.clone();
     let max = props.max.clone();
 
-    // `onchange` rather than `oninput`: a number is only a number once it is
-    // finished, and every keystroke of `16` is a value of one on the way past.
-    // Out of range or not a number at all leaves the setting where it was — the
-    // field not having changed is the whole of what there is to say about it,
-    // and a message under it would be a menu that grows while it is being typed
-    // in.
     let commit = Callback::from(move |e: Event| {
         let input: web_sys::HtmlInputElement = e.target_unchecked_into();
 

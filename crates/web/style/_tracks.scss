@@ -1,10 +1,3 @@
-// The tracks window: a transport across the top, then a lane per track.
-//
-// A lane is two things side by side — a fixed head saying what the track is, and
-// a timeline that takes whatever room is left — so the whole window is one grid
-// with two columns. Read across, like the mixer and the matrices, which is why
-// it docks in the centre.
-
 @use 'sass:color';
 @use 'theme';
 @use 'variables' as *;
@@ -17,27 +10,14 @@
     min-height: 0;
 }
 
-// Everything that acts on the whole window: where the playhead is, what it is
-// doing, and how much time is on screen.
 .tracks-transport {
     display: flex;
     align-items: center;
     gap: $padding;
     padding: $padding;
     border-bottom: 1px solid $border-color;
-    // Stays put while the lanes scroll under it. A transport that scrolled away
-    // would be a stop button you have to go looking for.
     flex: 0 0 auto;
 
-    // Every button here is at least a comfortable target wide; see
-    // `$control-min-width`. This bar cannot give one run a width to share the
-    // way the toolbar does, because its runs are different lengths and
-    // appear and disappear with the selection, so it is said per button.
-    //
-    // The stops beside them — snap, grid and zoom — take the same width for the
-    // same reason: their labels are two or three characters, so left to
-    // themselves they are narrower than the buttons they stand next to, and a
-    // row of controls at two widths reads as two rows.
     row > block,
     .tab {
         @include control-min-width;
@@ -48,11 +28,6 @@
     margin-left: auto;
 }
 
-// How much of the timeline is on screen.
-//
-// A reading rather than a row of stops: the zoom is continuous, so there is
-// nowhere to press. It stands on the same ground the transport's clock does,
-// because it is the same kind of thing — a number the controls beside it move.
 .tracks-span {
     @include reading;
     @include control-height;
@@ -64,27 +39,13 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
-    // What a sweep is placed against, and what its two corners are fractions of.
     position: relative;
-    // A gesture that runs across takes must not also be selecting text, which
-    // is what a drag over a page otherwise does.
     user-select: none;
-    // The two columns every lane and the ruler stand in: the heads are a fixed
-    // width so the timelines line up under each other, which is the whole point
-    // of drawing them against one ruler.
     display: grid;
-    // The heads' width is the component's, written as a custom property so the
-    // column and the grip on its seam take it from one place; see
-    // `api::TracksConfig::head_width`. `minmax(0, ...)` so a head can never
-    // push the timeline beside it off the window.
     grid-template-columns: minmax(0, var(--head-width, 16rem)) 1fr;
     align-content: start;
 }
 
-// **The razor says what it will do before it does it.** Said on everything the
-// press could land on rather than on the ground alone: a take wears `grab` and
-// an edge `ew-resize`, and either under the cut tool is a promise the press is
-// not going to keep.
 .tracks-lanes.cutting {
     &,
     .tracks-ruler,
@@ -100,17 +61,12 @@
     color: $hint-color;
 }
 
-// The ruler stands in the timeline column only: there is nothing to say above
-// the heads.
 .tracks-ruler {
     grid-column: 2;
     position: relative;
     height: 1.6rem;
     border-bottom: 1px solid $border-color;
     cursor: pointer;
-    // A tick sits at a percentage across, so nothing here may be a scroll
-    // container: a ruler that scrolled separately from the lanes under it would
-    // be a ruler that lies.
     overflow: hidden;
 }
 
@@ -119,35 +75,18 @@
     bottom: 0;
     font-size: $font-size-sm;
     color: $hint-color;
-    // Nudged off its own line so the label reads as belonging to the mark
-    // rather than sitting astride it.
     transform: translateX(2px);
     border-left: 1px solid $border-color;
     padding-left: 2px;
     pointer-events: none;
     white-space: nowrap;
 
-    // A downbeat, on a musical grid. The same fact the brighter line under it
-    // carries, said where the numbers are: bars can then be counted across the
-    // ruler without reading every one of them.
     &.bar {
         color: $text-color;
         border-left-color: $hint-color;
     }
 }
 
-// Where the playhead is.
-//
-// One of these in the ruler and one in every lane's timeline, each at a
-// percentage of the box it sits in — so the seams fall exactly on the borders
-// between lanes and what is read is one line down the window. A single element
-// laid over the whole column would have to be positioned against the grid's
-// second track and re-measured on every scroll; see `Tracks::playhead_mark`.
-//
-// Above the takes, because it is what says where the recording has reached and a
-// take drawn over it would hide exactly the moment being watched. It takes no
-// pointer events, so the take under it is still what a press selects and the
-// ruler under it is still what a press seeks.
 .tracks-playhead {
     position: absolute;
     top: 0;
@@ -159,13 +98,6 @@
     z-index: 2;
 }
 
-// Where a drag would put the playhead.
-//
-// **Beside the playhead, not instead of it.** Dashed and in the accent rather
-// than the record colour, because the record colour is what says *this is where
-// the tape is* — and this is a question, not an answer. The real head stays
-// where playback is throughout, so both are on screen and the distance between
-// them is the edit about to be made.
 .tracks-ghost {
     position: absolute;
     top: 0;
@@ -177,12 +109,6 @@
     z-index: 3;
 }
 
-// The reading the ghost carries.
-//
-// Its own rather than the transport's clock, which says where the tape is: a
-// clock running ahead to wherever a hand hovered would be the same lie one line
-// further from the mark. Drawn only in the ruler — every lane carries the mark,
-// and one reading is enough — and on whichever side of the line has room.
 .tracks-ghost-at {
     position: absolute;
     top: 1px;
@@ -198,34 +124,20 @@
     white-space: nowrap;
 }
 
-// A lane's timeline has no room for the reading; the ruler above it does.
 .tracks-timeline .tracks-ghost-at {
     display: none;
 }
 
-// A tempo and a time signature: how fast, and how many of what.
-//
-// A form rather than a row of options, because that is what it is — the section
-// above says *whether* to use a tempo, and this says what it is. Each field
-// carries its own label, so neither number has to be guessed at from its width.
-// The two halves of the signature, joined: they are one reading.
 .tracks-tempo-meter {
     display: flex;
     align-items: center;
     gap: $text-gap-sm;
 }
 
-// The bar in a signature, which is the one part of it that is not a number.
 .tracks-tempo-over {
     color: $hint-color;
 }
 
-// One line of the grid a take lands on.
-//
-// Drawn because a grid you land on and cannot see is one you have to discover by
-// feel. Faint, and under the takes: it is what they are placed against rather
-// than something over them, and a grid competing with a waveform for attention
-// would be the wrong way round.
 .tracks-grid {
     position: absolute;
     top: 0;
@@ -235,26 +147,12 @@
     opacity: 0.5;
     pointer-events: none;
 
-    // **The top of a bar**, on a musical grid. It is the line everything else on
-    // the grid is counted from, and a player looking for the downbeat should not
-    // have to count beats to it.
-    //
-    // Brighter rather than thicker or a different colour: the bars and the beats
-    // are the same kind of line and one is simply more important, which is what
-    // a difference of weight says and what a difference of hue would not. A grid
-    // of clock time has no bars at all — see `Tracks::grid_marks`.
     &.bar {
         background: $hint-color;
         opacity: 0.75;
     }
 }
 
-// A sweep in progress.
-//
-// Over the lanes rather than in one, because that is what it crosses, and it
-// takes no pointer events — it is drawn *by* the gesture it would otherwise be
-// standing in the way of. Placed against the lanes' own box, which is why they
-// are the element the gesture is measured against.
 .tracks-band {
     position: absolute;
     z-index: 3;
@@ -264,17 +162,12 @@
 }
 
 .tracks-lane {
-    // `display: contents` so the head and the timeline land in the grid's own
-    // two columns rather than in a box of their own, which is the same trick
-    // `.matrix-row` uses and for the same reason: two lanes have to line up.
     display: contents;
 }
 
 .tracks-head {
     grid-column: 1;
     position: relative;
-    // The same height the timeline beside it takes, so the two halves of a lane
-    // stay one row however tall it has been dragged.
     height: var(--lane-height);
     overflow: hidden;
     display: flex;
@@ -283,17 +176,8 @@
     padding: $padding-sm;
     border-bottom: 1px solid $border-color;
     border-right: 1px solid $border-color;
-    // **The window's own ground, not the strip's colour.** The colour names the
-    // lane, and it does that from the band below; a head flooded with it put a
-    // fader, six buttons and a text field on an arbitrary hue, where every one
-    // of them is drawn on `$input-background-color` elsewhere in the
-    // application. See `.tracks-title`, and `channel` in the mixer, which is the
-    // same arrangement on a strip.
     background: $background-color;
     color: $text-color;
-    // The ground between the controls is what aims the lane, so that is what
-    // says it can be pressed — and the controls on it put their own cursors
-    // back, since each of them means something else.
     cursor: pointer;
 
     button,
@@ -302,18 +186,6 @@
         cursor: revert;
     }
 
-    // **What a carry looks like, said the way a strip says it.** Reordering a
-    // column of lanes and reordering a run of strips are the same gesture, so
-    // they are the same pair of marks (`strip.dragging` / `strip.drop-target` in
-    // `_mix.scss`): the lane being carried is dimmed so the column it came out
-    // of keeps its shape while the drag is under way, and the lane whose place
-    // it would take is lit whole.
-    //
-    // The whole head rather than one edge of it: a rule along the top of a lane
-    // in a column of lanes is not something you can pick out at a glance, and a
-    // head is a large thing to aim at. The ring is inset rather than offset,
-    // because a head is flush against the one below it and has no gap to grow
-    // into — an outline outside it would be drawn over its neighbour.
     &.dragging {
         opacity: 0.4;
     }
@@ -324,22 +196,6 @@
         outline-offset: -2px;
     }
 
-    // **A control on a head is its own width, and wraps rather than stretching.**
-    //
-    // A `row` shares its width between its blocks (`flex: 1 1 0`), which is right
-    // on a strip — a run of strips is read across, so every fader has to start at
-    // the same height and every button has to be the same size as the one beside
-    // it. A head is not read across: it is a column of controls beside a lane, and
-    // the heads are as wide as a hand has dragged the seam. Sharing there meant
-    // three buttons on a wide head each a third of it, so what a press aimed at
-    // moved every time the seam did.
-    //
-    // So they take the width every button that is *pressed* rather than read
-    // across takes, keep to the left, and go to the next line when the head is too
-    // narrow for the run — which is also the one arrangement that never clips a
-    // control the head is still offering. The seam between two of them falls at
-    // the line break, which is what a wrapped run of joined buttons looks like
-    // everywhere.
     row {
         flex-wrap: wrap;
         justify-content: flex-start;
@@ -350,11 +206,6 @@
         }
     }
 
-    // A lane dragged short enough that one row will not fit under another. The
-    // name takes what the two buttons leave, which is the one arrangement that
-    // keeps a name, an arm and a mute readable at a couple of centimetres —
-    // and those three are what a column of lanes is read across for. See
-    // `Room::stacked`; everything else is a right-click away at any height.
     &.inline {
         flex-direction: row;
         align-items: center;
@@ -364,19 +215,12 @@
             min-width: 0;
         }
 
-        // The run keeps its own width rather than sharing the head's, since the
-        // name beside it takes whatever is left. What each button in it is wide
-        // is the head's rule above, which every control on a head follows at
-        // every height.
         .tracks-buttons {
             flex: 0 0 auto;
         }
     }
 }
 
-// The name where it is read rather than typed; see the markup. A line rather
-// than a field, sharing the field's metrics so that making a lane taller does
-// not move it.
 span.tracks-name {
     display: block;
     overflow: hidden;
@@ -384,13 +228,6 @@ span.tracks-name {
     white-space: nowrap;
 }
 
-// What names the lane: the strip's colour, the name typed into it, and where on
-// that strip it taps.
-//
-// One band wearing the colour, for the reason `.matrix-shade` gives — one thing
-// paints the colour, once, and opaquely, so no two tints of one hue can be seen
-// to stack. It is the same object `channel` is on a strip, and it is read the
-// same way: the coloured band is what says which channel you are looking at.
 .tracks-title {
     display: flex;
     flex-direction: column;
@@ -401,36 +238,11 @@ span.tracks-name {
     border-radius: $border-radius;
     overflow: hidden;
 
-    // **It does not shrink, and without this it vanishes.** A flex item's
-    // automatic minimum size is its content — *unless* it has `overflow` other
-    // than `visible`, where it resolves to zero instead. So the one item here
-    // carrying `overflow: hidden` is the one that can be squeezed to nothing,
-    // and on a lane whose controls are taller than it is, it is the only one
-    // that gives: the name simply disappeared. What may be clipped on a short
-    // lane is the fader at the bottom of the head, not the line that says which
-    // lane it is.
     flex: 0 0 auto;
 
     @include port-colour;
 }
 
-// The name, typed in place. A field rather than a label with an edit button:
-// there is one thing to change about it, and a lane is named far more often than
-// anything else here is touched.
-//
-// Transparent, because it stands *in* the coloured band rather than beside it —
-// a field painting its own ground would be a dark box punched through the one
-// thing on the lane that carries a colour. What says it can be typed into is
-// hovering and focusing it, which is the same ring every other field here draws
-// and the reason it is drawn on the box rather than around it: a border that
-// appeared on hover would move the text under the pointer.
-// One line of the band, shared by the name and the source beneath it.
-//
-// Both stand *in* the colour rather than beside it, so neither paints a ground
-// of its own — a field or a button with its own background would be a dark box
-// punched through the one thing on the lane that carries a colour. What says
-// they can be used is the ring under the pointer, drawn on the box rather than
-// around it because a border appearing on hover would move the text under it.
 %tracks-band-line {
     width: 100%;
     margin: 0;
@@ -471,22 +283,9 @@ span.tracks-name {
     }
 }
 
-// The picker is a `menu` holding a `<menu-group>` of `.menu-item`s and
-// an `insertion_toggle`, all of which already exist: it is the same list the
-// session, language and buffer-size menus are, asking which strip instead of
-// which session. There is nothing left for this window to say about it.
-
-// The lane's controls: what it *is*, and how loud it plays back.
-//
-// One row rather than two, because a fader is 1.9em and a button 2em — side by
-// side they cost the head the same height the buttons alone do, where a row of
-// its own spent a third of a lane on one knob. The buttons keep their own run
-// so they stay joined to each other and not to the knob.
 .tracks-controls {
     display: flex;
     align-items: center;
-    // The knob goes under the buttons rather than off the side of a head too
-    // narrow to hold both; see the `row` rule in `.tracks-head`.
     flex-wrap: wrap;
     justify-content: flex-start;
     gap: $padding-sm;
@@ -501,26 +300,13 @@ span.tracks-name {
     }
 }
 
-// One item of a lane's own menu: the head's button, carrying its words.
-//
-// **The same `block` the head wears**, so what is learned here is where to
-// press on the head afterwards — same element, same tint, same pressed state,
-// and the same minimum width every button that is pressed rather than read
-// across has (`$control-min-width`). What differs is only that it is a row
-// across the menu rather than a share of a run, and so reads left to right.
 .lane-item {
     justify-content: flex-start;
     gap: $text-gap;
     padding: 0 $padding;
 
-    // How wide it is is the row's, not its own: a block carrying a name says so
-    // with `Block::fill` and the row gives it whatever the glyphs beside it do
-    // not need. A `width: 100%` here was that decision made twice, and it was
-    // the copy that could not see what it was standing next to.
     @include control-min-width;
 
-    // A block whose whole label is a glyph is inset to read as a symbol; these
-    // carry words as well, so the glyph is a glyph again.
     > .icon {
         flex: 0 0 auto;
         height: 1.1em;
@@ -528,8 +314,6 @@ span.tracks-name {
     }
 }
 
-// The letter a button wears where it has no picture — the `M` on mute. Fixed to
-// the width of the glyphs beside it so the words below and above it line up.
 .lane-item-glyph {
     flex: 0 0 auto;
     width: 1.1em;
@@ -544,9 +328,6 @@ span.tracks-name {
     font-weight: normal;
 }
 
-// A setting in the menu that is not a press: the name, the tap point, the
-// fader. A label above whatever edits it, so the menu reads as one column
-// whether a row is a button or a control.
 .lane-field {
     display: flex;
     flex-direction: column;
@@ -559,26 +340,12 @@ span.tracks-name {
     }
 }
 
-// Every button on a lane, as one block.
-//
-// Two rows because six do not fit across a head this narrow, and no gap between
-// them because they are one group: a bin sitting on its own under a gap reads
-// as a different kind of control from the five above it, which is exactly what
-// it is not. The rows already join their own blocks side to side; this joins the
-// rows top to bottom.
 .tracks-buttons {
     display: flex;
     flex-direction: column;
     gap: 1px;
 }
 
-// Where the lane records from, under its name: which strip, and where on it.
-//
-// Smaller, because it is what the lane *is* rather than what it is called, and
-// the two are usually the same word. Both halves are needed — see the markup —
-// so they are a row that shares the width rather than one line that runs out of
-// it: the strip's name takes what it needs and gives way first, because the tap
-// point is the half you cannot guess.
 .tracks-source {
     display: flex;
     align-items: baseline;
@@ -588,11 +355,6 @@ span.tracks-name {
     color: inherit;
     text-align: left;
 
-    // **The same box as the name above it**, so the two lines of the band line
-    // up on their left edge and light the same way under the pointer. They are
-    // one thing said in two parts — what the lane is called, and what it is —
-    // and a button drawn to different metrics from the field above it reads as
-    // something that wandered in from elsewhere.
     @extend %tracks-band-line;
 }
 
@@ -604,9 +366,6 @@ span.tracks-name {
     opacity: 0.8;
 }
 
-// The point on the strip. Dimmer than the name it qualifies, and never
-// truncated: it is three or four characters and it is the half that says which
-// of two lanes on one channel this is.
 .tracks-point {
     flex: 0 0 auto;
     opacity: 0.6;
@@ -615,13 +374,6 @@ span.tracks-name {
     letter-spacing: 0.04em;
 }
 
-// The lane a paste lands in.
-//
-// Both halves of it, because what is aimed is the *lane* — lit on the head
-// alone it would read as one of the head's own controls having been pressed.
-// A left edge rather than a wash: the head already carries a colour that is not
-// this window's to spend, and a mark against the seam is read down a column of
-// lanes without competing with anything in them.
 .tracks-lane.aimed {
     .tracks-head {
         background: $hover-background-color;
@@ -633,16 +385,6 @@ span.tracks-name {
     }
 }
 
-// A lane nothing is heard from: muted, or silenced by another lane's solo.
-//
-// The takes are faded and the head is left alone. What has gone quiet is what
-// the lane *plays*, and the head is where the buttons that say so are — dimming
-// those would dim the very control you press to bring it back, and the pressed
-// mute is already lit. The takes are the picture of what is not being heard.
-//
-// Not the muted take's own fade said twice: a take muted on a silenced lane is
-// one reason it is quiet standing inside another, so the two multiply and it is
-// the faintest thing on the surface, which is right.
 .tracks-lane.muted .tracks-take {
     opacity: 0.4;
 }
@@ -652,18 +394,9 @@ span.tracks-name {
     position: relative;
     border-bottom: 1px solid $border-color;
     overflow: hidden;
-    // The lane's own height, which the component writes as a custom property so
-    // that the head beside it and the timeline take it from one place; see
-    // `Tracks::lane_height`.
     height: var(--lane-height);
 }
 
-// The seam a lane is made taller by, along its bottom edge and overlapping the
-// border rather than taking room of its own — a handle that took room would move
-// every lane below it into existence.
-//
-// Only the timeline carries it, not the head: the head is a column of controls
-// and a grip along the bottom of it would be one more thing to press by mistake.
 .tracks-grip {
     position: absolute;
     left: 0;
@@ -672,28 +405,8 @@ span.tracks-name {
     height: 7px;
     z-index: 4;
     cursor: ns-resize;
-
-    // **Nothing is drawn.** The seam between two lanes is already a border, and
-    // lighting it up under the pointer is the same line said twice — one of
-    // them flickering as the pointer crosses a column of lanes. The cursor is
-    // what says it can be pulled, which is what a cursor is for.
 }
 
-// Where the next lane will be.
-//
-// **In the column of heads, at the foot of it**, because that is what it is
-// answering: a button up in the bar says a lane will appear and leaves you to
-// find out where. Its own grid row, so nothing about the lanes above it moves,
-// and only the first column — the timeline beside it has nothing to show for a
-// lane that does not exist.
-//
-// A ghost: an outline rather than a fill, because it is not a lane yet.
-//
-// **It used to be the odd one out.** It drew its own dashes with a different
-// border colour, its own hint colour and its own hover, and on hover it set
-// `border-style: solid` — the one thing the other three ghosts spell out as
-// wrong, because an outline that stops being dashed under the pointer stops
-// saying a lane could go here. It shares `ghost-add` now and cannot drift again.
 .tracks-add {
     @include ghost-add(1.25em);
 
@@ -704,13 +417,6 @@ span.tracks-name {
     border-radius: $border-radius;
 }
 
-// The seam between the heads and the timelines, along a head's right edge.
-//
-// Nothing is drawn, for the reason the lane seam draws nothing: there is already
-// a border there, and lighting it under the pointer is the same line said twice.
-// The cursor is what says it can be pulled.
-//
-// One per lane because that is where the seam is; they all move the same number.
 .tracks-head-grip {
     position: absolute;
     top: 0;
@@ -720,20 +426,9 @@ span.tracks-name {
     cursor: ew-resize;
 }
 
-// One take. Placed and sized in percentages of the timeline, so a zoom is one
-// number changing and not a re-layout.
 .tracks-take {
     position: absolute;
     z-index: 1;
-    // The row's share of the lane comes from the component as two custom
-    // properties, because that is the part it knows: which of a stack of rows
-    // this take is in, and how many there are. The *inset* is taken out of that
-    // share here, where the number it is being taken out of is written down —
-    // and out of the height as well as off the top, so a take sits inside its
-    // row rather than being its whole row pushed down by the inset. That is
-    // what a margin did, and a margin does not come out of the height of an
-    // absolutely positioned box: every take hung past the bottom of its row,
-    // which on a lane dragged short is most of it.
     top: calc(var(--take-top) + #{$padding * 0.5});
     height: calc(var(--take-height) - #{$padding});
     background: theme.sink($primary-color, 30%);
@@ -741,19 +436,6 @@ span.tracks-name {
     cursor: grab;
     overflow: hidden;
 
-    // **Selected, said several ways at once.**
-    //
-    // A take is read at a glance across a window of them, often while something
-    // else is being aimed at, so a one-pixel change of border colour is not an
-    // answer — and it was competing with the tint a take being *recorded*
-    // already wears, which changes its border and its fill together. So this
-    // changes the ground, the edge and the waveform: three things, none of
-    // which any other state here changes at the same time.
-    //
-    // The ring is a shadow rather than a wider border, so nothing moves as a
-    // take is picked up; and it is two rings, the accent with a dark one
-    // outside it, because a take sits on a lane whose colour is the strip's and
-    // an accent alone can land on something close to itself.
     &.selected {
         border-color: $link-color;
         box-shadow:
@@ -761,15 +443,10 @@ span.tracks-name {
             0 0 0 3px rgba($dark-color, 0.55);
     }
 
-    // The fill, except on a take being written: what that one is doing matters
-    // more than whether it is picked, and the ring above says the second thing
-    // without taking the first away.
     &.selected:not(.recording) {
         background: theme.sink($link-color, 42%);
     }
 
-    // And the waveform, which is most of what a take actually shows. Left
-    // alone, a selected take was the same drawing in a slightly different box.
     &.selected .tracks-wave {
         rect,
         polygon {
@@ -777,16 +454,12 @@ span.tracks-name {
         }
     }
 
-    // A take still being written. It grows as it is recorded, so it is tinted to
-    // say that what is on screen is not yet the whole of it.
     &.recording {
         background: theme.sink($record-color, 35%);
         border-color: $record-color;
         cursor: default;
     }
 
-    // Recorded at a rate the graph is no longer running. Drawn, because it is
-    // still a take and still removable, but hatched to say it will not play.
     &.stale {
         opacity: 0.5;
         background-image: repeating-linear-gradient(
@@ -798,13 +471,6 @@ span.tracks-name {
         );
     }
 
-    // Recorded at a width the lane is not heard at. Also drawn and also silent,
-    // but in the danger colour rather than merely hatched, because unlike a rate
-    // this is a fault with something to be done about it: the take's own menu
-    // offers the fold, and the border is what sends you there.
-    //
-    // The hatch as well, so the two faults read as the same *kind* of thing —
-    // a take that is there and will not play — and the colour is what says which.
     &.mismatched {
         border-color: $danger-color;
         background-image: repeating-linear-gradient(
@@ -816,43 +482,16 @@ span.tracks-name {
         );
     }
 
-    // Silenced by hand, which is the one state here nothing is wrong about: the
-    // take is fine, it is not being read. So it is *dimmed* rather than hatched
-    // — the two hatches above are faults, and a hatch is the word this surface
-    // uses for "there is something the matter with this take". A muted take is
-    // still selectable, still draggable, still cuttable; it only goes quiet, and
-    // going quiet on a surface is going faint.
-    //
-    // The waveform goes with it rather than being left bright inside a faded
-    // box, since the waveform is most of what a take shows.
     &.muted {
         opacity: 0.4;
         border-style: dashed;
     }
 }
 
-// An edge of a take, as something to take hold of.
-//
-// Inside the take rather than beside it, and narrow: what it does is pull the
-// take's own boundary, so it belongs to the take and takes room from nothing.
-// Invisible until the pointer is on it — a take is read for its waveform, and
-// two permanent handles on every one of them would be furniture over the thing
-// being read.
-// **Every control point on a take lives in a band across its top**, and the rest
-// of the take is for moving it.
-//
-// Three separately written elements each claimed `top: 0; bottom: 0; z-index: 2`
-// over the same take: the edge, the fade and the crossing. The head fade and the
-// left edge were the *same* six-pixel rectangle at the same corner -- exactly so
-// while a fade is zero-length, its width being a `min-width` -- so which one a
-// press got was DOM order, with nothing on screen to say. And the crossing
-// claimed its whole overlap, so a take mostly covered by one could not be picked
-// up at all.
 $take-band: 10px;
 
 .tracks-edge {
     position: absolute;
-    // Below the band, so resizing and shaping do not fight over one corner.
     top: $take-band;
     bottom: 0;
     width: 6px;
@@ -883,9 +522,6 @@ $take-band: 10px;
     }
 }
 
-// **One part of a take.** A take of one part is the whole box, which is every
-// take nobody has crossfaded; a crossfade is two of these, overlapping by
-// exactly the stretch they cross over.
 .tracks-part {
     position: absolute;
     top: 0;
@@ -893,16 +529,11 @@ $take-band: 10px;
     overflow: hidden;
 }
 
-// **The fade at one end of a take**, which has no neighbour to cross into and
-// so carries a length of its own. A fade of nothing is the grip alone, which is
-// what there is to take hold of to make one.
 .tracks-fade {
     position: absolute;
     top: 0;
     bottom: 0;
     min-width: 6px;
-    // The level it draws is the whole height; only the grip is in the band, and
-    // only the grip takes a press. See `.tracks-fade-grip`.
     pointer-events: none;
     z-index: 2;
 
@@ -920,8 +551,6 @@ $take-band: 10px;
         vector-effect: non-scaling-stroke;
     }
 
-    // The corner a hand reaches for, at the end the fade belongs to, and the
-    // only part of the fade that answers the pointer.
     .tracks-fade-grip {
         position: absolute;
         top: 0;
@@ -950,29 +579,12 @@ $take-band: 10px;
     }
 }
 
-// **What the level does across a seam**, drawn over the two parts it joins.
-//
-// Its own box rather than part of either waveform: the crossing belongs to
-// neither side, it is where they meet, and it is the thing a press has to be
-// able to land on to shape or drag it.
 .tracks-crossing {
     position: absolute;
     top: 0;
     bottom: 0;
     z-index: 2;
 
-    // **The wash and the lines are a reading, not a handle.** It no longer
-    // carries the press that drags the seam -- that is on the grip -- so a
-    // pointerdown here is not stopped and bubbles to the take, and a take mostly
-    // covered by a crossfade can be picked up and moved again.
-    //
-    // Deliberately *not* `pointer-events: none`, which would have been the
-    // shorter way to say it: the shape menu is asked of the whole crossing and
-    // the browser suite opens it by right-clicking this box, so making it inert
-    // would take a covered feature with it.
-
-    // The stretch it covers, marked lightly: the lines are the reading, and a
-    // wash behind them is what says which stretch of the take they are about.
     background: rgba($link-color, 0.12);
 
     svg {
@@ -988,8 +600,6 @@ $take-band: 10px;
         vector-effect: non-scaling-stroke;
     }
 
-    // The take that is leaving, and the one arriving. Two colours because the
-    // question a reader has is which of them is which.
     .tracks-crossing-out {
         stroke: theme.lift($primary-color, 55%);
     }
@@ -1002,13 +612,6 @@ $take-band: 10px;
         background: rgba($link-color, 0.2);
     }
 }
-// The grip that drags one seam, in the band across the top of the take beside
-// the fade grips. One per seam, since a crossing is drawn per seam -- so a take
-// of three parts has two of these and each moves its own pair.
-//
-// Centred on the seam rather than at one end of it: the seam is the middle of
-// the overlap, and a grip at an edge would read as belonging to whichever part
-// it sat on.
 .tracks-seam-grip {
     position: absolute;
     top: 0;
@@ -1025,20 +628,6 @@ $take-band: 10px;
     }
 }
 
-
-// **A toggle whose whole label is a glyph.**
-//
-// `.form-toggle` is built for a form, where it carries a word and divides the
-// row it stands in. Both of those assumptions fail in a toolbar, and the second
-// one fails silently: `.icon` is `height: 100%` with `aspect-ratio: 1`, so an
-// icon alone in a button takes its size *from* the button and gives it no
-// intrinsic width back. The pair collapsed to their padding and the glyphs
-// painted outside them - the hand ended up over the cut, and a press aimed at
-// the cut was caught by the hand's icon rather than by the cut.
-//
-// So the glyph is given a height of its own, which `aspect-ratio` then turns
-// into a width the button can be sized by. The same answer `.menu-item > .icon`
-// gives in `_context_menu.scss`, and for the same reason.
 .tracks-tools > .form-toggle {
     flex: 0 0 auto;
 

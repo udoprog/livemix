@@ -1,12 +1,4 @@
 //! What the browser knows about the desk's controllers.
-//!
-//! One answer read by several windows: the routing matrix asks whether a port is a
-//! controller's, the traffic window and the mapping list ask which controller a
-//! message belongs to, and the controllers page asks for all of it.
-//!
-//! A port is a control port because a connection says so — there is no flag to
-//! read. Which side it is on is the port's own direction, so nothing here stores a
-//! copy of it.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -99,13 +91,6 @@ pub(crate) fn label(id: ControllerId, held: &Controller) -> String {
 }
 
 /// **What one protocol is called, for a person.**
-///
-/// `MidiProtocol`'s own `Display` is `short()` -- `"raw"` and `"mcu"` -- which
-/// its doc says is "what a stored row carries and what a browser test names one
-/// by". That is exactly what it must not also be on screen, and this menu was
-/// showing those two words. Here rather than beside either caller because the
-/// mapping form asks the same question of a trigger: two spellings of one
-/// protocol would be two things to keep in step.
 pub(crate) fn protocol_key(protocol: MidiProtocol) -> &'static str {
     match protocol {
         MidiProtocol::Raw => "midi-protocol-raw",
@@ -147,11 +132,6 @@ pub(crate) fn add(global: &Global) {
 
     let id = ControllerId::new(crate::ui::random_u64());
 
-    // **A colour of its own from the moment it exists**, off the identifier,
-    // which is already random. One rule for every coloured thing on the desk
-    // (see `Style::seeded`), so a run of controllers reads as a set and no two
-    // made in a row land on the same colour -- where the default was one colour
-    // for all of them until somebody picked.
     let style = Style::seeded(id.get());
 
     let held = Controller {
@@ -296,7 +276,6 @@ pub(crate) struct Controllers {
     dragging: Option<ControllerId>,
     confirm_remove: Option<ControllerId>,
     remove_anchor: NodeRef,
-    /// Which controller's menu is open, and where the pointer was.
     menu: Option<(ControllerId, (f64, f64))>,
 }
 
@@ -395,8 +374,6 @@ impl Component for Controllers {
                     .and_then(api::Subscription::decode);
 
                 match (on, held) {
-                    // Already taken up: nothing to do rather than a second
-                    // controller for one controller.
                     (true, Some(_)) => false,
                     (true, None) => {
                         let name = self
@@ -411,8 +388,6 @@ impl Component for Controllers {
 
                         let one = Controller {
                             name,
-                            // Joined to nothing: what feeds it arrives over the
-                            // link, so there is no local port to hear it on.
                             ..Controller::default()
                         };
 
@@ -436,10 +411,6 @@ impl Component for Controllers {
 
                         true
                     }
-                    // Putting it back takes the claim with it: driving
-                    // something this desk is not listening to is not a state to
-                    // be in. The controller goes too — it stood for the
-                    // subscription and nothing else.
                     (false, Some(held)) => {
                         self.global.remove_config(key, api::Subscription::SCOPE);
                         remove(&self.global, held.local);
@@ -490,9 +461,6 @@ impl Component for Controllers {
         let link = ctx.link();
         let held = controllers(&self.global);
 
-        // Which of them are somebody else's. A remote controller is one this desk
-        // has taken up over a link: it is joined to no local port, because what
-        // feeds it does not arrive on one.
         let remote = self.subscribed();
 
         let rows = held
@@ -501,10 +469,6 @@ impl Component for Controllers {
             .map(|(id, one)| self.row(ctx, *id, one))
             .collect::<Vec<_>>();
 
-        // **What other machines are offering**, rather than what this desk has
-        // taken up: a controller that is shared and not taken up is exactly what
-        // somebody opens this half to find, and one that is taken up is drawn
-        // in the same row saying so.
         let shared = self
             .global
             .shared_devices()
@@ -608,15 +572,9 @@ impl Controllers {
             .map(|protocol| Choice::new(protocol, self.l10n.text(protocol_key(protocol))))
             .collect::<Vec<_>>();
 
-        // Copied out so each press can send the state it is toggling *to*: a
-        // press reads what is on the row now and asks for the other thing.
         let feedback = held.feedback;
         let advertise = held.advertise;
 
-        // **Asked before it happens.** A controller takes its ports with it, and
-        // every mapping learned against it is left naming something that is not
-        // there — which is exactly the kind of cost `Confirm` exists to say out
-        // loud rather than leaving somebody to find out.
         let armed = self.confirm_remove == Some(id);
         let anchor = self.remove_anchor.clone();
 
@@ -647,11 +605,6 @@ impl Controllers {
                 style={held.style().port_style()}
                 key={id.to_string()}
                 ondragover={Callback::from(|e: DragEvent| e.prevent_default())}
-                // **The same menu the mappings window and the traffic log
-                // wear.** The row keeps its presses -- a page has room for them
-                // and they are what a reader scans across -- but a right-click
-                // reaches the one list, so what can be done to a controller is
-                // one thing to keep in step rather than four.
                 oncontextmenu={link.callback(move |e: MouseEvent| {
                     e.prevent_default();
                     e.stop_propagation();
@@ -749,13 +702,6 @@ impl Controllers {
                             </button>
                         }
                     </div>
-                    // **What answers to this surface**, which is the question
-                    // a controller's row most often raises and had no way to
-                    // ask: the mappings window lists every mapping there is,
-                    // grouped by controller, and this is the way to the group
-                    // for this one. `link` is the glyph the control menu's own
-                    // mappings row wears, so one mark means "what is bound"
-                    // wherever it appears.
                     <button
                         type="button"
                         class="btn"
@@ -765,10 +711,6 @@ impl Controllers {
                             let open_windows = self.open_windows.clone();
                             let global = self.global.clone();
 
-                            // Narrowed *and* opened: the press means "show me
-                            // what answers to this one", and a window opened on
-                            // everything would leave the reader doing the
-                            // narrowing the press was for.
                             Callback::from(move |_: MouseEvent| {
                                 global.set_midi_filter(Some(id));
                                 open_windows.show(WindowKind::Midi);
@@ -859,14 +801,9 @@ impl Controllers {
         let taken = self.subscription(machine, remote);
         let local = taken.map(|held| held.local);
 
-        // What each press asks for, which is the other of the two states it is
-        // reading: a toggle says what it would become.
         let taken_up = local.is_none();
         let driving = taken.is_some_and(|held| held.driving);
 
-        // Held by somebody else, which is a state rather than a refusal: the
-        // press is there and it is not this machine's to press. Read off what
-        // was shared, so both subscribers draw the same thing.
         let elsewhere = device
             .driven_by
             .is_some_and(|by| Some(by) != self.machine());
@@ -1007,9 +944,6 @@ pub(crate) fn ControllerMeters(props: &ControllerMetersProps) -> Html {
         .map(|(_, held)| held)
         .unwrap_or_default();
 
-    // At most one a side, since a controller owns its two. Still a list, because
-    // the bar below takes the loudest of what it is given and a side with
-    // nothing on it reads silence.
     let ears = |direction| {
         side(&held, direction)
             .map(SampleSource::Port)
@@ -1018,8 +952,6 @@ pub(crate) fn ControllerMeters(props: &ControllerMetersProps) -> Html {
     };
 
     let bar = |ports: Vec<SampleSource>, outgoing: bool| {
-        // The first is the meter's own source and the rest ride beside it,
-        // which is what `with` is for.
         let (source, with) = match ports.split_first() {
             Some((&first, rest)) => (first, Rc::from(rest)),
             None => (SampleSource::None, Rc::from([] as [SampleSource; 0])),

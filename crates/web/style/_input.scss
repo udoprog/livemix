@@ -5,9 +5,6 @@
 @use 'mixins' as *;
 
 input {
-    // Whatever the browser still draws itself — a checkbox's tick, a field's
-    // caret, the selection inside one — is drawn in the desk's own accent
-    // rather than in the platform's blue.
     accent-color: $primary-color;
 
     &[type=checkbox] {
@@ -15,27 +12,10 @@ input {
     }
 }
 
-// **The one control livemix did not draw**, and it showed: a plugin's
-// parameters, the meter test tone and the surface's sizes were `<input
-// type="range">` with nothing said about them at all, so every one of them was
-// the browser's own — a blue bar and a grey pill, on a desk where the accent is
-// teal and where nothing else is a stock widget. It read as a control that had
-// not been told the theme had changed, which on a light desk was the first thing
-// the eye landed on.
-//
-// The fader on a strip is not this and never was (`components/slider.rs`): a
-// range element's thumb takes a width and a height and nothing else, which is
-// why the mixer's own is a pointer-driven `role="slider"`. What is left for this
-// is every *ordinary* number a hand slides, and those want the browser's own
-// keyboard handling and its own step arithmetic.
-//
-// Both vendors' pseudo-elements, and they may not be combined into one selector:
-// a rule listing a pseudo-element the browser does not know is dropped whole.
 $range-track: 0.375rem;
 $range-thumb: 1rem;
 
 input[type='range'] {
-    // The rest of the box is the track and the thumb below.
     appearance: none;
     -webkit-appearance: none;
     margin: 0;
@@ -52,8 +32,6 @@ input[type='range'] {
     }
 }
 
-// The groove. A well cut into the panel, which is what the ladder's sunken end
-// is for, with the same hairline everything else recessed carries.
 @mixin range-track {
     height: $range-track;
     border-radius: $range-track;
@@ -62,10 +40,6 @@ input[type='range'] {
     @include ring($border-color);
 }
 
-// And the cap: a control standing off the panel, so the raised end of the same
-// ladder, ringed and with the contact shadow anything lifted carries. Centred on
-// the groove by hand, because a webkit thumb is laid against the top of the
-// track rather than its middle.
 @mixin range-thumb {
     appearance: none;
     -webkit-appearance: none;
@@ -87,10 +61,6 @@ input[type='range']::-moz-range-track {
     @include range-track;
 }
 
-// **What is behind the cap is the accent**, which is the whole of what a range
-// says that a bare groove does not: how far along it is. Firefox draws it; the
-// webkit half has no such pseudo-element and goes without, which is the honest
-// cost of not reimplementing the control.
 input[type='range']::-moz-range-progress {
     height: $range-track;
     border-radius: $range-track;
@@ -107,13 +77,6 @@ input[type='range']::-moz-range-thumb {
     @include range-thumb;
 }
 
-// Anything the user types or picks a value in. Sized and outlined to match
-// `.btn`, so a field and the buttons beside it line up as one row of controls
-// rather than as a text box with buttons glued to it.
-//
-// The sizing lives on a class rather than on `input[type=...]` because a field
-// is not always in a form: moving one between views must not silently unstyle
-// it.
 .input-text, .input-color {
     margin: 0;
 
@@ -126,9 +89,6 @@ input[type='range']::-moz-range-thumb {
     background-color: $input-background-color;
     font: inherit;
 
-    // Drawn on the box rather than around it, so taking focus is a change of
-    // colour and not a field that grows a pixel in every direction the moment
-    // it is clicked into.
     @include ring($border-color);
 
     &:focus {
@@ -148,9 +108,6 @@ input[type='range']::-moz-range-thumb {
     min-width: $field-width;
     padding: 0 $padding;
 
-    // A field sized by what goes into it rather than by the room it is given: a
-    // channel number, a port. Everything but the width is the same question
-    // answered the same way, so only the width is said twice.
     &.input-narrow,
     &.input-short {
         min-width: 0;
@@ -158,87 +115,33 @@ input[type='range']::-moz-range-thumb {
         text-align: center;
     }
 
-    // Two or three characters.
     &.input-narrow {
         width: $field-width-xs;
     }
 
-    // Up to five: a port, which three characters is short of and the ten a name
-    // asks for is far wider than.
     &.input-short {
         width: $field-width-sm;
     }
 
-    // **A field a rule is typed into**, in the rules window and in the
-    // inspector's filter alike: the same grammar, the same parser on every
-    // keystroke, so the same field rather than one apiece. Monospace and a step
-    // down, because what is in it is a *statement* — quotes, operators, a
-    // regular expression — and prose type makes `~ "^capture_"` a thing to
-    // squint at. It takes the room it is given, since a rule is as long as it
-    // is and there is no reading one that has scrolled off its own field.
     &.input-rule {
         flex: 1;
         font-family: $monospace-font;
         font-size: $font-size-sm;
     }
 
-    // **And what does not parse says so.** It was `border-color`, which this
-    // field has none of — the edge here is `ring`'s inset shadow — so a rule
-    // that did not parse looked exactly like one that did, in the two windows
-    // whose whole job is telling you which it is. Written last so it outranks
-    // `:focus`, which is the state such a field is usually in: what is wrong
-    // with it matters more than that it is being typed into.
     &.invalid {
         @include ring($danger-color);
     }
 }
 
-// **A button in a run is as wide as what it says, and shrinks no further.**
-//
-// A `.btn` carries `overflow: hidden`, which makes a flex item's automatic
-// minimum size resolve to zero — so a run that does not fit does not overflow,
-// it *shreds*: every button gives at once and `Control surface` comes out as
-// `ur`. That is the worst of the three possible failures, because it is the one
-// nobody reports. A run that overflows is a bug somebody can see; a run whose
-// labels have been cut to three characters reads as a font problem, or as a
-// name somebody chose.
-//
-// So a button holds its content width and a run that will not fit says so by
-// overflowing. **Do not "fix" that overflow by putting the shrink back** — the
-// fix is the container deciding what to do (see `.settings-narrow .form`, which
-// stacks), not the control lying about how wide it is.
-//
-// Fields still give, which is deliberate and stated twice below: a text field
-// has no intrinsic width worth preserving, and a button is nothing but its
-// label.
 .segmented > .btn {
     flex: 0 0 auto;
 }
 
-// **A field joined to a button takes the room the button does not.**
-//
-// A run is as wide as whatever it is in — a menu is as wide as its widest row,
-// a form's control column as wide as its widest field — and the field is the
-// member that should absorb that: a name is as long as it is, where the button
-// beside it is a glyph and is a square whatever happens. Left to size itself the
-// input stood at its own minimum with the rest of the row empty beside it, which
-// reads as a form that failed to lay itself out.
-//
-// The same rule `row:has(> block.fill)` states for a run of blocks and
-// `.form-field > .btn` states for a form's own buttons, said here for the one
-// container that joins a field to one. A basis of zero rather than `.fill`'s, so
-// `.input-text`'s own minimum still holds the field open in a run with room to
-// spare.
-//
-// `.input-text` and not every field: a colour is a *swatch*, square by
-// construction, and one stretched across a menu would be a wall of one hue.
 .segmented > .input-text {
     flex: 1 1 0;
 }
 
-// A colour has nothing to type into, so its field is a swatch the height of the
-// ones beside it rather than a text box.
-// Square, so the swatch is the same object whichever screen it is on.
 .input-color {
     padding: $padding-xs;
     cursor: pointer;
@@ -246,54 +149,26 @@ input[type='range']::-moz-range-thumb {
     @include control-height($property: width);
 }
 
-// Form scaffolding: labelled fields, each with an optional hint. Used by every
-// window that holds a form, and by nothing that is specific to one.
-//
-// The whole form is one grid rather than a stack of independently laid out
-// rows, so the label column is sized by the widest label in the form and every
-// control starts at the same place. A field that sized its own label would fall
-// out of line with the field above it.
 .form {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
-    // One spacing throughout. A field is told apart from the one above it by
-    // the weight of its label and the dimming of its hint, not by being set
-    // further from it. A grid row cannot be given a margin without knocking
-    // its own label out of line with the control beside it.
     gap: $padding $padding-lg;
 }
 
-// A field is a grouping, not a box: its parts are placed in the form's grid so
-// that they line up with every other field's.
 .form-field {
     display: contents;
 }
 
-// Whatever is neither the label nor the hint is the field's control.
 .form-field > * {
     grid-column: 2;
     min-width: 0;
 }
 
-// **A field joined to a button gives from the field**, in a form as anywhere
-// else — but here it is the *group* that is the grid cell, so the minimum
-// `.input-text` carries is one the cell knows nothing about. That minimum is
-// deliberate in a run with room to spare (see `.segmented > .input-text`); in a
-// control column as narrow as a docked panel's it is the button pushed off the
-// end of the row and a form that scrolls sideways.
 .form-field > .segmented > .input-text {
     min-width: 0;
 }
 
-// **A button in a form is as wide as what it says**, not as wide as the column
-// it stands in — which is as wide as the widest field on the page, so *Reset*
-// stretched across ten ems of nothing and read as a bar rather than as a button.
-//
-// Unless it is showing a *value* rather than doing something, and then it says
-// so with `.fill`: the buffer size names what is set and opens a menu of the
-// others, so it is a field wearing a button's clothes and is sized like one. The
-// same distinction `Block::fill` makes in a row of blocks, said the same way.
 .form-field > .btn:not(.fill) {
     justify-self: start;
 }
@@ -305,11 +180,6 @@ input[type='range']::-moz-range-thumb {
     @include helped;
 }
 
-// Everything in a form that is not a field spans both of its columns: a hint
-// about the whole form, a rule closing one group of fields off from the next, a
-// heading naming the group under it, and anything too wide for the control
-// column, which would widen the label column for every field if it were put in
-// that one instead.
 .form > .form-hint,
 .form > .form-heading,
 .form > .form-rule,
@@ -322,42 +192,10 @@ input[type='range']::-moz-range-thumb {
     color: $heading-color;
 }
 
-// **A glyph standing beside a label is sized against the label's text**, and it
-// has to be sized by something: `.icon` is `height: 100%` with a square ratio,
-// and a percentage height inside a span with no definite height of its own
-// resolves to no height at all. The glyph is then in the markup, passes any test
-// that counts it, and paints nothing.
-//
-// That is not hypothetical here. Both of the marks a MIDI device row can carry
-// -- the warning triangle that says a device is unplugged and the archive box
-// that says one was retired -- were invisible for exactly this reason, and the
-// second was found while giving the first a treatment to be distinct from. It is
-// the same fault a window's title glyph had (`.window-title > .icon`), the same
-// one the surface's bin handle had, and the third time this shape has been paid
-// for.
-//
-// `1em` rather than a fixed pixel size, so a mark tracks the text it qualifies
-// wherever the form is drawn.
 .form-label > .icon {
     height: 1em;
 }
 
-// What the fields under it are about. Carries its own explanation the same way a
-// label does, since a group can need one as readily as a field can.
-//
-// **Sized as the group label it is, rather than as the `h3` it is made of.**
-// Headings take `$font-size-xl` from the element (`style.scss`), which is a page
-// title's size — right for a page title and absurd inside a panel, where *On
-// this machine* took two lines of a dock and outweighed everything it was
-// naming.
-//
-// **Told apart from the labels under it, which it was not.** Weight and colour
-// were said to be what set it apart, and they are what set it apart from the
-// *controls*; against `.form-label` beside it those three declarations were
-// identical, so a form read as one flat run of bold text with no groups in it.
-// Letter-spacing and a rule beneath are what say "a group starts here" without
-// going back to the page-title size that made *On this machine* take two lines
-// of a dock.
 .form-heading {
     font-size: $font-size-sm;
     font-weight: bold;
@@ -368,9 +206,6 @@ input[type='range']::-moz-range-thumb {
     padding-bottom: $padding-xs;
     border-bottom: 1px solid $border-color;
 
-    // Clear of the field above, so the rule reads as the head of what follows
-    // rather than as the foot of what came before. Nothing on the first one:
-    // the form's own padding already stands there.
     &:not(:first-child) {
         margin-top: $padding;
     }
@@ -378,50 +213,25 @@ input[type='range']::-moz-range-thumb {
     @include helped;
 }
 
-// The line between two groups of fields. An element rather than a border under
-// the group above: the form's own row gap then holds it clear of both
-// neighbours, where a border needs a padding on one side of it and a margin on
-// the other to sit anywhere but hard against the last field.
 .form-rule {
     height: $ring-width;
     background: $border-color;
 }
 
-// A reading rather than a control: a number the eye comes back to, set in
-// figures that hold their width as it moves, so a column of them does not
-// shuffle every time the machine reports. Four classes said exactly this (the
-// DSP window's timings, its counters, its headroom, and the clock page's
-// readings), one per window that had a number to show.
 .form-value {
     font-variant-numeric: tabular-nums;
     font-weight: 600;
 }
 
-// The dimmed colour a hint is set in is the one the whole application calls
-// `$hint-color`, rather than the body colour scaled down to within a shade of
-// it in this one file.
 .form-hint {
     font-size: $font-size-detail;
     color: $hint-color;
 
-    // The mark carrying the rest of what the line is saying (`components::Note`).
-    // A gap before it, because the line it follows ends in a full stop and the
-    // mark is a thing to reach for rather than punctuation on the end of a
-    // sentence.
     > .form-help {
         margin-left: $text-gap-sm;
     }
 }
 
-// The mark that holds a field's explanation. Dimmed until it is wanted: one
-// sits in nearly every label, and a column of bright marks would compete with
-// the labels they belong to. Sized from the label's own text rather than from
-// the row, so it stays proportional to the word it explains.
-//
-// Its two siblings (`ui::help`) share the geometry and differ in the one thing
-// that should: what they are saying. Neither is dimmed: a refusal or a
-// conflict is not something to be found by hovering over everything on the row,
-// it is the reason the row will not save.
 .form-help,
 .form-mistake,
 .form-conflict {
@@ -439,8 +249,6 @@ input[type='range']::-moz-range-thumb {
         opacity: 1;
     }
 
-    // Reaching the mark by keyboard is what opens it, so the ring is shown only
-    // then; a pointer opening one would otherwise leave a ring behind it.
     @include focus-ring($offset: $ring-width);
 
     &:focus-visible {
@@ -448,10 +256,6 @@ input[type='range']::-moz-range-thumb {
     }
 }
 
-// Tinted by what it is saying, and at full strength, unlike the explanation it
-// sits beside. The two are told apart by colour *and* by glyph (a triangle for
-// something that is wrong, a circle for something that is merely undecided),
-// since colour alone is not a distinction everybody can read.
 .form-mistake {
     color: $danger-color;
     opacity: 1;
@@ -462,9 +266,6 @@ input[type='range']::-moz-range-thumb {
     opacity: 1;
 }
 
-// Positioned by `ui::popover` into the `--pop-*` variables and hidden until
-// then, exactly as the context menu is. It sits above every window and every
-// menu, since it is raised from inside one and explains what is under it.
 .form-help-bubble {
     position: fixed;
     z-index: $layer-bubble;
@@ -476,8 +277,6 @@ input[type='range']::-moz-range-thumb {
     max-width: min(#{$popover-max-width}, calc(100vw - #{$padding-xl}));
     padding: $padding $padding-lg;
 
-    // The label it hangs off is bold and set in the heading colour; the
-    // sentence inside is neither.
     font-size: $font-size-detail;
     font-weight: normal;
     color: $text-color;
@@ -488,10 +287,6 @@ input[type='range']::-moz-range-thumb {
     @include raised($lifted: true);
 }
 
-// The edge of a bubble says which of the three marks raised it, so a sentence
-// caught out of the corner of the eye is placed before it is read. After the
-// bubble itself, since it is the same box at the same height and only the edge
-// differs — which is the whole of what these two now say.
 .form-mistake-bubble {
     @include raised($danger-color, $lifted: true);
 }
@@ -516,9 +311,6 @@ input[type='range']::-moz-range-thumb {
         text-align: right;
         font-weight: bold;
 
-        // The trim's reading is pressed to put it back to nothing, so it is a
-        // button; the rest are readings and are not. Either way it is drawn as
-        // the number it is.
         &.clickable {
             @include bare-button;
 
@@ -528,9 +320,6 @@ input[type='range']::-moz-range-thumb {
     }
 }
 
-// A run of option buttons too long to sit on one line (the channel picker is a
-// drill-down over a great many positions), wrapping onto as many rows as the
-// width it is given needs.
 .form-options {
     display: flex;
     flex-direction: row;
@@ -538,14 +327,6 @@ input[type='range']::-moz-range-thumb {
     gap: $padding-sm;
 }
 
-// One option of a segmented run; joining them up is `.segmented`'s job and no
-// longer stated here.
-//
-// The outline stays a border rather than becoming a ring, which is the one place
-// in the application that is true: it is the *shape* of the control and never a
-// state (what says an option is chosen is its fill), and two adjacent borders
-// can be collapsed into the single line a segmented control is read as, where
-// two adjacent rings cannot.
 .form-toggle {
     flex: 1;
     padding: 0 $padding-lg;
@@ -568,41 +349,11 @@ input[type='range']::-moz-range-thumb {
         color: $dark-text-color;
     }
 
-    // **A control that cannot be worked has to say so**, and this had no
-    // `:disabled` rule at all — so a disabled toggle kept its ground, its full
-    // contrast and its pointer cursor, and read as a live button that ignores
-    // presses. *All devices* in the MIDI traffic window is disabled whenever
-    // the list is not narrowed to one, which is most of the time, and the drive
-    // switch on a shared device is disabled while another machine holds it:
-    // both looked exactly like controls that had stopped working.
-    //
-    // The same fault as a state class no stylesheet defined, one attribute
-    // along — `disabled` was in the markup, correct, announced to a screen
-    // reader, and invisible. The dimming is `.btn`'s and the cursor is
-    // `input[type='range']:disabled`'s, so a control that is off is off in one
-    // vocabulary wherever it is drawn.
-    //
-    // The hover above is narrowed for it: lifting under the pointer is the
-    // clearest possible claim that a press would do something.
     &:disabled {
         opacity: 0.5;
         cursor: default;
     }
 
-    // **A glyph on a toggle is read with the word beside it, so it takes the
-    // word's colour.** `.icon` and `.tap` each set `--icon-color` off the body
-    // text *on themselves*, which is a colour the toggle has already moved away
-    // from — on the saturated fill of an active one the label is
-    // `$dark-text-color`, and a glyph left at the body colour is near-white
-    // writing set beside black writing on one ground. The same answer
-    // `.segmented-table`'s divider gives a few rules down: what is drawn on a
-    // fill takes the colour of what is written on it.
-    //
-    // Said on the glyph rather than on the toggle, because a custom property
-    // declared on the element beats one inherited from its parent — the reason
-    // an override reaching for a whole control (`.window-btn.active`) has to be
-    // written where this one is not. A modifier still wins: `.icon.danger` is
-    // the same weight and `_icons.scss` is used after this file.
     .icon,
     .tap {
         --icon-color: currentColor;
@@ -611,33 +362,10 @@ input[type='range']::-moz-range-thumb {
     @include pressable;
 }
 
-// **A column of them is read down, so every name starts where the one above it
-// does.**
-//
-// A `.form-toggle` is a `<button>`, and a button centres its label. That is right
-// in a `.segmented` run, where the options stand side by side and each is read
-// whole; it is wrong the moment they are stacked. A `Select`'s menu is exactly
-// that stack, and its answers came out each floating in the middle of a row of
-// its own — ragged down both edges, and beside a `.menu-item` in the very same
-// menu, which starts at the margin.
-//
-// Said here rather than by the one column that had already noticed: the settings
-// table stated it for itself, which left every menu with no rule at all and the
-// two free to disagree about where a name begins.
 .segmented-column > .form-toggle {
     text-align: start;
 }
 
-// **A choice's control, which is the choice**: it names the current option and
-// moves to the next one when clicked, so nothing has to be opened to see or to
-// change what it is set to. For a handful of options a menu is more work than
-// the change it makes, and either way this is already showing which one is
-// current.
-//
-// Generic, and it was `.plugin-cycle` — named for the one surface that first
-// needed it, which is why the next thing that wanted a compact choice had no
-// class to reach for. It is sized by what it stands in (a plugin's parameter
-// row, a field in a menu), so it says nothing about width.
 .cycle {
     min-width: 0;
     padding: $padding-xs $padding-sm;
@@ -660,18 +388,6 @@ input[type='range']::-moz-range-thumb {
     }
 }
 
-// **What some audio is**: how fast, how wide, and what its samples are, as one
-// run of three readings. See `components::Format`.
-//
-// The run is what makes them line up. Each cell is the same two lines — what it
-// is over what it says — and each takes an equal share, so every label sits on
-// one line and every value on the one below it whatever their lengths. Laid out
-// as three fields side by side they were three boxes of three widths with their
-// labels in three places, which reads as three unrelated things rather than as
-// one description.
-//
-// Read only throughout, and it says so by being made of readings: nothing here
-// is a control, because none of it is a thing anyone can set.
 .format {
     align-items: stretch;
 }
@@ -692,28 +408,15 @@ input[type='range']::-moz-range-thumb {
     white-space: nowrap;
 }
 
-// The seam between two of them is one line and not two, exactly as a run of
-// toggles states it.
 .format > .format-field:not(:last-child) {
     border-right-width: 0;
 }
 
-// A setting that is on or off, as the one control it is. See `Settings::switch`
-// for why a pair of buttons is the wrong shape for a thing against its own
-// absence.
-//
-// Sized by what it says rather than by the column it stands in: a form's control
-// column is as wide as the widest field on the page, and a switch stretched to
-// that is the word "On" centred in a button the width of an address field.
 .form-switch {
     display: inline-flex;
     align-items: center;
     justify-content: start;
-    // What separates a glyph from the word beside it is a space in a line of
-    // text, so it is measured in one; the same declaration `.btn` carries.
     gap: $text-gap;
-    // Neither stretched by the grid cell it is placed in nor by a run it is not
-    // part of.
     justify-self: start;
     flex: 0 0 auto;
     padding-inline: $padding;
@@ -725,25 +428,6 @@ input[type='range']::-moz-range-thumb {
     }
 }
 
-// The checked form of the same control: a box that is ticked or empty, carrying
-// the setting's own name. See `components::switch::Props::check` for why a run
-// of settings inside one row takes this shape rather than a form row each.
-//
-// **The box takes the fill, not the control.** A switch says which state it is
-// in by lighting the whole button, which is right for one control standing in a
-// form's value column and wrong for four of them in a row: four lit buttons
-// beside a device's name reads as an alarm rather than as four answers. So this
-// form keeps an ordinary control's ground in both states and what changes is the
-// box — which is where a person looks anyway, and the only thing that has to
-// change for a tick to be a tick.
-// **An answer that is happening as the menu is read.** A note being held on a
-// controller, in the list a note is picked from -- so the way to find your
-// answer is to press it rather than to know its name.
-//
-// The same yellow a control being learned wears, and for the same reason: it is
-// the desk saying *this one, now*, which is a different thing from the blue that
-// means chosen. A note both chosen and sounding keeps its blue ground and takes
-// the ring, so the two facts do not compete for one colour.
 .form-toggle.live {
     outline: 2px solid $meter-midi-color;
     outline-offset: -2px;
@@ -763,16 +447,6 @@ input[type='range']::-moz-range-thumb {
     }
 }
 
-// **The same control with nothing in it but the box, so it wears no button.**
-//
-// The ground the rule above keeps is there to sit behind a *name*; the
-// unlabelled form has none -- a plugin's boolean parameter is named by its row's
-// first column -- so `.form-toggle`'s border, radius, ground and control height
-// drew a second box around the `.switch-box`, and its `flex: 1` stretched that
-// box across the cell. A tick in a rounded button the width of a slider.
-//
-// The hover moves onto the box for the same reason: it is the only thing here,
-// so it is the thing that has to answer the pointer.
 .form-switch-bare {
     flex: 0 0 auto;
     min-height: 0;
@@ -792,9 +466,6 @@ input[type='range']::-moz-range-thumb {
     }
 }
 
-// The box itself. Square by construction rather than by a width and a height
-// that have to be kept in step, and sized off the line it stands on so that it
-// is the same weight as the name beside it at whatever size the page is set in.
 .switch-box {
     display: inline-flex;
     align-items: center;
@@ -813,9 +484,6 @@ input[type='range']::-moz-range-thumb {
     }
 }
 
-// Ticked. The fill is what carries the tick, so the glyph is drawn in the colour
-// written *on* that fill rather than in the body text's — the same answer
-// `.form-toggle` gives a few rules up, and for the same reason.
 .form-switch-check.active > .switch-box {
     border-color: $primary-color;
     background: $primary-color;
@@ -825,28 +493,6 @@ input[type='range']::-moz-range-thumb {
     }
 }
 
-// A run of toggles read *across* as well as down: every row is a name and the
-// value belonging to it, with a rule between the two. An interface and the
-// address it offers, a choice and the field that fills it in.
-//
-// The alignment is the whole point of it, and it is why the columns belong to
-// the run rather than to each row: a row that laid out its own two halves would
-// line up with nothing above or below it, which is what a column of interface
-// names looked like when each was a tag inside its own button. `subgrid` is what
-// carries the run's columns through the row's own box, and a row must have one,
-// since it is the thing that is pressed, filled and lit.
-// **One thing in a list of them, standing on the panel it is listed on.**
-//
-// A generic class rather than `.surfaces-row`, for the reason `.chip` and
-// `.menu-item` are generic: the next list of made things will not be surfaces,
-// and a near-copy is how two lists come to be two shapes. What it is is a
-// control's ground, a control's edge and a panel's corner — a step softer than
-// the buttons standing on it, which is what says the buttons are on it rather
-// than that it is one.
-//
-// It carries no layout of its own: what goes inside is a `.columns wrap`, or a
-// `.rows`, or whatever the list is a list of. A card that laid its own contents
-// out would be a card that only suits the first thing put in one.
 .card {
     display: flex;
     flex-direction: column;
@@ -859,19 +505,12 @@ input[type='range']::-moz-range-thumb {
 
     @include ring($border-color);
 
-    // A name longer than the card is cut with an ellipsis rather than widening
-    // it: a flex item's floor is its content, so without this one long surface
-    // name is a page that scrolls sideways — the very thing this row was
-    // rebuilt to stop doing.
     > .btn > .fill {
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
     }
 
-    // Armed for removal: the row says so, rather than only the button in it. A
-    // confirmation opens *over* the row it is about, so what is being asked
-    // about has to be legible underneath.
     &.armed {
         @include ring($danger-color);
     }
@@ -880,8 +519,6 @@ input[type='range']::-moz-range-thumb {
 .segmented-column.segmented-table {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-    // Room on both sides of the rule dividing the columns, so it reads as a
-    // separator between them rather than as a mark against the name.
     column-gap: $padding;
 
     > .form-toggle {
@@ -889,49 +526,27 @@ input[type='range']::-moz-range-thumb {
         grid-column: 1 / -1;
         grid-template-columns: subgrid;
         align-items: center;
-        // The one place a toggle has vertical padding: it is what holds a field
-        // inside its row rather than hard against the seams above and below.
         padding-block: $padding-sm;
     }
 
-    // Drawn on the name, and only where there is a value for it to divide from:
-    // a rule hanging off a row that has one thing to say is a column that is not
-    // there.
     > .form-toggle > :first-child:not(:last-child) {
         padding-inline-end: $padding;
         border-inline-end: $ring-width solid $border-color;
     }
 
-    // The chosen row is a saturated fill, so what divides its two halves has to
-    // be a wash of whatever is *written* on that fill — the resting rule would
-    // be a shadow on it. It was `rgba($dark-color, 0.25)`, which is that said
-    // for a desk whose accents are pale; on a light desk the fill is a deep
-    // teal and a quarter of black on it is a line nobody can see.
     > .form-toggle.active > :first-child:not(:last-child) {
         border-inline-end-color: theme.alpha($dark-text-color, 25%);
     }
 
     > .form-toggle > .input-text {
-        // Sized by the row rather than by itself, so the inset around it is the
-        // row's own padding said once, and the row is exactly as tall as every
-        // other row in the run. Across as well as down: a field that kept the
-        // ten ems a name asks for would push its own column out of the window
-        // the run is docked in.
         height: auto;
         align-self: stretch;
         min-width: 0;
 
-        // Set apart from the row it sits on rather than sharing its fill: the
-        // resting row is the input background already, and a field drawn in it
-        // would be a box that only appears once the row is chosen.
         background-color: $background-color;
     }
 }
 
-// The name of a row whose value is a field, and the only part of that row which
-// is pressed: a `<button>` may not hold an `<input>`, so the row is a `<div>`
-// wearing the toggle with this inside it. Stripped back to the text it holds,
-// since the box around it is the row.
 .form-toggle-label {
     border: 0;
     padding: 0;
@@ -942,15 +557,10 @@ input[type='range']::-moz-range-thumb {
     cursor: pointer;
 }
 
-// Which is also why such a row is not itself a target: a pointer aimed at the
-// field would otherwise be pressing the choice around it.
 .form-toggle:has(> .form-toggle-label) {
     cursor: default;
 }
 
-// The seam between two of them is one line and not two. This used to be stated
-// for rows alone, which left every *column* of toggles (and a column is what a
-// form draws by default) with a double line between each pair.
 .segmented > .form-toggle:not(:last-child) {
     border-right-width: 0;
 }
@@ -959,14 +569,6 @@ input[type='range']::-moz-range-thumb {
     border-bottom-width: 0;
 }
 
-// A toggle that names one answer *with a picture of it*: the glyph beside the
-// label, so a run of them reads as a set of pictures to compare rather than a
-// list to learn. The label stays, because a picture is quicker to compare than
-// it is to learn.
-//
-// Named for what it is rather than for the tap points that were its only user:
-// `components::choices` puts it on any answer carrying a glyph, and a generic
-// row wearing a class called `-tap` is how the next one comes to be a near-copy.
 .form-toggle-choice {
     display: flex;
     flex-direction: row;
@@ -975,25 +577,12 @@ input[type='range']::-moz-range-thumb {
     gap: $text-gap-sm;
     padding: $padding;
 
-    // The glyph sizes off its own height rather than the button's, which is
-    // what `.tap` would otherwise take: a `height: 100%` inside a column flex
-    // resolves against the whole button and pushes the label out of it.
     .tap {
         height: 1.5em;
         --icon-color: currentColor;
     }
 }
 
-// **A button showing a value, and opening a menu of the others.** A field
-// wearing a button's clothes: the buffer size, a tap point — anything with more
-// named answers than a run of toggles can stand in a form without becoming the
-// widest thing on the page. What it says is the answer; the rest are behind it,
-// which is what the caret at its end promises.
-//
-// `.btn.` rather than a bare class for the reason `.btn.plugin-pick` is: `.btn`
-// centres what is in it and is emitted after every module, so a bare selector
-// asking for `space-between` ties with it and loses, which is what had the value
-// and the caret bunched in the middle of a button sized to hold them apart.
 .btn.value-select {
     justify-content: space-between;
 
@@ -1007,9 +596,6 @@ input[type='range']::-moz-range-thumb {
         height: 1em;
     }
 
-    // Sized off its own height for the reason it is in the run of toggles this
-    // button stands in place of, and tinted with the text beside it so the two
-    // read as one answer.
     > .tap {
         height: 1.5em;
         --icon-color: currentColor;

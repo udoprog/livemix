@@ -2,17 +2,6 @@
 //! content; this component renders a full-screen click "catcher" plus a fixed
 //! popover positioned just below the trigger and clamped to the viewport,
 //! revealed only once measured to avoid a first-frame flash.
-//!
-//! **The box is a `<menu>`, and what goes in one is elements.** A run of rows is
-//! a `<menu-group>`; a row is a `<button class="menu-item">`, still a button
-//! because that is what [`ContextMenu::walk`] moves focus through and what
-//! answers Enter without a handler of its own; the name over a run is a
-//! `<menu-label>`; a sentence among the rows rather than one of them — a cost, an
-//! empty state, a warning — is a `<menu-note>`; a division between two runs is a
-//! `<separator />`, which draws nothing where it lands first, last, or beside
-//! another, so a section that comes and goes can carry its own; a row's
-//! annotation at the far end of its line is a `<menu-hint>`. Argued out in `style/_context_menu.scss` — the list is repeated
-//! here so that writing a menu body does not begin with reading a stylesheet.
 
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::Closure;
@@ -74,29 +63,18 @@ impl Component for ContextMenu {
             .context::<PortalHost>(Callback::noop())
             .expect("Expected portal host in context");
 
-        // Registered for as long as the menu is on screen, which is the whole of
-        // its life: a `ContextMenu` is built when one opens and dropped when it
-        // closes, so there is no state here saying whether to listen.
         let keydown = document().map(|document| {
             let link = ctx.link().clone();
 
             let keydown = Closure::<dyn FnMut(KeyboardEvent)>::new(move |e: KeyboardEvent| {
                 let message = match e.key().as_str() {
                     "Escape" => Msg::Dismiss,
-                    // **Not while something is being typed into.** A menu can
-                    // hold a field — the grid a lane is snapped to is a run of
-                    // stops and a number — and in one the arrows are the
-                    // caret's, or the field's own step. Escape still closes,
-                    // because a menu put up by accident has to go away whatever
-                    // has focus in it.
                     _ if typing(&e) => return,
                     "ArrowDown" => Msg::Walk(1),
                     "ArrowUp" => Msg::Walk(-1),
                     _ => return,
                 };
 
-                // The arrows would otherwise scroll the page out from under the
-                // menu, and Escape is not the browser's while one is up.
                 e.prevent_default();
                 link.send_message(message);
             });
@@ -144,9 +122,6 @@ impl Component for ContextMenu {
             return;
         };
 
-        // The marker where the pointer was, when there is one: a menu asked for
-        // by pointing is placed against the point rather than against whatever it
-        // is about; see [`Props::at`].
         let anchor = self
             .pointer
             .cast::<HtmlElement>()
@@ -160,8 +135,6 @@ impl Component for ContextMenu {
         let from = anchor.get_bounding_client_rect();
         let placed = (rect.width(), rect.height(), from.left(), from.top());
 
-        // Re-place when the body reshapes or the anchor moves, and not otherwise;
-        // see [`Self::placed`].
         if self.placed == Some(placed) {
             return;
         }
@@ -177,20 +150,6 @@ impl Component for ContextMenu {
         let props = ctx.props();
         let on_close = props.on_close.clone();
 
-        // **The catcher swallows the whole gesture, not only the click.**
-        //
-        // A menu is rendered inside whatever opened it, so every event that
-        // reaches the catcher goes on to bubble into that thing — and the press
-        // that dismisses a menu is exactly the press that must not do anything
-        // else. A take's menu is the case that shows it: the catcher lies over
-        // the window, so clicking anywhere to close it landed a `pointerdown` on
-        // the take underneath and started dragging it, and the ruler never saw
-        // the press at all, so the playhead could not be moved while a menu was
-        // up. Neither could the menu be closed, since the drag redrew it.
-        //
-        // Answered here rather than by moving each menu out of its opener: an
-        // overlay that lets presses through is not an overlay, and every menu in
-        // the application is built from this one.
         let dismiss = {
             let on_close = on_close.clone();
 
@@ -200,29 +159,6 @@ impl Component for ContextMenu {
             })
         };
 
-        // **A second right-click is the browser's.** The press that opened this
-        // suppressed the browser's own menu; the next one closes this and is then
-        // let through, so the way to reach the page's own menu over anything at
-        // all is to ask twice. That is the rule `components::control_menu` states
-        // for controls, and it is here so it holds for every menu in the
-        // application rather than for the one that thought of it.
-        //
-        // `stop_propagation` all the same: the press must not reach whatever this
-        // menu was opened from, which would answer it by opening itself again.
-        //
-        // **But only on the backdrop. A press inside the menu leaves it
-        // standing**, and reaches the document untouched. Everything a menu
-        // holds is still what it is — the strip's trim, balance, polarity and
-        // tap point live in one now, and every one of them is a control a
-        // surface can borrow by being right-clicked where it lives
-        // (`components::ControlMenu`, a listener on the document above the root
-        // Yew delegates from, so stopping the event here would stop it reaching
-        // that listener too). Closing on the way past made that gesture a menu
-        // that takes itself down under the hand: what was being aimed at is gone
-        // by the time the control's own menu is answered, and going back for the
-        // next control is the whole walk again. Two stacked popovers is the
-        // price, and it is the smaller one — the second closes onto the first,
-        // which is where the hand already was.
         let dismiss_right = Callback::from(move |e: MouseEvent| {
             let inside = e
                 .target()
@@ -242,11 +178,6 @@ impl Component for ContextMenu {
 
         let menu = html! {
             <>
-            // A zero-size marker where the pointer was, so a menu asked for by
-            // pointing is still placed by the one function that places every
-            // popover in the application and clamps it to the viewport the same
-            // way. `popover::place` measures an element, and this is the smallest
-            // honest one.
             if let Some((x, y)) = props.at {
                 <span
                     ref={self.pointer.clone()}
@@ -269,9 +200,6 @@ impl Component for ContextMenu {
                 >
                     if let Some(prompt) = &props.prompt {
                         <menu-header>
-                            // Straight into the header, which is already a centred
-                            // row that sizes the glyphs on it; the span that used
-                            // to wrap each of these was a row nested in a row.
                             if let Some(glyph) = &props.glyph {
                                 {glyph.clone()}
                             } else if let Some(ref icon) = props.icon {
@@ -314,21 +242,6 @@ impl ContextMenu {
             return;
         };
 
-        // **A `menu-identity` is one stop, not four.** The arrows move between
-        // the menu's *answers*; what a row carries beside its answer — the
-        // colour picker, the way to send it somewhere else, the bin — is reached
-        // with Tab. That is the division every other menu on the desktop draws,
-        // and without it one press of Down in the windows menu moved a quarter
-        // of a row: four presses to pass one mixer, three of them landing on
-        // things nobody was arrowing towards.
-        //
-        // Only `menu-identity`, and that is the whole of the rule rather than a
-        // first case. Everything else in a menu that holds several focusable
-        // things holds several *answers* — a segmented control, the run of
-        // sources a sidechain can key off, the widgets a control can wear, the
-        // two halves of a session's row — and every one of those is somewhere
-        // the arrows should stop. A `menu-identity` is the one shape that is a
-        // single answer with operations attached to it.
         let mut rows = Vec::new();
         let mut identities: Vec<Element> = Vec::new();
 

@@ -115,14 +115,8 @@ fn eq_samples(plugin: &Plugin, rate: f32, view: &Viewport) -> Vec<(f64, f64)> {
     let mut sections: Vec<Coeffs> = Vec::new();
     let rate = rate.max(1.0);
 
-    // The frequencies the response is evaluated at whatever the uniform grid
-    // does. A narrow bell's peak is a single point on the curve, and a grid that
-    // steps over it draws a band shorter than the one being heard, so every
-    // section is sampled at its own frequency as well.
     let mut corners: Vec<f64> = Vec::new();
 
-    // Wide enough for the steepest slope either pass filter can be set to; only
-    // the sections a slope actually asks for come back to be summed.
     let mut window = [Coeffs::BYPASS; eq::MAX_STAGES];
 
     if plugin.flag(eq::HIGHPASS_ENABLED) {
@@ -161,9 +155,6 @@ fn eq_samples(plugin: &Plugin, rate: f32, view: &Viewport) -> Vec<(f64, f64)> {
         let freq = plugin.at(eq::band(band, eq::BAND_FREQ));
         let q = plugin.at(eq::band(band, eq::BAND_Q));
 
-        // Its centre, and where it is half as wide either side of it: three
-        // points is what makes a narrow band read as round rather than as a
-        // spike, however finely the rest of the plot is sampled.
         let half_width = 2f64.powf(0.5 / f64::from(q).max(0.1));
         corners.push(f64::from(freq) / half_width);
         corners.push(f64::from(freq));
@@ -180,8 +171,6 @@ fn eq_samples(plugin: &Plugin, rate: f32, view: &Viewport) -> Vec<(f64, f64)> {
 
     let output_gain = plugin.at(eq::OUTPUT_GAIN) as f64;
 
-    // The uniform grid and the frequencies that had to be in it, in order: a
-    // polyline is only a curve if its points run across the plot.
     let mut freqs = Vec::with_capacity(EQ_CURVE_POINTS + corners.len());
 
     freqs.extend((0..EQ_CURVE_POINTS).map(|i| {
@@ -195,7 +184,6 @@ fn eq_samples(plugin: &Plugin, rate: f32, view: &Viewport) -> Vec<(f64, f64)> {
     freqs
         .into_iter()
         .map(|freq| {
-            // Cascaded sections multiply, so their decibels add.
             let db = sections
                 .iter()
                 .map(|c| c.magnitude_db(freq as f32, rate) as f64)
@@ -212,9 +200,6 @@ fn points_of(samples: &[(f64, f64)]) -> String {
     let mut points = String::with_capacity(samples.len() * 14);
 
     for (x, y) in samples {
-        // Written straight into the string: this runs a few hundred times per
-        // curve per frame, and formatting into a temporary first would allocate
-        // every one of them.
         _ = write!(points, "{x:.1},{y:.1} ");
     }
 
@@ -293,9 +278,6 @@ fn pass_shading(plugin: &Plugin, rate: f32, view: &Viewport) -> Html {
             &mut window,
         );
 
-        // The stopband, from the corner out to the edge of the plot the filter
-        // faces. Sampled in plot units so the gradient's offsets and the
-        // frequencies they stand for are the same points.
         let corner_x = view.x_of(f64::from(corner)).clamp(0.0, view.width);
 
         let (from, to) = match pass {
@@ -312,16 +294,11 @@ fn pass_shading(plugin: &Plugin, rate: f32, view: &Viewport) -> Html {
             let x = from + (to - from) * along;
             let freq = view.freq_at(x / view.width);
 
-            // Cascaded sections multiply, so their decibels add. Attenuation is
-            // a loss, so it reads as a positive depth here.
             let depth = -sections
                 .iter()
                 .map(|c| c.magnitude_db(freq as f32, rate) as f64)
                 .sum::<f64>();
 
-            // The fade still follows the rolloff; only its ceiling is lower, so
-            // a steeper filter still darkens sooner and further than a shallow
-            // one; it just never darkens all the way.
             let opacity = (depth / PASS_SHADE_FULL_DB).clamp(0.0, 1.0) * PASS_SHADE_MAX;
 
             html! {
@@ -332,8 +309,6 @@ fn pass_shading(plugin: &Plugin, rate: f32, view: &Viewport) -> Html {
             }
         });
 
-        // Keyed on the plugin so two equalizers overlaid on one plot cannot
-        // reach for each other's gradient.
         let id = match pass {
             Pass::High => format!("eq-stopband-hp-{}", plugin.id),
             Pass::Low => format!("eq-stopband-lp-{}", plugin.id),
@@ -369,12 +344,6 @@ fn pass_shading(plugin: &Plugin, rate: f32, view: &Viewport) -> Html {
 
 #[function_component(EqOverlay)]
 pub(crate) fn eq_overlay(props: &OverlayProps) -> Html {
-    // The fill wants unity to be a line *inside* the plot, with room either side
-    // of it: that is what makes an area above it read as a boost and one below
-    // it as a cut. The analyzer's top is full scale and its unity is that same
-    // top edge, so there is no above: every equalizer would fill downwards from
-    // the ceiling and several channels overlaid would silt the spectrum up.
-    // There the curve is left as a line, which is what it has always been.
     let filled = props.view.ceiling_db > 0.0;
 
     let curves = props.plugins.iter().map(|plugin| {
@@ -392,11 +361,6 @@ pub(crate) fn eq_overlay(props: &OverlayProps) -> Html {
 
         html! {
             <>
-                // Under the curve it belongs to, and under the fill: it is the
-                // ground the response is read against, not a mark on it. Drawn
-                // whatever the plot is, unlike the fill: what a filter has taken
-                // out is a fact about frequency, and holds on axes with no room
-                // above unity just as well.
                 { pass_shading(plugin, props.rate, &props.view) }
                 { area }
                 <polyline
@@ -433,18 +397,10 @@ pub(crate) struct TransferProps {
 pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
     let plugin = &props.plugin;
 
-    // Unclamped, for the reason `Viewport::curve_y_of` is: makeup lifts the top
-    // of the curve past 0 dBFS and a threshold can be set below the bottom of
-    // the square, and pinning either one to an edge draws a processor that
-    // stops applying makeup at exactly full scale, or a threshold sitting on
-    // the left edge that is not where it was set. The line leaves the square
-    // and the SVG viewport clips it.
     let fraction = |db: f64| (db - SQ_MIN_DB) / (SQ_MAX_DB - SQ_MIN_DB);
     let x_of = |db: f64| bounded(fraction(db) * SQ, SQ);
     let y_of = |db: f64| bounded((1.0 - fraction(db)) * SQ, SQ);
 
-    // The same gain computers the audio thread evaluates per sample, so the
-    // curve is the processor rather than a picture of one.
     let (threshold, makeup, out_db): (f32, f32, Box<dyn Fn(f32) -> f32>) = match plugin.kind {
         PluginKind::Compressor => {
             let (threshold, ratio, knee) = (
@@ -459,9 +415,6 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
                 Box::new(move |x| dsp::compressor_out_db(x, threshold, ratio, knee)),
             )
         }
-        // Only a dynamics plugin has a static gain curve to draw. Naming the
-        // rest is what keeps a new kind from being drawn silently, and wrongly,
-        // with the parameter indices of whichever one this arm fell through to.
         PluginKind::Eq
         | PluginKind::Reverb
         | PluginKind::Generator
@@ -495,13 +448,8 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
 
     let threshold_x = x_of(threshold as f64);
 
-    // The operating point only means anything while the plugin is engaged and
-    // the *detector* is hearing something: a keyed plugin sitting on a silent
-    // key is at rest however loud the audio through it happens to be.
     let live = plugin.enabled && props.detector_db > SQ_MIN_DB as f32;
 
-    // Where the curve puts the level the detector arrived at, which is the one
-    // point on the curve that is actually being used.
     let curve_out = apply_makeup(props.detector_db + props.reduction_db, makeup);
 
     let point = live.then(|| {
@@ -525,7 +473,6 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
     html! {
         <div class={class}>
             <svg class="transfer-plot" viewBox={format!("0 0 {SQ} {SQ}")}>
-                // Unity: where a signal would land untouched.
                 <line class="transfer-unity" x1="0" y1={SQ.to_string()} x2={SQ.to_string()} y2="0" />
                 <line
                     class="transfer-threshold"
@@ -536,18 +483,7 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
                 { point }
             </svg>
 
-            // **One run of meters, packed against the plot they are read with.**
-            // It was two groups a `$padding-xl` apart, on the argument that the
-            // reduction says what the plugin is *doing* and the levels say what
-            // is passing through it — which is true, and is now said by the
-            // reduction's own wider bar rather than by a gutter wide enough to
-            // put the levels at the far side of the panel. What a meter is read
-            // against is the curve beside it, and every one of these was further
-            // from that curve than it needed to be.
             <div class="transfer-readout">
-                // Gain reduction first and nearest the plot: it is read together
-                // with the curve, as how far down that curve the signal is being
-                // taken.
                 <DynamicsLevel
                     label="gain"
                     value_db={props.reduction_db}
@@ -557,14 +493,6 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
                     prominent=true
                 />
 
-                // What the detector is hearing, and only while that is
-                // something other than the audio. Unkeyed it would be a second
-                // copy of `in` sitting beside it, and a meter that only ever
-                // agrees with its neighbour teaches you to stop reading both.
-                //
-                // First of the levels, and so nearest the reduction it explains:
-                // when a key is routed, the key is what the reduction is
-                // answering to, and `in` is a signal that had no say in it.
                 if plugin.sidechain.is_keyed() {
                     <DynamicsLevel
                         label="key"
@@ -579,9 +507,6 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
                     value_db={props.input_db}
                     fraction={level_fraction(props.input_db)}
                 />
-                // The audio measured on its way out, makeup and all. Derived
-                // from the curve it would be a figure about the detector, which
-                // under a sidechain describes no signal that leaves anything.
                 <DynamicsLevel
                     label="out"
                     value_db={props.output_db}
@@ -589,9 +514,6 @@ pub(crate) fn transfer_curve(props: &TransferProps) -> Html {
                     active={live}
                 />
 
-                // The unit, once, for the run of readings under the bars; see
-                // `fmt_db`. In the value row rather than over the labels,
-                // because it is about the figures and not about the meters.
                 <span class="transfer-readout-unit">{UNIT}</span>
             </div>
         </div>
@@ -627,29 +549,14 @@ fn dynamics_level(props: &DynamicsLevelProps) -> Html {
         props.reverse.then_some("reverse"),
         props.prominent.then_some("transfer-level-prominent"),
     );
-    // No `transfer-gain` beside it any more: that named the reduction's own
-    // *column*, which it had while it stood outside the run of levels. It is in
-    // the run now and the group is `display: contents`, so what tells it from
-    // the levels is the width of its bar and nothing about the box.
     let group = classes!("transfer-level-group");
     let cover = 100.0 - props.fraction.clamp(0.0, 1.0) * 100.0;
 
-    // Built once per setting and cloned after, which is what a `Meter` holds a
-    // field for; see [`meter_stops`]. This is the third copy of one string in
-    // the application and is meant to be: the alternative is a cache outliving
-    // every meter that reads it, to save two allocations.
-    //
-    // The headroom is asked of the context rather than passed in, because this
-    // is a `.meter` written out by hand rather than a `Meter` — it has no core
-    // holding the settings, and a prop would make every caller of a *plugin's*
-    // readout know about a meter setting to get the bands right.
     let meters = use_context::<MeterConfig>().unwrap_or_default();
     let stops = use_memo(meters, |meters| {
         meter_stops(meters.headroom, meters.silence)
     });
 
-    // None of these carries its unit; the run says it once at the end of the
-    // figures. See `fmt_db`, which is where that is argued.
     let value = if props.active {
         fmt_db(props.value_db)
     } else {
@@ -660,15 +567,6 @@ fn dynamics_level(props: &DynamicsLevelProps) -> Html {
         <div class={group}>
             <span class="transfer-readout-label">{props.label}</span>
 
-            // The band stops go on explicitly: this is `.meter`'s markup
-            // written out rather than a `Meter`, so nothing else here carries
-            // the two percentages the ladder is cut at.
-            //
-            // **Except on the reduction, which has no bands.** It is drawn in
-            // one colour (`.transfer-level-prominent`), so the two percentages
-            // would be a setting handed to a ladder that does not read it — and
-            // a reader finding them on the element would reasonably conclude
-            // they meant something here.
             <section {class} style={(!props.prominent).then(|| (*stops).clone())}>
                 <section class="meter-cover" style={format!("height: {cover}%")} />
             </section>
@@ -751,14 +649,11 @@ mod tests {
             ceiling_db: 18.0,
         };
 
-        // A boost past the ceiling is above the plot, a cut past the floor is
-        // below it, and neither is pinned to an edge the way `y_of` pins them.
         assert!(view.curve_y_of(36.0) < 0.0);
         assert!(view.curve_y_of(-36.0) > view.height);
         assert_eq!(view.y_of(36.0), 0.0);
         assert_eq!(view.y_of(-36.0), view.height);
 
-        // Whatever the level, the result can be written into a path.
         for db in [f64::NEG_INFINITY, f64::INFINITY, f64::NAN, -1e12, 1e12] {
             assert!(view.curve_y_of(db).is_finite());
         }

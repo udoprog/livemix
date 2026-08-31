@@ -1,20 +1,5 @@
 //! Everything livemix ships to be read: its introduction, the notes it puts up
 //! when it has grown something worth pointing at, and the manual behind them.
-//!
-//! What is shipped to read lives here; what has been read lives in
-//! [`api::TutorialConfig`]. A database that has never had that row is somebody who
-//! has never been told anything, so everything owed is owed.
-//!
-//! One markdown file each in `assets/help`, embedded whole by `rust-embed` and
-//! taken apart once. Adding a page is adding a file, nothing lists them. The first
-//! lines are its metadata; see [`Page::parse`]. The filename is the order they
-//! read in, sorted as named, with gaps so a page can be inserted without renaming
-//! either neighbour — the `id` is not the filename, since links are written
-//! against it. Only [`Kind::is_owed`] pages are ever owed; a page of the manual is
-//! read when it is looked for.
-//!
-//! Pictures live in the same directory and are embedded with it, named by filename
-//! and nothing else, so there is no second place for one to go missing from.
 
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -141,8 +126,6 @@ impl Page {
         loop {
             let (line, after) = match rest.split_once('\n') {
                 Some((line, after)) => (line.trim_end_matches('\r'), after),
-                // A file that is nothing but metadata: no body, and nothing
-                // after it to read.
                 None => (rest, ""),
             };
 
@@ -152,9 +135,6 @@ impl Page {
                 break;
             }
 
-            // A line in the header that is not `key: value` is a file whose
-            // header never ended, which is the shape a body run straight on
-            // after the metadata takes.
             let (key, value) = line.split_once(':')?;
             let value = value.trim();
 
@@ -163,9 +143,6 @@ impl Page {
                 "title" => title = Some(value),
                 "kind" => kind = value.parse().ok(),
                 "version" => version = value.parse().ok(),
-                // A key a later build understands and this one does not. Skipped
-                // rather than refused, so a file written for a newer livemix is
-                // still readable by this one.
                 _ => {}
             }
 
@@ -193,7 +170,6 @@ pub(crate) fn pages() -> &'static [Page] {
             .filter(|name| name.ends_with(PAGE_SUFFIX))
             .collect::<Vec<_>>();
 
-        // `iter` makes no promise about order, and the order is the manual's.
         names.sort();
 
         names
@@ -293,8 +269,6 @@ fn base64(bytes: &[u8]) -> String {
         let packed = u32::from(b[0]) << 16 | u32::from(b[1]) << 8 | u32::from(b[2]);
 
         for i in 0..4 {
-            // The padding is what a short chunk is missing, said as `=` rather
-            // than as the zero byte that stood in for it above.
             if i > chunk.len() {
                 out.push('=');
                 continue;
@@ -325,10 +299,6 @@ mod tests {
             "a page livemix ships did not parse"
         );
 
-        // And the one that has to be there: an introduction at `0.0.0`, which is
-        // what a reader who has never been told anything is shown first. It is
-        // *first in the listing* as well, because the listing is the order the
-        // manual reads in.
         let first = pages().first().expect("at least one page");
         assert_eq!(first.version, Version::default());
         assert_eq!(first.kind, Kind::Tutorial);
@@ -391,9 +361,6 @@ mod tests {
 
                 let name = &rest[..end];
 
-                // Only the names that are meant to be pictures: a link to a URL
-                // is not something this answers for, and neither is a link to
-                // another page of the manual.
                 if image(name).is_none() && page(name).is_none() {
                     assert!(
                         name.contains("://") || name.starts_with('#'),
@@ -439,21 +406,16 @@ mod tests {
     /// **A search runs over what a page draws, not over what it is written in.**
     #[test]
     fn a_search_reads_the_prose_and_not_the_markup() {
-        // A word that is in the manual, and the same word cased differently:
-        // what is typed is not what was written down.
         let plain = search("mixer");
         assert!(!plain.is_empty(), "the manual is about a mixer");
         assert_eq!(plain, search("MiXeR"), "a search is case-insensitive");
 
-        // Every hit names a page that exists and an occurrence on it, and they
-        // arrive in reading order — which is what "the next one" means.
         let mut last = None;
 
         for hit in &plain {
             assert!(hit.page < pages().len());
 
             if last.map(|page| page == hit.page) == Some(true) {
-                // Two on one page count up from where the last one left off.
                 continue;
             }
 
@@ -461,13 +423,9 @@ mod tests {
             last = Some(hit.page);
         }
 
-        // A field nobody has typed in has not found everything; it has not been
-        // asked.
         assert!(search("").is_empty());
         assert!(search("   ").is_empty());
 
-        // And a word the manual does not contain finds nothing rather than
-        // everything.
         assert!(search("zzzznotawordzzzz").is_empty());
     }
 
@@ -484,7 +442,6 @@ mod tests {
                 .filter(|hit| hit.page == index)
                 .collect::<Vec<_>>();
 
-            // Counted from nothing, once each, in order.
             for (nth, hit) in on_page.iter().enumerate() {
                 assert_eq!(hit.at, nth, "{} numbered its hits wrongly", entry.title);
             }

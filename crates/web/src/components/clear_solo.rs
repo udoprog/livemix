@@ -24,10 +24,6 @@ pub(crate) struct ClearSolo {
     _global_handle: ContextHandle<Global>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    // **Subscribed rather than handed down.** This reads the model instead of
-    // its props, and Yew skips `changed` entirely when properties compare
-    // equal, so a component that is not told cannot be redrawn without asking
-    // to be. Solo lives on a fader, and a fader lives on all three of these.
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     _dcas: Listener<Change<DcaId>>,
@@ -86,10 +82,6 @@ impl Component for ClearSolo {
             Msg::Clear => {
                 self.global.clear_solos();
 
-                // Applied as it is sent, like every mutator here, so the lamp
-                // goes out on the press rather than a round trip later — and it
-                // has to, since the re-broadcast that answers is attributed to
-                // this browser and dropped by it.
                 self.soloed = self.global.soloed();
                 true
             }

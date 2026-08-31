@@ -82,9 +82,6 @@ impl Component for Raw {
             .context::<Global>(Callback::noop())
             .expect_throw("missing global");
 
-        // One callback each rather than one cloned, because a topic carries what
-        // moved and the topics carry different things; none of them is read
-        // here, since it is the *ask* that answers.
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Stale));
         let _buses = global.on_buses(ctx.link().callback(|_| Msg::Stale));
         let _dcas = global.on_dcas(ctx.link().callback(|_| Msg::Stale));
@@ -92,8 +89,6 @@ impl Component for Raw {
         let _plugins = global.on_plugins(ctx.link().callback(|_| Msg::Stale));
         let _config = global.on_config(ctx.link().callback(|_| Msg::Stale));
         let _sessions = global.on_sessions(ctx.link().callback(|()| Msg::Stale));
-        // A socket that has just come up has answered nothing, and the ask that
-        // was made while it was down went nowhere.
         let _connection = global.on_connection(ctx.link().callback(|()| Msg::Stale));
 
         let (l10n, _l10n_handle) = ctx
@@ -132,8 +127,6 @@ impl Component for Raw {
             return false;
         }
 
-        // A different row is a different set of keys, so nothing being typed
-        // over the old one has anywhere to go.
         self.drafts.clear();
         self.expanded.clear();
         self.entries.clear();
@@ -177,26 +170,12 @@ impl Component for Raw {
                 let base = self.stored(key).unwrap_or_default();
 
                 match self.drafts.entry(key) {
-                    // What the draft was started from is captured once, at the
-                    // first character. Re-reading it on every keystroke would be
-                    // reading the value a conflict is measured against *after*
-                    // the conflict arrived, which is a conflict nothing can ever
-                    // notice.
                     Entry::Vacant(e) => {
                         e.insert(Draft { text, base });
                     }
                     Entry::Occupied(e) => e.into_mut().text = text,
                 }
 
-                // Rendered, so that the marks beside the field and the state of
-                // the save button answer the keystroke that made them true
-                // rather than whatever renders next, which, on a window nothing
-                // else is moving, may be nothing at all.
-                //
-                // Safe because the value about to be rendered *is* what the
-                // field holds: Yew refreshes an input's value from the DOM
-                // before writing it and skips the write when the two agree, so
-                // there is nothing to put the caret back to the end of.
                 true
             }
             Msg::Save(key) => {
@@ -204,10 +183,6 @@ impl Component for Raw {
                     return false;
                 };
 
-                // Neither refusal is reported from here: both are already on the
-                // row, as the mark that says why the button is disabled. This is
-                // what makes the mark the only explanation there is, rather than
-                // one of two that can disagree.
                 let Some(value) = api::value_from_json(&draft.text) else {
                     return false;
                 };
@@ -222,17 +197,10 @@ impl Component for Raw {
 
                 self.drafts.remove(&key);
 
-                // The row goes back to showing what is stored, and what is
-                // stored is what the server made of the write rather than what
-                // was typed.
                 self.ask(ctx);
                 true
             }
             Msg::Revert(key) => self.drafts.remove(&key).is_some(),
-            // The other answer to the same question. Only the base moves: what
-            // is in the field is what somebody typed and is not this window's to
-            // rewrite, and with the base caught up there is nothing left in the
-            // way of saving it.
             Msg::Override(key) => {
                 let base = self.stored(key).unwrap_or_default();
 
@@ -267,9 +235,6 @@ impl Component for Raw {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let target = ctx.props().target;
 
-        // A row that is not there at all is a strip somebody removed while this
-        // was open, which is a different thing from a row with nothing written
-        // in it and is said differently.
         if self.asked && !self.present {
             return html! {
                 <p class="config-empty">{self.l10n.text("raw-gone")}</p>
@@ -281,8 +246,6 @@ impl Component for Raw {
         html! {
             <div class="form">
                 {{
-                    // Which of the two the page is about; the detail is that
-                    // key's own, as everywhere `Note` splits one.
                     let hint = hint_of(target);
 
                     html! {
@@ -342,30 +305,14 @@ impl Raw {
         let draft = self.drafts.get(&key);
         let expanded = self.expanded.contains(&key);
 
-        // A payload is stored as one line, which is how it should be stored and
-        // not how it can be read. Expanding is therefore a way of *looking* at
-        // one: what is shown is laid out, and what is saved is compact again.
-        //
-        // Both spellings come out of the same encoder over the same value, so
-        // what is laid out is the row rather than a second opinion about it —
-        // which a re-indenter over the text could only ever approximate.
         let value = match draft {
             Some(draft) => draft.text.clone(),
             None if expanded => entry.value.to_pretty_json().unwrap_or(payload),
             None => payload,
         };
 
-        // **A setting with no door is drawn as a reading.** Every write here
-        // goes through the request the control that owns the setting sends, and
-        // some of what is stored has no such request: a lane's position in its
-        // run is a drag, a recording's length is however much audio reached the
-        // disk. A field that swallowed what was typed into it would be worse
-        // than one that says it cannot be typed in.
         let settable = self.settable(target, key);
 
-        // Refused before it is sent rather than after. The server drops a
-        // payload that is not JSON without saying so, so the row would simply
-        // stay as it was: a field that quietly forgets what was typed into it.
         let valid = api::value_from_json(&value).is_some();
         let conflict = draft.is_some_and(|draft| self.conflict(key, draft));
         let savable = draft.is_some() && valid && !conflict;
@@ -380,14 +327,6 @@ impl Raw {
             Msg::Edit(key, area.value())
         });
 
-        // Escape abandons, as it does in every field in the application, and
-        // Enter stores, the same press the save button is, said with the hands
-        // already on the keys.
-        //
-        // Plain Enter only in the one-line field, where it is what submitting
-        // *is*. The expanded block is a payload laid out over several lines and
-        // Enter is one of the characters in it, so there it takes the modifier a
-        // multi-line field takes everywhere else.
         let onkeydown = link.batch_callback(move |e: KeyboardEvent| {
             if e.key() == "Escape" {
                 return Some(Msg::Revert(key));
@@ -397,8 +336,6 @@ impl Raw {
                 return None;
             }
 
-            // Or the keystroke that stored the payload also writes a newline
-            // into the field it was stored from.
             e.prevent_default();
             Some(Msg::Save(key))
         });
@@ -441,10 +378,6 @@ impl Raw {
                     }
                 </div>
 
-                // More than one thing can be done to a row, so the column holds
-                // a run of them rather than one button: the grid gives this
-                // column what it needs and every row's buttons line up whether
-                // or not a row is offering all of them.
                 <div class="entity-actions">
                     <button
                         type="button"
@@ -459,10 +392,6 @@ impl Raw {
                         )} />
                     </button>
 
-                    // Both answers to a conflict, side by side, because there is
-                    // no default one: taking theirs loses what was typed and
-                    // keeping ours loses what they wrote, and only the person
-                    // looking at both knows which of those is the mistake.
                     if conflict {
                         <button
                             type="button"
@@ -485,9 +414,6 @@ impl Raw {
                         </button>
                     }
 
-                    // Shown even when it cannot be pressed, rather than
-                    // withheld: a row being edited has somewhere the change is
-                    // going, and a button that has gone is one you look for.
                     if settable {
                         <button
                             type="button"
@@ -501,10 +427,6 @@ impl Raw {
                         </button>
                     }
 
-                    // **Only the two application scopes have anything to
-                    // remove.** Everywhere else off is a written `0` and a
-                    // missing key is the default, so forgetting a row is not an
-                    // edit that means anything: the next flush writes it back.
                     if removable {
                         <button
                             type="button"
@@ -533,8 +455,6 @@ impl Raw {
 
     /// The one place a stored key is turned back into the request that owns it.
     fn dispatch(&self, target: api::RawTarget, key: ConfigKey, value: Option<api::Value>) -> bool {
-        // A rule is a whole `api::GraphLinkConfig` under `graph-link[0x1f]`, and
-        // it is written by the request that owns each of its parts.
         if let api::RawTarget::Port { .. } = target
             && let Some(id) = api::graph_link_of(&key)
         {
@@ -597,10 +517,6 @@ impl Raw {
             },
             api::RawTarget::Plugin { host, id } => self.plugin(host, id, key, value),
             api::RawTarget::Track { id } => self.track(id, key, value),
-            // A take and a recording are the two rows nothing here writes. Where
-            // a take sits is a drag on the timeline and what a recording holds is
-            // however much audio reached the disk — neither is a setting, and
-            // there is no request that names one.
             api::RawTarget::Snippet { .. } | api::RawTarget::Recording { .. } => false,
         }
     }
@@ -612,10 +528,6 @@ impl Raw {
         };
 
         match field {
-            // The settable half of the row, which is what `set_port_config`
-            // exists for: a name, a channel, the colours, the two questions
-            // about how the strip meets the desktop, and whether it draws a
-            // MIDI meter.
             ConfigField::Name
             | ConfigField::Channel
             | ConfigField::Color
@@ -637,9 +549,6 @@ impl Raw {
                     self.global.set_port_trim(id, api::clamp_trim(trim as f32));
                 }
             }
-            // A whole mask, where the control sets one channel: this is the row
-            // as it is stored, so what is typed is what is stored, and it is
-            // sent as the per-channel presses that add up to it.
             ConfigField::Polarity => {
                 if let Some(bits) = value.and_then(|v| v.as_i64()) {
                     let polarity = Polarity::from_bits(u32::try_from(bits).unwrap_or(0));
@@ -697,8 +606,6 @@ impl Raw {
                     self.global.set_port_monitor(id, monitor);
                 }
             }
-            // Where a strip stands in its run is a drag, and the request that
-            // carries it is a *delta*: there is nothing to hand it a position.
             _ => return false,
         }
 
@@ -869,8 +776,6 @@ impl Raw {
                     self.global.set_bus_input_insertion(bus, port, insertion);
                 }
             }
-            // A send with nothing routed is a send that is not enabled, so both
-            // questions are the one request; see `set_bus_input_channels`.
             ConfigField::Enabled | ConfigField::Channels => {
                 if let Some(value) = value {
                     let channels = match field {
@@ -904,18 +809,10 @@ impl Raw {
         key: ConfigKey,
         value: Option<api::Value>,
     ) -> bool {
-        // A parameter is anything not in `PLUGIN_ROW`, which is exactly how the
-        // schema tells the two apart in the one table they share.
         let structural =
             ConfigField::from_key(&key).filter(|field| ConfigField::PLUGIN_ROW.contains(field));
 
         let Some(field) = structural else {
-            // **Written under the descriptor's own name for it.** A parameter
-            // means what its plugin says it means, and the request carries the
-            // key the descriptor declares — which is also what the server checks
-            // a write against. Resolving it here rather than sending the key
-            // back as it was read is what makes a parameter this build has no
-            // descriptor for a *reading* instead of a write nothing accepts.
             let Some(named) = self.parameter(host, id, key) else {
                 return false;
             };
@@ -942,9 +839,6 @@ impl Raw {
                     );
                 }
             }
-            // Where an effect stands in its chain — both `ord` and the side of
-            // the fader it is on — is a *drop*, and the request that carries one
-            // names a gap rather than a number.
             _ => return false,
         }
 
@@ -994,8 +888,6 @@ impl Raw {
                     self.global.set_track_fold(id, api::Fold::from_stored(fold));
                 }
             }
-            // All three at once, like the lane's own controls send them: a lane
-            // carries its fader, its mute and its solo in one request.
             ConfigField::Gain | ConfigField::Mute | ConfigField::Solo => {
                 if let Some(value) = value {
                     let tracks = self.global.tracks().borrow();
@@ -1021,8 +913,6 @@ impl Raw {
                     self.global.set_track_state(id, gain, muted, soloed);
                 }
             }
-            // Where a lane records from and plays into is its tap, and the
-            // request that carries it names the strip as well as the point.
             ConfigField::Insertion | ConfigField::Channels => {
                 if let Some(value) = value {
                     let tracks = self.global.tracks().borrow();

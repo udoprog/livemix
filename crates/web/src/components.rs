@@ -5,10 +5,6 @@ mod rotary;
 pub(crate) use self::rotary::{Readout, Rotary};
 
 mod control;
-// `ControlAddress` and `StripControl` are `api`'s, re-exported here because
-// every caller of them is a component and this is where components look. The
-// naming of a control is shared with the server; only the *drawing* of one,
-// which is `ControlAddressExt`, is the browser's.
 pub(crate) use self::control::{Control, ControlAddressExt, Widget, channel_name, named};
 pub(crate) use api::{ControlAddress, StripControl};
 
@@ -92,8 +88,6 @@ pub(crate) use self::waveform::Waveform;
 mod clear_solo;
 pub(crate) use self::clear_solo::ClearSolo;
 
-// No re-export: the analyzer is the only thing dividing a box by hand so far,
-// and it reaches this the way `plugin_curve` is reached — by its own path.
 mod seam;
 
 mod rta;
@@ -145,8 +139,6 @@ pub(crate) use self::logs::Logs;
 mod expander;
 pub(crate) use self::expander::Expander;
 
-// No re-export of the row helpers themselves: they are reached by their module,
-// so a call site reads `form::chooser` and says which vocabulary it is speaking.
 pub(crate) mod form;
 
 mod analyzer_settings;
