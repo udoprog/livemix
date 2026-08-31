@@ -2852,13 +2852,83 @@ impl<'a> SharedState<'a> {
             undo.steps.push(step);
 
             if undo.steps.len() > UNDO_DEPTH {
-                undo.steps.remove(0);
+                // **The oldest step falls off, and it may be the last name some
+                // audio has.** A removed take is named by the step that could
+                // restore it and by nothing else, so this is the moment its
+                // recording becomes unreferenced -- and it happened silently,
+                // which is the whole of why "my takes are gone and nobody can
+                // say why" was a report anybody could make.
+                //
+                // Said here rather than fixed here: what *names* a recording is
+                // a model question, and this is the moment worth knowing about
+                // either way. The audio is not touched; the startup pass will
+                // set it aside with a note.
+                let dropped = undo.steps.remove(0);
+                self.report_forgotten(&dropped);
             }
 
             undo.at = undo.steps.len();
         }
 
         self.mark_history_dirty();
+    }
+
+    /// **Name what a step falling out of the history takes with it.**
+    ///
+    /// Only a step that could have *restored* a take: everything else describes
+    /// a take that is still on a lane and still names its own recording. A
+    /// restore step is the last name a removed take has, so losing it is the
+    /// moment that audio stops being referred to by anything.
+    fn report_forgotten(&self, dropped: &Undo) {
+        fn walk(step: &Undo, out: &mut Vec<(SnippetId, RecordingId)>) {
+            match step {
+                Undo::RestoreSnippet { snippet, .. } => {
+                    for part in &snippet.parts {
+                        out.push((snippet.id, part.recording_id));
+                    }
+                }
+                Undo::Batch(steps) => {
+                    for step in steps {
+                        walk(step, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let mut forgotten = Vec::new();
+        walk(dropped, &mut forgotten);
+
+        if forgotten.is_empty() {
+            return;
+        }
+
+        // A recording some *other* take still plays is not forgotten at all,
+        // which is the ordinary case for a copy or a split.
+        let played = {
+            let tracks = self.inner.tracks.lock();
+
+            tracks
+                .values()
+                .flat_map(|track| track.snippets.values())
+                .flat_map(|snippet| snippet.parts.iter().map(|part| part.recording_id))
+                .collect::<HashSet<_>>()
+        };
+
+        for (snippet_id, recording_id) in forgotten {
+            if played.contains(&recording_id) {
+                continue;
+            }
+
+            tracing::warn!(
+                ?snippet_id,
+                ?recording_id,
+                "The undo step that could have restored this take has fallen out \
+                 of the history, so nothing names its recording any more. The \
+                 audio is untouched; the next start will set it aside rather than \
+                 delete it, and it will be listed under removed takes."
+            );
+        }
     }
 
     /// What a take is now, as the step that would put it back.
@@ -6858,6 +6928,58 @@ mod tests {
 
     use super::{AtomicMeter, AtomicState, Plugin, State};
     use crate::plugins::ConfigKey;
+
+    /// **A take whose last name falls out of the history is named as it goes.**
+    ///
+    /// A removed take is named by the undo step that could restore it and by
+    /// nothing else, and the ring is 64 deep -- so 64 further edits make its
+    /// audio unreferenced. That happened silently, which is most of why "my
+    /// takes are gone and nobody can say why" was a report anybody could make.
+    ///
+    /// This asserts the ring still bounds itself and that the step which falls
+    /// off is the oldest -- the part `report_forgotten` is handed. What it says
+    /// is a log line, which a test cannot read; what is checkable is that it is
+    /// reached with the right step at the right moment.
+    #[test]
+    fn the_history_gives_up_its_oldest_step_first() {
+        let config = crate::config::Config::new();
+        let shared = std::sync::Arc::new(super::Shared::from_config(&config).unwrap());
+        let state = shared.shared();
+
+        // More steps than the ring holds, each one telling itself apart.
+        let ids = (0..super::UNDO_DEPTH + 8)
+            .map(|_| api::TrackId::random())
+            .collect::<Vec<_>>();
+
+        for &track_id in &ids {
+            state.remember(super::Undo::DropTrack { track_id });
+        }
+
+        let held = {
+            let undo = state.inner.undo.lock();
+
+            assert_eq!(
+                undo.steps.len(),
+                super::UNDO_DEPTH,
+                "the history grew past its depth"
+            );
+
+            undo.steps
+                .iter()
+                .filter_map(|step| match step {
+                    super::Undo::DropTrack { track_id } => Some(*track_id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        // The last `UNDO_DEPTH` of them, in order: the oldest is what gave way.
+        assert_eq!(
+            held,
+            ids[ids.len() - super::UNDO_DEPTH..],
+            "the history gave up something other than its oldest step"
+        );
+    }
 
     /// **A settings write that arrives behind one already taken is dropped**,
     /// which is what keeps two writes to one key from being applied the wrong
