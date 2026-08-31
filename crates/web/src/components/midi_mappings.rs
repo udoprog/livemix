@@ -45,6 +45,42 @@ use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{OpenWindows, Ticker, WindowKind};
 
+/// **What one trigger listens for, said for a person to read.**
+///
+/// Here rather than on the window because the learn picker asks the same
+/// question of a candidate: two spellings of "controller 7 on channel 1" would
+/// be two things to keep in step.
+///
+/// A named control says its name and nothing else. A channel and a number are
+/// what a raw trigger has instead of a name; spelling an MCU fader out as "bend
+/// on channel 4" would be the address it was decoded *from*, which is the thing
+/// the mapping window exists to stop somebody having to read.
+pub(crate) fn listens_to(l10n: &L10n, device: String, trigger: api::Trigger) -> String {
+    if let Some(mcu) = trigger.mcu() {
+        return l10n.msg(
+            "midi-listens-mcu",
+            &args([("device", device), ("control", mcu::name(l10n, mcu))]),
+        );
+    }
+
+    // Channels are counted from one for a person and from zero on the wire,
+    // which is the one place this has to translate: every controller's manual
+    // says "channel 1".
+    let what = match trigger.note {
+        true => "midi-listens-note",
+        false => "midi-listens-controller",
+    };
+
+    l10n.msg(
+        what,
+        &args([
+            ("device", device),
+            ("number", trigger.controller.to_string()),
+            ("channel", (trigger.channel + 1).to_string()),
+        ]),
+    )
+}
+
 /// **Every mapping this desk holds, in a stable order.**
 ///
 /// A mapping is a keyed row in the global config table, which every browser
@@ -766,37 +802,7 @@ impl MidiMappings {
             // what they have left, and it is what groups them.
             .unwrap_or_else(|| mapping.controller.to_string());
 
-        // **A named control says its name and nothing else.** A channel and a
-        // number are what a raw trigger has instead of a name; spelling an MCU
-        // fader out as "bend on channel 4" would be the address it was decoded
-        // *from*, which is the thing this window exists to stop somebody having
-        // to read.
-        if let Some(mcu) = mapping.trigger.mcu() {
-            return self.l10n.msg(
-                "midi-listens-mcu",
-                &args([("device", device), ("control", mcu::name(&self.l10n, mcu))]),
-            );
-        }
-
-        // Channels are counted from one for a person and from zero on the wire,
-        // which is the one place this window has to translate: every controller's
-        // manual says "channel 1".
-        let channel = mapping.trigger.channel + 1;
-
-        let what = if mapping.trigger.note {
-            "midi-listens-note"
-        } else {
-            "midi-listens-controller"
-        };
-
-        self.l10n.msg(
-            what,
-            &args([
-                ("device", device),
-                ("number", mapping.trigger.controller.to_string()),
-                ("channel", channel.to_string()),
-            ]),
-        )
+        listens_to(&self.l10n, device, mapping.trigger)
     }
 }
 

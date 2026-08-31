@@ -1526,6 +1526,7 @@ mod tests {
         // Learned the way somebody learns one: arm the control, turn the knob.
         state.arm_midi_learn(control);
         state.on_midi_message(ear, &[0xb0, 7, 64]);
+        crate::shared::midi_testing::settle_learn(&state);
         assert_eq!(state.midi_mappings().len(), 1, "nothing was learned");
 
         // Put the fader somewhere that is not where it ships, so that what is
@@ -1619,6 +1620,7 @@ mod tests {
 
         state.arm_midi_learn(control);
         state.on_midi_message(ear, &[0xb0, 7, 64]);
+        crate::shared::midi_testing::settle_learn(&state);
 
         let mut rig = Rig::builder()
             .duration(64)
@@ -1832,6 +1834,7 @@ mod tests {
         // port's name and the other seven that are blank.
         state.arm_midi_learn(control);
         state.on_midi_message(ear, &[0xe3, 0x00, 0x40]);
+        crate::shared::midi_testing::settle_learn(&state);
 
         let mut rig = Rig::builder()
             .duration(64)
@@ -1934,6 +1937,7 @@ mod tests {
         // name a fader rather than a channel and a number.
         state.arm_midi_learn(control);
         state.on_midi_message(ear, &[0xe3, 0x00, 0x40]);
+        crate::shared::midi_testing::settle_learn(&state);
 
         let mut rig = Rig::builder()
             .duration(64)
@@ -2023,6 +2027,7 @@ mod tests {
 
         state.arm_midi_learn(control);
         state.on_midi_message(ear, &[0xb0, 7, 127]);
+        crate::shared::midi_testing::settle_learn(&state);
 
         let mut rig = Rig::builder()
             .duration(64)

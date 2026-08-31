@@ -472,6 +472,8 @@ mod tests {
             },
         );
 
+        crate::shared::midi_testing::settle_learn(&state);
+
         let mappings = state.midi_mappings();
         assert_eq!(mappings.len(), 1, "the shared device learned nothing");
 
@@ -569,6 +571,7 @@ mod tests {
         // The press that makes the mapping, which deliberately does not also act
         // on it.
         turn(64);
+        crate::shared::midi_testing::settle_learn(&here);
         assert_eq!(here.midi_mappings().len(), 1, "nothing was learned");
 
         // Put the fader somewhere that is not where it ships, so what is
@@ -753,8 +756,13 @@ mod tests {
             );
         };
 
-        // Learned, and then turned up.
+        // Learned -- and the window it opened shut, so what follows drives the
+        // mapping rather than being collected as another thing it might have
+        // meant.
         turn(&mut sharing, 1, 0, &mut run);
+        crate::shared::midi_testing::settle_learn(&state);
+
+        // And then turned up.
         turn(&mut sharing, 2, 127, &mut run);
 
         let up = state.ports().lock()[&port].state.gain;

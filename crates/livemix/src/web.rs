@@ -610,8 +610,16 @@ async fn handler(
                     }))?;
                 }
                 ClientEvent::MidiLearnChanged => {
+                    // What is being learned, and -- where the window closed on
+                    // more than one thing -- what it heard, so a browser can ask
+                    // which was meant. Empty on every ordinary learn.
+                    let (candidates, arming) =
+                        shared.midi_learn_candidates(std::time::Instant::now());
+
                     server.broadcast(api::StateEvent::MidiLearn(api::MidiLearnEvent {
                         control: shared.midi_learning(),
+                        candidates,
+                        arming,
                     }))?;
                 }
                 ClientEvent::JoinSession(session_id) => {
@@ -2469,6 +2477,18 @@ impl ws::Handler for MyHandler {
                     None => shared.disarm_midi_learn(),
                 }
 
+                outgoing.write(api::Empty);
+            }
+            // Which of what the window heard was meant. See
+            // `SharedState::pick_midi_learn`: a pick names the arming it
+            // answers, and one naming an arming the desk has moved past does
+            // nothing.
+            api::Request::PickMidiLearn => {
+                let Some(request) = incoming.read::<api::PickMidiLearnRequest>() else {
+                    return Ok(());
+                };
+
+                shared.pick_midi_learn(request.arming, request.pick);
                 outgoing.write(api::Empty);
             }
             api::Request::SetAutostart => {

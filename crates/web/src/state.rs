@@ -1430,6 +1430,12 @@ struct GlobalState {
     timings_first: Cell<u64>,
     clock: RefCell<GlobalClock>,
     midi_learn: RefCell<Option<api::ControlAddress>>,
+    /// **What a learn heard, where it heard more than one thing.**
+    ///
+    /// Empty on every ordinary learn: one candidate is what somebody meant and
+    /// the desk binds it without asking. Two or more is a question the desk is
+    /// holding open, and this is what the modal offering it draws.
+    midi_learn_candidates: RefCell<(Vec<api::MidiLearnCandidate>, u64)>,
     /// **The one control whose mapped range is open for editing.**
     ///
     /// Purely the browser's, unlike `midi_learn` beside it: what a range *is*
@@ -1563,6 +1569,7 @@ impl GlobalState {
             timings_first: Cell::new(0),
             clock: RefCell::new(GlobalClock::default()),
             midi_learn: RefCell::new(None),
+            midi_learn_candidates: RefCell::new((Vec::new(), 0)),
             midi_range_edit: RefCell::new(None),
             peers: RefCell::new(Vec::new()),
             shared_devices: RefCell::new(Vec::new()),
@@ -1767,6 +1774,33 @@ impl Global {
     #[inline]
     pub(crate) fn midi_learn(&self) -> &RefCell<Option<api::ControlAddress>> {
         &self.state.midi_learn
+    }
+
+    /// What a learn heard where it heard more than one thing, and which arming
+    /// they belong to.
+    #[inline]
+    pub(crate) fn midi_learn_candidates(&self) -> &RefCell<(Vec<api::MidiLearnCandidate>, u64)> {
+        &self.state.midi_learn_candidates
+    }
+
+    /// **Answer the question**, or dismiss it with `None`.
+    ///
+    /// The arming goes with the pick because requests are handled a task each in
+    /// no order anyone promised: one arriving after its question has lapsed
+    /// would otherwise bind against whatever was armed since.
+    pub(crate) fn pick_midi_learn(&self, pick: Option<api::MidiLearnCandidate>) {
+        let arming = self.midi_learn_candidates().borrow().1;
+
+        // Taken down here rather than waiting for the desk to say so, which is
+        // what every other press on this desk does: the answer is what somebody
+        // asked for, not the fact of asking.
+        *self.midi_learn_candidates().borrow_mut() = (Vec::new(), arming);
+        self.midi_learn_changed();
+
+        self.send(
+            Message::UpdatingConfig,
+            api::PickMidiLearnRequest { arming, pick },
+        );
     }
 
     /// Which control's mapped range is open for editing.

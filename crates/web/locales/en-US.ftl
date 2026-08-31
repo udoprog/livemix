@@ -1444,6 +1444,10 @@ midi-deaf-gone = The controller this listens to has been removed, so nothing wil
 midi-deaf-unjoined = This controller is joined to no MIDI input, so nothing will ever arrive here. Open the controllers to join one.
 midi-deaf-protocol = This controller has no connection left that speaks the protocol this mapping is written in, so nothing will ever arrive here. Open the controllers to join one.
 midi-monitor-clear-state-hint = Forget where this controller's controls are. Every message it sent stays in the log, which is a different question and used to be cleared with it.
+# Asked when a learn heard two controllers at once, which used to be decided by
+# whichever message the wire delivered first.
+midi-learn-picker = Which one did you mean?
+midi-learn-picker-hint = Two controllers moved while livemix was waiting to learn. Pick the one this control should answer to; closing this leaves the control unmapped.
 midi-listens-mcu = { $device }, { $control }
 # The Mackie Control vocabulary, named for a person. The surface's own names
 # rather than tidier ones: whoever is reading this has the controller in front

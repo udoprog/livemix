@@ -161,6 +161,10 @@ pub(crate) use self::midi_select::MidiSelect;
 mod address_field;
 pub(crate) use self::address_field::AddressField;
 
+/// Which controller was meant, where a learn heard two at once.
+mod midi_learn_picker;
+pub(crate) use self::midi_learn_picker::MidiLearnPicker;
+
 mod channel_select;
 pub(crate) use self::channel_select::ChannelSelect;
 

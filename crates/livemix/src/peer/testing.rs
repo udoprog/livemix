@@ -1047,6 +1047,7 @@ mod tests {
         // waiting on a handshake instead would mean inventing one for the test.
         until("the mapping to be learned", || {
             turn(64);
+            crate::shared::midi_testing::settle_learn(&state);
             !state.midi_mappings().is_empty()
         })
         .await;

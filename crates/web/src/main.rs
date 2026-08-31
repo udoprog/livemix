@@ -35,8 +35,8 @@ use crate::ui::{
 
 use self::components::{
     AnalyzerConfig, Band, ClearSolo, ClockStatus, ColorInput, ConfigTarget, Confirm, ControlMenu,
-    Drag, FIRST_VIEW, Feeding, Flow, Help, Load, MeterConfig, MixConfigs, MixView, MixViewId,
-    StripKey, SurfaceConfigs, SurfaceId, SurfaceView, Swatch, TransportBar,
+    Drag, FIRST_VIEW, Feeding, Flow, Help, Load, MeterConfig, MidiLearnPicker, MixConfigs, MixView,
+    MixViewId, StripKey, SurfaceConfigs, SurfaceId, SurfaceView, Swatch, TransportBar,
 };
 
 pub(crate) use self::state::{Fader, Global, GlobalSamples, Port};
@@ -1425,8 +1425,13 @@ impl Component for App {
                     api::StateEvent::GraphClockUpdated(clock) => {
                         *self.global.clock().borrow_mut() = clock;
                     }
-                    api::StateEvent::MidiLearn(api::MidiLearnEvent { control }) => {
+                    api::StateEvent::MidiLearn(api::MidiLearnEvent {
+                        control,
+                        candidates,
+                        arming,
+                    }) => {
                         *self.global.midi_learn().borrow_mut() = control;
+                        *self.global.midi_learn_candidates().borrow_mut() = (candidates, arming);
                     }
                     api::StateEvent::Peers(api::PeersEvent { peers }) => {
                         *self.global.peers().borrow_mut() = peers;
@@ -3161,9 +3166,18 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         }
     });
 
+    // What the learn picker hangs off, which is the toolbar's own mark.
+    let learn_anchor = use_node_ref();
+
     html! {
         <toolbar>
-            <span class={classes!("icon", icon, icon_color)} {title} />
+            // **Where a learn asks which controller was meant.** Hung off the
+            // toolbar's own mark rather than off a pointer, because the question
+            // is asked by a *message arriving* -- which happens wherever the
+            // hands are, not wherever the pointer was left. Draws nothing unless
+            // the desk is asking; see `components::midi_learn_picker`.
+            <span ref={learn_anchor.clone()} class={classes!("icon", icon, icon_color)} {title} />
+            <MidiLearnPicker anchor={learn_anchor.clone()} />
             if props.format != musli_web::api::Format::Descriptive {
                 <span class="text">{"/"}</span>
                 <span
