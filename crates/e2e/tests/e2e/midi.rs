@@ -103,7 +103,7 @@ pub async fn a_learned_control_ends_up_mapped(
 
 /// The row that forgets every mapping on a control, and the question it asks
 /// before it does.
-const CONTROL_CLEAR: &str = "[data-test='control-midi-clear']";
+const CONTROL_CLEAR: &str = "[data-test='control-midi-mapping-clear']";
 const CONTROL_CLEAR_CONFIRM: &str = "[data-test='control-midi-clear-confirm']";
 
 /// **A control's mappings are cleared from the control's own menu**, and the
@@ -399,6 +399,10 @@ pub async fn a_mapping_is_built_by_hand_from_the_ghost(
 const METERS: &str = "[data-test='controller-meters']";
 const METER_IN: &str = "[data-test='controller-meters'] .meter.midi:not(.outgoing)";
 const METER_OUT: &str = "[data-test='controller-meters'] .meter.midi.outgoing";
+/// The same pair drawn as lines, which is what a row of a table carries: the
+/// block meter needs a column of its own and a row has none to give it.
+const METER_LINE_IN: &str = "[data-test='controller-meters'] line-meter.midi:not(.outgoing)";
+const METER_LINE_OUT: &str = "[data-test='controller-meters'] line-meter.midi.outgoing";
 
 /// **A controller carries two meters wherever it is named**, and they are two
 /// colours: what it says and what it is told.
@@ -423,8 +427,8 @@ pub async fn a_controller_carries_two_meters(
     ensure!(rows > 0, "no controller was seeded");
 
     driver.wait_count(METERS, rows).await?;
-    driver.wait_count(METER_IN, rows).await?;
-    driver.wait_count(METER_OUT, rows).await?;
+    driver.wait_count(METER_LINE_IN, rows).await?;
+    driver.wait_count(METER_LINE_OUT, rows).await?;
 
     Ok(())
 }
