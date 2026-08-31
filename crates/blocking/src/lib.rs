@@ -38,10 +38,6 @@ where
     R: Send + 'static,
 {
     tokio::task::spawn_blocking(move || {
-        // Recorded here, on the blocking thread, rather than at the call. The
-        // register is meant to hold what is *running*: a task still queued when
-        // the runtime goes down is dropped along with the queue, and was never
-        // something a shutdown had to wait for.
         let _guard = Guard::enter(name);
         task()
     })
@@ -59,9 +55,6 @@ pub fn running() -> Vec<Running> {
             .values()
             .map(|task| Running {
                 name: task.name,
-                // Saturating because a reading taken before the task recorded
-                // its start is a zero rather than a panic. Nothing is worth
-                // aborting a shutdown report over.
                 elapsed: now.saturating_duration_since(task.started),
             })
             .collect::<Vec<_>>()
@@ -76,9 +69,6 @@ pub fn running() -> Vec<Running> {
 pub fn shutdown(runtime: Runtime, timeout: Duration) -> bool {
     runtime.shutdown_timeout(timeout);
 
-    // Sampled after the wait rather than during it. A task that finished while
-    // the deadline was running is a task that finished, and this is the moment
-    // that difference is settled.
     let abandoned = running();
 
     if abandoned.is_empty() {
