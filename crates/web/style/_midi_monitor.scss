@@ -214,7 +214,12 @@
 // and what gives is the reading — which is prose and wraps.
 .midi-line {
     display: grid;
-    grid-template-columns: auto auto auto minmax(0, 1fr) auto;
+    // Time, device, ear, reading, what answered, bytes. The answered column is
+    // `auto` and empty on most lines, which costs a gap -- and it has to be a
+    // column of its own rather than sharing the reading's, or a line that
+    // answered something would put every line after it out of step with the ones
+    // above.
+    grid-template-columns: auto auto auto minmax(0, 1fr) auto auto;
     align-items: baseline;
     gap: $padding-xs $padding;
     padding: $padding-xs $padding-sm;
@@ -270,6 +275,58 @@
 
     &:hover {
         text-decoration: underline;
+    }
+}
+
+// **What the desk did with the message**, which is the question this window is
+// most often open to settle: "I pressed it -- did it reach anything?"
+//
+// Empty on most lines, and that is a reading too: a message nothing answers is a
+// mapping that is not listening for what the surface actually sends, which is
+// the fault somebody came here to find.
+.midi-answered {
+    display: flex;
+    align-items: center;
+    gap: $text-gap-sm;
+    min-width: 0;
+}
+
+// One mapping that answered. Pressable, since the mapping is where the fault
+// usually is and the log is where it is noticed.
+.midi-answer {
+    display: inline-flex;
+    align-items: center;
+    gap: $text-gap-sm;
+    min-width: 0;
+    max-width: 14em;
+
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: $link-color;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+
+    > .icon {
+        flex: 0 0 auto;
+        height: 1em;
+    }
+
+    &:hover {
+        text-decoration: underline;
+    }
+
+    // **Matched, and switched off.** It listens for this message and did
+    // nothing, which is a different fact from not matching at all -- and it is
+    // the one somebody is hunting when a knob does nothing. Struck through
+    // rather than hidden.
+    &.off {
+        color: $hint-color;
+        text-decoration: line-through;
     }
 }
 

@@ -17,7 +17,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Choice, ColorInput, ConfigTarget, Confirm, LineMeter, Meter, Note, SampleSource, Select,
+    Choice, ColorInput, ConfigTarget, Confirm, ControllerMenu, LineMeter, Meter, Note,
+    SampleSource, Select,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -267,6 +268,7 @@ pub(crate) enum Msg {
     SetOpenWindows(OpenWindows),
     Add,
     Configure(ControllerId),
+    Menu(Option<(ControllerId, (f64, f64))>),
     ArmRemove(Option<ControllerId>),
     Remove(ControllerId),
     Rename(ControllerId, String),
@@ -294,6 +296,8 @@ pub(crate) struct Controllers {
     dragging: Option<ControllerId>,
     confirm_remove: Option<ControllerId>,
     remove_anchor: NodeRef,
+    /// Which controller's menu is open, and where the pointer was.
+    menu: Option<(ControllerId, (f64, f64))>,
 }
 
 impl Component for Controllers {
@@ -332,6 +336,7 @@ impl Component for Controllers {
             dragging: None,
             confirm_remove: None,
             remove_anchor: NodeRef::default(),
+            menu: None,
         }
     }
 
@@ -349,6 +354,10 @@ impl Component for Controllers {
             Msg::SetOpenWindows(open_windows) => {
                 self.open_windows = open_windows;
                 false
+            }
+            Msg::Menu(at) => {
+                self.menu = at;
+                true
             }
             Msg::Configure(id) => {
                 self.open_windows.edit(ConfigTarget::Controller(id));
@@ -554,6 +563,13 @@ impl Component for Controllers {
                         {for shared}
                     }
                 </div>
+
+                if let Some((controller, at)) = self.menu {
+                    <ControllerMenu
+                        {controller}
+                        {at}
+                        on_close={link.callback(|()| Msg::Menu(None))} />
+                }
             </div>
         }
     }
@@ -631,6 +647,20 @@ impl Controllers {
                 style={held.style().port_style()}
                 key={id.to_string()}
                 ondragover={Callback::from(|e: DragEvent| e.prevent_default())}
+                // **The same menu the mappings window and the traffic log
+                // wear.** The row keeps its presses -- a page has room for them
+                // and they are what a reader scans across -- but a right-click
+                // reaches the one list, so what can be done to a controller is
+                // one thing to keep in step rather than four.
+                oncontextmenu={link.callback(move |e: MouseEvent| {
+                    e.prevent_default();
+                    e.stop_propagation();
+
+                    Msg::Menu(Some((
+                        id,
+                        (f64::from(e.client_x()), f64::from(e.client_y())),
+                    )))
+                })}
                 ondrop={link.callback(move |e: DragEvent| {
                     e.prevent_default();
                     Msg::DropOn(id)

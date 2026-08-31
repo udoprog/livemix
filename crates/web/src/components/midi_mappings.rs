@@ -38,8 +38,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Choice, Confirm, ControlAddress, ControlAddressExt, Note, Select, Switch, controllers, mcu,
-    midi_mapping_config,
+    Choice, Confirm, ControlAddress, ControlAddressExt, ControllerMenu, Note, Select, Switch,
+    controllers, mcu, midi_mapping_config,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -148,6 +148,7 @@ pub(crate) enum Msg {
     Changed,
     SetEnabled(api::MidiBindingId, bool),
     Configure(api::MidiBindingId),
+    ControllerMenu(Option<(api::ControllerId, (f64, f64))>),
     /// Make a mapping by hand: one that names nothing yet and is switched off
     /// until it does.
     Add,
@@ -179,6 +180,8 @@ pub(crate) struct MidiMappings {
     now: u64,
     ticker: Ticker,
     confirm_clear: Option<api::MidiBindingId>,
+    /// Which controller's menu is open, and where the pointer was.
+    controller_menu: Option<(api::ControllerId, (f64, f64))>,
     clear_anchor: NodeRef,
 }
 
@@ -228,6 +231,7 @@ impl Component for MidiMappings {
             now: 0,
             ticker,
             confirm_clear: None,
+            controller_menu: None,
             clear_anchor: NodeRef::default(),
         }
     }
@@ -314,6 +318,10 @@ impl Component for MidiMappings {
             // **A window per mapping, keyed by it.** The form is aimed at one
             // row and is a different form for each, so two of them open at once
             // is two windows rather than one that changes what it is about.
+            Msg::ControllerMenu(at) => {
+                self.controller_menu = at;
+                true
+            }
             Msg::Configure(id) => {
                 self.open_windows.show(WindowKind::MidiMapping(id));
                 false
@@ -475,6 +483,19 @@ impl Component for MidiMappings {
                     data-test="midi-group"
                     data-controller={controller.to_string()}
                     {style}
+                    // **The heading names a controller, so it opens one's
+                    // menu.** The same menu the controllers page and the traffic
+                    // log wear; see `components::controller_menu`.
+                    oncontextmenu={link.callback(move |e: MouseEvent| {
+                        e.prevent_default();
+                        e.stop_propagation();
+
+                        Msg::ControllerMenu(Some((
+                            controller,
+                            (f64::from(e.client_x()), f64::from(e.client_y())),
+                        )))
+                    })}
+                    title={self.l10n.text("controller-menu-open")}
                 >
                     <span class="midi-group-name">{name}</span>
                     // **Under the name, and the same meter the routing window
@@ -495,6 +516,9 @@ impl Component for MidiMappings {
             // row that armed it: `Confirm` places itself against the button, so
             // it belongs in the row rather than at the foot of the table.
             let armed = self.confirm_clear == Some(id);
+
+            // Read once: the row wants it as a flag and the meter as a level.
+            let touched = self.touched(&mapping);
 
             let confirm = armed.then(|| {
                 html! {
@@ -519,9 +543,26 @@ impl Component for MidiMappings {
                     class="entity-row midi-row"
                     key={id.to_string()}
                     data-test="midi-row"
-                    data-touched={self.touched(&mapping).to_string()}
+                    data-touched={touched.is_some().to_string()}
                     data-enabled={enabled.to_string()}
                 >
+                    // **The standard MIDI meter, for a mapping that has been
+                    // hit.** This was a thin line down the row's edge -- enough
+                    // to say *something arrived* and nothing about what. The
+                    // velocity was already being polled and thrown away.
+                    //
+                    // Fed a level rather than a sample source, since a mapping
+                    // has neither: what a meter reads is the fold the traffic
+                    // monitor keeps, which is where the velocity already is. The
+                    // fall is this window's poll rather than the samples stream,
+                    // so it is `MOVING_MS` wide; see `Tracks::touched`.
+                    <span
+                        class="midi-hit"
+                        data-test="midi-hit"
+                        style={touched.map(|level| {
+                            format!("--midi-hit: {:.3}", level.clamp(0.0, 1.0))
+                        })}
+                    />
                     <div class="entity-name midi-subject">
                         <span class="midi-subject-name" data-test="midi-control">{control}</span>
                         <span
@@ -724,7 +765,10 @@ impl Component for MidiMappings {
                     // to give: a mode is a word, a switch is a switch, and a
                     // column of presses that moves is a column that stops being
                     // one.
-                    style="--entity-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto auto auto;"
+                    // The meter first, then what it moves, what it listens for,
+                    // and the presses. A column of its own rather than a mark on
+                    // the name, so nothing's reading loses contrast to it.
+                    style="--entity-columns: auto minmax(0, 1.2fr) minmax(0, 1fr) auto auto auto;"
                 >
                     if empty {
                         <span class="entity-empty">{self.l10n.text("midi-mappings-empty")}</span>
@@ -749,6 +793,13 @@ impl Component for MidiMappings {
                         <span class="icon plus" />
                     </button>
                 </div>
+
+                if let Some((controller, at)) = self.controller_menu {
+                    <ControllerMenu
+                        {controller}
+                        {at}
+                        on_close={link.callback(|()| Msg::ControllerMenu(None))} />
+                }
             </div>
         }
     }
@@ -852,7 +903,13 @@ impl MidiMappings {
     /// The message this mapping answers, as a person would read it off a
     /// controller's manual: the device, then what it sent.
     /// Whether the control this mapping listens for is being touched right now.
-    fn touched(&self, mapping: &api::MidiMapping) -> bool {
+    /// **How hard the control this mapping listens for was last hit**, as a
+    /// fraction of its travel, and `None` where nothing has arrived recently.
+    ///
+    /// The value was always here and was being thrown away: this answered a
+    /// boolean, drawn as a line down the row's leading edge. A MIDI meter shows
+    /// the velocity, and the velocity is what the fold already holds.
+    fn touched(&self, mapping: &api::MidiMapping) -> Option<f32> {
         // **What the trigger looks like in the monitor.** The traffic window
         // folds what arrived into a `MidiControl` and keeps no bytes, so a
         // named MCU control is compared by the raw control it appears as --
@@ -893,13 +950,24 @@ impl MidiMappings {
                         id: mapping.controller,
                     }
             })
-            .any(|source| {
-                source.state.iter().any(|state| {
+            .find_map(|source| {
+                source.state.iter().find(|state| {
                     state.control.kind == wanted.kind
                         && state.control.number == wanted.number
                         && (!by_channel || state.control.channel == wanted.channel)
                         && self.now.saturating_sub(state.at) <= MOVING_MS
                 })
+            })
+            .map(|state| {
+                // As a fraction of what the message can carry. A fader on an MCU
+                // surface is fourteen bits and everything else is seven, which
+                // is the same question `apply_wide` asks of a mapping's trigger.
+                let full = match mapping.trigger.mcu() {
+                    Some(mcu) => mcu.span(),
+                    None => api::midi_binding::MIDI_MAX,
+                };
+
+                state.value as f32 / full.max(1) as f32
             })
     }
 }

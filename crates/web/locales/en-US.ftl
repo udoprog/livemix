@@ -1379,6 +1379,15 @@ controllers-none = No controllers yet.
 controllers-none-remote = No machine you are joined to is sharing one.
 controllers-name-hint = What to call this controller. Left empty it is drawn by its identifier, which is not a name.
 controllers-color = The colour this controller is drawn in, wherever it is named
+# The menu a controller opens wherever it is named: the controllers page, the
+# mappings window's group headings, and the traffic log. One list rather than a
+# row of presses and three shorter copies of it.
+controller-menu-mappings = Show its mappings
+controller-menu-config = Open its settings
+controller-menu-feedback = Answer back to it
+controller-menu-share = Share it with other machines
+controller-menu-remove = Remove this controller
+controller-menu-open = Open this controller's menu
 controllers-share-hint = Let livemix on other machines listen to this controller. They take it up themselves and it arrives with its name still on it, so it can be mapped over there exactly as it is here.
 controllers-mappings-hint = Show what answers to this controller, in the MIDI mappings window.
 controllers-config-hint = Open this controller's settings, where each of them is named
@@ -1749,7 +1758,9 @@ midi-monitor-clear = Clear log
 midi-monitor-clear-hint = Throw away every message kept so far, on the desk and in every window watching it. Where the controls are is left alone, which is a different question and has a press of its own on each controller.
 midi-monitor-all = All devices
 midi-monitor-all-hint = Stop narrowing the list to one device
-midi-device-open-hint = Open this controller's settings.
+# On a log line, naming what the desk did with the message.
+midi-answered-hint = This message moved this control. Press to open the mapping.
+midi-answered-off-hint = This mapping listens for this message and is switched off, so nothing moved. Press to open it.
 midi-monitor-logging = Logging
 midi-monitor-logging-hint = Whether the desk writes down what crosses its control ports at all. Switched off, this window stays empty and nothing is kept, on this machine and in every window watching it. Follow beside it is a different question: that one only stops the list scrolling.
 midi-monitor-follow = Follow

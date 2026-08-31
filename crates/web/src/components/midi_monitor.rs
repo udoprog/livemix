@@ -62,12 +62,11 @@ use web_sys::{Element, MouseEvent};
 use yew::prelude::*;
 
 use crate::Global;
-use crate::components::ConfigTarget;
 use crate::components::midi_devices::{self};
-use crate::components::{controllers, mcu};
+use crate::components::{ControllerMenu, controllers, mcu, midi_mappings};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::ui::{OpenWindows, Ticker};
+use crate::ui::{OpenWindows, Ticker, WindowKind};
 use api::ValueExt;
 
 /// **A stable word for one source**, which is what a browser test finds a row
@@ -105,6 +104,8 @@ pub(crate) enum Msg {
     Cleared(api::ClearMidiMonitorResponse),
     ToggleRaw,
     ToggleLogging,
+    ControllerMenu(Option<(api::ControllerId, (f64, f64))>),
+    ShowMapping(api::MidiBindingId),
     ClearState(api::MidiSubject),
     Detach(api::PortId),
     SetFollow(bool),
@@ -135,6 +136,9 @@ pub(crate) struct MidiMonitor {
     only: Option<api::MidiSubject>,
     follow: bool,
     raw: bool,
+    /// Which controller's menu is open, and where the pointer was. The same menu
+    /// the mappings window and the controllers page wear.
+    controller_menu: Option<(api::ControllerId, (f64, f64))>,
     list: NodeRef,
     scroll: bool,
     ticker: Ticker,
@@ -215,6 +219,7 @@ impl Component for MidiMonitor {
             only: None,
             follow: true,
             raw: false,
+            controller_menu: None,
             list: NodeRef::default(),
             scroll: false,
             ticker,
@@ -308,6 +313,14 @@ impl Component for MidiMonitor {
             }
             Msg::SetOpenWindows(open_windows) => {
                 self.open_windows = open_windows;
+                false
+            }
+            Msg::ControllerMenu(at) => {
+                self.controller_menu = at;
+                true
+            }
+            Msg::ShowMapping(id) => {
+                self.open_windows.show(WindowKind::MidiMapping(id));
                 false
             }
             Msg::ToggleRaw => {
@@ -460,7 +473,7 @@ impl Component for MidiMonitor {
         } else {
             shown
                 .into_iter()
-                .map(|event| self.line(event, named))
+                .map(|event| self.line(ctx, event, named))
                 .collect()
         };
 
@@ -573,6 +586,13 @@ impl Component for MidiMonitor {
                 >
                     {body}
                 </div>
+
+                if let Some((controller, at)) = self.controller_menu {
+                    <ControllerMenu
+                        {controller}
+                        {at}
+                        on_close={link.callback(|()| Msg::ControllerMenu(None))} />
+                }
             </div>
         }
     }
@@ -714,6 +734,22 @@ impl MidiMonitor {
             <div
                 class="midi-source"
                 data-test="midi-source"
+                // **The left press narrows, so the menu is the right one.** The
+                // row names a controller and everything that can be done to one
+                // is on the menu the mappings window and the controllers page
+                // also wear; see `components::controller_menu`. A watched port
+                // is not a controller and gets none.
+                oncontextmenu={device.controller().map(|id| {
+                    ctx.link().callback(move |e: MouseEvent| {
+                        e.prevent_default();
+                        e.stop_propagation();
+
+                        Msg::ControllerMenu(Some((
+                            id,
+                            (f64::from(e.client_x()), f64::from(e.client_y())),
+                        )))
+                    })
+                })}
                 data-subject={subject_key(device)}
                 key={subject_key(device)}
             >
@@ -1016,7 +1052,12 @@ impl MidiMonitor {
             .unwrap_or(true)
     }
 
-    fn line(&self, event: &api::MidiEvent, named: &[api::ControllerId]) -> Html {
+    fn line(
+        &self,
+        ctx: &Context<Self>,
+        event: &api::MidiEvent,
+        named: &[api::ControllerId],
+    ) -> Html {
         // **What the controller meant, where somebody has said what language it
         // is speaking.** A message the vocabulary has not got falls through to
         // the raw reading rather than to nothing: an MCU surface is sent a
@@ -1072,7 +1113,7 @@ impl MidiMonitor {
                 key={event.seq.to_string()}
             >
                 <span class="midi-at">{clock(event.at)}</span>
-                {self.device(event.subject)}
+                {self.device(ctx, event.subject)}
                 // Which of the controller's ears spoke, beside the name rather
                 // than instead of it: the controller is what a mapping names and
                 // the port is what answers "why is nothing arriving" on a
@@ -1086,9 +1127,86 @@ impl MidiMonitor {
                     {self.ear(event.port).unwrap_or_default()}
                 </span>
                 <span class="midi-said">{said}</span>
+                // **What answered it**, which is the question the window is most
+                // often open to settle. A mapping that is switched off says so
+                // rather than being left out: it matched, and that it did not act
+                // is the interesting half.
+                <span class="midi-answered" data-test="midi-answered">
+                    { for self.answered(event).into_iter().map(|(id, mapping)| {
+                        let off = !mapping.enabled;
+
+                        html! {
+                            <button
+                                type="button"
+                                class={classes!("midi-answer", off.then_some("off"))}
+                                data-test="midi-answer"
+                                data-mapping={id.to_string()}
+                                data-enabled={mapping.enabled.to_string()}
+                                title={self.l10n.text(match off {
+                                    true => "midi-answered-off-hint",
+                                    false => "midi-answered-hint",
+                                })}
+                                onclick={ctx.link().callback(move |e: MouseEvent| {
+                                    e.stop_propagation();
+                                    Msg::ShowMapping(id)
+                                })}
+                            >
+                                <span class="icon link" aria-hidden="true" />
+                                <span>{self.control_name(mapping.control)}</span>
+                            </button>
+                        }
+                    }) }
+                </span>
                 <span class="midi-bytes">{bytes(event)}</span>
             </div>
         }
+    }
+
+    /// What the control a mapping drives is called, in the words every other
+    /// window uses for it.
+    fn control_name(&self, address: api::ControlAddress) -> AttrValue {
+        let Some(reading) = crate::components::ControlAddressExt::read(address, &self.global)
+        else {
+            return AttrValue::from(address.to_string());
+        };
+
+        crate::components::midi_mapping_config::control_name(
+            &self.global,
+            address,
+            &reading,
+            &self.l10n,
+        )
+    }
+
+    /// **Which mappings answered one message**, if any did.
+    ///
+    /// The window's whole reason is "I pressed it -- did it reach anything?", and
+    /// nothing on a line said. Asked of the browser's own copy of the mappings
+    /// with `Trigger::matches`, which is the same call the desk makes in
+    /// `apply_midi_message`, entered from the other side.
+    ///
+    /// **A mapping switched off still matches**, and is reported. The desk checks
+    /// `enabled` *after* it matches, so "this answers, and it is off" is a real
+    /// state and exactly the one somebody has this window open to find.
+    ///
+    /// **More than one can match.** A controller may carry two mappings on one
+    /// trigger and the desk moves both, so this answers a list rather than the
+    /// first -- a line saying "a mapping" where there are two would be worse than
+    /// saying nothing.
+    ///
+    /// Only for a line that is drawn: the log keeps thousands and redraws on a
+    /// tick, and matching every kept line against every mapping every tick is a
+    /// window that gets slower the longer it is left open.
+    fn answered(&self, event: &api::MidiEvent) -> Vec<(api::MidiBindingId, api::MidiMapping)> {
+        let Some(controller) = event.subject.controller() else {
+            return Vec::new();
+        };
+
+        midi_mappings::mappings(&self.global)
+            .into_iter()
+            .filter(|(_, mapping)| mapping.controller == controller)
+            .filter(|(_, mapping)| mapping.trigger.matches(&event.data).is_some())
+            .collect()
     }
 
     /// **The controller a line belongs to: its name, its colour, and the way in
@@ -1104,7 +1222,7 @@ impl MidiMonitor {
     /// the plain span, and both keep the same box -- a line is a row of a grid,
     /// and a column that changed shape per row would put every line after it out
     /// of step with the ones above.
-    fn device(&self, subject: api::MidiSubject) -> Html {
+    fn device(&self, ctx: &Context<Self>, subject: api::MidiSubject) -> Html {
         let name = self.label(subject);
 
         let held = match subject {
@@ -1129,13 +1247,13 @@ impl MidiMonitor {
                 data-test="midi-device"
                 data-controller={id.to_string()}
                 {style}
-                title={self.l10n.text("midi-device-open-hint")}
-                onclick={
-                    let open_windows = self.open_windows.clone();
-                    Callback::from(move |_: MouseEvent| {
-                        open_windows.edit(ConfigTarget::Controller(id));
-                    })
-                }
+                title={self.l10n.text("controller-menu-open")}
+                onclick={ctx.link().callback(move |e: MouseEvent| {
+                    Msg::ControllerMenu(Some((
+                        id,
+                        (f64::from(e.client_x()), f64::from(e.client_y())),
+                    )))
+                })}
             >
                 {name}
             </button>

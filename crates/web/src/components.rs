@@ -25,9 +25,11 @@ pub(crate) use self::midi_mapping_config::MidiMappingConfig;
 /// and the traffic window; see the module's own note.
 pub(crate) mod mcu;
 
+mod controller_menu;
 /// What MIDI devices this desk knows about, shared by the three windows that
 /// each ask it in their own shape; see the module's own note.
 pub(crate) mod controllers;
+pub(crate) use self::controller_menu::ControllerMenu;
 pub(crate) use self::controllers::Controllers;
 pub(crate) mod midi_devices;
 
