@@ -541,6 +541,10 @@ pub(crate) enum Msg {
     GrabSeam(SnippetId, usize),
     /// The menu that shapes one seam, at the pointer.
     SeamMenu(Option<(SnippetId, usize, (f64, f64))>),
+    /// The menu one end fade opens on itself: which part, which end, and where.
+    FadeMenu(Option<(SnippetId, usize, bool, (f64, f64))>),
+    /// Take one end fade back to nothing.
+    ResetFade(SnippetId, usize, bool),
     /// A shape picked from that menu.
     SetShape(SnippetId, usize, api::FadeShape),
     /// A press on the fade handle at one end of a take, which drags the fade
@@ -596,6 +600,7 @@ pub(crate) struct Tracks {
     fade: Option<Fading>,
     /// The seam a menu is open on, and where it was opened.
     seam_menu: Option<(SnippetId, usize, (f64, f64))>,
+    fade_menu: Option<(SnippetId, usize, bool, (f64, f64))>,
     grabbing: bool,
     errors: ErrorSink,
     _errors_handle: ContextHandle<ErrorSink>,
@@ -711,6 +716,7 @@ impl Component for Tracks {
             seam: None,
             fade: None,
             seam_menu: None,
+            fade_menu: None,
             grabbing: false,
             snap_open: false,
             snap_anchor: NodeRef::default(),
@@ -1968,6 +1974,20 @@ impl Component for Tracks {
                 self.seam_menu = at;
                 true
             }
+            Msg::FadeMenu(at) => {
+                self.fade_menu = at;
+                true
+            }
+            // **Back to nothing, which a drag could not reach.** A fade is
+            // lengthened by pulling its grip inward and shortened by pulling it
+            // back, and the last fraction of a pixel is the one gesture a hand
+            // cannot land -- so a fade once made could be made small and never
+            // unmade.
+            Msg::ResetFade(snippet_id, part, tail) => {
+                self.global.fade_snippet(snippet_id, part, tail, 0);
+                self.fade_menu = None;
+                true
+            }
             Msg::GrabFade(snippet_id, part, tail) => {
                 let frames = self
                     .global
@@ -2798,6 +2818,7 @@ impl Tracks {
                 <section class="tracks-zoom">{zoom}</section>
                 {self.zoom_menu(ctx)}
                 {self.seam_menu(ctx)}
+                {self.fade_menu(ctx)}
                 {self.picker(ctx)}
                 {self.point_picker(ctx)}
             </section>
@@ -4496,6 +4517,17 @@ impl Tracks {
                 data-tail={tail.to_string()}
                 style={style}
                 {onpointerdown}
+                oncontextmenu={ctx.link().callback(move |e: MouseEvent| {
+                    e.prevent_default();
+                    e.stop_propagation();
+
+                    Msg::FadeMenu(Some((
+                        snippet_id,
+                        at,
+                        tail,
+                        (f64::from(e.client_x()), f64::from(e.client_y())),
+                    )))
+                })}
             >
                 {line}
                 <span class="tracks-fade-grip" />
@@ -4552,6 +4584,95 @@ impl Tracks {
             >
                 <menu-label>{self.l10n.text("tracks-crossing-shape")}</menu-label>
                 <menu-group>{for shapes}</menu-group>
+            </ContextMenu>
+        }
+    }
+
+    /// **The menu one end fade opens on itself**, which is where it is taken
+    /// back to nothing and where its curve is chosen.
+    ///
+    /// A fade is made by pulling its grip inward, and unmade by pulling it back
+    /// -- except that the last fraction of a pixel is a gesture a hand cannot
+    /// land, so a fade once made could be made small and never unmade. That is
+    /// what Reset is for, and it is the whole reason this menu exists.
+    ///
+    /// **The curve is the part's, and a part may be sharing it with a seam.**
+    /// One `shape` per part governs both the fade drawn off that part and the
+    /// crossing into it, so on a take of several parts the tail fade and the
+    /// last seam are one curve wearing two hats. Said in the menu rather than
+    /// worked around: giving a fade a shape of its own is a change to what a
+    /// part *is*, which is written up in TODO.md rather than done in passing.
+    fn fade_menu(&self, ctx: &Context<Self>) -> Html {
+        let Some((snippet_id, part, tail, at)) = self.fade_menu else {
+            return Html::default();
+        };
+
+        let link = ctx.link();
+
+        let held = self
+            .global
+            .tracks()
+            .borrow()
+            .values()
+            .find_map(|t| t.snippets.get(&snippet_id))
+            .and_then(|s| s.parts.get(part).map(|p| (p.shape, s.parts.len())));
+
+        let (shape, parts) = held.unwrap_or((api::FadeShape::default(), 1));
+
+        // The tail of a take that has seams is the case where the curve is
+        // shared; the head never is, the first part being crossed into by
+        // nothing.
+        let shared = tail && parts > 1;
+
+        let shapes = api::FadeShape::ALL.into_iter().map(|choice| {
+            let on = shape == choice;
+
+            html! {
+                <button
+                    key={choice.key()}
+                    type="button"
+                    class={classes!("menu-item", on.then_some("active"))}
+                    data-test="fade-shape"
+                    data-shape={choice.key()}
+                    aria-pressed={on.to_string()}
+                    onclick={link.callback(move |_: MouseEvent| {
+                        Msg::SetShape(snippet_id, part, choice)
+                    })}
+                >
+                    {self.l10n.text(shape_key(choice))}
+                </button>
+            }
+        });
+
+        html! {
+            <ContextMenu
+                icon="arrow-trending-up"
+                prompt={self.l10n.text(match tail {
+                    true => "tracks-fade-out",
+                    false => "tracks-fade-in",
+                })}
+                {at}
+                on_close={link.callback(|()| Msg::FadeMenu(None))}
+            >
+                <menu-group>
+                    <button
+                        type="button"
+                        class="menu-item"
+                        data-test="fade-reset"
+                        onclick={link.callback(move |_: MouseEvent| {
+                            Msg::ResetFade(snippet_id, part, tail)
+                        })}
+                    >
+                        {self.l10n.text("tracks-fade-reset")}
+                    </button>
+                </menu-group>
+
+                <menu-label>{self.l10n.text("tracks-fade-shape")}</menu-label>
+                <menu-group>{for shapes}</menu-group>
+
+                if shared {
+                    <menu-note>{self.l10n.text("tracks-fade-shape-shared")}</menu-note>
+                }
             </ContextMenu>
         }
     }
