@@ -1,24 +1,4 @@
 //! The tray icon on Windows.
-//!
-//! A thread of its own, and not a choice: a window belongs to the thread that
-//! created it and only that thread may pump its messages. An async task cannot be
-//! that thread — a queue read from the wrong thread quietly reports that there is
-//! nothing there, so the icon would stop answering. The two sides talk over
-//! channels, and the thread owns copies of the icons rather than borrowing them.
-//!
-//! The thread waits on its queue and nothing else. Of its two inputs only one is
-//! waitable, so the other is made waitable: the application side posts
-//! [`STATUS_MESSAGE`] after putting a status on the channel. Polling the two in
-//! turn would answer a press up to a poll interval late.
-//!
-//! The window procedure exists for one thing: the shell *sends* the icon's
-//! callback rather than posting it, so it never enters the queue. `window_proc`
-//! catches it and posts it on to the same window. It does the same for
-//! `WM_MENUCOMMAND`. Nothing else needs a procedure, so every piece of state here
-//! stays an ordinary local.
-//!
-//! The controls channel is not read: it carries the strips a desktop would offer
-//! as volume sliders, and the shell has nowhere to draw one.
 
 use std::io;
 use std::mem::size_of;
@@ -70,14 +50,7 @@ unsafe extern "system" fn window_proc(
     w_param: WPARAM,
     l_param: LPARAM,
 ) -> LRESULT {
-    // Only what was sent, or this posts to itself for ever: the loop hands every
-    // message on, so a procedure re-posting what it saw would see its own post.
-    // `InSendMessage` tells the shell's copy from one already on its way through.
-    //
-    // SAFETY: Both ask about the message being handled right now.
     if (msg == TRAY_MESSAGE || msg == WM_MENUCOMMAND) && unsafe { InSendMessage() } != 0 {
-        // SAFETY: The window this procedure was called for, which is live for the
-        // length of the call.
         unsafe {
             PostMessageW(hwnd, msg, w_param, l_param);
         }
@@ -85,8 +58,6 @@ unsafe extern "system" fn window_proc(
         return 0;
     }
 
-    // SAFETY: Handing back what was handed in, which is what a procedure that
-    // does not answer a message owes it.
     unsafe { DefWindowProcW(hwnd, msg, w_param, l_param) }
 }
 
@@ -95,8 +66,6 @@ struct Window(HWND);
 
 impl Window {
     fn new() -> AnyResult<Self> {
-        // SAFETY: A null name asks for the module this code is in, which always
-        // exists.
         let instance = unsafe { GetModuleHandleW(ptr::null()) };
         let class = wide(CLASS);
 
@@ -105,26 +74,10 @@ impl Window {
         wnd.hInstance = instance;
         wnd.lpszClassName = class.as_ptr();
 
-        // Registering twice answers zero with `ERROR_CLASS_ALREADY_EXISTS`, which
-        // is not a failure: a second livemix in one process would find the class
-        // already there, and the window below works either way. So the result is
-        // deliberately not checked.
-        //
-        // SAFETY: A class whose name outlives the call, which is all it keeps.
         unsafe {
             RegisterClassW(&wnd);
         }
 
-        // Top-level and never shown, rather than message-only. A window parented to
-        // `HWND_MESSAGE` is not one the desktop can see, and two things need one
-        // that is: `TaskbarCreated` is a broadcast and reaches top-level windows
-        // only, so a message-only window never hears the shell restart; and
-        // `TrackPopupMenu` wants an owner that can take the foreground.
-        // `WS_EX_TOOLWINDOW` keeps it out of the task switcher, which is what being
-        // message-only was buying. And not disabled: `SetForegroundWindow` refuses
-        // a disabled window, leaving a popup that takes no input.
-        //
-        // SAFETY: Nul-terminated strings that outlive the call.
         let window = unsafe {
             CreateWindowExW(
                 0,
@@ -152,7 +105,6 @@ impl Window {
 
 impl Drop for Window {
     fn drop(&mut self) {
-        // SAFETY: Ours since `new`, and nothing reads it after this.
         unsafe {
             DestroyWindow(self.0);
         }
@@ -164,7 +116,6 @@ struct Icon(HICON);
 
 impl Drop for Icon {
     fn drop(&mut self) {
-        // SAFETY: Ours since `icon`, and nothing reads it after this.
         unsafe {
             DestroyIcon(self.0);
         }
@@ -184,8 +135,6 @@ fn icon(pixmap: &Pixmap) -> AnyResult<Icon> {
     let mut info: BITMAPINFO = unsafe { std::mem::zeroed() };
     info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
     info.bmiHeader.biWidth = width;
-    // Negative is top-down, which is the order the pixmap is already in. The
-    // alternative is flipping every icon livemix ships.
     info.bmiHeader.biHeight = -height;
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
@@ -193,8 +142,6 @@ fn icon(pixmap: &Pixmap) -> AnyResult<Icon> {
 
     let mut bits: *mut core::ffi::c_void = ptr::null_mut();
 
-    // SAFETY: A header describing exactly the buffer asked for, and an output
-    // written before a non-null bitmap is returned.
     let colour = unsafe {
         CreateDIBSection(
             ptr::null_mut(),
@@ -220,8 +167,6 @@ fn icon(pixmap: &Pixmap) -> AnyResult<Icon> {
         pixmap.data.len()
     );
 
-    // SAFETY: `CreateDIBSection` succeeded, so this is `pixels` pixels of four
-    // bytes, and the loop below writes exactly that many.
     let out = unsafe { std::slice::from_raw_parts_mut(bits.cast::<u8>(), pixels * 4) };
 
     for (to, from) in out.chunks_exact_mut(4).zip(pixmap.data.chunks_exact(4)) {
@@ -229,10 +174,6 @@ fn icon(pixmap: &Pixmap) -> AnyResult<Icon> {
         to.copy_from_slice(&[b, g, r, a]);
     }
 
-    // A mask is still required even though the colour bitmap carries alpha, and
-    // it is ignored when it does — so it is left zeroed rather than computed.
-    //
-    // SAFETY: A one-bit-per-pixel bitmap of the same size, with no initial bits.
     let mask = unsafe { CreateBitmap(width, height, 1, 1, ptr::null()) };
 
     if mask.is_null() {
@@ -249,8 +190,6 @@ fn icon(pixmap: &Pixmap) -> AnyResult<Icon> {
         hbmColor: colour.0,
     };
 
-    // SAFETY: Two live bitmaps, which `CreateIconIndirect` copies rather than
-    // takes — which is why both are still dropped below.
     let handle = unsafe { CreateIconIndirect(&info) };
 
     if handle.is_null() {
@@ -265,7 +204,6 @@ struct Bitmap(HBITMAP);
 
 impl Drop for Bitmap {
     fn drop(&mut self) {
-        // SAFETY: Ours since it was made, and nothing reads it after this.
         unsafe {
             DeleteObject(self.0.cast());
         }
@@ -308,35 +246,22 @@ fn notify_data(window: HWND, icon: Option<&Icon>, status: &Status) -> NOTIFYICON
 fn show(menu: HMENU, window: HWND) {
     let mut at = POINT { x: 0, y: 0 };
 
-    // SAFETY: An output written before success is reported; a failure leaves the
-    // origin, which puts the menu in a corner rather than nowhere.
-    // SAFETY: Plain calls against a live window.
     let (fg, front) = unsafe {
         GetCursorPos(&mut at);
         let fg = SetForegroundWindow(window);
         (fg, GetForegroundWindow())
     };
 
-    // **A menu takes no input unless its owner is in front.** Not a detail: a
-    // popup whose owner never came to the foreground opens, draws, and then does
-    // not so much as light an item under the pointer. Logged because the call
-    // reporting success is not the same as the window actually being there.
     tracing::trace!(
         set_foreground = fg,
         became_foreground = front == window,
         "Opening the menu"
     );
 
-    // SAFETY: A live menu and a live window.
     unsafe {
         TrackPopupMenu(menu, 0, at.x, at.y, 0, window, ptr::null());
     }
 
-    // **The message that makes the menu let go.** Documented on
-    // `TrackPopupMenu`: the window is left owing the menu one more trip through
-    // its queue, and until it gets one the next press on the icon is swallowed.
-    //
-    // SAFETY: A live window belonging to this thread.
     unsafe {
         PostMessageW(window, WM_NULL, 0, 0);
     }
@@ -350,7 +275,6 @@ struct Menu {
 
 impl Menu {
     fn new(logs: bool) -> AnyResult<Self> {
-        // SAFETY: A plain call; the handle is checked before it is used.
         let handle = unsafe { CreatePopupMenu() };
 
         if handle.is_null() {
@@ -362,11 +286,6 @@ impl Menu {
             actions: Vec::new(),
         };
 
-        // **`MNS_NOTIFYBYPOS` is what makes a choice arrive as a message.**
-        // Without it the menu answers with `WM_COMMAND` carrying an identifier,
-        // and the identifier is the thing a tray menu has least use for: the
-        // items are fixed, and where they sit says the same thing without a
-        // second table to keep in step.
         let info = MENUINFO {
             cbSize: size_of::<MENUINFO>() as u32,
             fMask: MIM_APPLYTOSUBMENUS | MIM_STYLE,
@@ -377,7 +296,6 @@ impl Menu {
             dwMenuData: 0,
         };
 
-        // SAFETY: A live menu and a fully described `MENUINFO`.
         if unsafe { SetMenuInfo(menu.handle, &info) } == 0 {
             return Err(io::Error::last_os_error()).context("styling the tray menu");
         }
@@ -385,8 +303,6 @@ impl Menu {
         menu.string("Open livemix", Action::Open)?;
         menu.separator()?;
 
-        // Between opening the mixer and stopping it, which is where it is read
-        // from: something has gone wrong, and the log is what there is to go on.
         if logs {
             menu.string("Open log folder", Action::Logs)?;
             menu.separator()?;
@@ -412,12 +328,8 @@ impl Menu {
         item.cbSize = size_of::<MENUITEMINFOW>() as u32;
         item.fMask = MIIM_FTYPE | MIIM_STRING;
         item.fType = MFT_STRING;
-        // Cast away const: the field is typed as an out pointer for the call
-        // that *reads* an item, and is only read from for the one that adds one.
         item.dwTypeData = text.as_ptr() as *mut u16;
 
-        // SAFETY: A live menu, and a string that outlives the call — the menu
-        // copies what it is given.
         if unsafe { InsertMenuItemW(self.handle, at as u32, 1, &item) } == 0 {
             return Err(io::Error::last_os_error()).context("adding a menu item");
         }
@@ -435,7 +347,6 @@ impl Menu {
         item.fMask = MIIM_FTYPE;
         item.fType = MFT_SEPARATOR;
 
-        // SAFETY: A live menu and a fully described item.
         if unsafe { InsertMenuItemW(self.handle, at as u32, 1, &item) } == 0 {
             return Err(io::Error::last_os_error()).context("adding a menu separator");
         }
@@ -447,7 +358,6 @@ impl Menu {
 
 impl Drop for Menu {
     fn drop(&mut self) {
-        // SAFETY: Ours since it was made, and nothing reads it after this.
         unsafe {
             DestroyMenu(self.handle);
         }
@@ -482,8 +392,6 @@ impl Owned {
         match icon(pixmap) {
             Ok(icon) => Some(icon),
             Err(error) => {
-                // A tray with no picture is still a tray: the tooltip and the
-                // menu are what it is actually for.
                 tracing::warn!("Could not make a tray icon: {error:#}");
                 None
             }
@@ -501,17 +409,10 @@ fn serve(
 ) -> AnyResult<()> {
     let window = Window::new()?;
 
-    // What the application side posts to when it has a status waiting. Sent
-    // before the icon is added, so nothing can be missed for want of an address;
-    // a caller that has already gone is not an error here.
     _ = ready.send(window.0 as isize);
 
-    // Explorer restarting takes every tray icon with it and then broadcasts this
-    // to say so. Without it, a shell that crashed leaves livemix running with no
-    // icon and no way back to one.
     let restored = {
         let name = wide("TaskbarCreated");
-        // SAFETY: A nul-terminated string that outlives the call.
         unsafe { RegisterWindowMessageW(name.as_ptr()) }
     };
 
@@ -519,7 +420,6 @@ fn serve(
     let mut drawn = owned.pick(current.level());
     let mut data = notify_data(window.0, drawn.as_ref(), &current);
 
-    // SAFETY: A live window and a fully described entry.
     if unsafe { Shell_NotifyIconW(NIM_ADD, &data) } == 0 {
         return Err(io::Error::last_os_error()).context("adding the tray icon");
     }
@@ -531,12 +431,6 @@ fn serve(
     'serving: loop {
         let mut message: MSG = unsafe { std::mem::zeroed() };
 
-        // **Blocks until there is something to do, which is the whole point.**
-        // A null window asks for everything this thread owns. Zero is `WM_QUIT`
-        // and `-1` is a genuine failure, which is the one case that must not be
-        // read as a message.
-        //
-        // SAFETY: An output written before a message is reported.
         match unsafe { GetMessageW(&mut message, ptr::null_mut(), 0, 0) } {
             0 => break 'serving,
             -1 => {
@@ -545,11 +439,6 @@ fn serve(
             _ => {}
         }
 
-        // **Every message, not only the ones this file knows the name of.** What
-        // actually arrives when somebody presses the icon is the one thing
-        // reading this file cannot tell you, and a shell saying something
-        // unexpected looks exactly like a shell saying nothing unless the
-        // unexpected is logged too. `RUST_LOG=systray=trace`.
         tracing::trace!(
             message = format!("0x{:04x}", message.message),
             w = message.wParam,
@@ -558,16 +447,8 @@ fn serve(
         );
 
         if message.message == TRAY_MESSAGE {
-            // The shell packs which mouse message it was into the low word of
-            // the parameter, whatever else is in the rest of it.
             let said = (message.lParam as u32) & 0xffff;
 
-            // **What the shell said, whichever way it says it.** Left in at
-            // trace, because the one thing that cannot be worked out by reading
-            // this file is what actually arrives when somebody presses the icon:
-            // the menu is known to open when it is asked to, so a menu that never
-            // appears is a message that never came, and this is the line that
-            // tells the two apart. `RUST_LOG=systray=trace`.
             tracing::trace!(
                 said = format!("0x{said:04x}"),
                 "The shell said something about the icon"
@@ -575,15 +456,6 @@ fn serve(
 
             let pressed = match said {
                 WM_LBUTTONUP => Some(Action::Open),
-                // **Two ways of saying one thing.** An icon registered without a
-                // version gets the raw mouse message, and a shell that has moved
-                // on sends `WM_CONTEXTMENU` for the press that asks for a menu.
-                // Both are answered, because which one arrives is the shell's
-                // choice rather than livemix's, and a tray whose menu depends on
-                // that is a tray whose menu sometimes is not there.
-                //
-                // Showing it answers nothing by itself: what was chosen arrives
-                // afterwards as its own message.
                 WM_RBUTTONUP | WM_CONTEXTMENU => {
                     show(menu.handle, window.0);
                     None
@@ -592,9 +464,6 @@ fn serve(
             };
 
             if let Some(pressed) = pressed {
-                // **Never blocking**, for the same reason `Tray::command` is
-                // not: a full queue is a request already superseded, and a
-                // thread that waited here would stop answering the shell.
                 if actions.try_send(pressed).is_err() {
                     tracing::debug!("Nobody is listening for tray presses");
                 }
@@ -602,20 +471,16 @@ fn serve(
         } else if message.message == restored {
             tracing::debug!("The shell restarted; adding the tray icon again");
 
-            // SAFETY: As the first add.
             unsafe {
                 Shell_NotifyIconW(NIM_ADD, &data);
             }
         } else if message.message == STATUS_MESSAGE {
-            // Only the newest matters: a status is the whole state rather than a
-            // change to it, so a burst is one redraw.
             let mut latest = None;
 
             loop {
                 match statuses.try_recv() {
                     Ok(status) => latest = Some(status),
                     Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                    // The application let go, which is the way out.
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => break 'serving,
                 }
             }
@@ -628,15 +493,11 @@ fn serve(
                 current = next;
                 data = notify_data(window.0, drawn.as_ref(), &current);
 
-                // SAFETY: A live window and a fully described entry.
                 if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) } == 0 {
                     tracing::debug!("The shell would not update the tray icon");
                 }
             }
         } else if message.message == WM_MENUCOMMAND {
-            // `MNS_NOTIFYBYPOS` names the item by where it sits rather than by
-            // an identifier, and the menu it sits in comes along so a second
-            // menu could be told apart from this one.
             let pressed = menu.action_at(message.wParam);
 
             if let Some(pressed) = pressed
@@ -646,22 +507,12 @@ fn serve(
             }
         }
 
-        // **Everything else goes on to the window.** A loop that keeps the
-        // messages it recognises is a window that never hears them, and a window
-        // has plenty to do with them besides what this file does: a menu alone
-        // needs its whole opening and closing sequence to reach `DefWindowProcW`,
-        // and it takes no input at all if it does not — the items do not even
-        // light up under the pointer. Only the two the procedure re-posts are
-        // held back, and only because handing those back is a loop.
-        //
-        // SAFETY: A message just taken out of this thread's own queue.
         unsafe {
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
     }
 
-    // SAFETY: The entry added above, named by the same window and id.
     unsafe {
         Shell_NotifyIconW(NIM_DELETE, &data);
     }
@@ -695,9 +546,6 @@ pub(crate) async fn run(
         .spawn(move || serve(owned, first, statuses, send_action, send_window))
         .context("spawning the tray thread")?;
 
-    // The thread answers as soon as it has a window. A failure before that drops
-    // the sender rather than answering, which leaves this `None` and every wake
-    // below a no-op — correct, since there is then nothing to wake.
     let window = window.await.ok();
 
     loop {
@@ -707,8 +555,6 @@ pub(crate) async fn run(
                     break;
                 }
 
-                // A closed channel is the thread having stopped, which is not
-                // livemix stopping: the loop below still has to end tidily.
                 if send_status.send(*status.borrow_and_update()).is_err() {
                     break;
                 }
@@ -724,18 +570,10 @@ pub(crate) async fn run(
                     None => break,
                 }
             }
-            // **livemix is going, so the icon has to go first.** Broken out of
-            // rather than acted on here: everything that takes the icon down is
-            // the tail below, and reaching it is the whole of what this arm is
-            // for. A sender that has gone is the same answer by another route.
             _ = closing.changed() => break,
         }
     }
 
-    // Dropped first, which is what the thread is watching for, and then woken so
-    // that it looks: it is asleep on its own queue and would otherwise sit there
-    // until the shell happened to post something. Waited on afterwards, so the
-    // icon is gone before this returns.
     drop(send_status);
     wake(window);
 
@@ -802,14 +640,10 @@ mod tests {
             ]
         );
 
-        // And what a press resolves to, which is the thing actually read: the
-        // same line has moved, and both menus still answer for their own.
         assert_eq!(plain.action_at(3), Some(Action::Quit));
         assert_eq!(with_logs.action_at(3), None);
         assert_eq!(with_logs.action_at(5), Some(Action::Quit));
 
-        // A separator, and a position past the end: the shell naming either is
-        // nothing to act on rather than something to guess at.
         assert_eq!(plain.action_at(1), None);
         assert_eq!(plain.action_at(9), None);
     }
@@ -820,7 +654,6 @@ mod tests {
     /// can be followed without asking the shell to draw it.
     #[test]
     fn an_icon_is_made_from_a_pixmap() {
-        // Opaque red, in the order a `Pixmap` carries.
         let pixmap = Pixmap {
             width: 2,
             height: 2,
@@ -851,9 +684,6 @@ fn wake(window: Option<isize>) {
         return;
     };
 
-    // SAFETY: Posting to another thread's window is exactly what `PostMessageW`
-    // is for, and a handle that is no longer live is answered with a failure
-    // rather than acted on.
     unsafe {
         PostMessageW(window as HWND, STATUS_MESSAGE, 0, 0);
     }
@@ -873,8 +703,6 @@ mod serve_tests {
 
     unsafe extern "system" fn count(window: super::HWND, data: isize) -> i32 {
         let target = data as *mut (super::HWND, bool);
-        // SAFETY: The pointer is to a local of the caller below, alive for the
-        // whole enumeration.
         unsafe {
             if window == (*target).0 {
                 (*target).1 = true;
@@ -909,8 +737,6 @@ mod serve_tests {
             .blocking_recv()
             .expect("the thread should report a window") as super::HWND;
 
-        // Top-level: `EnumWindows` walks top-level windows only, so a message-only
-        // window is not in it.
         let mut found = (window, false);
         unsafe { EnumWindows(Some(count), &mut found as *mut _ as isize) };
         assert!(found.1, "the tray window should be a top-level window");
@@ -921,7 +747,6 @@ mod serve_tests {
             "the tray window must never be shown"
         );
 
-        // A left click, delivered the way the shell delivers one.
         unsafe { PostMessageW(window, TRAY_MESSAGE, 1, WM_LBUTTONUP as isize) };
 
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -940,8 +765,6 @@ mod serve_tests {
             "a left click on the icon should ask to open livemix"
         );
 
-        // And the way out: dropping the channel plus a wake, which is what `run`
-        // does. Without the wake this would sit on its queue forever.
         drop(send_status);
         unsafe { PostMessageW(window, STATUS_MESSAGE, 0, 0) };
 

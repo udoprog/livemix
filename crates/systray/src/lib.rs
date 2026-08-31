@@ -130,10 +130,6 @@ impl Systray {
         let (commands, commands_rx) = mpsc::channel(COMMAND_QUEUE);
         let shutdown = Arc::new(watch::Sender::new(None));
 
-        // **Not the same signal as `shutdown` above, and the difference matters.**
-        // That one is the *user* asking, through the tray, for livemix to stop;
-        // this one is livemix telling the tray that it is stopping. The first is
-        // a reason to shut down and the second is part of shutting down.
         let (closing, closing_rx) = watch::channel(false);
 
         let tray = Tray {
@@ -208,8 +204,6 @@ impl Handle {
     pub async fn shutdown(&self) -> Shutdown {
         let mut receiver = self.shutdown.subscribe();
 
-        // The sender is owned here, so it outlives the wait and the only way this
-        // resolves is with a value.
         match receiver.wait_for(Option::is_some).await.as_deref() {
             Ok(Some(shutdown)) => *shutdown,
             Ok(None) | Err(_) => Shutdown::Quit,
@@ -218,10 +212,6 @@ impl Handle {
 
     /// Take the icon down, and **wait until it is actually gone**.
     pub async fn stop(&self) {
-        // `send_replace` rather than `send`, which refuses — and leaves the value
-        // as it was — once the last receiver has gone. A tray that has already
-        // stopped is the ordinary case here, and it is not one where the ask
-        // should quietly fail to be recorded.
         self.closing.send_replace(true);
 
         let task = self.task.lock().await.take();
@@ -230,15 +220,6 @@ impl Handle {
             return;
         };
 
-        // **Bounded, because this is a shutdown path.** The Windows backend joins
-        // its message-loop thread on the way out, and a thread that is wedged —
-        // a menu still tracking, a shell that has stopped answering — would
-        // otherwise be a mixer that never exits. Leaving an icon behind is the
-        // thing being fixed here; refusing to quit would be worse than it.
-        //
-        // A tray that panicked is a tray that is not drawing anything, which is
-        // what was wanted; it is reported because a panic nobody mentions is one
-        // nobody fixes.
         match tokio::time::timeout(STOP_TIMEOUT, task).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => tracing::warn!("The tray did not stop cleanly: {error}"),
@@ -290,7 +271,6 @@ impl Tray {
             Err(TrySendError::Full(command)) => {
                 tracing::debug!("Tray command queue is full, dropping {command:?}");
             }
-            // Nobody is listening, which is an application on its way out.
             Err(TrySendError::Closed(_)) => {}
         }
     }
@@ -360,9 +340,6 @@ mod tests {
             commands: Arc::new(tokio::sync::Mutex::new(commands_rx)),
             shutdown,
             closing: Arc::new(watch::Sender::new(false)),
-            // No task, since no backend is running: `stop` then finds nothing to
-            // wait for, which is exactly what it does on a platform whose tray
-            // never started.
             task: Arc::new(tokio::sync::Mutex::new(None)),
         };
 
@@ -377,12 +354,8 @@ mod tests {
 
         handle.stop().await;
 
-        // And the ask itself is recorded, so a backend that was running would
-        // have been told even though nothing here was listening.
         assert!(*handle.closing.borrow());
 
-        // A clone is the same tray, so this is the second caller rather than a
-        // second tray.
         handle.clone().stop().await;
     }
 
@@ -433,10 +406,6 @@ mod tests {
             });
         }
 
-        // The oldest are the ones that are there: what is refused is the press
-        // that arrived at a full queue, which is the newest. Either end is a
-        // defensible choice; what is not is blocking the task that draws the
-        // tray, and this asserts it did not.
         let mut drained = 0;
 
         while let Ok(Some(_)) =
@@ -466,9 +435,6 @@ mod tests {
 
         let waiting = tokio::spawn(async move { handle.shutdown().await });
 
-        // Whichever way this races, the answer is the same: a waiter which has
-        // not started yet reads the value on arrival, and one which has is woken
-        // by it.
         tokio::task::yield_now().await;
         tray.quit();
 

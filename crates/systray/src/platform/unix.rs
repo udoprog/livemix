@@ -1,18 +1,5 @@
 //! The StatusNotifierItem backend, which is what a tray icon is on a modern
 //! Linux desktop.
-//!
-//! An item is not drawn by the application: it is published on the session bus
-//! and a host renders it, so everything here answers questions about what the
-//! icon looks like rather than drawing it. The menu is a second interface,
-//! `com.canonical.dbusmenu`, served from its own object.
-//!
-//! KDE Plasma implements a host natively. GNOME Shell implements none, so
-//! without something like the AppIndicator extension there is nobody to register
-//! with, which is reported and then left alone in case one appears later. Which
-//! is why this backend also serves `se.tedro.Livemix.Tray`, which livemix's own
-//! GNOME Shell extension binds (`gnome-extension/`): not a second tray protocol,
-//! but the status and the two things a user does with it, published as
-//! properties on the same connection.
 
 use std::collections::HashMap;
 use std::mem;
@@ -87,15 +74,9 @@ pub(crate) async fn run(
         controls.borrow_and_update().clone(),
     );
 
-    // Hosts which predate registration by object path look the item up by this
-    // name, so the shape of it matters.
     let name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
     conn.acquire_name(&name, NameFlag::DO_NOT_QUEUE).await?;
 
-    // The extension's name is well-known rather than per-process, an extension
-    // having no process to name, so a second livemix is told rather than queued.
-    // Not fatal — everything above works without it, and a second livemix is
-    // stopped earlier by the claim on the application's own name.
     let tray_name = match conn.acquire_name(TRAY_NAME, NameFlag::DO_NOT_QUEUE).await {
         Ok(()) => true,
         Err(error) => {
@@ -104,22 +85,15 @@ pub(crate) async fn run(
         }
     };
 
-    // So that the item can be registered again if the watcher restarts, which
-    // is what happens every time the shell is reloaded.
     conn.watch_name(WATCHER_NAME).await?;
 
     let watcher = StatusNotifierWatcher::new(WATCHER_NAME, WATCHER_PATH);
     register(&watcher, &mut conn, &name).await;
 
     while item.running {
-        // Whichever arm loses the race is resumed rather than restarted: a partly
-        // read message lives in the connection's buffers, not the future. The
-        // wake-up is carried out of the `select!` before it is acted on, both arms
-        // holding a borrow for as long as its futures are alive.
         let wake = tokio::select! {
             incoming = conn.next() => Wake::Incoming(incoming?),
             result = status.changed() => {
-                // Every sender is gone, so there is nothing left to report.
                 if result.is_err() {
                     break;
                 }
@@ -133,10 +107,6 @@ pub(crate) async fn run(
 
                 Wake::Controls
             }
-            // **livemix is going, so the item has to go first.** Broken out of
-            // rather than acted on here: releasing the names is the tail below,
-            // and reaching it is the whole of what this arm is for. A sender that
-            // has gone is the same answer by another route.
             _ = closing.changed() => break,
         };
 
@@ -153,15 +123,9 @@ pub(crate) async fn run(
                 };
 
                 if !handled {
-                    // Nothing recognised the call, so the caller is told rather
-                    // than left waiting for a reply which never comes.
                     conn.reply_unknown_method(&call)?;
                 }
             }
-            // The watcher appeared, so the item is registered again. Only the
-            // one name is watched, so anything decoding here is about it; asked
-            // all the same, since a signal this does not recognise must not be
-            // read as the watcher coming back.
             Wake::Incoming(Incoming::Signal(message)) => {
                 if let Some(changed) = NameOwnerChanged::decode(&message)?
                     && changed.name == WATCHER_NAME
@@ -170,8 +134,6 @@ pub(crate) async fn run(
                     register(&watcher, &mut conn, &name).await;
                 }
             }
-            // `Incoming` is `#[non_exhaustive]`, so a message this build has no
-            // name for is one to ignore rather than one to stop over.
             Wake::Incoming(_) => {}
             Wake::Status => item.set_status(*status.borrow_and_update()),
             Wake::Controls => item.set_controls(controls.borrow_and_update().clone()),
@@ -280,9 +242,6 @@ impl<'a> Item<'a> {
     fn set_controls(&mut self, controls: Vec<Control>) {
         let previous = mem::replace(&mut self.controls, controls);
 
-        // The identifiers *and* their order, since the ids the menu hands out
-        // follow from position: the same strips in a different order is a
-        // different menu.
         let reshaped = previous.len() != self.controls.len()
             || previous
                 .iter()
@@ -343,9 +302,6 @@ impl<'a> Item<'a> {
         let mut properties = Vec::new();
 
         if previous.level() != self.status.level() {
-            // The icon is tinted by the level and the host's own notion of an
-            // item needing attention is driven off it, so the two are always
-            // restated together.
             self.pending.push(Emit::NewIcon);
             self.pending.push(Emit::NewStatus);
             properties.push(tray::Property::Level);
@@ -360,16 +316,11 @@ impl<'a> Item<'a> {
             }
         }
 
-        // The tooltip is those same lines, so it is out of date for exactly as
-        // long as one of them is.
         if !updated.is_empty() {
             self.pending.push(Emit::NewToolTip);
             self.pending.push(Emit::Updated(updated));
         }
 
-        // One signal per status rather than one per part of it: a proxy applies
-        // the lot before it redraws either way, and a panel is cheaper to leave
-        // alone than to tell twice.
         if !properties.is_empty() {
             self.pending.push(Emit::Properties(properties));
         }
@@ -404,11 +355,6 @@ impl<'a> Item<'a> {
                     }
                     .emit(conn, MENU_PATH)?;
                 }
-                // `PropertiesChanged` is what a `Gio.DBusProxy` already listens for.
-                // Codegen reads each value back through the server trait below, so
-                // what is announced and what a `Get` answers cannot disagree.
-                // `properties_invalidated` is never used: every property here is a
-                // string this process already holds.
                 Emit::Layout => {
                     dbusmenu::Signal::LayoutUpdated {
                         revision: self.revision,
@@ -444,20 +390,10 @@ impl<'a> Item<'a> {
             Entry::new(OPEN, format!("Open {}", self.tray.config.title)),
             Entry::separator(2),
             Entry::readout(LOAD, self.status.summary()),
-            // Under the load rather than above it: the load is what is being
-            // reported and the buffer is the setting it was measured against,
-            // which is also the order in which one is acted on after the other.
             Entry::readout(BUFFER, self.status.graph_text()),
             Entry::readout(GLITCHES, self.status.glitches_text()),
         ];
 
-        // **The controls, as far as a dbusmenu can carry one.**
-        //
-        // A menu has no slider — there is no such item type — so what is here is
-        // the level as a *reading* and the two switches as checkmarks. The level
-        // itself is moved by the wheel over the icon, which is what every other
-        // volume tray on this desktop answers to; see [`Item::scroll`]. livemix's
-        // own GNOME extension draws the real slider, because there it can.
         for (index, control) in self.controls.iter().enumerate() {
             let [head, level, mute, solo] = control_ids(index);
 
@@ -469,17 +405,10 @@ impl<'a> Item<'a> {
 
         entries.push(Entry::separator(6));
 
-        // Above the two that end the run, and only where there is a directory
-        // behind it: a mixer started by the session has no terminal, so when
-        // something has gone wrong the log is the only account of it and this is
-        // what is on screen.
         if self.tray.config.logs.is_some() {
             entries.push(Entry::new(LOGS, String::from("Open log folder")));
         }
 
-        // Beside quit rather than in a group of its own: they are the two ways
-        // to end this run, and which one is wanted is read by comparing them
-        // against each other.
         entries.push(Entry::new(RESTART, String::from("Restart")));
         entries.push(Entry::new(QUIT, String::from("Quit")));
         entries
@@ -490,8 +419,6 @@ impl<'a> Item<'a> {
     }
 
     fn clicked(&mut self, id: i32) {
-        // The controls first: their identifiers are a range rather than
-        // constants, so they cannot be arms of the match below.
         if let Some((control, line)) = self.control_at(id) {
             let command = match line {
                 CONTROL_MUTE => Command::SetMute {
@@ -502,9 +429,6 @@ impl<'a> Item<'a> {
                     id: control.id.clone(),
                     solo: !control.solo,
                 },
-                // The separator naming the strip and the level under it are
-                // readouts: pressed, they do nothing, which is what `enabled:
-                // false` already tells the host.
                 _ => return,
             };
 
@@ -514,11 +438,7 @@ impl<'a> Item<'a> {
 
         match id {
             OPEN => self.tray.open(),
-            // Neither ends the loop: showing a folder is not a run finishing.
             LOGS => self.tray.open_logs(),
-            // Both end the loop, which is what releases the bus names on the way
-            // out. A restart wants that even more than a quit does: the process
-            // replacing this one asks for the same two names.
             RESTART => {
                 self.tray.restart();
                 self.running = false;
@@ -722,8 +642,6 @@ impl DbusmenuServer for Item<'_> {
         property_names: Vec<String>,
     ) -> Result<(u32, (i32, HashMap<String, Value>, Vec<Value>))> {
         let layout = if parent_id == ROOT {
-            // A `recursionDepth` of `-1` means "the whole subtree", which is why
-            // the depth is compared against zero rather than counted down to it.
             let children = if recursion_depth == 0 {
                 Vec::new()
             } else {
@@ -779,8 +697,6 @@ impl DbusmenuServer for Item<'_> {
         &mut self,
         id: i32,
         event_id: String,
-        // Only meaningful for a handful of event types, none of which this menu
-        // uses.
         _data: Value,
         _timestamp: u32,
     ) -> Result<()> {
@@ -829,12 +745,6 @@ impl DbusmenuServer for Item<'_> {
         Ok(Vec::new())
     }
 }
-
-// The revision a host uses to tell whether the *shape* of the menu has changed
-// under it is `Item::revision`. It used to be a constant, because the menu had
-// one shape and only ever relabelled itself; a strip being offered to the
-// desktop, or taken back, is the one thing that adds and removes lines, so it
-// moves and `LayoutUpdated` goes out with it.
 
 /// Which line of a control's block an identifier is, as an offset from its base.
 const CONTROL_HEAD: i32 = 0;
@@ -927,8 +837,6 @@ impl Entry {
 
         match self.kind {
             Kind::Readout => insert("enabled", Value::Bool(false)),
-            // `toggle-state` is `1`, `0` or `-1` for indeterminate, which this
-            // never is: a strip is muted or it is not.
             Kind::Check(checked) => {
                 insert("toggle-type", Value::String(String::from("checkmark")));
                 insert("toggle-state", Value::I32(i32::from(checked)));
