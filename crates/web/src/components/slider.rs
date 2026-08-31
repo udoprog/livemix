@@ -423,6 +423,20 @@ impl Presses {
                     return None;
                 }
 
+                // A press that began on the range strip is the range's, not the
+                // fader's. Checked here rather than left to the strip's
+                // stop_propagation, because the focus below is a side effect of
+                // this closure: it runs before `update` can drop the message,
+                // so the fader would take focus off the strip and the blur that
+                // followed would close the edit.
+                if e.target()
+                    .and_then(|t| t.dyn_into::<Element>().ok())
+                    .and_then(|t| t.closest("range-strip").ok().flatten())
+                    .is_some()
+                {
+                    return None;
+                }
+
                 let element = fader_of(&e)?;
 
                 e.prevent_default();
@@ -535,15 +549,13 @@ impl Component for Slider {
     fn update(&mut self, ctx: &Context<Self>, msg: Msg) -> bool {
         let props = ctx.props();
 
+        // Inert while its own range is being edited, so the range has the whole
+        // gesture. Not `Nudge`, which is the wheel and the arrow keys: those are
+        // how a range is resized, and the arm below answers them.
         if self.editing
             && matches!(
                 msg,
-                Msg::Set(..)
-                    | Msg::Grab(..)
-                    | Msg::Drag(..)
-                    | Msg::Release
-                    | Msg::Nudge(..)
-                    | Msg::Reset
+                Msg::Set(..) | Msg::Grab(..) | Msg::Drag(..) | Msg::Release | Msg::Reset
             )
         {
             return false;

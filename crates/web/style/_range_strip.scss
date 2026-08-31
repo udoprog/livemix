@@ -42,6 +42,66 @@ range-strip {
         outline: 1px solid $meter-midi-color;
         outline-offset: 2px;
 
+        // The strip takes the whole control, not the three pixels the rail is
+        // drawn in.
+        //
+        // A press has to land on the strip to pan the range. One that misses
+        // lands on the control, which moves and takes focus off the strip, and
+        // the blur ends the edit. That is why panning appeared to need the
+        // middle button: the fader ignores every button but the left one, so a
+        // middle press fell through to the strip while a left press did not.
+        // The rotary never had the problem because its ring is already the size
+        // of its dial. The control is inert while editing, so the strip can
+        // have all of it.
+        //
+        // Scoped with :not(.round) rather than left to source order, which is
+        // what decides a tie between two rules of equal rank. The rail and the
+        // range keep their own edge below, the host now being the target rather
+        // than the drawing.
+        &:not(.round) {
+            inset: 0;
+            width: auto;
+            height: auto;
+            background: none;
+        }
+
+        &:not(.round)::before {
+            inset: 0;
+        }
+
+        &:not(.round)::after {
+            content: '';
+            position: absolute;
+            border-radius: $range-strip-size;
+            background: theme.fade($text-color, 85%);
+        }
+
+        &.vertical:not(.round)::after {
+            top: 0;
+            bottom: 0;
+            right: 0;
+            width: $range-strip-size;
+        }
+
+        &:not(.vertical):not(.round)::after {
+            left: 0;
+            right: 0;
+            bottom: 0;
+            height: $range-strip-size;
+        }
+
+        &.vertical:not(.round) > range-span {
+            left: auto;
+            right: 0;
+            width: $range-strip-size;
+        }
+
+        &:not(.vertical):not(.round) > range-span {
+            top: auto;
+            bottom: 0;
+            height: $range-strip-size;
+        }
+
         &.vertical {
             cursor: ns-resize;
         }
