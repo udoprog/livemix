@@ -67,7 +67,8 @@ menu-group {
     flex-direction: column;
     min-width: 0;
 
-    > .menu-item {
+    > .menu-item,
+    > menu-identity {
         flex: 0 0 auto;
     }
 }
@@ -177,13 +178,6 @@ menu-hint {
     color: $hint-color;
     font-size: $font-size-note;
     font-variant-numeric: tabular-nums;
-}
-
-.session-identity {
-    @include port-colour;
-
-    padding: 0 $padding-sm;
-    border-radius: $border-radius;
 }
 
 menu-identity {

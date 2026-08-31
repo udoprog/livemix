@@ -161,8 +161,9 @@ impl Component for SessionSelector {
                 .callback(move |_: MouseEvent| Msg::Configure(session_id));
 
             html! {
-                <div class="session-option" key={session_id} style={session.style.port_style()}>
+                <menu-identity class="session-option" key={session_id} style={session.style.port_style()}>
                     <button
+                        type="button"
                         class={classes!("menu-item", "session-join", active.then_some("active"))}
                         onclick={onjoin}
                     >
@@ -170,6 +171,7 @@ impl Component for SessionSelector {
                         {self.people(presence.get(&session_id).copied().unwrap_or(0))}
                     </button>
                     <button
+                        type="button"
                         class="menu-item session-configure"
                         data-test="session-configure"
                         title={self.l10n.msg("session-configure-hint", &args([("name", name(session).to_string())]))}
@@ -177,7 +179,7 @@ impl Component for SessionSelector {
                     >
                         <span class={classes!("icon", WindowKind::Session.icon())} />
                     </button>
-                </div>
+                </menu-identity>
             }
         });
 
@@ -216,15 +218,18 @@ impl Component for SessionSelector {
 
                         <separator />
 
-                        <button
-                            class="btn btn-primary"
-                            title={self.l10n.text("session-add-hint")}
-                            data-test="session-add"
-                            onclick={ctx.link().callback(|_: MouseEvent| Msg::Add)}
-                        >
-                            <span class="icon plus" />
-                            <span>{self.l10n.text("session-add")}</span>
-                        </button>
+                        <menu-group>
+                            <button
+                                type="button"
+                                class="menu-item session-add"
+                                title={self.l10n.text("session-add-hint")}
+                                data-test="session-add"
+                                onclick={ctx.link().callback(|_: MouseEvent| Msg::Add)}
+                            >
+                                <span class="icon plus" />
+                                <span>{self.l10n.text("session-add")}</span>
+                            </button>
+                        </menu-group>
                     </ContextMenu>
                 }
             </>

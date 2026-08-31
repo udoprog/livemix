@@ -1,5 +1,13 @@
+@use 'theme';
 @use 'variables' as *;
 @use 'mixins' as *;
+
+.session-select,
+.session-option {
+    @include port-colour;
+
+    border-radius: $border-radius;
+}
 
 .session-select {
     display: inline-flex;
@@ -8,12 +16,7 @@
     max-width: 14em;
 
     padding: $padding-xs $padding-sm;
-
-    @include port-colour;
-
     border: 0;
-    border-radius: $border-radius;
-    cursor: pointer;
 
     font: inherit;
     font-weight: bold;
@@ -28,11 +31,13 @@
     min-width: 0;
 }
 
+// Quiet by opacity, not by colour: $hint-color is chosen against the panel and
+// this only ever stands on a session's own ground.
 .session-people {
     display: inline-flex;
     align-items: center;
     gap: $text-gap-sm;
-    color: $hint-color;
+    opacity: 0.75;
     font-weight: normal;
     font-size: $font-size-sm;
 
@@ -46,38 +51,16 @@
 }
 
 .session-option {
-    display: flex;
-    flex-direction: row;
     align-items: stretch;
     gap: $text-gap-sm;
-
-    border-radius: $border-radius;
-
-    @include port-colour;
-
-    background: var(--port-color, transparent);
 }
 
 .session-join {
     flex: 1 1 auto;
+    min-width: 0;
 
     > .session-name {
         flex: 1 1 auto;
-    }
-}
-
-.session-option:hover {
-    outline: $ring-width solid var(--port-text-color, #{$light-text-color});
-    outline-offset: -#{$ring-width};
-}
-
-.session-option > .menu-item {
-    &:hover {
-        background: transparent;
-    }
-
-    &.active {
-        color: inherit;
     }
 }
 
@@ -86,3 +69,40 @@
     padding: $padding-sm;
 }
 
+// _sessions is @used before _context_menu, so these are written one class
+// deeper than the .menu-item rules they override or they lose on source order.
+// .menu-item picks its colour and its hover against the panel; on a session the
+// colour that reads is --port-text-color.
+.session-option > .menu-item {
+    &,
+    &.active {
+        color: inherit;
+    }
+
+    &:hover {
+        background: theme.alpha(var(--port-text-color, #{$light-text-color}), 15%);
+    }
+}
+
+.session-option:has(> .active) {
+    @include ring(var(--port-text-color, #{$light-text-color}));
+}
+
+.session-add {
+    font-weight: bold;
+
+    > .icon {
+        --icon-color: #{$primary-color};
+    }
+}
+
+.menu-item.session-add:hover {
+    background: theme.wash($primary-color, 18%);
+}
+
+.session-identity {
+    @include port-colour;
+
+    padding: 0 $padding-sm;
+    border-radius: $border-radius;
+}
