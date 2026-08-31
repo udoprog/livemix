@@ -6,7 +6,7 @@
     display: grid;
     grid-template-columns: var(--entity-columns, auto minmax(0, 1fr) auto);
     align-items: center;
-    gap: $padding-xs $padding-sm;
+    gap: $padding-sm $padding;
     min-width: 0;
 }
 
@@ -18,14 +18,14 @@
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    gap: $text-gap-sm;
+    gap: $padding-sm;
 }
 
 .entity-ghost {
     @include ghost-add;
 
     grid-column: 1 / -1;
-    padding: $padding-xs;
+    padding: $padding-sm;
     border-radius: $border-radius-sm;
 }
 
@@ -46,7 +46,7 @@
     @include helped;
 
     &:not(:first-child) {
-        margin-top: $padding;
+        margin-top: $padding-lg;
     }
 }
 
@@ -68,7 +68,10 @@
 }
 
 .midi-group-name {
+    align-self: flex-start;
+    max-width: 100%;
     min-width: 0;
+    font-weight: bold;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -94,7 +97,7 @@
 .entity-edit {
     display: flex;
     align-items: center;
-    gap: $text-gap-sm;
+    gap: $padding-sm;
 
     .entity-input {
         flex: 1;
@@ -108,7 +111,7 @@
 .entity-input {
     width: 100%;
     min-width: 0;
-    padding: $padding-xs $padding-sm;
+    padding: $padding-sm $padding;
     border: $ring-width solid transparent;
     border-radius: $border-radius-sm;
     background: transparent;
@@ -157,8 +160,8 @@
 .midi-hit {
     grid-column: 1 / -1;
     display: block;
-    margin-top: -$padding-xs;
-    margin-bottom: $padding-xs;
+    margin-top: -$padding-sm;
+    margin-bottom: $padding-sm;
     border-radius: $meter-width;
     background: $sunken-deep-color;
     overflow: hidden;
