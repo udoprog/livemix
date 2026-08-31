@@ -750,6 +750,35 @@ input[type='range']::-moz-range-thumb {
     }
 }
 
+// **The same control with nothing in it but the box, so it wears no button.**
+//
+// The ground the rule above keeps is there to sit behind a *name*; the
+// unlabelled form has none -- a plugin's boolean parameter is named by its row's
+// first column -- so `.form-toggle`'s border, radius, ground and control height
+// drew a second box around the `.switch-box`, and its `flex: 1` stretched that
+// box across the cell. A tick in a rounded button the width of a slider.
+//
+// The hover moves onto the box for the same reason: it is the only thing here,
+// so it is the thing that has to answer the pointer.
+.form-switch-bare {
+    flex: 0 0 auto;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+
+    &:hover,
+    &.active,
+    &.active:hover {
+        background: none;
+    }
+
+    &:hover:not(:disabled) > .switch-box {
+        border-color: $primary-color;
+    }
+}
+
 // The box itself. Square by construction rather than by a width and a height
 // that have to be kept in step, and sized off the line it stands on so that it
 // is the same weight as the name beside it at whatever size the page is set in.

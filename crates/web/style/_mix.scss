@@ -539,6 +539,20 @@ add-strip {
 // way it is pointed, so this is `.meter` said sideways and nothing else — and it
 // is the same three bands, where the old drawing had a coarser set of its own
 // that nothing said out loud.
+// **What a controller is saying and what it is being told**, as one pair drawn
+// wherever the controller is named.
+//
+// This had no rule at all: the class and its `line` modifier were written on the
+// element by `components::controllers` and read nowhere, so the two bars took
+// whatever the surrounding layout happened to leave them -- which in the
+// mappings window's heading was a sliver beside the name.
+.controller-meters {
+    display: flex;
+    align-items: center;
+    gap: $text-gap-xs;
+    min-width: 0;
+}
+
 line-meter {
     display: block;
     position: relative;

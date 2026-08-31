@@ -112,6 +112,10 @@ pub(crate) fn Switch(props: &Props) -> Html {
                 "form-toggle",
                 "form-switch",
                 props.check.then_some("form-switch-check"),
+                // **Nothing in it but the box**, so it wears no button. See
+                // `.form-switch-bare`: the ground the checked form keeps is
+                // there to sit behind a *name*, and there is no name here.
+                (props.check && props.label.is_none()).then_some("form-switch-bare"),
                 on.then_some("active"),
             )}
             aria-pressed={on.to_string()}

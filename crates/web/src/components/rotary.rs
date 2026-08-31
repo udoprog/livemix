@@ -319,7 +319,19 @@ impl Component for Rotary {
         let onwheel = {
             let notch = Notch::new(props.step);
 
+            // **Inert while its own range is being edited**, exactly as the press
+            // is. The press honoured the mode and the wheel did not, so scrolling
+            // over a knob whose range was open turned the knob instead -- and the
+            // wheel is how a range is meant to be edited, the strip being an
+            // annulus around a dial the hand naturally points at. See
+            // `Msg::Down`, which gives the whole of the reason.
+            let editing = self.editing;
+
             link.batch_callback(move |event: WheelEvent| {
+                if editing {
+                    return None;
+                }
+
                 let steps = notch.steps(&event)?;
                 Some(Msg::Set(value.saturating_add(steps)))
             })
@@ -371,6 +383,23 @@ impl Component for Rotary {
                     style={format!("--rotary-turn: {turn:.1}deg; --rotary-level: {level:.3}")}
                 >
                     <span class="rotary-pointer" />
+
+                    if let Some(address) = props.address {
+                        // **Inside the dial, which is the circle it rings.** The
+                        // dial is square by `aspect-ratio` and the rotary around
+                        // it is not -- it is a column holding the dial, the label
+                        // and the bubble -- so a ring inset against the rotary
+                        // took that column's shape and came out an ellipse.
+                        //
+                        // Told the sweep the indicator above uses, so the arc
+                        // marks the positions the knob actually reaches.
+                        <RangeStrip
+                            {address}
+                            min={props.min}
+                            max={props.max}
+                            sweep={SWEEP_DEG}
+                        />
+                    }
                 </span>
 
                 <span class="rotary-label">{&props.label}</span>
@@ -383,16 +412,6 @@ impl Component for Rotary {
                 // knob by definition.
                 <span class="rotary-bubble">{readout}</span>
 
-                if let Some(address) = props.address {
-                    // Round, and told the sweep the indicator above uses so the
-                    // arc marks the positions the knob actually reaches.
-                    <RangeStrip
-                        {address}
-                        min={props.min}
-                        max={props.max}
-                        sweep={SWEEP_DEG}
-                    />
-                }
             </rotary>
         }
     }

@@ -4319,6 +4319,18 @@ impl Tracks {
 
         let onpointerdown = ctx.link().callback(move |e: PointerEvent| {
             e.stop_propagation();
+
+            // **Captured, or the drag dies on its first move.** This handle is
+            // six pixels wide and dragging it means leaving it at once, so
+            // without a capture the moves go to whatever is underneath -- and
+            // the `stop_propagation` above has already kept the take from
+            // starting a gesture of its own that would have carried them. Every
+            // other drag on this timeline takes one: the take, the edge, the
+            // ruler and the lanes.
+            if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
+                let _ = target.set_pointer_capture(e.pointer_id());
+            }
+
             Msg::GrabFade(snippet_id, at, tail)
         });
 

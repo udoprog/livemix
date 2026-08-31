@@ -11,8 +11,8 @@ use yew::prelude::*;
 
 use crate::components::eq::{self as eq_ui, EqPlot, Move, NewBand, Resonate, Section};
 use crate::components::{
-    Channel, ControlAddress, PluginOutsWatch, PluginPicker, RangeStrip, SampleSource, Switch,
-    TapSelect, plugin_curve, plugin_icon, tap_glyph,
+    Channel, Choice, ControlAddress, PluginOutsWatch, PluginPicker, RangeStrip, SampleSource,
+    Select, Switch, TapSelect, plugin_curve, plugin_icon, tap_glyph,
 };
 use crate::l10n::L10n;
 use crate::param::{STEPS, format_value, from_slider, label_of, to_slider};
@@ -1660,23 +1660,31 @@ impl Plugins {
                     <Switch check=true on={value >= 0.5} test={param.key} {onchange} />
                 }
             }
-            // A choice cycles on click rather than opening a menu. With a
-            // handful of options a menu is more work than the change it makes,
-            // and either way the control is already showing which one is
-            // current, so it says what it is without being opened.
+            // **A closed set of named answers is a `Select`.** It cycled on
+            // click, which showed the current answer and hid every other one:
+            // there was no way to see what a parameter could be, or to reach a
+            // particular one except by pressing until it came round. `Switch`'s
+            // own doc-comment states the rule -- "a named choice is
+            // `components::Select`, whether there are two of them or five" --
+            // and this was the last control on the desk not keeping it.
             Unit::Choice(names) => {
                 let selected = value.round().max(0.0) as usize;
-                let next = match names.len() {
-                    0 => 0.0,
-                    len => ((selected + 1) % len) as f32,
-                };
 
-                let onclick = link.callback(move |_: MouseEvent| Msg::SetParam(id, param, next));
+                let options = names
+                    .iter()
+                    .enumerate()
+                    .map(|(index, name)| Choice::new(index, AttrValue::from(*name)))
+                    .collect::<Vec<_>>();
 
                 html! {
-                    <button type="button" class="cycle" {onclick}>
-                        {names.get(selected).copied().unwrap_or("-")}
-                    </button>
+                    <Select<usize>
+                        current={selected}
+                        options={options}
+                        prompt={AttrValue::from(name.clone())}
+                        test={param.key}
+                        onchange={link.callback(move |index: usize| {
+                            Msg::SetParam(id, param, index as f32)
+                        })} />
                 }
             }
             // A count is small and whole, so its control counts rather than

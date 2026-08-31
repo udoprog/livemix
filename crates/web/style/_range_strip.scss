@@ -112,9 +112,15 @@ range-span {
 // The three custom properties are the component's, computed from the *rotary's*
 // own sweep so the arc marks the positions the knob actually reaches; see
 // `components/range_strip.rs`.
+// **Drawn against the dial, which is a circle, and not against the rotary.**
+// `.rotary` is a column holding the dial, its label and its bubble, so a ring
+// inset against it took that column's shape -- taller than it was wide -- and
+// `border-radius: 50%` on a box that is not square is an ellipse. The dial is
+// square by `aspect-ratio`, so insetting against it gives a circle by
+// construction rather than by two lengths that have to be kept in step. See
+// `.rotary-dial`, which makes the same argument for itself.
 range-strip.round {
-    inset: (-$range-strip-reach) (-$range-strip-reach) (-$range-strip-reach);
-    height: auto;
+    inset: -$range-strip-reach;
     border-radius: 50%;
     background: none;
 

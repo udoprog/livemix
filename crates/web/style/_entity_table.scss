@@ -99,11 +99,34 @@
 //
 // The colour is a `port_style` written on the element by the component, so what
 // is here is only how to wear it.
+// **A column, so the meters sit under the name they belong to.** Beside it they
+// had only what the heading had left over, which on a narrow window is nothing.
 .entity-heading.midi-group {
     display: flex;
-    align-items: center;
-    gap: $text-gap;
+    flex-direction: column;
+    align-items: stretch;
+    gap: $text-gap-xs;
     color: var(--port-color, #{$heading-color});
+}
+
+// Stacked and stretched, so each side of the controller gets the whole width of
+// the heading rather than a share of what the name left. Scoped here rather than
+// on `.controller-meters.line`, because the routing matrix draws the same
+// component in a line cell where a fixed width is right.
+.midi-group .controller-meters {
+    flex-direction: column;
+    align-items: stretch;
+
+    > line-meter {
+        width: auto;
+    }
+}
+
+.midi-group-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 // What the row *is*, in the first column. The name a person knows the thing by,

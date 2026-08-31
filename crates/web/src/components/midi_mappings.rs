@@ -476,8 +476,14 @@ impl Component for MidiMappings {
                     data-controller={controller.to_string()}
                     {style}
                 >
-                    <controllers::ControllerMeters {controller} />
-                    <span>{name}</span>
+                    <span class="midi-group-name">{name}</span>
+                    // **Under the name, and the same meter the routing window
+                    // draws.** Both windows have always called this component;
+                    // the difference was one prop, so this drew `Meter` where
+                    // routing draws `LineMeter` -- and nothing styled
+                    // `.controller-meters` at all, so it took whatever width the
+                    // heading had left over and came out a sliver.
+                    <controllers::ControllerMeters {controller} line=true />
                 </span>
             };
 
