@@ -879,6 +879,19 @@ pub struct SnippetPeaksRequest {
     pub from: u32,
     pub to: u32,
     pub snippet_id: SnippetId,
+    /// **Which recording the answer is to be read out of.**
+    ///
+    /// Carried for the reason the stretch below is: so the answer is about a
+    /// *question* rather than about whatever the desk happens to hold when the
+    /// request is polled. A join is one request and the peaks asks that follow it
+    /// are others; the runtime polls the last-spawned task first, so the ask for
+    /// the newest part could reach a desk that had not applied the join yet --
+    /// and a part that does not exist answered empty, which draws flat.
+    ///
+    /// The lane knows this: a part *is* its recording plus a stretch of it. With
+    /// it the disk can be read without the desk having materialised the part.
+    #[musli(default)]
+    pub recording_id: RecordingId,
     /// Which part of the take is being asked about. Each plays a recording of
     /// its own, so a waveform is a question about one part rather than about the
     /// take; zero is the ordinary take's only part.

@@ -3721,6 +3721,7 @@ impl Global {
         &self,
         snippet_id: SnippetId,
         part: usize,
+        recording_id: api::RecordingId,
         offset: u64,
         len: u64,
         from: u32,
@@ -3742,6 +3743,7 @@ impl Global {
             .body(api::SnippetPeaksRequest {
                 snippet_id,
                 part: part as u32,
+                recording_id,
                 offset,
                 len,
                 from,

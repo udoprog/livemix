@@ -3777,6 +3777,36 @@ impl<'a> SharedState<'a> {
 
     /// Where a take sits in the recording it names, and whether it is still
     /// being written.
+    /// **Where one recording's audio is, without asking any take about it.**
+    ///
+    /// A part *is* a recording and a stretch of it, and the lane knows both --
+    /// so a waveform can be read off the disk without the desk having
+    /// materialised the part the lane is asking about. Which matters because a
+    /// join and the peaks asks that follow it are separate requests, handled a
+    /// task each in no order anyone promised: the ask for the newest part can
+    /// reach a desk that has not applied the join, and a part that is not there
+    /// answered empty and drew flat.
+    ///
+    /// Only the disk. A take being written is the one case that genuinely needs
+    /// the take, and one cannot be joined, so it never takes this path.
+    pub(crate) fn recording_placement(
+        &self,
+        recording_id: RecordingId,
+        offset: u64,
+        len: u64,
+    ) -> Option<Placement> {
+        let recordings = self.inner.recordings.lock();
+        let recording = recordings.get(&recording_id)?;
+
+        Some(Placement {
+            file: recording.file.clone(),
+            format: recording.format,
+            offset,
+            len,
+            recording: false,
+        })
+    }
+
     pub(crate) fn snippet_placement(
         &self,
         snippet_id: SnippetId,

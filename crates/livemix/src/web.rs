@@ -2971,7 +2971,44 @@ async fn snippet_peaks(
                     )
                 })
         }
-        None => None,
+        // **The part is not there yet, so read the recording the ask names.**
+        //
+        // A join and the peaks asks that follow it are separate requests, and the
+        // runtime polls the last-spawned first -- so the ask for the newest part
+        // can land on a desk that has not applied the join. That answered empty,
+        // and an empty answer draws flat and sticks: the lane records the ask as
+        // made and does not repeat it.
+        //
+        // A part is a recording and a stretch of it, and the request carries
+        // both. This is the same move the stretch itself was carried for: answer
+        // the question rather than the moment.
+        None => match shared.recording_placement(request.recording_id, request.offset, request.len)
+        {
+            None => None,
+            Some(placement) => {
+                let files = shared.track_files();
+
+                cache
+                    .window(
+                        files.storage.clone(),
+                        files.directory(),
+                        &placement,
+                        want,
+                        from,
+                        to,
+                    )
+                    .await
+                    .map(|window| {
+                        (
+                            window.bucket,
+                            window.channels,
+                            window.origin,
+                            window.min,
+                            window.max,
+                        )
+                    })
+            }
+        },
     };
 
     let (bucket, channels, origin, min, max) = answer.unwrap_or_else(|| {
@@ -3085,6 +3122,7 @@ mod tests {
         let request = api::SnippetPeaksRequest {
             snippet_id,
             part: 0,
+            recording_id,
             offset: 0,
             len: grown,
             from: 0,
@@ -3205,6 +3243,7 @@ mod tests {
             let request = api::SnippetPeaksRequest {
                 snippet_id: joined,
                 part: at as u32,
+                recording_id: part.recording_id,
                 offset: part.offset,
                 len: part.len,
                 from: 0,
@@ -3220,6 +3259,43 @@ mod tests {
                  the solid line the lane draws for a take it has no peaks for"
             );
         }
+
+        // **And a part the desk has not got yet is answered all the same.**
+        //
+        // A join is one request and the peaks asks that follow it are others, and
+        // the runtime polls the last-spawned task first -- so the ask for the
+        // newest part of a joined take can reach a desk that has not applied the
+        // join. The part is not there, and what came back was an empty waveform:
+        // a flat line, always on the last take of the run, and a sticky one,
+        // since the lane records the ask as made and does not repeat it.
+        //
+        // A part is a recording and a stretch of it, and the request carries
+        // both, so the disk answers without the take having been rearranged.
+        // Asked here for one index past the end, which is the state the race
+        // leaves the desk in.
+        //
+        // **The browser suite cannot see this**: its harness runs the desk on a
+        // current-thread runtime, which polls spawned tasks in the order they
+        // were spawned, so the join always wins there.
+        let beyond = parts.last().expect("a part to name a recording");
+
+        let request = api::SnippetPeaksRequest {
+            snippet_id: joined,
+            part: parts.len() as u32,
+            recording_id: beyond.recording_id,
+            offset: beyond.offset,
+            len: beyond.len,
+            from: 0,
+            to: (beyond.len / u64::from(BUCKET)) as u32,
+            bucket: BUCKET,
+        };
+
+        let answer = super::snippet_peaks(&state, &cache, &request).await;
+
+        assert!(
+            answer.channels > 0 && !answer.min.is_empty(),
+            "a part the desk has not applied yet answered empty, which draws flat"
+        );
     }
 
     /// The export query is two repeated keys, and **that is the whole reason it

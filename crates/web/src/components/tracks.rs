@@ -252,6 +252,10 @@ struct Seam {
 /// What a lane last asked for a take's waveform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Ask {
+    /// **Which recording the answer is read out of.** Part of the question so
+    /// the desk can answer it without having materialised the part yet; see
+    /// `api::SnippetPeaksRequest::recording_id`.
+    recording_id: api::RecordingId,
     offset: u64,
     len: u64,
     bucket: u32,
@@ -5483,7 +5487,15 @@ impl Tracks {
             // applied the resize that prompted this by the time it answers; see
             // `api::SnippetPeaksRequest`.
             let Some(request) = self.global.snippet_peaks(
-                key.0, key.1, ask.offset, ask.len, from, ask.to, ask.bucket, on_peaks,
+                key.0,
+                key.1,
+                ask.recording_id,
+                ask.offset,
+                ask.len,
+                from,
+                ask.to,
+                ask.bucket,
+                on_peaks,
             ) else {
                 // Nothing went, so nothing is recorded as having gone. Marking
                 // the ask as made here is what left a take waiting on an answer
@@ -5532,6 +5544,7 @@ impl Tracks {
         let to = (far as u64).min(len).div_ceil(stride);
 
         Ask {
+            recording_id: part.recording_id,
             offset: part.offset,
             len,
             bucket,
@@ -5896,6 +5909,7 @@ mod tests {
         use super::Ask;
 
         let base = Ask {
+            recording_id: api::RecordingId::new(1),
             offset: 100,
             len: 500,
             bucket: 64,
@@ -5953,6 +5967,7 @@ mod tests {
         use super::{Ask, continues};
 
         let base = Ask {
+            recording_id: api::RecordingId::new(1),
             offset: 100,
             len: 500,
             bucket: 64,
