@@ -28,17 +28,25 @@ pub(crate) const LEARN_TIMEOUT: Duration = Duration::from_millis(api::MIDI_LEARN
 pub(crate) struct Learning {
     pub(crate) control: ControlAddress,
     pub(crate) until: Instant,
+    /// **The mapping this is relearning**, or `None` where it is making one.
+    ///
+    /// See [`api::SetMidiLearnRequest::binding`]: rewriting what an existing
+    /// mapping listens for is a different act from binding a control that has
+    /// nothing on it, and the difference is only knowable from where the arming
+    /// came from.
+    pub(crate) binding: Option<MidiBindingId>,
 }
 
 impl SharedState<'_> {
     /// Wait for the next message from any controller, and map it onto
     /// `control`.
-    pub(crate) fn arm_midi_learn(&self, control: ControlAddress) {
+    pub(crate) fn arm_midi_learn(&self, control: ControlAddress, binding: Option<MidiBindingId>) {
         let mut learning = self.inner_midi_learn().lock();
 
         *learning = Some(Learning {
             control,
             until: Instant::now() + LEARN_TIMEOUT,
+            binding,
         });
 
         drop(learning);
@@ -54,18 +62,24 @@ impl SharedState<'_> {
 
     /// What is being learned, if anything and if it has not lapsed.
     pub(crate) fn midi_learning(&self) -> Option<ControlAddress> {
+        self.midi_learning_target().map(|(control, _)| control)
+    }
+
+    /// What is being learned, and which mapping it is being written into.
+    ///
+    /// `None` for the binding is an arming that makes a mapping; `Some` is one
+    /// rewriting what a mapping it already has listens for.
+    fn midi_learning_target(&self) -> Option<(ControlAddress, Option<MidiBindingId>)> {
         let mut learning = self.inner_midi_learn().lock();
 
-        let Some(current) = learning.as_ref() else {
-            return None;
-        };
+        let current = learning.as_ref()?;
 
         if Instant::now() >= current.until {
             *learning = None;
             return None;
         }
 
-        Some(current.control)
+        Some((current.control, current.binding))
     }
 
     /// One raw MIDI 1.0 message, and the port it arrived on.
@@ -111,7 +125,7 @@ impl SharedState<'_> {
         // may well have.
         self.heard(controller, data);
 
-        if let Some(control) = self.midi_learning() {
+        if let Some((control, binding)) = self.midi_learning_target() {
             // **The first thing a mapping could be made from binds it**, and
             // that is the whole of learning. Collecting for a window and
             // deciding afterwards was tried, to ask which of two controllers was
@@ -125,7 +139,7 @@ impl SharedState<'_> {
             // an unlearnable message leaves the arming standing rather than
             // spending it.
             if let Some(trigger) = learnable(protocol, data) {
-                self.write_mapping(controller, control, trigger);
+                self.write_mapping(binding, controller, control, trigger);
                 self.disarm_midi_learn();
             }
 
@@ -208,32 +222,63 @@ impl SharedState<'_> {
     }
 
     /// Write down a mapping, and tell everybody.
-    fn write_mapping(&self, controller: ControllerId, control: ControlAddress, trigger: Trigger) {
-        let mapping = MidiMapping {
-            controller,
-            control,
-            trigger,
-            // **What was learned decides the mode**, as far as one message can:
-            // a note is a button, so it toggles. Everything else is assumed to be
-            // a control with a position, which is what most of a controller is —
-            // and the mapping window is where an encoder is corrected, because
-            // one message genuinely cannot tell an encoder from a knob.
-            mode: if trigger.note {
-                MidiMode::Toggle
-            } else {
-                MidiMode::Absolute
+    fn write_mapping(
+        &self,
+        binding: Option<MidiBindingId>,
+        controller: ControllerId,
+        control: ControlAddress,
+        trigger: Trigger,
+    ) {
+        // **Relearning replaces what a mapping listens for and nothing else.**
+        // Its mode, its takeover, the part of the travel it reaches and whether
+        // it is switched on are all things somebody set on purpose after it was
+        // made, and a press meaning "listen for this instead" must not quietly
+        // put them back to what a fresh mapping would have.
+        let held = binding.and_then(|id| {
+            self.config()
+                .lock()
+                .get(&MidiMapping::key(id))
+                .and_then(MidiMapping::decode)
+        });
+
+        let mapping = match held {
+            Some(held) => MidiMapping {
+                controller,
+                trigger,
+                ..held
             },
-            takeover: Takeover::default(),
-            // The whole travel, said by saying nothing. Learning is one message
-            // and one message cannot say how far of a fader somebody wants; the
-            // range is narrowed afterwards, on the strip beside the mapping.
-            range: None,
-            // A mapping made by learning is one somebody just made on purpose.
-            enabled: true,
+            None => MidiMapping {
+                controller,
+                control,
+                trigger,
+                // **What was learned decides the mode**, as far as one message
+                // can: a note is a button, so it toggles. Everything else is
+                // assumed to be a control with a position, which is what most of
+                // a controller is — and the mapping window is where an encoder is
+                // corrected, because one message genuinely cannot tell an encoder
+                // from a knob.
+                mode: if trigger.note {
+                    MidiMode::Toggle
+                } else {
+                    MidiMode::Absolute
+                },
+                takeover: Takeover::default(),
+                // The whole travel, said by saying nothing. Learning is one
+                // message and one message cannot say how far of a fader somebody
+                // wants; the range is narrowed afterwards, on the strip beside
+                // the mapping.
+                range: None,
+                // A mapping made by learning is one somebody just made on
+                // purpose.
+                enabled: true,
+            },
         };
 
         if let Some(payload) = mapping.encode() {
-            self.set_config(MidiMapping::key(MidiBindingId::random()), payload);
+            self.set_config(
+                MidiMapping::key(binding.unwrap_or_else(MidiBindingId::random)),
+                payload,
+            );
         }
     }
 
@@ -845,7 +890,7 @@ mod tests {
         // keyed by: a message is attributed by where it came in.
         let device = deaf_controller(&state, api::MidiProtocol::Raw).0;
 
-        state.arm_midi_learn(control);
+        state.arm_midi_learn(control, None);
         assert_eq!(state.midi_learning(), Some(control));
 
         // A clock tick is not a gesture, so it neither binds nor disarms.
@@ -877,6 +922,89 @@ mod tests {
         assert_eq!(mapping.mode, api::MidiMode::Absolute);
     }
 
+    /// **Relearning replaces what a mapping listens for, and nothing else.**
+    ///
+    /// A mapping's mode, its takeover, the part of the travel it reaches and
+    /// whether it is switched on are all things somebody set on purpose after it
+    /// was made. A press meaning "listen for this instead" must not put them
+    /// back to what a fresh mapping would have -- and it must not make a second
+    /// mapping onto the same control, which is two things answering one knob.
+    #[test]
+    fn relearning_a_mapping_keeps_everything_but_the_trigger() {
+        let config = crate::config::Config::new();
+        let shared = crate::shared::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+
+        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
+        let port = *state.ports().lock().keys().next().unwrap();
+
+        let control = ControlAddress::Strip {
+            strip: api::ControlStrip::Port {
+                direction: api::Direction::Input,
+                port,
+            },
+            control: api::StripControl::Gain,
+        };
+
+        let device = deaf_controller(&state, MidiProtocol::Raw).0;
+
+        // Made by learning, then set up by hand the way somebody would.
+        state.arm_midi_learn(control, None);
+        state.on_controller_message(device, MidiProtocol::Raw, &[0xb0, 7, 64]);
+
+        let (id, _) = state
+            .midi_mappings()
+            .into_iter()
+            .next()
+            .expect("no mapping");
+
+        let mut held = state
+            .midi_mappings()
+            .into_iter()
+            .find(|(held, _)| *held == id)
+            .map(|(_, m)| m)
+            .expect("the mapping went");
+
+        held.mode = MidiMode::RelativeTwos;
+        held.takeover = Takeover::Pickup;
+        held.range = Some(api::MidiRange {
+            low: 100,
+            high: 900,
+        });
+        held.enabled = false;
+
+        state.set_config(MidiMapping::key(id), held.encode().expect("unencodable"));
+
+        // Aimed at that mapping rather than at the control, and given a
+        // different message entirely.
+        state.arm_midi_learn(control, Some(id));
+        state.on_controller_message(device, MidiProtocol::Raw, &[0xb3, 42, 100]);
+
+        let mappings = state.midi_mappings();
+
+        assert_eq!(mappings.len(), 1, "relearning made a second mapping");
+
+        let (kept, mapping) = &mappings[0];
+        assert_eq!(*kept, id, "the mapping was replaced rather than rewritten");
+
+        // The trigger is the new message...
+        assert_eq!(mapping.trigger.channel, 3);
+        assert_eq!(mapping.trigger.controller, 42);
+
+        // ...and everything somebody set is still set.
+        assert_eq!(mapping.control, control);
+        assert_eq!(mapping.mode, MidiMode::RelativeTwos);
+        assert_eq!(mapping.takeover, Takeover::Pickup);
+        assert_eq!(
+            mapping.range,
+            Some(api::MidiRange {
+                low: 100,
+                high: 900
+            })
+        );
+        assert!(!mapping.enabled, "relearning switched it back on");
+    }
+
     /// **A fader moved on an MCU controller writes a mapping naming that fader,
     /// and moves the strip across its whole travel.**
     #[test]
@@ -898,7 +1026,7 @@ mod tests {
 
         let device = deaf_controller(&state, MidiProtocol::Mcu).0;
 
-        state.arm_midi_learn(control);
+        state.arm_midi_learn(control, None);
 
         // Strip 3's fader, all the way down: pitch bend on channel 3 with both
         // halves at zero.
@@ -1355,13 +1483,16 @@ mod tests {
 
         let before = state.ports().lock()[&port].state.gain;
 
-        state.arm_midi_learn(ControlAddress::Strip {
-            strip: api::ControlStrip::Port {
-                direction: api::Direction::Input,
-                port,
+        state.arm_midi_learn(
+            ControlAddress::Strip {
+                strip: api::ControlStrip::Port {
+                    direction: api::Direction::Input,
+                    port,
+                },
+                control: api::StripControl::Gain,
             },
-            control: api::StripControl::Gain,
-        });
+            None,
+        );
 
         state.on_controller_message(
             deaf_controller(&state, api::MidiProtocol::Raw).0,
@@ -1390,13 +1521,16 @@ mod tests {
         // keyed by: a message is attributed by where it came in.
         let device = deaf_controller(&state, api::MidiProtocol::Raw).0;
 
-        state.arm_midi_learn(ControlAddress::Strip {
-            strip: api::ControlStrip::Port {
-                direction: api::Direction::Input,
-                port,
+        state.arm_midi_learn(
+            ControlAddress::Strip {
+                strip: api::ControlStrip::Port {
+                    direction: api::Direction::Input,
+                    port,
+                },
+                control: api::StripControl::Gain,
             },
-            control: api::StripControl::Gain,
-        });
+            None,
+        );
 
         // The message that made the mapping is not also the first thing it acts
         // on, so the fader is still where it shipped.
@@ -1534,7 +1668,7 @@ mod tests {
             // Learned rather than written: the mapping under test is the one a
             // person actually makes, and `write_mapping` is reached the way
             // `on_midi_message` reaches it.
-            state.arm_midi_learn(control);
+            state.arm_midi_learn(control, None);
             state.on_midi_message(ear, &[0xb2, 7, 64]);
             assert_eq!(state.midi_learning(), None, "the knob did not bind");
 

@@ -2465,7 +2465,7 @@ impl ws::Handler for MyHandler {
                 };
 
                 match request.control {
-                    Some(control) => shared.arm_midi_learn(control),
+                    Some(control) => shared.arm_midi_learn(control, request.binding),
                     None => shared.disarm_midi_learn(),
                 }
 

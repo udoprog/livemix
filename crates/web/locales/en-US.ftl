@@ -1287,9 +1287,10 @@ midi-reads-note = note { $number } on channel { $channel }
 # this is for a manual, or for fixing one that answers to the wrong thing.
 midi-trigger-note = Note
 midi-trigger-controller = Control change
-midi-trigger-note-hint = Whether this listens for a key being played or for a controller being moved. It decides what the number beside it means, since the same number is a different thing under each.
+midi-trigger-note-hint = Whether this listens for a key being played or for a control being moved. It decides what the field beside it asks for, since the same seven bits are a pitch under one and a control number under the other.
 midi-trigger-channel-hint = The MIDI channel to listen on, counted from one the way a controller's manual counts them.
-midi-trigger-number-hint = The controller number, or the note number where this listens for a note.
+midi-trigger-number-hint = The control number this listens for.
+midi-trigger-note-number-hint = Which note this listens for, by name. Middle C is C4 here, which is what the MIDI specification calls it; a good deal of hardware calls the same note C3, so a number read off a manual may sit an octave away. Press a key on the controller and it lights up in the list.
 
 midi-mode = How the message is read
 midi-mode-absolute = Position
@@ -1892,6 +1893,10 @@ retired-remove-all-action = Remove all from disk
 retired-remove-all-prompt = Remove all { $count } set-aside takes from disk?
 
 # One mapping's own window: the form the row is too narrow to hold.
+midi-config-learn = Learn
+midi-config-learn-hint = Wait for the next thing a controller sends and write it into this mapping. Only what it listens for changes; the control it moves, how it reads the value and how far it reaches are left as they are. Press again to stop waiting.
+midi-config-learn-press = Listen
+midi-config-learn-waiting = Waiting
 midi-config-control = Control
 midi-config-enabled = Enabled
 midi-config-address = Address
@@ -1903,6 +1908,7 @@ midi-config-controller = Controller
 midi-config-kind = Message
 midi-config-channel = Channel
 midi-config-number = Number
+midi-config-note = Note
 midi-config-reading = Read as
 # How much of the control's travel the mapping reaches. The numbers are on the
 # control's own scale rather than on the controller's, because that is the scale

@@ -1368,6 +1368,15 @@ pub struct ForceQuantumRequest {
 pub struct SetMidiLearnRequest {
     #[musli(default)]
     pub control: Option<ControlAddress>,
+    /// **The mapping being relearned**, where one is.
+    ///
+    /// Arming from a control's own menu makes a mapping; arming from a mapping's
+    /// form replaces what that mapping listens for, and leaves everything else
+    /// about it -- its mode, its takeover, the part of the travel it reaches --
+    /// where it was. Without this the second gesture would quietly make a second
+    /// mapping onto the same control, which is two things answering one knob.
+    #[musli(default, skip_encoding_if = Option::is_none)]
+    pub binding: Option<MidiBindingId>,
 }
 
 /// How long an arming lasts before it lapses, in milliseconds.

@@ -33,6 +33,13 @@ pub(crate) struct Choice<T> {
     pub(crate) glyph: Option<Html>,
     pub(crate) key: Option<AttrValue>,
     pub(crate) hint: Option<AttrValue>,
+    /// **Whether this answer is happening right now.**
+    ///
+    /// Not whether it is *chosen* -- that is `current` -- but whether the thing
+    /// it names is doing something as the menu is being read. A note being held
+    /// on a controller, in the list a note is picked from: the point is to find
+    /// your answer by making it happen rather than by knowing its name.
+    pub(crate) live: bool,
 }
 
 impl<T> Choice<T> {
@@ -43,7 +50,14 @@ impl<T> Choice<T> {
             glyph: None,
             key: None,
             hint: None,
+            live: false,
         }
+    }
+
+    /// Mark this answer as one that is happening now; see [`Choice::live`].
+    pub(crate) fn live(mut self) -> Self {
+        self.live = true;
+        self
     }
 
     /// The same answer, drawn with a picture of itself.
@@ -222,9 +236,13 @@ where
                     "form-toggle",
                     choice.glyph.is_some().then_some("form-toggle-choice"),
                     active.then_some("active"),
+                    // **Happening now**, which is a different fact from being
+                    // chosen and wears a different mark; see `Choice::live`.
+                    choice.live.then_some("live"),
                 )}
                 data-test="select-option"
                 data-choice={choice.key.clone()}
+                data-live={choice.live.then(|| "true".to_string())}
                 title={choice.hint.clone()}
                 aria-pressed={active.to_string()}
                 onclick={move |_: MouseEvent| on_change.emit(value.clone())}

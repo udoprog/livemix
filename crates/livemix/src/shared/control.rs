@@ -1114,7 +1114,7 @@ mod tests {
 
             // Learned from a note, which is what makes the mapping a Toggle;
             // see `write_mapping`. The learning message does not also move it.
-            state.arm_midi_learn(ControlAddress::Strip { strip, control });
+            state.arm_midi_learn(ControlAddress::Strip { strip, control }, None);
             state.on_controller_message(device, api::MidiProtocol::Raw, &[0x90, note, 96]);
 
             assert!(

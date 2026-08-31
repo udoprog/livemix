@@ -1531,7 +1531,7 @@ mod tests {
         };
 
         // Learned the way somebody learns one: arm the control, turn the knob.
-        state.arm_midi_learn(control);
+        state.arm_midi_learn(control, None);
         state.on_midi_message(ear, &[0xb0, 7, 64]);
         assert_eq!(state.midi_mappings().len(), 1, "nothing was learned");
 
@@ -1624,7 +1624,7 @@ mod tests {
             control: api::StripControl::Gain,
         };
 
-        state.arm_midi_learn(control);
+        state.arm_midi_learn(control, None);
         state.on_midi_message(ear, &[0xb0, 7, 64]);
 
         let mut rig = Rig::builder()
@@ -1837,7 +1837,7 @@ mod tests {
 
         // Learned by moving strip 3's fader, so it is strip 3 that carries this
         // port's name and the other seven that are blank.
-        state.arm_midi_learn(control);
+        state.arm_midi_learn(control, None);
         state.on_midi_message(ear, &[0xe3, 0x00, 0x40]);
 
         let mut rig = Rig::builder()
@@ -1939,7 +1939,7 @@ mod tests {
 
         // Learned by moving strip 3's fader, which is what makes the mapping
         // name a fader rather than a channel and a number.
-        state.arm_midi_learn(control);
+        state.arm_midi_learn(control, None);
         state.on_midi_message(ear, &[0xe3, 0x00, 0x40]);
 
         let mut rig = Rig::builder()
@@ -2028,7 +2028,7 @@ mod tests {
             control: api::StripControl::Gain,
         };
 
-        state.arm_midi_learn(control);
+        state.arm_midi_learn(control, None);
         state.on_midi_message(ear, &[0xb0, 7, 127]);
 
         let mut rig = Rig::builder()

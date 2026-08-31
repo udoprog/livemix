@@ -109,7 +109,7 @@ pub use self::node::Node;
 mod midi_mapping;
 pub use self::midi_mapping::{MidiMapping, Trigger};
 
-pub use midi::{BEND_CENTRE, MidiControl, MidiControlKind, MidiMessage};
+pub use midi::{BEND_CENTRE, MidiControl, MidiControlKind, MidiMessage, note_name};
 
 mod subscription;
 pub use self::subscription::Subscription;

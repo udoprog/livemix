@@ -450,13 +450,16 @@ mod tests {
         state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
         let port = *state.ports().lock().keys().next().unwrap();
 
-        state.arm_midi_learn(api::ControlAddress::Strip {
-            strip: api::ControlStrip::Port {
-                direction: api::Direction::Input,
-                port,
+        state.arm_midi_learn(
+            api::ControlAddress::Strip {
+                strip: api::ControlStrip::Port {
+                    direction: api::Direction::Input,
+                    port,
+                },
+                control: api::StripControl::Gain,
             },
-            control: api::StripControl::Gain,
-        });
+            None,
+        );
 
         let mut sharing = Sharing::new(Some(machine));
         let mut run = Vec::new();
@@ -544,7 +547,7 @@ mod tests {
             control: api::StripControl::Gain,
         };
 
-        here.arm_midi_learn(control);
+        here.arm_midi_learn(control, None);
 
         let mut run = Vec::new();
 
@@ -678,13 +681,16 @@ mod tests {
         state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
         let port = *state.ports().lock().keys().next().unwrap();
 
-        state.arm_midi_learn(api::ControlAddress::Strip {
-            strip: api::ControlStrip::Port {
-                direction: api::Direction::Input,
-                port,
+        state.arm_midi_learn(
+            api::ControlAddress::Strip {
+                strip: api::ControlStrip::Port {
+                    direction: api::Direction::Input,
+                    port,
+                },
+                control: api::StripControl::Gain,
             },
-            control: api::StripControl::Gain,
-        });
+            None,
+        );
 
         let mut sharing = Sharing::new(Some(machine));
         let mut run = Vec::new();
@@ -734,7 +740,7 @@ mod tests {
             control: api::StripControl::Gain,
         };
 
-        state.arm_midi_learn(control);
+        state.arm_midi_learn(control, None);
 
         let mut sharing = Sharing::new(Some(machine));
         let mut run = Vec::new();

@@ -33,7 +33,15 @@ use crate::components::{
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
-use crate::ui::{Help, OpenWindows, WindowKind, copy};
+use crate::ui::{Help, OpenWindows, Ticker, WindowKind, copy};
+
+/// How often the traffic is asked for while a note is being picked, in
+/// milliseconds. The mappings window's own, and for its reason: a note being
+/// pressed is something somebody is doing *now*.
+const POLL_MS: i32 = 100;
+
+/// How long after a message a note still reads as sounding, in milliseconds.
+const MOVING_MS: u64 = 400;
 
 /// **One trigger read in a protocol**, keeping the half that is not in force.
 ///
@@ -63,6 +71,9 @@ pub(crate) enum Msg {
     SetEnabled(bool),
     SetController(api::ControllerId),
     SetTrigger(api::Trigger),
+    Learn,
+    Poll,
+    Arrived(api::MidiMonitorResponse),
     SetMode(api::MidiMode),
     SetTakeover(api::Takeover),
     SetRange(Option<api::MidiRange>),
@@ -102,6 +113,13 @@ pub(crate) struct MidiMappingConfig {
     /// types on the way to an address is not one -- and a mapping rewritten at
     /// every keystroke would be pointed at nothing for as long as it took.
     typing: Option<AttrValue>,
+    /// **What each of this controller's controls is doing**, polled the way the
+    /// mappings window polls it, so a note being held can be lit in the list a
+    /// note is picked from. Only asked for while that list is on screen; see
+    /// `Msg::Poll`.
+    sources: Vec<api::MidiSource>,
+    now: u64,
+    ticker: Ticker,
 }
 
 impl Component for MidiMappingConfig {
@@ -126,6 +144,8 @@ impl Component for MidiMappingConfig {
         // The mapping is a config row; the control it names is a port or a bus,
         // and what that control is called and how far it travels is what half
         // this form is drawn against.
+        let ticker = Ticker::every(ctx, POLL_MS, || Msg::Poll);
+
         let _configs = global.on_config(link.callback(|_| Msg::Changed));
         let _ports = global.on_ports(link.callback(|_| Msg::Changed));
         let _buses = global.on_buses(link.callback(|_| Msg::Changed));
@@ -143,6 +163,9 @@ impl Component for MidiMappingConfig {
             confirm_clear: false,
             clear_anchor: NodeRef::default(),
             typing: None,
+            sources: Vec::new(),
+            now: 0,
+            ticker,
         }
     }
 
@@ -189,6 +212,65 @@ impl Component for MidiMappingConfig {
             }
             Msg::SetTrigger(trigger) => {
                 midi_mappings::edit(&self.global, id, |m| m.trigger = trigger);
+                false
+            }
+            // **Listen for whatever is moved next, and write it here.**
+            //
+            // The desk already had this, armed from a control's own menu -- but
+            // that arming *makes* a mapping, so a person with a mapping already
+            // open and the wrong trigger in it had to go to the control, learn a
+            // second mapping onto it, and delete the first. Armed against this
+            // binding it replaces the trigger and leaves everything else alone.
+            //
+            // A press while it is already armed lets go, so the button is the way
+            // out as well as the way in: an arming lapses on its own, but thirty
+            // seconds is a long time to be unable to touch a surface.
+            // **Only while a note is being picked.** Every other row of this
+            // form is a stored fact, and asking the desk what is moving ten times
+            // a second to draw a form that cannot use the answer would be a
+            // window costing something for nothing.
+            Msg::Poll => {
+                if !self.wants_traffic(ctx) || !self.ticker.claim() {
+                    return false;
+                }
+
+                self.global
+                    .midi_monitor(0, ctx.link().callback(Msg::Arrived));
+
+                false
+            }
+            // The reasoning here is `midi_mappings`', which does the same thing
+            // for the same reason: the desk's clock rather than the newest stamp,
+            // and both clocks, because going dark is a redraw too.
+            Msg::Arrived(response) => {
+                self.ticker.release();
+
+                let now = response.now;
+
+                let lit = |at: u64| {
+                    self.sources
+                        .iter()
+                        .flat_map(|source| source.state.iter())
+                        .any(|state| at.saturating_sub(state.at) <= MOVING_MS)
+                };
+
+                let watching = lit(now) || lit(self.now);
+                let moved = self.sources != response.sources || (self.now != now && watching);
+
+                self.sources = response.sources;
+                self.now = now;
+                moved
+            }
+            Msg::Learn => {
+                let armed = self.learning(ctx);
+
+                let control = self.mapping(ctx).map(|m| m.control);
+
+                self.global.set_midi_learn_into(
+                    armed.then_some(None).unwrap_or(control),
+                    (!armed).then_some(id),
+                );
+
                 false
             }
             Msg::SetMode(mode) => {
@@ -280,6 +362,43 @@ impl Component for MidiMappingConfig {
 impl MidiMappingConfig {
     /// The mapping this form is aimed at, or nothing where it has been forgotten
     /// since the window was opened.
+    /// Whether this mapping is the one the desk is waiting to write into.
+    ///
+    /// Read off the control it names rather than kept here: learning is a mode
+    /// the *server* is in, and a second browser arming something else has to take
+    /// this press's light with it.
+    /// Whether this form is drawing anything the traffic could light up, which
+    /// is the note list and nothing else.
+    fn wants_traffic(&self, ctx: &Context<Self>) -> bool {
+        self.mapping(ctx)
+            .is_some_and(|m| m.trigger.mcu().is_none() && m.trigger.note)
+    }
+
+    /// **Whether this note is sounding on the mapping's own controller.**
+    ///
+    /// Keyed by the controller rather than by the port, which is what a source is
+    /// and what a mapping names. The channel is not compared: a person hunting
+    /// for a note presses it, and which channel their surface sends on is the
+    /// thing they are least likely to know.
+    fn sounding(&self, controller: api::ControllerId, note: u8) -> bool {
+        self.sources
+            .iter()
+            .filter(|source| source.subject == api::MidiSubject::Controller { id: controller })
+            .any(|source| {
+                source.state.iter().any(|state| {
+                    state.control.kind == api::MidiControlKind::Note
+                        && state.control.number == note
+                        && self.now.saturating_sub(state.at) <= MOVING_MS
+                })
+            })
+    }
+
+    fn learning(&self, ctx: &Context<Self>) -> bool {
+        let armed = *self.global.midi_learn().borrow();
+
+        armed.is_some() && armed == self.mapping(ctx).map(|m| m.control)
+    }
+
     fn mapping(&self, ctx: &Context<Self>) -> Option<api::MidiMapping> {
         self.global
             .configs()
@@ -387,9 +506,36 @@ impl MidiMappingConfig {
             })
             .collect::<Vec<_>>();
 
+        let learning = self.learning(ctx);
+
         html! {
             <>
             <span class="form-heading">{self.l10n.text("midi-config-listens")}</span>
+
+            // **The press that fills the rows below in by being shown.** Every
+            // row under this says the same thing a gesture on the surface says,
+            // and typing a channel and a number out of a manual is the slow way
+            // to say it.
+            <div class="form-field">
+                <span class="form-label">
+                    {self.l10n.text("midi-config-learn")}
+                    <Help text={self.l10n.text("midi-config-learn-hint")} />
+                </span>
+                <button
+                    type="button"
+                    class={classes!("form-toggle", learning.then_some("active"))}
+                    data-test="midi-config-learn"
+                    aria-pressed={learning.to_string()}
+                    title={self.l10n.text("midi-config-learn-hint")}
+                    onclick={link.callback(|_: MouseEvent| Msg::Learn)}
+                >
+                    <span class={classes!("icon", if learning { "x-mark" } else { "signal" })} />
+                    <span>{self.l10n.text(match learning {
+                        true => "midi-config-learn-waiting",
+                        false => "midi-config-learn-press",
+                    })}</span>
+                </button>
+            </div>
 
             <div class="form-field">
                 <span class="form-label">{self.l10n.text("midi-config-controller")}</span>
@@ -445,7 +591,7 @@ impl MidiMappingConfig {
             if let Some(mcu) = trigger.mcu() {
                 {self.mcu_trigger(ctx, trigger, mcu)}
             } else {
-                {self.raw_trigger(ctx, trigger)}
+                {self.raw_trigger(ctx, trigger, mapping.controller)}
             }
             </>
         }
@@ -559,7 +705,12 @@ impl MidiMappingConfig {
     /// **What it listens for, by hand.** Learning needs the device in your hands
     /// and a control to arm on; somebody reading a controller's manual, or
     /// fixing a mapping that answers to the wrong thing, has neither.
-    fn raw_trigger(&self, ctx: &Context<Self>, trigger: api::Trigger) -> Html {
+    fn raw_trigger(
+        &self,
+        ctx: &Context<Self>,
+        trigger: api::Trigger,
+        controller: api::ControllerId,
+    ) -> Html {
         let link = ctx.link();
 
         html! {
@@ -567,19 +718,25 @@ impl MidiMappingConfig {
             // Note or controller first, because it decides what the number
             // beside it *means*: the same 7 is a middle-ish key or the volume
             // controller depending on this.
+            // **A select, for the reason the protocol row above it is one.** A
+            // note and a control change are two kinds of message, not a thing
+            // against its own absence, and the field under this means a different
+            // number depending which is chosen -- which is the tell. See
+            // `components::switch`, which states the rule.
             <div class="form-field">
-                <span class="form-label">{self.l10n.text("midi-config-kind")}</span>
-                <Switch
-                    on={trigger.note}
-                    check=true
+                <span class="form-label">
+                    {self.l10n.text("midi-config-kind")}
+                    <Help text={self.l10n.text("midi-trigger-note-hint")} />
+                </span>
+                <Select<bool>
+                    current={trigger.note}
+                    options={vec![
+                        Choice::new(false, self.l10n.text("midi-trigger-controller")),
+                        Choice::new(true, self.l10n.text("midi-trigger-note")),
+                    ]}
+                    prompt={self.l10n.text("midi-config-kind")}
                     test="midi-trigger-note"
-                    title={self.l10n.text("midi-trigger-note-hint")}
-                    label={self.l10n.text(if trigger.note {
-                        "midi-trigger-note"
-                    } else {
-                        "midi-trigger-controller"
-                    })}
-                    onchange={link.callback(move |note| {
+                    onchange={link.callback(move |note: bool| {
                         Msg::SetTrigger(api::Trigger { note, ..trigger })
                     })} />
             </div>
@@ -603,21 +760,60 @@ impl MidiMappingConfig {
                     })} />
             </div>
 
-            <div class="form-field">
-                <span class="form-label">{self.l10n.text("midi-config-number")}</span>
-                <NumberField<u8>
-                    value={Some(trigger.controller)}
-                    min={0u8}
-                    max={127u8}
-                    title={self.l10n.text("midi-trigger-number-hint")}
-                    test="midi-trigger-number"
-                    on_commit={link.callback(move |number: u8| {
-                        Msg::SetTrigger(api::Trigger {
-                            controller: number,
-                            ..trigger
-                        })
-                    })} />
-            </div>
+            // **A note is picked as a note, and a control as a number.** The
+            // same seven bits mean a pitch under one answer and a controller
+            // under the other, and only one of the two has names somebody knows
+            // it by. A hundred and twenty-eight is more answers than a `Select`
+            // is meant to hold -- its own doc says a hundred wants a field to
+            // type in -- and it is worth the exception here, because the note
+            // being pressed lights up in the list.
+            if trigger.note {
+                <div class="form-field">
+                    <span class="form-label">
+                        {self.l10n.text("midi-config-note")}
+                        <Help text={self.l10n.text("midi-trigger-note-number-hint")} />
+                    </span>
+                    <Select<u8>
+                        current={trigger.controller.min(127)}
+                        options={(0..=127u8)
+                            .map(|note| {
+                                let choice = Choice::new(
+                                    note,
+                                    AttrValue::from(api::note_name(note)),
+                                );
+
+                                match self.sounding(controller, note) {
+                                    true => choice.live(),
+                                    false => choice,
+                                }
+                            })
+                            .collect::<Vec<_>>()}
+                        prompt={self.l10n.text("midi-config-note")}
+                        test="midi-trigger-number"
+                        onchange={link.callback(move |note: u8| {
+                            Msg::SetTrigger(api::Trigger {
+                                controller: note,
+                                ..trigger
+                            })
+                        })} />
+                </div>
+            } else {
+                <div class="form-field">
+                    <span class="form-label">{self.l10n.text("midi-config-number")}</span>
+                    <NumberField<u8>
+                        value={Some(trigger.controller)}
+                        min={0u8}
+                        max={127u8}
+                        title={self.l10n.text("midi-trigger-number-hint")}
+                        test="midi-trigger-number"
+                        on_commit={link.callback(move |number: u8| {
+                            Msg::SetTrigger(api::Trigger {
+                                controller: number,
+                                ..trigger
+                            })
+                        })} />
+                </div>
+            }
             </>
         }
     }

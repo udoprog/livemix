@@ -1819,10 +1819,26 @@ impl Global {
     /// `control`, or stop waiting.
     #[inline]
     pub(crate) fn set_midi_learn(&self, control: Option<api::ControlAddress>) {
+        self.set_midi_learn_into(control, None);
+    }
+
+    /// **Arm learning, and say which mapping is to hold what arrives.**
+    ///
+    /// `None` makes a mapping, which is what arming from a control's own menu
+    /// means. `Some` rewrites what that mapping listens for and leaves the rest
+    /// of it alone; see `api::SetMidiLearnRequest::binding`.
+    pub(crate) fn set_midi_learn_into(
+        &self,
+        control: Option<api::ControlAddress>,
+        binding: Option<api::MidiBindingId>,
+    ) {
         *self.state.midi_learn.borrow_mut() = control;
         self.midi_learn_changed();
 
-        self.send(Message::UpdatingMix, api::SetMidiLearnRequest { control });
+        self.send(
+            Message::UpdatingMix,
+            api::SetMidiLearnRequest { control, binding },
+        );
     }
 
     /// Watch whether livemix starts with the desktop session.

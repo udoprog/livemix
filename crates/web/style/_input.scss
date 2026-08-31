@@ -736,6 +736,19 @@ input[type='range']::-moz-range-thumb {
 // form keeps an ordinary control's ground in both states and what changes is the
 // box — which is where a person looks anyway, and the only thing that has to
 // change for a tick to be a tick.
+// **An answer that is happening as the menu is read.** A note being held on a
+// controller, in the list a note is picked from -- so the way to find your
+// answer is to press it rather than to know its name.
+//
+// The same yellow a control being learned wears, and for the same reason: it is
+// the desk saying *this one, now*, which is a different thing from the blue that
+// means chosen. A note both chosen and sounding keeps its blue ground and takes
+// the ring, so the two facts do not compete for one colour.
+.form-toggle.live {
+    outline: 2px solid $meter-midi-color;
+    outline-offset: -2px;
+}
+
 .form-switch-check {
     padding-inline: $padding-sm;
 

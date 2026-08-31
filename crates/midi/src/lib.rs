@@ -19,4 +19,4 @@ pub mod message;
 
 pub use self::binding::{Grip, MIDI_MAX, MidiMode, MidiRange, Takeover};
 pub use self::mcu::{McuControl, McuGroup, McuKind};
-pub use self::message::{BEND_CENTRE, MidiControl, MidiControlKind, MidiMessage};
+pub use self::message::{BEND_CENTRE, MidiControl, MidiControlKind, MidiMessage, note_name};

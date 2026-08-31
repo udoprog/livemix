@@ -394,3 +394,45 @@ mod tests {
         }
     }
 }
+
+/// **What one MIDI note number is called.**
+///
+/// The twelve pitch classes and the octave, so `60` reads as `C4` and `0` as
+/// `C-1`. Sharps rather than flats, which is arbitrary and is the commoner of
+/// the two on hardware.
+///
+/// **`60` is `C4` here**, which is the convention the MIDI specification uses.
+/// A great deal of hardware calls it `C3` instead, so a number read off a
+/// manual may sit an octave from where this puts it -- said out loud because a
+/// reader has no way to tell which was meant from the name alone.
+pub fn note_name(note: u8) -> String {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+
+    let note = note & 0x7f;
+    let octave = i32::from(note / 12) - 1;
+
+    format!("{}{octave}", NAMES[usize::from(note % 12)])
+}
+
+#[cfg(test)]
+mod note_name_tests {
+    use super::note_name;
+
+    /// **The three a reader checks a table against**, and the ends, which are
+    /// where an octave that is counted from minus one goes wrong.
+    #[test]
+    fn a_note_is_named_by_its_pitch_and_octave() {
+        assert_eq!(note_name(0), "C-1");
+        assert_eq!(note_name(60), "C4");
+        assert_eq!(note_name(69), "A4");
+        assert_eq!(note_name(127), "G9");
+
+        // Every number names something, and the vocabulary is twelve long.
+        for note in 0..=127u8 {
+            let name = note_name(note);
+            assert!(!name.is_empty(), "{note} is called nothing");
+        }
+    }
+}

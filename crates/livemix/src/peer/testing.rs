@@ -1026,7 +1026,7 @@ mod tests {
             control: api::StripControl::Gain,
         };
 
-        state.arm_midi_learn(control);
+        state.arm_midi_learn(control, None);
 
         // Turned on the machine it is plugged into. Everything from here is the
         // ordinary path: `on_midi_message` on that end, over the link, and
