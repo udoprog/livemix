@@ -604,11 +604,23 @@
 // Sized down to the row it stands in, which is the detail size: a `.chip` is
 // drawn at the size of the run it belongs to, and this one belongs to a
 // parameter rather than to a bar of them.
+//
+// **Narrowed to its two glyphs**, because it shares the ratio's cell and every
+// pixel it takes is one the ratio does not have. Reported as the ratio being
+// squeezed: the fader beside it already grows and this already refuses to, so
+// what was left to give was the padding around a label that is `∞:1`.
+//
+// The cell-sharing itself is unchanged and is a deliberate trade -- a press
+// given a column of its own moves one row's reading out of the column the rest
+// are read down, and a press *under* the control makes one row of the panel two
+// lines tall. See `.plugin-param-run`, and TODO.md, which holds the question of
+// whether that trade is still the right one.
 .plugin-param-gate {
     flex: 0 0 auto;
-    padding: 0 $padding-sm;
+    padding: 0 $padding-xs;
     font-size: $font-size-note;
     font-variant-numeric: tabular-nums;
+    line-height: 1;
 }
 
 // A fader whose answer is being given by the press beside it. Dimmed and out
