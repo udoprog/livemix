@@ -1,25 +1,4 @@
 //! MIDI as the mixer carries it: whole messages, placed in a cycle.
-//!
-//! **Deliberately not PipeWire's vocabulary.** The mixer knows nothing about an
-//! audio stack (see the module docs above this one), and it cannot know about
-//! this one either: `pod` and `protocol` are unix-only dependencies, so a
-//! sequence type from there could not be named in a file that compiles for
-//! every target. What crosses the [`Transport`] seam is therefore an offset and
-//! a run of bytes, and turning a `SPA_TYPE_Sequence` into those is the
-//! backend's half of the job — exactly as turning a mapped region into
-//! `&[f32]` already is.
-//!
-//! # A message is whole or it is nothing
-//!
-//! Everything here refuses to split one. A MIDI message truncated halfway is
-//! not a shorter message, it is corruption: a note-on missing its velocity byte
-//! is read as whatever follows it, and a sysex without its terminator leaves
-//! the receiving device waiting for the rest forever. So a buffer that cannot
-//! hold everything holds a whole number of messages and the rest wait for the
-//! next cycle, and a single message too large for an entire buffer is dropped
-//! and counted rather than sent in pieces.
-//!
-//! [`Transport`]: super::Transport
 
 use super::Format;
 
@@ -87,14 +66,7 @@ impl Events {
     }
 
     /// Take one message, keeping the buffer ordered by offset.
-    ///
-    /// **Answers whether it was taken**, because a caller that reports having
-    /// sent something it dropped is worse than one that drops it: see
-    /// `Processor::tell`, whose whole return value is this one.
     pub(crate) fn push(&mut self, event: Event<'_>) -> bool {
-        // A message nothing could ever carry is dropped here rather than at the
-        // buffer that could not hold it, so that it is counted once and not
-        // once per destination it was routed to.
         if event.data.len() > EVENT_BYTES {
             self.dropped += 1;
             return false;
@@ -115,8 +87,6 @@ impl Events {
             len: event.data.len() as u32,
         };
 
-        // Walk back over anything *strictly* later, which leaves an equal
-        // offset ahead of this one and so preserves arrival order.
         let mut at = self.spans.len();
 
         while at > 0 && self.spans[at - 1].offset > span.offset {
@@ -141,20 +111,11 @@ impl Events {
 
     /// **Give up on the message at the head**, which is what a channel must do
     /// with one no buffer of this port's will ever carry.
-    ///
-    /// [`Self::commit`] says what was *sent*; this says what will never be.
-    /// Without it an unsendable head is carried for ever: the port publishes an
-    /// empty sequence every cycle, every message behind it waits with it, and
-    /// because nothing is *dropped* the counter whose whole definition is that
-    /// never moves. A head-of-line block reporting itself as perfect health.
     pub(crate) fn drop_head(&mut self) {
         if self.is_empty() {
             return;
         }
 
-        // Counted first: `commit` takes the head off the front the way a
-        // publish does, and the count is the only thing that says this one did
-        // not go.
         self.dropped = self.dropped.saturating_add(1);
         self.commit(1);
     }
@@ -164,9 +125,6 @@ impl Events {
     #[inline]
     pub(crate) fn iter(&self) -> impl Iterator<Item = Event<'_>> {
         let carried = self.carried.iter().map(|s| Event {
-            // Whatever moment it was for has gone. The start of this cycle is
-            // the earliest this can still be said, which is the least wrong
-            // place to say it.
             offset: 0,
             kind: s.kind,
             data: &self.carried_bytes[s.start as usize..(s.start + s.len) as usize],
@@ -183,8 +141,6 @@ impl Events {
 
     /// Record that the first `published` messages went out, and carry the rest.
     pub(crate) fn commit(&mut self, published: usize) {
-        // What was published comes off the front of `carried` first, since that
-        // is the order `iter` yields in.
         let from_carried = published.min(self.carried.len());
         let from_fresh = published - from_carried;
 
@@ -281,11 +237,9 @@ mod tests {
     fn two_sources_interleave_by_when_they_happened() {
         let mut events = Events::default();
 
-        // One source, in order.
         events.push(ev(0, &[0x90, 60, 100]));
         events.push(ev(64, &[0x80, 60, 0]));
 
-        // And another, landing between them.
         events.push(ev(32, &[0xb0, 7, 90]));
 
         assert_eq!(
@@ -311,7 +265,6 @@ mod tests {
         events.push(ev(16, &[0x80, 60, 0]));
         events.push(ev(16, &[0x90, 60, 100]));
         events.push(ev(16, &[0xb0, 64, 127]));
-        // And one earlier, to force the walk back past all three.
         events.push(ev(4, &[0xf8]));
 
         assert_eq!(
@@ -334,21 +287,14 @@ mod tests {
         events.push(ev(8, &[0x90, 62, 100]));
         events.push(ev(16, &[0x90, 64, 100]));
 
-        // Only the first went out.
         events.commit(1);
 
         assert_eq!(
             placed(&events),
-            [
-                // Their moment has gone, so the earliest they can still be said
-                // is the start of this cycle.
-                (0, vec![0x90, 62, 100]),
-                (0, vec![0x90, 64, 100]),
-            ],
+            [(0, vec![0x90, 62, 100]), (0, vec![0x90, 64, 100]),],
             "what did not fit is still waiting, in order and at offset zero"
         );
 
-        // A new cycle arrives, and what was waiting still leads.
         events.begin();
         events.push(ev(32, &[0x80, 60, 0]));
 
@@ -361,7 +307,6 @@ mod tests {
             ]
         );
 
-        // Everything goes, and nothing is left holding on.
         events.commit(3);
         assert!(events.is_empty());
         assert_eq!(events.take_dropped(), 0);
@@ -380,8 +325,6 @@ mod tests {
         assert_eq!(events.take_dropped(), 1);
         assert_eq!(events.take_dropped(), 0, "counted once, and then reset");
 
-        // A dump that does fit is taken whole, which is the case this exists to
-        // keep working.
         let dump = vec![0xf7u8; 4096];
         events.push(ev(0, &dump));
 
@@ -433,7 +376,6 @@ mod tests {
         let kinds = events.iter().map(|e| e.kind).collect::<Vec<_>>();
         assert_eq!(kinds, [UMP, MIDI, UNHEARD_OF]);
 
-        // And through the carry, which rebuilds every message it keeps.
         events.commit(0);
         let kinds = events.iter().map(|e| e.kind).collect::<Vec<_>>();
         assert_eq!(kinds, [UMP, MIDI, UNHEARD_OF]);

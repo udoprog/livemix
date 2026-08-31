@@ -24,12 +24,6 @@ impl Plugin for Align {
     fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value>, ctx: &Ctx) {
         let ms = setting(PluginKind::Align, settings, param::DELAY);
 
-        // An offset is the whole of this plugin, so `Delay` holding it is the
-        // whole of its parameter handling too: a correction that is moved while
-        // signal is flowing crossfades to where it has been put rather than
-        // splicing the signal at the block boundary. It is *taken* the first
-        // time, so an alignment is exactly the measurement it says from the
-        // first sample.
         for line in &mut self.lines {
             let samples = delay_samples(ms, ctx.rate, line.longest());
 
@@ -122,8 +116,6 @@ mod tests {
 
     #[test]
     fn no_delay_is_the_signal_itself() {
-        // Not "close to": an alignment set to nothing is a slot that costs
-        // neither a sample of latency nor a multiply.
         let mut align = configured(0.0);
         let input: Vec<f32> = (0..64).map(|i| i as f32).collect();
 
@@ -132,8 +124,6 @@ mod tests {
 
     #[test]
     fn a_delay_moves_the_signal_by_exactly_that_many_samples() {
-        // 1 ms at 48 kHz is 48 samples, and the point of an alignment delay is
-        // that it is exactly the number asked for rather than approximately it.
         let mut align = configured(1.0);
 
         let mut input = vec![0.0f32; 128];
@@ -152,13 +142,8 @@ mod tests {
 
     #[test]
     fn a_moved_alignment_crossfades_rather_than_splicing() {
-        // There is no mix here and no feedback, so a moved offset has nowhere to
-        // hide: spliced, the step lands in the middle of the signal itself.
         let mut align = configured(1.0);
 
-        // Slow enough that the signal's own step from one sample to the next is
-        // tiny, which is what makes a read jumping to a different part of it
-        // unmistakable.
         let wave = |phase: usize, frames: usize| -> Vec<f32> {
             (0..frames)
                 .map(|frame| (((phase + frame) as f32) * 0.01).sin() * 0.5)
@@ -170,9 +155,6 @@ mod tests {
         let mut phase = 0;
 
         for block in 0..8 {
-            // Two milliseconds further back, part way through: about a radian of
-            // phase, so a splice would step by something like a fifth of full
-            // scale.
             if block == 2 {
                 set_delay(&mut align, 3.0);
             }
@@ -189,15 +171,11 @@ mod tests {
             }
         }
 
-        // The signal climbs by 0.005 a sample of its own accord, and spreading
-        // the move over the crossfade adds a small fraction of that.
         assert!(worst < 0.01, "the alignment stepped by {worst}");
     }
 
     #[test]
     fn the_delay_carries_across_block_boundaries() {
-        // The line is the plugin's memory, so a signal that entered near the end
-        // of one block has to come back out in the next one.
         let mut align = configured(1.0);
 
         let mut first = vec![0.0f32; 32];

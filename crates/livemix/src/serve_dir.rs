@@ -39,8 +39,6 @@ fn resolve(root: &Path, path: &str) -> Option<PathBuf> {
     for component in Path::new(path).components() {
         match component {
             Component::Normal(part) => file.push(part),
-            // Nothing else is a way of naming a file below here, so there is no
-            // reading of one that could be right.
             _ => return None,
         }
     }

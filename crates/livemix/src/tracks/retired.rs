@@ -1,17 +1,4 @@
 //! **Takes that have been set aside, and why.**
-//!
-//! livemix never unlinks a take's audio. The reaping pass moves it into a
-//! directory of its own and writes a note beside it saying what retired it and
-//! when, and that pair sits there until somebody asks for it to go. Recordings
-//! were disappearing with nothing anywhere to say what had taken them, which is
-//! a fault that cannot be chased from the outside: the evidence has to be
-//! written at the moment the audio moves.
-//!
-//! **The note is a file, not a row.** One of the ways a take is lost is the
-//! desk coming up against an empty or unexpected database — every recording is
-//! then named by nothing and the startup pass collects the lot. A record kept
-//! in the database would be destroyed by the very event it exists to explain,
-//! so it is kept next to the audio it is about instead.
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -23,10 +10,6 @@ use crate::storage::Storage;
 use crate::tracks::file;
 
 /// The directory, under the tracks directory, that set-aside takes are kept in.
-///
-/// A subdirectory rather than a prefix on the name: a listing is one level deep
-/// (see [`Storage::list`]), so what has been retired is out of the reaping
-/// pass's sight without the pass needing to know this module exists.
 pub(crate) const DIRECTORY: &str = "removed";
 
 /// The extension of the note written beside a retired take.
@@ -60,11 +43,6 @@ pub(crate) fn directory(tracks: &Path) -> PathBuf {
 
 /// **Set one file aside**, moving it out of the tracks directory and leaving a
 /// note beside it.
-///
-/// The note is written after the move: a note beside audio that is still in
-/// play would claim something untrue, where audio moved with no note is a take
-/// that shows up in the list saying only that it was retired, which is the
-/// lesser of the two wrongs and is what a missing note is read as.
 pub(crate) fn retire(
     storage: &dyn Storage,
     tracks: &Path,
@@ -117,10 +95,6 @@ fn is_note(name: &str) -> bool {
 }
 
 /// **Every take that has been set aside**, newest first.
-///
-/// Only the audio is listed. A take's summary is retired beside it and is no
-/// use to a reader on its own, so it is carried by the audio's row and removed
-/// with it, exactly as the pair are kept together everywhere else.
 pub(crate) fn list(storage: &dyn Storage, tracks: &Path) -> Result<Vec<api::RetiredTake>> {
     let directory = directory(tracks);
 
@@ -140,10 +114,6 @@ pub(crate) fn list(storage: &dyn Storage, tracks: &Path) -> Result<Vec<api::Reti
             continue;
         }
 
-        // A note that will not decode is read as a take with nothing said about
-        // it, which is what one that was never written is read as too: the
-        // audio is the thing being kept, and a row missing its reason is worth
-        // more than a row that is not drawn.
         let note = storage
             .read(&note_path(&path))
             .ok()
@@ -160,19 +130,12 @@ pub(crate) fn list(storage: &dyn Storage, tracks: &Path) -> Result<Vec<api::Reti
         });
     }
 
-    // Newest first, and by name where two share a second or neither has a note:
-    // the order has to be total or the list reshuffles under the hand between
-    // one reading and the next.
     takes.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.file.cmp(&b.file)));
 
     Ok(takes)
 }
 
 /// **Remove one set-aside take for good**, and the summary and note beside it.
-///
-/// The name is taken as a name and never as a path: it comes from a browser,
-/// and one carrying `..` would otherwise reach out of the directory it is
-/// supposed to be confined to.
 pub(crate) fn remove(storage: &dyn Storage, tracks: &Path, file_name: &str) -> Result<()> {
     let directory = directory(tracks);
 
@@ -192,8 +155,6 @@ pub(crate) fn remove(storage: &dyn Storage, tracks: &Path, file_name: &str) -> R
         .remove(&path)
         .with_context(|| anyhow::anyhow!("Removing {}", path.display()))?;
 
-    // Both of these may already be gone, and neither is worth failing over: the
-    // audio is what was asked about and the audio has gone.
     let peaks = path.with_extension(file::PEAKS);
     let _ = storage.remove(&peaks);
     let _ = storage.remove(&note_path(&path));
@@ -237,10 +198,8 @@ mod tests {
         )
         .expect("a retirement");
 
-        // Out of the tracks directory, so the next pass does not see it again.
         assert!(memory.list(tracks).expect("a listing").is_empty());
 
-        // And still on disk, byte for byte.
         let kept = directory(tracks).join("one.wav");
         assert_eq!(memory.read(&kept).expect("the audio"), b"audio");
 

@@ -21,32 +21,8 @@ pub(super) const WANTED_DEFAULT_RATE: u32 = 48000;
 /// negotiated buffer always holds a whole cycle.
 pub(super) const QUANTUM_LIMIT: u32 = crate::MAX_BLOCK_FRAMES as u32;
 /// How many bytes of sequence a MIDI port advertises room for per cycle.
-///
-/// **It has to cover the largest single message the mixer will accept**, which
-/// is what the assertion below holds it to. At 4096 against a mixer that took
-/// messages up to `EVENT_BYTES`, anything between the two was accepted and then
-/// could never be published: `publish_events` builds the sequence in a fixed
-/// scratch this size, the one oversized message at the head fails to fit, the
-/// run stops there, and `Events::commit` carries the whole lot to the next
-/// cycle -- which does the same thing forever. So the port publishes an empty
-/// sequence every cycle, every message queued behind the stuck one waits with
-/// it, and nothing is *dropped*, so `output_events_dropped` never moves either.
-/// A head-of-line block that reports itself as perfect health.
-///
-/// `Events::push` already means to refuse what can never be sent -- "a message
-/// nothing could ever carry is dropped here rather than at the buffer that
-/// could not hold it" -- and was simply measuring against the wrong buffer.
-/// Sizing this one above the mixer's ceiling is what makes that comment true,
-/// and it leaves the spill for what the spill is for: many small messages in a
-/// cycle, where the tail waiting is right.
 pub(super) const CONTROL_BUFFER_BYTES: u32 = 20480;
 
-// Sized against the mixer's per-message ceiling plus the framing a sequence puts
-// around it: a `SPA_TYPE_Sequence` header and, per message, a control header and
-// a bytes pod. The slack is deliberate -- the exact framing is the pod crate's
-// business and this only has to be comfortably larger than it, in the way
-// `MAX_BLOCK_FRAMES` is asserted against the wire contract rather than derived
-// from it.
 const _: () = assert!(CONTROL_BUFFER_BYTES as usize >= crate::mixer::EVENT_BYTES + 1024);
 
 /// The processing latency livemix adds, in quanta.
@@ -76,10 +52,6 @@ where
     obj.property(id::Format::AUDIO_CHANNELS)
         .write(channels as i32)?;
 
-    // A map holding a channel nobody can name is refused whole
-    // (`channel_map_valid` in pipewire-pulse), which takes the device off every
-    // list rather than merely mislabelling a channel — so a layout livemix has
-    // no word for is described as the mono it behaves like.
     obj.property(id::Format::AUDIO_POSITION)
         .write_array(Type::ID, |array| {
             for channel in 0..channels {
@@ -116,10 +88,6 @@ pub(super) fn publish_graph_clock(client: &SharedClient, stream: &Stream) {
     tracing::debug!(?settings, writable, "Graph clock settings");
 
     client.shared().update_graph_clock(|clock| {
-        // Copied across field by field rather than held as the client crate's
-        // own type. What shared state carries is livemix's, and a backend that
-        // put its stack's struct there would be one every other backend had to
-        // fill in. See [`ClockSettings`].
         clock.settings = ClockSettings {
             rate: settings.rate,
             force_rate: settings.force_rate,
@@ -145,8 +113,6 @@ pub(super) fn enforce_quantum(client: &SharedClient, stream: &mut Stream) -> Res
     if stream.graph_settings().forced_quantum() != config.quantum
         && !stream.force_graph_quantum(config.quantum)?
     {
-        // Nothing to write to yet. The settings object arrives shortly after
-        // connecting and brings its own event, which comes back through here.
         tracing::debug!(
             wanted = ?config.quantum,
             "Graph settings not available to enforce a quantum"
@@ -260,10 +226,6 @@ pub(super) fn add_port_params(port: &mut Port, rate: u32, signal: Signal) -> Res
                 },
             )?;
             obj.property(id::Format::AUDIO_CHANNELS).write(1)?;
-            // A single rate, the graph clock's, not a range: livemix has no inline
-            // resampler. A range including a source's native rate lets PipeWire link
-            // it without one, and livemix then starves by the rate ratio. Pinning
-            // puts the resampler on the source side instead.
             obj.property(id::Format::AUDIO_RATE).write(rate as i32)?;
             Ok(())
         },
@@ -279,22 +241,6 @@ pub(super) fn add_port_params(port: &mut Port, rate: u32, signal: Signal) -> Res
         size: mem::size_of::<ffi::IoBuffers>(),
     })?)?;
 
-    // Every port offers an async (double-slot) buffer area alongside the plain
-    // one, so PipeWire can hand buffers over a cycle boundary in both
-    // directions: livemix reads what a producer completed last cycle, and a
-    // consumer reads what livemix completed last cycle.
-    //
-    // This must not be restricted to input ports. PipeWire only sets
-    // `PW_IMPL_PORT_FLAG_ASYNC` on a port that enumerates `SPA_IO_AsyncBuffers`
-    // here (`check_param_io` in pipewire's `impl-port.c`), and a link is async
-    // only when *both* of its ports carry that flag (`impl-link.c`).
-    // Advertising it on inputs alone therefore leaves every livemix->sink link
-    // synchronous no matter what `node.async` says, which forces the sink to
-    // consume within the same cycle livemix produced. PipeWire's own comment on
-    // that path spells out that same-cycle handover is only safe when the peer
-    // has *reliable* scheduling; a bluetooth sink does not, and crackles.
-    // `pipewire-jack` advertises both areas on every port with no direction
-    // check.
     port.params.push(pod.clear_mut().embed(param::Io {
         ty: id::IoType::ASYNC_BUFFERS,
         size: mem::size_of::<ffi::IoAsyncBuffers>(),
@@ -314,27 +260,6 @@ pub(super) fn add_port_params(port: &mut Port, rate: u32, signal: Signal) -> Res
         id::ObjectType::PARAM_BUFFERS,
         id::Param::BUFFERS,
         |obj| {
-            // **Three, because two is the number livemix's own pool deadlocks
-            // at.** The default is what decides this, for the reason spelled
-            // out under `SIZE` below: PipeWire fixates a range to its default
-            // and then takes `SPA_MIN` of that (`pw_buffers_negotiate`), so a
-            // default of one contributes the smallest number anybody could ask
-            // for and leaves the count entirely to the peer.
-            //
-            // Two is not enough. An output port parks one buffer in each of the
-            // two async slots, and the only unconditional release is the one
-            // `have_data` performs on the buffer it *displaces* -- which
-            // happens after the next cycle has already tried to acquire. So the
-            // pool turns over only while the peer is also acking, and a peer
-            // that stops acking wedges it: every later cycle finds both buffers
-            // held and counts an `output_xruns`. PipeWire's control mixer stops
-            // acking for exactly one input livemix used to send constantly, an
-            // empty sequence (`spa/plugins/control/mixer.c` skips a sequence it
-            // cannot read a control out of, *before* it writes `NEED_DATA`), so
-            // a MIDI output patched to a device xran on every cycle forever.
-            // The third buffer is the slack that makes the displaced-buffer
-            // release enough on its own; `publish_events` no longer sends the
-            // empty sequence either, and either fix alone would have done it.
             obj.property(id::ParamBuffers::BUFFERS).write_choice(
                 ChoiceType::RANGE,
                 Type::INT,
@@ -343,16 +268,6 @@ pub(super) fn add_port_params(port: &mut Port, rate: u32, signal: Signal) -> Res
 
             obj.property(id::ParamBuffers::BLOCKS).write(1i32)?;
 
-            // **A sequence is sized in bytes, and the quantum has nothing to
-            // say about how many.** Everything below reasons from the largest
-            // block livemix could be asked to run, because an audio buffer has
-            // to hold one cycle of samples. A cycle of MIDI is however many
-            // events happened to arrive in it, which is usually none and is
-            // occasionally a patch dump — so the budget is a flat one, stated
-            // here, and what happens when a cycle wants more than it is the
-            // spill in `Processor`: the tail waits for the next cycle rather
-            // than being dropped or the buffer being grown. See
-            // `CONTROL_BUFFER_BYTES`.
             if signal.is_midi() {
                 obj.property(id::ParamBuffers::SIZE).write_choice(
                     ChoiceType::RANGE,
@@ -366,27 +281,10 @@ pub(super) fn add_port_params(port: &mut Port, rate: u32, signal: Signal) -> Res
                     },
                 )?;
 
-                // One byte, which is what a sequence's stride means: the buffer
-                // is a run of bytes a `SPA_TYPE_Sequence` is written into, not
-                // an array of fixed-width frames. A stride of four here would
-                // have peers round every event payload up to a sample.
                 obj.property(id::ParamBuffers::STRIDE).write(1)?;
                 return Ok(());
             }
 
-            // A SPA range choice is written (default, min, max) and the default
-            // has to lie inside the range -- this previously advertised a
-            // default of 512 against a minimum of 8192, which is not a range
-            // any peer can intersect meaningfully.
-            //
-            // The default is the value that actually decides the outcome:
-            // PipeWire parses this property as a plain Int (so it reads the
-            // choice's default, not its bounds) and then takes the largest
-            // default across both ends of the link, in `pw_buffers_negotiate`.
-            // It therefore has to cover the largest quantum livemix could be
-            // asked to run, exactly as PipeWire's own ports size theirs against
-            // `clock.quantum-limit`. The minimum stays at the smallest block
-            // livemix would accept.
             obj.property(id::ParamBuffers::SIZE).write_choice(
                 ChoiceType::RANGE,
                 Type::INT,
@@ -405,12 +303,6 @@ pub(super) fn add_port_params(port: &mut Port, rate: u32, signal: Signal) -> Res
         },
     )?)?;
 
-    // Report the latency this port contributes so PipeWire can accumulate it
-    // along the graph. Without this the node is a hole in that accumulation:
-    // livemix is async, so it really does delay audio by a full cycle, and
-    // every consumer downstream was being told nothing about it. The delay is
-    // exactly one quantum whatever the rate or buffer size, so it is expressed
-    // in quanta and the rate/nanosecond fields are left at zero.
     port.params.push(pod.clear_mut().embed(param::Latency {
         direction: Id(match port.direction {
             Direction::Input => 0,
@@ -441,13 +333,6 @@ mod tests {
     fn a_midi_port_offers_application_control() {
         let mut pod = pod::array();
 
-        // Read back as `Param::FORMAT` rather than the `ENUM_FORMAT` a port
-        // advertises under, because `object::Format` is pinned to that id and
-        // the id is not this function's to choose: it writes two properties into
-        // whichever object its caller opened. Those two properties are the
-        // whole of what is under test, and they are the same in both — which is
-        // what makes "what livemix offers" and "what came back negotiated"
-        // comparable at all.
         let object = pod
             .as_mut()
             .embed_object(id::ObjectType::FORMAT, id::Param::FORMAT, |obj| {
@@ -469,8 +354,6 @@ mod tests {
         let midi = channel_props("keys", api::Channel::Mono, Kind::Mono, Signal::Midi, 0);
         assert_eq!(midi, ("keys".to_owned(), None));
 
-        // Stereo asked for, and still one unsuffixed port: a sequence has no
-        // sides to split into, whatever the layout says.
         let wide = channel_props("keys", api::Channel::Mono, Kind::Stereo, Signal::Midi, 0);
         assert_eq!(wide, ("keys".to_owned(), None));
 

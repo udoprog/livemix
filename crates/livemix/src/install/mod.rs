@@ -1,16 +1,4 @@
 //! Putting livemix where the desktop can start it, and taking it out again.
-//!
-//! What that means is the platform's and almost nothing is shared: a freedesktop
-//! desktop is told by a desktop entry, an icon and a D-Bus service file, and
-//! Windows by a shortcut in the Start menu. The two have no file and no directory
-//! in common, so what lives here is what is true of livemix rather than of either.
-//! See `platform` for the contract.
-//!
-//! Everything a backend writes is embedded rather than read from the source tree,
-//! so an installed binary can be copied anywhere.
-//!
-//! Per-user, never system-wide: both backends write where the user running the
-//! command can write, and neither asks for privileges.
 
 mod platform;
 

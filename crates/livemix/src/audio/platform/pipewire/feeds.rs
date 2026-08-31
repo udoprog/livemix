@@ -1,19 +1,4 @@
 //! Wiring a peer's stream into the port a rule says it feeds.
-//!
-//! The control-plane half of the seam; `network::feed` is the other, and between
-//! them nothing in the mixer knows the word "peer". A stored rule is matched
-//! against the patchbay, some of what it matches is a peer's, and what comes of
-//! that is a port with a lock-free ring against it.
-//!
-//! Not the graph reconciler: `graph::reconcile_graph_links` does the same matching
-//! and then asks the daemon for a link, which a peer's port is not. That pass never
-//! sees one because it matches against its own registry snapshot while a peer is
-//! published into shared state — two passes over two snapshots, split by
-//! construction rather than by a check either could forget.
-//!
-//! One reader: a stream has one handover and a handover one reading end, so two
-//! rules naming the same peer port cannot both be fed. A real limitation rather
-//! than an oversight — what would fix it is a fan-out on the reading side.
 
 use std::collections::BTreeMap;
 use std::mem;
@@ -41,10 +26,6 @@ impl Bridge {
             self.to_port.get(&port)?.index(channel as usize)
         };
 
-        // **What a rule names**, which is one of the far end's offers: it was
-        // published as a port in the patchbay, so it is matched exactly as an
-        // interface is, and what comes back is a global id the engine turns into
-        // a stream.
         let (mut feeding, mut tapping) = {
             let nodes = shared.graph_nodes().lock();
             let ports = shared.graph_ports().lock();
@@ -75,14 +56,7 @@ impl Bridge {
             )
         };
 
-        // **And what this end offered**, which is not a rule at all. An offer
-        // names one of this desk's own ports, so what a stream carries is
-        // settled by the offer itself and there is nothing to match: a peer
-        // sending into it is sending into that port, and this desk's output goes
-        // out of it. See `peer::offering`.
         for (stream, port, accepts) in self.engine.own() {
-            // Channel zero, because a MIDI port is mono: what a message is on is
-            // the message's own channel and no part of how the port is laid out.
             let Some(port) = index(port, 0) else {
                 continue;
             };
@@ -105,10 +79,6 @@ impl Bridge {
 
     /// The streams arriving into this desk's ports.
     fn wire_feeds(&mut self, wanted: Vec<(Stream, PortIndex)>) {
-        // What is no longer wanted, given back rather than dropped: the writing
-        // end is still in the engine's table and still being fed by the link, so
-        // a receiver let go is a stream that can never be read again. See
-        // `Engine::release`.
         let standing = mem::take(&mut self.feeds);
 
         for (port, feed) in standing {
@@ -121,10 +91,6 @@ impl Bridge {
             self.engine.release(feed.at(), feed.into_receiver());
         }
 
-        // And what is newly wanted. A stream nothing can be claimed for is one
-        // somebody else is already reading, or one whose offer has not arrived
-        // yet — the second fixes itself, because publishing the port is what
-        // dirties this pass.
         for (at, port) in wanted {
             if self.feeds.iter().any(|(p, f)| *p == port && f.at() == at) {
                 continue;
@@ -137,8 +103,6 @@ impl Bridge {
 
             tracing::debug!(?port, ?at, "A link's stream now feeds a port");
 
-            // What it carries was settled when it was offered, so this reads it
-            // rather than deciding it; see `Engine::frames_of`.
             self.feeds.push((
                 port,
                 match self.engine.frames_of(at) {
@@ -206,19 +170,12 @@ pub(super) fn wanted_wires<'a>(
         };
 
         for (_, id) in control::matching_ports(nodes, ports, &want.rule, want.direction) {
-            // Everything the daemon knows about is the graph reconciler's, and
-            // it is standing right beside this one matching the same rule
-            // against its own snapshot. This pass takes only what it could not
-            // possibly have seen.
             if !crate::network::is_remote(id) {
                 continue;
             }
 
             let pair = (id, port);
 
-            // A rule that fans out onto two of one peer's ports names this desk
-            // port twice, and one port takes one feed: the same "one reader"
-            // this module is about, seen from the other side.
             if !wanted.contains(&pair) {
                 wanted.push(pair);
             }
@@ -353,7 +310,6 @@ mod tests {
         let mut out = want("node.name ~ \"^peer\\\\.\"", 3);
         out.direction = Direction::Output;
 
-        // Nothing feeds this desk...
         assert!(
             wanted_wires(
                 &nodes,
@@ -365,7 +321,6 @@ mod tests {
             .is_empty()
         );
 
-        // ...and what leaves it is the stream the far end said it would take.
         assert_eq!(
             wanted_wires(&nodes, &ports, [out].iter(), index, Direction::Output),
             [(
@@ -400,8 +355,6 @@ mod tests {
         let desired = [want("node.name ~ \"^peer\\\\.\"", 3)];
         let wanted = wanted_wires(&nodes, &ports, desired.iter(), index, Direction::Input);
 
-        // Both are named, because both match — and the one reader per stream is
-        // what the claim settles. What must not happen is the same pair twice.
         assert_eq!(wanted.len(), 2);
         assert_ne!(wanted[0].0, wanted[1].0);
     }

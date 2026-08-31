@@ -1,20 +1,4 @@
 //! What a control port heard this cycle, waiting for the pass that can act on it.
-//!
-//! What arrives on a control port does not go anywhere in the mix — it moves a
-//! fader, arms a learn, presses a mute — so it is copied by the cycle and handed
-//! to the control plane, and no route carries it.
-//!
-//! One ear per control port, not one shared ear every controller feeds: a mapping
-//! names the port it listens to, and two controllers sending controller 7 on
-//! channel 1 is the ordinary case. The port is the attribution.
-//!
-//! The ear owns no port. A control port is a port of the desk — a row, a name, a
-//! rule, a strip and a place in the routing matrix — read exactly as every other
-//! MIDI channel is, so what is left here is only the buffering.
-//!
-//! Buffered because the cycle may not lock anything and everything worth doing
-//! with a control message needs the model. The cycle copies, and the pass between
-//! cycles drains: one thread, a wakeup apart.
 
 use std::time::Instant;
 
@@ -64,10 +48,6 @@ impl Ear {
     pub(crate) fn begin(&mut self) {
         self.events.begin();
 
-        // Dropped with the messages it was timing. A stamp kept across a cycle
-        // whose events were thrown away would be measured against a message
-        // nobody is going to act on, and would report a delay that never
-        // happened to anybody.
         self.heard_at = None;
     }
 
@@ -85,9 +65,6 @@ impl Ear {
     pub(crate) fn drain(&mut self, sink: &mut dyn FnMut(PortId, &[u8])) {
         let port = self.port;
 
-        // **How long the oldest message waited between the cycle that heard it
-        // and this pass.** The second of MIDI's two hops, and the only one
-        // anything downstream can shorten; see [`LATENCY_TARGET`].
         if let Some(heard_at) = self.heard_at.take() {
             tracing::debug!(
                 target: LATENCY_TARGET,
@@ -98,13 +75,6 @@ impl Ear {
         }
 
         for event in self.events.iter() {
-            // **What arrived, before anything decides what to make of it.**
-            // Finding out whether a controller is heard at all took building a
-            // second livemix with this line in it: every other reading — an
-            // active link, a negotiated format, a device in the right role —
-            // was true while nothing was arriving. At `trace` it costs nothing
-            // until somebody asks, and it is the one question worth being able
-            // to ask without a rebuild.
             tracing::trace!(kind = event.kind, data = ?event.data, "heard");
 
             if event.kind != super::notes::MIDI_1_0 {

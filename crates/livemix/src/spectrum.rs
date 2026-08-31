@@ -154,8 +154,6 @@ impl Coeffs {
         let alpha = sin / (2.0 * q);
         let a0 = 1.0 + alpha;
 
-        // RBJ constant-peak-gain band pass. A sinusoid at the geometric centre
-        // reads at unity after the filter and envelope have settled.
         Self {
             b0: alpha / a0,
             b1: 0.0,
@@ -271,16 +269,12 @@ impl FilterState {
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
             if std::arch::is_x86_feature_detected!("avx2") {
-                // SAFETY: The feature check guards the AVX2 implementation and
-                // every coefficient/state array has `BINS` lanes.
                 unsafe {
                     self.process_rest_avx2(coeffs, sample, end);
                 }
                 return;
             }
 
-            // SSE2 is part of the x86-64 baseline. On 32-bit x86, dispatch only
-            // when the host advertises it.
             #[cfg(target_arch = "x86_64")]
             unsafe {
                 self.process_rest_sse(coeffs, sample, end);
@@ -298,7 +292,6 @@ impl FilterState {
 
         #[cfg(target_arch = "aarch64")]
         unsafe {
-            // Advanced SIMD is mandatory in AArch64.
             self.process_rest_neon(coeffs, sample, end);
             return;
         }
@@ -320,8 +313,6 @@ impl FilterState {
         let power = &mut self.power[1..end];
 
         for index in start.saturating_sub(1)..z1.len() {
-            // Transposed direct-form II keeps two history values and is well
-            // behaved for the high-Q filters at the bottom of the analyzer.
             let output = b0[index] * sample + z1[index];
             z1[index] = b1[index] * sample - a1[index] * output + z2[index];
             z2[index] = b2[index] * sample - a2[index] * output;
@@ -344,7 +335,6 @@ impl FilterState {
         let mut index = 1;
 
         while index + 8 <= end {
-            // SAFETY: `index..index + 8` is within every `BINS`-element array.
             unsafe {
                 let b0 = simd::_mm256_loadu_ps(coeffs.b0.as_ptr().add(index));
                 let b1 = simd::_mm256_loadu_ps(coeffs.b1.as_ptr().add(index));
@@ -399,7 +389,6 @@ impl FilterState {
         let mut index = 1;
 
         while index + 8 <= end {
-            // SAFETY: `index..index + 8` is within every `BINS`-element array.
             unsafe {
                 let b0 = simd::_mm256_loadu_ps(coeffs.b0.as_ptr().add(index));
                 let b1 = simd::_mm256_loadu_ps(coeffs.b1.as_ptr().add(index));
@@ -532,8 +521,6 @@ fn magnitude(power: f32) -> f32 {
 /// Per-channel fractional-octave analyzer state.
 #[derive(Clone, Default)]
 pub(crate) struct SpectrumRing {
-    // Allocated on the control plane only for targets whose analyzer is enabled
-    // or requested. Padding cells in the sparse routing matrices stay tiny.
     filters: Option<Box<FilterState>>,
     dc: DcBlocker,
     rate: u32,
@@ -567,11 +554,6 @@ impl SpectrumRing {
         self.bands = bands;
         self.since_hop = 0;
         self.dc = DcBlocker::with_coefficient(config.coeffs.dc_r);
-        // Production callers reserve on the control plane. Keeping this
-        // fallback makes the standalone DSP type robust and keeps unit tests
-        // ergonomic. The slow path is kept out of the callback's instruction
-        // body; reaching it in production means the reserve invariant was
-        // violated.
         if self.filters.is_none() {
             self.reserve_missing();
         }
@@ -848,8 +830,6 @@ impl SpectrumRing {
                 .power
                 .iter()
                 .take(self.bands)
-                // `max` preserves the old treatment of a negative or NaN
-                // envelope as zero while avoiding a square root per band.
                 .all(|power| power.max(0.0) < SILENCE_POWER)
         })
     }
@@ -901,7 +881,6 @@ impl SpectrumEngine {
             mags: Box::new([0.0; MAX_CHANNELS * BINS]),
             views: BTreeMap::new(),
             bands: api::DEFAULT_SPECTRUM_BANDS,
-            // Allocate the fixed-capacity bank before processing begins.
             coeffs: Arc::new(CoeffBank::default()),
             coeff_rate: 0,
             coeff_bands: 0,
@@ -911,10 +890,6 @@ impl SpectrumEngine {
 
     pub(crate) fn config(&mut self, rate: u32) -> SpectrumConfig {
         if self.coeff_rate != rate || self.coeff_bands != self.bands {
-            // In production the previous per-cycle config has been dropped, so
-            // this mutates the preallocated Arc in place. `make_mut` also keeps
-            // the type robust for tests that intentionally retain an old
-            // configuration while asking for a new one.
             let coeffs = Arc::make_mut(&mut self.coeffs);
             coeffs.clear();
             let rate_f32 = rate.max(1) as f32;
@@ -1204,8 +1179,6 @@ mod tests {
         let config = engine.config(RATE);
         let mut ring = SpectrumRing::default();
 
-        // A steady offset is not audio at any level, and the first band is the
-        // only one whose filter would otherwise pass it.
         ring.push(&vec![0.25; RATE as usize], &config);
         assert!(ring.take_ready());
         engine.analyze(&ring, 0);
@@ -1221,17 +1194,11 @@ mod tests {
 
     #[test]
     fn the_first_band_still_hears_what_belongs_to_it() {
-        // The DC blocker sits far enough below the band that content inside it
-        // is essentially untouched.
         let mut engine = SpectrumEngine::new();
         let config = engine.config(RATE);
         let mut ring = SpectrumRing::default();
         let samples = tone(10.0, RATE as usize);
 
-        // A band this low ripples within each cycle, because its envelope is far
-        // shorter than a 10 Hz period. What a single frame reads therefore
-        // depends on where in the cycle it lands; the peak across the run is
-        // what says whether the tone reached the band at all.
         let mut best = 0.0f32;
 
         for chunk in samples.chunks(HOP) {
@@ -1258,9 +1225,6 @@ mod tests {
         ring.push(&tone(1_000.0, RATE as usize), &config);
         assert!(!ring.is_silent(), "a tone is not silent");
 
-        // Comfortably longer than the slowest envelope holding any of the
-        // tone's energy takes to run out, which is what a target that goes
-        // quiet is left doing.
         for _ in 0..4 {
             ring.push_silence(RATE as usize, &config);
         }
@@ -1288,9 +1252,6 @@ mod tests {
         let mut engine = SpectrumEngine::new();
         engine.bands = api::MAX_SPECTRUM_BANDS;
         let mut config = engine.config(RATE);
-        // Also exercises normalization inside the ring rather than relying on
-        // the control-plane boundary to have clamped it first. The shared bank
-        // itself contains every supported coefficient.
         config.bands = usize::MAX;
         let last = api::MAX_SPECTRUM_BANDS - 1;
         let range = api::spectrum_band(last, api::MAX_SPECTRUM_BANDS, RATE);
@@ -1324,9 +1285,6 @@ mod tests {
         engine.bands = api::MIN_SPECTRUM_BANDS;
         let reconfigured = engine.config(96_000);
 
-        // Configuration is deliberately lazy at the push boundary. An empty
-        // push changes no hop accounting but must still rebuild and clear the
-        // bank before any audio at the new layout arrives.
         ring.push(&[], &reconfigured);
 
         assert_eq!(ring.rate, reconfigured.rate);
@@ -1414,20 +1372,11 @@ mod tests {
             Some(Value::i64(api::MAX_SPECTRUM_BANDS as i64))
         );
 
-        // A field name nothing answers to is now rejected by the key parser, so
-        // it never reaches here at all.
         assert!("nonesuch".parse::<ConfigKey>().is_err());
 
-        // A field that exists but is not one of the analyzer's does reach here,
-        // and is refused.
         let other = "gain".parse::<ConfigKey>().unwrap();
         assert_eq!(normalize_setting(&other, &Value::i64(64)), None);
 
-        // **A number is a number.** This used to refuse a real outright, on the
-        // argument that a band count is discrete — a rule the storage can no
-        // longer keep, since JSON cannot tell `64` from `64.0`. So a real reads
-        // as the integer it names, which is musli's own rule for reading a
-        // number as one.
         assert_eq!(
             normalize_setting(&key, &Value::f64(64.0)),
             Some(Value::i64(64))

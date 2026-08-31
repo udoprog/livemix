@@ -47,24 +47,14 @@ impl Sidechains {
                 continue;
             };
 
-            // A source that is gone, or not fed this cycle, delivers silence rather
-            // than nothing: falling back to the plugin's own input would make a
-            // broken link behave like no link at all, opening a gate on the
-            // programme it is sitting on. Silence keeps the gate shut.
             let Some(source) = inputs.iter().find(|d| d.id == link.port && d.active) else {
                 scratch.begin(1, duration);
                 continue;
             };
 
-            // A detector reads at the source's own width: it is looking at a
-            // level, so there is no destination layout to fold onto except the
-            // one the copy is being made at.
             let count = source.channels.len().min(MAX_CHANNELS);
             let delivery = link.channels.resolve(count, count);
 
-            // The fader still has to be folded in for a tap between the fader
-            // and the post-fader chain, which is the one point that is never
-            // written anywhere; `source_ramp` is what says so.
             let (start, end) = source.source_ramp(link.insertion);
 
             scratch.begin(count, duration);

@@ -265,9 +265,6 @@ impl PeakWriter {
         let level = self.peaks.levels.first_mut().expect("the finest level");
 
         for channel in 0..channels {
-            // A bucket that took no samples is silence rather than infinity,
-            // which is what a `points` attribute built from it would otherwise
-            // become; see `plugin_curve::bounded`.
             let (min, max) = if self.frames == 0 {
                 (0.0, 0.0)
             } else {
@@ -311,10 +308,6 @@ impl PeakWriter {
         level.min.truncate(pairs * channels);
         level.max.truncate(pairs * channels);
 
-        // Saturating, which at this bucket size is a take longer than anything
-        // that can be recorded: what it would mean is a summary that stops
-        // getting coarser and starts growing again, which is the safe way round
-        // to be wrong.
         self.peaks.bucket = self.peaks.bucket.saturating_mul(2);
     }
 
@@ -350,16 +343,6 @@ impl PeakWriter {
 
 /// **Whether a stem is one livemix wrote**, which is the shape [`stem`] makes:
 /// a sortable stamp, a dash, and the recording's own identifier.
-///
-/// **What the reaping pass is allowed to touch.** It went by extension alone,
-/// so pointing the tracks directory at a folder that already held audio — a
-/// bounce folder, somebody's samples — made every `.wav` in it something the
-/// pass would collect on the next stop of record. Nothing names those files
-/// because nothing here ever wrote them, which is exactly the test the pass was
-/// applying.
-///
-/// A file livemix wrote and then lost the row for still matches, which is the
-/// case the pass is *for*.
 pub(crate) fn is_livemix_stem(stem: &str) -> bool {
     let Some((stamp, id)) = stem.split_once('-') else {
         return false;
@@ -367,7 +350,6 @@ pub(crate) fn is_livemix_stem(stem: &str) -> bool {
 
     let stamp = stamp.as_bytes();
 
-    // `YYYYMMDDThhmmss`, and nothing else of that length would parse as one.
     if stamp.len() != 15 || stamp[8] != b'T' {
         return false;
     }
@@ -385,9 +367,6 @@ pub(crate) fn is_livemix_stem(stem: &str) -> bool {
 
 /// The stem a recording started at `started` is written under.
 pub(crate) fn stem(started: u64, id: RecordingId) -> String {
-    // Written out rather than reached for a date library, because what is wanted
-    // here is a *sortable* stamp and not a rendered date: this string is only
-    // ever compared, and it is read by a person looking at a directory listing.
     let secs = started / 1000;
     let days = secs / 86_400;
     let time = secs % 86_400;
@@ -500,9 +479,6 @@ pub(crate) fn read_frames(
             read = n + 1;
         }
     } else {
-        // One `i32` whatever the width: hound reads the header's bit depth and
-        // sign-extends, so sixteen, twenty-four and thirty-two bits are one path
-        // and only the divisor differs.
         let scale = format.scale();
 
         for (n, sample) in reader.samples::<i32>().take(out.len()).enumerate() {
@@ -554,17 +530,12 @@ fn fold_block(from: &[f32], out: &mut [f32], width: usize, channels: usize) {
         };
 
         if width >= channels {
-            // Narrowing: every source channel lands on one destination, which
-            // for the ordinary stereo-into-mono case is both summed into one.
             into.fill(0.0);
 
             for (index, sample) in from.iter().enumerate() {
                 into[index % channels] += *sample;
             }
         } else {
-            // Widening: each destination takes the source channel that comes
-            // round to it, which for mono into stereo is the one channel on both
-            // sides.
             for (index, sample) in into.iter_mut().enumerate() {
                 *sample = from[index % width];
             }
@@ -585,9 +556,6 @@ pub(crate) fn rebuild_peaks(
     let mut block = [0.0f32; 4096];
     let mut n = 0;
 
-    // The same two paths [`read_frames`] takes, and for the same reason: a
-    // summary rebuilt from an integer file read as float is noise drawn as a
-    // waveform, which looks like a take that was recorded badly.
     let scale = format.scale();
 
     let mut fold = |sample: Result<f32>, peaks: &mut PeakWriter, n: &mut usize| -> Result<()> {
@@ -613,9 +581,6 @@ pub(crate) fn rebuild_peaks(
         }
     }
 
-    // Whole frames only: a file truncated mid-frame has a tail that cannot be
-    // read as one, and a partial frame folded in would put every channel of the
-    // last bucket on the wrong one.
     let whole = n - (n % usize::from(channels.max(1)));
     peaks.push(&block[..whole]);
 
@@ -641,9 +606,6 @@ pub(crate) fn load_peaks(
         Ok(bytes) => match Peaks::from_storage(&bytes) {
             Ok(peaks) => return Ok(peaks),
             Err(error) => {
-                // Logged rather than fatal, and rebuilt below: a summary is
-                // something livemix worked out, so one it cannot read is one to
-                // work out again.
                 tracing::warn!(?path, ?error, "Rebuilding an unreadable waveform summary");
             }
         },
@@ -655,7 +617,6 @@ pub(crate) fn load_peaks(
 
     let peaks = rebuild_peaks(storage, &directory.join(file), format)?;
 
-    // Written back, so the rebuild happens once rather than on every look.
     if let Ok(bytes) = peaks.to_storage()
         && let Err(error) = storage.write(&path, &bytes)
     {
@@ -693,21 +654,16 @@ mod tests {
     /// **A take that does not fit is folded, not restrided.**
     #[test]
     fn a_take_is_folded_into_the_width_it_is_played_at() {
-        // Two frames of stereo, summed into one channel each.
         let from = [1.0f32, 2.0, 3.0, 4.0];
         let mut out = [0.0f32; 2];
         super::fold_block(&from, &mut out, 2, 1);
         assert_eq!(out, [3.0, 7.0], "both channels land on the one there is");
 
-        // And the other way: one channel on both sides rather than one side.
         let from = [1.0f32, 2.0];
         let mut out = [0.0f32; 4];
         super::fold_block(&from, &mut out, 1, 2);
         assert_eq!(out, [1.0, 1.0, 2.0, 2.0]);
 
-        // A width that divides unevenly still lands every source channel
-        // somewhere and leaves no destination unwritten, which is the whole of
-        // what the fold owes a layout nobody planned for.
         let from = [1.0f32, 2.0, 3.0];
         let mut out = [0.0f32; 2];
         super::fold_block(&from, &mut out, 3, 2);
@@ -718,8 +674,6 @@ mod tests {
     fn a_stem_sorts_by_when_the_take_started() {
         let id = RecordingId::new(1);
 
-        // One second apart, and one day apart. Both have to sort the right way
-        // as plain text, which is the whole reason the stamp leads.
         let a = stem(1_755_267_785_000, id);
         let b = stem(1_755_267_786_000, id);
         let c = stem(1_755_354_185_000, id);
@@ -738,7 +692,6 @@ mod tests {
 
     #[test]
     fn the_date_is_the_one_the_epoch_says() {
-        // 1970-01-01, and a leap day.
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(19_782), (2024, 2, 29));
     }
@@ -755,8 +708,6 @@ mod tests {
         assert_eq!(peaks.levels[0].min, vec![-1.0, 0.1]);
         assert_eq!(peaks.levels[0].max, vec![0.75, 0.4]);
 
-        // And the level above it is the two of them merged, which is what makes
-        // a coarser drawing the same shape rather than a different answer.
         assert_eq!(peaks.len_at(1), 1);
         assert_eq!(peaks.levels[1].min, vec![-1.0]);
         assert_eq!(peaks.levels[1].max, vec![0.75]);
@@ -783,8 +734,6 @@ mod tests {
         assert_eq!(min, [-1.0]);
         assert_eq!(max, [0.5]);
 
-        // It does survive to the file, though: `finish` closes whatever is in
-        // progress, so a take that stopped mid-bucket keeps its last column.
         writer.push(&[0.75]);
         let peaks = writer.finish();
         assert_eq!(peaks.len_at(0), 2);
@@ -805,8 +754,6 @@ mod tests {
         assert_eq!(min, [0.2, 0.3]);
         assert_eq!(max, [0.2, 0.3]);
 
-        // Past the end is whatever is there rather than an error: a take being
-        // recorded is asked about a moment after it grew.
         let (min, _) = peaks.slice(0, 3, 99);
         assert_eq!(min, [0.4]);
 
@@ -821,7 +768,6 @@ mod tests {
         let mut writer = PeakWriter::new(2);
         writer.peaks.bucket = 2;
 
-        // L: 1.0, 0.5   R: -0.25, -1.0
         writer.push(&[1.0, -0.25, 0.5, -1.0]);
         let peaks = writer.finish();
 
@@ -836,7 +782,6 @@ mod tests {
         let mut writer = PeakWriter::new(1);
         writer.peaks.bucket = 1;
 
-        // A spike in the middle, which every level has to keep.
         writer.push(&[0.1, -0.2, 1.0, 0.05, -0.3, 0.4, 0.2, -0.9]);
         let peaks = writer.finish();
 
@@ -845,7 +790,6 @@ mod tests {
         assert_eq!(peaks.len_at(2), 2);
         assert_eq!(peaks.len_at(3), 1);
 
-        // Every level reaches both extremes of the whole take.
         for level in 0..peaks.levels() {
             let (min, max) = peaks.slice(level, 0, usize::MAX);
 
@@ -862,10 +806,6 @@ mod tests {
             );
         }
 
-        // Every level exists, even past the point where there is one bucket
-        // left: a client works out which level its request lands on and counts
-        // its window in that level's buckets, so a pyramid that stopped early
-        // would answer in a unit nobody asked in. See `Peaks::build_levels`.
         assert_eq!(peaks.levels(), PEAK_LEVELS);
         assert_eq!(peaks.len_at(PEAK_LEVELS - 1), 1);
     }
@@ -878,7 +818,6 @@ mod tests {
         let mut writer = PeakWriter::new(1);
         writer.peaks.bucket = 1;
 
-        // Three fine buckets: one complete pair at level one, and a leftover.
         writer.push(&[0.1, 1.0, -0.5]);
 
         let live = &writer.peaks;
@@ -887,13 +826,9 @@ mod tests {
         assert_eq!(min, [0.1], "the closed pair, and not the odd one after it");
         assert_eq!(max, [1.0]);
 
-        // And from where a client left off, which is what makes watching a take
-        // grow cost a tail rather than a copy.
         let (min, _) = live.fold_from(1, 1, usize::MAX);
         assert!(min.is_empty());
 
-        // Finished, the odd bucket becomes a coarse bucket of its own — the very
-        // tail the next ask brings back.
         let peaks = writer.finish();
         assert_eq!(peaks.len_at(1), 2);
         assert_eq!(peaks.levels[1].min, vec![0.1, -0.5]);
@@ -908,8 +843,6 @@ mod tests {
         let mut writer = PeakWriter::new(1);
         writer.peaks.bucket = 1;
 
-        // Enough to cross the threshold twice, with a spike near the start that
-        // every coarsening has to keep.
         let mut block = vec![0.0f32; LIVE_MAX_BUCKETS * 2 + 16];
         block[3] = 1.0;
         block[4] = -1.0;
@@ -921,8 +854,6 @@ mod tests {
             writer.closed()
         );
 
-        // Coarser by exactly the factor it shrank by, so the summary still
-        // covers the same audio.
         let (bucket, _) = writer.shape();
         assert!(bucket > 1, "the bucket did not grow with the take");
         assert!(
@@ -930,8 +861,6 @@ mod tests {
             "the summary no longer reaches the end of the take"
         );
 
-        // And the loudest moment survives every halving, which is the whole
-        // claim a peak summary makes.
         let (min, max) = writer.since(0);
         assert_eq!(max.iter().copied().fold(f32::NEG_INFINITY, f32::max), 1.0);
         assert_eq!(min.iter().copied().fold(f32::INFINITY, f32::min), -1.0);
@@ -950,10 +879,8 @@ mod tests {
         assert_eq!(level_for(64, 128), 1);
         assert_eq!(level_for(64, 4096), 6);
 
-        // Bounded by what there is rather than running off the top.
         assert_eq!(level_for(64, u32::MAX), PEAK_LEVELS - 1);
 
-        // The same rule both ends of the wire speak; see `api::peak_level`.
         for want in [1u32, 63, 64, 65, 1_000, 100_000, u32::MAX] {
             assert_eq!(
                 level_for(api::PEAK_BUCKET, want),

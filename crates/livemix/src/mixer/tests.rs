@@ -224,8 +224,6 @@ fn a_fader_ramp_starts_at_the_previous_blocks_gain() {
     rig.cycle().expect("settled at unity");
     assert_eq!(rig.published(0, 0)[0], 1.0);
 
-    // One cycle into a move towards silence: the block opens exactly where the
-    // last one closed, and is on its way down by the end.
     rig.set_gain(Target::Input(0), 0.0);
     rig.cycle().expect("cycle");
 
@@ -389,8 +387,6 @@ fn a_flip_ramps_through_zero_rather_than_stepping() {
     rig.set_polarity(Target::Input(0), 0, true);
     rig.cycle().expect("cycle");
 
-    // Still positive and already falling: one block is nowhere near the whole
-    // journey, and nothing has jumped to the other side of zero.
     let first = rig.published(0, 0).to_vec();
     let last = *first.last().expect("a block");
     assert!(last < 1.0, "the flip should have started: {last}");
@@ -465,7 +461,6 @@ fn a_source_that_has_not_started_is_inactive_not_an_xrun() {
     rig.transport.inactive(port, 0);
     rig.cycle().expect("cycle");
 
-    // Silence either way; what differs is which counter says so.
     assert_eq!(rig.published(0, 0), &vec![0.0f32; 64][..]);
     assert_eq!(rig.mixer.window.input_xruns, 0);
     assert_eq!(rig.mixer.window.input_inactive, 1);
@@ -615,8 +610,6 @@ fn an_unlinked_output_is_still_mixed_into() {
 
     let out = rig.output_port(0, 0);
     assert_eq!(rig.transport.publishes(out), 0);
-    // Nobody is re-reading a stale block, so sitting the publish out is idle
-    // rather than unhealthy.
     assert_eq!(rig.mixer.window.output_inactive, 0);
     assert_eq!(rig.mixer.window.output_xruns, 0);
 }
@@ -685,14 +678,10 @@ fn a_tap_keeps_an_unlinked_output_in_the_cycle() {
         .send(0, 0)
         .build();
 
-    // Output 1 is fed by nothing at all except the tap below, and nobody outside
-    // reads it either.
     rig.unlink(1);
     rig.cycle().expect("cycle");
     assert!(!rig.walked(1));
 
-    // Fully wet, so the tap of the dry output is plainly the tap rather than
-    // whatever the main path happens to carry.
     rig.tap_builtin(
         Target::Input(0),
         PluginKind::Reverb,
@@ -833,14 +822,12 @@ fn an_analyzed_target_publishes_a_spectrum() {
         .analyze(Target::Input(0))
         .build();
 
-    // A tone rather than a ramp, so the bank has something with energy in it.
     let block: Vec<f32> = (0..128)
         .map(|i| (i as f32 * core::f32::consts::TAU / 48.0).sin() * 0.5)
         .collect();
 
     rig.feed(0, &block);
 
-    // The hop is 1024 samples; run comfortably past it.
     for _ in 0..32 {
         rig.cycle().expect("cycle");
     }
@@ -968,8 +955,6 @@ fn bypassing_a_plugin_crosses_rather_than_steps() {
             .compressor_with_makeup(Target::Input(0), Insertion::PostFader, makeup_db)
             .build();
 
-        // A constant input, so every step in the output is the plugin's doing
-        // rather than the signal's.
         rig.feed(0, &vec![0.5f32; 64]);
         settle(&mut rig);
 
@@ -978,8 +963,6 @@ fn bypassing_a_plugin_crosses_rather_than_steps() {
         rig.cycle().expect("cycle");
         let crossing = rig.published(0, 0).to_vec();
 
-        // Nothing jumps at the boundary, and nothing jumps inside the block
-        // either: the whole transition is a ramp.
         let boundary = (crossing[0] - engaged[63]).abs();
         assert!(
             boundary <= 1e-3,
@@ -995,8 +978,6 @@ fn bypassing_a_plugin_crosses_rather_than_steps() {
             "makeup {makeup_db}: bypass stepped {largest} within the block"
         );
 
-        // And it does finish: once the fade has landed the signal is the one
-        // that arrived, untouched.
         settle(&mut rig);
         for (index, sample) in rig.published(0, 0).iter().enumerate() {
             assert!(
@@ -1059,7 +1040,6 @@ fn a_solo_reaches_the_monitor_and_leaves_the_mix_alone() {
         .send(0, 1)
         .build();
 
-    // The second output is where the cue is heard; the first carries the mix.
     rig.set_monitor(1, true);
 
     let a = vec![0.25f32; 64];
@@ -1067,7 +1047,6 @@ fn a_solo_reaches_the_monitor_and_leaves_the_mix_alone() {
     rig.feed(0, &a);
     rig.feed(1, &b);
 
-    // Nothing soloed: both outputs carry the same bus mix.
     rig.cycle().expect("cycle");
     assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
     assert_eq!(rig.published(1, 0), &vec![0.75f32; 64][..]);
@@ -1075,8 +1054,6 @@ fn a_solo_reaches_the_monitor_and_leaves_the_mix_alone() {
     rig.set_solo(Target::Input(0), 1.0, true);
     settle(&mut rig);
 
-    // The mix is untouched (the soloed input is still feeding the bus), and
-    // the monitor has stopped carrying it and carries the cue instead.
     assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
     assert_eq!(rig.published(1, 0), &a[..]);
 }
@@ -1178,8 +1155,6 @@ fn releasing_the_last_solo_gives_the_monitor_its_mix_back() {
     settle(&mut rig);
     assert_eq!(rig.published(0, 0), &vec![0.125f32; 64][..]);
 
-    // With the solo released the fader is what is being heard, so moving it
-    // moves the output, which it would not if the cue were still in circuit.
     rig.set_gain(Target::Input(0), 1.0);
     settle(&mut rig);
     assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
@@ -1210,7 +1185,6 @@ fn a_dca_scales_the_fader_it_rides() {
 
     assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
 
-    // The bus fader has not moved; the DCA has.
     dca.store(State::default());
     settle(&mut rig);
     assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
@@ -1290,7 +1264,6 @@ fn soloing_a_dca_solos_what_it_rides() {
     rig.feed(0, &vec![0.25f32; 64]);
     rig.feed(1, &vec![0.5f32; 64]);
 
-    // The DCA rides the first input only, and is soloed rather than moved.
     rig.attach_dca(
         &[Target::Input(0)],
         State {
@@ -1300,7 +1273,6 @@ fn soloing_a_dca_solos_what_it_rides() {
     );
     settle(&mut rig);
 
-    // The mix still holds both; the cue holds only what the DCA rides.
     assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
     assert_eq!(rig.published(1, 0), &vec![0.25f32; 64][..]);
 }
@@ -1347,7 +1319,6 @@ fn a_soloed_monitor_does_not_engage_the_cue() {
     rig.set_solo(Target::Output(0), 1.0, true);
     settle(&mut rig);
 
-    // Still the mix, not a cue of itself and not silence.
     assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
 }
 
@@ -1399,9 +1370,6 @@ fn a_keyed_compressor_ducks_on_the_port_it_is_keyed_off() {
             .collect::<BTreeMap<_, _>>()
     };
 
-    // Input 0 is the programme, input 1 the key. The programme sits well under
-    // a threshold it would never trip on its own, so anything that moves it can
-    // only have come from the other port.
     let build = || {
         Rig::builder()
             .duration(64)
@@ -1425,7 +1393,6 @@ fn a_keyed_compressor_ducks_on_the_port_it_is_keyed_off() {
     let programme = vec![0.02f32; 64];
     let key = vec![0.9f32; 64];
 
-    // Keyed, with the loud source present.
     let mut ducked = build();
     ducked.key_builtin(
         Target::Input(0),
@@ -1438,8 +1405,6 @@ fn a_keyed_compressor_ducks_on_the_port_it_is_keyed_off() {
     ducked.feed(1, &key);
     settle(&mut ducked);
 
-    // The same thing with nothing on the key port. Same plugin, same settings,
-    // so any difference is the sidechain and nothing else.
     let mut open = build();
     open.key_builtin(
         Target::Input(0),
@@ -1462,8 +1427,6 @@ fn a_keyed_compressor_ducks_on_the_port_it_is_keyed_off() {
         "the key did not duck the programme: {with_key} against {without}"
     );
 
-    // And the programme is still audible rather than gated away, which is what
-    // separates a duck from a mute.
     assert!(with_key > 0.0, "the programme was silenced outright");
 }
 
@@ -1488,8 +1451,6 @@ fn a_key_from_a_port_that_never_runs_is_silence() {
             .collect::<BTreeMap<_, _>>()
     };
 
-    // A threshold the programme trips on its own, so internal detection is
-    // plainly visible in the output and cannot be confused with no plugin.
     let config = settings(&[
         ("threshold", -30.0),
         ("ratio", 20.0),
@@ -1513,7 +1474,6 @@ fn a_key_from_a_port_that_never_runs_is_silence() {
     let programme = vec![0.9f32; 64];
     let peak = |block: &[f32]| block.iter().fold(0.0f32, |a, b| a.max(b.abs()));
 
-    // Input 1 exists but is never fed, so the link cannot be resolved.
     let mut keyed = build();
     keyed.key_builtin(
         Target::Input(0),
@@ -1525,8 +1485,6 @@ fn a_key_from_a_port_that_never_runs_is_silence() {
     keyed.feed(0, &programme);
     settle(&mut keyed);
 
-    // The same plugin detecting off its own input, which is what a fallback
-    // would silently turn the above into.
     let mut internal = build();
     internal.attach_builtin(
         Target::Input(0),
@@ -1546,7 +1504,6 @@ fn a_key_from_a_port_that_never_runs_is_silence() {
          {detecting_itself} against {with_dead_key}"
     );
 
-    // The whole assertion: a dead key leaves the programme alone.
     assert!(
         (with_dead_key - 0.9).abs() < 0.01,
         "a key that cannot be resolved still ducked the programme: {with_dead_key}"
@@ -1563,10 +1520,6 @@ fn a_pre_fader_analyzer_survives_a_mute_and_a_post_fader_one_does_not() {
             .collect()
     };
 
-    // The loudest band, rather than whether anything is non-zero: a filter bank
-    // decays exponentially towards its floor, so a tap the mute reached is very
-    // quiet rather than exactly silent, and the two are told apart by how far
-    // below the other one sits.
     let peak = |mags: &[f32], bands: usize| mags.iter().take(bands).fold(0.0f32, |a, b| a.max(*b));
 
     let run = |at: Insertion| {
@@ -1582,9 +1535,6 @@ fn a_pre_fader_analyzer_survives_a_mute_and_a_post_fader_one_does_not() {
         rig.request_tap(Target::Input(0), at);
         rig.feed(0, &tone(128));
 
-        // Muted from the outset, and left long enough for the fade to land and
-        // for a bank that was fed during it to decay back to its floor. A bank
-        // integrates, so a short run measures the fade rather than the mute.
         rig.set_mute(Target::Input(0), 1.0, true);
 
         for _ in 0..400 {
@@ -1620,7 +1570,6 @@ fn a_muted_strip_on_solo_is_heard_on_the_monitor_but_not_in_the_mix() {
         .duration(64)
         .input(Kind::Mono)
         .bus(Kind::Mono)
-        // Output 0 carries the cue, output 1 carries the mix.
         .output(Kind::Mono)
         .output(Kind::Mono)
         .route(0, 0)
@@ -1717,16 +1666,12 @@ fn in_place_silences_what_was_not_soloed() {
     rig.feed(0, &vec![0.25f32; 64]);
     rig.feed(1, &vec![0.5f32; 64]);
 
-    // Both are in the mix while nothing is soloed at all.
     settle(&mut rig);
     assert_eq!(rig.published(0, 0), &vec![0.75f32; 64][..]);
 
     rig.set_solo(Target::Input(0), 1.0, true);
     settle(&mut rig);
 
-    // Only the soloed one survives, and it is still audible, which is the half
-    // of this a dim folded into every stage would have got wrong: the bus and
-    // the output carrying it were not soloed either.
     assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
 }
 
@@ -1757,7 +1702,6 @@ fn a_solo_safe_strip_survives_an_in_place_solo() {
     rig.set_solo_safe(Target::Input(2), 1.0, true);
     settle(&mut rig);
 
-    // The soloed strip and the exempt one; the third is gone.
     assert_eq!(rig.published(0, 0), &vec![0.375f32; 64][..]);
 }
 
@@ -1814,7 +1758,6 @@ fn in_place_leaves_a_monitor_carrying_its_own_mix() {
     rig.set_solo(Target::Input(0), 1.0, true);
     settle(&mut rig);
 
-    // Both outputs carry the same thing: the mix, with the solo already in it.
     assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
     assert_eq!(rig.published(1, 0), &vec![0.25f32; 64][..]);
 }
@@ -1841,7 +1784,6 @@ fn the_cue_level_trims_what_a_monitor_hears() {
     rig.set_solo(Target::Input(0), 1.0, true);
     settle(&mut rig);
 
-    // The mix is untouched; the cue arrives at half.
     assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
     assert_eq!(rig.published(1, 0), &vec![0.25f32; 64][..]);
 }
@@ -1871,7 +1813,6 @@ fn a_dimmed_monitor_keeps_its_mix_under_the_cue() {
     rig.set_solo(Target::Input(0), 1.0, true);
     settle(&mut rig);
 
-    // Half of the 0.75 mix, plus the whole of the 0.25 cue.
     assert_eq!(rig.published(0, 0), &vec![0.625f32; 64][..]);
 }
 
@@ -1905,8 +1846,6 @@ fn a_solo_safe_strip_is_in_the_cue() {
     rig.set_solo_safe(Target::Input(2), 1.0, true);
     settle(&mut rig);
 
-    // The mix still holds all three; the cue holds the soloed one and the safe
-    // one, and not the third.
     assert_eq!(rig.published(0, 0), &vec![0.875f32; 64][..]);
     assert_eq!(rig.published(1, 0), &vec![0.375f32; 64][..]);
 }
@@ -1935,7 +1874,6 @@ fn soloing_a_bus_in_place_keeps_what_feeds_it() {
     rig.set_solo(Target::Bus(0), 1.0, true);
     settle(&mut rig);
 
-    // The first bus and the input feeding it; the second bus's source is gone.
     assert_eq!(rig.published(0, 0), &vec![0.25f32; 64][..]);
 }
 
@@ -1971,8 +1909,6 @@ fn soloing_a_send_cuts_the_other_sends_from_the_same_source() {
     );
     settle(&mut rig);
 
-    // Through the bus it was soloed into, untouched; through the other, dimmed
-    // exactly once.
     assert_eq!(rig.published(0, 0), &vec![0.5f32; 64][..]);
     assert_eq!(rig.published(1, 0), &vec![0.25f32; 64][..]);
 }
@@ -1999,8 +1935,6 @@ fn plugin_settings(
 fn a_tapped_plugin_output_reaches_the_port_it_names() {
     use api::PluginKind;
 
-    // Output 0 carries the ordinary path, so it says whether the strip is still
-    // working; output 1 is fed by nothing at all except the tap.
     let build = || {
         Rig::builder()
             .duration(64)
@@ -2015,8 +1949,6 @@ fn a_tapped_plugin_output_reaches_the_port_it_names() {
 
     let programme = ramp_block(64);
 
-    // Fully wet, so the main output is plainly not the dry one and a tap that
-    // quietly delivered the wrong signal could not pass.
     let config = plugin_settings(&[("mix", 100.0)]);
 
     let mut tapped = build();
@@ -2032,9 +1964,6 @@ fn a_tapped_plugin_output_reaches_the_port_it_names() {
 
     assert_eq!(tapped.published(1, 0), &programme[..]);
 
-    // The same plugin with nothing tapped. The output it was reaching is silent,
-    // which is what says the delivery is the routing's doing and not something
-    // every reverb does.
     let mut untapped = build();
     untapped.tap_builtin(
         Target::Input(0),
@@ -2064,8 +1993,6 @@ fn an_effects_outputs_read_what_they_are_producing() {
         .send(0, 0)
         .build();
 
-    // Fully wet, and the dry output tapped: two of the three are rendered, and
-    // the third is not asked for by anything.
     rig.tap_builtin(
         Target::Input(0),
         PluginKind::Reverb,
@@ -2077,23 +2004,17 @@ fn an_effects_outputs_read_what_they_are_producing() {
     rig.feed(0, &ramp_block(64));
     settle(&mut rig);
 
-    // The main output is the block the plugin processed in place, so it reads
-    // whatever the reverb is handing the chain.
     assert!(
         rig.plugin_meter(dsp::OUTPUT_MAIN as u8).left > 0.0,
         "an effect's main output read nothing while it was processing"
     );
 
-    // And the dry, which is rendered because it is tapped, reads the signal as
-    // it arrived — the ramp's own peak.
     assert!(
         (rig.plugin_meter(dsp::OUTPUT_DRY as u8).left - 1.0).abs() < 0.01,
         "the dry output read {} rather than the block it was handed",
         rig.plugin_meter(dsp::OUTPUT_DRY as u8).left
     );
 
-    // The wet is neither carried on with nor tapped, so nothing renders it and
-    // there is nothing for it to be reading.
     assert_eq!(rig.plugin_meter(dsp::OUTPUT_WET as u8).left, 0.0);
 }
 
@@ -2111,8 +2032,6 @@ fn a_watched_output_reads_without_being_routed() {
         .send(0, 0)
         .build();
 
-    // Fully wet, main output carried on, nothing tapped: neither the dry nor
-    // the wet is asked for by anything in the mix.
     rig.tap_builtin(
         Target::Input(0),
         PluginKind::Reverb,
@@ -2127,8 +2046,6 @@ fn a_watched_output_reads_without_being_routed() {
     assert_eq!(rig.plugin_meter(dsp::OUTPUT_DRY as u8).left, 0.0);
     assert_eq!(rig.plugin_meter(dsp::OUTPUT_WET as u8).left, 0.0);
 
-    // Watched, both are rendered: the dry reads the block as it arrived, and
-    // the wet reads the reverberation it is producing.
     rig.watch_attached_outputs(true);
     rig.feed(0, &ramp_block(64));
     settle(&mut rig);
@@ -2143,9 +2060,6 @@ fn a_watched_output_reads_without_being_routed() {
         "a watched wet output read nothing while the reverb was producing"
     );
 
-    // And the ask ends with the view: nothing renders the outputs any more, so
-    // the meters run down instead of holding a reading of a signal that is
-    // still being produced but no longer being watched.
     rig.watch_attached_outputs(false);
 
     let held = rig.plugin_meter(dsp::OUTPUT_DRY as u8).left;
@@ -2164,8 +2078,6 @@ fn a_watched_output_reads_without_being_routed() {
 fn a_slot_out_of_the_chain_leaves_the_strip_alone_and_still_delivers() {
     use api::PluginKind;
 
-    // Output 0 carries the ordinary path, so it says what the strip came out
-    // with; output 1 is fed by nothing except the tap.
     let build = || {
         Rig::builder()
             .duration(64)
@@ -2192,14 +2104,10 @@ fn a_slot_out_of_the_chain_leaves_the_strip_alone_and_still_delivers() {
     sent.feed(0, &programme);
     settle(&mut sent);
 
-    // The strip carries what it was carrying, exactly.
     assert_eq!(sent.published(0, 0), &programme[..]);
 
-    // And the plugin ran: what it was tapped for is still delivered.
     assert_eq!(sent.published(1, 0), &programme[..]);
 
-    // The same plugin *in* the chain, which is the contrast that says the first
-    // assertion is about this setting and not about a reverb that does nothing.
     let mut inserted = build();
     inserted.tap_builtin(
         Target::Input(0),
@@ -2281,8 +2189,6 @@ fn a_tap_of_the_main_output_is_taken_ahead_of_the_strip_fader() {
         .send(0, 0)
         .build();
 
-    // Fully dry, so the plugin's main output is the block it was handed and the
-    // assertion is exact.
     rig.tap_builtin(
         Target::Input(0),
         PluginKind::Reverb,
@@ -2303,7 +2209,6 @@ fn a_tap_of_the_main_output_is_taken_ahead_of_the_strip_fader() {
     );
     settle(&mut rig);
 
-    // The mix is gone, and the direct out is exactly what the plugin produced.
     assert_eq!(rig.published(0, 0), &vec![0.0f32; 64][..]);
     assert_eq!(rig.published(1, 0), &programme[..]);
 }
@@ -2381,7 +2286,6 @@ fn a_stopped_transport_captures_nothing() {
 
     let taken = rig.record(Target::Input(0), Insertion::PreFader);
 
-    // Rolling, but not recording.
     rig.set_transport(true, false);
     rig.feed(0, &ramp_block(128));
     rig.cycle().expect("cycle");
@@ -2407,9 +2311,6 @@ fn a_track_plays_into_the_point_it_taps() {
     let take = ramp_block(128);
     assert!(feed.write(&[&take], 128));
 
-    // Nothing is fed into the port, so what leaves is the take alone — which is
-    // what says it went in at the head of the strip and travelled the whole way
-    // down it.
     rig.cycle().expect("cycle");
     assert_eq!(rig.published(0, 0), &take[..]);
 }
@@ -2462,8 +2363,6 @@ fn a_pre_fader_take_is_recorded_through_the_head_of_the_strip() {
     rig.set_trim(Target::Input(0), 0.5);
     settle(&mut rig);
 
-    // Only now, so that everything drained below was captured with the trim
-    // fully in force rather than partway through its ramp.
     rig.set_transport(true, true);
     rig.cycle().expect("cycle");
 
@@ -2476,8 +2375,6 @@ fn a_pre_fader_take_is_recorded_through_the_head_of_the_strip() {
         "the take holds the trim it was recorded through"
     );
 
-    // And what left the desk is the same signal, which is what says the take is
-    // the strip as everything downstream of the trim sees it.
     assert_eq!(rig.published(0, 0), &trimmed[..]);
 }
 
@@ -2496,8 +2393,6 @@ fn balance_does_not_place_a_pre_fader_take() {
     let mut feed = rig.play(Target::Input(0), Insertion::PreFader);
     rig.set_transport(true, false);
 
-    // Hard left, which would pull the right channel out from under the take if
-    // the take were ahead of it.
     rig.set_balance(Target::Input(0), -1.0);
 
     let take = vec![0.5f32; 128];
@@ -2526,7 +2421,6 @@ fn a_track_does_not_record_its_own_playback() {
     let mut feed = rig.play(Target::Input(0), Insertion::PreFader);
     rig.set_transport(true, true);
 
-    // Something on the wire, and something on the tape, at the same point.
     let live = vec![0.25f32; 128];
     let take = vec![0.5f32; 128];
 
@@ -2534,13 +2428,10 @@ fn a_track_does_not_record_its_own_playback() {
     assert!(feed.write(&[&take], 128));
     rig.cycle().expect("cycle");
 
-    // What was captured is what arrived, not what arrived plus what was played.
     let mut out = vec![0.0f32; 128];
     assert_eq!(taken.drain(&mut out), 128);
     assert_eq!(out, live);
 
-    // And the playback did happen: it is in what left the mixer, summed with
-    // the live signal.
     assert_eq!(rig.published(0, 0), &vec![0.75f32; 128][..]);
 }
 
@@ -2551,9 +2442,6 @@ fn a_take_played_in_after_the_effects_is_heard_with_no_effects_there() {
         .input(Kind::Mono)
         .bus(Kind::Mono)
         .output(Kind::Mono)
-        // The point a send actually defaults to (`Insertion::default`), which
-        // the rig's own `route` does not use: it taps `PostFader`, and a take
-        // played in *after* that is correctly not heard by it.
         .route_at(0, 0, Insertion::PostFaderEffects)
         .send(0, 0)
         .build();
@@ -2684,8 +2572,6 @@ fn soloing_a_lane_silences_the_others() {
         "only the soloed lane is heard"
     );
 
-    // And a lane both muted and soloed is muted, the same way round a strip
-    // answers it — which with nothing else soloed leaves the desk silent.
     rig.lane_state(0, true, true);
     run(&mut rig, &mut first, &mut second);
 
@@ -2728,7 +2614,6 @@ fn a_take_past_a_sends_tap_moves_the_meter_and_not_the_bus() {
         .input(Kind::Mono)
         .bus(Kind::Mono)
         .output(Kind::Mono)
-        // Where a send made before `Insertion`'s default moved still sits.
         .route_at(0, 0, Insertion::PostFader)
         .send(0, 0)
         .build();
@@ -2785,8 +2670,6 @@ fn a_take_plays_into_a_port_the_graph_never_visits() {
 
     let mut feed = rig.play(Target::Input(0), Insertion::PreFader);
 
-    // Nothing is patched to it, which is how a channel kept for playing takes
-    // back on differs from one being recorded through.
     rig.unplug(0);
     rig.set_transport(true, false);
 
@@ -2848,16 +2731,12 @@ fn each_lane_plays_into_the_strip_it_taps() {
     let mut second = rig.play(Target::Input(1), Insertion::PreFader);
     rig.set_transport(true, false);
 
-    // Only the second lane has anything on it, which is the take having been
-    // moved there: what leaves the mixer has to be the second port's signal.
     let take = vec![0.5f32; 128];
     assert!(second.write(&[&take], 128));
     rig.cycle().expect("cycle");
 
     assert_eq!(rig.published(0, 0), &vec![0.5f32; 128][..]);
 
-    // And the other way round, so the assertion above is not simply "the mixer
-    // sums everything it is given".
     let take = vec![0.25f32; 128];
     assert!(first.write(&[&take], 128));
     rig.cycle().expect("cycle");
@@ -2879,8 +2758,6 @@ fn a_take_played_after_the_fader_is_not_faded_again() {
     let mut feed = rig.play(Target::Input(0), Insertion::PostFader);
     rig.set_transport(true, false);
 
-    // The strip is pulled right down. Anything ahead of the fader would be
-    // silenced by it; anything after it is not.
     rig.set_gain(Target::Input(0), 0.0);
     settle(&mut rig);
 
@@ -2902,7 +2779,6 @@ fn a_lane_waiting_for_the_disk_is_not_an_xrun() {
     let mut feed = rig.play(Target::Output(0), Insertion::PreFader);
     rig.set_transport(true, false);
 
-    // Nothing has ever been written to it, which is where every lane starts.
     for _ in 0..8 {
         rig.cycle().expect("cycle");
     }
@@ -2913,7 +2789,6 @@ fn a_lane_waiting_for_the_disk_is_not_an_xrun() {
         "an empty lane is silence, not a fault"
     );
 
-    // Once it has played something, a ring that then runs dry *is* late.
     let take = vec![0.5f32; 128];
     assert!(feed.write(&[&take], 128));
     rig.cycle().expect("cycle");
@@ -2959,15 +2834,11 @@ fn a_dropped_block_is_counted_as_an_xrun() {
         .send(0, 0)
         .build();
 
-    // Held rather than read, which is what a writer that has stopped running
-    // looks like from this end.
     let _taken = rig.record(Target::Input(0), Insertion::PreFader);
     rig.set_transport(true, true);
 
     let block = ramp_block(128);
 
-    // The ring is rounded up to a power of two covering `RING_SECONDS`, so this
-    // is comfortably past whatever that rounding landed on.
     for _ in 0..(48_000 * (crate::tracks::RING_SECONDS + 2) / 128) {
         rig.feed(0, &block);
         rig.cycle().expect("cycle");
@@ -2978,7 +2849,6 @@ fn a_dropped_block_is_counted_as_an_xrun() {
         "a full ring should report dropped blocks"
     );
 
-    // And the mix carried on regardless, which is the whole point.
     assert_eq!(rig.published(0, 0), &block[..]);
 }
 
@@ -2996,24 +2866,18 @@ fn a_seek_throws_away_what_was_read_ahead() {
     let mut feed = rig.play(Target::Input(0), Insertion::PreFader);
     rig.set_transport(true, false);
 
-    // Audio for where the playhead used to be.
     let stale = vec![0.5f32; 128];
     assert!(feed.write(&[&stale], 128));
     assert!(feed.write(&[&stale], 128));
 
     rig.seek();
 
-    // The cycle a seek is adopted on plays nothing — there is nothing yet from
-    // the new position — and it is the cycle the stale audio goes in.
     rig.cycle().expect("cycle");
     assert_eq!(rig.published(0, 0), &vec![0.0f32; 128][..]);
 
-    // And the next cycle plays nothing either, rather than the audio from
-    // before the seek that was still sitting in the ring.
     rig.cycle().expect("cycle");
     assert_eq!(rig.published(0, 0), &vec![0.0f32; 128][..]);
 
-    // What the disk side puts in *after* the seek is what plays.
     let fresh = vec![0.25f32; 128];
     assert!(feed.write(&[&fresh], 128));
 
@@ -3035,15 +2899,12 @@ fn a_seek_while_stopped_throws_away_what_was_read_ahead() {
 
     let mut feed = rig.play(Target::Input(0), Insertion::PreFader);
 
-    // Stopped, and topped up against the playhead — which is what the disk side
-    // does while stopped so that play is immediate.
     rig.set_transport(false, false);
     assert!(feed.write(&[&vec![0.5f32; 128]], 128));
     rig.cycle().expect("cycle");
 
     rig.seek();
 
-    // Still stopped. This is the cycle that has to notice.
     rig.cycle().expect("cycle");
 
     rig.set_transport(true, false);
@@ -3140,8 +3001,6 @@ fn two_devices_on_one_input_channel_are_summed() {
 
     let first = rig.input_port(0, 0);
 
-    // A second transport port carrying the same strip channel, which is what a
-    // second endpoint patched to it produces.
     let second = first + 8;
     let slot = rig.mixer.input_channels.get(PortIndex::new(first as u32));
     let (slot, channel) = slot.expect("the rig's own port should be registered");
@@ -3150,7 +3009,6 @@ fn two_devices_on_one_input_channel_are_summed() {
         .input_channels
         .insert(PortIndex::new(second as u32), slot, channel);
 
-    // The format is what decides whether a port is read at all.
     rig.mixer.set_format(
         api::Direction::Input,
         PortIndex::new(second as u32),
@@ -3164,7 +3022,6 @@ fn two_devices_on_one_input_channel_are_summed() {
     rig.transport.feed(second, 0, &b);
     rig.cycle().expect("cycle");
 
-    // Straight through a unity fader, so what leaves is what arrived: both.
     assert_eq!(rig.published(0, 0), &[1.25f32; 8][..]);
 }
 
@@ -3201,8 +3058,6 @@ fn a_midi_direct_out_carries_its_messages_through_a_cycle() {
         "what arrived is what left, at the offsets it arrived at"
     );
 
-    // And a cycle with nothing in it publishes nothing, rather than repeating
-    // what the last one carried. A note played once is played once.
     rig.transport.feed_events(0, 0, &[]);
     rig.cycle().expect("cycle");
     assert!(rig.transport.published_events(0).is_empty());
@@ -3226,16 +3081,6 @@ fn a_feedback_message_reaches_the_port_it_was_told_on() {
 }
 
 /// **A feedback message too large to ever send is refused, and counted.**
-///
-/// Both halves used to be wrong, and the first is the one that is audible.
-/// `tell` returned `true` whatever the queue did with the message, so
-/// `audio::control` recorded the fader as sitting where it had never been told
-/// to sit (`feedback.told.insert(id, value)` runs on a yes) and never told it
-/// again — word for word the failure `tell`'s own comment says its return value
-/// exists to prevent. The second half is that the refusal left a count in the
-/// `told` queue that nothing ever read, so a message the desk was handed and
-/// never sent was invisible in `output_events_dropped`, which is defined as
-/// exactly that.
 #[test]
 fn a_feedback_message_too_large_to_send_is_refused_and_counted() {
     let mut rig = Rig::builder().duration(64).midi_output().build();
@@ -3256,23 +3101,12 @@ fn a_feedback_message_too_large_to_send_is_refused_and_counted() {
     );
     assert_eq!(rig.transport.publishes(0), 0, "nothing went out");
 
-    // Counted once, not once per cycle for the rest of the process: the queue
-    // that held the count is asked and reset in the same pass.
     rig.cycle().expect("cycle");
     assert_eq!(rig.mixer.window.output_events_dropped, 1);
 }
 
 /// **A MIDI port with nothing to say hands its buffer straight back**, rather
 /// than publishing a sequence carrying no messages.
-///
-/// An empty publish is not free and is not harmless. It costs a buffer out of a
-/// pool that only turns over as fast as the peer acks, and PipeWire's control
-/// mixer does not ack one at all -- it skips a sequence it cannot read a control
-/// out of *before* it writes `NEED_DATA` (`spa/plugins/control/mixer.c`). A MIDI
-/// output patched to a device therefore parked a buffer in each of its two async
-/// slots, never got either back, and counted an `output_xruns` on every cycle
-/// from then on. The quiet cycle is the ordinary one for a MIDI port -- nobody
-/// has pressed anything -- so this is most of them.
 #[test]
 fn a_quiet_midi_output_gives_its_buffer_back() {
     let mut rig = Rig::builder()
@@ -3299,8 +3133,6 @@ fn a_quiet_midi_output_gives_its_buffer_back() {
         "and nothing about a quiet cycle is a fault"
     );
 
-    // A message turns the publish back on, which is the half that would still
-    // pass if `release` were reached for unconditionally.
     rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 100])]);
     rig.cycle().expect("cycle");
 
@@ -3323,7 +3155,6 @@ fn a_midi_output_spills_on_the_byte_budget_it_has() {
         .direct(0, 0)
         .build();
 
-    // Room for two three-byte messages and not the third.
     rig.transport.set_event_bytes(0, 6);
     rig.transport.feed_events(
         0,
@@ -3343,8 +3174,6 @@ fn a_midi_output_spills_on_the_byte_budget_it_has() {
         "the budget takes whole messages off the front, in order"
     );
 
-    // The third was carried rather than dropped, so nothing is counted lost and
-    // it leads the next cycle.
     assert_eq!(rig.mixer.window.output_events_dropped, 0);
 
     rig.transport.feed_events(0, 0, &[]);
@@ -3359,17 +3188,6 @@ fn a_midi_output_spills_on_the_byte_budget_it_has() {
 
 /// **A message larger than the whole buffer is dropped and counted**, rather
 /// than carried for ever with everything behind it.
-///
-/// This was a head-of-line block that reported itself as perfect health:
-/// nothing published, everything queued behind the stuck message waiting with
-/// it, and `output_events_dropped` never moving because nothing was *dropped*.
-///
-/// Both halves are fixed now. `CONTROL_BUFFER_BYTES` is sized above the mixer's
-/// own ceiling so livemix cannot do it to itself; and `publish_events` answers
-/// with `unsendable` where it used to answer with an ambiguous zero, so the
-/// mixer can tell "the head cannot fit an empty buffer" -- which no cycle will
-/// ever carry -- from "this cycle could not publish", which is transient and
-/// where carrying is right.
 #[test]
 fn a_message_larger_than_the_buffer_is_dropped_rather_than_blocking_the_port() {
     let mut rig = Rig::builder()
@@ -3396,8 +3214,6 @@ fn a_message_larger_than_the_buffer_is_dropped_rather_than_blocking_the_port() {
          counter defined as exactly that has to move"
     );
 
-    // And the channel is clear behind it, which is what makes this a dropped
-    // message rather than a stopped port.
     rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 100])]);
     rig.cycle().expect("cycle");
 
@@ -3407,7 +3223,6 @@ fn a_message_larger_than_the_buffer_is_dropped_rather_than_blocking_the_port() {
         "the message behind it goes out on the next cycle"
     );
 
-    // Counted once, not once per cycle for the rest of the process.
     assert_eq!(rig.mixer.window.output_events_dropped, 1);
 }
 
@@ -3449,7 +3264,6 @@ fn a_midi_output_that_cannot_take_everything_carries_the_rest() {
         .direct(0, 0)
         .build();
 
-    // Only two messages fit in a cycle.
     rig.transport.set_event_capacity(0, 2);
 
     rig.transport.feed_events(
@@ -3470,9 +3284,6 @@ fn a_midi_output_that_cannot_take_everything_carries_the_rest() {
         "as many whole messages as fit, and never part of one"
     );
 
-    // The next cycle leads with what was held back, at offset zero: its moment
-    // has gone, and the start of this cycle is the earliest it can still be
-    // said.
     rig.transport.feed_events(0, 0, &[]);
     rig.cycle().expect("cycle");
 
@@ -3497,7 +3308,6 @@ fn unticking_a_midi_route_stops_it_and_finishes_the_note() {
     rig.cycle().expect("cycle");
     assert_eq!(rig.transport.published_events(0).len(), 1);
 
-    // Unticked: the row stays, assigning nothing.
     rig.mixer.inputs[0].outputs[0].channels = api::ChannelMap::NONE;
 
     rig.transport.feed_events(0, 0, &[(0, &[0x90, 64, 100])]);
@@ -3509,7 +3319,6 @@ fn unticking_a_midi_route_stops_it_and_finishes_the_note() {
         "the new note went through an unticked route, or the old one was left sounding"
     );
 
-    // And it stays stopped.
     rig.transport.feed_events(0, 0, &[(0, &[0x90, 67, 100])]);
     rig.cycle().expect("cycle");
     assert!(rig.transport.published_events(0).is_empty());
@@ -3531,7 +3340,6 @@ fn removing_a_midi_source_finishes_the_notes_it_left() {
     rig.cycle().expect("cycle");
     assert_eq!(rig.transport.published_events(0).len(), 2);
 
-    // The channel is deleted, which is what the control plane does to it.
     crate::audio::control::remove_port(&mut rig.mixer, 0, api::Direction::Input);
 
     rig.transport.feed_events(0, 0, &[]);
@@ -3543,7 +3351,6 @@ fn removing_a_midi_source_finishes_the_notes_it_left() {
         "deleting the channel left both notes sounding on the far synth"
     );
 
-    // Said once: the queue is drained, not re-read.
     rig.cycle().expect("cycle");
     assert!(rig.transport.published_events(0).is_empty());
 }
@@ -3561,26 +3368,18 @@ fn a_midi_meter_reads_how_hard_a_note_was_played_and_then_falls() {
         .direct(0, 0)
         .build();
 
-    // Nothing yet. The one reading that means "no message has arrived", which
-    // is why `event_velocity` never answers it.
     rig.cycle().expect("cycle");
     assert_eq!(rig.meter(Target::Input(0)).midi, 0.0);
 
     rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 100])]);
     rig.cycle().expect("cycle");
 
-    // `(100 + 1) / 128`. See `strip::event_velocity` for why the scale is that
-    // and not `v / 127`: it is what keeps a note-off off the reserved zero.
     assert_eq!(
         rig.meter(Target::Input(0)).midi,
         101.0 / 128.0,
         "the bar should stand at the velocity the note was played at"
     );
 
-    // **And the channel levels are untouched**, which is the whole reason this
-    // reading is beside them rather than among them. It used to be written into
-    // the first channel, which is indistinguishable from correct on a MIDI-only
-    // port and is two writers on one number the moment a channel carries both.
     let levels = rig.meter(Target::Input(0));
     assert_eq!(
         (levels.left, levels.right),
@@ -3588,11 +3387,8 @@ fn a_midi_meter_reads_how_hard_a_note_was_played_and_then_falls() {
         "a sequence has no samples, so neither channel should have moved"
     );
 
-    // The destination's reads too, which is what makes the yellow bar useful at
-    // both ends of a route.
     assert_eq!(rig.meter(Target::Output(0)).midi, 101.0 / 128.0);
 
-    // And then it falls, rather than latching on or going out at once.
     rig.transport.feed_events(0, 0, &[]);
     rig.cycle().expect("cycle");
 
@@ -3614,9 +3410,6 @@ fn every_midi_message_reads_above_the_silence_reserved_for_none() {
         .direct(0, 0)
         .build();
 
-    // A note-on of velocity zero, which *is* a note-off and is the message that
-    // would collide with "nothing arrived" on any scale using a bare velocity.
-    // The bottom of the scale, but not the floor of it.
     rig.transport.feed_events(0, 0, &[(0, &[0x90, 60, 0])]);
     rig.cycle().expect("cycle");
 
@@ -3627,9 +3420,6 @@ fn every_midi_message_reads_above_the_silence_reserved_for_none() {
         "a release must not read as no message at all"
     );
 
-    // A controller carries no velocity: a knob has a position, not a strength.
-    // Reading its value as a height would draw a knob wound to zero as an event
-    // that never happened, so it maxes the bar instead.
     rig.transport.feed_events(0, 0, &[(0, &[0xb0, 7, 0])]);
     rig.cycle().expect("cycle");
 
@@ -3651,8 +3441,6 @@ fn a_midi_meter_shows_the_hardest_note_in_the_cycle() {
         .direct(0, 0)
         .build();
 
-    // The hard one first, so that "the last one wins" and "the loudest one
-    // wins" cannot both pass.
     rig.transport
         .feed_events(0, 0, &[(0, &[0x90, 60, 120]), (8, &[0x90, 64, 20])]);
     rig.cycle().expect("cycle");
@@ -3683,7 +3471,6 @@ fn a_midi_bus_merges_its_sources_into_every_destination() {
 
     rig.cycle().expect("cycle");
 
-    // Both destinations get the whole merged run, in offset order.
     for output in [0, 1] {
         assert_eq!(
             rig.transport.published_events(output),
@@ -3734,8 +3521,6 @@ fn what_a_control_surface_sends_reaches_the_control_plane() {
         .control_input()
         .build();
 
-    // The control port is the rig's only input, so it is index 0 and carries
-    // the identifier the rig gives its first input.
     let device = api::PortId::new(1);
 
     rig.feed_midi(0, &[(0, &[0xb0, 7, 64]), (8, &[0x90, 60, 100])]);
@@ -3747,17 +3532,10 @@ fn what_a_control_surface_sends_reaches_the_control_plane() {
         "the desk did not hear its own control surface"
     );
 
-    // Said once. Twice would be a knob that moved twice, which on a relative
-    // mapping is a fader that goes twice as far.
     assert!(rig.heard().is_empty());
 
-    // And nowhere near the mix: the matrix voids every crosspoint on a control
-    // port's row, so nothing it carries is routed anywhere.
     assert!(rig.transport.published_events(0).is_empty());
 
-    // Unmarking it stops the listening. The port goes on being fed — it is
-    // still a MIDI strip, and the graph does not come down because a setting
-    // changed — and what arrives on it is no longer control.
     rig.set_ears(&[]);
     rig.feed_midi(0, &[(0, &[0xb0, 7, 0])]);
     rig.cycle().expect("cycle");
@@ -3783,8 +3561,6 @@ fn unrouting_a_midi_channel_finishes_the_notes_it_started() {
     rig.cycle().expect("cycle");
     assert_eq!(rig.transport.published_events(0).len(), 2);
 
-    // What the matrix does to a ticked cell: the row stays, and nothing is
-    // assigned to it.
     rig.transport.feed_events(0, 0, &[]);
     rig.set_direct_channels(0, 0, ChannelMap::NONE);
     rig.cycle().expect("cycle");
@@ -3795,7 +3571,6 @@ fn unrouting_a_midi_channel_finishes_the_notes_it_started() {
         "unrouting left the chord sounding on the far synth"
     );
 
-    // And nothing arrives down a route nobody has.
     rig.transport.feed_events(0, 0, &[(0, &[0x90, 67, 100])]);
     rig.cycle().expect("cycle");
     assert!(
@@ -3836,13 +3611,11 @@ fn muting_a_midi_channel_finishes_the_notes_it_started() {
         [
             (0, vec![0x80, 60, 0]),
             (0, vec![0x80, 64, 0]),
-            // After the notes: a note-off under a held pedal is held.
             (0, vec![0xb0, 64, 0]),
         ],
         "the chord and the pedal were left sounding by the mute"
     );
 
-    // And staying muted says nothing more.
     rig.cycle().expect("cycle");
     assert!(rig.transport.published_events(0).is_empty());
 }
@@ -3874,7 +3647,6 @@ fn a_panic_reaches_a_destination_nothing_has_played_through() {
         "and all-sound-off is the last word, on the last channel"
     );
 
-    // Once, not every cycle after.
     rig.cycle().expect("cycle");
     assert!(rig.transport.published_events(0).is_empty());
 }
@@ -3896,7 +3668,6 @@ fn a_panic_leaves_nothing_for_a_later_mute_to_finish() {
     rig.mixer.arm_midi_panic();
     rig.cycle().expect("cycle");
 
-    // Muting now has nothing left to say: the panic already said it.
     rig.set_mute(Target::Input(0), 1.0, true);
     rig.cycle().expect("cycle");
 
@@ -3914,7 +3685,6 @@ fn a_sequence_has_no_rate_to_disagree_about() {
 
     assert!(format_matches(Some(Format::Midi), 48_000));
     assert!(format_matches(Some(Format::Midi), 44_100));
-    // Including before the first cycle has established one.
     assert!(format_matches(Some(Format::Midi), 0));
 
     assert!(format_matches(Some(Format::Audio { rate: 48_000 }), 48_000));
@@ -3922,11 +3692,8 @@ fn a_sequence_has_no_rate_to_disagree_about() {
         Some(Format::Audio { rate: 44_100 }),
         48_000
     ));
-    // An unknown graph rate takes what it is given, which is what lets a port
-    // work before the first cycle has run.
     assert!(format_matches(Some(Format::Audio { rate: 44_100 }), 0));
 
-    // And a channel that never negotiated is skipped whatever the rate.
     assert!(!format_matches(None, 48_000));
     assert!(!format_matches(None, 0));
 }

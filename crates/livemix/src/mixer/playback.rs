@@ -122,9 +122,6 @@ impl Playbacks {
             let mut playback = match existing {
                 Some(playback) => playback,
                 None => {
-                    // A track seen for the first time starts where it belongs
-                    // rather than fading up to it, exactly as a strip does: there
-                    // is no previous signal for a fade to be continuous with.
                     let gain = GainSmoother::new(want.control.load().gain);
 
                     Playback {
@@ -133,13 +130,7 @@ impl Playbacks {
                         insertion: want.insertion,
                         channels: want.channels,
                         control: want.control.clone(),
-                        // Adopted rather than zeroed, so a lane that has just
-                        // been built does not clear a ring nothing has written
-                        // to yet — and, more to the point, does not report the
-                        // first cycle of every track as an arrangement change.
                         played: want.arrangement.load(Ordering::Relaxed),
-                        // Nothing has been written to it yet, so the first
-                        // cycles are the disk catching up rather than missing.
                         waiting: true,
                         arrangement: want.arrangement.clone(),
                         ring: None,
@@ -185,35 +176,17 @@ impl Playbacks {
     ) {
         self.starved = 0;
 
-        // **Soloing a lane is muting the others**, so what a lane's solo means
-        // cannot be answered by that lane alone. Decided once for the cycle,
-        // before any fader is moved, for the reason the desk's own solo is
-        // decided once in `advance_dynamics`: one answer for the whole cycle,
-        // never two lanes disagreeing about whether anything is soloed.
-        //
-        // A second relaxed load per lane per cycle, against a branch inside the
-        // loop that would have to be written the other way round anyway.
         let soloing = self.tracks.iter().any(|t| t.control.load().soloed);
 
         for track in &mut self.tracks {
             let state = track.control.load();
 
-            // **Mute is the fader's target, not a branch**, exactly as it is on
-            // a strip: a lane silenced fades out across the block rather than
-            // stepping at its boundary. Which is also what makes soloing free —
-            // it is the same target, decided by a different question.
-            //
-            // Mute wins over solo: a lane both muted and soloed is muted, the
-            // same way round a strip answers it.
             let audible = !state.muted && (!soloing || state.soloed);
 
             track
                 .gain
                 .set_target(if audible { state.gain } else { 0.0 });
 
-            // The shared coefficient the cycle already worked out, like every
-            // other fader here: a smoother that recomputed its own would be
-            // doing the same exponential once per track per cycle.
             track.gain.advance_with_default_alpha(cycle_nanos, alpha);
             track.playing = playing;
             track.ready = false;
@@ -222,14 +195,6 @@ impl Playbacks {
                 continue;
             };
 
-            // Everything read ahead is from before a seek this track has not adopted.
-            // Thrown away rather than skipped: stale audio left at the front of the
-            // ring makes the refill queue behind it, so every take plays late by up
-            // to `READAHEAD`. See [`Consumer::clear`].
-            //
-            // Asked before the stopped check below, since the commonest seek happens
-            // while stopped — drag the playhead, then press play. The same question
-            // answers an edited arrangement, both reasons being one piece of code.
             let arrangement = track.arrangement.load(Ordering::Relaxed);
 
             if track.generation != generation || track.played != arrangement {
@@ -240,9 +205,6 @@ impl Playbacks {
                 continue;
             }
 
-            // A stopped transport reads nothing: the ring is being kept topped
-            // up against the playhead, and draining it while stopped would throw
-            // away exactly the audio that makes pressing play immediate.
             if !playing {
                 continue;
             }
@@ -253,18 +215,6 @@ impl Playbacks {
             track.interleaved.resize(wanted, 0.0);
 
             if !ring.read(&mut track.interleaved[..wanted]) {
-                // Nothing to contribute. Deliberately not the last block again:
-                // a buffer re-read would loop round the strip for as long as
-                // the disk was behind.
-                //
-                // **Only a fault if there was supposed to be something.** An
-                // xrun is audio that did not arrive in time — and a ring that
-                // has just been emptied by a seek or an edit has nothing in it
-                // because it was told to have nothing, not because the disk is
-                // late. It refills on its own clock, and the cycles until it
-                // does are waiting rather than missing. Counted, the badge lit
-                // every time the playhead was dragged, which is a fault report
-                // nobody can use.
                 if !track.waiting {
                     self.starved = self.starved.saturating_add(1);
                 }
@@ -272,7 +222,6 @@ impl Playbacks {
                 continue;
             }
 
-            // Whatever it was waiting for has arrived.
             track.waiting = false;
 
             track.block.begin_overwrite(width, duration);

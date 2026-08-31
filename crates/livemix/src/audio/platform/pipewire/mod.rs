@@ -1,8 +1,6 @@
 //! The mixer as a PipeWire client node.
 
 mod bridge;
-// The control-plane half of the network seam: which of a peer's streams feed
-// which of the desk's ports.
 mod device;
 mod feeds;
 mod format;
@@ -67,7 +65,6 @@ pub struct AudioBackend<'a> {
     n: usize,
 }
 
-// SAFETY: Sending the audio backend across threads is not an issue.
 unsafe impl Send for AudioBackend<'_> {}
 
 impl<'a> AudioBackend<'a> {
@@ -121,46 +118,25 @@ impl<'a> AudioBackend<'a> {
 
     /// Run the audio backend, returning when it is asked to shut down.
     pub(crate) fn run(&mut self) -> Result<()> {
-        // Provision the arena before PipeWire can invoke the process callback,
-        // so its normal cycle-local handle list never grows the system heap.
         let mut alloc = bumpalo::Bump::with_capacity(PROCESS_ARENA_BYTES);
 
-        // A stalled graph is silent, so switching this on also bounds the wait below:
-        // under `RUST_LOG=livemix::schedule=debug` every node says once a second
-        // where it stands, and the one whose `pending` never reaches zero is
-        // holding the cycle. Asked once, a filter being fixed at startup.
         let diagnose = tracing::enabled!(target: "livemix::schedule", tracing::Level::DEBUG);
         let mut report_at = Instant::now();
 
         loop {
             self.run_stream(&mut alloc)?;
 
-            // Say where every device's fader is, if it has moved. Here rather
-            // than on an event because there is no event to hang it on: gain and
-            // mute are knob-rate, so the controller writes the lock-free cell and
-            // coalesces behind a dirty flag, and nothing wakes this thread for
-            // them. See `Bridge::sync_device_props`, which is two loads per
-            // device when nothing has moved.
             self.bridge.sync_device_props(&mut self.stream)?;
 
-            // What a controller said, acted on here rather than in the cycle that
-            // heard it: moving a mapped control needs the model, and the cycle may
-            // not take a lock. Unconditional and cheap — a desk with no controller
-            // walks an empty vector.
             {
                 let shared = self.client.shared();
                 let feedback = &mut self.bridge.feedback;
 
                 control::deliver_controllers(feedback, &mut self.inner, &shared);
 
-                // After, so a knob turned this wakeup is answered with silence
-                // rather than with what it just said.
                 control::deliver_feedback(feedback, &mut self.inner, &shared);
             }
 
-            // And the doorbell, once for everything the cycle put in: waiting on a
-            // clock would add its period to every run. Here rather than in the cycle
-            // because ringing takes a lock. See `Engine::ring`.
             let mut rang = false;
 
             for (_, tap) in self.bridge.taps.iter_mut() {
@@ -171,17 +147,10 @@ impl<'a> AudioBackend<'a> {
                 self.bridge.engine.ring();
             }
 
-            // And what the feeds threw away catching up with a backlog, which
-            // is here for the reason ringing is: it takes a lock, and a cycle
-            // may not. A desk that is keeping up says nothing, so this is a
-            // walk of a short vector and no lock at all. See `Engine::skipped`.
             for (_, feed) in self.bridge.feeds.iter_mut() {
                 self.bridge.engine.skipped(feed.at().link, feed.take_late());
             }
 
-            // Bounded only while the diagnostic is on, and by exactly its
-            // period, so an idle desk still reports and a busy one is not woken
-            // for it.
             self.n = self.poll.poll(
                 &mut self.events,
                 if diagnose {
@@ -195,18 +164,6 @@ impl<'a> AudioBackend<'a> {
                 return Ok(());
             }
 
-            // Notice everything a cycle has already signalled before any of it is
-            // processed, so the run handed to `run_stream` is the whole of what is
-            // ready rather than what fitted in one `epoll_wait`. The order is then
-            // ours to pick, which puts an input device ahead of the mixer.
-            //
-            // Sweeping is not waiting: each pass takes what is readable now and
-            // returns at once, so the thread never blocks on a node that has not
-            // been signalled — waiting for a late application would trade a block of
-            // delay on one channel for the mixer missing its deadline on all of
-            // them. Bounded because it is on the audio thread. The interests each
-            // pass changed are applied before the next, since the connection's write
-            // interest is level-triggered and dropped by the flush that emptied it.
             for _ in 0..POLL_SWEEPS {
                 self.stream.sync_interest(&self.poll)?;
                 self.n = self.poll.poll(&mut self.events, 0)?;
@@ -220,8 +177,6 @@ impl<'a> AudioBackend<'a> {
                 }
             }
 
-            // After the sweep, so what is reported is the state the cycle
-            // actually ended in rather than whatever it was mid-drain.
             if diagnose {
                 let now = Instant::now();
 
@@ -254,9 +209,6 @@ impl<'a> AudioBackend<'a> {
             .process(alloc, &mut transport)
             .context("Processing node")?;
 
-        // Publish the negotiated sample rate so the web layer can label spectrum
-        // frequencies, and the quantum beside it so it can report the latency the
-        // graph is actually running at. Cheap relaxed stores per cycle.
         self.client.shared().set_graph_rate(self.inner.graph_rate);
         self.client
             .shared()
@@ -264,39 +216,20 @@ impl<'a> AudioBackend<'a> {
 
         control::publish_timings(&mut self.inner, self.client);
 
-        // Meter levels are computed inline in `process` and published to
-        // per-target atomics; nothing is shipped from here.
         Ok(())
     }
 
     /// One cycle of a port standing as a node of its own.
     fn process_device(&mut self, node_id: ClientNodeId) -> Result<()> {
-        // **A wakeup that outlived its node is spent, not fatal.** The wakeup is
-        // noticed on one pass and processed on the next, so a device switched
-        // off in between leaves one behind naming nothing — and refusing it here
-        // ended the audio thread, which is the whole desk rather than the one
-        // channel that was turned off. Same reasoning as `Op::NodeUpdate`.
         let Ok(node) = self.stream.node(node_id) else {
             tracing::trace!(?node_id, "Cycle for a node that has gone");
             return Ok(());
         };
 
-        // **A cycle we were not triggered for is not ours to run, or to end.**
-        // The previous cycle's output buffers have not been recycled, and the
-        // status belongs to whoever *is* running this cycle — writing to it here
-        // is how a wakeup gets eaten. Word for word the head of `process_node`
-        // in `impl-node.c`, which returns without touching anything; see
-        // `ClientNode::end_process` for what happens to a sync node that does.
         if !node.start_process(&mut self.bridge.stats)? {
             return Ok(());
         }
 
-        // A node whose device has gone. Its own removal is on the way, but until
-        // it lands the graph is still triggering this node and still waiting on
-        // it — so the cycle is claimed above and settled here with nothing in
-        // it, rather than dropped. This is a device node's version of what
-        // PipeWire does for a node scheduled after it stopped being active: run
-        // nothing, signal the peers anyway.
         let Some(index) = self.bridge.device_for_node(node_id) else {
             node.end_process(&mut self.bridge.stats)?;
             return Ok(());
@@ -305,25 +238,11 @@ impl<'a> AudioBackend<'a> {
         let cycle = node.clock().map_or(0, |clock| clock.cycle);
         let duration = node.clock().map_or(0, |clock| clock.duration as usize);
 
-        // A device's cycle is counted like the mixer's: everything below can fail the
-        // way a cycle of the mix can, and all of it is heard rather than seen.
-        // Uncounted, a device could drop a block every cycle while the DSP panel,
-        // the badge and the tray all read clean.
-        //
-        // The counters are the mixer's, deliberately: what happens here *is* an
-        // output xrun and an input xrun, and giving a device its own vocabulary
-        // for the same faults would be two names for one thing.
         let mut health = Health::default();
         let mut peers = false;
         let mut device_port = None;
 
         if let Some(device) = self.bridge.devices[index].as_ref() {
-            // **A node reads its input ports and writes its output ports**,
-            // whichever way round the device is; what the direction decides is
-            // which of its two sets is which. A sink is handed audio by the
-            // desktop and passes it to the mixer, so it reads the desktop-facing
-            // ports; a source is the same sentence backwards and reads the
-            // auxiliaries the mixer feeds.
             let (sources, sinks) = match device.direction {
                 Direction::Input => (&device.channels, &device.aux),
                 Direction::Output => (&device.aux, &device.channels),
@@ -342,18 +261,10 @@ impl<'a> AudioBackend<'a> {
 
         node.end_process(&mut self.bridge.stats)?;
 
-        // **Named in the log as well as counted**, because the window they are
-        // folded into is the whole desk's: a climbing `input_xruns` says
-        // *something* is starving without saying whether it was a strip or one
-        // of these. Only written when something actually went wrong, so a desk
-        // running clean says nothing at all.
         if !health.is_clean() {
             tracing::debug!(port = ?device_port, ?health, "Device cycle faulted");
         }
 
-        // Folded into the same window the mixer reports through, so a device
-        // that is glitching shows up in the DSP panel, the status badge and the
-        // tray exactly as a glitching mix does.
         self.inner.window.merge(&health);
         Ok(())
     }
@@ -372,16 +283,7 @@ impl<'a> AudioBackend<'a> {
                     properties.insert(prop::MEDIA_TYPE, "Audio");
                     properties.insert(prop::MEDIA_CATEGORY, "Duplex");
                     properties.insert(prop::MEDIA_ROLE, "DSP");
-                    // Run as an async node so PipeWire hands input buffers over
-                    // a cycle boundary (via the async buffer areas advertised
-                    // on input ports), decoupling livemix from producers that
-                    // don't complete within its cycle.
                     properties.insert(prop::NODE_ASYNC, "true");
-                    // The same icon the devices name, and for the same reason:
-                    // this node is what a patchbay draws the whole mixer as, and
-                    // it is the one row there that is livemix itself rather than
-                    // one of its channels. Named only when it is installed; see
-                    // `device_props`.
                     if let Some(icon) = &self.bridge.icon {
                         properties.insert(prop::DEVICE_ICON_NAME, icon);
                     }
@@ -390,31 +292,8 @@ impl<'a> AudioBackend<'a> {
                 }
                 StreamEvent::ObjectCreated(kind) => match kind {
                     ObjectKind::Node(node_id) => {
-                        // **`Props` is a device's claim, not every node's.** It
-                        // is marked writable by `publish_device_props`, which is
-                        // the one place that also *answers* a write. Claiming it
-                        // here marked the mixer's own node writable too — an
-                        // `Audio/Duplex` telling the desktop it would take a
-                        // volume and then dropping it, since `apply_device_props`
-                        // has nothing to aim a strip's fader at for a node that
-                        // stands for the whole desk.
                         self.stream.client_node_set_active(node_id, true)?;
 
-                        // **Only the mixer's own node is `current_node`.**
-                        // `Stream::create_object` reports every client node
-                        // through this event, and a port standing as a node of
-                        // its own is one — so a device's creation claimed the
-                        // name the whole pass below is addressed against, and
-                        // the next `update_from_client` looked every livemix
-                        // port's local ids up in the *device's* port table.
-                        // That is `Port N not found in <direction> ports`, and
-                        // it took the audio thread with it a moment after the
-                        // switch was pressed.
-                        //
-                        // A device's node needs nothing here anyway:
-                        // `Bridge::open_device` is called from that same pass
-                        // and the ports, the properties and the scratch are all
-                        // built before it returns.
                         if self.bridge.device_for_node(node_id).is_some() {
                             continue;
                         }
@@ -432,11 +311,6 @@ impl<'a> AudioBackend<'a> {
                         bail!("Unsupported object kind {kind:?}");
                     }
                 },
-                // **A device's node has a cycle of its own**, and it is not
-                // the mixer's: all it does is carry a block between its own two
-                // sides. Which of them runs first is the graph's business now
-                // that a link states the dependency, so there is nothing to
-                // order here.
                 StreamEvent::Process(node) if Some(node) != self.current_node => {
                     self.process_device(node)?;
                 }
@@ -461,8 +335,6 @@ impl<'a> AudioBackend<'a> {
                                 let negotiated =
                                     param.value.as_ref().read::<object::AudioFormat>()?;
 
-                                // Every port negotiates the same thing, so this
-                                // is the graph's format as much as this port's.
                                 let name = format_name(negotiated.format);
 
                                 self.client
@@ -477,11 +349,6 @@ impl<'a> AudioBackend<'a> {
                                     );
                                 }
                             }
-                            // A sequence, which is the whole of what it says.
-                            // There is no graph-wide reading to publish the way
-                            // an audio format's name is: `application/control`
-                            // is one thing, and a port either negotiated it or
-                            // has no format at all.
                             id::MediaType::APPLICATION => {
                                 if let Some(index) = self.bridge.transport_index(node_id, port_id) {
                                     self.inner.set_format(
@@ -511,12 +378,6 @@ impl<'a> AudioBackend<'a> {
                             .set_format(client_direction(direction), index, None);
                     }
                 }
-                // **The desktop's own volume control, arriving.** A port
-                // standing as a node of its own is a sink or a source as far as
-                // the desktop is concerned, so it is drawn with a slider in
-                // KDE's audio applet, in `wpctl`, in `pavucontrol` — and a
-                // slider that moves nothing is worse than none. See
-                // `Bridge::apply_device_props` for which way the values go.
                 StreamEvent::SetNodeParam(SetNodeParamEvent {
                     node_id,
                     param: id::Param::PROPS,
@@ -528,14 +389,6 @@ impl<'a> AudioBackend<'a> {
                         &mut self.stream,
                     )?;
                 }
-                // **A session manager configuring the device**, and `PortConfig`
-                // alone is the write that asks for an answer. `Format` arrives
-                // just before it and is a statement about the node rather than a
-                // question about its ports — answering that one too rebuilt the
-                // ports twice per configure, and the second rebuild pulled the
-                // ports out from under the adapter that had just resolved them
-                // ("Failed to create links because of wrong ports"). See
-                // `Bridge::apply_device_config`.
                 StreamEvent::SetNodeParam(SetNodeParamEvent {
                     node_id,
                     param: id::Param::PORT_CONFIG,
@@ -543,9 +396,6 @@ impl<'a> AudioBackend<'a> {
                 }) => {
                     self.bridge.apply_device_config(node_id, &mut self.stream)?;
                 }
-                // Anything else the server writes is stored by the stream and
-                // needs no answer; logged so the next one that does need an
-                // answer is not silent for as long as `PortConfig` was.
                 StreamEvent::SetNodeParam(SetNodeParamEvent { node_id, param, .. }) => {
                     tracing::debug!(target: "livemix::device", ?node_id, ?param, "Unhandled node param");
                 }
@@ -553,14 +403,8 @@ impl<'a> AudioBackend<'a> {
                 | StreamEvent::GraphNodeRemoved(_)
                 | StreamEvent::GraphPortAdded(_)
                 | StreamEvent::GraphPortRemoved(_)
-                // A link appearing or going is what the patchbay's third state
-                // is read off, and what a rule already in force has to be
-                // applied over — so it dirties the pass like any other move of
-                // the graph.
                 | StreamEvent::GraphConnectionAdded(_)
                 | StreamEvent::GraphConnectionRemoved(_) => {
-                    // The graph changed; re-run reconciliation once, after the
-                    // event drain, rather than doing per-event work.
                     self.bridge.graph.dirty = true;
                 }
                 StreamEvent::GraphLinkCreated { object, id } => {
@@ -575,19 +419,8 @@ impl<'a> AudioBackend<'a> {
                 StreamEvent::GraphSettingsChanged => {
                     publish_graph_clock(self.client, &self.stream);
 
-                    // The settings changing is how a graph moved off the wanted
-                    // quantum becomes known, whether it was the daemon, another
-                    // client, or this one that moved it. Enforcement is
-                    // therefore driven from here rather than on a timer: it
-                    // re-applies exactly when there is something to re-apply.
                     enforce_quantum(self.client, &mut self.stream)?;
                 }
-                // **Nothing the server says is dropped without saying so.** This
-                // arm is where `PortConfig` sat for as long as a device node has
-                // existed: the write arrived, was stored, and answered nobody,
-                // and the only way to find it was to read WirePlumber's source
-                // against a live graph. A silent catch-all is what made that
-                // cost hours; a named one makes the next gap a `grep`.
                 ev => {
                     tracing::debug!(?ev, "Unhandled stream event");
                 }

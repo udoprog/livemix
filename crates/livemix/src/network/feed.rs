@@ -1,20 +1,4 @@
 //! A stream arriving from a link, as the cycle sees it.
-//!
-//! This is the seam: everything above it knows about links, streams and sequence
-//! numbers, and everything below sees a port with messages on it. If a bus or a
-//! plugin ever has to be told where a message came from, the seam has moved.
-//!
-//! Nothing is done about drift, and that is stated rather than hidden: two
-//! machines' clocks are two crystals nobody is disciplining, so one block gives.
-//! Sender ahead, the handover fills and the ring drops what it cannot hold, with
-//! a backlog caught up rather than carried (see [`CUSHION`]). Receiver ahead, a
-//! cycle finds nothing waiting — [`crate::mixer::Delivery::Missed`], counted as
-//! the xrun it is.
-//!
-//! A missing block is not duplicated to fill the gap: a repeated block is audio
-//! the far end did not send and sounds like the material, where a gap is audible
-//! as the fault it is. Correction by resampling needs a measurement of how far
-//! apart two clocks on a real network get, and is not here.
 
 use crate::mixer::{Event, EventSource, MIDI_1_0};
 
@@ -74,17 +58,6 @@ impl Feed {
 
     /// Take the next block, or `None` where none has arrived.
     pub(crate) fn block(&mut self) -> Option<&[f32]> {
-        // **A backlog is caught up, not carried.** A cycle plays one block, so
-        // handing them over one per cycle would leave the reader exactly as far
-        // behind as the burst was deep — for as long as the stream lasts, with
-        // nothing to hear but delay that was never asked for and no way to tell
-        // where it came from.
-        //
-        // What a cycle wants is the audio due *now*. The ones before it are
-        // already late, so they go: one discontinuity against permanent delay is
-        // the trade a path meant for monitoring exists to make. This is the same
-        // choice the drift policy makes at the other end, arriving from the
-        // other side — see this module's own docs.
         let each = size_of_val(&self.block[..]);
 
         while self.rx.waiting(each) > CUSHION {
@@ -215,10 +188,6 @@ impl EventSource for Feed {
         self.rx.drain(&mut |data| {
             sink(Event {
                 offset: 0,
-                // Raw MIDI 1.0, which is what a link carries: what a *port*
-                // carries is decided where it is offered, and a build that
-                // learns to carry UMP will say so in the offer rather than
-                // leaving this to be guessed at.
                 kind: MIDI_1_0,
                 data,
             });
@@ -255,8 +224,6 @@ mod tests {
         assert!(tap.send_block(&[0.0, 0.25, -0.5, 1.0]));
         assert_eq!(feed.block(), Some(&[0.0, 0.25, -0.5, 1.0][..]));
 
-        // And nothing is handed over twice: a cycle plays one block, and one
-        // played again would be audio repeating for no reason anybody could see.
         assert_eq!(feed.block(), None);
     }
 
@@ -301,7 +268,6 @@ mod tests {
         let mut feed = Feed::blocks(stream, rx, 4);
         let mut tap = Tap::blocks(stream, tx, 4);
 
-        // Nothing has arrived and nothing has been lost.
         assert!(!feed.started());
         assert_eq!(feed.block(), None);
         assert!(!feed.started());
@@ -309,8 +275,6 @@ mod tests {
         assert!(tap.send_block(&[1.0; 4]));
         assert!(feed.block().is_some());
 
-        // And from here a cycle with nothing waiting is an underrun, which is
-        // what drift looks like from this end.
         assert!(feed.started());
         assert_eq!(feed.block(), None);
         assert!(feed.started());
@@ -330,22 +294,14 @@ mod tests {
         let mut tap = Tap::blocks(stream, tx, 4);
         let mut feed = Feed::blocks(stream, rx, 4);
 
-        // A burst: six cycles' worth arriving at once, which is what a link
-        // that was held up and then caught up looks like from here.
         for at in 1..=6u8 {
             assert!(tap.send_block(&[at as f32; 4]));
         }
 
-        // **Caught up to the cushion, not carried.** What is left is what a
-        // transient would have left, and everything older than that is already
-        // late: playing it in turn would be a stream that stays four cycles
-        // behind for as long as it lasts. One discontinuity against permanent
-        // delay is the trade a monitoring path is for.
         assert_eq!(feed.block(), Some(&[5.0, 5.0, 5.0, 5.0][..]));
         assert_eq!(feed.block(), Some(&[6.0, 6.0, 6.0, 6.0][..]));
         assert_eq!(feed.block(), None);
 
-        // And it says how many it skipped, rather than losing them quietly.
         assert_eq!(feed.take_late(), 4);
         assert_eq!(feed.take_late(), 0);
     }
@@ -404,8 +360,6 @@ mod event_tests {
         let mut got = Vec::new();
 
         feed.drain(&mut |event| {
-            // Placed at the top of the cycle that collects it: an offset from
-            // the far end is a position in somebody else's block.
             assert_eq!(event.offset, 0);
             assert_eq!(event.kind, crate::mixer::MIDI_1_0);
             got.push(event.data.to_vec());

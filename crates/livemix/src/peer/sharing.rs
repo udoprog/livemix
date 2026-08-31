@@ -1,35 +1,4 @@
 //! What this machine hands to whoever is on a link, and what it takes back.
-//!
-//! # Sharing is not wiring, and the difference is what arrives
-//!
-//! Wiring a MIDI port to a peer (`peer::offering`) is a push to one named
-//! destination, and what arrives is a *signal*: the events, and nothing about
-//! where they came from. Sharing a device says instead that whoever wants it may
-//! have it, and what arrives is a *device* — the events with the identity still
-//! on them, which is the only form a mapping can be learned against.
-//!
-//! It is also one-to-many where a wire is one-to-one. Two mixers listening to
-//! one controller is the monitor engineer's desk, and a wire would have to
-//! be drawn twice to say it.
-//!
-//! # Who stores what
-//!
-//! The sharing end stores a flag on the device and **keeps no list of who took
-//! it up**. A machine that kept one would have to notice subscribers going away,
-//! keep the list across restarts on both sides, and answer what a subscription
-//! means while its holder is unreachable — none of which has a good answer, and
-//! none of which has to be asked. What is stored on the other side is
-//! [`api::Subscription`], and what is on the wire is the two ends restating both
-//! for as long as the link is up.
-//!
-//! # Driving is a separate claim
-//!
-//! Hearing a controller and moving its faders are different things to want, and
-//! only one machine may have the second: two mixers with different mixes feeding
-//! one motorised controller is the case that makes two subscribers worth having,
-//! and the faders visibly fight. So the claim is held by the *sharing* end and
-//! restated to everybody, which is what makes every subscriber draw the same
-//! answer rather than each believing it won.
 
 use std::collections::HashMap;
 
@@ -84,9 +53,6 @@ impl Sharing {
 
     /// What to share now, or `None` where it is what was shared last.
     pub(super) fn restate_shared(&mut self, shared: &SharedState<'_>) -> Option<&[Made]> {
-        // A link to a machine with no name shares nothing: there is nothing at
-        // the far end for a subscription to be keyed by, so anything sent would
-        // be something nobody could ask for twice.
         self.machine?;
 
         let made = made(shared);
@@ -107,8 +73,6 @@ impl Sharing {
             return None;
         }
 
-        // The other half: what this desk has taken up and asked to drive.
-        // Written before it is rebuilt, because rebuilding borrows all of this.
         self.wanted = Some(wanted);
         self.rebuild_driven(shared);
 
@@ -136,8 +100,6 @@ impl Sharing {
 
         shared.set_shared_devices(machine, devices);
 
-        // What the far end said includes who drives what, which is half of what
-        // decides this.
         self.rebuild_driven(shared);
     }
 
@@ -212,10 +174,6 @@ impl Sharing {
             .1
             .local;
 
-        // Counted for the reason a stream's runs are: what a gap says is that
-        // something was lost, which is a note nobody will hear the end of — and
-        // refused where it is older than one already acted on, for the reason
-        // the stream path refuses one. See `Sharing::arriving`.
         if !Self::arriving(&mut self.said, device, seq) {
             return None;
         }
@@ -281,10 +239,6 @@ impl Sharing {
 
 /// This desk's shared devices, as adverts.
 fn made(shared: &SharedState<'_>) -> Vec<Made> {
-    // **A controller, not a port.** One heard on two ports is shared once, and
-    // what a subscriber takes up is the thing with a name on it. An instrument
-    // crossing a link is what wiring is for, and one shared this way would
-    // arrive with an identity and nowhere to be. See `api::Subscription`.
     let names = shared
         .controllers()
         .into_iter()
@@ -296,11 +250,7 @@ fn made(shared: &SharedState<'_>) -> Vec<Made> {
         .into_iter()
         .map(|id| Made {
             device: id,
-            // What this desk calls it, which is what somebody named it: sending
-            // nothing would be a row with no label on the far end.
             name: names.get(&id).cloned().unwrap_or_else(|| id.to_string()),
-            // Nothing to drive is nothing to claim, and a controller with no
-            // feedback port must not offer a press that would do nothing.
             feedback: !shared.controller_mouths(id).is_empty(),
             driven_by: shared.driver_of(id),
         })
@@ -366,11 +316,6 @@ pub(super) fn said(shared: &SharedState<'_>, sharing: &mut Sharing, says: &peer:
         return;
     };
 
-    // **How the controller over there is read, as best this end can say.** The
-    // advertisement carries a name, whether it has feedback and who is driving
-    // it, and not a protocol -- so a controller fed over a link and joined to no
-    // port of this desk reads what arrives as it arrives; see
-    // `Controller::protocol`.
     let protocol = shared.controller_protocol(local);
 
     for message in crate::network::messages(says.messages) {
@@ -390,8 +335,6 @@ pub(super) fn told(shared: &SharedState<'_>, sharing: &mut Sharing, tells: &peer
         return;
     }
 
-    // Refused where it is older than one already acted on, exactly as the other
-    // direction refuses one; see `Sharing::arriving`.
     if !sharing.telling_arrived(device, tells.seq) {
         return;
     }
@@ -433,7 +376,6 @@ mod tests {
         let (shared, machine) = linked();
         let state = shared.shared();
 
-        // Taken up here, which is what gives it a name this desk can use.
         let local = ControllerId::new(0x2c);
         let there = ControllerId::new(7);
 
@@ -446,7 +388,6 @@ mod tests {
 
         state.set_config(Subscription::key(machine, there), payload);
 
-        // Something to learn onto.
         state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
         let port = *state.ports().lock().keys().next().unwrap();
 
@@ -478,9 +419,6 @@ mod tests {
         let mappings = state.midi_mappings();
         assert_eq!(mappings.len(), 1, "the shared device learned nothing");
 
-        // **Under the name this desk knows it by**, not the sharing machine's:
-        // two machines number their devices separately, so a mapping keyed by
-        // the far one would answer to whichever collided first.
         assert_eq!(mappings[0].1.controller, local);
     }
 
@@ -494,7 +432,6 @@ mod tests {
     fn a_control_moves_from_a_controller_on_another_machine() {
         let config = crate::config::Config::new();
 
-        // The machine with the hardware on it.
         let there = crate::shared::Shared::from_config(&config).unwrap();
         let there = there.shared();
         let theirs = MachineId::new(0x1f);
@@ -503,14 +440,11 @@ mod tests {
         name(&there, device, "Keys");
         share(&there, device);
 
-        // And the desk that wants it.
         let here = crate::shared::Shared::from_config(&config).unwrap();
         let here = here.shared();
 
         let mut mine = Sharing::new(Some(theirs));
 
-        // What that machine says it is sharing, read by this one exactly as it
-        // arrives off the socket.
         let mut theirs_sharing = Sharing::new(Some(MachineId::new(0x2c)));
         let made = theirs_sharing.restate_shared(&there).expect("an advert");
         mine.heard(&here, &super::shared_wire(made));
@@ -519,7 +453,6 @@ mod tests {
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].name, "Keys");
 
-        // Taken up, which is what gives it a name this desk can use.
         let local = ControllerId::new(0x33);
 
         let payload = Subscription {
@@ -531,11 +464,9 @@ mod tests {
 
         here.set_config(Subscription::key(theirs, device), payload);
 
-        // What this desk then asks for, read by the machine with the hardware.
         let wanted = mine.restate_wanted(&here).expect("an ask");
         theirs_sharing.asked(&there, &super::wanted_wire(wanted));
 
-        // A control to learn onto, and a knob to learn it with.
         here.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
         let port = *here.ports().lock().keys().next().unwrap();
 
@@ -569,24 +500,15 @@ mod tests {
             );
         };
 
-        // The press that makes the mapping, which deliberately does not also act
-        // on it.
         turn(64);
         assert_eq!(here.midi_mappings().len(), 1, "nothing was learned");
 
-        // Put the fader somewhere that is not where it ships, so what is
-        // asserted below is a move and not the default.
         here.apply_control(control, 500);
         assert_eq!(
             here.ports().lock()[&port].state.gain,
             api::fader::to_gain(500, api::fader::FADER_STEPS)
         );
 
-        // **The first message drives.** A learned mapping takes over at once
-        // (`Takeover::Now`), so a knob in another room moves this fader from the
-        // message it arrives on. This asserted the opposite while the default
-        // was `Takeover::Pickup`; see the note in `audio::control`'s own version
-        // of this test.
         turn(127);
         assert_eq!(
             here.ports().lock()[&port].state.gain,
@@ -594,8 +516,6 @@ mod tests {
             "the fader did not follow the knob"
         );
 
-        // And turning it down crosses the fader, from which point a knob in
-        // another room is driving a fader here.
         turn(0);
         assert_eq!(here.ports().lock()[&port].state.gain, 0.0);
     }
@@ -611,7 +531,6 @@ mod tests {
 
         let mut sharing = Sharing::new(Some(machine));
 
-        // Said once, though both are empty.
         assert_eq!(
             sharing.restate_shared(&state).map(<[Made]>::to_vec),
             Some(Vec::new())
@@ -621,11 +540,9 @@ mod tests {
             Some(Wanted::default())
         );
 
-        // And then not again.
         assert!(sharing.restate_shared(&state).is_none());
         assert!(sharing.restate_wanted(&state).is_none());
 
-        // A controller to share moves one of them and not the other.
         let (device, _, _) = controller(&state, api::MidiProtocol::Raw);
         name(&state, device, "Keys");
         share(&state, device);
@@ -644,7 +561,6 @@ mod tests {
         );
         assert!(sharing.restate_shared(&state).is_none());
 
-        // And taking one up moves the other and not the first.
         let payload = Subscription {
             local: ControllerId::new(0x2c),
             driving: false,
@@ -759,19 +675,12 @@ mod tests {
             );
         };
 
-        // Learned -- and the window it opened shut, so what follows drives the
-        // mapping rather than being collected as another thing it might have
-        // meant.
         turn(&mut sharing, 1, 0, &mut run);
 
-        // And then turned up.
         turn(&mut sharing, 2, 127, &mut run);
 
         let up = state.ports().lock()[&port].state.gain;
 
-        // And the run that took the long way round, carrying where the knob was
-        // two moves ago. Acting on it now is the fader moving backwards on its
-        // own, which is the whole of what being in order is worth.
         turn(&mut sharing, 1, 0, &mut run);
 
         assert_eq!(
@@ -780,8 +689,6 @@ mod tests {
             "a run older than one already acted on moved the control anyway"
         );
 
-        // And the stream carries on from where it had got to, so one late run
-        // does not wedge the device.
         turn(&mut sharing, 3, 0, &mut run);
 
         assert_ne!(
@@ -799,13 +706,9 @@ mod tests {
         let (shared, machine) = linked();
         let state = shared.shared();
 
-        // One number standing for two devices: the far end shares one under it,
-        // and this desk shares one of its own under the same. Nothing stops
-        // that — two machines number theirs separately.
         let same = ControllerId::new(7);
         let local = ControllerId::new(0x2c);
 
-        // The far end's, taken up here under a name of this desk's own.
         let payload = Subscription {
             local,
             driving: false,
@@ -815,9 +718,6 @@ mod tests {
 
         state.set_config(Subscription::key(machine, same), payload);
 
-        // And this desk's, which that machine holds the claim on. Made under
-        // the identifier the subscription above named, since the whole point of
-        // this test is the two colliding.
         let ear = state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Midi);
         let mouth = state.add_port(api::Direction::Output, api::Kind::Mono, api::Signal::Midi);
 
@@ -839,8 +739,6 @@ mod tests {
         let mut run = Vec::new();
         frame(&mut run, &[0xb0, 7, 64]);
 
-        // Four runs about what the far end shares, so that numbering is well
-        // past where the other direction's begins.
         for seq in 1..=4 {
             said(
                 &state,
@@ -853,9 +751,6 @@ mod tests {
             );
         }
 
-        // And the *first* run driving this desk's own device of that number,
-        // which is a different numbering starting where every numbering starts.
-        // One map reads this as a run three behind and refuses it.
         told(
             &state,
             &mut sharing,
@@ -898,14 +793,12 @@ mod tests {
             messages: &run[..],
         };
 
-        // Nobody holds it, so nothing is passed on.
         told(&state, &mut sharing, &tells);
 
         let mut waiting = Vec::new();
         state.take_told(&mut waiting);
         assert!(waiting.is_empty(), "a machine drove what it does not hold");
 
-        // And once it does, the same run goes through.
         state.set_driving(machine, &[device]);
         told(&state, &mut sharing, &tells);
 

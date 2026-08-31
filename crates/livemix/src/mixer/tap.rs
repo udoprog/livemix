@@ -105,9 +105,6 @@ impl Taps {
             self.scratch.push(Scratch::preallocated());
         }
 
-        // Indices have moved, so a flag left standing would name a different
-        // output's buffer. One block of a tap is lost by a control-plane edit
-        // that has just rebuilt the chain it came from anyway.
         self.filled.clear();
         self.filled.resize(self.wanted.len(), false);
     }
@@ -186,8 +183,6 @@ impl Taps {
             }
         }
 
-        // Read once. A plugin that stops being run stops delivering, rather than
-        // repeating its last block for as long as the routing stands.
         self.filled.fill(false);
     }
 }

@@ -20,7 +20,6 @@ pub struct GainSampler {
 impl GainSampler {
     pub fn new(shared: Shared) -> Self {
         let mut interval = time::interval(FRAME);
-        // If we fall behind, skip missed frames rather than bursting.
         interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
         Self {
@@ -51,8 +50,6 @@ impl GainSampler {
             let buses = state.buses().lock();
 
             for b in buses.values() {
-                // A bus is a fader like any other and has a meter
-                // beside it for the same reason.
                 self.samples
                     .push((SampleTarget::Bus { id: b.id }, b.meter.load()));
 
@@ -68,10 +65,6 @@ impl GainSampler {
         }
 
         {
-            // An effect's outputs, which are channels somebody routes: each has
-            // a level beside its name in the routing matrix, exactly as a port's
-            // channel does. One entry per output the *descriptor* declares, so a
-            // cell for an output this kind has not got is never read.
             let plugins = state.plugins().lock();
 
             for (&host, chain) in plugins.iter() {

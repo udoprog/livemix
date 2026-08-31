@@ -76,7 +76,6 @@ pub(crate) const COMPILED: &[AudioBackendKind] = &[
     AudioBackendKind::PipeWire,
     #[cfg(windows)]
     AudioBackendKind::Wasapi,
-    // Always. See `null`, and the note about the dispatcher never being empty.
     AudioBackendKind::Null,
 ];
 
@@ -89,8 +88,6 @@ pub(crate) fn is_compiled(kind: AudioBackendKind) -> bool {
 pub(crate) fn preferred() -> AudioBackendKind {
     match COMPILED.first() {
         Some(&kind) => kind,
-        // Unreachable while `null` is unconditional, and written as a value
-        // rather than a panic because there is nothing here worth dying over.
         None => AudioBackendKind::Null,
     }
 }
@@ -131,9 +128,6 @@ impl<'a> AudioBackend<'a> {
     ) -> Result<Self> {
         let kind = kind.unwrap_or_else(preferred);
 
-        // Dropped where this build has no backend that wires anything. Named
-        // rather than `_engine`, so the day a second backend grows a graph the
-        // compiler is the one that says so.
         #[cfg(not(unix))]
         drop(engine);
 
@@ -160,12 +154,6 @@ impl<'a> AudioBackend<'a> {
             AudioBackendKind::Wasapi => {
                 Self::Wasapi(windows::AudioBackend::new(shutdown, notify, client, icon)?)
             }
-            // Everything `COMPILED` does not contain was refused above, so this
-            // is only the arms that this target does not build.
-            // `allow` rather than `expect`: on a target that compiled every
-            // backend this arm really would be unreachable, and on the targets
-            // that exist it is not, so an expectation would be unfulfilled on
-            // exactly the builds anybody has.
             #[allow(unreachable_patterns, reason = "one arm per target, not per kind")]
             kind => anyhow::bail!("this build has no {kind} audio backend"),
         })
@@ -204,7 +192,6 @@ mod tests {
             assert_ne!(preferred(), AudioBackendKind::Null);
         }
 
-        // And whatever it is, it is one this build actually has.
         assert!(COMPILED.contains(&preferred()));
     }
 

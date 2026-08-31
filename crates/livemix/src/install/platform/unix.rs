@@ -1,29 +1,5 @@
 //! Putting livemix into a freedesktop desktop's own menu, and taking it out
 //! again.
-//!
-//! Three files under the user's data directory: a desktop entry, the icon it
-//! names, and a D-Bus service file so the bus can start livemix when something
-//! asks for it. Per-user, since writing into `/usr/share` would need privileges
-//! livemix has no business asking for.
-//!
-//! The entry is `se.tedro.Livemix.desktop` rather than `livemix.desktop` because
-//! the Desktop Entry specification makes a `DBusActivatable` application's bus
-//! name its desktop file name without the suffix, which is why [`APP_ID`] names
-//! the pair. What it buys is that a launcher or `gapplication launch` reaches the
-//! mixer whether or not it is running, and a second press does not start a second
-//! one; see the `instance` crate.
-//!
-//! Not autostart, which is the `autostart` crate: that entry says "launch this
-//! with the session", this one says "this program exists". Same file format,
-//! which is why the escaping for both comes from [`autostart::desktop`].
-//!
-//! The GNOME Shell extension goes in the same directory, stock GNOME hosting no
-//! StatusNotifierItem: on GNOME the extension is how livemix gets into the
-//! desktop, so it belongs to `--install` rather than a flag of its own.
-//!
-//! Everything written is embedded rather than read from the source tree, so an
-//! installed binary can be copied anywhere. The icons are drawn by `cargo run -p
-//! tools -- icons`; see `crates/tools/src/icon.rs`.
 
 use std::env;
 use std::fs;
@@ -112,15 +88,8 @@ pub(crate) async fn install() -> Result<Report> {
         write(&extension.join(name), body.as_bytes())?;
     }
 
-    // The entry livemix used to install, under the name it had before it was
-    // named after its bus. Removed rather than left: it is the same entry, and
-    // two of them is livemix listed twice in the launcher, with the older one
-    // pointing at whatever binary installed it, which may be gone.
     remove(&legacy_entry_path(&data))?;
 
-    // The directory rather than the seven files in it: they are one thing to
-    // GNOME, and a caller told about each of them separately is being told the
-    // extension's file list rather than what happened.
     let paths = vec![entry, icon, service, extension];
     let mut notes = Vec::new();
 
@@ -129,13 +98,6 @@ pub(crate) async fn install() -> Result<Report> {
     }
 
     match set_enabled(true) {
-        // Said whether or not the shell acts on it by itself, because which of
-        // those happened is not something this can see. A shell already holding
-        // the extension enables it now and the panel fills in while this is
-        // being read; a shell which was running before the directory existed has
-        // just been told to enable something it does not know it has, and will
-        // look for it the next time it starts. Hence "if" rather than an
-        // instruction to go and do it.
         Enabling::Done => notes.push(String::from(
             "Enabled the GNOME extension. If the indicator is not in the panel, \
              restart GNOME Shell: log out and back in under Wayland, or Alt+F2 \
@@ -163,9 +125,6 @@ pub(crate) async fn uninstall() -> Result<Report> {
 
     for path in [
         entry_path(&data),
-        // Named here as well as in `install`, because an uninstall run by
-        // somebody who never ran the newer install would otherwise leave the one
-        // file that puts livemix in the launcher.
         legacy_entry_path(&data),
         icon_path(&data),
         service_path(&data),
@@ -189,9 +148,6 @@ pub(crate) async fn uninstall() -> Result<Report> {
         }
     }
 
-    // After the files are gone rather than before, so the bus re-reads a
-    // directory that no longer offers livemix: left alone it would go on
-    // offering to start a binary this has just disowned.
     let notes = reloaded().await.into_iter().collect();
 
     Ok(Report { paths, notes })
@@ -214,9 +170,6 @@ async fn reloaded() -> Option<String> {
 fn set_enabled(enabled: bool) -> Enabling {
     let current = match gsettings(&["get", SCHEMA, KEY]) {
         Ran::Ok(text) => text,
-        // No `gsettings`, or no `org.gnome.shell` schema for it to read: either
-        // way there is no shell here whose setting this is, and nothing to say
-        // about a tray the desktop was never going to draw.
         Ran::Missing | Ran::Failed => return Enabling::NotGnome,
     };
 
@@ -226,8 +179,6 @@ fn set_enabled(enabled: bool) -> Enabling {
 
     match gsettings(&["set", SCHEMA, KEY, &format_list(&list)]) {
         Ran::Ok(_) => Enabling::Done,
-        // The schema answered a moment ago, so this is something genuinely
-        // wrong rather than a machine which is not GNOME.
         Ran::Missing | Ran::Failed => {
             let action = if enabled { "enable" } else { "disable" };
 
@@ -268,12 +219,9 @@ fn parse_list(text: &str) -> Vec<String> {
 
         loop {
             match chars.next() {
-                // A backslash quotes whatever follows, which is how a UUID
-                // holding one survives the round trip.
                 Some('\\') => uuid.extend(chars.next()),
                 Some(c) if c == open => break,
                 Some(c) => uuid.push(c),
-                // Unterminated. Half a UUID is not one.
                 None => return list,
             }
         }
@@ -513,9 +461,6 @@ mod tests {
             vec![],
             list(&[EXTENSION_UUID]),
             list(&["a@b.c", EXTENSION_UUID]),
-            // Not a UUID GNOME would hand out, and precisely why it is here: the
-            // quote and the backslash are what naive formatting corrupts, and
-            // corrupting it would disable the user's other extension.
             list(&["it's@odd.example", "back\\slash@odd.example"]),
         ] {
             assert_eq!(parse_list(&format_list(&case)), case);
@@ -578,14 +523,11 @@ mod tests {
         let entry = desktop_entry("/usr/bin/livemix");
 
         assert!(entry.contains("DBusActivatable=true"));
-        // The fallback for a desktop that does not activate over the bus has to
-        // open the UI, because the activation it stands in for does.
         assert!(entry.contains("Exec=/usr/bin/livemix --open"));
 
         let service = service_file("/usr/bin/livemix");
 
         assert!(service.contains(&format!("Name={APP_ID}")));
-        // No `--open` here: whatever started this is about to call `Activate`.
         assert!(service.contains("Exec=/usr/bin/livemix\n"));
     }
 
@@ -598,8 +540,6 @@ mod tests {
             service_exec("/home/me/my builds/livemix"),
             "\"/home/me/my builds/livemix\""
         );
-        // Left alone, unlike a desktop entry's, where it introduces a field code
-        // and has to be doubled. Two formats, two rules.
         assert_eq!(service_exec("/opt/100%/livemix"), "/opt/100%/livemix");
     }
 

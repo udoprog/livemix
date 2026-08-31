@@ -1,39 +1,4 @@
 //! Where livemix's log goes, and how to find it afterwards.
-//!
-//! livemix is normally started by the session rather than from a prompt, and on
-//! Windows a GUI build has no console at all — so stderr, which was the only
-//! place any of this went, is nowhere. Every run writes a file on every platform;
-//! a terminal, where there is one, still gets the same lines.
-//!
-//! # One file per run, and the last few kept
-//!
-//! The interesting run is almost always the one that just ended. A single
-//! appended file would bury it and a file per clock reading would never be
-//! cleaned out, so the current run is always [`CURRENT`] and starting a run
-//! pushes the previous one down to `livemix.1.log`. See [`rotate`].
-//!
-//! # And the tail of it, without a filesystem
-//!
-//! A file is only readable by somebody who can reach the machine, so the last
-//! [`KEEP_LINES`] lines are also kept in [`RECENT`] for the websocket to hand to
-//! a page; see [`api::LogsRequest`]. The ring is the file's tail and not a second
-//! log — same events, same filter — and what it cannot do is go back further,
-//! which [`api::LogsResponse::missed`] says out loud.
-//!
-//! # And the filter moves, because the run being asked about is already going
-//!
-//! [`FILTER`] is read once, before there is a database to read anything else
-//! from, so turning a misbehaving mixer up to `debug` used to mean restarting it
-//! and throwing away the run in question. It is installed behind a
-//! [`reload::Layer`] and [`set_level`] swaps it, from `api::ServerConfig::level`,
-//! which is what a restart reads back.
-//!
-//! A level set here is a floor rather than a replacement: whatever `RUST_LOG`
-//! named per target it still names, so `livemix::audio=trace` plus a window set
-//! to `warn` is a quiet log with the backend still in it. See [`targets`]. And a
-//! floor for livemix rather than for what it is built out of — [`QUIET`] holds a
-//! handful of dependencies where they were. It reaches the audio thread, and that
-//! is the price of it; see [`Collector`].
 
 use std::collections::VecDeque;
 use std::env;
@@ -98,17 +63,10 @@ pub fn init() -> Option<PathBuf> {
         Ok(Some((dir, file))) => {
             let file = Mutex::new(file);
 
-            // Teed rather than chosen between. A build with a console still
-            // wants its output there, and one without simply writes into a
-            // handle nothing is reading — which costs a failed write per line
-            // and no correctness at all.
             Some((dir, BoxMakeWriter::new(file.and(std::io::stderr))))
         }
         Ok(None) => None,
         Err(error) => {
-            // Reported through the subscriber that is about to be installed, so
-            // this lands in the terminal where there is one. Where there is not,
-            // it is genuinely lost — which is the situation being reported.
             eprintln!("Could not open a log file: {error:#}");
             None
         }
@@ -119,21 +77,6 @@ pub fn init() -> Option<PathBuf> {
         None => (None, BoxMakeWriter::new(std::io::stderr)),
     };
 
-    // ANSI off unconditionally, rather than only for the file: the two writers
-    // share one formatter, so colour would either be absent from the terminal or
-    // present in the file as escape sequences a reader has to look past.
-    //
-    // `TRACE` here is not the level anything is logged at — `filter` below is
-    // that. It is the formatter being told to stop deciding, so that what the
-    // filter lets through is what gets written; left at its default the
-    // formatter clamps at `INFO` first and `RUST_LOG` can only ever make a run
-    // quieter. That clamp is fixed at startup, which is the other reason it has
-    // to be off: a filter that can be turned up later cannot be sitting under a
-    // formatter that decided months ago it would never print `debug`.
-    //
-    // The ring goes *under* the filter and beside the formatter, so the tail a
-    // page reads is the tail of the file rather than a second answer: one
-    // `RUST_LOG`, one set of events, two places they land.
     let installed = tracing_subscriber::fmt()
         .with_ansi(false)
         .with_writer(writer)
@@ -145,8 +88,6 @@ pub fn init() -> Option<PathBuf> {
         .is_ok();
 
     if !installed {
-        // Something else got there first, which in practice is a test harness.
-        // Not worth failing over, and not worth claiming a file for either.
         return None;
     }
 
@@ -171,16 +112,9 @@ pub fn filter<S>() -> impl Layer<S>
 where
     S: Subscriber + 'static,
 {
-    // Nothing stored is what this starts as, and it has to be: the database the
-    // stored level lives in is opened well after the subscriber, and a start-up
-    // that could not log until it had read a setting about logging would have
-    // nowhere to report a database it could not open.
     let (layer, handle) = reload::Layer::new(targets(None));
 
     _ = RELOAD.set(Box::new(move |next| {
-        // The one failure worth naming is the subscriber having been dropped,
-        // which cannot happen to an installed one. Reported to nobody because
-        // there is nobody to report to: this *is* the logging.
         _ = handle.reload(next);
     }));
 
@@ -228,8 +162,6 @@ impl Recent {
         let seq = ring.next;
         ring.next = seq.wrapping_add(1);
 
-        // Before the push rather than after, so the deque never holds more than
-        // it is allowed to and never grows past the capacity it settles at.
         while ring.lines.len() >= KEEP_LINES {
             ring.lines.pop_front();
         }
@@ -246,9 +178,6 @@ impl Recent {
     fn since(&self, after: u64) -> api::LogsResponse {
         let ring = self.inner.lock();
 
-        // The oldest line still kept. `next` counts from one and `lines` is a
-        // contiguous run ending just before it, so this is arithmetic rather
-        // than a look.
         let oldest = ring.next.saturating_sub(ring.lines.len() as u64);
 
         api::LogsResponse {
@@ -258,9 +187,6 @@ impl Recent {
                 .filter(|entry| entry.seq > after)
                 .cloned()
                 .collect(),
-            // Every sequence after the one asked about that is older than the
-            // oldest line left — which for `after = 0` is everything this run
-            // has already rotated out.
             missed: oldest.saturating_sub(after.saturating_add(1)),
             next: ring.next,
         }
@@ -380,8 +306,6 @@ fn targets(level: Option<api::LogLevel>) -> Targets {
 fn over(value: Option<&str>, level: Option<api::LogLevel>) -> Targets {
     let named = parse(value);
 
-    // The floor: what was stored if anything was, and otherwise whatever the
-    // variable settled on — which `parse` has already defaulted for us.
     let default = match level {
         Some(level) => floor(level),
         None => named.default_level().unwrap_or(DEFAULT),
@@ -389,16 +313,10 @@ fn over(value: Option<&str>, level: Option<api::LogLevel>) -> Targets {
 
     let mut targets = Targets::new().with_default(default);
 
-    // **Never louder than the floor already is.** A floor of `warn` is somebody
-    // asking for quiet, and a pin that read `info` would answer it by making
-    // these five targets the noisiest thing in the log. `min` is in verbosity,
-    // which is the order `LevelFilter` has.
     for target in QUIET {
         targets = targets.with_target(target, default.min(DEFAULT));
     }
 
-    // Last, so it wins over both: a target somebody named on the command line is
-    // a target somebody named, and that includes naming one of the five above.
     targets.with_targets(named.iter())
 }
 
@@ -422,9 +340,6 @@ fn parse(value: Option<&str>) -> Targets {
     let targets = match Targets::from_str(value) {
         Ok(targets) => targets,
         Err(error) => {
-            // Before the subscriber exists, so this cannot go through it. A run
-            // that logs at the default is better than one that refuses to start
-            // over a typo in a diagnostic.
             eprintln!("Ignoring {FILTER}={value:?}: {error}");
             return Targets::new().with_default(DEFAULT);
         }
@@ -496,11 +411,8 @@ mod tests {
 
         assert!(filter.would_enable("livemix::audio", &Level::DEBUG));
 
-        // The line the "Clock ahead" report is read from lives a module below
-        // the one that was named, and prefixes are how targets nest.
         assert!(filter.would_enable("livemix::audio::platform::windows", &Level::DEBUG));
 
-        // Everything else, still there and still at the default.
         assert!(filter.would_enable("livemix::web", &Level::INFO));
         assert!(!filter.would_enable("livemix::web", &Level::DEBUG));
     }
@@ -515,8 +427,6 @@ mod tests {
         assert!(quiet.would_enable("livemix::audio", &Level::WARN));
         assert!(!quiet.would_enable("livemix::audio", &Level::INFO));
 
-        // And it composes with a target, which is the shape somebody debugging
-        // one thing and wanting nothing else types.
         let narrow = parse(Some("warn,livemix::audio=trace"));
 
         assert!(narrow.would_enable("livemix::audio", &Level::TRACE));
@@ -547,8 +457,6 @@ mod tests {
         assert!(filter.would_enable("livemix::audio", &Level::DEBUG));
         assert!(filter.would_enable("livemix::web", &Level::INFO));
 
-        // And it goes the other way too, which is the direction that already
-        // half worked — by hiding lines rather than by not writing them.
         let quiet = over(None, Some(api::LogLevel::Warn));
 
         assert!(quiet.would_enable("livemix::audio", &Level::WARN));
@@ -574,16 +482,11 @@ mod tests {
     fn a_stored_level_replaces_the_floor_and_not_the_targets() {
         let filter = over(Some("livemix::audio=trace"), Some(api::LogLevel::Warn));
 
-        // The floor moved, which is what was asked for.
         assert!(filter.would_enable("livemix::web", &Level::WARN));
         assert!(!filter.would_enable("livemix::web", &Level::INFO));
 
-        // And the target named on the command line is still named.
         assert!(filter.would_enable("livemix::audio", &Level::TRACE));
 
-        // The same the other way round: a floor raised past a target's own level
-        // does not pull that target up with it, because the target has an answer
-        // of its own and it was given deliberately.
         let loud = over(Some("livemix::web=warn"), Some(api::LogLevel::Debug));
 
         assert!(loud.would_enable("livemix::audio", &Level::DEBUG));
@@ -598,28 +501,18 @@ mod tests {
     fn the_noisy_dependencies_stay_where_they_were() {
         let filter = over(None, Some(api::LogLevel::Trace));
 
-        // What was asked for.
         assert!(filter.would_enable("livemix::audio", &Level::TRACE));
 
-        // And what was not.
         assert!(!filter.would_enable("hyper_util::client::legacy::pool", &Level::DEBUG));
         assert!(!filter.would_enable("tungstenite::protocol", &Level::DEBUG));
 
-        // The worst of them: a line per broadcast, which an idle mixer with one
-        // browser open writes often enough to empty the ring on its own.
         assert!(!filter.would_enable("musli_web::ws", &Level::DEBUG));
 
-        // Still heard from when they have something serious to say, which is the
-        // difference between holding a target down and switching it off.
         assert!(filter.would_enable("hyper_util::client::legacy::pool", &Level::INFO));
 
-        // **Naming one of them is asking for it**, and that has to win: it is
-        // the whole way to debug the transport.
         let asked = over(Some("tungstenite=trace"), Some(api::LogLevel::Debug));
         assert!(asked.would_enable("tungstenite::protocol", &Level::TRACE));
 
-        // And a floor set quieter than the pin is not loudened by it: somebody
-        // who asked for warnings only is not asking for these at `info`.
         let quiet = over(None, Some(api::LogLevel::Warn));
         assert!(!quiet.would_enable("hyper_util::client::legacy::pool", &Level::INFO));
         assert!(quiet.would_enable("hyper_util::client::legacy::pool", &Level::WARN));
@@ -657,8 +550,6 @@ mod tests {
             );
         }
 
-        // The one that fell off the end is gone rather than left behind under a
-        // name nothing will ever move again.
         assert!(!at.join(previous(KEEP + 1)).exists());
     }
 
@@ -711,7 +602,6 @@ mod tests {
         let rest = recent.since(2);
         assert_eq!(rest.entries.iter().map(|e| e.seq).collect::<Vec<_>>(), [3]);
 
-        // A second in which nothing was logged, which is most of them.
         assert!(recent.since(3).entries.is_empty());
         assert_eq!(recent.since(3).next, 4);
     }
@@ -737,12 +627,8 @@ mod tests {
             "the oldest line kept must be the first one that did not roll out"
         );
 
-        // A client that fell behind is told how far, rather than being handed a
-        // run of lines that does not continue the one it holds.
         assert_eq!(recent.since(1).missed, over - 1);
 
-        // And one that did not is told nothing was lost, even though the ring
-        // has rolled plenty.
         assert_eq!(recent.since(KEEP_LINES as u64).missed, 0);
     }
 
@@ -758,8 +644,6 @@ mod tests {
 
         assert_eq!(line.finish(), "Refused a period frames=480");
 
-        // An event with no message at all is its fields, rather than an empty
-        // row with a timestamp on it.
         let mut bare = Line::default();
         bare.record("port", format_args!("{}", 7));
         bare.record("channel", format_args!("{}", 1));

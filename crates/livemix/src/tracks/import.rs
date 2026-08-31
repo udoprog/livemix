@@ -39,10 +39,6 @@ pub(crate) fn describe(bytes: &[u8]) -> Result<Imported> {
         );
     }
 
-    // **Matched against what livemix can actually read**, rather than stored and
-    // discovered to be unplayable later. A format with no variant here is one
-    // `file::read_frames` has no branch for, and a take that is silent for a
-    // reason nothing on screen can name is the worst answer available.
     let format = match (spec.sample_format, spec.bits_per_sample) {
         (hound::SampleFormat::Float, 32) => api::SampleFormat::Float32,
         (hound::SampleFormat::Int, 16) => api::SampleFormat::Int16,
@@ -120,8 +116,6 @@ mod tests {
         assert_eq!(described.format, api::SampleFormat::Float32);
         assert_eq!(described.frames, 100);
 
-        // The ordinary imported WAV, which is the whole reason any of this
-        // exists: livemix never writes one of these.
         let int = wav(
             hound::WavSpec {
                 channels: 1,
@@ -145,10 +139,6 @@ mod tests {
     /// on screen could name.
     #[test]
     fn something_that_is_not_a_wav_leaves_nothing_behind() {
-        // Kept in memory rather than in a temporary directory: what is being
-        // asserted is that *nothing was written*, and a backend that can be
-        // asked what it holds says that outright where a directory has to be
-        // walked and then removed. See `crate::storage`.
         let files = Files {
             directory: std::path::PathBuf::from("/takes"),
             storage: std::sync::Arc::new(crate::storage::Memory::new()),
@@ -157,8 +147,6 @@ mod tests {
         assert!(describe(b"this is not a wav at all").is_err());
         assert!(store(&files, "nope", b"not a wav").is_err());
 
-        // Eight-bit is a real WAV and one livemix cannot read; it is refused for
-        // that reason rather than for not being audio.
         let eight = wav(
             hound::WavSpec {
                 channels: 1,

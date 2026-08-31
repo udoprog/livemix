@@ -140,8 +140,6 @@ impl Stopping {
     pub(crate) async fn asked(&self) -> Exit {
         let mut receiver = self.inner.subscribe();
 
-        // The sender is owned here, so it outlives the wait and the only way
-        // this resolves is with a value.
         match receiver.wait_for(Option::is_some).await.as_deref() {
             Ok(Some(exit)) => *exit,
             Ok(None) | Err(_) => Exit::Quit,
@@ -174,21 +172,11 @@ pub struct Application<F = Pending<Exit>> {
 impl Application {
     /// Construct a new application listening to the given socket, keeping its
     /// configuration in `db`.
-    ///
-    /// **A test must not call this.** A run built here keeps its takes wherever
-    /// the setting and the platform resolve to, which on a developer's machine
-    /// is their own tracks directory, and the startup pass sets aside
-    /// everything in it that the run's database does not name. Tests start a
-    /// livemix through [`crate::testing::application`] instead.
     #[inline]
     pub fn new(listener: TcpListener, db: Db) -> Self {
         Self {
             db,
             listener,
-            // A mixer is asked for because low latency is wanted, so this is the
-            // default and not turning it on is the choice worth making
-            // deliberately. A stored setting may still overrule it either way;
-            // this is only what livemix does before anybody has said.
             realtime: true,
             without_audio: false,
             device_health: Vec::new(),
@@ -383,14 +371,8 @@ where
 
         let shared = Shared::from_config(&config).context("setting up shared state from config")?;
 
-        // Persistence is incremental from here on (see `Db::apply`); the loaded
-        // config is only needed to seed the shared state.
         drop(config);
 
-        // The timing history from the last run, if there is one: a diagnostic that
-        // started empty every launch would be blind to a graph that stumbles once
-        // every twenty minutes. Every failure is logged and stepped over — the
-        // format is positional, so an older build's bytes will not decode.
         {
             match db.load_cache(api::ConfigField::Timings).await {
                 Ok(Some(bytes)) => match api::TimingsHistoryEvent::from_storage(&bytes) {
@@ -405,20 +387,12 @@ where
                 Err(error) => tracing::warn!("Failed to read cached timing history: {error}"),
             }
 
-            // Beside the history and for the same reason: on a real desk the
-            // audio thread writes both on one tick, and the browser suite has
-            // no audio thread. Empty in every other run, which is what
-            // `set_device_health` would have been left holding anyway.
             if !self.device_health.is_empty() {
                 shared
                     .shared()
                     .set_device_health(self.device_health.clone());
             }
 
-            // And the graph, which a run with no backend has none of. Through
-            // the mutators the backend publishes through, so a seeded device
-            // reaches a client exactly as a real one does; see
-            // `Application::with_graph`.
             {
                 let (nodes, ports) = &self.graph;
 
@@ -431,14 +405,7 @@ where
                 }
             }
 
-            // What has been learned, as the rows a learned mapping is written as; see
-            // `Application::with_midi_mappings`. Before the traffic, so a seeded
-            // message meets a seeded mapping, and before the mappings, since a
-            // mapping names a controller.
             for (id, held) in &self.controllers {
-                // The ports first, under the identifiers the row names: a controller
-                // owns its ports, so the reconcile pass would otherwise read the row
-                // as missing its ears and draw two more.
                 for (port, direction) in [
                     (held.control, api::Direction::Input),
                     (held.mouth, api::Direction::Output),
@@ -457,10 +424,6 @@ where
                 }
             }
 
-            // And the ports every controller owns, which is the desk's to make: a
-            // seeded controller names ports this run has not drawn, and a loaded one
-            // names ports a previous run drew. Here rather than only on a write,
-            // since a desk that has just started has had none.
             shared.shared().reconcile_controller_ports();
 
             for (id, mapping) in &self.midi_mappings {
@@ -471,10 +434,6 @@ where
                 }
             }
 
-            // And anything a controller sends *while* the run is going, which is
-            // the half `with_midi` cannot reach; see
-            // `Application::with_live_midi`. Its own task, because it outlives
-            // this block and ends when the channel is dropped.
             if let Some(mut rx) = self.midi_live.take() {
                 let shared = shared.clone();
 
@@ -485,29 +444,14 @@ where
                 });
             }
 
-            // And whatever a controller would have sent, on the same terms and
-            // down the same call the backend makes; see
-            // `Application::with_midi`.
             for (port, data) in &self.midi {
                 shared.shared().on_midi_message(*port, data);
             }
 
-            // The edit history, on the same terms and for the same reasons. A
-            // history that will not decode is discarded rather than fought over:
-            // what it costs is the ability to undo edits made before this start,
-            // which is exactly what a cache losing its row is meant to cost.
             match db.load_cache(api::ConfigField::History).await {
                 Ok(Some(bytes)) => match musli::storage::from_slice(&bytes) {
                     Ok(history) => shared.shared().restore_history(history),
                     Err(error) => {
-                        // **What this costs is named, because it is not only
-                        // undo.** A removed take is named by the undo step that
-                        // could restore it and by nothing else, so a history
-                        // that will not decode takes the only name some audio
-                        // has -- and the startup pass runs immediately after,
-                        // which is what turns "no undo" into "a file nothing
-                        // refers to". `Snippet` is musli-encoded, so any change
-                        // to its shape between builds does this.
                         tracing::error!(
                             "Discarding unreadable edit history: {error}. \
                              Edits made before this start cannot be undone, and \
@@ -522,22 +466,7 @@ where
             }
         }
 
-        // Where takes are written: the stored setting, or whatever data directory
-        // this platform hands out. Resolved here because only the server can ask the
-        // platform, and once rather than per take, since moving it mid-recording
-        // would split a take across two directories.
         {
-            // **Told apart from having no setting at all**, which the `Option`
-            // this used to collapse into could not say. `TracksConfig::decode`
-            // answers `None` both for a row that is not there and for one this
-            // build cannot read, and taking the default for the second silently
-            // moves where takes are *written* -- so a desk with a directory set
-            // starts recording somewhere else and every take looks lost without
-            // a file having been touched.
-            //
-            // The setting still falls back, because refusing to start is worse
-            // than recording in the ordinary place. What changes is that it says
-            // so, loudly, which is the difference between a fault and a mystery.
             let tracks_config = {
                 let shared = shared.shared();
                 let config = shared.config();
@@ -558,16 +487,10 @@ where
                 }
             };
 
-            // Before the directory is resolved, because resolving it is what
-            // decides whether recording is available at all and this is half of
-            // the answer.
             if let Some(storage) = self.storage.clone() {
                 shared.shared().set_storage(storage);
             }
 
-            // What was asked for outright wins over the setting, which is what
-            // makes a test's directory a test's directory whatever the machine
-            // it runs on has stored.
             let resolved = self
                 .tracks_dir
                 .clone()
@@ -579,29 +502,15 @@ where
                     shared.shared().set_tracks_directory(directory);
                 }
                 None => {
-                    // Not fatal: a mixer with nowhere to write is a mixer that
-                    // cannot record, which is a great deal less than a mixer
-                    // that will not start.
                     tracing::warn!("No data directory; recording is unavailable");
                 }
             }
         }
 
-        // Asked for by a browser wanting a setting applied that is only read at
-        // startup, and answered by the loop below like any other way out.
         let stopping = Stopping::new();
 
-        // What every link carries, and the one thing both the sockets and the
-        // audio thread hold: the network's side of the handover is here, and the
-        // mixer's side is a port with something to deliver. See
-        // `crate::network`.
         let engine = Arc::new(crate::network::Engine::default());
 
-        // **What the links offer a far end, which is what is actually bound
-        // rather than what is stored.** Made here, before either the sockets
-        // that answer or the task that binds, because both ends of every link
-        // read it: one to offer it and one to say it has moved. See
-        // `network::taking`.
         let (offer, offered) = tokio::sync::watch::channel(None);
 
         let mut serve = pin!(crate::web::serve(
@@ -625,45 +534,22 @@ where
 
         let mut audio = pin!(Fuse::empty());
 
-        // The audio thread, once it has said what it is called, and what its
-        // priority was last set to. Both stay `None` where there is no audio at
-        // all: there is nothing to schedule, and nothing to report about it.
         let mut audio_thread = None;
         let mut realtime_applied = None;
 
-        // Which backend the running thread was started on, so a stored choice
-        // that changes can be noticed as a *change* rather than re-applied every
-        // time anything else in the config row moves.
         let mut running_backend = None;
 
-        // Read out before the loop because `self` is taken apart on the way into
-        // it, and because this is only the *default*, which is a different thing
-        // from what is wanted: see `sync_realtime`.
         let realtime_default = self.realtime;
 
-        // The same, and for the same reason: `--audio-backend` says what to run
-        // before anybody has stored a choice, and the stored one overrules it.
         let backend_default = self.audio_backend;
 
-        // Read out for the same reason `realtime_default` is: `self` does not
-        // survive into the loop below.
         let without_audio = self.without_audio;
 
-        // Asked here rather than on the audio thread, where a device is made: the
-        // answer is a `stat`, and a device names an icon only when one is actually
-        // installed; see `install::installed_icon`. Once per launch, so `--install`
-        // takes effect on the next one.
         let icon = crate::install::installed_icon();
 
-        // How long to wait before the next attempt at a backend, and how many are
-        // left. Both are reset the moment one runs for long enough to have
-        // worked; see [`AudioRestart`].
         let mut restarts = AudioRestart::new();
         let mut restart = pin!(Fuse::<time::Sleep>::empty());
 
-        // Starting the audio thread, which is done again each time the daemon
-        // takes one away. Everything it needs is cloned per attempt: a thread is
-        // the one thing here that cannot be restarted, only replaced.
         let start_audio = {
             let audio_shutdown = audio_shutdown.clone();
             let audio_notify = audio_notify.clone();
@@ -675,17 +561,9 @@ where
                 oneshot::Receiver<realtime::Thread>,
                 oneshot::Receiver<Result<()>>,
             )> {
-                // Reported in two parts because they are wanted at two different
-                // times: what the thread is called is wanted immediately, so that
-                // its priority can be set while it is still connecting, and what
-                // became of it is wanted at the very end.
                 let (started, has_started) = oneshot::channel();
                 let (finished, has_finished) = oneshot::channel();
 
-                // A thread of its own rather than a blocking task: the pool lends its
-                // threads out and reuses them, so a priority raised on a borrowed one
-                // outlives the borrow. Owning the thread also makes the deadline
-                // below the only wait there is.
                 thread::Builder::new()
                     .name(AUDIO_THREAD.to_owned())
                     .spawn({
@@ -696,9 +574,6 @@ where
                         let icon = icon.clone();
 
                         move || {
-                            // Before anything else this thread does: only a thread can
-                            // name itself to a scheduler, and everything below waits
-                            // on PipeWire.
                             let _ = started.send(realtime::Thread::current());
 
                             let result = (|| -> Result<()> {
@@ -714,9 +589,6 @@ where
                                 audio_backend.run()
                             })();
 
-                            // Nobody waiting is a shutdown that gave up on this
-                            // thread and has already said so, which is not a
-                            // second thing to report.
                             let _ = finished.send(result);
                         }
                     })
@@ -727,10 +599,6 @@ where
         };
 
         if !without_audio {
-            // Said once, at the level a fault is looked for at. "livemix will not
-            // make a sound" is most often "this build has no backend for that",
-            // and this is the line that answers it without anybody having to
-            // guess from a compile-time list they cannot see.
             for status in audio_backend_statuses() {
                 tracing::debug!(
                     backend = %status.kind,
@@ -756,19 +624,10 @@ where
 
         let client = shared.notify_client();
 
-        // After the client that writes it down: a setting is announced to every
-        // client that exists when it is written, so a key generated before that one
-        // was made would never be persisted. Still before anything can arrive, since
-        // it is what somebody pastes into the other machine. Written once; see
-        // `SharedState::ensure_peer_key`.
         if shared.shared().ensure_peer_key() {
             tracing::info!("Generated a key for peers to join with");
         }
 
-        // The socket datagrams arrive on, kept in step with the setting it is opened
-        // from. After the key exists, since what feeds it is authorised over
-        // `/peer`, and before the links, or one would negotiate the fast path
-        // against a socket that is not up. Aborted with the run.
         let _fast = AbortOnDrop(tokio::spawn({
             let shared = shared.clone();
             let engine = engine.clone();
@@ -781,9 +640,6 @@ where
             }
         }));
 
-        // A client of its own, having its own queue to drain: a consumer sharing this
-        // loop's would take events out from under the database. See `SharedClient`.
-        // Aborted with the run, or a reconnecting link holds the process open.
         let peers = tokio::spawn({
             let shared = shared.clone();
             let client = shared.notify_client();
@@ -798,8 +654,6 @@ where
 
         let _peers = AbortOnDrop(peers);
 
-        // Before the loop, so that a mixer starts as it means to run rather than
-        // at ordinary priority until something happens to be changed.
         if let Some(thread) = audio_thread {
             sync_realtime(thread, &client, realtime_default, &mut realtime_applied).await;
         }
@@ -810,48 +664,19 @@ where
         let mut resampler = GainSampler::new(shared.clone());
         let mut spectrum_sampler = SpectrumSampler::new(shared.clone());
 
-        // The disk side of recording. An arm of its own rather than something
-        // the audio thread wakes: waking is a syscall, and the process callback
-        // does not make any. It polls the rings instead, on a clock, which is
-        // also what bounds what a crash costs.
         let mut tracks = crate::tracks::Store::new(shared.clone());
 
-        // Recordings nothing names any more, from a run that ended badly enough
-        // to leave some. Once, at startup, rather than on a timer: a file is
-        // only orphaned by an edit, and an edit is followed by a flush.
-        //
-        // Nothing is deleted; see `tracks::retired`. A pass here that collects
-        // a whole directory at once is the desk having come up naming nothing,
-        // which is a fault rather than a tidy-up, and the takes are kept so
-        // that it can be told apart from one afterwards.
         if let Err(error) = tracks.reap(api::RetiredPass::Startup).await {
             tracing::warn!("Could not tidy the recordings directory: {error}");
         }
 
-        // Whether the tape was rolling last time this was looked at, which is
-        // how the disk side learns that a take should be started. Polled beside
-        // the drain rather than driven by the event, because it is the *edge*
-        // that matters and the transport reports a state.
         let mut was_recording = false;
 
-        // Polled here rather than off the back of a websocket: the tray is what
-        // is watching when nothing is connected, which is exactly when nothing
-        // else is sampling the timings.
         let mut systray_tick = time::interval(SYSTRAY_INTERVAL);
 
-        // The write clock. Empty is nothing owed; armed is a batch waiting for
-        // its deadline. A `Fuse` rather than an interval because an interval is
-        // always armed, and a mixer nobody is touching would then wake once a
-        // second for a database it is not writing to.
         let mut flush = pin!(Fuse::<time::Sleep>::empty());
-        // When the last batch went down, which is what the next deadline is
-        // measured from. `None` until something has been written, so the first
-        // change of a run does not wait on a second that never started.
         let mut last_write: Option<time::Instant> = None;
 
-        // What the caller is told this run ended as. Only the shutdown future can
-        // ask for anything but a plain stop: a backend that fell over is not a
-        // reason to put another one in its place.
         let exit;
 
         loop {
@@ -872,10 +697,6 @@ where
                     break;
                 }
                 () = client.notified() => {
-                    // Drained now and written later. The queue must not be left
-                    // to grow across the deadline: `sync_realtime` below reads
-                    // what this took out, and a setting somebody typed must not
-                    // wait on a fader's second.
                     if db.drain(&client) && flush.is_empty() {
                         let deadline = last_write
                             .map_or_else(time::Instant::now, |at| at + FLUSH_INTERVAL);
@@ -883,25 +704,14 @@ where
                         flush.set(Fuse::new(time::sleep_until(deadline)));
                     }
 
-                    // Read back rather than picked out of the drain above, which
-                    // has already consumed it: the setting is one value, so what
-                    // it is *now* is the whole of what was asked for, however many
-                    // events went past on the way. `sync_realtime` answers nothing
-                    // when nothing moved, which is every other burst.
                     if let Some(thread) = audio_thread {
                         sync_realtime(thread, &client, realtime_default, &mut realtime_applied).await;
                     }
 
-                    // **A backend chosen while livemix runs is applied by
-                    // starting the audio thread again on it** — the same path a
-                    // daemon going away already takes, which is why there is
-                    // nothing here but a stop and a note that it was asked for.
                     if !without_audio {
                         let wanted = wanted_backend(&client, backend_default);
 
                         match running_backend {
-                            // Running the wrong one. Stopping it is enough: the
-                            // branch that notices resolves the setting again.
                             Some(current) if current != wanted => {
                                 tracing::info!(
                                     "Audio backend changed from {current} to {wanted}"
@@ -910,19 +720,12 @@ where
                                 restarts.asked_for();
                                 audio_shutdown.signal()?;
                             }
-                            // Nothing running and nothing scheduled, because the
-                            // attempts ran out. A new choice is a new reason to
-                            // try, and it starts with a fresh budget — the last
-                            // one was spent on a different backend.
                             None if restart.is_empty() => {
                                 tracing::info!("Trying {wanted} after giving up earlier");
 
                                 restarts.asked_for();
                                 restart.set(Fuse::new(time::sleep(AudioRestart::FIRST)));
                             }
-                            // Either it is already what was asked for, or an
-                            // attempt is already on its way and will resolve the
-                            // setting for itself.
                             _ => {}
                         }
                     }
@@ -930,35 +733,19 @@ where
                 () = flush.as_mut() => {
                     db.flush(&client).await.context("persisting configuration")?;
 
-                    // Noted after the write, so one that took its time pushes the next
-                    // deadline out rather than eating into it.
-                    // `Notify::notify_one` holds a permit, so a wake-up that landed
-                    // mid-write is not lost.
                     last_write = Some(time::Instant::now());
                 }
-                // Only the tick is selected on; the work is awaited in the body.
-                // `Store::work` carries the lanes out to a blocking thread and back,
-                // so a future dropped because another arm won takes the open WAV
-                // writer and the ring end with it, and a ring end is handed out once.
                 _ = tracks.tick() => {
-                    // A take that could not be written is reported and the mixer
-                    // carries on: a full disk stops the recording, not the audio.
                     if let Err(error) = tracks.work().await {
                         tracing::error!("Recording: {error}");
                     }
 
-                    // The rising edge of record is what starts a take. Asked
-                    // here rather than from the event, because a browser
-                    // pressing record and the transport actually rolling are the
-                    // same instant only from the transport's side.
                     let recording = shared.shared().transport().load().captures();
 
                     if recording && !was_recording && let Err(error) = tracks.begin().await {
                         tracing::error!("Could not start recording: {error}");
                     }
 
-                    // Falling edge: whatever the takes named is now what the
-                    // lanes hold, so anything left over is a file nobody names.
                     if !recording
                         && was_recording
                         && let Err(error) = tracks.reap(api::RetiredPass::AfterRecording).await
@@ -978,11 +765,6 @@ where
                         systray.set_controls(systray_controls(&client));
                     }
                 }
-                // A press on a panel slider, which is one more client moving a
-                // fader. Cancel-safe (see `systray::Handle::command`), so it
-                // belongs here rather than in a task of its own — and being
-                // here is what lets it act on the same shared state everything
-                // else in this loop does, with no lock held across an await.
                 command = maybe_command(systray.as_ref()) => {
                     systray_command(&client, command);
                 }
@@ -992,42 +774,20 @@ where
                     exit = Exit::Quit;
                     break;
                 },
-                // The backend going is not the mixer going: a daemon restart ends the
-                // connection, and the desk is all still here, so another backend
-                // starts after a wait; see [`AudioRestart`]. A clean return is treated
-                // the same way, since it means somebody chose a different backend.
                 result = audio.as_mut() => {
                     match result {
                         Ok(()) => tracing::warn!("{AUDIO_THREAD} stopped"),
                         Err(error) => tracing::error!("{AUDIO_THREAD} stopped: {error:?}"),
                     }
 
-                    // What livemix can see of the graph went with the connection
-                    // that could see it. Said now rather than when a new backend
-                    // comes up, so a patchbay is not left listing the devices of
-                    // a daemon that has gone.
                     shared.shared().clear_graph();
 
-                    // Nothing left to raise or lower until there is a thread
-                    // again, and the next one is a different thread: what was
-                    // applied to the last one is not something to compare
-                    // against.
                     audio_thread = None;
                     realtime_applied = None;
                     running_backend = None;
 
-                    // Out of attempts is not out of livemix: a backend that will not
-                    // start is usually a daemon that is not running, and a mixer that
-                    // exited could not be there when it came back. The desk stays up
-                    // with nothing under it, and the settings page is what asks again.
-                    // A backend this build does not have is not worth the backoff at
-                    // all, so it is said once.
                     let wanted = wanted_backend(&client, backend_default);
 
-                    // Nothing running, but what is *wanted* has not changed —
-                    // and the two disagreeing is exactly the state a settings
-                    // page draws as an error. Clearing both would draw it as an
-                    // absence instead, which says nothing is wrong.
                     publish_backend(&client, Some(wanted), None);
 
                     if !audio_backend_is_compiled(wanted) {
@@ -1052,13 +812,7 @@ where
                     tracing::info!("Starting {AUDIO_THREAD} again in {delay:?}");
                     restart.set(Fuse::new(time::sleep(delay)));
                 },
-                // The wait between attempts. An attempt that cannot even spawn a
-                // thread is the process being out of them, which is not something
-                // waiting fixes.
                 () = restart.as_mut() => {
-                    // Resolved again here rather than remembered, so an attempt
-                    // that was scheduled before somebody changed the setting
-                    // comes up on what is wanted now.
                     let kind = wanted_backend(&client, backend_default);
                     let (has_started, has_finished) = start_audio(kind)?;
 
@@ -1074,9 +828,6 @@ where
 
                     audio.set(Fuse::new(audio_finished(has_finished)));
 
-                    // The new thread starts at ordinary priority, whatever the
-                    // last one was left at, so this is not an echo of a setting
-                    // that has not moved — it is the only thing that raises it.
                     if let Some(thread) = audio_thread {
                         sync_realtime(
                             thread,
@@ -1089,17 +840,6 @@ where
             }
         }
 
-        // **Whatever ended the loop, say so through `Stopping`.**
-        //
-        // Only one of the three arms above came through it, so anything waiting
-        // on it was waiting on the client asking - and on every other path,
-        // including the one every test takes, it was waiting for ever. That made
-        // `Stopping` mean "a client asked" rather than what it is named for,
-        // which is this run ending, and it left an open websocket with no way to
-        // learn the desk was going; see `web::handler`.
-        //
-        // Idempotent: the arm that got here by being asked has already set it,
-        // and `ask` keeps the first answer.
         stopping.ask(exit);
 
         if !audio.is_empty() {
@@ -1108,27 +848,16 @@ where
 
             match time::timeout(AUDIO_SHUTDOWN_TIMEOUT, audio.as_mut()).await {
                 Ok(result) => result.context("waiting for audio backend to finish")?,
-                // Not an error to return: the database flush below is worth more than
-                // a backend that has stopped answering. This is the only report there
-                // is, and it is enough — a thread of our own cannot hold the exit
-                // open.
                 Err(_) => tracing::error!(
                     "{AUDIO_THREAD} did not finish within {AUDIO_SHUTDOWN_TIMEOUT:?}, leaving it behind"
                 ),
             }
         }
 
-        // After the audio thread has stopped and before the database flush: the
-        // thread has finished writing into the rings, and the rows saying how long
-        // each take is are written by the flush. So a take running when the mixer
-        // stopped is a complete file.
         if let Err(error) = tracks.finish_all().await {
             tracing::error!("Could not finish recording: {error}");
         }
 
-        // Flush any events that arrived after the last notification, and
-        // whatever the last deadline left owed. Written without waiting for one:
-        // the loop is over, so there is no burst left to bound.
         {
             db.drain(&client);
 
@@ -1136,11 +865,6 @@ where
                 tracing::error!("Failed to persist configuration: {error}");
             }
 
-            // The history goes out with it, as one blob under one key. Written
-            // here rather than as it accumulates, because a row rewritten once a
-            // second for an hour is a hundred kilobytes of write amplification to
-            // save a diagnostic, and a history lost to a crash is a history
-            // lost, not a mixer that has forgotten a setting.
             let (first, samples) = client.shared().timings_history();
             let history = api::TimingsHistoryEvent { first, samples };
 
@@ -1154,9 +878,6 @@ where
             }
         }
 
-        // Before the process goes, and waited for: the tray task cancelled wherever
-        // it happened to be leaves an icon whose window has gone, which the shell
-        // goes on drawing until somebody hovers the notification area.
         if let Some(systray) = &systray {
             systray.stop().await;
         }
@@ -1210,11 +931,6 @@ async fn sync_realtime(
 
     *applied = Some(wanted);
 
-    // This publishes the question and not the answer: MMCSS registers whoever calls
-    // it, so it cannot be done to a thread from here, and `SetThreadPriority` on a
-    // thread it manages overrides the band it assigned. Only this side knows how
-    // the process was launched, so the resolving stays here and the doing is the
-    // backend's.
     if realtime::SELF_MANAGED {
         client.shared().update_graph_clock(|clock| {
             clock.realtime_wanted = wanted;
@@ -1233,10 +949,6 @@ async fn sync_realtime(
         realtime::Granted::Normal
     };
 
-    // An exhaustive match rather than a `From`, so that a route added to the
-    // `realtime` crate has to be given a name on the wire before this compiles.
-    // The two are deliberately separate types: one is how a platform grants
-    // priority, the other is what a browser draws.
     let report = match granted {
         realtime::Granted::Normal => {
             tracing::info!("{AUDIO_THREAD} is running at ordinary priority");
@@ -1258,10 +970,6 @@ async fn sync_realtime(
             );
             api::Realtime::Denied
         }
-        // Not reachable from here: it is what a thread that arranges its own
-        // scheduling reports, and that path returned above. Named rather than
-        // caught by a wildcard so the exhaustiveness above goes on being the
-        // thing that makes a new route say its name on the wire.
         realtime::Granted::ProAudio => api::Realtime::ProAudio,
     };
 
@@ -1277,9 +985,6 @@ fn systray_status(client: &SharedClient) -> systray::Status {
     let shared = client.shared();
     let timings = shared.get_timings();
 
-    // The buffer size the graph is running is worth reporting whether or not a
-    // cycle has been timed against it yet, so it is built first and the load
-    // from it: a load is a reading *about* this graph and cannot outlive one.
     let graph = systray::Graph::new(shared.graph_quantum(), shared.graph_rate());
 
     systray::Status {
@@ -1350,12 +1055,10 @@ mod tests {
     fn a_backend_is_tried_again_a_bounded_number_of_times() {
         let mut restarts = AudioRestart::new();
 
-        // The wait doubles, and stops doubling.
         assert_eq!(restarts.next(), Some(AudioRestart::FIRST));
         assert_eq!(restarts.next(), Some(AudioRestart::FIRST * 2));
         assert_eq!(restarts.next(), Some(AudioRestart::FIRST * 4));
 
-        // And there is an end to it. Whatever is left, taking it leaves nothing.
         while restarts.next().is_some() {}
 
         assert_eq!(
@@ -1373,7 +1076,6 @@ mod tests {
         assert_eq!(restarts.next(), Some(AudioRestart::FIRST));
         assert_eq!(restarts.next(), Some(AudioRestart::FIRST * 2));
 
-        // One that came up and ran.
         ran_for(&mut restarts, AudioRestart::SETTLED);
 
         assert_eq!(
@@ -1382,7 +1084,6 @@ mod tests {
             "a backend that settled starts the count over"
         );
 
-        // And one that did not, which does not.
         ran_for(&mut restarts, AudioRestart::SETTLED / 2);
 
         assert_eq!(

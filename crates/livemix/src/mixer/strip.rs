@@ -24,18 +24,11 @@ pub(crate) fn event_velocity(kind: u32, data: &[u8]) -> f32 {
         return FULL;
     };
 
-    // Running status: a message continuing one this was not given. Read as a
-    // status byte its first data byte would be a nonsense channel and kind, so
-    // it is left alone exactly as `Notes::observe` leaves it.
     if *status < 0x80 {
         return FULL;
     }
 
     match (status & 0xf0, rest) {
-        // Note-off and note-on together: the velocity byte is in the same place
-        // in both, and a note-on of velocity zero is a note-off that this does
-        // not have to special-case, because the arithmetic below already puts
-        // it at the bottom of the scale rather than at the reserved zero.
         (0x80 | 0x90, [_, velocity, ..]) => (f32::from(velocity & 0x7f) + 1.0) / 128.0,
         _ => FULL,
     }
@@ -79,8 +72,6 @@ impl Dynamics {
     fn fold(&self, state: State) -> Folded {
         let mut folded = Folded {
             gain: Self::target(state.gain, state.mute),
-            // The cue takes every fader in the stack at its position and none of
-            // their mutes, so a strip silenced by a DCA is still findable.
             cue: state.gain,
             mute: state.mute,
             solo: state.solo,
@@ -126,14 +117,7 @@ impl Dynamics {
     #[inline]
     pub(crate) fn advance(&mut self, cycle_nanos: u64, smoothing_alpha: f32, dim: f32) {
         if self.control.is_some() {
-            // Folded into the fader's own target rather than applied at each
-            // point the strip is delivered to, so that everything downstream
-            // (routes, meters, chains) sees it without knowing solo exists, and
-            // so that it *ramps* rather than stepping at a block edge.
             self.gain.set_target(self.pending_gain * dim);
-            // Deliberately not dimmed: a strip that is dimmed is one that was
-            // not soloed, so it never reaches the cue to begin with, and dimming
-            // the cue would be wrong in the case where it somehow did.
             self.cue.set_target(self.pending_cue);
         }
 
@@ -178,15 +162,8 @@ impl Dynamics {
     /// Adopt the shared control handle and the state published alongside it. A
     /// freshly seen target snaps to its gain, an existing one ramps to it.
     pub(crate) fn attach(&mut self, control: &Arc<AtomicState>, state: State, snap: bool) {
-        // A target seen for the first time is already muted or not; there is no
-        // previous signal for a fade to be continuous with, so it starts where
-        // it belongs.
         let folded = self.fold(state);
 
-        // A strip attached mid-solo snaps to where its own fader belongs rather
-        // than to where an in-place solo would leave it, and the next cycle
-        // ramps it down. Snapping into a dim would be a strip appearing already
-        // pulled away, with nothing to say why.
         if snap {
             self.gain.reset(folded.gain);
             self.cue.reset(folded.cue);
@@ -476,9 +453,6 @@ impl SpectrumTap {
             cell.store(engine.mags(ready), ready, engine.bands());
         }
 
-        // A bank that has been running down to silence has now published a
-        // frame at the floor. There is nothing below it to decay to, so it
-        // stops being advanced until real audio reaches it again.
         if self.idling && self.rings.iter().take(ready).all(SpectrumRing::is_silent) {
             self.idle_channels = 0;
         }
@@ -489,8 +463,6 @@ impl Analysis {
     /// Establish exactly which points are wanted, allocating a bank for each and
     /// dropping the banks for points nothing asks for any more.
     pub(crate) fn set_taps(&mut self, wanted: [bool; Insertion::TAPS]) {
-        // The strip's own toggle reads where its meter does, and is a want like
-        // any other rather than a case of its own.
         let mut wanted = wanted;
 
         if self.configured {
@@ -532,8 +504,6 @@ impl Analysis {
             meter.decay_by(multiplier);
         }
 
-        // The same release, so the band falls back at the rate everything else
-        // on the desk does; see [`Analysis::mark_event`].
         self.midi.decay_by(multiplier);
 
         self.channels = 0;
@@ -649,10 +619,6 @@ impl Analysis {
 
         self.cells = Some(spectra.clone());
 
-        // The strip's own analyzer exists from the moment it is attached, rather
-        // than waiting for the next reconciliation of the views. Whatever a view
-        // had already asked for is kept: re-attaching a target is not a reason to
-        // restart a filter bank somebody is watching.
         let existing = std::array::from_fn(|index| self.taps[index].is_some());
         self.set_taps(existing);
     }

@@ -50,31 +50,15 @@ impl BusId {
 /// routed into it and delivered to the ports routed out of it.
 pub(crate) struct BusData {
     pub(crate) id: ApiBusId,
-    // Every source ever routed into this bus, indexed by input slot.
     pub(crate) inputs: Vec<BusInputMix>,
-    // The input slots that are actually enabled.
     pub(crate) input_slots: Vec<usize>,
-    // Every destination ever routed out of this bus, indexed by output slot.
     pub(crate) outputs: Vec<BusOutputMix>,
-    // The output slots that are actually enabled.
     pub(crate) output_slots: Vec<usize>,
-    // The bus mix for this cycle, `kind.channels()` wide.
     pub(crate) scratch: Scratch,
-    // The chains around the bus fader. A bus sums its sources into one
-    // signal, so there is one chain to run over it however many destinations it
-    // is then delivered to.
     pub(crate) inserts: Inserts,
-    // State of the bus: the gain applied to the summed signal, plus its
-    // mute and solo. Polled from its own lock-free cell exactly like a port
-    // fader.
     pub(crate) dynamics: Dynamics,
-    // Applied with the bus fader, over the summed signal.
     pub(crate) balance: Balance,
-    // Peak metering and analysis of the bus signal.
     pub(crate) analysis: Analysis,
-    // The channel layout of the bus, and so the width of its mix. It decides
-    // what a link with no channel map of its own folds through: a mono bus sums
-    // a stereo source on the way in, a stereo bus keeps both channels apart.
     pub(crate) kind: Kind,
     pub(crate) signal: Signal,
     pub(crate) events: Events,
@@ -103,10 +87,6 @@ impl BusData {
         );
     }
 
-    // Every argument is something this cycle is being handed: the ports either
-    // side, the analysis, and the three shared scratch areas a chain may reach.
-    // A context struct would be the same list with a level of indirection over
-    // it, on the one path where that costs something.
     #[allow(clippy::too_many_arguments)]
     /// Sum every enabled source into the bus mix, run the chains around the
     /// bus fader, and deliver the result to every enabled destination.
@@ -142,9 +122,6 @@ impl BusData {
 
         let bus_channels = kind.channels();
 
-        // The mix is materialized at the bus's own width, which is what makes
-        // the bus a signal in its own right: one chain runs over it, one fader
-        // moves it, and every destination is handed the same finished thing.
         scratch.begin(bus_channels, duration);
 
         for &input_id in input_slots.iter() {
@@ -158,11 +135,6 @@ impl BusData {
 
             let source_channels = input.channels.len();
 
-            // A soloed send reaches the cue whether or not anything in its path is
-            // muted: the cue is how a signal is found, so it is the one thing a mute
-            // does not reach. Ahead of the mute check below, since a muted source
-            // would otherwise never be offered at all. Heard as the send rather than
-            // the source. See [`InputPort::source_cue`].
             if link.dynamics.cued() && solo.cues() {
                 let (link_start, link_end) = if solo.ignores_mute {
                     link.dynamics.cue_ramp()
@@ -184,10 +156,6 @@ impl BusData {
                 }
             }
 
-            // A muted source contributes nothing anywhere, including through
-            // its pre-fader routes. One that is still fading into a mute is not
-            // muted yet and keeps being mixed, so what the bus hears is the fade
-            // rather than a cut.
             if input.dynamics.is_muted() {
                 continue;
             }
@@ -195,14 +163,6 @@ impl BusData {
             let (source_start, source_end) = input.source_ramp(link.insertion);
             let (link_start, link_end) = link.dynamics.ramp();
 
-            // This route's meter and analyzer see the source at the route's
-            // insertion point, a level per source channel, with the route's own
-            // fader folded in when the meter taps after it (so a muted
-            // post-fader route reads zero). Metering the source rather than any
-            // folded form of it keeps the meter honest whatever the channel map
-            // does with those channels afterwards.
-            // A route has no chain for a tap to sit either side of, so its meter
-            // and its analyzer share the one point the route itself reads at.
             let at = link.analysis.insertion;
             let scale = source_end.abs() * link.analysis.tap(at, link_end);
 
@@ -214,10 +174,6 @@ impl BusData {
                 link.analysis.feed(at, s, block, scale, spectrum);
             }
 
-            // Premultiply the source and route gains at the block's start and
-            // end; the per-sample value is interpolated between them. The bus
-            // bus fader is deliberately *not* folded in here; it belongs after
-            // the pre-fader chain, on the summed signal.
             let gain_start = source_start * link_start;
             let gain_end = source_end * link_end;
 
@@ -228,17 +184,11 @@ impl BusData {
                     continue;
                 };
 
-                // The route's balance sets how much of it lands on each side of
-                // what it feeds, so it is applied per bus channel, the channels
-                // it actually sits between. A mono bus has no sides, so it is
-                // left alone.
                 let (balance_start, balance_end) = link.balance.ramp(d, bus_channels);
 
                 let start = gain_start * balance_start;
                 let end = gain_end * balance_end;
 
-                // Every source channel mapped onto this bus channel is
-                // accumulated in turn, each carrying the same ramp.
                 for s in (0..source_channels).filter(|&s| delivery.get(s, d)) {
                     let Some(block) = input.source_block(link.insertion, s) else {
                         continue;
@@ -254,12 +204,6 @@ impl BusData {
             frames: duration,
         };
 
-        // The bus's own meter and analyzer see the bus signal at the
-        // point they are set to tap it. Like an output port, the bus builds its
-        // signal in one place, so the tap is offered each of the four points as
-        // the bus strip is walked and reads the one it sits at in place, so no
-        // copy of any stage is needed. A stereo bus is metered a channel at a
-        // time, like every other target.
         let tap = |analysis: &mut Analysis, scratch: &Scratch, at| {
             if !analysis.taps(at) {
                 return;
@@ -274,14 +218,6 @@ impl BusData {
             }
         };
 
-        // A soloed bus is copied into the cue at the same four points its meter
-        // is offered, and read the same way: the mix is materialized here, so
-        // whichever point the cue sits at is a block that already exists.
-        //
-        // The one point that is not, between the fader and the post-fader
-        // chain, is not a special case for a bus the way it is for an input:
-        // the fader is applied to the summed signal in place rather than folded
-        // into each route, so every point is a block by the time it is offered.
         let soloed = dynamics.cued() && solo.cues();
 
         let cue = |solo: &mut SoloBus, scratch: &Scratch, at| {
@@ -326,17 +262,9 @@ impl BusData {
         );
         play_at(playbacks, track, scratch, Insertion::PreFaderEffects);
 
-        // The bus fader sits between the two chains, ramped over the summed
-        // signal rather than premultiplied into each route, which is what makes
-        // it an insertion point at all.
         let (bus_start, bus_end) = dynamics.ramp();
 
         for (channel, c) in scratch.channels.iter_mut().take(scratch.len).enumerate() {
-            // Balance rides along with the bus fader, exactly as it does on
-            // an output port: it is a per-channel trim of the same summed
-            // signal, so folding it in costs nothing over applying the fader
-            // alone, and a post-fader tap sees it for the same reason it sees
-            // the fader.
             let (balance_start, balance_end) = balance.ramp(channel, bus_channels);
 
             math::scale_ramp(c, bus_start * balance_start, bus_end * balance_end);
@@ -370,17 +298,11 @@ impl BusData {
         );
         play_at(playbacks, track, scratch, Insertion::PostFaderEffects);
 
-        // As on an output port, mute is exact once its fade has landed: the
-        // chain above was handed silence but is not obliged to hand silence
-        // back while its filters are still settling. The taps above have
-        // already read, so a pre-fader tap still shows a muted bus what it is
-        // being fed.
         if dynamics.is_muted() {
             for c in scratch.channels.iter_mut().take(scratch.len) {
                 c.fill(0.0);
             }
 
-            // Silence has no contribution to accumulate into any destination.
             return;
         }
 
@@ -390,12 +312,6 @@ impl BusData {
                 continue;
             };
 
-            // An output that takes no part in this cycle — its buffer was busy,
-            // or nothing can reach it at all — is skipped; the bus has still
-            // been mixed and metered, which is what keeps its meter honest when
-            // a sink is busy. Being routed into is itself a reason to walk an
-            // output, so this is a sink that stalled rather than one nobody
-            // linked; see [`OutputPort::ready`].
             if !output.ready {
                 continue;
             }

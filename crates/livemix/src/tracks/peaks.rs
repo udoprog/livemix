@@ -70,41 +70,13 @@ impl Cache {
             )
             .await?;
 
-        // Which resolution answers this zoom, and how long a bucket of it is.
-        // Everything below is counted in *that* level's buckets, since that is
-        // what the client is holding.
         let level = peaks.level_for(want);
         let stride = peaks.bucket_at(level);
         let bucket = u64::from(stride.max(1));
 
-        // Sliced to *this* take's stretch of the recording. After a cut two
-        // takes name one file at different offsets, and a half drawn from the
-        // whole of it would be showing audio it does not play.
-        // Both ends are frames of the *recording*, rounded outwards: the first
-        // bucket the take begins inside, and the last one it ends inside. `end`
-        // counted the take's own buckets from a truncated start instead, which
-        // falls a bucket short of the last frame whenever the offset is not a
-        // whole number of buckets - which is every take that has been cut or had
-        // its near edge pulled.
         let start = (placement.offset / bucket) as usize;
         let end = (placement.offset + placement.len).div_ceil(bucket) as usize;
 
-        // Whichever ends sooner: the take, or the window the lane can actually
-        // see. A take longer than the view is drawn through a hole, and sending
-        // the whole of it at a resolution chosen for that hole is the one thing
-        // the levels exist to avoid.
-        //
-        // **Counted from where the take starts, not from the bucket it starts
-        // inside.** `to` is the lane's own count of the take's buckets, and
-        // `start` is rounded *down* to a boundary the take may begin after -- so
-        // adding one to the other stopped up to a bucket short of the end for
-        // every take whose offset is not a whole number of buckets. Rounded
-        // outwards for the same reason `end` above is, and the two now agree
-        // about where the take begins.
-        //
-        // Saturating throughout: `to` is `usize::MAX` where the lane wants the
-        // whole take, which is a count of buckets rather than a number to
-        // multiply out.
         let clamp = placement
             .offset
             .saturating_add((to as u64).saturating_mul(bucket))
@@ -114,13 +86,6 @@ impl Cache {
 
         let (min, max) = peaks.slice(level, start + from, end);
 
-        // Which frame of the recording the first bucket handed back begins at.
-        // Absolute rather than relative to the take, so what comes back says
-        // what it is an answer about: a take resized since it asked would
-        // otherwise have this placed against an offset it no longer has.
-        //
-        // Note the division above is a *truncation*: the bucket a take starts
-        // inside began up to a bucket before the take did.
         let origin = (start + from) as u64 * bucket;
 
         Some(Window {
@@ -178,9 +143,6 @@ impl Cache {
         let bytes = weight(&peaks);
         let mut held = self.held.lock();
 
-        // A second reader may have put the same file in while this one was
-        // reading it; both are the same summary, so what matters is only that
-        // the byte count does not count it twice.
         if let Some(at) = held.entries.iter().position(|(name, _)| *name == file)
             && let Some((_, existing)) = held.entries.remove(at)
         {
@@ -190,10 +152,6 @@ impl Cache {
         held.entries.push_back((file, peaks));
         held.bytes = held.bytes.saturating_add(bytes);
 
-        // Never below one entry, whatever it weighs: a single summary larger
-        // than the whole cache is still the summary that was just asked for, and
-        // evicting it would be a read on every redraw of the one take somebody
-        // is working on.
         while held.bytes > self.capacity && held.entries.len() > 1 {
             let Some((_, evicted)) = held.entries.pop_front() else {
                 break;
@@ -224,12 +182,6 @@ mod tests {
 
     /// **A take drawn over a stretch of a recording carries audio all the way
     /// across it**, whatever its offset.
-    ///
-    /// The drawing has no way of saying "no summary here": a column the answer
-    /// does not cover keeps the zero it starts at and is drawn at the mid-line,
-    /// which is what real silence looks like. So a hole in the middle of an
-    /// answer reaches a reader as a stretch of quiet audio, and the only place
-    /// it can be caught is here.
     #[tokio::test]
     async fn a_window_carries_audio_across_the_whole_take() {
         use crate::storage::{Memory, Storage};
@@ -239,9 +191,6 @@ mod tests {
         const DIRECTORY: &str = "/takes";
         const STEM: &str = "20260829T120000-1f";
 
-        // A sawtooth, as the browser fixture writes: every bucket of it spans
-        // several periods, so no bucket of a summary built from it can honestly
-        // come back at zero.
         let mut writer = PeakWriter::new(1);
 
         for frame in 0..RATE {
@@ -259,9 +208,6 @@ mod tests {
         let storage: Arc<dyn Storage> = Arc::new(memory);
         let cache = Cache::default();
 
-        // Every offset across one bucket, since what is suspected is arithmetic
-        // that only goes wrong where a take does not begin on a boundary --
-        // which is every take that has been cut or had its near edge pulled.
         for offset in [0u64, 1, 63, 64, 65, 1_000, 4_097] {
             let placement = crate::shared::Placement {
                 file: file::wav_name(STEM),
@@ -291,12 +237,6 @@ mod tests {
                 window.min.len()
             );
 
-            // **And it reaches the take's last frame.** The two ends are
-            // computed differently -- one rounds down to a bucket, the other
-            // used to count the take's own buckets from that rounded start --
-            // so a take whose offset is not a whole number of buckets was
-            // answered a bucket short of where it ends. The view clamp hides
-            // this everywhere but here, where nothing is clamping.
             let covered = window.origin + (window.min.len() as u64 * u64::from(window.bucket));
 
             assert!(
@@ -310,18 +250,6 @@ mod tests {
     /// **A take is answered to its last frame when the lane clamps the window
     /// too**, which is every real request: `to` is `usize::MAX` only in the test
     /// above.
-    ///
-    /// The clamp added the lane's count to `start`, and the two are counted from
-    /// different places. `start` is the bucket the take *begins inside*, rounded
-    /// down, so it sits up to a bucket before the take does; the lane's `to`
-    /// counts buckets from where the take actually starts. Adding one to the
-    /// other therefore stopped up to a bucket short of the end -- for every take
-    /// whose offset is not a whole number of buckets, which is every take that
-    /// has been cut or had an edge pulled.
-    ///
-    /// It is the same "round both ends outwards" rule `end` already keeps, and
-    /// the drawing shows the shortfall as a stretch of the take with no points
-    /// on it at all: `waveform::drawn_buckets` stops at the buckets it holds.
     #[tokio::test]
     async fn a_window_reaches_the_end_when_the_lane_clamps_it() {
         use crate::storage::{Memory, Storage};
@@ -348,9 +276,6 @@ mod tests {
         let storage: Arc<dyn Storage> = Arc::new(memory);
         let cache = Cache::default();
 
-        // The bucket a lane asks at, and the count it asks with: `Tracks::ask_for`
-        // measures the take's own frames, so this is that arithmetic and not a
-        // number chosen to fail.
         let want = 512u32;
         let stride = u64::from(want);
 
@@ -411,8 +336,6 @@ mod tests {
     /// it was first read.
     #[test]
     fn the_least_recently_used_summary_is_the_one_that_goes() {
-        // Two fifths of the cache each, so two fit beside each other and three
-        // do not.
         let cache = cache(1_000);
         let each = 50;
 
@@ -421,7 +344,6 @@ mod tests {
 
         assert!(cache.take("b.wav").is_some(), "both fit");
 
-        // Touching `a` makes it the newest, so `b` is what goes.
         assert!(cache.take("a.wav").is_some());
 
         cache.put("c.wav".to_string(), peaks(each));

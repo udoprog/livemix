@@ -1,31 +1,4 @@
 //! livemix's icon, put into the executable.
-//!
-//! **A Windows binary carries its icon inside itself.** There is no file beside
-//! it to point at: the shell reads the resource directory out of the PE and draws
-//! whatever `RT_GROUP_ICON` it finds with the lowest identifier — in Explorer, on
-//! the taskbar, in alt-tab, and on the Start menu shortcut `livemix --install`
-//! writes. Without one it draws the blank sheet every unadorned executable gets.
-//!
-//! # Why the resource is written here rather than compiled
-//!
-//! The usual route is a `.rc` script handed to `rc.exe` from the Windows SDK, or
-//! to `windres` from binutils. Both mean a build that works on the machine that
-//! has the toolchain and fails on the one that does not, for an icon.
-//!
-//! A `.res` file is not compiled output in any real sense — it is a list of
-//! resources with a fixed twelve-field header apiece, and `link.exe` takes one
-//! directly. So it is written here, from the `.ico` that `cargo run -p tools --
-//! icons` already draws, and nothing outside the Rust toolchain is needed. The
-//! same trade `crates/livemix/src/audio/platform/windows/com.rs` makes
-//! against a COM binding generator.
-//!
-//! # What an icon actually is in a PE
-//!
-//! Not one resource but many. Each picture in the `.ico` becomes an `RT_ICON` of
-//! its own, and a single `RT_GROUP_ICON` stands over them listing what is there
-//! and which identifier each one has — the same directory the `.ico` file begins
-//! with, with the four-byte file offset in each entry replaced by the two-byte
-//! resource id. That is the whole conversion.
 
 use std::env;
 use std::fs;
@@ -59,16 +32,10 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed={ICO}");
 
-    // A build script runs on the host for whatever target is being built, so the
-    // question is what is being built for and not what this is running on.
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
 
-    // `link.exe` takes a `.res` as an input file; the GNU linker does not, and
-    // wants a COFF object from `windres` instead. Said rather than attempted, so
-    // that a build for that target is an executable with no icon rather than a
-    // link error about a file the linker cannot read.
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
         println!(
             "cargo:warning=livemix's icon is only embedded on the MSVC toolchain; \
@@ -80,8 +47,6 @@ fn main() {
 
     let ico = match fs::read(ICO) {
         Ok(ico) => ico,
-        // Not fatal: an icon is not what makes a mixer work, and a checkout
-        // missing a generated asset should still build and say what is missing.
         Err(error) => {
             println!("cargo:warning=could not read {ICO}, so this build has no icon: {error}");
             return;
@@ -104,8 +69,6 @@ fn main() {
         return;
     }
 
-    // Binaries only. A resource is a property of an image the shell opens, and
-    // an rlib has nothing to carry one into.
     println!("cargo:rustc-link-arg-bins={}", path.display());
 }
 
@@ -119,39 +82,24 @@ struct Entry {
 fn resource(ico: &[u8]) -> io::Result<Vec<u8>> {
     let entries = read_ico(ico)?;
 
-    // A `.res` begins with a resource that is nothing: a header of the ordinary
-    // size describing no data, with both its type and its name the ordinal zero.
-    // It is what marks the file as 32-bit rather than the 16-bit format that
-    // shares the extension, and a linker handed a file without it reads the first
-    // real resource as that marker and rejects the lot.
     let mut res = Vec::new();
     write_entry(&mut res, 0, 0, &[]);
 
-    // The directory the shell actually reads, built as the pictures are written
-    // so that the identifiers cannot drift apart from them.
     let mut group = Vec::new();
-    group.extend_from_slice(&0u16.to_le_bytes()); // Reserved.
-    group.extend_from_slice(&1u16.to_le_bytes()); // An icon, not a cursor.
+    group.extend_from_slice(&0u16.to_le_bytes());
+    group.extend_from_slice(&1u16.to_le_bytes());
     group.extend_from_slice(&(entries.len() as u16).to_le_bytes());
 
     for (at, entry) in entries.iter().enumerate() {
-        // Numbered from one: zero is a valid ordinal but is what the null header
-        // above uses, and every resource compiler starts these at one.
         let id = (at + 1) as u16;
 
         write_entry(&mut res, RT_ICON, id, &entry.image);
 
         group.extend_from_slice(&entry.described);
         group.extend_from_slice(&(entry.image.len() as u32).to_le_bytes());
-        // **Where the file held a four-byte offset, the group holds a two-byte
-        // id.** That difference is the whole of what distinguishes a `GRPICONDIR`
-        // from the `ICONDIR` it was copied from.
         group.extend_from_slice(&id.to_le_bytes());
     }
 
-    // After the pictures, though nothing requires it: a directory that named
-    // resources the linker had not yet seen would still resolve, and reading it
-    // last is how it is written.
     write_entry(&mut res, RT_GROUP_ICON, GROUP_ID, &group);
 
     Ok(res)
@@ -176,7 +124,6 @@ fn read_ico(ico: &[u8]) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::with_capacity(count);
 
     for at in 0..count {
-        // Fixed-width directory entries, immediately after the six-byte header.
         let start = 6 + at * 16;
 
         let entry = ico
@@ -201,18 +148,12 @@ fn read_ico(ico: &[u8]) -> io::Result<Vec<Entry>> {
 
 /// Write one resource: the twelve-field header, then the data.
 fn write_entry(res: &mut Vec<u8>, kind: u16, name: u16, data: &[u8]) {
-    // Type and name, each as an ordinal: the escape `0xFFFF` and then the number.
-    // The alternative is a null-terminated UTF-16 string, which nothing here
-    // wants — the shell looks these up by number.
     let mut head = Vec::new();
     head.extend_from_slice(&0xFFFFu16.to_le_bytes());
     head.extend_from_slice(&kind.to_le_bytes());
     head.extend_from_slice(&0xFFFFu16.to_le_bytes());
     head.extend_from_slice(&name.to_le_bytes());
 
-    // The two sizes ahead of it and the five fields after it, with the type and
-    // name in between. Both ordinals, so this is always 32 — computed rather than
-    // written as a number so that it stays true of a name that is not.
     let header_size = 8 + head.len() + 16;
 
     res.extend_from_slice(&(data.len() as u32).to_le_bytes());
@@ -220,11 +161,11 @@ fn write_entry(res: &mut Vec<u8>, kind: u16, name: u16, data: &[u8]) {
     res.extend_from_slice(&head);
     pad(res);
 
-    res.extend_from_slice(&0u32.to_le_bytes()); // Data version.
+    res.extend_from_slice(&0u32.to_le_bytes());
     res.extend_from_slice(&MEMORY_FLAGS.to_le_bytes());
     res.extend_from_slice(&LANGUAGE.to_le_bytes());
-    res.extend_from_slice(&0u32.to_le_bytes()); // Version.
-    res.extend_from_slice(&0u32.to_le_bytes()); // Characteristics.
+    res.extend_from_slice(&0u32.to_le_bytes());
+    res.extend_from_slice(&0u32.to_le_bytes());
 
     res.extend_from_slice(data);
     pad(res);

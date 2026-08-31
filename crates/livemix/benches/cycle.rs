@@ -82,7 +82,6 @@ fn build(inputs: usize, buses: usize, outputs: usize, duration: usize, load: Loa
 
     let mut rig = builder.build();
 
-    // Something other than silence, so nothing is short-circuited as idle.
     let block: Vec<f32> = (0..duration)
         .map(|i| ((i as f32) / duration as f32) - 0.5)
         .collect();

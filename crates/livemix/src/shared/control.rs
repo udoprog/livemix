@@ -1,17 +1,4 @@
 //! Moving a control the server was only told the *name* of.
-//!
-//! The server's half of a pair; `web::components::control::write_strip` is the
-//! other, against the browser's own model. The two are one decision made against
-//! two copies of the mixer and have to agree — a mapping that moved a fader and a
-//! press that moved the same fader must end in the same request.
-//!
-//! There are two because they read different things: the browser holds what it
-//! was last broadcast and sends a request, where the server holds the model and
-//! writes it. What is not duplicated is the address ([`api::ControlAddress`]) and
-//! the units, both going through the shared conversions.
-//!
-//! The server needs its own because a MIDI mapping is a stored address acted on
-//! with no browser necessarily connected.
 
 use api::{
     ChainHost, ChannelMap, ControlAddress, ControlTarget, Direction, GlobalControl, PluginControl,
@@ -19,13 +6,6 @@ use api::{
 };
 
 use super::SharedState;
-
-// **There is no `FADER_STEPS` here any more, and that is the point.** A local
-// constant of 1000 sat beside `api::fader::FADER_STEPS` -- which is a *table of
-// curve points*, not a count -- and the collision is most of how a strip's gain
-// came to be read on a scale of its own whose top was unity rather than the top
-// of the travel; see `gain_at`. `api::fader::FADER_MAX` is the top of a fader,
-// and it is the only name for it.
 
 /// Trim runs from -20 dB to +40 dB in tenths of a decibel; see
 /// `web::gain::TRIM_MIN`.
@@ -50,9 +30,6 @@ impl SharedState<'_> {
                     TrackControl::Arm => (i32::from(state.armed), (0, 1)),
                     TrackControl::Mute => (i32::from(state.muted), (0, 1)),
                     TrackControl::Solo => (i32::from(state.soloed), (0, 1)),
-                    // A lane's own trim, on the travel the knob beside it is
-                    // drawn on -- the decibel table in `api::fader`, which a
-                    // strip's fader now rides too.
                     TrackControl::Gain => (
                         api::fader::from_gain(state.gain, api::fader::FADER_STEPS) as i32,
                         (0, api::fader::FADER_MAX as i32),
@@ -70,13 +47,10 @@ impl SharedState<'_> {
 
                 return Some((i32::from(plugin.enabled), (0, 1)));
             }
-            // A crossing is on or it is not, whichever of the six kinds it is.
             ControlAddress::Route { route } => {
                 return Some((i32::from(self.route_on(route)?), (0, 1)));
             }
             ControlAddress::Strip { strip, control } => (strip, control),
-            // See `apply_control`: a plugin parameter's range is a fact about
-            // its descriptor, and the descriptor tables are the browser's.
             ControlAddress::Param { .. } => return None,
         };
 
@@ -87,16 +61,6 @@ impl SharedState<'_> {
             StripControl::Gain => (position_of(fader.gain), (0, api::fader::FADER_MAX as i32)),
             StripControl::Mute => (i32::from(fader.mute), (0, 1)),
             StripControl::Solo => (i32::from(fader.solo), (0, 1)),
-            // These five are read, and reading them is the whole of what a toggle
-            // is: `midi_binding::apply` computes `if current != 0 { 0 } else { 1 }`,
-            // so a `current` pinned at zero makes every press a press to `1`.
-            //
-            // Where a target genuinely does not carry the switch, this answers
-            // `None` rather than a zero: `None` moves nothing, while a zero is
-            // a mapping that would look like it worked and only ever switch on.
-            // That is the doc's own rule for a control that is not there, and
-            // it is the honest answer for a monitor on an input or a take of a
-            // DCA.
             StripControl::SoloSafe => (i32::from(fader.solo_safe), (0, 1)),
             StripControl::Analyze => {
                 let analyze = match target {
@@ -105,7 +69,6 @@ impl SharedState<'_> {
                     ControlTarget::BusInput { bus, port } => {
                         self.buses().lock().get(&bus)?.inputs.get(&port)?.analyze
                     }
-                    // A DCA carries no signal, so there is nothing to look at.
                     ControlTarget::Dca { .. } => return None,
                 };
 
@@ -119,9 +82,6 @@ impl SharedState<'_> {
                 let ports = self.ports().lock();
                 let port = ports.get(&id)?;
 
-                // Only an output is monitored, and `set_port_monitor` refuses
-                // anything else -- so an input's monitor is a control that is
-                // not there rather than one that is off.
                 if port.direction != Direction::Output {
                     return None;
                 }
@@ -132,8 +92,6 @@ impl SharedState<'_> {
                 let record = match target {
                     ControlTarget::Port { id } => self.ports().lock().get(&id)?.record,
                     ControlTarget::Bus { id } => self.buses().lock().get(&id)?.record,
-                    // A send is a route rather than a strip and a DCA carries no
-                    // signal: `apply_control` makes a take of neither.
                     ControlTarget::BusInput { .. } | ControlTarget::Dca { .. } => return None,
                 };
 
@@ -147,10 +105,6 @@ impl SharedState<'_> {
                 let ports = self.ports().lock();
                 let port = ports.get(&id)?;
 
-                // Polarity is an input's, the mirror of monitor being an
-                // output's: `set_port_polarity` refuses anything else, so on an
-                // output this is a control that is not there rather than one
-                // that is not inverted.
                 if port.direction != Direction::Input {
                     return None;
                 }
@@ -180,27 +134,15 @@ impl SharedState<'_> {
                     (BALANCE_MIN, BALANCE_MAX),
                 )
             }
-            // A point rather than a travel; see `apply_control`.
             StripControl::Tap => return None,
         })
     }
 
     /// Where a control of the desk itself is, and how far it travels.
-    ///
-    /// **The transport reads its lit state and acts on the way down.** Reading
-    /// it is what makes a `Toggle` mapping behave: play pressed while stopped
-    /// sees a zero and asks for a one, and pressed while already rolling sees a
-    /// one, asks for a zero and is ignored - which is exactly what the desk
-    /// already does with play while rolling. Record is the exception and says
-    /// why at [`Self::apply_global`].
     fn global_position(&self, control: GlobalControl) -> Option<(i32, (i32, i32))> {
         let transport = self.transport().load();
 
         Some(match control {
-            // A panic is a press rather than a place, and so is a rewind. Read
-            // as off, which is what a button on a controller does with it
-            // either way: a momentary one ignores what is reported, and a
-            // toggle flips away from it and fires.
             GlobalControl::MidiPanic | GlobalControl::Rewind => (0, (0, 1)),
             GlobalControl::Play => (i32::from(transport.playing), (0, 1)),
             GlobalControl::Stop => (i32::from(!transport.playing), (0, 1)),
@@ -214,10 +156,6 @@ impl SharedState<'_> {
         let on = position != 0;
 
         match control {
-            // On the way down and not on the way back up. A pad sends a note-on
-            // and then a note-off, and a panic fired twice a press would be one
-            // of them arriving after whatever the first one was reaching for had
-            // been put right.
             GlobalControl::MidiPanic => {
                 if on {
                     self.midi_panic();
@@ -238,12 +176,6 @@ impl SharedState<'_> {
                     self.set_transport(api::TransportCommand::Seek { position: 0 });
                 }
             }
-            // **Asked for a state, not a press**, because the command is itself
-            // a flip: firing it only on the way down would arm from a toggle
-            // and then never disarm, the toggle having asked for a zero and
-            // been ignored. So it is issued exactly when the arm disagrees with
-            // what was asked for, which is right for a toggle, a momentary
-            // button and a fader alike.
             GlobalControl::Record => {
                 if self.transport().load().armed != on {
                     self.set_transport(api::TransportCommand::Record);
@@ -278,16 +210,8 @@ impl SharedState<'_> {
     }
 
     /// Work one crossing of the routing matrix, on or off.
-    ///
-    /// The five assignment crossings write the same map a press writes, through
-    /// `ChannelMap`'s own arithmetic. A crossing with the machine is a rule
-    /// rather than an assignment, so it goes the way a press on it goes; see
-    /// [`api::crossing`].
     fn apply_route(&self, route: RouteAddress, on: bool) {
         if let RouteAddress::Link { row, port, channel } = route {
-            // Nothing to do where it already says what was asked for. A press
-            // is a flip and a mapping is a state, so the flip is issued only on
-            // the disagreement -- the same rule the record arm above follows.
             let Some(held) = self.crossing(row, port, channel) else {
                 return;
             };
@@ -336,11 +260,6 @@ impl SharedState<'_> {
                     return;
                 };
 
-                // Unticking the last cell is how a key is broken, exactly as it
-                // is for every other route here. Asked of the *resolved* map:
-                // `AUTO` has no bits set and is the natural fold, so an
-                // unresolved one reads as silence and would break the key the
-                // press had just made.
                 let sidechain = if channels
                     .resolve(widths.0, widths.1)
                     .is_empty(widths.0, widths.1)
@@ -418,8 +337,6 @@ impl SharedState<'_> {
                 let plugins = self.plugins().lock();
                 let plugin = plugins.get(&host)?.iter().find(|p| p.id == plugin)?;
 
-                // A detector reads one port, so a crossing on any other port is
-                // simply off rather than a map with nothing set.
                 let map = if plugin.sidechain.port == port {
                     plugin.sidechain.channels.resolve(widths.0, widths.1)
                 } else {
@@ -453,7 +370,6 @@ impl SharedState<'_> {
 
                 Some((map, widths))
             }
-            // Answered before this is reached; see `route_on`.
             RouteAddress::Link { .. } => None,
         }
     }
@@ -550,19 +466,11 @@ impl SharedState<'_> {
                     self.add_graph_link(port, channel, rule);
                 }
             }
-            // The rule that made this connection names other ports too, so it is
-            // not undone by unticking one of them. There is no window to open
-            // from here, so a mapping aimed at one simply does nothing - which
-            // is what the matrix does too, short of the window it opens.
             Some(crossing::Action::Show(_)) | None => {}
         }
     }
 
     /// What one target is called, for a surface that has somewhere to write it.
-    ///
-    /// A bus input is named for the port feeding the bus rather than for the
-    /// bus: eight strips all reading the same bus name would say which bus is
-    /// being fed and not which of its inputs each strip is.
     pub(crate) fn control_name(&self, target: ControlTarget) -> Option<String> {
         Some(match target {
             ControlTarget::Port { id } => self.ports().lock().get(&id)?.name.clone(),
@@ -573,9 +481,6 @@ impl SharedState<'_> {
     }
 
     /// What one target is reading, for a surface with a meter to show it on.
-    ///
-    /// A DCA has none: it is a level applied to other strips rather than a
-    /// signal path of its own, so there is nothing passing through it to read.
     pub(crate) fn control_meter(&self, target: ControlTarget) -> Option<api::MeterLevels> {
         Some(match target {
             ControlTarget::Port { id } => self.ports().lock().get(&id)?.meter.load(),
@@ -618,8 +523,6 @@ impl SharedState<'_> {
 
                 return match control {
                     TrackControl::Arm => self.set_track_arm(track, on),
-                    // The three ride together in one setter, so each of them is
-                    // "the other two as they are, and this one moved".
                     TrackControl::Mute => self.set_track_state(track, state.gain, on, state.soloed),
                     TrackControl::Solo => self.set_track_state(track, state.gain, state.muted, on),
                     TrackControl::Gain => {
@@ -636,9 +539,6 @@ impl SharedState<'_> {
             } => return self.set_plugin_enabled(host, plugin, position != 0),
             ControlAddress::Route { route } => return self.apply_route(route, position != 0),
             ControlAddress::Strip { strip, control } => (strip, control),
-            // A plugin parameter is not resolvable here yet: what a key means is
-            // a fact about the plugin's *descriptor*, and the descriptor tables
-            // live in the browser. See the module docs.
             ControlAddress::Param { .. } => return,
         };
 
@@ -674,16 +574,11 @@ impl SharedState<'_> {
                     ControlTarget::BusInput { bus, port } => {
                         self.set_bus_input_balance(bus, port, balance)
                     }
-                    // A DCA carries no signal, so it has no sides to sit
-                    // between.
                     ControlTarget::Dca { .. } => {}
                 }
             }
             StripControl::Polarity { channel } => {
                 if let ControlTarget::Port { id } = target {
-                    // Read out and the lock given up before writing, since the
-                    // write applies to the same model: only this channel's bit
-                    // moves, and the other channel's is whatever it was.
                     let polarity = {
                         let ports = self.ports().lock();
 
@@ -694,8 +589,6 @@ impl SharedState<'_> {
                         port.polarity
                     };
 
-                    // A switch, so the position says which way rather than by
-                    // how much: anything non-zero is inverted.
                     self.set_port_polarity(id, polarity.with(channel, position != 0));
                 }
             }
@@ -716,17 +609,11 @@ impl SharedState<'_> {
                 let track = match target {
                     ControlTarget::Port { id } => TrackTarget::Port { id },
                     ControlTarget::Bus { id } => TrackTarget::Bus { id },
-                    // A send is a route rather than a strip, and a DCA carries
-                    // no signal: neither is something a take can be made of.
                     ControlTarget::BusInput { .. } | ControlTarget::Dca { .. } => return,
                 };
 
                 self.set_strip_record(track, position != 0);
             }
-            // Where a strip's meter reads is a point rather than a level, and
-            // the four of them are not a travel a controller can sweep: a knob
-            // turned a third of the way would land between two of them. Left to
-            // the controller, which offers them as a choice.
             StripControl::Tap => {}
         }
     }
@@ -758,17 +645,6 @@ fn db_of(gain: f32) -> f32 {
 }
 
 /// A fader position as a linear gain.
-///
-/// **The desk's own fader law, which is the one the fader is drawn with.** This
-/// was `(position / 1000)²` and its inverse, a curve of its own whose top --
-/// position 1000 -- is a gain of exactly 1.0, or 0 dBFS. A strip's fader travels
-/// to +10 dB, so on that curve there was no position meaning the top of it and a
-/// mapping could not ask for one however wide its range: a fader that visibly
-/// went further than anything could drive it, topping out a truncation under
-/// unity at -0.1 dB.
-///
-/// A track's gain a few lines up never had this, because it was already asking
-/// `api::fader`. Both ask it now.
 fn gain_at(position: i32) -> f32 {
     let knob = position.clamp(0, api::fader::FADER_MAX as i32) as u32;
     api::fader::to_gain(knob, api::fader::FADER_STEPS)
@@ -803,18 +679,6 @@ mod tests {
 
     /// **A mapping reaches the whole of a strip fader's travel**, which is to
     /// say the top of it is +10 dB and not unity.
-    ///
-    /// Reported as "you can't map the full range of the fader in MCU mode -- it
-    /// tops out at -0.1dBFS". It was not MCU's: a strip's gain was read on a
-    /// curve of its own, `(position / 1000)²`, whose top is a gain of exactly
-    /// 1.0. There was no position on it meaning +10 dB, so no mapping of any
-    /// width could ask for one, and truncation just under unity is where the
-    /// -0.1 came from.
-    ///
-    /// **Both widths, because the report blamed the wide one.** A 7-bit
-    /// controller and a 14-bit MCU fader must land in the same place at the same
-    /// fraction of their travel; running only one of them would leave the
-    /// accusation untested.
     #[test]
     fn a_mapping_reaches_the_top_of_a_strip_fader() {
         use api::midi_binding::apply_wide;
@@ -837,7 +701,6 @@ mod tests {
 
         let (_, span) = state.control_position(gain).expect("the fader is there");
 
-        // 127 for a raw controller, 16383 for an MCU fader.
         for full in [127, 16383] {
             let top = apply_wide(
                 MidiMode::Absolute,
@@ -859,8 +722,6 @@ mod tests {
                 "a {full}-step mapping at full reached {held:.2} dB, not the top of the travel"
             );
 
-            // And the other end is silence, so this is a travel and not an
-            // offset.
             let bottom = apply_wide(
                 MidiMode::Absolute,
                 Takeover::Now,
@@ -898,10 +759,6 @@ mod tests {
             port,
         };
 
-        // **Full travel, which is +10 dB and not unity.** This asserted 1.0
-        // while a strip's gain rode a curve of its own topping out at exactly
-        // unity -- which is the fault that made a mapping unable to reach the
-        // top of a fader at all; see `gain_at`.
         state.apply_control(
             ControlAddress::Strip {
                 strip: target,
@@ -914,8 +771,6 @@ mod tests {
             "the top of the travel is +10 dB"
         );
 
-        // And unity is where the fader law says it is, part way up rather than
-        // at the end.
         state.apply_control(
             ControlAddress::Strip {
                 strip: target,
@@ -928,10 +783,6 @@ mod tests {
             "unity sits at FADER_UNITY"
         );
 
-        // Half way up. **What the gain is there is the fader law's business and
-        // not this test's** -- the curve is a table in `api::fader` and may be
-        // retuned -- so this asks only that a MIDI fader lands exactly where the
-        // one on screen would, which is the property that matters.
         state.apply_control(
             ControlAddress::Strip {
                 strip: target,
@@ -945,7 +796,6 @@ mod tests {
             "a MIDI fader half way up is not where the screen's is"
         );
 
-        // And nothing at all.
         state.apply_control(
             ControlAddress::Strip {
                 strip: target,
@@ -993,7 +843,6 @@ mod tests {
         );
         assert!(held.mute);
 
-        // And unmuting leaves it where it was.
         state.apply_control(
             ControlAddress::Strip {
                 strip: target,
@@ -1021,8 +870,6 @@ mod tests {
 
         let before = state.buses().lock()[&bus].state.gain;
 
-        // A bus has no trim and no monitor: both are the head of a *capture*
-        // strip, and a bus is a mix.
         state.apply_control(
             ControlAddress::Strip {
                 strip: target,
@@ -1071,11 +918,6 @@ mod tests {
         let shared = Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        // **Two ports, because two of the five are only carried by one
-        // direction**: a monitor is an output's and a polarity is an input's,
-        // and each setter refuses the other. Running all five against one port
-        // would be testing four of them and asserting a fifth that could never
-        // have moved.
         state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
         let input = *state.ports().lock().keys().next().unwrap();
 
@@ -1087,18 +929,8 @@ mod tests {
             .find(|&&id| id != input)
             .unwrap();
 
-        // The control port every message below arrives on, which is what a
-        // mapping names. A port rather than an identifier picked out of the
-        // air: a message is attributed by where it came in.
         let device = crate::shared::midi_testing::deaf_controller(&state, api::MidiProtocol::Raw).0;
 
-        // **Polarity is missing from this list on purpose.** Its read side is
-        // fixed with the rest and is covered by the test below, but a polarity
-        // mapping cannot be pressed at all: `MidiMapping::encode` writes the
-        // control and `MidiMapping::decode` cannot read it back, so
-        // `midi_mappings` silently drops the row and the mapping never exists.
-        // That is a fault in the stored form rather than in this file, and
-        // driving it from here would test the encoding rather than the toggle.
         let switches = [
             (StripControl::SoloSafe, api::Direction::Input, input),
             (StripControl::Analyze, api::Direction::Input, input),
@@ -1108,12 +940,8 @@ mod tests {
 
         for (index, (control, direction, port)) in switches.into_iter().enumerate() {
             let strip = ControlStrip::Port { direction, port };
-            // A note of its own for each, so that five live mappings on one
-            // device do not answer each other's presses.
             let note = 60 + index as u8;
 
-            // Learned from a note, which is what makes the mapping a Toggle;
-            // see `write_mapping`. The learning message does not also move it.
             state.arm_midi_learn(ControlAddress::Strip { strip, control }, None);
             state.on_controller_message(device, api::MidiProtocol::Raw, &[0x90, note, 96]);
 
@@ -1128,9 +956,6 @@ mod tests {
                 "{control:?} did not switch on"
             );
 
-            // The press the user could not make work. Before the read side told
-            // the truth this stayed on, because `current` was pinned at zero and
-            // every press computed `Some(1)`.
             state.on_controller_message(device, api::MidiProtocol::Raw, &[0x90, note, 96]);
             assert!(
                 !reads(&state, port, control),
@@ -1195,8 +1020,6 @@ mod tests {
             "an input has no monitor to be off"
         );
 
-        // And one that is carried still answers, so the check above is about
-        // the target rather than about the switch having stopped working.
         assert_eq!(
             state.control_position(ControlAddress::Strip {
                 strip,
@@ -1217,8 +1040,6 @@ mod tests {
 
         let at = |control| ControlAddress::Global { control };
 
-        // Stopped: play is dark and stop is lit, which is what a controller
-        // with lamps on both is told.
         assert_eq!(
             state.control_position(at(GlobalControl::Play)),
             Some((0, (0, 1)))
@@ -1235,8 +1056,6 @@ mod tests {
             Some((1, (0, 1)))
         );
 
-        // A release is not a second press, so it does not stop what the press
-        // started.
         state.apply_control(at(GlobalControl::Play), 0);
         assert!(state.transport().load().playing);
 
@@ -1334,7 +1153,6 @@ mod tests {
             control: api::PluginControl::Enabled,
         };
 
-        // A fresh effect is engaged, so the first press is the bypass.
         assert_eq!(state.control_position(at), Some((1, (0, 1))));
 
         state.apply_control(at, 0);
@@ -1359,8 +1177,6 @@ mod tests {
         state.add_bus(api::Kind::Stereo, api::Signal::Audio);
         let bus = *state.buses().lock().keys().next().unwrap();
 
-        // The whole of the strip against the whole of the bus, which is the
-        // crossing somebody presses before opening either end out.
         let at = ControlAddress::Route {
             route: api::RouteAddress::Send {
                 bus,
@@ -1413,7 +1229,6 @@ mod tests {
             "the top of the hardware is the high end"
         );
 
-        // And a mapping with no range still reaches everything.
         assert_eq!(MidiRange::whole(span).within(span), span);
         assert!(!MidiRange::whole(span).narrows(span));
         assert!(range.narrows(span));

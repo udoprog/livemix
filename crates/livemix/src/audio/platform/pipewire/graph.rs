@@ -3,8 +3,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
-// `client::PortId` (a pipewire buffer/port index) and the api port identifier
-// share the bare `PortId` name, so the api one is aliased here.
 use api::{AudioBackendKind, GraphLinkId, PortId as ApiPortId};
 use client::{ClientNodeId, Direction, GlobalId, GraphLinkObjectId, Stream};
 use protocol::Properties;
@@ -61,8 +59,6 @@ impl Bridge {
                 .and_then(|m| m.get_mut(&ext_port))
         {
             live.global = Some(id);
-            // The link's active status changed; re-run so the UI snapshot is
-            // republished with `active = true`.
             self.graph.dirty = true;
         }
     }
@@ -79,9 +75,6 @@ impl Bridge {
             return;
         }
 
-        // A device's internal wiring is kept on the device rather than in
-        // `by_object`, so it is searched for here. There is one slot per channel
-        // of each device node, which is a handful of entries at most.
         for device in self.devices.iter_mut().flatten() {
             let found = device.links.iter().position(|&link| link == Some(object));
 
@@ -141,25 +134,15 @@ impl Bridge {
         self.graph.dirty = false;
 
         let Some(our_node_global) = stream.node_global(node_id) else {
-            // Our node isn't bound yet; retry on the next graph change.
             self.graph.dirty = true;
             return Ok(());
         };
 
-        // Before the links are reconciled, because that is what they are
-        // matched against: a rule is answered with exactly the ports the
-        // browser was told about.
         self.publish_graph(client, our_node_global, stream);
         self.reconcile_graph_links(node_id, stream)?;
 
-        // Livemix's own wiring, and it belongs here for the reason the rules'
-        // links do: a link is asked for by global id, and this pass is what runs
-        // again each time the registry answers with one.
         self.reconcile_device_links(node_id, stream)?;
 
-        // Last, so what is published is the wiring left over once every rule has
-        // taken the pairings it names: a link a rule has just been asked to
-        // replace is not offered for adopting on the way out.
         self.publish_foreign_links(client, node_id, stream);
         Ok(())
     }
@@ -170,9 +153,6 @@ impl Bridge {
         rule: &api::Rule,
         direction: api::Direction,
     ) -> Vec<(GlobalId, GlobalId)> {
-        // Converted back on the way out: the shared matcher answers in the
-        // graph model`s identifiers, and this backend speaks the client
-        // library`s. They are the same numbers under two names.
         control::matching_ports(
             &self.graph.nodes_seen,
             &self.graph.ports_seen,
@@ -247,8 +227,6 @@ impl Bridge {
             }
         }
 
-        // Stable order, so an unmoved graph produces one comparison and no
-        // event.
         links.sort_by_key(|l| (l.port, l.channel, l.peer, l.id));
         client.shared().set_foreign_links(links);
     }
@@ -274,9 +252,6 @@ impl Bridge {
         node_id: ClientNodeId,
         stream: &mut Stream,
     ) -> Result<()> {
-        // Every rule's own end is a port of the livemix node, so this is
-        // Snapshot desired links so `created`/`by_object` can be mutated
-        // freely.
         let wants = self
             .graph
             .desired
@@ -284,35 +259,19 @@ impl Bridge {
             .map(|(&id, want)| (id, want.clone()))
             .collect::<Vec<_>>();
 
-        // Whether anything here is waiting on ids the registry has not answered
-        // with yet, so the pass can ask to be run again. Coalesced into one flag
-        // rather than a re-dirty per link: the pass is the whole desired set
-        // either way.
         let mut pending = false;
 
         for (glid, want) in wants {
-            // Our own end of the link, if it is enabled and the channel it
-            // attaches to has been echoed by the registry yet.
             let own = match want.enabled {
                 true => self.strip_endpoint(want.port, want.channel as usize, node_id, stream),
                 false => Endpoint::Absent,
             };
 
-            // **A link whose own end is not resolved yet is left exactly as it
-            // is.** Tearing it down would be answering "where does this attach"
-            // with "nowhere" on the strength of not having been told yet, and
-            // the answer would stand: this pass runs only when something dirties
-            // it, and an id arriving from the registry is not always something
-            // that does.
             if let Endpoint::Pending = own {
                 pending = true;
                 continue;
             }
 
-            // Every external port this link should currently connect to. Empty
-            // when disabled, or when the channel it names is not on the port —
-            // which is how a narrowed port takes its links down while keeping
-            // the rules that put them up.
             let own = match own {
                 Endpoint::At(node, port) => Some((node, port)),
                 _ => None,
@@ -324,7 +283,6 @@ impl Bridge {
                 Vec::new()
             };
 
-            // Tear down any links whose external port is no longer wanted.
             let existing = self
                 .graph
                 .created
@@ -345,20 +303,8 @@ impl Bridge {
                 }
             }
 
-            // Create a link for each newly matching external port.
             if let Some((our_node_global, own_port_global)) = own {
                 for (ext_node_global, ext_port_global) in matches {
-                    // **A rule takes over the pairing it names.** Whatever
-                    // somebody wired here by hand says the same thing the rule
-                    // says, and two links carrying one signal into one port is
-                    // that signal at twice the level — so the rule's link
-                    // replaces it rather than standing beside it.
-                    //
-                    // Asked on every pass rather than only where a link is about
-                    // to be made: a rule already in force is exactly the case
-                    // where somebody wires the same pair again afterwards, and
-                    // that link has to go the same way as the one that was there
-                    // before the rule.
                     for id in self.foreign_links_joining(stream, own_port_global, ext_port_global) {
                         tracing::debug!(?glid, ?id, "Taking down a foreign link a rule now covers");
 
@@ -375,8 +321,6 @@ impl Bridge {
                         continue;
                     }
 
-                    // Orient: a livemix output feeds an external input; a
-                    // livemix input captures from an external output.
                     let (out_node, out_port, in_node, in_port) = match want.direction {
                         api::Direction::Output => (
                             our_node_global,
@@ -404,16 +348,11 @@ impl Bridge {
                 }
             }
 
-            // Drop the (now empty) map so a disabled/removed link leaves no
-            // trace.
             if self.graph.created.get(&glid).is_some_and(HashMap::is_empty) {
                 self.graph.created.remove(&glid);
             }
         }
 
-        // Something is still waiting on the registry, so this pass is owed
-        // another. Set after the loop rather than inside it, so a whole pass is
-        // asked for once however many links are waiting.
         if pending {
             self.graph.dirty = true;
         }
@@ -439,11 +378,6 @@ impl Bridge {
         let mut nodes: BTreeMap<api::GlobalId, api::GraphNode> = BTreeMap::new();
         let mut ports: BTreeMap<api::GlobalId, api::GraphPort> = BTreeMap::new();
 
-        // Every node of livemix's own, so the patchbay lists what is *out there*
-        // rather than offering to wire livemix to itself. A port standing as a
-        // node of its own is still livemix's, however much the graph now agrees
-        // that it is a device — and the surface that already draws it as a strip
-        // would be drawing it a second time, as somewhere to patch it to.
         let ours = self
             .devices
             .iter()
@@ -453,19 +387,10 @@ impl Bridge {
             .collect::<HashSet<_>>();
 
         for port in stream.graph_ports() {
-            // **What livemix can carry, which is not the same as audio.** A
-            // graph holds video and control ports too and neither is something a
-            // desk can be wired to — but MIDI is, and this read `is_audio` until
-            // now: every keyboard and every controller was filtered out of
-            // the one window that exists to find them in, so a MIDI channel
-            // could be made and never wired and a device could never be named.
             if ours.contains(&port.node) || !port.is_signal() {
                 continue;
             }
 
-            // A port whose node has not been announced yet is one nothing can
-            // be said about: it is named as a channel of a device, and half of
-            // that is missing. The next graph change brings it back.
             let Some(node) = seen.get(&port.node) else {
                 continue;
             };
@@ -474,9 +399,6 @@ impl Bridge {
 
             nodes.entry(node_id).or_insert_with(|| api::GraphNode {
                 id: node_id,
-                // Stamped rather than left absent, so a rule can name the
-                // backend on either one instead of matching one by the
-                // silence of the other. See `api::graph::BACKEND`.
                 props: stamped(&node.props),
             });
 
@@ -495,9 +417,6 @@ impl Bridge {
 
         let shared = client.shared();
 
-        // Nodes arrive before the ports that belong to them, and leave after
-        // them, so nothing downstream ever holds a port whose node it has not
-        // been told about.
         for (id, node) in &nodes {
             if self.graph.nodes_seen.get(id) != Some(node) {
                 shared.upsert_graph_node(node.clone());
@@ -647,7 +566,6 @@ mod tests {
             ext,
             LiveLink {
                 object,
-                // Never bound, which is exactly what a refusal leaves behind.
                 global: None,
             },
         );

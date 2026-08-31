@@ -205,7 +205,6 @@ mod tests {
             vec![(target(1), 2, vec![1.0, 2.0]), (target(2), 1, vec![3.0])]
         );
 
-        // Nothing fresh after taking.
         assert!(!exchange.take(&mut out));
     }
 
@@ -237,7 +236,6 @@ mod tests {
         let data_ptr = frame.data.as_ptr();
         let headers_ptr = frame.headers.as_ptr();
 
-        // A smaller frame reuses both flat buffers rather than reallocating.
         fill(&mut frame, &[(target(3), 1, &[5.0])]);
         assert_eq!(frame.headers.len(), 1);
         assert_eq!(frame.data.as_ptr(), data_ptr);

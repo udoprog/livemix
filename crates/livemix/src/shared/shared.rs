@@ -93,9 +93,6 @@ impl Shared {
     /// Construct new shared.
     #[inline]
     pub(crate) fn from_config(config: &Config) -> Result<Self> {
-        // A strip's arm is derived, so it is derived here rather than read back:
-        // the column is a cache kept only so the state survives a restart, and a
-        // cache read as the answer can disagree with the lanes under it.
         let armed = |target: TrackTarget| {
             config
                 .tracks
@@ -112,8 +109,6 @@ impl Shared {
         let mut buses = HashMap::new();
 
         for b in config.buses.values() {
-            // The bus is the config model's own answer; the links name ports, so
-            // they belong to whoever has both to hand.
             let mut bus = b.to_shared();
 
             for (&port, data) in &b.inputs {
@@ -127,8 +122,6 @@ impl Shared {
             buses.insert(bus.id, bus);
         }
 
-        // Applied once the strips exist, over both kinds together: the value is
-        // the lanes', and the column is only a cache of it.
         for port in ports.values_mut() {
             port.record = armed(TrackTarget::Port { id: port.id });
         }
@@ -214,8 +207,6 @@ impl Shared {
                 driving: Mutex::new(HashMap::new()),
                 fast: Mutex::new(HashSet::new()),
                 faults: Mutex::new(HashMap::new()),
-                // Deep enough for a chord and a fader sweep between two wakeups,
-                // small enough that an idle link costs nothing.
                 heard: broadcast::Sender::new(256),
                 telling: broadcast::Sender::new(256),
                 told: Mutex::new(Vec::new()),
@@ -243,11 +234,7 @@ impl Shared {
                 exchange: Arc::new(crate::tracks::Exchange::default()),
                 live_peaks: Mutex::new(HashMap::new()),
                 commanding: Mutex::new(()),
-                // Empty until the server has read the setting and asked the
-                // platform for its data directory; an empty path is what a track
-                // with nowhere to write reads as.
                 tracks_directory: Mutex::new(std::path::PathBuf::new()),
-                // The filesystem unless the server says otherwise.
                 storage: Mutex::new(Arc::new(crate::storage::Disk)),
                 clients: Mutex::new(Slab::new()),
             }),
@@ -299,10 +286,6 @@ pub struct SharedState<'a> {
 impl<'a> SharedState<'a> {
     /// **Whether a configuration write is the newest this client has sent for
     /// this key**, recording it where it is.
-    ///
-    /// Compared and recorded under one lock, since the two requests racing here
-    /// are two tasks: checking and then writing would let both read the same
-    /// number and both decide they were newest. See [`Inner::config_seq`].
     pub(crate) fn config_write_is_current(
         &self,
         client: usize,
@@ -313,8 +296,6 @@ impl<'a> SharedState<'a> {
         let mut held = self.inner.config_seq.lock();
 
         match held.get(&(client, scope, key)) {
-            // Behind what this client has already sent for this key, so it is a
-            // write it has itself replaced.
             Some(&had) if seq <= had => false,
             _ => {
                 held.insert((client, scope, key), seq);
@@ -523,8 +504,6 @@ impl<'a> SharedState<'a> {
     /// Pass one message on to whatever links are listening.
     #[inline]
     pub(crate) fn heard(&self, controller: api::ControllerId, data: &[u8]) {
-        // Asked before it is copied: this runs on the audio thread once per
-        // message, and the copy allocates.
         if self.inner.heard.receiver_count() == 0 {
             return;
         }
@@ -541,7 +520,6 @@ impl<'a> SharedState<'a> {
     /// Tell a device on another machine where one of its controls is.
     #[inline]
     pub(crate) fn tell_shared(&self, controller: api::ControllerId, data: &[u8]) {
-        // Asked before it is copied, for the reason [`SharedState::heard`] is.
         if self.inner.telling.receiver_count() == 0 {
             return;
         }
@@ -556,8 +534,6 @@ impl<'a> SharedState<'a> {
     pub(crate) fn tell_device(&self, controller: api::ControllerId, data: &[u8]) {
         let mut told = self.inner.told.lock();
 
-        // The oldest goes: it says where a fader was, and the newer one says
-        // where it is.
         if told.len() >= Self::TOLD_LIMIT {
             told.remove(0);
         }
@@ -644,11 +620,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Store a row the desk decided on, and tell everybody.
-    ///
-    /// The counterpart of [`SharedState::retire_port`]: an ordinary write is
-    /// reported to everyone but the client that asked, which is wrong for a row
-    /// the desk wrote back at it. A browser that presses "make a controller"
-    /// would otherwise be the one place it goes on looking portless.
     pub(crate) fn restate_config(&self, key: ConfigKey, value: Value) {
         self.set_config_inner(key, value, ChannelId::NONE);
     }
@@ -661,10 +632,6 @@ impl<'a> SharedState<'a> {
                 return;
             }
 
-            // The keys the server acts on are decoded where they are written, so
-            // everything downstream reads a typed value. An unreadable payload
-            // falls back to the default, which for each of these is the
-            // do-nothing answer.
             if key == GraphConfig::KEY {
                 *self.inner.graph_config.lock() = GraphConfig::decode(&value).unwrap_or_default();
             }
@@ -679,11 +646,6 @@ impl<'a> SharedState<'a> {
                     api::SoloConfig::decode(&value).unwrap_or_default();
             }
 
-            // The one key acted on outside this struct: what it moves is the
-            // process's subscriber, of which there is no second copy. An
-            // unreadable payload hands the run back to `RUST_LOG`. Applied here
-            // rather than where the row is stored so a level lands the moment a
-            // browser writes it; see `crate::logging::set_level`.
             if key == api::ServerConfig::KEY {
                 crate::logging::set_level(
                     api::ServerConfig::decode(&value).and_then(|config| config.level),
@@ -745,9 +707,6 @@ impl<'a> SharedState<'a> {
             );
         }
 
-        // Reported to whoever asked as well; see `notify_created`. Livemix picks
-        // both the identifier and the name, so the requester has nothing of its
-        // own for this to land on top of.
         self.notify_created(ClientEvent::SessionUpdated(session_id));
 
         for field in ConfigField::SESSION {
@@ -793,8 +752,6 @@ impl<'a> SharedState<'a> {
     /// Store one of a session's application-level JSON settings.
     pub(crate) fn set_session_setting(&self, session_id: SessionId, key: ConfigKey, value: Value) {
         {
-            // A setting for a removed session has nowhere to go: the schema's
-            // cascade has already taken its parent.
             if !self.inner.sessions.lock().contains_key(&session_id) {
                 return;
             }
@@ -820,16 +777,11 @@ impl<'a> SharedState<'a> {
         item: api::SessionItem,
         value: Value,
     ) -> Option<api::SessionItem> {
-        // Refused rather than redrawn: an empty identifier names nothing, so one
-        // that arrives is a bug rather than a clash.
         if item.is_empty() {
             return None;
         }
 
         let landed = {
-            // Asked before a name is drawn, so a session removed a moment ago is
-            // answered rather than written into. `set_session_setting` asks again,
-            // which is the check that holds.
             if !self.inner.sessions.lock().contains_key(&session_id) {
                 return None;
             }
@@ -839,10 +791,6 @@ impl<'a> SharedState<'a> {
 
             let mut landed = item;
 
-            // Drawn again for as long as it clashes, which is the same loop
-            // `MixConfigs::new_id` runs in the browser and for the same reason:
-            // an identifier is drawn rather than counted, so the only way to
-            // know one is free is to look.
             while taken.is_some_and(|settings| settings.contains_key(&landed.key())) {
                 landed = landed.redrawn();
             }
@@ -894,9 +842,6 @@ impl<'a> SharedState<'a> {
 
             wanted.extend(devices);
 
-            // Stable, so an unmoved set is one comparison and no event: the two
-            // ends restate on a clock, and an event each time would redraw the
-            // settings page under whoever is typing in it.
             wanted.sort_by_key(|shared| (shared.machine, shared.controller));
 
             if *held == wanted {
@@ -960,11 +905,6 @@ impl<'a> SharedState<'a> {
             *timings = update;
         }
 
-        // The window also joins the history the DSP chart is drawn from. A
-        // separate lock and `try_lock`: this runs on the audio thread once a
-        // second, so a reader holding either is a reason to skip a sample rather
-        // than wait. Health is read *before* the history lock, which is the one
-        // ordering that cannot deadlock against a reader going the other way.
         let devices = self.inner.device_health.try_lock().map(|open| open.clone());
 
         if let Some(mut history) = self.inner.timings_history.try_lock() {
@@ -973,16 +913,9 @@ impl<'a> SharedState<'a> {
                 history.first += 1;
             }
 
-            // What went wrong under this window: the running totals against where
-            // they stood at the end of the last. Only a delta merges, and merging
-            // is what the chart's zoom is made of.
             let health = update.health.since(&history.health);
             history.health = update.health;
 
-            // The same arithmetic per device, matched by name rather than
-            // position: an endpoint opened or closed since the last window shifts
-            // every entry after it. A device with no baseline was opened inside
-            // this window; see `DeviceWindow::since`.
             let windows = devices
                 .as_deref()
                 .unwrap_or_default()
@@ -1024,8 +957,6 @@ impl<'a> SharedState<'a> {
     pub(crate) fn timings_since(&self, seq: u64) -> (u64, Vec<api::TimingSample>) {
         let history = self.inner.timings_history.lock();
 
-        // Clamped both ways: to the oldest window still held, and to one past the
-        // newest so an ask from ahead of the ring answers with nothing.
         let first = seq.clamp(history.first, history.next());
         let skip = (first - history.first) as usize;
 
@@ -1049,8 +980,6 @@ impl<'a> SharedState<'a> {
             restored += 1;
         }
 
-        // Newest first, so running out of room drops the oldest and the front of
-        // the ring is no longer the window `first` named.
         history.first = first + (total - restored);
     }
 
@@ -1196,8 +1125,6 @@ impl<'a> SharedState<'a> {
     pub(crate) fn update_state(&self, target: ControlTarget, mut f: impl FnMut(&mut State)) {
         let mut changed = false;
 
-        // Read before the state locks are taken: it has a lock of its own, and
-        // holding four at once is how a deadlock is invented.
         let exclusive = self.solo_config().exclusive;
 
         {
@@ -1205,16 +1132,12 @@ impl<'a> SharedState<'a> {
             let mut buses = self.inner.buses.lock();
             let mut dcas = self.inner.dcas.lock();
 
-            // One target, and only ever one; a DCA is what fans out. Whether this
-            // engaged solo is the only thing an exclusive solo acts on.
             let mut engaged = false;
 
             match target {
                 ControlTarget::Port { id } => {
                     if let Some(port) = ports.get_mut(&id) {
                         f(&mut port.state);
-                        // Mirror into the lock-free cell the audio backend
-                        // polls each cycle. No event is queued for it.
                         port.control.store(port.state);
                         engaged = port.state.solo;
                         changed = true;
@@ -1238,8 +1161,6 @@ impl<'a> SharedState<'a> {
                         changed = true;
                     }
                 }
-                // Mirrored like any other fader and nothing more: the strips under
-                // it hold a clone of this handle, so the move reaches them all.
                 ControlTarget::Dca { id } => {
                     if let Some(dca) = dcas.get_mut(&id) {
                         f(&mut dca.state);
@@ -1250,11 +1171,6 @@ impl<'a> SharedState<'a> {
                 }
             }
 
-            // An exclusive solo is one at a time, so engaging one clears the
-            // switch on every other strip carrying one — the switch, not the
-            // folded result, or clearing a strip soloed by a DCA would take every
-            // other strip under that DCA with it. Each writes its lock-free
-            // mirror; the dirty flag below keeps this to one broadcast.
             if exclusive && engaged {
                 for port in ports.values_mut() {
                     let this = ControlTarget::Port { id: port.id };
@@ -1295,10 +1211,6 @@ impl<'a> SharedState<'a> {
             }
         }
 
-        // Coalesce observer notifications outside the state locks: a single
-        // dirty flag per client instead of an event (and a locked broadcast /
-        // DB write) per update. This keeps a rapid knob drag from starving the
-        // task that also drives audio.
         if changed {
             self.mark_state_dirty();
         }
@@ -1326,25 +1238,16 @@ impl<'a> SharedState<'a> {
                 order,
                 name,
                 Channel::Mono,
-                // A sequence has no channel layout, so a MIDI port is mono
-                // whatever was asked for. Held to here rather than by the caller.
                 if signal.is_midi() { Kind::Mono } else { kind },
                 signal,
-                // A colour of its own from the moment it exists, seeded off the
-                // identifier so no second source of randomness is needed; see
-                // `Style::seeded`.
                 Style::seeded(port_id.get()),
             ),
         );
 
         drop(ports);
 
-        // Reported to whoever asked as well; see `notify_created`. Livemix picks
-        // the name as well as the identifier.
         self.notify_created(ClientEvent::PortUpdated(port_id));
 
-        // Name, channel and colours are configuration rather than columns, so
-        // they are stated as such.
         for field in ConfigField::PORT {
             self.notify_created(ClientEvent::PortConfigChanged(port_id, field.key()));
         }
@@ -1380,9 +1283,6 @@ impl<'a> SharedState<'a> {
                 Channel::Mono,
                 Kind::Mono,
                 signal,
-                // The same rule as every other port; see `add_port`. A
-                // controller draws its ports under its own colour, but one with
-                // no colour at all would be unreadable if it lost its owner.
                 Style::seeded(id.get()),
             ),
         );
@@ -1446,11 +1346,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// Remove the given port, on behalf of the client that asked.
-    ///
-    /// A controller's port is not a client's to remove: nothing names it but the
-    /// controller, so `reconcile_controller_ports` would draw another under a
-    /// fresh identifier on the next pass. Refused rather than un-offered, the
-    /// press being one of several.
     pub(crate) fn remove_port(&self, port_id: PortId) {
         if !self.controllers_of(port_id).is_empty() {
             return;
@@ -1468,30 +1363,17 @@ impl<'a> SharedState<'a> {
         let mut ports = self.inner.ports.lock();
 
         if ports.remove(&port_id).is_some() {
-            // And into every direct out aimed at it; the ones leaving went with
-            // the port, being held on the source. Done under the lock the removal
-            // already holds.
             for port in ports.values_mut() {
                 port.outputs.remove(&port_id);
             }
 
             drop(ports);
 
-            // A removed port stops being something the traffic window can
-            // describe. Driven from the removal rather than the monitor's own
-            // pass, since *removed* and *never a control port* are the same
-            // absence and only this side knows which happened; see
-            // `SharedState::forget_midi_source`. The ports lock is given up above
-            // before the monitor's is taken here.
             self.forget_midi_source(port_id);
 
             self.restate_arrangement(&ClientEvent::PortRemoved(port_id));
             self.inner.notify(origin, ClientEvent::PortRemoved(port_id));
 
-            // Drop any graph links that referenced this port, mirroring the
-            // database cascade. Reported unattributed: the client asked for the
-            // port, and which links go with it is livemix's answer — attributed,
-            // the browser that asked is the one place it would never reach.
             let removed = {
                 let mut graph_links = self.inner.graph_links.lock();
                 let removed = graph_links
@@ -1511,8 +1393,6 @@ impl<'a> SharedState<'a> {
                 self.notify_created(ClientEvent::GraphLinkRemoved(port_id, id));
             }
 
-            // Cascade into every bus that routed the port. Observers learn of it
-            // from the port's own removal, which is what they key these on.
             {
                 let mut buses = self.inner.buses.lock();
 
@@ -1522,9 +1402,6 @@ impl<'a> SharedState<'a> {
                 }
             }
 
-            // And into every plugin delivering an output to it: a tap is a link
-            // the port's foreign key takes with it. Chains hosted by the port go
-            // whole, below.
             {
                 let mut plugins = self.inner.plugins.lock();
 
@@ -1741,17 +1618,11 @@ impl<'a> SharedState<'a> {
     }
 
     /// Reorder the given port.
-    ///
-    /// A controller's ports are not in the run: they are not strips, and the delta
-    /// arriving here was measured over the run the browser draws, which leaves
-    /// them out.
     pub(crate) fn reorder_port(&self, port_id: PortId, delta: i32) {
         let Ok(delta) = isize::try_from(delta) else {
             return;
         };
 
-        // Read before the ports are locked, since it takes the config lock and that
-        // is the order every other pass takes the two in.
         let owned = self.controller_ports();
 
         let mut ports = self.inner.ports.lock();
@@ -1812,8 +1683,6 @@ impl<'a> SharedState<'a> {
         let order = buses.len() as u32;
         buses.insert(
             bus_id,
-            // A sequence has no channel layout, so a MIDI bus is mono whatever was
-            // asked for; the same rule `add_port` holds.
             Bus::new(
                 bus_id,
                 order,
@@ -1825,7 +1694,6 @@ impl<'a> SharedState<'a> {
 
         drop(buses);
 
-        // See `add_port`.
         self.notify_created(ClientEvent::BusUpdated(bus_id));
 
         for field in ConfigField::BUS {
@@ -1893,7 +1761,6 @@ impl<'a> SharedState<'a> {
         let mut sort = buses.values().map(|p| (p.order, p.id)).collect::<Vec<_>>();
         sort.sort();
 
-        // Get current defacto position and calculate the new position.
         let Some((current, new)) = sort
             .iter()
             .position(|(_, id)| *id == bus_id)
@@ -1940,7 +1807,6 @@ impl<'a> SharedState<'a> {
 
         drop(dcas);
 
-        // See `add_port`.
         self.notify_created(ClientEvent::DcaUpdated(dca_id));
 
         for field in ConfigField::DCA {
@@ -2060,8 +1926,6 @@ impl<'a> SharedState<'a> {
                         t.target = None;
                     }
 
-                    // A feed that has gone falls back rather than detaching: the
-                    // lane goes back to being heard where it is recorded.
                     if t.feed.is_some_and(|f| f.target == target) {
                         t.feed = None;
                     }
@@ -2108,14 +1972,9 @@ impl<'a> SharedState<'a> {
             .collect();
 
         for track_id in tracks {
-            // Through the mutator so each lane is reported; the tracks window is
-            // drawing these arms too.
             self.set_track_arm(track_id, record);
         }
 
-        // Arming a strip with no lane makes one, which is what the button
-        // promises: the press says "record this channel", and a channel with
-        // nowhere to put a take cannot.
         if record
             && !self
                 .inner
@@ -2173,8 +2032,6 @@ impl<'a> SharedState<'a> {
         target: Option<TrackTarget>,
         insertion: Insertion,
     ) -> Option<TrackId> {
-        // A lane may be made with no tap at all, and pointed at something later.
-        // A lane on a strip may only be made on one that exists.
         if let Some(target) = target {
             self.strip_name(target)?;
         }
@@ -2186,26 +2043,18 @@ impl<'a> SharedState<'a> {
 
             let order = tracks.len() as u32;
 
-            // The sentinel means "never written", so a request that has not chosen
-            // gets the default for its kind of strip; see [`default_insertion`].
             let insertion = match (insertion, target) {
                 (Insertion::Unknown, Some(target)) => self.default_insertion(target),
-                // A lane with nothing to tap has no strip to take a default from.
                 (Insertion::Unknown, None) => Insertion::default(),
                 (insertion, _) => insertion,
             };
 
-            // Unnamed: empty means "whatever this records", resolved where it is
-            // drawn. Copying the strip's name in would freeze it, and a rename
-            // could not then be told from a deliberate one.
             tracks.insert(
                 track_id,
                 Track::new(track_id, order, String::new(), target, insertion),
             );
         }
 
-        // Unattributed, like every creation: the server named it, so there is
-        // nothing in the client's model to clobber. See `notify_created`.
         self.notify_created(ClientEvent::TrackUpdated(track_id));
 
         for field in ConfigField::TRACK {
@@ -2235,8 +2084,6 @@ impl<'a> SharedState<'a> {
             return Some(name);
         }
 
-        // A lane with no tap has nothing to be named after, so the surface has to
-        // supply the name.
         self.strip_name(target?)
     }
 
@@ -2295,9 +2142,6 @@ impl<'a> SharedState<'a> {
         insertion: Insertion,
         channels: ChannelMap,
     ) {
-        // The strip it was on, so its button can be recomputed once the lane has
-        // left. Both ends have to be told, or a repointed lane leaves the old
-        // channel's button lit with nothing under it.
         let was = {
             let mut tracks = self.inner.tracks.lock();
 
@@ -2389,9 +2233,6 @@ impl<'a> SharedState<'a> {
 
         self.notify(ClientEvent::TrackUpdated(track_id));
 
-        // The strip's switch stands for "anything on this channel is armed".
-        // Recomputed rather than assumed: disarming one of two lanes leaves it
-        // lit.
         if let Some(target) = target {
             self.sync_strip_record(target);
         }
@@ -2442,22 +2283,12 @@ impl<'a> SharedState<'a> {
             return;
         };
 
-        // The whole lane, takes and all, which is the most expensive press in the
-        // application and so the one that most needs a way back. The step holds
-        // the lane whole, which is what keeps its files on disk; see `Undo` and
-        // `SharedState::snippet_files`.
         self.remember(Undo::RestoreTrack {
             track: Box::new(StoredTrack::of(&track)),
         });
 
-        // The snippets go with it by the same foreign key, so no removal is
-        // reported for each. The files are not implied; see `drop_tracks`.
         self.notify(ClientEvent::TrackRemoved(track_id));
 
-        // A strip with no lanes left is disarmed: a lit button over a channel
-        // that would capture nothing would also arm the next lane made there.
-        // Recomputed rather than assumed, asking the same question of what is
-        // left.
         if let Some(target) = track.target {
             self.sync_strip_record(target);
         }
@@ -2529,8 +2360,6 @@ impl<'a> SharedState<'a> {
             let mut tracks = self.inner.tracks.lock();
             let track = tracks.get_mut(&track_id)?;
 
-            // On top of everything already on the lane: punching in over a passage
-            // is meant to replace it.
             let ord = track
                 .snippets
                 .values()
@@ -2549,22 +2378,15 @@ impl<'a> SharedState<'a> {
             recording_id,
             Recording {
                 id: recording_id,
-                // Named a moment later, once the caller has built the name from
-                // the identifier this has just handed it.
                 file: String::new(),
                 rate,
                 channels,
-                // Everything livemix records is float at the graph's rate; only a
-                // file it did not write is anything else.
                 format: api::SampleFormat::Float32,
                 frames: 0,
                 started,
             },
         );
 
-        // Unattributed, like every creation: nothing on a client can be a newer
-        // edit to something that did not exist a moment ago. The recording first,
-        // since the take refers to it.
         self.notify_created(ClientEvent::RecordingUpdated(recording_id));
         self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
         Some((recording_id, snippet_id))
@@ -2585,7 +2407,6 @@ impl<'a> SharedState<'a> {
             let mut tracks = self.inner.tracks.lock();
             let track = tracks.get_mut(&track_id)?;
 
-            // On top of what is already on the lane, as a recorded take is.
             let ord = track
                 .snippets
                 .values()
@@ -2616,9 +2437,6 @@ impl<'a> SharedState<'a> {
             },
         );
 
-        // The recording first, because the take refers to it and a client told
-        // about a take whose recording it has never heard of has a take it
-        // cannot draw.
         self.notify_created(ClientEvent::RecordingUpdated(recording_id));
         self.notify_created(ClientEvent::SnippetUpdated(snippet_id));
         Some(snippet_id)
@@ -2706,16 +2524,12 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            // A take still being written has no far edge yet to pull, and its
-            // near one is where the frames reaching the disk belong.
             if snippet.recording {
                 return;
             }
 
             let recording_id = snippet.recording_id();
 
-            // The take's own numbers first, then clamped against the recording:
-            // that lock is separate and nothing here may hold two at once.
             let (want_at, want_offset, want_len) = (at, offset, len);
 
             drop(tracks);
@@ -2733,8 +2547,6 @@ impl<'a> SharedState<'a> {
             let offset = want_offset.min(frames);
             let len = want_len.min(frames.saturating_sub(offset));
 
-            // A take of nothing is a take you cannot get hold of again, so a
-            // drag that would close one up is refused rather than obeyed.
             if len == 0 {
                 return;
             }
@@ -2761,16 +2573,6 @@ impl<'a> SharedState<'a> {
         }
 
         self.notify(ClientEvent::SnippetUpdated(snippet_id));
-
-        // **A resize does not join or part anything.** Growing a take into its
-        // neighbour used to crossfade them and pulling it back out used to part
-        // them again -- the overlap *being* the crossfade. Withdrawn 2026-08-31:
-        // the commonest gesture on the lanes should not change what a take *is*,
-        // and a person shortening a take was being asked to mean something by it.
-        //
-        // A crossfade is made by stacking takes and joining them from the menu,
-        // and comes apart by Separate on the same menu. Both directions are a
-        // press somebody chose.
     }
 
     /// Copy a take, leaving the audio alone.
@@ -2786,14 +2588,10 @@ impl<'a> SharedState<'a> {
             let mut tracks = self.inner.tracks.lock();
             let track_id = Self::track_of(&tracks, snippet_id)?;
 
-            // Where it lands: the lane it came from unless a paste aimed
-            // somewhere, and the same fallback if that lane has gone.
             let to = to.filter(|to| tracks.contains_key(to)).unwrap_or(track_id);
 
             let snippet = tracks.get(&track_id)?.snippets.get(&snippet_id)?;
 
-            // A take still being written is still moving, so a copy of it would
-            // be a copy of a moment rather than of a take.
             if snippet.recording {
                 return None;
             }
@@ -2801,14 +2599,9 @@ impl<'a> SharedState<'a> {
             let copy = Snippet {
                 id: copy_id,
                 at,
-                // On top of the one it came from, where a copy dropped over
-                // something is expected to be.
                 ord: snippet.ord.saturating_add(1),
                 recording: false,
-                // A copy of a silenced take is silenced.
                 muted: snippet.muted,
-                // Everything it plays, fades and all: a copy of a crossfade is a
-                // crossfade.
                 parts: snippet.parts.clone(),
             };
 
@@ -2819,7 +2612,6 @@ impl<'a> SharedState<'a> {
             snippet_id: copy_id,
         });
 
-        // Unattributed, like every creation: the server named it.
         self.notify_created(ClientEvent::SnippetUpdated(copy_id));
         Some(copy_id)
     }
@@ -2845,24 +2637,11 @@ impl<'a> SharedState<'a> {
         {
             let mut undo = self.inner.undo.lock();
 
-            // Everything ahead of the cursor goes: a new edit is a different
-            // future, and redoing the old one no longer follows.
             let at = undo.at;
             undo.steps.truncate(at);
             undo.steps.push(step);
 
             if undo.steps.len() > UNDO_DEPTH {
-                // **The oldest step falls off, and it may be the last name some
-                // audio has.** A removed take is named by the step that could
-                // restore it and by nothing else, so this is the moment its
-                // recording becomes unreferenced -- and it happened silently,
-                // which is the whole of why "my takes are gone and nobody can
-                // say why" was a report anybody could make.
-                //
-                // Said here rather than fixed here: what *names* a recording is
-                // a model question, and this is the moment worth knowing about
-                // either way. The audio is not touched; the startup pass will
-                // set it aside with a note.
                 let dropped = undo.steps.remove(0);
                 self.report_forgotten(&dropped);
             }
@@ -2874,11 +2653,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// **Name what a step falling out of the history takes with it.**
-    ///
-    /// Only a step that could have *restored* a take: everything else describes
-    /// a take that is still on a lane and still names its own recording. A
-    /// restore step is the last name a removed take has, so losing it is the
-    /// moment that audio stops being referred to by anything.
     fn report_forgotten(&self, dropped: &Undo) {
         fn walk(step: &Undo, out: &mut Vec<(SnippetId, RecordingId)>) {
             match step {
@@ -2903,8 +2677,6 @@ impl<'a> SharedState<'a> {
             return;
         }
 
-        // A recording some *other* take still plays is not forgotten at all,
-        // which is the ordinary case for a copy or a split.
         let played = {
             let tracks = self.inner.tracks.lock();
 
@@ -2960,9 +2732,6 @@ impl<'a> SharedState<'a> {
             return false;
         };
 
-        // Crossing a step replaces it with its own inverse, which is what makes
-        // redo the same list read the other way. A step whose subject has gone
-        // leaves the cursor put, or everything behind it is stranded.
         let Some(back) = self.apply_undo(step) else {
             return false;
         };
@@ -2991,8 +2760,6 @@ impl<'a> SharedState<'a> {
             return false;
         };
 
-        // Written straight into the list rather than through `remember`, which
-        // would discard the very steps this is walking towards.
         {
             let mut undo = self.inner.undo.lock();
             undo.steps[index] = back;
@@ -3007,15 +2774,12 @@ impl<'a> SharedState<'a> {
     fn apply_undo(&self, step: Undo) -> Option<Undo> {
         match step {
             Undo::Batch(steps) => {
-                // In reverse, since they were remembered in the order they
-                // happened: undoing a cut restores before it removes.
                 let mut back = Vec::with_capacity(steps.len());
 
                 for step in steps.into_iter().rev() {
                     back.extend(self.apply_undo(step));
                 }
 
-                // Reversed again so the inverse reads in its own order.
                 back.reverse();
                 Some(Undo::Batch(back))
             }
@@ -3025,8 +2789,6 @@ impl<'a> SharedState<'a> {
                 {
                     let mut tracks = self.inner.tracks.lock();
 
-                    // The lane may have gone since, and inventing one for the take
-                    // would be a lane nobody made.
                     let track = tracks.get_mut(&track_id)?;
                     track.snippets.insert(snippet_id, *snippet);
                 }
@@ -3056,8 +2818,6 @@ impl<'a> SharedState<'a> {
                     snippet.parts = parts;
                     snippet.muted = muted;
 
-                    // Back onto the lane it was on, which for a take dragged
-                    // across lanes is not the one it is on now.
                     let onto = if tracks.contains_key(&track_id) {
                         track_id
                     } else {
@@ -3107,7 +2867,6 @@ impl<'a> SharedState<'a> {
                     self.notify_created(ClientEvent::TrackConfigChanged(track_id, field.key()));
                 }
 
-                // Every take on it came back too, and each is its own row.
                 let snippets = self
                     .inner
                     .tracks
@@ -3147,7 +2906,6 @@ impl<'a> SharedState<'a> {
     pub(crate) fn move_snippet(&self, snippet_id: SnippetId, at: u64, to: Option<TrackId>) {
         let step = self.placed(snippet_id);
 
-        // The lane it came from, when it turns out to have left one.
         let mut crossed = None;
 
         {
@@ -3157,8 +2915,6 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            // A missing lane is not a refusal to move: the take still slides along
-            // the one it is in.
             let to = to.filter(|to| tracks.contains_key(to)).unwrap_or(track_id);
 
             let Some(snippet) = tracks
@@ -3168,9 +2924,6 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            // A take still being written cannot be moved: the frames reaching the
-            // disk belong where it started. Nor change lanes — the ring feeding it
-            // is the lane's.
             if snippet.recording || (snippet.at == at && to == track_id) {
                 return;
             }
@@ -3194,30 +2947,19 @@ impl<'a> SharedState<'a> {
             }
         }
 
-        // The lane it left, said here because nothing else can:
-        // `restate_arrangement` looks a take's lane up and so can only answer the
-        // one it is now in, leaving the old lane's read-ahead audible.
         if let Some(from) = crossed {
             self.restate_lane(from);
         }
 
-        // Remembered after the edit, so a press that changed nothing costs no
-        // step.
         if let Some(step) = step {
             self.remember(step);
         }
 
-        // One event, carrying the lane it is in now: downstream keys a take by
-        // its own identifier, and a take arriving in one lane leaves every other.
         self.notify(ClientEvent::SnippetUpdated(snippet_id));
     }
 
     /// Silence one take, or let it play again.
     pub(crate) fn set_snippet_mute(&self, snippet_id: SnippetId, muted: bool) {
-        // **Silencing a take is an edit and steps back like one.** It was the
-        // one thing you could do to a take that undo did not know about, which
-        // is worse than no undo at all: a stack that covers most of what a
-        // person does teaches them to trust it.
         let step = self.placed(snippet_id);
 
         {
@@ -3249,24 +2991,6 @@ impl<'a> SharedState<'a> {
     }
 
     /// **Join two takes into one, crossfading where they overlap.**
-    ///
-    /// The take that starts first keeps its identity and the other is consumed:
-    /// afterwards there is one row, one context menu and one thing to drag,
-    /// which is what "represented as a single take" means. What the two share
-    /// becomes the crossfade, and its length is that overlap -- so a pair that
-    /// only just touch get a crossfade of nothing, which is a join that changes
-    /// what is heard not at all until somebody slides them together.
-    ///
-    /// Refused where the two are on different lanes or do not reach each other:
-    /// a crossfade between takes with a gap between them would have to invent
-    /// audio to fade across.
-    /// **Join a run of takes into one, in a single pass.**
-    ///
-    /// Ordered by where each sits on the transport, and folded onto the survivor
-    /// as it grows -- so a take that reaches the run only through the one before
-    /// it still reaches. Sending a request per pair could not do that: each was
-    /// judged against the take as it stood, in whatever order the wire delivered
-    /// them. See [`api::JoinSnippetsRequest::snippets`].
     pub(crate) fn join_run(&self, snippets: &[SnippetId], shape: api::FadeShape) {
         let mut ordered = snippets.to_vec();
 
@@ -3285,8 +3009,6 @@ impl<'a> SharedState<'a> {
             return;
         };
 
-        // Onto the survivor each time, which the desk chooses by which starts
-        // first -- so folding in transport order names the same take throughout.
         for &next in rest {
             self.join_snippets(next, first, shape);
         }
@@ -3309,8 +3031,6 @@ impl<'a> SharedState<'a> {
 
             let track_id = Self::track_of(&tracks, snippet_id)?;
 
-            // One lane. Two takes on different lanes are not overlapping, they
-            // are two lanes' worth of audio playing at once.
             if Self::track_of(&tracks, onto)? != track_id {
                 return None;
             }
@@ -3320,13 +3040,10 @@ impl<'a> SharedState<'a> {
             let a = track.snippets.get(&snippet_id)?;
             let b = track.snippets.get(&onto)?;
 
-            // A take still being written has no settled end to cross into.
             if a.recording || b.recording {
                 return None;
             }
 
-            // Whichever starts first keeps its identity, so the join reads the
-            // same however the pair were picked.
             let (first, second) = match (a.at, a.id) <= (b.at, b.id) {
                 true => (snippet_id, onto),
                 false => (onto, snippet_id),
@@ -3335,9 +3052,6 @@ impl<'a> SharedState<'a> {
             let taken = track.snippets.remove(&second)?;
             let kept = track.snippets.get_mut(&first)?;
 
-            // Where the second take begins, counted from the first's start.
-            // They have to reach each other: what they share is the crossfade,
-            // and takes with a gap between them share nothing.
             let Some(start) = taken.at.checked_sub(kept.at) else {
                 track.snippets.insert(second, taken);
                 return None;
@@ -3348,14 +3062,6 @@ impl<'a> SharedState<'a> {
                 return None;
             }
 
-            // Every part of the take being consumed, carried across and placed
-            // against the take that is keeping its identity. A join of two
-            // crossfades is a chain of all their parts, which is what makes
-            // three or more takes possible without a case of its own.
-            //
-            // The shape belongs to the part being crossed *into*, which is the
-            // first one carried over; the rest keep the shapes they had, being
-            // seams somebody has already shaped.
             for (at, mut part) in taken.parts.into_iter().enumerate() {
                 part.start = part.start.saturating_add(start);
                 part.fade_in = 0;
@@ -3374,24 +3080,6 @@ impl<'a> SharedState<'a> {
         self.remember(Undo::Batch(steps));
         self.restate_lane(track_id);
 
-        // **Both halves of what happened are announced.** A join *removes* one
-        // take and changes the other, and this said only the second -- so a
-        // client that had not asked for the join went on drawing a take the desk
-        // no longer holds.
-        //
-        // That was invisible while a join could only be made by a browser, which
-        // had already taken the take off its own lane before sending the
-        // request. It is not invisible now that a resize joins on the desk's own
-        // initiative, and it was never right for a *second* browser watching the
-        // first one work. `restate_lane` above is the audio thread's copy and
-        // tells no client anything.
-        // **Told to everybody, the asker included.** Reports are stamped with
-        // the causing channel and a client drops its own, which is right for an
-        // edit the browser has already made to its own model. A join is not
-        // that: a *resize* now joins on the desk's own initiative, so the
-        // browser that asked for the resize has no idea one take absorbed
-        // another and would drop the only word it gets. `cut_snippet` says the
-        // same thing about the half a cut creates.
         self.notify_created(ClientEvent::SnippetRemoved(track_id, dropped));
         self.notify_created(ClientEvent::SnippetUpdated(kept));
         Some(kept)
@@ -3417,8 +3105,6 @@ impl<'a> SharedState<'a> {
             let ord = snippet.ord;
             let muted = snippet.muted;
 
-            // The first stays where it is, and the rest become takes of their
-            // own placed where they were playing.
             let rest = snippet.parts.split_off(1);
 
             if let Some(part) = snippet.parts.first_mut() {
@@ -3488,7 +3174,6 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            // Which of the part's two curves; see `api::SnippetPart::fade_shape`.
             let held = match fade {
                 true => &mut part.fade_shape,
                 false => &mut part.shape,
@@ -3529,8 +3214,6 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            // Never longer than the audio it is fading, or the level would still
-            // be climbing when the part ran out.
             let frames = frames.min(part.len);
 
             let was = match tail {
@@ -3555,10 +3238,6 @@ impl<'a> SharedState<'a> {
     /// **Where one part sits inside its take**, which is what dragging a
     /// crossfade's control points moves: sliding the later part against the
     /// earlier is how the overlap, and so the crossfade, is lengthened.
-    ///
-    /// The first part cannot be slid -- it is what the take's own position
-    /// means -- and no part may be slid past its neighbours, which would reorder
-    /// what is played without saying so.
     pub(crate) fn slide_part(&self, snippet_id: SnippetId, part: usize, start: u64) {
         if part == 0 {
             return;
@@ -3580,8 +3259,6 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            // Between where the part before it starts and where the one after it
-            // does, so the parts keep their order.
             let after = snippet.parts.get(part.saturating_sub(1)).map(|p| p.start);
             let before = snippet.parts.get(part + 1).map(|p| p.start);
 
@@ -3605,12 +3282,6 @@ impl<'a> SharedState<'a> {
         }
 
         self.notify(ClientEvent::SnippetUpdated(snippet_id));
-
-        // **Sliding the seam does not part them either.** It moves the later
-        // part against the earlier one, which is how long the crossfade is; a
-        // slide that takes the overlap to nothing leaves a take of two parts
-        // that butt together, not two takes. Separate on the menu is what parts
-        // them, in one direction, on purpose.
     }
 
     /// Cut a take in two at a point on the transport.
@@ -3624,42 +3295,28 @@ impl<'a> SharedState<'a> {
             let track = tracks.get_mut(&track_id)?;
             let snippet = track.snippets.get_mut(&snippet_id)?;
 
-            // A take still being written has no end yet to cut before.
             if snippet.recording {
                 return None;
             }
 
-            // Half-open, so `at == snippet.at` is not a cut: it would leave the
-            // head empty. `covers` is the same rule playback reads by.
             if !snippet.covers(at) || at == snippet.at {
                 return None;
             }
 
             let head = at - snippet.at;
 
-            // Both halves name the same recording at different offsets: a cut is
-            // two rows where there was one, and the audio is untouched.
             let tail = Snippet {
                 id: tail_id,
                 at,
-                // The half cut off keeps the stack position it came from: a cut
-                // divides a take, it does not restack the lane.
                 ord: snippet.ord,
                 recording: false,
-                // Both halves of a cut are the take that was cut, silenced or
-                // not.
                 muted: snippet.muted,
-                // What is after the cut, which the head gives up in the same
-                // pass; see `Snippet::split_parts`.
                 parts: snippet.split_parts(head),
             };
 
             track.snippets.insert(tail_id, tail);
         }
 
-        // The head is an ordinary edit and is attributed; the tail is a creation
-        // and is not. One step, not two: a cut is one press, so undoing it puts
-        // the shortened half back and takes the new one away.
         if let Some(step) = step {
             self.remember(Undo::Batch(vec![
                 step,
@@ -3687,8 +3344,6 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            // Not to be removed out from under the writer; stopping the transport
-            // is how a take ends.
             match track.snippets.get(&snippet_id) {
                 Some(snippet) if snippet.recording => return,
                 Some(_) => {}
@@ -3702,9 +3357,6 @@ impl<'a> SharedState<'a> {
             (track_id, removed)
         };
 
-        // The step that matters most: a recording nothing names is deleted, so
-        // this is what stands between a misaimed press and the only copy of a
-        // performance; see `Undo`.
         self.remember(Undo::RestoreSnippet {
             track_id,
             snippet: Box::new(removed),
@@ -3732,16 +3384,10 @@ impl<'a> SharedState<'a> {
             .entry(snippet_id)
             .or_insert_with(|| crate::tracks::file::Peaks::new(bucket, channels));
 
-        // A take long enough to be decimated restates the whole of itself, since
-        // every column now stands for half of what it did; see
-        // `file::LIVE_MAX_BUCKETS`. No append can say that.
         if peaks.bucket != bucket || peaks.channels != channels {
             *peaks = crate::tracks::file::Peaks::new(bucket, channels);
         }
 
-        // Only the finest level: a coarse bucket is not final until every fine one
-        // under it has closed, so the rest are folded on demand. See
-        // `Peaks::fold_from`.
         if let Some(level) = peaks.levels.first_mut() {
             level.min.extend_from_slice(min);
             level.max.extend_from_slice(max);
@@ -3760,9 +3406,6 @@ impl<'a> SharedState<'a> {
         let live = self.inner.live_peaks.lock();
         let peaks = live.get(&snippet_id)?;
 
-        // Which level would be answered if the pyramid were built. It is not for a
-        // take being written, so the choice is made against what the finest level
-        // folds into.
         let level = crate::tracks::file::level_for(peaks.bucket, want);
         let (min, max) = peaks.fold_from(level, from, to);
 
@@ -3778,17 +3421,6 @@ impl<'a> SharedState<'a> {
     /// Where a take sits in the recording it names, and whether it is still
     /// being written.
     /// **Where one recording's audio is, without asking any take about it.**
-    ///
-    /// A part *is* a recording and a stretch of it, and the lane knows both --
-    /// so a waveform can be read off the disk without the desk having
-    /// materialised the part the lane is asking about. Which matters because a
-    /// join and the peaks asks that follow it are separate requests, handled a
-    /// task each in no order anyone promised: the ask for the newest part can
-    /// reach a desk that has not applied the join, and a part that is not there
-    /// answered empty and drew flat.
-    ///
-    /// Only the disk. A take being written is the one case that genuinely needs
-    /// the take, and one cannot be joined, so it never takes this path.
     pub(crate) fn recording_placement(
         &self,
         recording_id: RecordingId,
@@ -3816,15 +3448,11 @@ impl<'a> SharedState<'a> {
             let tracks = self.inner.tracks.lock();
             let snippet = tracks.values().find_map(|t| t.snippets.get(&snippet_id))?;
 
-            // **The part asked about, and not the take.** Each part plays a
-            // recording of its own, so a waveform is a question about one of
-            // them: asking about the take could only ever answer for the first.
             let held = snippet.parts.get(part)?;
 
             (held.recording_id, held.offset, held.len, snippet.recording)
         };
 
-        // The file is the recording's, asked after the lock above is dropped.
         let (file, format) = {
             let recordings = self.inner.recordings.lock();
             let recording = recordings.get(&recording_id)?;
@@ -3857,8 +3485,6 @@ impl<'a> SharedState<'a> {
                 return None;
             }
 
-            // Counted in the order the takes sit rather than by identifier, which
-            // is what the map is keyed by.
             let mut ordered = track.snippets.values().collect::<Vec<_>>();
             ordered.sort_by_key(|s| (s.at, s.id));
 
@@ -3876,7 +3502,6 @@ impl<'a> SharedState<'a> {
             )
         };
 
-        // Both asked after the lock above is dropped; see [`Self::track_name`].
         let name = self.track_name(track_id)?;
 
         let (file, rate, channels, format) = {
@@ -3916,8 +3541,6 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            // The order the lane draws and playback walks. Ties broken by where
-            // the takes sit, so an unrestacked lane reads the way it looks.
             let mut order: Vec<SnippetId> = track.snippets.values().map(|s| s.id).collect();
             order.sort_by_key(|id| {
                 track
@@ -3940,9 +3563,6 @@ impl<'a> SharedState<'a> {
             let moved = order.remove(from);
             order.insert(to, moved);
 
-            // Which of them actually ended up somewhere else. Renumbering from
-            // zero moves every take above a gap, so this is read off the write
-            // rather than off the two positions.
             let mut restacked = Vec::with_capacity(order.len());
 
             for (ord, id) in order.into_iter().enumerate() {
@@ -3959,8 +3579,6 @@ impl<'a> SharedState<'a> {
             (track.id, restacked)
         };
 
-        // The whole lane's stacking, since restacking one take renumbers all of
-        // them.
         if let Some(step) = step {
             let mut steps = vec![step];
 
@@ -3985,10 +3603,6 @@ impl<'a> SharedState<'a> {
             self.remember(Undo::Batch(steps));
         }
 
-        // Every take that moved, one event each, and not the lane:
-        // `TrackUpdatedEvent` carries no takes, its drain writes the lane's row
-        // rather than one `ord`, and `restate_arrangement` answers only to a
-        // take's own event. Only the ones that moved.
         for snippet_id in restacked {
             self.notify(ClientEvent::SnippetUpdated(snippet_id));
         }
@@ -3996,7 +3610,6 @@ impl<'a> SharedState<'a> {
 
     /// Whether any file under the tracks directory is still named by a take.
     pub(crate) fn snippet_files(&self) -> std::collections::HashSet<String> {
-        // Read first and the lock let go, so the two are never held at once.
         let mut named: std::collections::HashSet<RecordingId> = {
             let tracks = self.inner.tracks.lock();
 
@@ -4007,9 +3620,6 @@ impl<'a> SharedState<'a> {
                 .collect()
         };
 
-        // And whatever the history can still bring back: a reaper looking only at
-        // the lanes would delete the audio between a removal and its undo. Both
-        // directions, since an undone take can be redone.
         self.inner.undo.lock().recordings(&mut named);
 
         self.inner
@@ -4033,9 +3643,6 @@ impl<'a> SharedState<'a> {
                 .collect()
         };
 
-        // And whatever the history can still bring back: a reaper looking only at
-        // the lanes would delete the audio between a removal and its undo. Both
-        // directions, since an undone take can be redone.
         self.inner.undo.lock().recordings(&mut named);
 
         self.inner
@@ -4078,11 +3685,6 @@ impl<'a> SharedState<'a> {
 
     /// Play, stop, record or seek.
     pub(crate) fn set_transport(&self, command: api::TransportCommand) {
-        // One command at a time: every arm reads the transport, decides what the
-        // press means against it and writes back, and two browsers pressing at
-        // once interleave those. The flag word is a read-modify-write and is sound
-        // without this; what is serialized is the decision. Control plane only —
-        // the audio thread's `poll` is a pure reader.
         let _commanding = self.inner.commanding.lock();
 
         let transport = &self.inner.transport;
@@ -4090,27 +3692,15 @@ impl<'a> SharedState<'a> {
 
         match command {
             api::TransportCommand::Play => {
-                // Where this pass began, so stopping can come back to it. Only on
-                // the edge into rolling: play while already rolling is not a new
-                // pass.
                 if !before.playing {
                     transport.mark(before.position);
                 }
 
-                // Rolling records when the transport is armed, which is what makes
-                // arming a mode.
                 transport.set_running(true, before.armed);
             }
             api::TransportCommand::Stop => {
-                // The arm is left alone: stopping ends the take, it does not
-                // un-decide that the next pass is one.
                 transport.set_running(false, false);
 
-                // Return to start on stop, which makes rehearsing a passage one
-                // press rather than two. A setting, since stopping to *find* a
-                // moment wants the other reading; see
-                // `api::TracksConfig::return_on_stop`. After the stop, so the take
-                // is ended by the stop and not by the seek.
                 if before.playing && self.tracks_config().return_on_stop {
                     transport.seek(transport.load().mark);
                 }
@@ -4119,25 +3709,17 @@ impl<'a> SharedState<'a> {
                 let armed = !before.armed;
                 transport.set_armed(armed);
 
-                // Armed while rolling is a punch-in; disarmed while rolling is a
-                // punch-out. Neither moves the playhead.
                 if before.playing {
                     transport.set_running(true, armed);
                 }
             }
             api::TransportCommand::Seek { position } => {
-                // A seek ends any take in progress: the frames either side are not
-                // contiguous and one file cannot hold both. Dropping out of record
-                // rather than refusing a gesture nothing on screen explains.
                 if before.recording {
                     transport.set_running(before.playing, false);
                 }
 
                 transport.seek(position);
 
-                // Moving the playhead chooses where the pass begins, so it is also
-                // what stopping comes back to. Unconditional rather than only
-                // while stopped: a seek during a pass is aiming the pass.
                 transport.mark(position);
             }
         }
@@ -4154,10 +3736,6 @@ impl<'a> SharedState<'a> {
     pub(crate) fn desktop_controls(&self) -> Vec<DesktopControl> {
         let mut out = Vec::new();
 
-        // Sorted within each kind and concatenated, never sorted whole: the three
-        // number their `order` from zero independently. Ports, then buses, then
-        // DCAs, as the surface is read. The identifier breaks a tie, or two strips
-        // sharing an order would swap places between reads.
         fn group(out: &mut [DesktopControl]) {
             out.sort_by_key(|c| (c.order, c.target));
         }
@@ -4268,9 +3846,6 @@ impl<'a> SharedState<'a> {
         };
 
         f(data);
-        // Keep the lock-free mirror consistent. This path also toggles `enabled`
-        // (a routing change), so unlike `update_state` the audio backend still
-        // needs the event: a full notify.
         data.control.store(data.state);
 
         self.notify(ClientEvent::BusInputUpdated(bus_id, port));
@@ -4303,8 +3878,6 @@ impl<'a> SharedState<'a> {
             return;
         }
 
-        // The map runs from the source port's channels to the bus's, which is
-        // exactly the grid the input routing matrix presents.
         let from = self
             .inner
             .ports
@@ -4321,7 +3894,6 @@ impl<'a> SharedState<'a> {
 
         self.update_bus_input(bus_id, port, |l| {
             l.channels = channels;
-            // An unset map always routes something, so resolve it first.
             l.enabled = !channels.resolve(from, to).is_empty(from, to);
         });
     }
@@ -4358,8 +3930,6 @@ impl<'a> SharedState<'a> {
         to_port: PortId,
         channels: ChannelMap,
     ) {
-        // And both have to carry the same thing: a pairing the mixer could never
-        // act on is refused rather than stored. See `signals_agree`.
         if !self.signals_agree(self.port_signal(from_port), self.port_signal(to_port)) {
             return;
         }
@@ -4405,9 +3975,6 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            // A row made by choosing a point assigns nothing, which is what keeps
-            // choosing one from wiring the route: a direct out has no enabled flag,
-            // and `ChannelMap`'s default would deliver the moment it existed.
             let output = from.outputs.entry(to_port).or_insert(PortOutput {
                 channels: ChannelMap::NONE,
                 insertion,
@@ -4466,23 +4033,14 @@ impl<'a> SharedState<'a> {
             let mut plugins = self.inner.plugins.lock();
             let chain = plugins.entry(host).or_default();
 
-            // Inserted where the gap is rather than appended and moved: the chain
-            // is one run holding both sides of the fader, so an append would put a
-            // pre-fader effect after every post-fader one. `api::attach_plugin`
-            // resolves the gap the same way the requesting client opened it.
             let plugin = Plugin::new(plugin_id, kind, insertion, 0);
             let order = api::attach_plugin(chain, plugin, insertion, position);
 
             (order as usize) + 1 < chain.len()
         };
 
-        // The one new plugin is the whole of the change to whoever asked; see
-        // `ClientEvent::PluginAdded` for why they hear about it at all.
         self.notify_created(ClientEvent::PluginAdded(host, plugin_id));
 
-        // Anything after it has been renumbered, so the rest of the chain is
-        // restated to everyone else. Whoever asked already opened the gap in
-        // their own copy, which is why they may drop this.
         if renumbered {
             self.notify(ClientEvent::PluginsChanged(host));
         }
@@ -4505,8 +4063,6 @@ impl<'a> SharedState<'a> {
             api::renumber_chain(chain);
         }
 
-        // The removal has to land before the chain is re-stated, or persistence
-        // would write the row back out after deleting it.
         self.notify(ClientEvent::PluginRemoved(host, plugin_id));
         self.notify(ClientEvent::PluginsChanged(host));
     }
@@ -4529,7 +4085,6 @@ impl<'a> SharedState<'a> {
         let insertion = insertion.to_chain();
 
         match transfer {
-            // Within one chain this is a reorder and nothing leaves anything.
             api::Transfer::Move if from == to => {
                 let changed = {
                     let mut plugins = self.inner.plugins.lock();
@@ -4557,11 +4112,6 @@ impl<'a> SharedState<'a> {
                         return;
                     };
 
-                    // The whole instance travels, settings and lock-free cells
-                    // alike: it is the same plugin on a different strip. Except a
-                    // key it can no longer have — a detector may not read the very
-                    // port it now sits on — and a tap into that port, which would
-                    // be a feedback path.
                     plugin.sidechain = keyable(to, plugin.sidechain);
                     plugin.taps.retain(|tap| tappable(to, *tap));
 
@@ -4569,10 +4119,6 @@ impl<'a> SharedState<'a> {
                     api::attach_plugin(destination, plugin, insertion, position);
                 }
 
-                // The source loses its row before either chain is restated, or
-                // persistence writes it back out after the delete, as in
-                // `remove_plugin`. The identifier is kept, being unique within a
-                // host rather than across the store.
                 self.notify(ClientEvent::PluginRemoved(from, plugin_id));
                 self.notify(ClientEvent::PluginsChanged(from));
                 self.notify(ClientEvent::PluginsChanged(to));
@@ -4590,8 +4136,6 @@ impl<'a> SharedState<'a> {
                         return;
                     };
 
-                    // Everything the original is, under a new name and with its own
-                    // lock-free cells.
                     let mut copy = original.duplicate(copy_id);
                     copy.sidechain = keyable(to, copy.sidechain);
                     copy.taps.retain(|tap| tappable(to, *tap));
@@ -4602,8 +4146,6 @@ impl<'a> SharedState<'a> {
                     (order as usize) + 1 < destination.len()
                 };
 
-                // Unattributed: the server names the copy. See
-                // `ClientEvent::PluginAdded`.
                 self.notify_created(ClientEvent::PluginAdded(to, copy_id));
 
                 if renumbered {
@@ -4654,8 +4196,6 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            // Only a plugin declaring a sidechain input has anywhere to put one;
-            // storing it anyway leaves a wire nothing reads and nothing shows.
             if dsp::descriptor(plugin.kind).inputs.len() <= dsp::INPUT_SIDECHAIN {
                 return;
             }
@@ -4734,8 +4274,6 @@ impl<'a> SharedState<'a> {
             return;
         }
 
-        // A destination is an output port; anything else could never carry a
-        // sample.
         if self.inner.ports.lock().get(&port).map(|p| p.direction) != Some(Direction::Output) {
             return;
         }
@@ -4946,9 +4484,6 @@ impl<'a> SharedState<'a> {
                 return;
             };
 
-            // A link can only attach to a channel the port actually has, so a
-            // stale request (e.g. the port was narrowed to mono meanwhile) is
-            // dropped rather than left dangling.
             if channel as usize >= p.kind.channels() {
                 return;
             }
@@ -4969,14 +4504,11 @@ impl<'a> SharedState<'a> {
             },
         );
 
-        // Reported to whoever asked as well; see `notify_created`. Livemix names
-        // the link.
         self.notify_created(ClientEvent::GraphLinkUpdated(port, id));
     }
 
     /// Remove a persistent graph link.
     pub(crate) fn remove_graph_link(&self, id: GraphLinkId) {
-        // The port is carried out with it: a link is a keyed row on one.
         let Some(gl) = self.inner.graph_links.lock().remove(&id) else {
             return;
         };
@@ -5090,8 +4622,6 @@ impl<'a> SharedState<'a> {
             self.notify(ClientEvent::GraphNodeRemoved(id));
         }
 
-        // The wiring went with the connection that could see it. Republished whole
-        // rather than diffed.
         self.set_foreign_links(Vec::new());
     }
 }
@@ -5129,18 +4659,6 @@ pub(super) struct Inner {
     monitor: Mutex<super::Monitor>,
     plugins: Mutex<HashMap<ChainHost, Vec<Plugin>>>,
     analyzer_views: Mutex<HashMap<(usize, u32), AnalyzerView>>,
-    /// **The last configuration write applied for one client and one key.**
-    ///
-    /// A connection's requests are handled a task each and in no order anyone
-    /// promised, so two writes to one key can be applied the wrong way round and
-    /// leave the desk holding a value the browser has already moved past. A
-    /// client numbers its own writes per key; anything arriving behind what is
-    /// held here is one the client has already replaced.
-    ///
-    /// **Per client**, because two browsers writing one key are not racing --
-    /// they are genuinely concurrent, and last arrival is the right answer
-    /// there. One counter across all of them would let a busy client silence a
-    /// quiet one. Pruned with the client, as the analyzer views above are.
     config_seq: Mutex<HashMap<(usize, api::ConfigScope, ConfigKey), u64>>,
     plugin_out_views: Mutex<HashMap<(usize, u32), (ChainHost, PluginId)>>,
     tracks: Mutex<HashMap<TrackId, Track>>,
@@ -5149,7 +4667,6 @@ pub(super) struct Inner {
     transport: Arc<Transport>,
     exchange: Arc<crate::tracks::Exchange>,
     live_peaks: Mutex<HashMap<SnippetId, crate::tracks::file::Peaks>>,
-    /// Serializes transport decisions; see `command`.
     commanding: Mutex<()>,
     tracks_directory: Mutex<std::path::PathBuf>,
     storage: Mutex<Arc<dyn crate::Storage>>,
@@ -5169,9 +4686,6 @@ impl Inner {
     pub(super) fn remove_client(&self, index: usize) {
         self.clients.lock().remove(index);
 
-        // What it had numbered goes with it: the counters are that client's own,
-        // and an index the allocator hands out again would otherwise inherit
-        // them and have its first writes read as stale.
         self.config_seq
             .lock()
             .retain(|(client, _, _), _| *client != index);
@@ -5190,7 +4704,6 @@ impl Inner {
             ids
         };
 
-        // A client that has gone asked for none of this, so it is unattributed.
         for view_id in removed {
             self.notify(
                 ChannelId::NONE,
@@ -5201,8 +4714,6 @@ impl Inner {
             );
         }
 
-        // Its plugin-output views go the same way, or the audio thread renders
-        // outputs for a meter nobody draws.
         let removed = {
             let mut views = self.plugin_out_views.lock();
             let ids = views
@@ -5332,9 +4843,6 @@ impl Default for BusInput {
             0.0,
             false,
             Insertion::PostFaderEffects,
-            // A route takes the source as it finally leaves the strip, past the
-            // fader and everything shaping it; anything earlier is a pre-fader
-            // send.
             Insertion::PostFaderEffects,
             ChannelMap::AUTO,
         )
@@ -5388,7 +4896,6 @@ impl Session {
                 _ => false,
             },
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
-            // A session is a view rather than a place in the graph.
             _ => false,
         }
     }
@@ -5464,8 +4971,6 @@ impl Bus {
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set_flag(&mut self.desktop, value),
             ConfigField::Midi => set_midi(&mut self.midi, value),
-            // A bus is a mix rather than a place in the graph, so it has no
-            // channel.
             _ => false,
         }
     }
@@ -5483,7 +4988,6 @@ impl Bus {
         Some(Value::from(value))
     }
 
-    // Every argument is a column of the row this is built from.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_state(
         id: BusId,
@@ -5508,10 +5012,8 @@ impl Bus {
             balance,
             meter_insertion,
             analyze,
-            // Keyed rather than columned; see `Port::from_state`.
             desktop: false,
             midi: MidiMeter::Auto,
-            // Derived from the lanes tapping this strip; see `Bus::record`.
             record: false,
             inputs: HashMap::new(),
             outputs: HashMap::new(),
@@ -5562,7 +5064,6 @@ impl Dca {
             name,
             style,
             state,
-            // Keyed rather than columned; see `Port::from_state`.
             desktop: false,
             targets,
             control: AtomicState::shared(state),
@@ -5586,7 +5087,6 @@ impl Dca {
             },
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set_flag(&mut self.desktop, value),
-            // A DCA is a fader and nothing else: no channel, no layout.
             _ => false,
         }
     }
@@ -5643,8 +5143,6 @@ fn arrangement_of(snippets: &BTreeMap<SnippetId, Snippet>) -> u64 {
         snippet.offset().hash(&mut hasher);
         snippet.len().hash(&mut hasher);
         snippet.ord.hash(&mut hasher);
-        // Silencing a take is an edit to what the lane plays, and the read-ahead
-        // is from before it.
         snippet.muted.hash(&mut hasher);
     }
 
@@ -5659,21 +5157,12 @@ pub(crate) enum Undo {
         track_id: TrackId,
         snippet: Box<Snippet>,
     },
-    /// Where a take was and what it played, which is one step for every edit
-    /// that moves or changes a take.
-    ///
-    /// **The parts and not a length**: what a take plays is the thing an edit
-    /// changes, and a join or a split changes nothing else. A step carrying an
-    /// offset and a length could put a take back where it was and not put back
-    /// what it was playing.
     PlaceSnippet {
         track_id: TrackId,
         snippet_id: SnippetId,
         at: u64,
         ord: u32,
         parts: Vec<Part>,
-        /// **Whether it was silenced**, which is an edit like any other and had
-        /// no step of its own: muting a take could not be undone at all.
         muted: bool,
     },
     DropSnippet {
@@ -5853,18 +5342,14 @@ impl Track {
             target,
             insertion,
             ChannelMap::AUTO,
-            // Heard where it is recorded, until somebody says otherwise.
             None,
             api::Fold::default(),
             TrackState::default(),
-            // Never set, so the lane takes whatever the window ships with.
             0,
             BTreeMap::new(),
         )
     }
 
-    // Every argument is a column of the row this is built from; see
-    // [`Port::from_state`].
     #[allow(clippy::too_many_arguments)]
     #[inline]
     pub(crate) fn from_state(
@@ -5894,8 +5379,6 @@ impl Track {
             state,
             height,
             control: AtomicTrack::shared(state),
-            // Seeded from what the lane holds, so a freshly loaded mixer is not
-            // one edit behind itself.
             arrangement: Arc::new(AtomicU64::new(arrangement_of(&snippets))),
             snippets,
         }
@@ -5917,9 +5400,6 @@ impl Track {
                 _ => false,
             },
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
-            // Zero is "never set": a stored zero and an absent row have to mean
-            // the same thing, or a lane collapses the first time it is dragged to
-            // the top.
             ConfigField::Height => match value.as_i64() {
                 Some(height) => {
                     let height = height.clamp(0, i64::from(u32::MAX)) as u32;
@@ -5933,15 +5413,12 @@ impl Track {
                 }
                 None => false,
             },
-            // A track's width is whatever it taps.
             _ => false,
         }
     }
 
     /// This track's configuration, as it would be stored.
     pub(crate) fn config(&self, field: ConfigField) -> Option<Value> {
-        // Not text, unlike the three beside it: the table's `value` is `ANY` so a
-        // row's type follows its key. Never written when nothing has been set.
         if let ConfigField::Height = field {
             return (self.height > 0).then(|| Value::i64(i64::from(self.height)));
         }
@@ -5975,11 +5452,6 @@ impl Track {
 }
 
 /// **One stretch of one recording, inside a take.**
-///
-/// The wire's own type, used here rather than mirrored: the browser applies an
-/// edit the moment a hand finishes it and this side applies the same edit when
-/// it hears about it, so a second definition would be a second thing to keep in
-/// step. What a part means, and every edit that moves one, is in [`api::parts`].
 pub use api::SnippetPart as Part;
 
 /// One take, or one piece of one.
@@ -5990,9 +5462,6 @@ pub struct Snippet {
     pub(crate) ord: u32,
     pub(crate) recording: bool,
     pub(crate) muted: bool,
-    /// **What this take plays, in the order it plays it.** Never empty: a take
-    /// with nothing to play is not a take, which is why every path that could
-    /// empty it removes it instead.
     pub(crate) parts: Vec<Part>,
 }
 
@@ -6078,16 +5547,6 @@ impl Snippet {
 
     /// **Divide what the take plays at `at` frames from its start**, keeping the
     /// head and answering what the tail plays.
-    ///
-    /// A part the cut falls inside is divided in two; the parts either side of
-    /// it go whole to one half or the other. So a razor through the middle of a
-    /// crossfade leaves the crossfade on whichever side still holds both of its
-    /// parts, and the other side keeps what is left.
-    ///
-    /// **The cut is a hard edge.** The head gives up its closing fade and the
-    /// tail its opening one: a fade is a way of arriving at or leaving audio,
-    /// and there is none at a cut -- what is on the other side is the same
-    /// waveform, sample for sample.
     pub(crate) fn split_parts(&mut self, at: u64) -> Vec<Part> {
         api::parts::split(&mut self.parts, at)
     }
@@ -6164,7 +5623,6 @@ impl Plugin {
         }
     }
 
-    // Every argument is a column of the row this is built from.
     #[allow(clippy::too_many_arguments)]
     /// Rebuild a plugin from what was stored for it.
     pub(crate) fn from_state(
@@ -6181,8 +5639,6 @@ impl Plugin {
     ) -> Self {
         let descriptor = dsp::descriptor(kind);
         for param in descriptor.params {
-            // A key that was never stored takes the default and is recorded, so
-            // what is stored always describes the whole instance.
             let key = param
                 .key
                 .parse::<ConfigKey>()
@@ -6192,13 +5648,8 @@ impl Plugin {
                 .or_insert_with(|| param.encoded_default());
         }
 
-        // Unrecognized keys are dropped: they cannot reach the audio thread, and
-        // keeping them would make the stored form disagree with the plugin.
         settings.retain(|key, _| descriptor.params.iter().any(|param| key.matches(param.key)));
 
-        // An output this build does not declare is dropped for the same reason,
-        // and unlike a port it cannot come back. A chain pointed at one would read
-        // a block nothing renders.
         taps.retain(|tap| descriptor.has_output(tap.output as usize));
 
         let output = if descriptor.has_output(output as usize) {
@@ -6214,8 +5665,6 @@ impl Plugin {
             order,
             enabled,
             settings,
-            // A source naming a port that has gone is answered as absent when the
-            // chain is attached rather than scrubbed here: the port may come back.
             sidechain,
             output,
             in_chain,
@@ -6728,7 +6177,6 @@ impl Port {
         )
     }
 
-    // Every argument is a column of the row this is built from.
     #[allow(clippy::too_many_arguments)]
     /// Construct a port from an explicit state, seeding the lock-free control
     /// mirror. Used when building the shared state from persisted config.
@@ -6762,12 +6210,10 @@ impl Port {
             analyze,
             meter_insertion,
             monitor,
-            // Keyed rather than columned; these arrive through `set_config`.
             desktop: false,
             device: false,
             midi: MidiMeter::Auto,
             outputs: HashMap::new(),
-            // Derived from the lanes tapping this strip; see `Port::record`.
             record: false,
             control: AtomicState::shared(state),
             trim_control: AtomicValue::shared(trim),
@@ -6805,13 +6251,9 @@ impl Port {
             },
             ConfigField::Color | ConfigField::TextColor => self.style.set_config(field, value),
             ConfigField::Desktop => set_flag(&mut self.desktop, value),
-            // Both are ways of meeting the desktop, which deals in audio: a MIDI
-            // port has neither a media class nor a gain to offer, so either flag
-            // is read as off rather than describing a node it cannot be.
             ConfigField::Device if self.signal.is_midi() => false,
             ConfigField::Device => set_flag(&mut self.device, value),
             ConfigField::Midi => set_midi(&mut self.midi, value),
-            // Anything else is not a port's configuration.
             _ => false,
         }
     }
@@ -6960,23 +6402,12 @@ mod tests {
     use crate::plugins::ConfigKey;
 
     /// **A take whose last name falls out of the history is named as it goes.**
-    ///
-    /// A removed take is named by the undo step that could restore it and by
-    /// nothing else, and the ring is 64 deep -- so 64 further edits make its
-    /// audio unreferenced. That happened silently, which is most of why "my
-    /// takes are gone and nobody can say why" was a report anybody could make.
-    ///
-    /// This asserts the ring still bounds itself and that the step which falls
-    /// off is the oldest -- the part `report_forgotten` is handed. What it says
-    /// is a log line, which a test cannot read; what is checkable is that it is
-    /// reached with the right step at the right moment.
     #[test]
     fn the_history_gives_up_its_oldest_step_first() {
         let config = crate::config::Config::new();
         let shared = std::sync::Arc::new(super::Shared::from_config(&config).unwrap());
         let state = shared.shared();
 
-        // More steps than the ring holds, each one telling itself apart.
         let ids = (0..super::UNDO_DEPTH + 8)
             .map(|_| api::TrackId::random())
             .collect::<Vec<_>>();
@@ -7003,7 +6434,6 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        // The last `UNDO_DEPTH` of them, in order: the oldest is what gave way.
         assert_eq!(
             held,
             ids[ids.len() - super::UNDO_DEPTH..],
@@ -7014,10 +6444,6 @@ mod tests {
     /// **A settings write that arrives behind one already taken is dropped**,
     /// which is what keeps two writes to one key from being applied the wrong
     /// way round when they are handled a task each.
-    ///
-    /// And what is counted is one client's own writes to one key in one scope:
-    /// two browsers moving the same fader are not racing, and a counter they
-    /// shared would let a busy one silence a quiet one.
     #[test]
     fn a_settings_write_the_client_has_moved_past_is_dropped() {
         use api::ConfigScope::{Global, Session};
@@ -7035,21 +6461,15 @@ mod tests {
         assert!(state.config_write_is_current(a, Global, key, 1));
         assert!(state.config_write_is_current(a, Global, key, 2));
 
-        // The one that was overtaken, arriving late.
         assert!(!state.config_write_is_current(a, Global, key, 1));
 
-        // Nor is a number taken twice: a repeat is not a later write.
         assert!(!state.config_write_is_current(a, Global, key, 2));
         assert!(state.config_write_is_current(a, Global, key, 3));
 
-        // A second client counts from its own one, and is not behind anybody.
         assert!(state.config_write_is_current(b, Global, key, 1));
 
-        // As does the same key in the other scope, which is a different row.
         assert!(state.config_write_is_current(a, Session, key, 1));
 
-        // And another key of the same client, so that a setting nobody is
-        // racing on never waits on one that is.
         assert!(state.config_write_is_current(
             a,
             Global,
@@ -7057,8 +6477,6 @@ mod tests {
             1
         ));
 
-        // What a client had counted goes when it does, or an index handed out
-        // again would inherit it and have its first writes read as stale.
         drop(one);
         assert!(state.config_write_is_current(a, Global, key, 1));
         assert!(
@@ -7079,14 +6497,10 @@ mod tests {
         let config = crate::config::Config::new();
         let shared = Arc::new(super::Shared::from_config(&config).unwrap());
 
-        // One client that outlives the run, so the walk always has something to
-        // upgrade even between rounds.
         let _resident = shared.notify_client();
 
         let stop = Arc::new(AtomicBool::new(false));
 
-        // The walker, standing in for the meter sampler that runs sixty times a
-        // second and so held the lock.
         let walker = thread::spawn({
             let shared = shared.clone();
             let stop = stop.clone();
@@ -7103,8 +6517,6 @@ mod tests {
             }
         });
 
-        // And the churn of one `livemixctl`. Bounded by a deadline rather than a
-        // count: what is hunted is a race.
         let deadline = Instant::now() + Duration::from_secs(2);
 
         while Instant::now() < deadline {
@@ -7125,7 +6537,6 @@ mod tests {
         let bus_id = *config.buses.keys().next().unwrap();
         let target = api::TrackTarget::Bus { id: bus_id };
 
-        // Arming a channel with no lane makes one.
         state.set_strip_record(target, true);
 
         let tracks = state.tracks_on(target);
@@ -7142,7 +6553,6 @@ mod tests {
 
         assert!(armed(tracks[0]));
 
-        // A second lane on the same channel, armed by the same press.
         let second = state.add_track(Some(target), Insertion::PostFader).unwrap();
         state.set_strip_record(target, true);
         assert!(armed(second));
@@ -7173,7 +6583,6 @@ mod tests {
                 .and_then(|b| b.config(api::ConfigField::Desktop))
         };
 
-        // livemix ships the main bus offered.
         assert_eq!(stored(), Some(api::Value::i64(1)));
 
         let offered = || {
@@ -7195,7 +6604,6 @@ mod tests {
             "off is written down; a missing row would leave the stored 1 standing"
         );
 
-        // A value of the wrong shape leaves the strip as it was.
         state.set_bus_config(bus_id, key, api::Value::from(String::from("yes")));
         assert_eq!(offered(), Vec::new());
     }
@@ -7246,7 +6654,6 @@ mod tests {
         let tracks = state.tracks_on(target);
         assert!(lit());
 
-        // A second lane, so the first removal is not the last.
         let second = state.add_track(Some(target), Insertion::PostFader).unwrap();
         state.set_track_arm(second, true);
 
@@ -7279,7 +6686,6 @@ mod tests {
         assert!(!t().playing && !t().recording);
         assert!(t().armed, "the arm is still set");
 
-        // Which is the point: one press rolls a second take.
         state.set_transport(api::TransportCommand::Play);
         assert!(t().recording);
     }
@@ -7325,7 +6731,6 @@ mod tests {
             api::TrackTarget::Port { id } => state.ports().lock().get(&id).map(|p| p.record),
         };
 
-        // Armed through the strip, which is the press on the mixer.
         state.set_strip_record(bus, true);
         assert_eq!(lit(bus), Some(true));
 
@@ -7462,8 +6867,6 @@ mod tests {
             );
         }
 
-        // And the other way round: losing the tap leaves the lane with nothing to
-        // record from.
         state.set_track_feed(
             track_id,
             Some(api::TrackFeed {
@@ -7534,7 +6937,6 @@ mod tests {
         assert_eq!(back.len(), was.len());
         assert_eq!(back.recording_id(), was.recording_id());
 
-        // And forward again, because a redo is the same list read the other way.
         assert!(state.redo());
         assert!(take(&state).is_none(), "removed again");
     }
@@ -7661,8 +7063,6 @@ mod tests {
             "and still, because a step can bring it back"
         );
 
-        // Undone, so the take is back on the lane and the step ahead of the cursor
-        // would remove it.
         assert!(state.undo());
         assert!(state.snippet_files().contains("take.wav"));
     }
@@ -7687,7 +7087,6 @@ mod tests {
         assert!(state.redo(), "and forward again");
         assert!(state.undo(), "back once more");
 
-        // A different edit from here.
         state.move_snippet(snippet_id, 7_000, None);
         assert!(!state.redo(), "nothing to go forward to");
     }
@@ -7709,8 +7108,6 @@ mod tests {
 
         let lane = || super::SharedState::track_of(&state.tracks().lock(), snippet_id);
 
-        // A take still being written cannot travel: its ring belongs to the lane
-        // it started in.
         state.move_snippet(snippet_id, 100, Some(to));
         assert_eq!(lane(), Some(from), "still open");
 
@@ -7794,7 +7191,6 @@ mod tests {
             [PluginTap::new(1, elsewhere, ChannelMap::AUTO)]
         );
 
-        // A bus is not a port, so nothing it delivers can arrive back at itself.
         let mut plugin = Plugin::new(
             PluginId::random(),
             PluginKind::Reverb,
@@ -7819,7 +7215,6 @@ mod tests {
 
         let plugin = Plugin::from_state(
             PluginId::random(),
-            // An equalizer declares its main output and nothing else.
             PluginKind::Eq,
             Insertion::PreFader,
             0,
@@ -7848,8 +7243,6 @@ mod tests {
             Plugin::new(d, PluginKind::Eq, Insertion::PostFader, 3),
         ];
 
-        // The position names the visible gap before the dragged plugin is
-        // removed, so gap 2 moves the first pre-fader effect after the second.
         assert!(place_plugin(&mut chain, a, Insertion::PreFader, 2));
         assert_eq!(
             chain
@@ -7860,7 +7253,6 @@ mod tests {
             [b, a]
         );
 
-        // Crossing the fader places the effect at the exact destination gap.
         assert!(place_plugin(&mut chain, b, Insertion::PostFader, 1));
         assert_eq!(
             chain
@@ -7875,7 +7267,6 @@ mod tests {
             [0, 1, 2, 3]
         );
 
-        // Either gap touching the dragged effect means it stays in place.
         assert!(!place_plugin(&mut chain, b, Insertion::PostFader, 1));
         assert!(!place_plugin(&mut chain, b, Insertion::PostFader, 2));
     }
@@ -7884,8 +7275,6 @@ mod tests {
     fn atomic_meter_round_trips() {
         const LEVELS: &[f32] = &[0.0, 0.5, 1.0, 2.5, f32::MIN_POSITIVE, f32::MAX];
 
-        // Both channels pack into one word with the MIDI reading beside it, so the
-        // third must not disturb the pair it rides with.
         for &left in LEVELS {
             for &right in LEVELS {
                 let midi = right;
@@ -7913,7 +7302,6 @@ mod tests {
         assert_eq!(got.solo, state.solo);
         assert_eq!(got.solo_safe, state.solo_safe);
 
-        // Also exercise the store path with a fresh cell.
         let cell = AtomicState::shared(State::default());
         cell.store(state);
         let got = cell.load();
@@ -7952,8 +7340,6 @@ mod tests {
 
     #[test]
     fn atomic_state_flags_do_not_corrupt_gain() {
-        // The flag bits live above the 32-bit gain, so setting them must never
-        // alter the recovered gain.
         let base = State {
             gain: 0.75,
             ..State::default()
@@ -7983,8 +7369,6 @@ mod plugin_levels_tests {
     fn every_figure_round_trips_into_its_own_slot() {
         let cell = AtomicPluginLevels::shared();
 
-        // Deliberately all different, and in an order that would be caught if
-        // any two slots were swapped.
         cell.store(-6.0, -9.5, -3.25, -21.75);
 
         let levels = cell.load();
@@ -8001,9 +7385,6 @@ mod plugin_levels_tests {
             levels.detector
         );
 
-        // Reduction is the difference the curve makes at the detector, derived
-        // rather than stored so it cannot disagree with the point it is drawn
-        // between.
         assert!(
             (levels.reduction - (-21.75 - -3.25)).abs() < 0.02,
             "reduction {}",
@@ -8041,8 +7422,6 @@ mod plugin_levels_tests {
         state.add_port(api::Direction::Output, api::Kind::Mono, api::Signal::Midi);
         state.add_bus(api::Kind::Mono, api::Signal::Midi);
 
-        // The shipped desk is all audio, so the two added above are found by
-        // what they are rather than by position.
         let (audio_in, midi_out) = {
             let ports = state.ports().lock();
 
@@ -8069,8 +7448,6 @@ mod plugin_levels_tests {
             .map(|(id, _)| id)
             .unwrap();
 
-        // An audio input into a MIDI bus, and an audio input straight to a MIDI
-        // output: neither is a route.
         state.set_bus_input_channels(midi_bus, audio_in, api::ChannelMap::AUTO);
         state.set_port_output_channels(audio_in, midi_out, api::ChannelMap::AUTO);
 
@@ -8092,8 +7469,6 @@ mod plugin_levels_tests {
             "an audio source was stored as a direct out into a MIDI port"
         );
 
-        // And the MIDI bus into the MIDI port is, which is what makes the two
-        // above a refusal rather than everything being refused.
         state.set_bus_output_channels(midi_bus, midi_out, api::ChannelMap::AUTO);
 
         assert!(

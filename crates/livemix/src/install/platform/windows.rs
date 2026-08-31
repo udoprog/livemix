@@ -1,19 +1,4 @@
 //! Putting livemix into the Start menu, and taking it out again.
-//!
-//! One file, and it is a shortcut. Windows has no desktop entry because the Start
-//! menu is that declaration: a folder of shortcuts, one per program. So
-//! `--install` writes `livemix.lnk` into the current user's `Programs` folder and
-//! `--uninstall` removes it. Per-user, for the reason the freedesktop backend is.
-//!
-//! The folder is asked for rather than built:
-//! `%APPDATA%\Microsoft\Windows\Start Menu\Programs` is what it almost always
-//! is, and it can be redirected by policy, which is ordinary in a managed estate.
-//! [`FOLDERID_Programs`] is the question actually being asked.
-//!
-//! A shortcut is a COM object — the format is the shell's, and the only supported
-//! way to produce one is an `IShellLink` saved through its `IPersistFile` — which
-//! is why this file declares two vtables. Hand-written for the reason `audio`'s
-//! are: `windows-sys` has every constant and no interfaces.
 
 use std::ffi::{OsString, c_void};
 use std::fs;
@@ -81,21 +66,13 @@ struct Ptr(*mut c_void);
 
 impl Ptr {
     /// The vtable, as the interface this pointer was asked for.
-    ///
-    /// # Safety
-    ///
-    /// `V` must be the table of the interface this pointer actually holds. Every
-    /// call below names the same IID it asked for.
     unsafe fn vtbl<V>(&self) -> &V {
-        // SAFETY: A COM object is a pointer to a pointer to its table, and the
-        // caller has promised which table that is.
         unsafe { &**(self.0 as *mut *mut V) }
     }
 }
 
 impl Drop for Ptr {
     fn drop(&mut self) {
-        // SAFETY: Held since it was created, and nothing reads it after this.
         unsafe {
             let vtbl = &**(self.0 as *mut *mut IUnknown_Vtbl);
             (vtbl.Release)(self.0);
@@ -121,8 +98,6 @@ pub(crate) async fn install() -> Result<Report> {
 
     Ok(Report {
         paths: vec![link],
-        // The Start menu picks a new shortcut up by itself; there is nothing to
-        // tell and nothing to reload.
         notes: Vec::new(),
     })
 }
@@ -134,7 +109,6 @@ pub(crate) async fn uninstall() -> Result<Report> {
 
     match fs::remove_file(&link) {
         Ok(()) => paths.push(link),
-        // Already gone is the end state that was asked for.
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => {
             return Err(error).with_context(|| anyhow!("Removing {}", link.display()));
@@ -156,9 +130,6 @@ pub(crate) fn installed_icon() -> Option<String> {
 fn link_path() -> Result<PathBuf> {
     let mut raw: PWSTR = ptr::null_mut();
 
-    // SAFETY: A known folder id that is always valid, no flags, and the calling
-    // user's own token, which is what a null handle means. The output is written
-    // only on success.
     let hr = unsafe { SHGetKnownFolderPath(&FOLDERID_Programs, 0, ptr::null_mut(), &mut raw) };
 
     ok(hr).context("asking where the Start menu is")?;
@@ -167,7 +138,6 @@ fn link_path() -> Result<PathBuf> {
         bail!("The Start menu has no path");
     }
 
-    // SAFETY: A nul-terminated string the shell just allocated.
     let len = unsafe {
         let mut len = 0;
         while *raw.add(len) != 0 {
@@ -176,11 +146,8 @@ fn link_path() -> Result<PathBuf> {
         len
     };
 
-    // SAFETY: `len` characters, exactly as counted above.
     let folder = unsafe { OsString::from_wide(std::slice::from_raw_parts(raw, len)) };
 
-    // SAFETY: Allocated by the shell with the task allocator, which is what frees
-    // it, and nothing reads it after this.
     unsafe {
         CoTaskMemFree(raw as *const c_void);
     }
@@ -190,13 +157,10 @@ fn link_path() -> Result<PathBuf> {
 
 /// Make a shortcut at `link` pointing at `exe`.
 fn write_link(link: &Path, exe: &Path) -> Result<()> {
-    // Single-threaded, which is what the shell is written against.
     let _apartment = Apartment::enter(Threading::Single)?;
 
     let mut raw: *mut c_void = ptr::null_mut();
 
-    // SAFETY: A well-known class, no aggregation, and an output written only on
-    // success.
     let hr = unsafe {
         CoCreateInstance(
             &ShellLink,
@@ -213,22 +177,15 @@ fn write_link(link: &Path, exe: &Path) -> Result<()> {
     let target = wide(exe);
     let name = wide(Path::new(COMMENT));
 
-    // SAFETY: The interface asked for above, and strings that outlive the calls —
-    // a shortcut copies what it is given.
     unsafe {
         let vtbl = shell_link.vtbl::<IShellLinkW>();
 
         ok((vtbl.set_path)(shell_link.0, target.as_ptr())).context("setting what it points at")?;
         ok((vtbl.set_description)(shell_link.0, name.as_ptr())).context("describing it")?;
 
-        // The icon is the executable's own first one, which is what a shortcut
-        // with no icon of its own would draw anyway — said explicitly so it
-        // stays right if livemix ever ships an `.ico` beside the binary.
         ok((vtbl.set_icon_location)(shell_link.0, target.as_ptr(), 0))
             .context("pointing it at an icon")?;
 
-        // Where it starts, which is the directory the binary is in. A shortcut
-        // with none starts in whatever the shell's own directory happens to be.
         if let Some(parent) = exe.parent() {
             let dir = wide(parent);
             ok((vtbl.set_working_directory)(shell_link.0, dir.as_ptr()))
@@ -238,7 +195,6 @@ fn write_link(link: &Path, exe: &Path) -> Result<()> {
 
     let mut raw: *mut c_void = ptr::null_mut();
 
-    // SAFETY: The same object, asked for another of its interfaces.
     let hr = unsafe {
         let vtbl = shell_link.vtbl::<IShellLinkW>();
         (vtbl.base.QueryInterface)(shell_link.0, &IID_IPERSIST_FILE, &mut raw)
@@ -249,8 +205,6 @@ fn write_link(link: &Path, exe: &Path) -> Result<()> {
 
     let path = wide(link);
 
-    // SAFETY: `IPersistFile` as asked for, and a path that outlives the call.
-    // `TRUE` is what makes this the file the shortcut now remembers itself as.
     unsafe {
         let vtbl = persist.vtbl::<IPersistFile>();
         ok((vtbl.save)(persist.0, path.as_ptr(), 1)).context("saving it")?;
@@ -301,8 +255,6 @@ mod tests {
 
         let written = std::fs::read(&link).expect("the shortcut should be on disk");
 
-        // Every `.lnk` begins with the same header: a length of 0x4c and the
-        // shell link class id.
         assert!(written.len() > 76, "a shortcut is longer than its header");
         assert_eq!(
             &written[..4],

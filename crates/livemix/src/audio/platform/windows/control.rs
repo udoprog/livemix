@@ -1,16 +1,4 @@
 //! Turning what the desk says into what the mixer runs, on Windows.
-//!
-//! Most of this is not here: attaching a strip's fader, making a bus and wiring a
-//! send are all [`crate::audio::control`], shared with the PipeWire backend. What
-//! is left is the one thing that is a question about the audio stack — which
-//! livemix port is carried by which endpoint channel, and so what transport index
-//! each channel of each strip sits at.
-//!
-//! A link is what binds a strip to a device. `super::publish` puts every WASAPI
-//! endpoint into the graph model in the vocabulary the rules are written in, so
-//! [`control::matching_ports`](crate::audio::control::matching_ports) is the same
-//! matcher on both platforms. What differs is what a match means: on PipeWire it
-//! asks the daemon for a link, and here livemix opens the endpoint itself.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -69,11 +57,6 @@ impl Control {
     pub(super) fn update(&mut self, client: &SharedClient, mixer: &mut Processor) -> Result<bool> {
         let mut moved = false;
 
-        // **The arms below are the ones that are this backend's.** Everything
-        // that is no question about an audio stack — a bus, a route, a plugin,
-        // a DCA — is answered by the shared pass before the event reaches the
-        // match, and the tail every pass ends with is its too. See
-        // `audio::control::Reconcile`.
         let mut pass = control::Reconcile::begin(mixer, client);
 
         while let Some((_, event)) = client.next() {
@@ -109,9 +92,6 @@ impl Control {
                         },
                     };
 
-                    // Narrowing drops trailing channels and widening adds
-                    // unbound ones. The first channel is never removed, so the
-                    // slot every route is keyed on survives a layout change.
                     mapping.channels.resize_with(wanted, Vec::new);
 
                     control::attach_port(
@@ -122,9 +102,6 @@ impl Control {
                         p,
                         mapping.slot,
                         direction,
-                        // Nothing: this backend keeps several indices per channel,
-                        // which the shared helper has no shape for, so it does
-                        // its own registering below.
                         &[],
                         is_new,
                     );
@@ -135,10 +112,6 @@ impl Control {
 
                     pass.attach(api::ChainHost::Port { id });
 
-                    // A port that changed width has different channels to bind:
-                    // one that widened has a channel a rule was already written
-                    // for, and one that narrowed has a channel whose binding has
-                    // to come down.
                     moved = true;
                 }
                 ClientEvent::PortRemoved(id) => {
@@ -159,32 +132,17 @@ impl Control {
                     self.slots(mapping.direction).release(mapping.slot);
                     moved = true;
                 }
-                // A link moving, going, or being asked for again is a rebind:
-                // the links themselves are read from shared state when the
-                // bindings are worked out, so all any of these has to say is
-                // that the answer may have changed.
                 ClientEvent::GraphLinkUpdated(..)
                 | ClientEvent::GraphLinkReapplied(_)
                 | ClientEvent::GraphLinkRemoved(..) => {
                     moved = true;
                 }
-                // **The block size is a property of the open streams**, so a
-                // different one being wanted is answered by opening them again.
-                // Reported as a move rather than acted on here: what is open is
-                // the caller's, and it already knows how to carry across what has
-                // not changed. See `AudioBackend::bind`.
                 ClientEvent::ConfigChanged(key) if key == api::GraphConfig::KEY => {
                     moved = true;
                 }
-                // And the same for one device's own period, which is the same
-                // property of the same streams asked about one endpoint rather
-                // than about the desk. `bind` reopens only what the answer moved
-                // for; a device nobody touched keeps the stream it has.
                 ClientEvent::ConfigChanged(key) if key == api::DevicePeriods::KEY => {
                     moved = true;
                 }
-                // Everything else is either something this backend has no answer
-                // for yet, or something that does not change what it runs.
                 _ => {}
             }
         }
@@ -217,17 +175,9 @@ impl Control {
     ) -> Vec<Binding> {
         let mut bindings = Vec::new();
 
-        // Read under their own lock, which is held across the matching below:
-        // this is the control plane, and a rule being edited while it is
-        // matched is answered by the rebind that edit will ask for.
         let shared = client.shared();
         let links = shared.graph_links().lock();
 
-        // **A desk that will not make a sound is a question about this table.**
-        // Left in at `trace`, which nothing turns on by accident, because the two
-        // ways it goes wrong look identical from outside — no rules to apply, or
-        // rules that apply to nothing — and telling them apart is the whole of
-        // the diagnosis. `RUST_LOG=livemix::audio=trace`.
         if tracing::enabled!(tracing::Level::TRACE) {
             tracing::trace!(
                 wanted = links.len(),
@@ -253,9 +203,6 @@ impl Control {
                 continue;
             }
 
-            // A rule may name several ports, and every one of them is wired: two
-            // microphones both matching "the ones called input" is two sources
-            // into one strip, which is a decision the rule made.
             let matched = control::matching_ports(nodes, ports, &want.rule, want.direction);
 
             tracing::trace!(
@@ -289,12 +236,6 @@ impl Control {
             }
         }
 
-        // **Stable, because the rules are walked out of a map.** Which order they
-        // come in decides which endpoint is opened first and so what transport
-        // port each binding lands on. Left to the map that came out differently
-        // on every repatch, so patching one strip could move the audio of
-        // another, and unpatching could move it back. Sorted, the same desk binds
-        // the same way every time.
         bindings.sort_by(|a, b| {
             (&a.endpoint, a.endpoint_channel, a.port, a.port_channel).cmp(&(
                 &b.endpoint,
@@ -315,19 +256,9 @@ impl Control {
         rate: u32,
         bindings: &[(Binding, PortIndex)],
     ) {
-        // **Taken down before they are put up.** The index maps a transport
-        // index to a strip and a channel, so a binding that moved would
-        // otherwise leave an entry behind delivering somebody else`s audio.
         for mapping in self.to_port.values_mut() {
             for channel in &mut mapping.channels {
-                // Every index on the channel, since a channel may be carried by
-                // more than one.
                 for index in channel.drain(..) {
-                    // **Cleared before the index is dropped, not after.** The
-                    // format is reached *through* the index — it resolves the
-                    // strip and the channel — so clearing it second would find
-                    // nothing and leave a stale format behind on a channel
-                    // nothing feeds.
                     mixer.set_format(mapping.direction, index, None);
 
                     match mapping.direction {
@@ -338,10 +269,6 @@ impl Control {
             }
         }
 
-        // Every binding arrives with a transport port of its own, so an endpoint
-        // channel two strips are patched to is two ports and each strip gets one.
-        // One port per endpoint channel would have the second patch take the
-        // first's audio. See `Endpoints::port_for`.
         for (binding, index) in bindings {
             let index = *index;
 
@@ -357,8 +284,6 @@ impl Control {
                 continue;
             };
 
-            // Pushed rather than assigned: a channel patched to a second device
-            // gains an index, it does not swap the one it had.
             carried.push(index);
         }
 
@@ -366,15 +291,6 @@ impl Control {
             register(mixer, mapping);
 
             for &index in mapping.channels.iter().flatten() {
-                // Set, or the channel is skipped: one with no format does not match
-                // the graph rate (see `mixer::format_matches`), leaving a strip
-                // patched, drawn, metered at zero and silent. After the insert,
-                // since the format is reached through the index it just made.
-                // Audio, and only audio: WASAPI opens endpoints, and an endpoint
-                // is a rendering or capture device. A MIDI port has no endpoint
-                // to be opened as one, so this backend never stands one up and
-                // a strip carrying `Signal::Midi` is simply not among the
-                // mappings here. See `api::Signal`.
                 mixer.set_format(mapping.direction, index, Some(Format::Audio { rate }));
             }
         }
@@ -426,8 +342,6 @@ mod tests {
         slots.release(1);
         assert_eq!(slots.alloc(), 1, "the freed slot should come back first");
 
-        // And once the free list is empty it goes on counting rather than
-        // repeating.
         assert_eq!(slots.alloc(), 3);
     }
 }
@@ -498,7 +412,6 @@ pub(super) mod binding_tests {
                 GraphPort {
                     id,
                     node: node_id,
-                    // A source's ports are outputs: they are read from.
                     direction: Direction::Output,
                     props,
                 },
@@ -520,7 +433,6 @@ pub(super) mod binding_tests {
 
         let port = ApiPortId::new(7);
 
-        // Channel one of the strip, wired to the right-hand side of the endpoint.
         let shared = desk([(
             GraphLinkId::new(1),
             port,
@@ -615,8 +527,6 @@ pub(super) mod binding_tests {
 
         let mut mixer = Processor::new();
 
-        // The strip has to exist in the mixer for a format to be set on it,
-        // which `attach_port` would have done on a real pass.
         {
             let data = crate::mixer::entry(&mut mixer.inputs, 0);
             data.channels.push(crate::mixer::PortChannel::default());
@@ -641,16 +551,12 @@ pub(super) mod binding_tests {
             "the bound channel should resolve to slot zero, channel zero"
         );
 
-        // **A channel with no format is skipped by the mixer entirely.** Binding
-        // it and leaving the format unset is a strip that is patched, drawn, and
-        // silent — which is what this asserts against.
         assert_eq!(
             mixer.inputs[0].channels[0].format,
             Some(Format::Audio { rate: 48_000 }),
             "a bound channel was left without a format, which the mixer skips"
         );
 
-        // And with nothing named, the index is empty again.
         control.rebind(&mut mixer, 48_000, &[]);
 
         assert_eq!(
@@ -696,7 +602,6 @@ mod initialize_tests {
 
         let shared = Shared::from_config(&config).expect("a desk");
 
-        // A client that was never asked to restate what is already there.
         let cold = shared.notify_client();
         let mut control = Control::default();
         control
@@ -708,7 +613,6 @@ mod initialize_tests {
             "a client that was not initialized cannot know about a stored patch"
         );
 
-        // And the same client, asked.
         let warm = shared.notify_client();
         warm.initialize();
         let mut control = Control::default();
@@ -762,7 +666,6 @@ mod dca_tests {
                 solo: false,
                 solo_safe: false,
                 desktop: false,
-                // Riding nothing yet: the assignment is the thing under test.
                 targets: BTreeSet::new(),
             },
         );
@@ -847,7 +750,6 @@ mod unlink_tests {
             "both channels"
         );
 
-        // The right-hand link goes.
         client
             .shared()
             .graph_links()
@@ -873,13 +775,9 @@ mod order_tests {
     fn binding_order_does_not_depend_on_the_map() {
         let (nodes, ports) = published();
 
-        // Enough rules that a hash map will not hand them back in insertion
-        // order, inserted in a different order each time round.
         let order = |ids: [u32; 4]| {
             let control = Control::default();
 
-            // Derived from the id rather than from where it sits, so every
-            // ordering below describes the very same desk.
             let links = ids.map(|id| {
                 let channel = id % 2;
                 let name =
@@ -920,7 +818,6 @@ mod order_tests {
 
 #[cfg(test)]
 mod direction_tests {
-
     use api::{Direction, PortId as ApiPortId};
 
     use super::{Binding, Control, Mapping};
@@ -955,7 +852,6 @@ mod direction_tests {
             .channels
             .push(crate::mixer::PortChannel::default());
 
-        // Both sides land on index zero, which is exactly the case in hand.
         let bindings = [
             (
                 Binding {
@@ -993,7 +889,6 @@ mod direction_tests {
 
 #[cfg(test)]
 mod fan_out_tests {
-
     use api::{Direction, PortId as ApiPortId};
 
     use super::{Binding, Control, Mapping};
@@ -1020,7 +915,6 @@ mod fan_out_tests {
             .channels
             .push(crate::mixer::PortChannel::default());
 
-        // Two render endpoints, so two transport ports.
         let bindings = ["spk", "line"]
             .into_iter()
             .enumerate()
@@ -1046,8 +940,6 @@ mod fan_out_tests {
             "the channel should carry both devices"
         );
 
-        // And both transport ports resolve back to the one strip channel, which
-        // is what makes the cycle write the same audio into each.
         for index in [PortIndex::new(0), PortIndex::new(1)] {
             assert_eq!(
                 mixer.output_channels.get(index),

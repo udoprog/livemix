@@ -64,12 +64,8 @@ impl Capture {
             return true;
         }
 
-        // Taken apart because the fade below writes the scratch and then hands
-        // it to the ring, and the two are fields of the same value.
         let Self { ring, faded, .. } = self;
 
-        // No ring yet is a take that starts a cycle late, not a block lost: the
-        // audio was never anybody's to keep.
         let Some(ring) = ring.as_mut() else {
             return true;
         };
@@ -78,9 +74,6 @@ impl Capture {
             return ring.write(blocks, frames);
         }
 
-        // The one case that has to be materialized: an input port's signal past
-        // its fader, which nothing writes down. `Scratch` is provisioned on the
-        // control plane, so this resize cannot allocate.
         faded.begin_overwrite(blocks.len(), frames);
 
         for (channel, block) in blocks.iter().enumerate() {

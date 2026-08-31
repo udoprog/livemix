@@ -1,13 +1,4 @@
 //! What the desk does when a controller sends something.
-//!
-//! While learning is armed, the next message is written down as a mapping onto
-//! whatever control was pointed at; otherwise every mapping listening for that
-//! message moves its control.
-//!
-//! Learning is a mode the *server* is in rather than a browser: a mapping is a
-//! stored fact about the desk, and two browsers each watching would be two of
-//! them writing the same row. It lapses, or a desk left armed binds the next
-//! stray message to whatever was last right-clicked; see [`LEARN_TIMEOUT`].
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -28,12 +19,6 @@ pub(crate) const LEARN_TIMEOUT: Duration = Duration::from_millis(api::MIDI_LEARN
 pub(crate) struct Learning {
     pub(crate) control: ControlAddress,
     pub(crate) until: Instant,
-    /// **The mapping this is relearning**, or `None` where it is making one.
-    ///
-    /// See [`api::SetMidiLearnRequest::binding`]: rewriting what an existing
-    /// mapping listens for is a different act from binding a control that has
-    /// nothing on it, and the difference is only knowable from where the arming
-    /// came from.
     pub(crate) binding: Option<MidiBindingId>,
 }
 
@@ -66,9 +51,6 @@ impl SharedState<'_> {
     }
 
     /// What is being learned, and which mapping it is being written into.
-    ///
-    /// `None` for the binding is an arming that makes a mapping; `Some` is one
-    /// rewriting what a mapping it already has listens for.
     fn midi_learning_target(&self) -> Option<(ControlAddress, Option<MidiBindingId>)> {
         let mut learning = self.inner_midi_learn().lock();
 
@@ -87,26 +69,12 @@ impl SharedState<'_> {
         let mut read = false;
 
         for (controller, protocol) in self.controllers_of(port) {
-            // Written down once per controller that read it, here where both halves
-            // are in hand: a port joined to two controllers is two lines, each
-            // reading it its own way. Before it is acted on, since a message that
-            // matched no mapping is the one somebody has the window open to find.
-            // See `super::monitor`.
             self.note_midi(api::MidiSubject::Controller { id: controller }, port, data);
             self.on_controller_message(controller, protocol, data);
 
             read = true;
         }
 
-        // **And a port nobody reads is written down as itself.** An ordinary
-        // MIDI channel has no controller and nothing to be read *as*, so it is
-        // filed under the port and drawn raw, which is what somebody watching a
-        // strip is asking for. Only where a watch opened the ear that got us
-        // here: a port with neither is not being listened to at all.
-        //
-        // Not also done for a port a controller reads, or a watch on a control
-        // port would draw every message twice - once in the controller's
-        // vocabulary and once as bytes.
         if !read && self.is_watched(port) {
             self.note_midi(api::MidiSubject::Port { id: port }, port, data);
         }
@@ -119,34 +87,14 @@ impl SharedState<'_> {
         protocol: MidiProtocol,
         data: &[u8],
     ) {
-        // Passed on before it is acted on, and passed on whatever this desk
-        // makes of it: what a subscriber wants is what the *controller* said, and
-        // a message this desk has no mapping for is one the machine over there
-        // may well have.
         self.heard(controller, data);
 
         if let Some((control, binding)) = self.midi_learning_target() {
-            // **The first thing a mapping could be made from binds it**, and
-            // that is the whole of learning. Collecting for a window and
-            // deciding afterwards was tried, to ask which of two controllers was
-            // meant; it made the ordinary case wait on a timer nothing armed,
-            // and a wrong bind is corrected by learning again, which is one
-            // gesture.
-            //
-            // Only something a mapping could act on. A clock tick, an
-            // active-sensing byte and a note-off all reach here, and binding a
-            // control to one of those is a control that never moves again -- so
-            // an unlearnable message leaves the arming standing rather than
-            // spending it.
             if let Some(trigger) = learnable(protocol, data) {
                 self.write_mapping(binding, controller, control, trigger);
                 self.disarm_midi_learn();
             }
 
-            // Nothing is applied while learning: the message that made the
-            // mapping should not also be the first thing it acts on, or a knob
-            // touched to learn it also throws the fader wherever the knob
-            // happened to be.
             return;
         }
 
@@ -160,7 +108,6 @@ impl SharedState<'_> {
                 continue;
             }
 
-            // Switched off without being forgotten; see `api::MidiMapping`.
             if !mapping.enabled {
                 continue;
             }
@@ -169,18 +116,10 @@ impl SharedState<'_> {
                 continue;
             };
 
-            // Where the control is *now*, which is what an absolute mode is
-            // measured against and what a relative one steps from. A control
-            // that is not there — a strip removed since the mapping was made —
-            // simply does not move.
             let Some((current, span)) = self.control_position(mapping.control) else {
                 continue;
             };
 
-            // **How much of that travel this mapping is allowed to reach.**
-            // Narrowed here rather than inside `apply_wide`, so the arithmetic
-            // stays one function of a span and the mapping's own opinion about
-            // the span is applied once, where the span is fetched.
             let span = mapping.span_within(span);
 
             let grip = self
@@ -190,10 +129,6 @@ impl SharedState<'_> {
                 .copied()
                 .unwrap_or_default();
 
-            // **How wide the message is**, which is the fader's alone: an MCU
-            // fader is fourteen bits of pitch bend, and read against a
-            // controller's 127 it would reach the top of its travel in the
-            // first hundredth of an inch.
             let full = mapping
                 .trigger
                 .mcu()
@@ -210,9 +145,6 @@ impl SharedState<'_> {
                 span,
             );
 
-            // Stored back whether or not anything moved: a control that has not
-            // caught up still has to remember where it is, or the crossing that
-            // would catch it can never be seen.
             self.inner_midi_grips().lock().insert(id, outcome.grip);
 
             if let Some(position) = outcome.position {
@@ -229,11 +161,6 @@ impl SharedState<'_> {
         control: ControlAddress,
         trigger: Trigger,
     ) {
-        // **Relearning replaces what a mapping listens for and nothing else.**
-        // Its mode, its takeover, the part of the travel it reaches and whether
-        // it is switched on are all things somebody set on purpose after it was
-        // made, and a press meaning "listen for this instead" must not quietly
-        // put them back to what a fresh mapping would have.
         let held = binding.and_then(|id| {
             self.config()
                 .lock()
@@ -251,25 +178,13 @@ impl SharedState<'_> {
                 controller,
                 control,
                 trigger,
-                // **What was learned decides the mode**, as far as one message
-                // can: a note is a button, so it toggles. Everything else is
-                // assumed to be a control with a position, which is what most of
-                // a controller is — and the mapping window is where an encoder is
-                // corrected, because one message genuinely cannot tell an encoder
-                // from a knob.
                 mode: if trigger.note {
                     MidiMode::Toggle
                 } else {
                     MidiMode::Absolute
                 },
                 takeover: Takeover::default(),
-                // The whole travel, said by saying nothing. Learning is one
-                // message and one message cannot say how far of a fader somebody
-                // wants; the range is narrowed afterwards, on the strip beside
-                // the mapping.
                 range: None,
-                // A mapping made by learning is one somebody just made on
-                // purpose.
                 enabled: true,
             },
         };
@@ -320,11 +235,6 @@ impl SharedState<'_> {
         for (id, held) in self.controllers() {
             let mut moved = held.clone();
 
-            // **A controller another machine is sharing has no ports and wants
-            // none**: what feeds it arrives over the link, so a port made for it
-            // here is one nothing writes to and nothing reads. Retired rather
-            // than merely not made, because a controller can be local first and
-            // taken up afterwards.
             if subscribed.contains(&id) {
                 for port in held.ports() {
                     self.retire_port(port);
@@ -339,23 +249,12 @@ impl SharedState<'_> {
                 }
 
                 match held.feedback {
-                    // Asked for and missing, or asked for and pointing at a port
-                    // that is not there any more.
                     true if !self.has_midi_port(held.mouth, Direction::Output) => {
                         moved.mouth =
                             Some(self.add_port(Direction::Output, api::Kind::Mono, Signal::Midi));
                     }
-                    // Switched off: the port goes, which is what switching the
-                    // motors off *is*. There is no flag anywhere else to keep in
-                    // step with this one.
                     false => {
                         if let Some(mouth) = held.mouth {
-                            // **Retired rather than removed**, because this is
-                            // the desk's own decision rather than the asking
-                            // client's: a plain removal is reported to everyone
-                            // *but* the client that asked, and that client is
-                            // the one holding a strip that has to go. See
-                            // `retire_port`.
                             self.retire_port(mouth);
                         }
 
@@ -367,11 +266,6 @@ impl SharedState<'_> {
                 self.name_controller_ports(id, &moved);
             }
 
-            // Written back only where something moved, so a pass over a settled
-            // desk is a read and not a broadcast to every screen watching.
-            // **Restated, not set**, so the browser that pressed hears the
-            // answer too: the row it sent had no ports on it, and these
-            // identifiers are the desk's reply to it. See `restate_config`.
             if moved != held
                 && let Some(payload) = moved.encode()
             {
@@ -446,8 +340,6 @@ impl SharedState<'_> {
         let held = self.config().lock().get(&key).and_then(Controller::decode);
 
         let Some((mut incoming, held)) = Controller::decode(&value).zip(held) else {
-            // Nothing stored yet, or a row this build cannot read: there are no
-            // ports to keep, so it goes down as it arrived.
             self.set_config(key, value);
             return;
         };
@@ -477,9 +369,6 @@ impl SharedState<'_> {
     pub(crate) fn control_ports(&self) -> Vec<PortId> {
         let mut ports = self.owned_ports(Direction::Input);
 
-        // **And every port a watch names**, which is the other thing that opens
-        // an ear. A control port already has one and must not get a second; see
-        // `on_midi_message` for the other half of that rule.
         ports.extend(self.watched_ports());
         ports.sort();
         ports.dedup();
@@ -550,11 +439,6 @@ impl SharedState<'_> {
             return Vec::new();
         };
 
-        // **The port still has to be on the desk**, which is the same check
-        // `owned_ports` makes and for the same reason: a controller naming a
-        // port that has been removed has nothing to speak on, and a message
-        // told to one is a message told to nothing. The reconcile pass gives it
-        // another; until it does, this is silence rather than a lie.
         held.side(Direction::Output)
             .filter(|port| self.ports().lock().contains_key(port))
             .map(|port| (port, held.protocol))
@@ -631,10 +515,8 @@ impl SharedState<'_> {
             let mut driving = self.inner_driving().lock();
             let before = driving.clone();
 
-            // What this machine holds and no longer wants.
             driving.retain(|id, held| *held != machine || wanted.contains(id));
 
-            // And what it wants and nobody else holds.
             for &id in wanted {
                 if shared.contains(&id) {
                     driving.entry(id).or_insert(machine);
@@ -646,19 +528,12 @@ impl SharedState<'_> {
             }
         }
 
-        // What a claim moving changes is what every subscriber is told, which is
-        // the shared list — so this is the event that makes the next restatement
-        // differ and go out.
         self.notify(ClientEvent::SharedDevicesChanged);
     }
 }
 
 /// The message this is, if it is one a control could be bound to.
 fn learnable(protocol: MidiProtocol, data: &[u8]) -> Option<Trigger> {
-    // Decoded rather than matched where the connection says MCU: the assignment is
-    // part of the protocol, so what is stored is the control's name and not the
-    // bytes that spell it. A message the vocabulary lacks is not learnable here,
-    // and writing the raw form would make an MCU controller half raw.
     if protocol == MidiProtocol::Mcu {
         let (mcu, _) = McuControl::decode(data)?;
 
@@ -793,7 +668,6 @@ mod tests {
     fn only_a_gesture_can_be_learned() {
         let raw = MidiProtocol::Raw;
 
-        // A controller and a note: the two things a person pressed.
         assert_eq!(
             learnable(raw, &[0xb2, 7, 64]),
             Some(Trigger {
@@ -816,7 +690,6 @@ mod tests {
             })
         );
 
-        // And everything else that comes down the same cable.
         assert_eq!(learnable(raw, &[0xf8]), None, "a clock tick");
         assert_eq!(learnable(raw, &[0xfe]), None, "active sensing");
         assert_eq!(learnable(raw, &[0xe0, 0, 64]), None, "a pitch bend");
@@ -843,10 +716,6 @@ mod tests {
             })
         );
 
-        // **A key that is on no strip is learned as itself**, which is what the
-        // vocabulary being the protocol's whole table buys: the transport row
-        // used to be learnable on a raw connection and unlearnable on the one
-        // that actually knows what it is.
         assert_eq!(
             learnable(MidiProtocol::Mcu, &[0x90, 0x5e, 0x7f]),
             Some(Trigger {
@@ -858,9 +727,6 @@ mod tests {
             })
         );
 
-        // A note the MCU vocabulary has no word for, which a raw connection
-        // would have learned happily. `0x71` is the SMPTE lamp: a surface is
-        // told it and never sends it, so there is nothing there to bind.
         assert!(learnable(MidiProtocol::Raw, &[0x90, 0x71, 0x7f]).is_some());
         assert_eq!(learnable(MidiProtocol::Mcu, &[0x90, 0x71, 0x7f]), None);
     }
@@ -886,14 +752,11 @@ mod tests {
             control: api::StripControl::Gain,
         };
 
-        // The control port the knob arrives on, which is what the mapping is
-        // keyed by: a message is attributed by where it came in.
         let device = deaf_controller(&state, api::MidiProtocol::Raw).0;
 
         state.arm_midi_learn(control, None);
         assert_eq!(state.midi_learning(), Some(control));
 
-        // A clock tick is not a gesture, so it neither binds nor disarms.
         state.on_controller_message(device, MidiProtocol::Raw, &[0xf8]);
         assert_eq!(
             state.midi_learning(),
@@ -902,11 +765,6 @@ mod tests {
         );
         assert!(state.midi_mappings().is_empty());
 
-        // **A knob is, and it binds on arrival.** Asserted with nothing standing
-        // between the message and the mapping: learning once collected for a
-        // window and decided when it shut, which made an ordinary learn wait on
-        // a timer in the application loop that no MIDI message ever armed. The
-        // desk bound nothing until unrelated traffic happened to wake it.
         state.on_controller_message(device, MidiProtocol::Raw, &[0xb2, 7, 64]);
 
         assert_eq!(state.midi_learning(), None, "it stayed armed");
@@ -923,12 +781,6 @@ mod tests {
     }
 
     /// **Relearning replaces what a mapping listens for, and nothing else.**
-    ///
-    /// A mapping's mode, its takeover, the part of the travel it reaches and
-    /// whether it is switched on are all things somebody set on purpose after it
-    /// was made. A press meaning "listen for this instead" must not put them
-    /// back to what a fresh mapping would have -- and it must not make a second
-    /// mapping onto the same control, which is two things answering one knob.
     #[test]
     fn relearning_a_mapping_keeps_everything_but_the_trigger() {
         let config = crate::config::Config::new();
@@ -948,7 +800,6 @@ mod tests {
 
         let device = deaf_controller(&state, MidiProtocol::Raw).0;
 
-        // Made by learning, then set up by hand the way somebody would.
         state.arm_midi_learn(control, None);
         state.on_controller_message(device, MidiProtocol::Raw, &[0xb0, 7, 64]);
 
@@ -975,8 +826,6 @@ mod tests {
 
         state.set_config(MidiMapping::key(id), held.encode().expect("unencodable"));
 
-        // Aimed at that mapping rather than at the control, and given a
-        // different message entirely.
         state.arm_midi_learn(control, Some(id));
         state.on_controller_message(device, MidiProtocol::Raw, &[0xb3, 42, 100]);
 
@@ -987,11 +836,9 @@ mod tests {
         let (kept, mapping) = &mappings[0];
         assert_eq!(*kept, id, "the mapping was replaced rather than rewritten");
 
-        // The trigger is the new message...
         assert_eq!(mapping.trigger.channel, 3);
         assert_eq!(mapping.trigger.controller, 42);
 
-        // ...and everything somebody set is still set.
         assert_eq!(mapping.control, control);
         assert_eq!(mapping.mode, MidiMode::RelativeTwos);
         assert_eq!(mapping.takeover, Takeover::Pickup);
@@ -1028,8 +875,6 @@ mod tests {
 
         state.arm_midi_learn(control, None);
 
-        // Strip 3's fader, all the way down: pitch bend on channel 3 with both
-        // halves at zero.
         state.on_controller_message(device, MidiProtocol::Mcu, &[0xe3, 0x00, 0x00]);
 
         let mappings = state.midi_mappings();
@@ -1046,19 +891,9 @@ mod tests {
             "the mapping did not name the control it saw"
         );
 
-        // The fader ships at unity and the message said the bottom, so it
-        // follows -- `Takeover` lets a control that disagrees by the whole
-        // travel through, which the raw path already asserts.
         state.on_controller_message(device, MidiProtocol::Mcu, &[0xe3, 0x00, 0x00]);
         assert_eq!(state.ports().lock()[&port].state.gain, 0.0);
 
-        // **The top of the throw, said in fourteen bits.** Read as seven this
-        // is `0x7f` out of `0x7f` at both ends of the travel, so the assertion
-        // below passes either way; what tells them apart is the *middle*.
-        //
-        // The top of a fader is +10 dB. This asserted unity, which is where a
-        // strip's gain used to stop however far the fader was pushed -- the
-        // fault this test's own name says it is guarding against.
         state.on_controller_message(device, MidiProtocol::Mcu, &[0xe3, 0x7f, 0x7f]);
         assert_eq!(
             state.ports().lock()[&port].state.gain,
@@ -1066,9 +901,6 @@ mod tests {
             "an MCU fader at the top did not reach the top of the travel"
         );
 
-        // Two messages differing only in the fine half, which is the one pair that
-        // can tell the readings apart: a seven-bit reader takes the coarse byte as
-        // the value, so to it these are the same message.
         state.on_controller_message(device, MidiProtocol::Mcu, &[0xe3, 0x00, 0x40]);
         let coarse = state.ports().lock()[&port].state.gain;
 
@@ -1090,8 +922,6 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        // A controller as the browser writes one: a name and nothing else. The
-        // ports are not its to draw.
         let id = ControllerId::new(0x33);
 
         let held = Controller {
@@ -1111,20 +941,13 @@ mod tests {
         let ears = state.control_ports();
         assert_eq!(ears.len(), 1, "the controller was not made an ear");
 
-        // **And it is an ear rather than a channel**, which is the whole claim:
-        // a port a controller owns is a control port, and nothing else makes one.
         assert_eq!(state.controllers_of(ears[0]), [(id, MidiProtocol::Raw)]);
 
-        // Nothing to be told on, because it has not asked.
         assert!(state.feedback_ports().is_empty());
 
-        // Settled: a second pass over a desk that has everything it asked for
-        // makes nothing, or every pass would be a new port and a broadcast to
-        // every screen watching.
         state.reconcile_controller_ports();
         assert_eq!(state.control_ports(), ears);
 
-        // Motors switched on, which is what makes it an output port too.
         let mut held = state
             .controllers()
             .into_iter()
@@ -1144,8 +967,6 @@ mod tests {
         );
         assert_eq!(state.control_ports(), ears, "its ear moved under it");
 
-        // And switched off again: the port goes with them. There is no flag
-        // anywhere else that could disagree about whether it has motors.
         let mut held = state
             .controllers()
             .into_iter()
@@ -1182,8 +1003,6 @@ mod tests {
         let ears = state.control_ports();
         assert_eq!(ears.len(), 1);
 
-        // The row a browser was holding before the desk answered: no ports, and
-        // now asking for motors as well.
         let stale = Controller {
             feedback: true,
             ..Controller::default()
@@ -1204,8 +1023,6 @@ mod tests {
             "the motors were not given a port"
         );
 
-        // Three would be the bug: the pair it was given, plus the pair the
-        // stale row asked for.
         let ports = state.ports().lock().len();
         assert_eq!(
             ports, 2,
@@ -1248,8 +1065,6 @@ mod tests {
             assert_eq!(port.style, held.style(), "and a colour of its own");
         }
 
-        // **A rename reaches them**, which is what makes this a restatement
-        // rather than a name written once when the port was drawn.
         let mut moved = state
             .controllers()
             .into_iter()
@@ -1266,8 +1081,6 @@ mod tests {
             assert_eq!(ports.get(&port).unwrap().name, "Launchkey");
         }
 
-        // And a controller nobody named is drawn by its identifier, which is
-        // what `Controller::label` answers everywhere else.
         let bare = ControllerId::new(0x67);
         state.set_config(
             Controller::key(bare),
@@ -1323,14 +1136,10 @@ mod tests {
         );
         assert_eq!(state.feedback_ports(), [mouth], "a press took its mouth");
 
-        // An ordinary MIDI channel beside them is still a client's to remove:
-        // what is refused is ownership, not the signal.
         let plain = state.add_port(Direction::Input, api::Kind::Mono, Signal::Midi);
         state.remove_port(plain);
         assert!(!state.ports().lock().contains_key(&plain));
 
-        // And the desk's own removal still takes them, which is what
-        // `retire_controller_ports` is.
         state.retire_controller_ports(id);
         assert!(state.control_ports().is_empty());
         assert!(state.feedback_ports().is_empty());
@@ -1343,8 +1152,6 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        // Local first, so this also covers the harder half: a controller can be
-        // taken up after it has already been given ports.
         let id = ControllerId::new(0x69);
         state.set_config(Controller::key(id), Controller::default().encode().unwrap());
         state.reconcile_controller_ports();
@@ -1374,8 +1181,6 @@ mod tests {
             "the port it had was left behind when it was taken up"
         );
 
-        // Settled: the pass makes nothing on the next turn either, or every one
-        // of them would be a port made and retired.
         state.reconcile_controller_ports();
         assert!(state.ports().lock().is_empty());
     }
@@ -1430,8 +1235,6 @@ mod tests {
         state.set_driving(two, &[ear]);
         assert_eq!(state.driver_of(ear), Some(one), "the second ask won");
 
-        // And it is *held*, not granted: a machine that stops asking lets it go,
-        // which is also what a link going away does — that end asks for nothing.
         state.set_driving(one, &[]);
         state.set_driving(two, &[ear]);
         assert_eq!(state.driver_of(ear), Some(two));
@@ -1447,8 +1250,6 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        // It has motors — a feedback port answers for it — and it is not
-        // shared.
         let (ear, _, _) = controller(&state, api::MidiProtocol::Raw);
 
         state.set_driving(MachineId::new(1), &[ear]);
@@ -1517,8 +1318,6 @@ mod tests {
 
         state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
         let port = *state.ports().lock().keys().next().unwrap();
-        // The control port the knob arrives on, which is what the mapping is
-        // keyed by: a message is attributed by where it came in.
         let device = deaf_controller(&state, api::MidiProtocol::Raw).0;
 
         state.arm_midi_learn(
@@ -1532,8 +1331,6 @@ mod tests {
             None,
         );
 
-        // The message that made the mapping is not also the first thing it acts
-        // on, so the fader is still where it shipped.
         state.on_controller_message(device, MidiProtocol::Raw, &[0xb0, 7, 100]);
         assert_eq!(
             state.ports().lock()[&port].state.gain,
@@ -1541,9 +1338,6 @@ mod tests {
             "learning moved it"
         );
 
-        // The fader ships at unity and the knob is at the bottom: they disagree
-        // by the whole travel, and the fader follows anyway rather than waiting
-        // to be crossed.
         state.on_controller_message(device, MidiProtocol::Raw, &[0xb0, 7, 0]);
         assert_eq!(
             state.ports().lock()[&port].state.gain,
@@ -1551,8 +1345,6 @@ mod tests {
             "the fader did not follow the knob"
         );
 
-        // And it goes on driving from wherever it is asked to -- all the way to
-        // the top of the travel, which is +10 dB rather than unity.
         state.on_controller_message(device, MidiProtocol::Raw, &[0xb0, 7, 127]);
         assert_eq!(
             state.ports().lock()[&port].state.gain,
@@ -1572,9 +1364,6 @@ mod tests {
 
         let (_, control) = deaf_controller(&state, api::MidiProtocol::Raw);
 
-        // A MIDI channel beside it, and an audio port: neither is listened to,
-        // and they are different reasons. One carries messages that are the
-        // mix's; the other has no messages at all.
         let channel = state.add_port(Direction::Input, api::Kind::Mono, api::Signal::Midi);
         state.add_port(Direction::Input, api::Kind::Mono, api::Signal::Audio);
 
@@ -1606,7 +1395,6 @@ mod tests {
         let shared = crate::shared::Shared::from_config(&config).unwrap();
         let state = shared.shared();
 
-        // Two controllers, each heard on a port of its own.
         let (_, going) = deaf_controller(&state, api::MidiProtocol::Raw);
         let (_, staying) = deaf_controller(&state, api::MidiProtocol::Raw);
 
@@ -1618,10 +1406,6 @@ mod tests {
 
         assert_eq!(ports, both, "a joined port was not listened to");
 
-        // **The desk's removal, because a controller's port has no other.** A
-        // client's `remove_port` refuses one outright, so this is `retire_port`
-        // the way `retire_controller_ports` reaches it; see
-        // `a_controllers_port_is_not_a_clients_to_remove`.
         state.retire_port(going);
 
         assert_eq!(
@@ -1643,9 +1427,6 @@ mod tests {
     async fn a_mapping_survives_a_restart() -> Result<()> {
         let db = crate::Db::open(memory_db())?.without_default_desk();
 
-        // What is asserted after the restart, captured before it: an identity
-        // read back out of the *reloaded* state and compared against itself
-        // would pass no matter what either run did.
         let (device, control, port) = {
             let config = db.load().await?;
             let shared = crate::shared::Shared::from_config(&config)?;
@@ -1662,12 +1443,8 @@ mod tests {
                 control: api::StripControl::Gain,
             };
 
-            // The controller the mapping will name, and the port it is heard on.
             let (device, ear) = deaf_controller(&state, api::MidiProtocol::Raw);
 
-            // Learned rather than written: the mapping under test is the one a
-            // person actually makes, and `write_mapping` is reached the way
-            // `on_midi_message` reaches it.
             state.arm_midi_learn(control, None);
             state.on_midi_message(ear, &[0xb2, 7, 64]);
             assert_eq!(state.midi_learning(), None, "the knob did not bind");
@@ -1682,9 +1459,6 @@ mod tests {
             (device, control, port)
         };
 
-        // The restart. Everything above is dropped at the end of that block, so
-        // what follows shares nothing with it but the database — which is the
-        // whole of what survives a restart in earnest.
         let reloaded = db.load().await?;
         let shared = crate::shared::Shared::from_config(&reloaded)?;
         let state = shared.shared();
@@ -1704,10 +1478,6 @@ mod tests {
             "the mapping came back pointing at a different control"
         );
 
-        // **Both ends, not just the mapping's own row.** A mapping that survived
-        // while the thing it names did not is still a mapping that does nothing,
-        // and it is indistinguishable from this side unless both are checked —
-        // which is exactly the shape the orphaned-mapping bug takes.
         assert!(
             state.controllers().iter().any(|&(id, _)| id == device),
             "the mapping outlived the controller it names"

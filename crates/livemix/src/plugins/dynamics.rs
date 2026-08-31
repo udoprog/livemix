@@ -80,15 +80,10 @@ pub(super) struct Config {
     pub(super) attack: f32,
     pub(super) release: f32,
     pub(super) hold: u32,
-    /// How far under the threshold the level must fall before the detector lets
-    /// go. Zero is one threshold both ways, and the plugins that have no such
-    /// control leave it there.
     pub(super) hysteresis: f32,
     pub(super) makeup: f32,
     pub(super) detector: Detector,
     pub(super) linked: bool,
-    /// The band the detector listens through, which is not the band that comes
-    /// out.
     pub(super) key: KeyBand,
 }
 
@@ -116,8 +111,6 @@ impl Default for Config {
 pub(super) struct Shaper {
     followers: [EnvelopeFollower; MAX_CHANNELS],
     hold: [u32; MAX_CHANNELS],
-    /// Which side of its two thresholds each detector last came down on. This
-    /// is what hysteresis is: the answer depends on the previous answer.
     open: [bool; MAX_CHANNELS],
     key: [KeyState; MAX_CHANNELS],
     gain: [Vec<f32>; MAX_CHANNELS],
@@ -130,10 +123,6 @@ impl Default for Shaper {
             hold: [0; MAX_CHANNELS],
             open: [false; MAX_CHANNELS],
             key: [KeyState::default(); MAX_CHANNELS],
-            // A graph quantum cannot exceed this size. Reserving here keeps a
-            // first block, and every later block-size change within the graph's
-            // contract, from asking the allocator for memory on the audio
-            // thread.
             gain: std::array::from_fn(|_| Vec::with_capacity(crate::MAX_BLOCK_FRAMES)),
         }
     }
@@ -151,8 +140,6 @@ impl Shaper {
         }
 
         self.hold = [0; MAX_CHANNELS];
-        // Shut rather than open: a detector that resumed open would pass the
-        // first block of whatever it was reset for.
         self.open = [false; MAX_CHANNELS];
     }
 
@@ -171,9 +158,6 @@ impl Shaper {
             return;
         }
 
-        // Split up front so the detector closures can hold the key filters
-        // while `compute` holds everything else. They are disjoint fields, but
-        // only a destructure says so.
         let Shaper {
             followers,
             hold,
@@ -182,35 +166,14 @@ impl Shaper {
             gain: gains,
         } = self;
 
-        // Decided once per block and copied into the closures, which is what
-        // lets one band drive every channel's own delay memory.
         let band = config.key;
 
-        // Linked detection produces one gain for everything, so only the first
-        // slot is filled and every channel reads it.
         let detector_channels = if config.linked { 1 } else { channels };
 
         for gain in gains.iter_mut().take(detector_channels) {
-            // Every element is overwritten below. In particular, do not clear
-            // first: that made `resize` fill the entire block with values that
-            // were immediately discarded on every cycle.
             gain.resize(ctx.frames, 1.0);
         }
 
-        // A patched send is a control signal and is read as one; with nothing
-        // patched the plugin detects off its own audio input, which is what
-        // makes the sidechain optional rather than required.
-        //
-        // Stereo linking is selected here rather than inside `compute`'s
-        // sample loop. The closures are monomorphized, so the common linked and
-        // unlinked paths contain no invariant branch per sample.
-        //
-        // The key filter runs inside each closure, per channel and *before* the
-        // linked fold. That order is the whole point: the fold rectifies, so a
-        // filter after it would be a filter on the envelope rather than on the
-        // signal that made it. `KeyBand::process` is two branches on values
-        // that are constant for the block — negligible beside the curve's own
-        // logarithm, and far cheaper than eight copies of these four arms.
         let (peak_input_db, peak_output_db) = match (aux.get(dsp::INPUT_SIDECHAIN), config.linked) {
             (Control::External(signal), true) => Self::compute(
                 followers,
@@ -285,18 +248,8 @@ impl Shaper {
             ),
         };
 
-        // Where the plugin is sitting on its curve, which is a function of the
-        // detector and so says nothing about the audio when a key is routed.
         levels.set_operating(peak_input_db, peak_output_db);
 
-        // The audio itself is measured on the way past, in the same pass that
-        // applies the gain: a sidechained plugin's `in` and `out` meters are
-        // about the signal being processed, not about the signal deciding how
-        // hard to process it.
-        //
-        // Still two loops rather than one taking a makeup of `1.0`: unity is the
-        // overwhelmingly common case, and the branch is hoisted out of the
-        // sample loop here exactly as the detector's is above.
         let mut audio_in = 0.0f32;
         let mut audio_out = 0.0f32;
 
@@ -343,9 +296,6 @@ impl Shaper {
 
     /// Fill the gain arrays from the detector, returning the operating point at
     /// the block's loudest moment.
-    ///
-    /// Takes the state it touches field by field rather than `&mut self`, so
-    /// that the caller's detector closure can keep the key filters.
     fn compute(
         followers: &mut [EnvelopeFollower; MAX_CHANNELS],
         holds: &mut [u32; MAX_CHANNELS],
@@ -357,9 +307,6 @@ impl Shaper {
     ) -> (f32, f32) {
         let mut peak = Peak::new();
 
-        // Nothing to remember between samples: no hold to run down, and one
-        // threshold rather than two. What a level means does not depend on what
-        // the last one meant, so the curve is the whole story.
         if config.hold == 0 && config.hysteresis <= 0.0 {
             let curve = PreparedCurve::new(config.curve);
 
@@ -382,9 +329,6 @@ impl Shaper {
             return peak.finish();
         }
 
-        // One curve and one threshold for each state the detector can be in.
-        // At zero hysteresis the two are the same pair, which is the plain held
-        // curve with a hold counter on it.
         let closed_db = config.curve.threshold();
         let open_db = expander::threshold_of(closed_db, config.hysteresis, true);
 
@@ -409,12 +353,6 @@ impl Shaper {
                     follower.process(sample, config.detector, config.attack, config.release);
                 let mut input_db = None;
 
-                // **What it takes to stay open is not what it took to open.**
-                // Already through the door, the level is measured against the
-                // lower of the two thresholds, so it has the hysteresis to
-                // spend before the door shuts behind it. That is the thing a
-                // hold cannot do: a hold is a time, and a signal parked on the
-                // threshold outlasts every time there is.
                 *open = if *open {
                     open_gate.is_at_or_above(level, &mut input_db)
                 } else {
@@ -426,17 +364,11 @@ impl Shaper {
                     false
                 } else if *hold > 0 {
                     *hold -= 1;
-                    // Held open: the curve is ignored for as long as the hold
-                    // lasts, so a gate does not chatter on a signal hovering at
-                    // its threshold.
                     true
                 } else {
                     false
                 };
 
-                // The curve follows the threshold the detector just judged
-                // itself against. Reading them off the same state is what keeps
-                // the gain continuous across the moment it switches.
                 *gain = if held_open {
                     peak.observe_unity(level);
                     1.0
@@ -543,9 +475,6 @@ impl PreparedCurve {
 
         peak.observe(level, input_db, output_db);
 
-        // This catches the exact boundary and the deliberately conservative
-        // guard strip without paying for a power when the full curve confirms
-        // that its result is unchanged.
         if output_db == input_db {
             1.0
         } else {
@@ -779,8 +708,6 @@ mod tests {
             ..Config::default()
         };
 
-        // Quiet programme, loud key: the two cannot be confused for each other,
-        // and the key is what decides how hard the programme is squashed.
         let quiet = dsp::from_db(-20.0);
         let loud = dsp::from_db(-3.0);
 
@@ -793,14 +720,10 @@ mod tests {
         let (in_db, out_db) = audio_levels.expect("a non-empty block meters its audio");
         let (detector_db, _) = operating.expect("a keyed detector has an operating point");
 
-        // The meter reads the programme, not the key.
         assert_close(in_db, -20.0);
 
-        // The curve is plotted where the detector actually got to.
         assert_close(detector_db, -3.0);
 
-        // And the reduction really was driven by the key: a -20 dB programme
-        // would not have tripped a -40 dB threshold by anything like this much.
         assert!(
             out_db < in_db - 20.0,
             "the key did not drive the gain: {in_db} in, {out_db} out"
@@ -888,8 +811,6 @@ mod tests {
             assert_close(linked_audio[1][index], base[1][index] * gain * makeup);
         }
 
-        // The quiet right side is below threshold when unlinked, but follows
-        // the loud left side's reduction when linked.
         assert_close(unlinked_audio[1][0], base[1][0] * makeup);
         assert!(linked_audio[1][0] < unlinked_audio[1][0]);
         assert_close(linked_levels.0, 0.0);
@@ -923,8 +844,6 @@ mod tests {
         process(&mut Shaper::default(), &peak, &mut peak_audio);
         process(&mut Shaper::default(), &rms, &mut rms_audio);
 
-        // On the first sample the peak follower reaches 0.5, while the RMS
-        // follower reaches sqrt(0.5). Only the latter is clearly over -6 dB.
         assert!(rms_audio[0][0] < peak_audio[0][0]);
         assert_close(peak_audio[0][0], 1.0);
     }
@@ -1009,7 +928,6 @@ mod tests {
             range: 40.0,
         };
 
-        // No hold at all, so nothing but hysteresis can hold this open.
         let config = |hysteresis| Config {
             curve,
             attack: 0.0,
@@ -1019,8 +937,6 @@ mod tests {
             ..Config::default()
         };
 
-        // Loud enough to open, then a hair under the threshold: the level a
-        // gate chatters on.
         let over = dsp::from_db(-18.0);
         let under = dsp::from_db(-22.0);
         let block = || vec![vec![over, over, under, under]];
@@ -1034,12 +950,9 @@ mod tests {
         process(&mut plain, &config(0.0), &mut without);
         process(&mut hysteretic, &config(6.0), &mut with);
 
-        // Both pass the loud samples untouched.
         assert_close(without[0][0], over);
         assert_close(with[0][0], over);
 
-        // Under the threshold the plain gate shuts and the hysteretic one, still
-        // inside its 6 dB of room, does not.
         assert!(without[0][2].abs() < under * 0.02, "{}", without[0][2]);
         assert_close(with[0][2], under);
     }
@@ -1062,8 +975,6 @@ mod tests {
             ..Config::default()
         };
 
-        // Between the two thresholds the whole way, and never above the upper
-        // one: -22 dB is inside the 6 dB of room but never earned it.
         let under = dsp::from_db(-22.0);
         let mut audio = vec![vec![under; 8]];
 
@@ -1090,7 +1001,6 @@ mod tests {
             range: 40.0,
         };
 
-        // A loud low tone, which is exactly the thing a key low cut is for.
         let frames = 2_048;
         let tone: Vec<f32> = (0..frames)
             .map(|index| (TAU * 60.0 * index as f32 / RATE).sin())
@@ -1125,10 +1035,7 @@ mod tests {
                 .fold(0.0f32, |a, b| a.max(b.abs()))
         };
 
-        // Unfiltered, the tone is over the threshold and opens the gate.
         assert!(peak(&open[0]) > 0.5, "{}", peak(&open[0]));
-        // Behind a 1 kHz low cut the detector never hears it, so the gate stays
-        // shut on the very signal that is passing through it.
         assert!(peak(&filtered[0]) < 0.05, "{}", peak(&filtered[0]));
     }
 
@@ -1190,9 +1097,6 @@ mod tests {
                         follower.process(sample, config.detector, config.attack, config.release);
                     let input_db = dsp::to_db(level);
 
-                    // The same Schmitt trigger said the long way: whichever
-                    // threshold this detector's state names decides both
-                    // whether it stays open and which curve it is on.
                     *open = if *open {
                         input_db >= open_db
                     } else {

@@ -1,9 +1,5 @@
 //! The mixer core: the realtime processing path.
 
-// The mixer's surface, most of which only a backend's cycle ever names — so on a
-// target with no backend that has one, some of it is re-exported to nobody. Same
-// fact as the `dead_code` allow at the crate root, and it goes with it.
-
 mod buffers;
 mod bus;
 mod capture;
@@ -17,8 +13,6 @@ mod sidechain;
 mod solo;
 mod strip;
 mod tap;
-// The rig offers more than any one caller uses: tests reach for the counters and
-// the controls, benchmarks only for the topology builder.
 #[cfg(any(test, feature = "bench"))]
 #[allow(dead_code)]
 pub(crate) mod testing;
@@ -45,9 +39,6 @@ where
 pub(crate) use self::buffers::{PortChannel, Scratch};
 pub(crate) use self::bus::{BusData, BusId, BusInputMix, BusOutputMix};
 pub(crate) use self::capture::{Captures, WantedCapture};
-// `Event` is named only by something that *produces* one, which today is the
-// test rig and tomorrow is the PipeWire sequence reader — the same shape as the
-// rest of this list, and the reason the note above it is there.
 #[cfg_attr(
     not(any(test, feature = "bench")),
     allow(unused_imports, reason = "awaiting the PipeWire sequence codec")

@@ -28,8 +28,6 @@ impl PeakMeter {
 
         self.level *= multiplier;
 
-        // Nothing below the application's floor can be observed. Exact zero
-        // also keeps long silent tails out of the subnormal range.
         if self.level < SILENCE {
             self.level = 0.0;
         }
@@ -64,9 +62,6 @@ mod tests {
     /// **The floor is one number, and this is it in another unit.**
     #[test]
     fn silence_is_the_floor_everything_else_uses() {
-        // Not `dsp::from_db`, which answers a flat zero at the floor by
-        // definition: what is being checked is that this gain *is* that many
-        // decibels, so the conversion has to be the unclamped one.
         let want = 10f32.powf(dsp::SILENCE_DB / 20.0);
 
         assert!(
@@ -86,10 +81,8 @@ mod tests {
         let mut m = PeakMeter::default();
         m.attack(0.5);
         assert_eq!(m.level(), 0.5);
-        // A quieter peak does not pull the level down.
         m.attack(0.2);
         assert_eq!(m.level(), 0.5);
-        // A louder peak jumps immediately.
         m.attack(0.9);
         assert_eq!(m.level(), 0.9);
     }
@@ -99,7 +92,6 @@ mod tests {
         let mut m = PeakMeter::default();
         m.attack(1.0);
         m.decay(RELEASE_NANOS);
-        // Falls to 1/e ~= 0.368 of the peak.
         assert!((m.level() - 0.3679).abs() < 1e-3, "level {}", m.level());
     }
 
@@ -122,7 +114,6 @@ mod tests {
         let mut m = PeakMeter::default();
         m.attack(1.0);
 
-        // ~3.3 s at 10 ms/step is > 10 release time constants.
         for _ in 0..330 {
             m.decay(10_000_000);
             assert!(m.level() >= 0.0 && m.level() <= 1.0);

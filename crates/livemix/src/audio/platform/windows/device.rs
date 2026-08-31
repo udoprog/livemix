@@ -81,8 +81,6 @@ impl Devices {
     pub(super) fn endpoints(&self, flow: Flow) -> Result<Vec<Endpoint>> {
         let mut raw = ptr::null_mut();
 
-        // SAFETY: The collection is handed over with a reference counted for it,
-        // which `Ptr` takes over below.
         let collection = unsafe {
             com::ok((self.enumerator.vtbl().enum_audio_endpoints)(
                 self.enumerator.as_raw(),
@@ -97,8 +95,6 @@ impl Devices {
 
         let mut count = 0;
 
-        // SAFETY: A live collection, and an output that is written before the
-        // call returns success.
         unsafe {
             com::ok((collection.vtbl().get_count)(
                 collection.as_raw(),
@@ -112,7 +108,6 @@ impl Devices {
         for index in 0..count {
             let mut raw = ptr::null_mut();
 
-            // SAFETY: As above; `index` is inside the count just read.
             let device = unsafe {
                 com::ok((collection.vtbl().item)(
                     collection.as_raw(),
@@ -134,7 +129,6 @@ impl Devices {
     pub(super) fn default(&self, flow: Flow) -> Result<Endpoint> {
         let mut raw = ptr::null_mut();
 
-        // SAFETY: As `endpoints`.
         let device = unsafe {
             com::ok((self.enumerator.vtbl().get_default_audio_endpoint)(
                 self.enumerator.as_raw(),
@@ -155,8 +149,6 @@ impl Devices {
         let wide = id.encode_utf16().chain([0]).collect::<Vec<_>>();
         let mut raw = ptr::null_mut();
 
-        // SAFETY: A nul-terminated string that outlives the call, and an output
-        // written before success is returned.
         let device = unsafe {
             com::ok((self.enumerator.vtbl().get_device)(
                 self.enumerator.as_raw(),
@@ -176,10 +168,6 @@ impl Devices {
 fn endpoint(device: Ptr<IMMDevice>, flow: Flow) -> Result<Endpoint> {
     let id = device_id(&device).context("reading an endpoint's identifier")?;
 
-    // **A device with no readable name is still a device.** The property store
-    // is a separate object that can fail on its own, and an endpoint livemix
-    // could open but refused to list because it could not read a label off it is
-    // a worse answer than one listed by its identifier.
     let name = match friendly_name(&device) {
         Ok(name) => name,
         Err(error) => {
@@ -188,9 +176,6 @@ fn endpoint(device: Ptr<IMMDevice>, flow: Flow) -> Result<Endpoint> {
         }
     };
 
-    // **A device that will not say is a device that does not support it.** The
-    // key is absent on plenty of endpoints, and an absent key and a `false` are
-    // the same instruction: open this one the ordinary way.
     let raw = raw_processing_supported(&device).unwrap_or_else(|error| {
         tracing::debug!(%id, "Endpoint would not say whether it takes a raw stream: {error}");
         false
@@ -209,7 +194,6 @@ fn endpoint(device: Ptr<IMMDevice>, flow: Flow) -> Result<Endpoint> {
 fn property_store(device: &Ptr<IMMDevice>) -> Result<Ptr<IPropertyStore>> {
     let mut raw = ptr::null_mut();
 
-    // SAFETY: Read-only access to a live endpoint's property store.
     unsafe {
         com::ok((device.vtbl().open_property_store)(
             device.as_raw(),
@@ -227,7 +211,6 @@ fn raw_processing_supported(device: &Ptr<IMMDevice>) -> Result<bool> {
 
     let mut value = PROPVARIANT::default();
 
-    // SAFETY: A live store, and a zeroed variant for it to write into.
     unsafe {
         com::ok((properties.vtbl().get_value)(
             properties.as_raw(),
@@ -236,17 +219,11 @@ fn raw_processing_supported(device: &Ptr<IMMDevice>) -> Result<bool> {
         ))?;
     }
 
-    // SAFETY: `get_value` succeeded, so the variant is initialized and its tag
-    // says which arm of the union to read. `VT_EMPTY` is what an endpoint
-    // without the key answers, and reads as no.
     let supported = unsafe {
         let anonymous = &value.Anonymous.Anonymous;
         anonymous.vt == VT_BOOL && anonymous.Anonymous.boolVal == VARIANT_TRUE
     };
 
-    // SAFETY: The variant owns whatever it was filled with, and this is the only
-    // place it is given back. A boolean owns nothing, but the type does not say
-    // so and the next key read here might not be one.
     unsafe {
         PropVariantClear(&mut value);
     }
@@ -257,16 +234,12 @@ fn raw_processing_supported(device: &Ptr<IMMDevice>) -> Result<bool> {
 fn device_id(device: &Ptr<IMMDevice>) -> Result<String> {
     let mut raw: PWSTR = ptr::null_mut();
 
-    // SAFETY: A live endpoint, and an output written before success is returned.
     unsafe {
         com::ok((device.vtbl().get_id)(device.as_raw(), &mut raw))?;
     }
 
-    // SAFETY: `GetId` allocates with the task allocator and hands ownership
-    // over, so the string is ours to read and ours to free.
     let id = unsafe { wide_to_string(raw) };
 
-    // SAFETY: As above, and nothing reads `raw` after this.
     unsafe {
         CoTaskMemFree(raw.cast::<c_void>());
     }
@@ -279,8 +252,6 @@ fn friendly_name(device: &Ptr<IMMDevice>) -> Result<String> {
 
     let mut value = PROPVARIANT::default();
 
-    // SAFETY: A live store, and a zeroed variant for it to write into — which is
-    // what `PROPVARIANT::default` is.
     unsafe {
         com::ok((properties.vtbl().get_value)(
             properties.as_raw(),
@@ -289,10 +260,6 @@ fn friendly_name(device: &Ptr<IMMDevice>) -> Result<String> {
         ))?;
     }
 
-    // SAFETY: `get_value` succeeded, so the variant is initialized and its tag
-    // says which arm of the union to read. Anything other than a wide string is
-    // a device answering the friendly-name key with something that is not a
-    // name, which is not this code's to interpret.
     let name = unsafe {
         let anonymous = &value.Anonymous.Anonymous;
 
@@ -303,9 +270,6 @@ fn friendly_name(device: &Ptr<IMMDevice>) -> Result<String> {
         }
     };
 
-    // SAFETY: The variant owns whatever it was filled with, and this is the only
-    // place it is given back. Done before the `?` below so a device that answered
-    // with the wrong type does not also leak.
     unsafe {
         PropVariantClear(&mut value);
     }
@@ -314,16 +278,6 @@ fn friendly_name(device: &Ptr<IMMDevice>) -> Result<String> {
 }
 
 /// Copy a null-terminated wide string out of Windows and into a `String`.
-///
-/// Lossy, deliberately. This is a name for a person to read and an identifier to
-/// match on, and an endpoint whose name contains an unpaired surrogate — which
-/// Windows permits and Rust does not — is one that should appear in the device
-/// list with a replacement character in it, not one that should fail to appear.
-///
-/// # Safety
-///
-/// `raw` must be null, or point at a null-terminated wide string that stays put
-/// for the duration of the call.
 unsafe fn wide_to_string(raw: PWSTR) -> String {
     if raw.is_null() {
         return String::new();
@@ -331,14 +285,10 @@ unsafe fn wide_to_string(raw: PWSTR) -> String {
 
     let mut len = 0;
 
-    // SAFETY: The caller promises a null terminator, so the walk stops inside
-    // the allocation.
     while unsafe { *raw.add(len) } != 0 {
         len += 1;
     }
 
-    // SAFETY: `len` units before the terminator, all of them inside the string
-    // the caller promised.
     String::from_utf16_lossy(unsafe { slice::from_raw_parts(raw, len) })
 }
 
@@ -360,9 +310,6 @@ mod tests {
 
         for flow in [Flow::Render, Flow::Capture] {
             for endpoint in devices.endpoints(flow).expect("endpoints of one flow") {
-                // An identifier is the one thing every endpoint must have: it is
-                // what a stored choice of device is written down as, and an empty
-                // one would make two endpoints the same endpoint.
                 assert!(
                     !endpoint.id.is_empty(),
                     "endpoint on {flow:?} has no identifier"

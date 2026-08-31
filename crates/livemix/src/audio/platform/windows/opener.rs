@@ -42,14 +42,10 @@ pub(super) enum Response {
 /// The doorbell to ring, as a bare handle.
 struct Doorbell(HANDLE);
 
-// SAFETY: An event handle is not tied to the thread that made it, and `SetEvent`
-// is a call the kernel serialises.
 unsafe impl Send for Doorbell {}
 
 impl Doorbell {
     fn ring(&self) {
-        // SAFETY: A manual-reset event owned by the application, which outlives
-        // this thread; see the type.
         unsafe {
             SetEvent(self.0);
         }
@@ -105,9 +101,6 @@ impl Opener {
 
 impl Drop for Opener {
     fn drop(&mut self) {
-        // Dropping the sender is what ends the loop; see the field order. A
-        // thread that panicked has already said so, and there is nothing here
-        // to add to it.
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -117,9 +110,6 @@ impl Drop for Opener {
 /// The helper's whole life: enter an apartment, answer requests until the
 /// backend goes.
 fn serve(inbox: Receiver<Request>, outbox: Sender<Response>, doorbell: Doorbell) {
-    // Its own apartment, and a multithreaded one: this thread pumps no
-    // messages, and an MTA is what lets what it opens be used from the audio
-    // thread's MTA without marshalling.
     let _apartment = match Apartment::enter(Threading::Multi) {
         Ok(apartment) => apartment,
         Err(error) => {
@@ -161,7 +151,6 @@ fn serve(inbox: Receiver<Request>, outbox: Sender<Response>, doorbell: Doorbell)
         };
 
         if outbox.send(response).is_err() {
-            // The backend has gone; so has any reason to go on.
             return;
         }
 

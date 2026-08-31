@@ -1,35 +1,4 @@
 //! WASAPI endpoints, published as nodes and ports in the graph model.
-//!
-//! **The point is that nothing above this has to know.** livemix already has a
-//! patchbay, a persistent link store, and a rule language that matches a node or
-//! a port by what it says about itself — all of it written against a PipeWire
-//! graph, none of it actually specific to one. So the Windows backend does not
-//! invent a device picker: it says what it has in the same vocabulary, and the
-//! linking logic that already works goes on working.
-//!
-//! # The vocabulary, and why these keys
-//!
-//! An endpoint becomes one node with one port per channel, keyed the way PipeWire
-//! keys the same thing:
-//!
-//! - `node.name` is the endpoint's Windows identifier, not its friendly name.
-//!   That is what a link is written against, so it has to be the thing that
-//!   survives the user renaming the device in the sound control panel.
-//! - `node.description` is the friendly name, which is what a person reads.
-//! - `media.class` is `Audio/Sink` or `Audio/Source`, so anything already
-//!   filtering on it keeps working.
-//! - `port.name` follows the `playback_FL` / `capture_FL` convention, and
-//!   `audio.channel` carries the position on its own for anything matching that
-//!   instead.
-//! - [`api::graph::BACKEND`] is the one key livemix owns rather than observes.
-//!
-//! # A render endpoint is a sink, and a sink's ports face inwards
-//!
-//! A *render* endpoint is one audio is played into, so it is published as a
-//! [`api::Role::Sink`]; a *capture* endpoint is a [`api::Role::Source`]. Which
-//! way each one's ports face follows from that and is answered in one place,
-//! [`api::Role::faces`], which is what makes a link drawn in the patchbay mean
-//! the same thing on both platforms.
 
 use std::collections::BTreeMap;
 
@@ -44,19 +13,6 @@ use crate::SharedClient;
 
 use super::device::Flow;
 use super::stream::{Described, Granted};
-
-// **A render endpoint is published twice**: once as the sink audio is played
-// into, and once as a source carrying what *was* played into it — under the
-// name `api::graph::loopback_name` gives it, which is defined there rather than
-// here because it is written into stored rows and read by every page.
-//
-// **A loopback carries livemix's own output too.** It is everything played to
-// the device, and where the desk is one of the things playing to it, a strip
-// fed by the loopback feeds the desk its own output a cycle later, for ever.
-// The binding pass refuses that pairing (see `AudioBackend::bind`) rather than
-// opening it. What would lift the refusal is subtracting what the desk wrote
-// from what it reads — the render FIFO knows exactly what it handed the device
-// — or per-application capture, which the module doc lists as the next answer.
 
 /// Every speaker position WASAPI can name, in the order a channel mask assigns
 /// them, paired with what PipeWire calls the same position.
@@ -106,16 +62,11 @@ fn describe(
 ) -> (api::GraphNode, Vec<api::GraphPort>) {
     let layout = endpoint.layout;
 
-    // A render endpoint is a sink, something audio is sent to — except when it
-    // is being read, which is the whole of what a loopback is: the same
-    // device, offered as somewhere audio comes *from*.
     let role = match (endpoint.flow, loopback) {
         (Flow::Render, false) => api::Role::Sink,
         (Flow::Capture, _) | (Flow::Render, true) => api::Role::Source,
     };
 
-    // The ports face the way the role says — a sink's are sent to, a source's
-    // are read — which is the one place that inversion is written down.
     let direction = role.faces();
 
     let (class, prefix) = match role {
@@ -123,8 +74,6 @@ fn describe(
         api::Role::Source => ("Audio/Source", "capture"),
     };
 
-    // Two names for one device where it is published twice, so a rule can name
-    // either without naming both. See `api::graph::LOOPBACK_SUFFIX`.
     let name = match loopback {
         true => api::graph::loopback_name(&endpoint.id),
         false => endpoint.id.clone(),
@@ -134,8 +83,6 @@ fn describe(
 
     let mut props = api::Props::default();
     props.insert("node.name", name.as_str());
-    // What a person reads, and it has to say which of the two this is: a device
-    // list showing the same friendly name twice is one somebody has to guess at.
     props.insert(
         "node.description",
         match loopback {
@@ -150,14 +97,6 @@ fn describe(
     props.insert("audio.channels", layout.channels.to_string());
     props.insert(api::graph::BACKEND, AudioBackendKind::Wasapi.name());
 
-    // **What this device will run at, so a menu about it can offer sizes it
-    // takes.** All four or none: three of them are not a set anything can be
-    // worked out from, since a range with no unit is an interval that may hold
-    // no reachable size at all. See `api::graph::period`.
-    //
-    // On the node rather than in a message of its own, because it is a property
-    // of the device in exactly the sense `audio.rate` beside it is, and the
-    // inspector then shows it without being taught anything.
     if let Some(periods) = endpoint.periods {
         props.insert(api::graph::period::DEFAULT, periods.default.to_string());
         props.insert(
@@ -174,19 +113,12 @@ fn describe(
         .into_iter()
         .enumerate()
         .map(|(at, channel)| {
-            // Keyed on the endpoint *and* the channel: two endpoints both
-            // carrying an `FL` are two different ports.
             let id = ids.get(format!("{name}/{channel}"));
 
             let mut props = api::Props::default();
             props.insert("port.name", format!("{prefix}_{channel}"));
             props.insert("audio.channel", channel);
             props.insert("format.dsp", "32 bit float mono audio");
-            // **Which channel of the stream this is, said rather than inferred.**
-            // A position cannot be turned back into an index by name: a mask
-            // that names four positions out of eleven fills channels 0..4, so
-            // `RL` is channel two on a quadraphonic endpoint and channel four on
-            // a 7.1 one. Only the endpoint knows, so the endpoint says.
             props.insert(CHANNEL, at.to_string());
             props.insert(
                 "port.direction",
@@ -223,8 +155,6 @@ impl Ids {
             return id;
         }
 
-        // From one rather than zero, so a zero id anywhere downstream reads as
-        // "unset" rather than as the first endpoint enumerated.
         self.next = self.next.saturating_add(1);
         let id = api::GlobalId::new(self.next);
         self.assigned.insert(key, id);
@@ -265,9 +195,6 @@ impl Publisher {
         for node in self.nodes.values_mut() {
             let granted = node.name().and_then(|name| running.get(name)).copied();
 
-            // Upserting is not free — it takes a lock and notifies every client
-            // watching the patchbay — and a binding pass that reopened nothing
-            // leaves every one of these exactly where it was.
             if !stamp_running(node, granted) {
                 continue;
             }
@@ -321,14 +248,6 @@ impl Publisher {
                 "Publishing an endpoint"
             );
 
-            // A render endpoint is published twice: as the sink audio is played
-            // into, and as a source carrying what was played into it. That
-            // second one is the only way anything on this machine can send
-            // audio to livemix without a driver — see `super`'s note on the
-            // open question, of which this is the first answer.
-            //
-            // A capture endpoint is published once. There is nothing being
-            // played to it to read back.
             let published = match endpoint.flow {
                 Flow::Render => [false, true].as_slice(),
                 Flow::Capture => [false].as_slice(),
@@ -337,12 +256,6 @@ impl Publisher {
             for &loopback in published {
                 let (mut node, described) = describe(endpoint, loopback, &mut self.ids);
 
-                // **What the device is running carries across a republish.**
-                // It was put on the node by the binding pass, and a device
-                // event does not close the stream it is about — so a node
-                // rebuilt without it would take the reading off the page until
-                // the next repatch, and would count as a change on every
-                // republish whether or not the machine had moved.
                 if let Some(was) = self.nodes.get(&node.id) {
                     for key in [api::graph::period::RUNNING, api::graph::period::BUFFER] {
                         if let Some(value) = was.props.get(key) {
@@ -353,10 +266,6 @@ impl Publisher {
 
                 nodes.insert(node.id, node.clone());
 
-                // Nodes before the ports that belong to them, the same order
-                // the PipeWire registry announces them in, so nothing
-                // downstream ever holds a port whose node it has not been told
-                // about.
                 shared.upsert_graph_node(node);
 
                 for port in described {
@@ -366,10 +275,6 @@ impl Publisher {
             }
         }
 
-        // **Ports before the nodes that own them, which is the way in reversed.**
-        // A node withdrawn first would leave its ports behind for as long as this
-        // loop takes, and a port whose node has gone is exactly what everything
-        // downstream is written to assume cannot happen.
         for id in self.ports.keys().filter(|id| !ports.contains_key(id)) {
             shared.remove_graph_port(*id);
         }
@@ -378,10 +283,6 @@ impl Publisher {
             shared.remove_graph_node(*id);
         }
 
-        // Whether the patchbay is any different for the walk, which is what
-        // decides whether the desk has to be patched again: a device event
-        // that changed nothing a rule could see — a property somebody's driver
-        // rewrites on a timer — is not a reason to rebuild the set.
         let moved = nodes != self.nodes || ports != self.ports;
 
         self.nodes = nodes;
@@ -420,10 +321,6 @@ mod tests {
         assert!(stamp_running(&mut node, granted(480, 1440)));
         assert_eq!(node.running_period(), Some(480));
 
-        // **And the buffer with it, which is not the same number.** The period is
-        // how often the device wakes livemix; the buffer is what audio is
-        // actually captured out of or rendered into, and the engine ordinarily
-        // allocates several periods' worth of it.
         assert_eq!(node.buffer_frames(), Some(1440));
 
         assert!(stamp_running(&mut node, None));
@@ -447,12 +344,8 @@ mod tests {
         assert!(!stamp_running(&mut node, granted(480, 1440)));
         assert!(stamp_running(&mut node, granted(960, 2880)));
 
-        // Either number moving is a move: an endpoint reopened at the same
-        // period with a different buffer is a different answer on the page.
         assert!(stamp_running(&mut node, granted(960, 1920)));
 
-        // And an endpoint nothing was ever open on stays untouched rather than
-        // being written with an absence it already has.
         let mut idle = api::GraphNode {
             id: api::GlobalId::new(2),
             props: [("node.name", "{0.0.1.00000000}.{ef01}")]
@@ -507,7 +400,6 @@ mod tests {
 
         assert_eq!(channels(4, stereo), ["AUX0", "AUX1", "AUX2", "AUX3"]);
 
-        // And the other way round: more positions than there are channels.
         let surround = stereo | SPEAKER_FRONT_CENTER | SPEAKER_LOW_FREQUENCY;
         assert_eq!(channels(2, surround), ["FL", "FR"]);
     }
@@ -524,18 +416,14 @@ mod tests {
         let left = ids.get("{0.0.0}.{aaa}/FL".to_owned());
         let microphone = ids.get("{0.0.1}.{bbb}".to_owned());
 
-        // Three distinct objects, three distinct ids.
         assert_ne!(speakers, left);
         assert_ne!(speakers, microphone);
         assert_ne!(left, microphone);
 
-        // And a second pass in a different order still answers the same.
         assert_eq!(ids.get("{0.0.1}.{bbb}".to_owned()), microphone);
         assert_eq!(ids.get("{0.0.0}.{aaa}".to_owned()), speakers);
         assert_eq!(ids.get("{0.0.0}.{aaa}/FL".to_owned()), left);
 
-        // A channel of one endpoint is not a channel of another, even where both
-        // carry the same position.
         assert_ne!(ids.get("{0.0.1}.{bbb}/FL".to_owned()), left);
     }
 
@@ -555,16 +443,10 @@ mod tests {
         for endpoint in Stream::describe_all(&devices).expect("every endpoint described") {
             let (node, ports) = describe(&endpoint, false, &mut ids);
 
-            // A link is written against `node.name`, so it must be the stable
-            // identifier and never the renameable friendly name.
             assert_eq!(node.name(), Some(endpoint.id.as_str()));
             assert_eq!(node.description(), Some(endpoint.name.as_str()));
             assert_eq!(node.backend_kind(), Some(AudioBackendKind::Wasapi));
 
-            // **All four or none**, which is what makes a menu able to trust
-            // them: a range with no unit is an interval that may hold no
-            // reachable size at all. This is the assertion that says the four
-            // keys travel together, on whatever devices this machine has.
             assert_eq!(
                 node.periods().is_some(),
                 endpoint.periods.is_some(),
@@ -599,8 +481,6 @@ mod tests {
                 assert!(port.audio_channel().is_some());
             }
 
-            // Two ports of one node sharing a name would make a rule that
-            // names one of them ambiguous.
             let mut names = ports.iter().filter_map(|p| p.name()).collect::<Vec<_>>();
             names.sort_unstable();
             let total = names.len();

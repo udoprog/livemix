@@ -1,20 +1,4 @@
 //! What a peer offers, as something the patchbay can see.
-//!
-//! A node out there, not a strip on the desk. livemix already models things you
-//! can wire to — [`api::GraphNode`] and [`api::GraphPort`], drawn by the patchbay,
-//! named by a [`api::Rule`], wired by a `graph_links` row — and a peer's offers
-//! are exactly that, so every mechanism already there works unchanged. The
-//! alternative was a row in `ports`: a strip with a fader nothing can move, a
-//! migration, and a routing matrix drawing strips that are not strips.
-//!
-//! It also buys the promise a link has to keep: a rule naming a peer's port
-//! survives that peer going away, for the reason a rule naming an unplugged
-//! interface does — what is stored is the name and not the connection.
-//!
-//! Identifiers are drawn from a range PipeWire cannot reach, the daemon handing
-//! out small sequential numbers and [`REMOTE_BIT`] being the top one. That makes
-//! [`is_remote`] a single check, which is what the link reconciler needs: a rule
-//! may match a peer's port, and that is not something the daemon can wire.
 
 use api::{Direction, GlobalId, GraphNode, GraphPort, Props};
 
@@ -56,13 +40,6 @@ pub(crate) fn node_of(whose: Whose) -> GlobalId {
 
 /// The port one offer is published under.
 pub(crate) fn port_of(whose: Whose, stream: peer::StreamId) -> Option<GlobalId> {
-    // **A stream past sixteen bits is refused rather than folded**, which is
-    // what this used to claim while masking: two streams landing on one
-    // identifier are two ports the patchbay cannot tell apart, and a peer with
-    // sixty-five thousand streams on it is not a thing to paper over. `Engine`
-    // allocates them from one, so this is unreachable by construction and
-    // answered anyway, because "unreachable by construction" is a claim about
-    // code that changes.
     if stream.get() >= (1 << STREAM_BITS) {
         return None;
     }
@@ -96,17 +73,9 @@ pub(crate) fn publish(
 ) -> (GraphNode, Vec<GraphPort>) {
     let mut props = Props::default();
 
-    // What a rule matches on. `node.name` is the stable one — a link's own
-    // number, which survives the peer being renamed — and the description is
-    // what a person reads. The same split every PipeWire node has.
-    // **Stable across reconnections**, because a rule names this: it is what
-    // the far machine *is* rather than which socket it happens to be on. The
-    // description is what a person reads and may be renamed under them.
     props.insert("node.name".to_owned(), format!("peer.{}", whose.0));
     props.insert("node.description".to_owned(), peer_name.to_owned());
 
-    // So a rule can be written against *peers* rather than against one peer,
-    // which is what somebody wiring a rack of them wants.
     props.insert("peer".to_owned(), "true".to_owned());
 
     let node = GraphNode {
@@ -114,20 +83,12 @@ pub(crate) fn publish(
         props,
     };
 
-    // **A stream with no identifier is left out rather than drawn.** There is
-    // one only if the numbering ran past what an identifier can hold, which
-    // cannot happen from here — and a port drawn under somebody else's number
-    // would be two ports the patchbay cannot tell apart, which is worse than a
-    // port that is missing.
     let ports = offers
         .iter()
         .filter_map(|offer| {
             let mut props = Props::default();
             props.insert("port.name".to_owned(), offer.name.clone());
 
-            // The same spelling a real port carries, because everything that
-            // asks what a port carries asks this — `GraphPort::is_midi`, the
-            // patchbay's filter, and the matrix that will not cross the two.
             props.insert(
                 "format.dsp".to_owned(),
                 match offer.midi {
@@ -139,12 +100,6 @@ pub(crate) fn publish(
             Some(GraphPort {
                 id: port_of(whose, offer.stream)?,
                 node: node.id,
-                // **Turned around on the way in.** What the far end *sends*
-                // arrives here as something to take from, which is an output —
-                // the same way round a capture device's port is. What it
-                // *accepts* is somewhere to send to, which is an input. Drawn
-                // from the reader's side, because that is the side doing the
-                // wiring.
                 direction: match offer.accepts {
                     true => Direction::Input,
                     false => Direction::Output,
@@ -177,7 +132,6 @@ mod tests {
             port_of(whose, StreamId::new(1)).expect("an identifier")
         ));
 
-        // What the daemon actually hands out: small, sequential.
         for id in [0u32, 1, 33, 1_000, 1 << 30] {
             assert!(!is_remote(GlobalId::new(id)), "{id} read as a peer's");
         }
@@ -198,7 +152,6 @@ mod tests {
         assert!(!belongs_to(node_of(two), one));
         assert!(!belongs_to(port(two), one));
 
-        // And nothing of the daemon's belongs to anybody.
         assert!(!belongs_to(GlobalId::new(33), one));
     }
 
@@ -218,7 +171,6 @@ mod tests {
             port_of(after, StreamId::new(1))
         );
 
-        // And two machines are two boxes, whichever links they arrived on.
         let other = Whose::of(Some(api::MachineId::new(0x2c)), LinkId::next());
         assert_ne!(node_of(before), node_of(other));
     }
@@ -235,7 +187,6 @@ mod tests {
         assert!(port_of(whose, StreamId::new(0xffff)).is_some());
         assert!(port_of(whose, StreamId::new(0x1_0000)).is_none());
 
-        // The one that used to collide.
         assert_ne!(
             port_of(whose, StreamId::new(1)),
             port_of(whose, StreamId::new(0x1_0001))
@@ -278,8 +229,6 @@ mod tests {
             assert_eq!(port.direction, api::Direction::Output);
         }
 
-        // And what each carries is spelled the way every other port spells it,
-        // because everything that asks reads that one property.
         assert!(ports[0].is_midi());
         assert!(!ports[1].is_midi());
     }

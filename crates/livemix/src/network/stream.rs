@@ -1,23 +1,4 @@
 //! One run of signal across a link, and what a gap in it means.
-//!
-//! # A counter, not a clock
-//!
-//! Two machines' clocks disagree, and a link that reasoned about *when* a
-//! message was sent would be reasoning about that disagreement. So what a frame
-//! carries is how many runs have gone before it, which answers the only question
-//! a receiver can act on: was anything lost, and how much.
-//!
-//! # What is done about a gap
-//!
-//! Nothing, and that is deliberate. The messages are gone and cannot be invented
-//! — a note-on that did not arrive is not something to synthesize, because the
-//! note-off that follows it *will* arrive and would then stop a note nothing
-//! started. What a gap gets is a count, which is what says a link is losing
-//! signal rather than that a desk is behaving strangely.
-//!
-//! The exception is what the panic is for: a gap on a MIDI stream may have taken
-//! a note-off with it, and the honest answer to "something was lost and it might
-//! have been the thing that stops a note" is a button somebody presses.
 
 use peer::StreamId;
 
@@ -37,10 +18,6 @@ impl Arriving {
             return false;
         }
 
-        // Everything between them never arrived. Counted rather than waited for:
-        // this is not a reassembly buffer, and a run held back for a
-        // predecessor that is never coming is a link that stops instead of one
-        // that loses a message.
         self.lost += seq - self.last - 1;
         self.last = seq;
         true
@@ -158,7 +135,6 @@ mod tests {
         assert!(arriving.take(2));
         assert_eq!(arriving.take_faults(), (0, 0));
 
-        // Three and four never came.
         assert!(arriving.take(5));
         assert_eq!(arriving.take_faults(), (2, 0));
         assert_eq!(arriving.take_faults(), (0, 0), "it counted them twice");
@@ -171,8 +147,6 @@ mod tests {
     fn a_late_run_is_refused_rather_than_reordered() {
         let mut arriving = Arriving::default();
 
-        // Consecutive, so that what is counted below is lateness alone and not
-        // a gap this test is not about.
         assert!(arriving.take(1));
         assert!(arriving.take(2));
 
@@ -181,7 +155,6 @@ mod tests {
 
         assert_eq!(arriving.take_faults(), (0, 2));
 
-        // And the stream carries on from where it had got to.
         assert!(arriving.take(3));
         assert_eq!(arriving.take_faults(), (0, 0));
     }
@@ -194,7 +167,6 @@ mod tests {
         assert!(arriving.take(4));
         assert_eq!(arriving.take_faults(), (3, 0));
 
-        // And a stream whose first run is its first run has lost nothing.
         let mut arriving = Arriving::default();
 
         assert!(arriving.take(1));

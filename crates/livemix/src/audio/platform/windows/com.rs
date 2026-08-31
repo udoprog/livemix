@@ -24,11 +24,6 @@ pub(super) struct Object<V> {
 
 /// A vtable whose first three slots are `IUnknown`'s, which is every vtable
 /// there is.
-///
-/// # Safety
-///
-/// An implementor must be `#[repr(C)]` and must begin with an [`IUnknown_Vtbl`]
-/// field. Everything below reaches `Release` through that assumption.
 pub(super) unsafe trait Vtbl: Sized + 'static {
     /// The interface this table belongs to, which is what `CoCreateInstance` and
     /// `IMMDevice::activate` ask for by name.
@@ -44,13 +39,6 @@ pub(super) struct Ptr<V: Vtbl> {
 
 impl<V: Vtbl> Ptr<V> {
     /// Adopt a pointer a COM call just handed back.
-    ///
-    /// # Safety
-    ///
-    /// `raw` must point at an object implementing `V`, with a reference already
-    /// counted for this value to take over. A call that returned success has
-    /// done exactly that; one that failed has not, and its output pointer must
-    /// not be passed here.
     pub(super) unsafe fn from_raw(raw: *mut c_void) -> Result<Self> {
         let Some(raw) = NonNull::new(raw.cast::<Object<V>>()) else {
             bail!("COM call succeeded but handed back nothing");
@@ -62,8 +50,6 @@ impl<V: Vtbl> Ptr<V> {
     /// The table of functions this object is reached through.
     #[inline]
     pub(super) fn vtbl(&self) -> &V {
-        // SAFETY: A live COM object points at a vtable for as long as anything
-        // holds a reference to it, which is this value's whole lifetime.
         unsafe { &*self.raw.as_ref().vtbl }
     }
 
@@ -81,7 +67,6 @@ impl<V: Vtbl> Clone for Ptr<V> {
     /// Which is also why this is written out rather than derived — a derived
     /// `Clone` would copy the pointer and nothing else.
     fn clone(&self) -> Self {
-        // SAFETY: A live object, since this value holds a reference to it.
         unsafe {
             (self.vtbl().unknown().AddRef)(self.as_raw());
         }
@@ -92,8 +77,6 @@ impl<V: Vtbl> Clone for Ptr<V> {
 
 impl<V: Vtbl> Drop for Ptr<V> {
     fn drop(&mut self) {
-        // SAFETY: One reference was counted for this value, and this is where it
-        // is given back.
         unsafe {
             (self.vtbl().unknown().Release)(self.as_raw());
         }
@@ -121,7 +104,6 @@ macro_rules! interface {
             )*
         }
 
-        // SAFETY: `#[repr(C)]` beginning with `IUnknown_Vtbl`, as the trait requires.
         unsafe impl Vtbl for $name {
             const IID: GUID = GUID::from_u128($iid);
 
@@ -289,9 +271,6 @@ interface! {
 pub(super) fn create<V: Vtbl>(clsid: &GUID, context: CLSCTX) -> Result<Ptr<V>> {
     let mut raw = ptr::null_mut();
 
-    // SAFETY: `V::IID` names the interface `V` describes, so the pointer handed
-    // back is one `Ptr<V>` may adopt. Nothing is being aggregated, hence the
-    // null outer object.
     unsafe {
         ok(CoCreateInstance(
             clsid,
@@ -309,8 +288,6 @@ pub(super) fn create<V: Vtbl>(clsid: &GUID, context: CLSCTX) -> Result<Ptr<V>> {
 pub(super) fn activate<V: Vtbl>(device: &Ptr<IMMDevice>, context: CLSCTX) -> Result<Ptr<V>> {
     let mut raw = ptr::null_mut();
 
-    // SAFETY: As `create`; no activation parameters are wanted, which is what
-    // the null means.
     unsafe {
         ok((device.vtbl().activate)(
             device.as_raw(),
@@ -328,8 +305,6 @@ pub(super) fn activate<V: Vtbl>(device: &Ptr<IMMDevice>, context: CLSCTX) -> Res
 pub(super) fn cast<W: Vtbl, V: Vtbl>(object: &Ptr<V>) -> Result<Ptr<W>> {
     let mut raw = ptr::null_mut();
 
-    // SAFETY: A live object, since `object` holds a reference to it, and
-    // `W::IID` names the interface `W` describes.
     unsafe {
         ok((object.vtbl().unknown().QueryInterface)(
             object.as_raw(),
@@ -346,9 +321,6 @@ pub(super) fn cast<W: Vtbl, V: Vtbl>(object: &Ptr<V>) -> Result<Ptr<W>> {
 pub(super) fn service<V: Vtbl>(client: &Ptr<IAudioClient>) -> Result<Ptr<V>> {
     let mut raw = ptr::null_mut();
 
-    // SAFETY: As `activate`. `GetService` before `Initialize` answers
-    // `AUDCLNT_E_NOT_INITIALIZED` rather than misbehaving, so the ordering is
-    // the caller's to get right and not a safety condition.
     unsafe {
         ok((client.vtbl().get_service)(
             client.as_raw(),
@@ -397,13 +369,11 @@ mod tests {
 
         assert!(invalidated(&gone));
 
-        // Any other refusal is a fault and stays one.
         let refused = ok(AUDCLNT_E_UNSUPPORTED_FORMAT).unwrap_err();
         let refused = anyhow::Error::from(refused).context("opening an endpoint");
 
         assert!(!invalidated(&refused));
 
-        // And so is an error that never came from COM at all.
         assert!(!invalidated(&anyhow!("a wait failed")));
     }
 }

@@ -130,13 +130,6 @@ impl SoloBus {
                 math::scale(&mut c.buffer, self.dim);
             }
 
-            // The cue is always stereo, whatever was fed into it, so a mono
-            // monitor is folding a width the cue chose rather than one the
-            // signal has. Summing there would hand back a mono strip, spread
-            // across both sides on the way in, at twice the level it was
-            // soloed at, a gain the cue invented in passing. Averaging is what
-            // makes a round trip through the cue's own width inaudible, and it
-            // is the ordinary mono downmix for a source that really is stereo.
             let sources = (0..self.scratch.len)
                 .filter(|&s| delivery.get(s, d))
                 .count();
@@ -145,8 +138,6 @@ impl SoloBus {
                 continue;
             }
 
-            // Cue trim rides along with that fold, so the cue is scaled once on
-            // its way out rather than at every point it was fed.
             let gain = self.level / sources as f32;
 
             for s in (0..self.scratch.len).filter(|&s| delivery.get(s, d)) {

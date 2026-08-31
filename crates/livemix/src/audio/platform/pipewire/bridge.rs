@@ -4,8 +4,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
-// `client::PortId` (a pipewire buffer/port index) and the api port identifier
-// share the bare `PortId` name, so the api one is aliased here.
 use api::{ChainHost, PortId as ApiPortId};
 use client::{ClientNodeId, Direction, PortId, Stats, Stream};
 use protocol::prop;
@@ -93,11 +91,6 @@ impl Bridge {
             graph: GraphLinkReconciler::default(),
             sequence_scratch: super::transport::SequenceScratch::new(),
             sequence_events: super::transport::SequenceEvents::default(),
-            // Counts only: livemix reports health through its own window
-            // counters, so identifying each peer would hash on the audio thread
-            // for nobody to read — unless the scheduling diagnostic is on, which
-            // is the one case where *which* peer refused a wakeup is the whole
-            // answer. See `AudioBackend::run`.
             stats: if tracing::enabled!(target: "livemix::schedule", tracing::Level::DEBUG) {
                 Stats::with_capacity(super::POLL_EVENTS)
             } else {
@@ -109,8 +102,6 @@ impl Bridge {
             feeds: Vec::new(),
             taps: Vec::new(),
             engine,
-            // Set, so a desk that came up with rules already naming a peer gets
-            // its feeds without waiting for somebody to touch one.
             feeds_dirty: true,
             feedback: control::Feedback::default(),
             to_device: HashMap::new(),
@@ -137,9 +128,6 @@ impl Bridge {
             }
         }
 
-        // The seam `control` sits behind is the transport index, so everything
-        // handed across it speaks the model's direction rather than the
-        // daemon's.
         fn client_direction(direction: Direction) -> api::Direction {
             match direction {
                 Direction::Input => api::Direction::Input,
@@ -153,15 +141,8 @@ impl Bridge {
 
         let mut node_changed = false;
 
-        // **The arms below are the ones that answer to the graph.** A bus, a
-        // route, a plugin, a DCA are no question about PipeWire and are answered
-        // by the shared pass before an event reaches the match; the coalesced
-        // tail every pass ends with is its too. See
-        // `audio::control::Reconcile`.
         let mut pass = control::Reconcile::begin(mixer, client);
 
-        // Where a change came from is only of interest to the sockets, which use
-        // it to recognise their own work. The backend applies everything.
         while let Some((_, ev)) = client.next() {
             tracing::trace!(?ev, "Processing client event");
 
@@ -179,20 +160,6 @@ impl Bridge {
                 continue;
             };
 
-            // **A keyed value the *graph* reads is a port update.** Most of them
-            // are how a strip is drawn — its colour, its order, whether the
-            // desktop is offered it — and the graph never sees one; that is why
-            // the arm below says it is not interested. Three are not like that.
-            // `Device` decides whether the port stands in the graph as a node of
-            // its own *at all*, and `Name` and `Channel` are what that node and
-            // its ports are called. Left with the rest, pressing the switch did
-            // nothing until the next launch, and renaming a device left the old
-            // name in every desktop's device list.
-            //
-            // Translated rather than given an arm of its own, because what has
-            // to happen is exactly what a port update does: the pass below is
-            // the one thing that builds a port into the graph, and the switch is
-            // the one edit in it that is not incremental.
             let ev = match ev {
                 ClientEvent::PortConfigChanged(id, key)
                     if matches!(
@@ -211,41 +178,24 @@ impl Bridge {
 
             match ev {
                 ClientEvent::PortUpdated(id) => {
-                    // A port's channels are what a rule's own end resolves
-                    // through, so a port that gained or lost one has moved every
-                    // feed onto it. See `feeds`.
                     self.feeds_dirty = true;
 
                     let shared = client.shared();
                     let ports = shared.shared_ports();
 
                     let Some(p) = ports.get(id) else {
-                        // Port has already been removed.
                         continue;
                     };
 
-                    // Pin the advertised format to the current graph clock rate
-                    // so sources at other rates are resampled to it, rather
-                    // than linked through and starving livemix. Falls back to
-                    // the default until the first cycle establishes the real
-                    // rate.
                     let rate = if mixer.graph_rate != 0 {
                         mixer.graph_rate
                     } else {
                         WANTED_DEFAULT_RATE
                     };
 
-                    // A freshly seen port should adopt its gain immediately; an
-                    // update to an existing port should ramp to it.
                     let is_new = !self.to_port.contains_key(&id);
 
                     let direction = api_direction(p.direction);
-                    // One PipeWire port per channel, and a MIDI port has one
-                    // whatever its layout says: the fan-out below is how a
-                    // stereo strip becomes a front-left/front-right pair, and a
-                    // sequence has no sides to split into. `add_port` already
-                    // holds a MIDI port at mono, so this agrees with the model
-                    // rather than correcting it.
                     let wanted = if p.signal.is_midi() {
                         1
                     } else {
@@ -262,12 +212,6 @@ impl Bridge {
                         },
                     };
 
-                    // **Standing in the graph as a device is something added
-                    // beside a port, never something done to it.** The livemix
-                    // node's own ports are built below whether or not this strip
-                    // is also a device, so the transport index the whole mixer is
-                    // keyed on never moves and the switch is an ordinary,
-                    // incremental edit like every other in this pass.
                     if mapping.device.is_some() != p.device {
                         if let Some(device) = mapping.device.take() {
                             self.drop_device(device, stream)?;
@@ -281,9 +225,6 @@ impl Bridge {
                     let mut host_changed = false;
                     let node = stream.node_mut(node_id)?;
 
-                    // Narrowing (stereo -> mono) drops trailing channels. The
-                    // first channel is never removed, so the slot the routing
-                    // matrices are keyed on survives a layout change.
                     while mapping.channels.len() > wanted {
                         let channel = mapping.channels.len() - 1;
 
@@ -305,8 +246,6 @@ impl Bridge {
                         }
                     }
 
-                    // Widening (mono -> stereo), or a brand new port, adds the
-                    // PipeWire ports the layout is missing.
                     while mapping.channels.len() < wanted {
                         host_changed = true;
 
@@ -317,9 +256,6 @@ impl Bridge {
                         mapping.channels.push(port.id);
                     }
 
-                    // Name and channel-map every backing port. A stereo port
-                    // presents itself to the graph as a front left/right pair
-                    // so peers auto-connect it as one stereo device.
                     for (channel, &local) in mapping.channels.iter().enumerate() {
                         let (name, audio_channel) =
                             channel_props(&p.name, p.channel, p.kind, p.signal, channel);
@@ -333,8 +269,6 @@ impl Bridge {
                             host_changed = true;
                         }
 
-                        // A MIDI port publishes no `audio.channel`; see
-                        // `channel_props`.
                         if let Some(audio_channel) = audio_channel
                             && port.props.insert(prop::AUDIO_CHANNEL, audio_channel)
                         {
@@ -342,29 +276,10 @@ impl Bridge {
                         }
                     }
 
-                    // The livemix node is stated once at the end of the pass,
-                    // since every event in this loop can touch it.
                     node_changed |= host_changed;
 
-                    // **And the rules are asked again.**
-                    //
-                    // A rule's own end is resolved through `strip_endpoint`,
-                    // which answers for a *channel of this port* — so a port
-                    // that just widened has an end that did not exist a moment
-                    // ago, and one that narrowed has lost one. Neither is a
-                    // graph event and neither touches the desired set, so
-                    // nothing else here dirties the reconciler: a stereo port
-                    // taken to mono and back came up with its second channel
-                    // unwired, holding a rule that named exactly what it should
-                    // have been wired to. Whether it *is* wired is the
-                    // reconciler's answer, and this is what asks for it.
-                    //
-                    // Coalesced like every other reason to reconcile, so an edit
-                    // that touches a dozen ports still costs one pass.
                     self.graph.dirty = true;
 
-                    // And the device beside it, which is a node of its own with
-                    // its own two sets of ports to keep in step.
                     if let Some(index) = mapping.device {
                         if let Some(device) = self.device_mut(index) {
                             device.control = Some(p.control.clone());
@@ -372,22 +287,12 @@ impl Bridge {
 
                         self.sync_device_ports(index, p, rate, wanted, stream)?;
 
-                        // Both stated here as well as when the node is made,
-                        // because a width that changed is a different
-                        // `channelVolumes` and a different layout, and a strip
-                        // made a device while its fader was down is one the
-                        // desktop would otherwise draw at unity. The format goes
-                        // first: without it there is no device for a volume to
-                        // be on.
                         self.publish_device_format(index, stream, rate, wanted)?;
                         self.publish_device_props(index, stream, p.state)?;
                     }
 
                     let slot = mapping.slot;
 
-                    // The transport index of each channel, which is the whole of
-                    // what this backend contributes to the reconcile below; see
-                    // `crate::audio::control`.
                     let indices = (0..mapping.channels.len())
                         .map(|channel| mapping.index(channel))
                         .collect::<Vec<_>>();
@@ -406,22 +311,6 @@ impl Bridge {
 
                     self.to_port.insert(id, mapping);
 
-                    // **A port that has changed width has different channels to
-                    // link.** A rule names a port *and a channel*, so widening
-                    // one from mono back to stereo brings a channel back that
-                    // rules were already written for — and nothing else would
-                    // ever ask them again. The rules were kept, which is what
-                    // makes changing a topology and changing it back
-                    // non-destructive; this is what makes it take effect.
-                    //
-                    // Narrowing needs it just as much, from the other end: the
-                    // links for a channel that has gone have to come down, and
-                    // the reconcile is what takes them down.
-                    //
-                    // Set unconditionally rather than only on a change of width.
-                    // The reconcile is a comparison against what is already
-                    // there, so a pass that finds nothing to do costs a walk of
-                    // the desired links and touches nothing.
                     self.graph.dirty = true;
 
                     pass.attach(ChainHost::Port { id });
@@ -446,9 +335,6 @@ impl Bridge {
                         }
                     }
 
-                    // The livemix node's own ports, which is where a strip's
-                    // channels live whether or not it also stands as a device.
-                    // A device's own ports go with the node itself, below.
                     {
                         let node = stream.node_mut(node_id)?;
 
@@ -468,28 +354,13 @@ impl Bridge {
 
                     control::remove_port(mixer, slot, client_direction(direction));
                 }
-                // The wanted quantum is the one application setting the graph
-                // cares about. Enforcement is re-evaluated rather than applied:
-                // the setting may just as well have been switched off.
                 ClientEvent::ConfigChanged(key) if key == api::GraphConfig::KEY => {
                     enforce_quantum(client, stream)?;
                 }
-                // Where a soloed strip is tapped, what happens to everything
-                // else, and how loud the cue is, is read by the shared pass on
-                // its way out, so the process path finds it already decided.
                 ClientEvent::ConfigChanged(_)
                 | ClientEvent::ConfigRemoved(_)
-                | ClientEvent::SessionSettingRemoved(..) => { /* not interested */ }
-                // **Both in the same pass, quantum first.** Each write re-drives
-                // every driver in the graph, so doing them a pass apart would be
-                // two re-drives for one press with a moment in between where half
-                // of what was asked for is in force. Quantum first because it is
-                // the one a listener notices — a rate change re-negotiates
-                // formats anyway.
+                | ClientEvent::SessionSettingRemoved(..) => {}
                 ClientEvent::ForceQuantum { quantum, rate } => {
-                    // Not `&&`: both have to be attempted, and short-circuiting
-                    // would make the rate depend on the quantum's answer for no
-                    // reason. They refuse for the same one cause anyway.
                     let wrote_quantum = stream.force_graph_quantum(quantum)?;
                     let wrote_rate = stream.force_graph_rate(rate)?;
 
@@ -501,30 +372,19 @@ impl Bridge {
                         );
                     }
                 }
-                // A name and a colour are how a port or a bus is drawn, not how
-                // it is mixed. The one keyed value the graph does care about is
-                // a port's channel, which reaches it through `PortUpdated`.
-                ClientEvent::PortConfigChanged(..) => { /* not interested */ }
-                ClientEvent::BusConfigChanged(..) => { /* not interested */ }
-                ClientEvent::DcaConfigChanged(..) => { /* not interested */ }
-                ClientEvent::DcasReordered => { /* not interested */ }
-                // A session is a way of looking at the mixer. Nothing about one
-                // reaches the graph.
+                ClientEvent::PortConfigChanged(..) => {}
+                ClientEvent::BusConfigChanged(..) => {}
+                ClientEvent::DcaConfigChanged(..) => {}
+                ClientEvent::DcasReordered => {}
                 ClientEvent::SessionUpdated(..)
                 | ClientEvent::SessionConfigChanged(..)
                 | ClientEvent::SessionRemoved(..)
                 | ClientEvent::SessionSettingChanged(..)
                 | ClientEvent::SessionPresenceChanged
-                | ClientEvent::JoinSession(..) => { /* not interested */ }
-                // **Armed here, said by the cycle.** Nothing on this thread can
-                // write into a destination's messages: what a cycle publishes is
-                // cleared at the top of it, so a panic pushed from between two
-                // cycles would be swept away before either. So it is a flag the
-                // next cycle reads and clears, which also makes two presses in
-                // one cycle one panic — which is what they are.
+                | ClientEvent::JoinSession(..) => {}
                 ClientEvent::MidiPanic => mixer.arm_midi_panic(),
-                ClientEvent::PortsReordered => { /* not interested */ }
-                ClientEvent::BusesReordered => { /* not interested */ }
+                ClientEvent::PortsReordered => {}
+                ClientEvent::BusesReordered => {}
                 ClientEvent::GraphLinkUpdated(_, id) => {
                     let shared = client.shared();
                     let graph_links = shared.graph_links().lock();
@@ -549,7 +409,6 @@ impl Bridge {
                     self.graph.desired.remove(&id);
                     self.feeds_dirty = true;
 
-                    // Tear down every fanned-out link for this desired link.
                     if let Some(links) = self.graph.created.remove(&id) {
                         for live in links.into_values() {
                             self.graph.by_object.remove(&live.object);
@@ -559,15 +418,6 @@ impl Bridge {
 
                     self.graph.dirty = true;
                 }
-                // **The same tear-down without the removal**, which is the whole
-                // of what asking for a rule again means: the desired link stays
-                // exactly as it is, and what goes is this backend's belief about
-                // what it already wired for it. The next pass then asks the
-                // daemon for every one of them afresh.
-                //
-                // This is what deleting a rule and writing it out again used to
-                // be the only way to do, and why that was the workaround for a
-                // link the daemon had refused: nothing else clears `created`.
                 ClientEvent::GraphLinkReapplied(id) => {
                     if let Some(links) = self.graph.created.remove(&id) {
                         for live in links.into_values() {
@@ -579,12 +429,6 @@ impl Bridge {
                     self.graph.dirty = true;
                     self.feeds_dirty = true;
                 }
-                // Produced by this backend from the graph model, so the echo is
-                // ignored — **except for the ones that were never this
-                // backend's**. A peer's ports are published by the network and
-                // are exactly what a stored rule matches to become a feed, so
-                // they arrive here as news. Told apart by the identifier, which
-                // is what putting the link in it bought; see `network::remote`.
                 ClientEvent::GraphNodeUpdated(node) => {
                     self.feeds_dirty |= crate::network::is_remote(node.id);
                 }
@@ -594,36 +438,16 @@ impl Bridge {
                 ClientEvent::GraphNodeRemoved(id) | ClientEvent::GraphPortRemoved(id) => {
                     self.feeds_dirty |= crate::network::is_remote(id);
                 }
-                ClientEvent::ForeignLinksChanged => {
-                    // Produced by this backend from the graph model; ignore the
-                    // echo.
-                }
-                // Which strip a track taps, and where on it, is what decides
-                // which points this cycle captures from and injects into — but
-                // no flag is set for it. The set is restated after the loop on
-                // every pass regardless, because the things that move it are not
-                // all track events; see `refresh_tracks`.
-                ClientEvent::TrackUpdated(_) | ClientEvent::TrackRemoved(_) => {
-                    /* restated below */
-                }
-                // A take is a file on disk and a place on the timeline. Neither
-                // is something the graph knows about: what the audio thread
-                // reads and writes are the ring buffers `crate::tracks` fills
-                // and drains, and which takes those are made of is settled
-                // there. A lane's order is a fact about the window.
+                ClientEvent::ForeignLinksChanged => {}
+                ClientEvent::TrackUpdated(_) | ClientEvent::TrackRemoved(_) => {}
                 ClientEvent::SnippetUpdated(_)
                 | ClientEvent::SnippetRemoved(..)
                 | ClientEvent::HistoryChanged
                 | ClientEvent::RecordingUpdated(_)
                 | ClientEvent::RecordingRemoved(_)
                 | ClientEvent::TrackConfigChanged(..)
-                | ClientEvent::TracksReordered => { /* not interested */ }
-                // Whether the tape is rolling is polled from its own lock-free
-                // cell every cycle, exactly as every fader is, so the event is
-                // only how the *other* clients hear about it.
-                ClientEvent::TransportChanged => { /* not interested */ }
-                // Everything not listed is the shared pass's, and never reaches
-                // here: a bus, a route, a plugin, a DCA.
+                | ClientEvent::TracksReordered => {}
+                ClientEvent::TransportChanged => {}
                 _ => {}
             }
         }
@@ -636,8 +460,6 @@ impl Bridge {
 
         pass.finish(mixer, client, &mut self.dcas, &mut self.tracks, &strips);
 
-        // After the strips, because a control port is one of them: the ears
-        // can only name ports the pass above has stood up.
         self.reconcile_ears(client, mixer);
 
         if node_changed {
@@ -646,10 +468,6 @@ impl Bridge {
 
         self.reconcile_graph(client, node_id, stream)?;
 
-        // After the graph, because it reads what that pass published and because
-        // the two are the same question asked of two snapshots: what a rule
-        // names out in the daemon's graph is wired there, and what it names on a
-        // peer is wired here. See `feeds`.
         self.reconcile_feeds(client);
 
         Ok(())
@@ -701,7 +519,6 @@ mod tests {
         assert_eq!(plain[1], Some(PortIndex::new(9)));
         assert_eq!(mapping.index(2), None);
 
-        // The switch names a device beside the port; it does not move it.
         mapping.device = Some(0);
 
         assert_eq!([mapping.index(0), mapping.index(1)], plain);

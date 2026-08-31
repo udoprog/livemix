@@ -61,8 +61,6 @@ impl Transport for PipeWire<'_, '_> {
         let clock = self.node.clock()?;
 
         Some(Clock {
-            // In PipeWire the clock rate is a fraction of seconds per sample,
-            // so its denominator is the rate in Hz.
             rate: clock.rate.denom,
             duration: clock.duration as usize,
             cycle: clock.cycle,
@@ -108,8 +106,6 @@ impl Transport for PipeWire<'_, '_> {
 
             visit(PortIndex::new(port.id.index() as u32), &mut deliveries);
 
-            // Release whatever the visitor was last handed, plus anything it
-            // did not bother to walk to.
             deliveries.release();
 
             if let Some(e) = deliveries.error {
@@ -117,13 +113,6 @@ impl Transport for PipeWire<'_, '_> {
             }
         }
 
-        // And the streams a link is feeding in, which are ports of this desk
-        // like any other: a remote source is a `Delivery` and nothing below this
-        // knows where it came from. See `network::Feed`.
-        //
-        // A quiet link costs the emptiness check and nothing else — which is
-        // most wakeups, since the ordinary state of a MIDI port is that nobody
-        // has pressed anything.
         for (port, feed) in self.feeds.iter_mut() {
             if feed.is_empty() {
                 continue;
@@ -133,9 +122,6 @@ impl Transport for PipeWire<'_, '_> {
             visit(*port, &mut deliveries);
         }
 
-        // A port standing as a device of its own needs nothing here. Its node
-        // is linked to this one like any other peer, so whatever it handed over
-        // arrived through the port above with everything else.
         Ok(())
     }
 
@@ -170,10 +156,6 @@ impl Transport for PipeWire<'_, '_> {
             Err(_) => return Err(Acquire::Unnegotiated),
         };
 
-        // The first block, asked for rather than indexed: how many a buffer has is
-        // read off the wire in `use_buffers`, so a peer announcing none is a `[0]`
-        // that panics the audio thread. The region is a capacity rather than a
-        // length; the mixer decides what a short one means.
         let Some(data) = ob.buffer().datas.first() else {
             return Err(Acquire::Unnegotiated);
         };
@@ -198,8 +180,6 @@ impl Transport for PipeWire<'_, '_> {
             None => return 0,
         };
 
-        // Asked for rather than indexed; see `acquire`. Nothing written is
-        // nothing published, which is what a zero already means here.
         let Some(data) = ob.buffer().datas.first() else {
             return 0;
         };
@@ -210,8 +190,6 @@ impl Transport for PipeWire<'_, '_> {
 
         let len = region.len().min(samples.len());
 
-        // SAFETY: The region is at least `len` samples long, and it is distinct
-        // memory from the mixer's accumulator being copied out of.
         unsafe {
             ptr::copy_nonoverlapping(samples.as_ptr(), region.as_mut_ptr().cast::<f32>(), len);
         }
@@ -223,11 +201,6 @@ impl Transport for PipeWire<'_, '_> {
             flags: ChunkFlags::NONE,
         });
 
-        // **And out to whatever link this port feeds**, which is what went into
-        // the buffer and not what the mixer offered: the two differ when the
-        // buffer is shorter than the block, and a link fed the longer of them
-        // would be carrying audio this desk did not play. The sequence path
-        // above says the same thing about messages.
         for (tapped, tap) in self.taps.iter_mut() {
             if *tapped == port && tap.is_audio() {
                 tap.send_block(&samples[..len]);
@@ -247,7 +220,6 @@ impl Transport for PipeWire<'_, '_> {
             None => return Published::default(),
         };
 
-        // Asked for rather than indexed; see `acquire`.
         let Some(data) = ob.buffer().datas.first() else {
             return Published::default();
         };
@@ -256,39 +228,18 @@ impl Transport for PipeWire<'_, '_> {
             return Published::default();
         };
 
-        // **Built beside the buffer and then copied in.** The pod crate writes
-        // through a `Writer`, and its two are a fixed inline array and one that
-        // allocates — neither of which is a mapped region whose size is only
-        // known at runtime. So the sequence is assembled in the scratch this
-        // transport carries and copied across, which costs one pass over a few
-        // kilobytes and keeps the audio thread out of the allocator.
         let scratch = &mut *self.sequence_scratch;
         scratch.clear();
 
         let mut published = 0usize;
         let mut unsendable = false;
 
-        // **Built to what the region will take, not to what the scratch will
-        // hold.** The peer negotiates its own buffer, so it can be smaller than
-        // livemix advertised room for. A run that overflows it is rebuilt with
-        // the head alone — the largest prefix that is certainly a whole message
-        // — so the channel keeps moving instead of stalling on a run that will
-        // never fit whole. One message a cycle is slow; a channel that never
-        // publishes again is not slow, it is stopped.
-        //
-        // If the head alone overflows the region, no cycle will ever carry it
-        // and saying so is the point: carried silently it blocks every message
-        // behind it for the life of the process, with nothing counted.
         for limit in [usize::MAX, 1] {
             scratch.clear();
             published = 0;
 
             let mut builder = pod::Builder::new(&mut *scratch);
 
-            // A message that does not fit ends the run rather than being skipped
-            // over: what follows it is *later*, and publishing a later message
-            // while holding an earlier one back would reorder the stream.
-            // `Events::commit` carries exactly the tail this stops at.
             let result = builder.as_mut().write_sequence(|seq| {
                 for event in events.iter().take(limit) {
                     if seq
@@ -308,8 +259,6 @@ impl Transport for PipeWire<'_, '_> {
             });
 
             if result.is_err() {
-                // Not even an empty sequence fit the scratch. Nothing published,
-                // everything carried, which is what a zero says.
                 return Published::default();
             }
 
@@ -317,8 +266,6 @@ impl Transport for PipeWire<'_, '_> {
                 break;
             }
 
-            // The head by itself is what just overflowed, so there is no
-            // smaller run to try.
             if limit == 1 {
                 unsendable = published > 0;
                 published = 0;
@@ -340,8 +287,6 @@ impl Transport for PipeWire<'_, '_> {
 
         let bytes = scratch.as_bytes();
 
-        // SAFETY: The region is at least `bytes.len()` long, and it is the
-        // buffer's own memory rather than the scratch being copied out of.
         unsafe {
             ptr::copy_nonoverlapping(
                 bytes.as_ptr(),
@@ -353,20 +298,10 @@ impl Transport for PipeWire<'_, '_> {
         data.write_chunk(ffi::Chunk {
             size: u32::try_from(bytes.len()).unwrap_or(u32::MAX),
             offset: 0,
-            // One byte, matching what the port advertised: a sequence is a run
-            // of bytes rather than an array of fixed-width frames. See
-            // `format::add_port_params`.
             stride: 1,
             flags: ChunkFlags::NONE,
         });
 
-        // **And out to whatever link this port feeds**, which is exactly what
-        // went into the buffer and no more: a message the port could not fit is
-        // carried to the next cycle and published then, so a tap that took the
-        // whole of what the mixer offered would send it twice.
-        //
-        // After the two ways out above, for the same reason: nothing published
-        // is nothing sent.
         for (tapped, tap) in self.taps.iter_mut() {
             if *tapped != port {
                 continue;
@@ -389,13 +324,6 @@ impl Transport for PipeWire<'_, '_> {
             return;
         };
 
-        // Dropped rather than handed over, which is what `PortOutputBuffer`'s
-        // `Drop` already means: the buffer returns to the pool and the mix's IO
-        // area is left exactly as the last real publish left it. Leaving the
-        // area alone is the point -- a peer that has not read the previous
-        // block keeps pointing at it, and one that has keeps its `NEED_DATA`,
-        // where a publish of nothing would have overwritten either answer with
-        // a `HAVE_DATA` naming a sequence carrying no messages.
         if let Some(Taken::Node(ob, _)) = slot.take() {
             drop(ob);
         }
@@ -432,23 +360,12 @@ impl SequenceEvents {
         };
 
         while !sequence.is_empty() {
-            // **A malformed sequence ends the run rather than the cycle.** It is
-            // a peer writing nonsense into a buffer, and there is nothing livemix
-            // can do about that and everything it can do about the other forty
-            // channels — where the audio path's `error` funnel would take the
-            // audio thread down for the life of the process.
             let Ok(control) = sequence.control() else {
                 return;
             };
 
             let (offset, kind) = (control.offset(), control.ty());
 
-            // Every control livemix carries is `spa_pod_bytes`, whatever kind of
-            // message it holds: raw MIDI, UMP and OSC are all bytes, and so is
-            // anything added later. One that is not is stepped over rather than
-            // passed on — a `Properties` control is an object rather than a
-            // message, and handing its bytes on as one would be nonsense on the
-            // wire.
             let Ok(data) = control.value().read_unsized::<[u8]>() else {
                 continue;
             };
@@ -464,8 +381,6 @@ impl EventSource for SequenceEvents {
             sink(event);
         }
 
-        // Offered once, exactly as a block is: a second call to the same source
-        // hands nothing over.
         self.events.begin();
     }
 }
@@ -474,16 +389,12 @@ impl PipeWireDeliveries<'_> {
     /// Hand back the buffer currently lent out, if any.
     pub(super) fn release(&mut self) {
         if let Some((ib, _)) = self.current.take() {
-            // SAFETY: The reader is done with this block, it has either asked
-            // for the next one or finished the port.
             unsafe {
                 ib.need_data();
             }
         }
 
-        // Whichever of the two this port lends; it is only ever one of them.
         if let Some((ib, _)) = self.current_events.take() {
-            // SAFETY: As above; the reader has finished with this sequence.
             unsafe {
                 ib.need_data();
             }
@@ -505,18 +416,10 @@ impl Deliveries for PipeWireDeliveries<'_> {
 
         let mix = self.mixes.next()?;
 
-        // A mix whose buffers have not arrived yet has nothing behind it, and
-        // asking it for a block is the one call that answers `NoBufferForMix` --
-        // an error, which on this path ends the audio thread for the life of the
-        // process over a link that had simply not finished being set up.
         if !mix.is_negotiated() {
             return Some(Delivery::Inactive);
         }
 
-        // A source that has not handed over its buffer by the time this
-        // cycle runs cannot be waited for: the block is due now. Whether that is
-        // a fault depends on whether it has ever delivered one -- see
-        // `PortMixInner::delivered`.
         if !mix.have_data(self.cycle) {
             return Some(if mix.has_delivered() {
                 Delivery::Missed
@@ -533,16 +436,11 @@ impl Deliveries for PipeWireDeliveries<'_> {
             }
         };
 
-        // Asked for rather than indexed; see `PipeWire::acquire`. A buffer with
-        // no block is a peer that announced none, which is the error funnel this
-        // path already has rather than a panicked audio thread.
         let Some(data) = ib.buffer().datas.first() else {
             self.error = Some(anyhow!("An input buffer with no data block"));
             return None;
         };
 
-        // SAFETY: This is an input buffer the producer has handed over, so
-        // its region is initialized.
         let Some(region) = (unsafe { data.valid_region() }) else {
             self.error = Some(anyhow!("No valid memory region"));
             return None;
@@ -557,8 +455,6 @@ impl Deliveries for PipeWireDeliveries<'_> {
                 }
             };
 
-            // Held for the reason the audio region is: the slice below borrows
-            // the descriptor rather than the mapping.
             let (_, region) = self.current_events.insert((ib, region));
 
             self.sequence.fill(region.as_slice());
@@ -573,11 +469,6 @@ impl Deliveries for PipeWireDeliveries<'_> {
             }
         };
 
-        // Stored before the slice is taken, so what the reader gets borrows
-        // from `self` and lives until the next call to `release`. An empty chunk
-        // is handed on as the block it is rather than filtered here: what a
-        // block of no samples *means* is the mixer's rule, and it has to be the
-        // same one whichever transport delivered it.
         let (_, region) = self.current.insert((ib, region));
         Some(Delivery::Block(region.as_slice()))
     }
@@ -597,21 +488,10 @@ impl Deliveries for RemoteDeliveries<'_> {
     fn next(&mut self) -> Option<Delivery<'_>> {
         let feed = self.feed.take()?;
 
-        // **What it carries was settled when it was offered**, so this is a read
-        // rather than a decision: a stream of samples is a block like any other
-        // source hands over, and a stream of events is a sequence. Nothing below
-        // this can tell either of them from one that came off a cable.
         if !feed.is_audio() {
             return Some(Delivery::Events(feed));
         }
 
-        // **A stream that is starting and one that is failing are told apart**,
-        // and the two variants below are what they are for: a link that has not
-        // delivered its first block has dropped nothing, and counting that as an
-        // xrun would paint a fault across the desk's health window every time a
-        // peer is wired. One that *has* delivered and now has nothing is an
-        // underrun, which is what drift looks like from this end — see
-        // `network::feed`.
         let started = feed.started();
 
         match feed.block() {
@@ -676,7 +556,6 @@ mod tests {
             kind: MIDI,
             data: &[0xb0, 7, 64],
         });
-        // A kind livemix does not read, carried through untouched.
         events.push(Event {
             offset: 48,
             kind: 4,
@@ -698,19 +577,16 @@ mod tests {
     fn an_odd_length_message_is_not_padded_on_the_way_back() {
         let mut events = Events::default();
 
-        // One byte: a MIDI clock tick.
         events.push(Event {
             offset: 0,
             kind: MIDI,
             data: &[0xf8],
         });
-        // Two: a program change.
         events.push(Event {
             offset: 1,
             kind: MIDI,
             data: &[0xc0, 5],
         });
-        // Five, which is past the word and into the next hole.
         events.push(Event {
             offset: 2,
             kind: MIDI,

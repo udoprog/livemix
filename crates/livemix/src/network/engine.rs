@@ -1,13 +1,4 @@
 //! What livemix reads from the network and writes to it.
-//!
-//! The mixer reads from this and does not run inside it: a cycle sees a port with
-//! something to deliver, and nothing in the mixer learns the word "peer". See
-//! this module's parent for why that is the seam.
-//!
-//! What is here is the stream table — which runs of signal a link is carrying,
-//! which way, and the handover each is read through. A frame arriving on a stream
-//! nobody has claimed is deliberately answered with nothing: the two ends may not
-//! agree about what is offered yet.
 
 use std::collections::HashMap;
 
@@ -152,9 +143,6 @@ impl Engine {
     pub(crate) fn stream_at(&self, id: api::GlobalId) -> Option<Stream> {
         let held = self.whose.lock().clone();
 
-        // A link that has not said whose it is falls back to being its own, for
-        // the reason `Whose::of` gives: it is what a machine with no name of its
-        // own gets, and it keeps this answerable rather than absent.
         let at = |key: &Stream| {
             let whose = held
                 .get(&key.link)
@@ -176,10 +164,6 @@ impl Engine {
 
     /// Give one back, for a port that is no longer wired to it.
     pub(crate) fn release(&self, key: Stream, rx: Receiver) {
-        // Only where the stream is still one this link carries. A rule untied at
-        // the same moment the peer withdrew the offer has nothing to give back
-        // to, and putting it in `claimed` would leave an entry `close` has
-        // already been past.
         if !self.inbound.lock().contains_key(&key) {
             return;
         }
@@ -221,11 +205,6 @@ impl Engine {
         self.tokens.lock().retain(|_, held| *held != link);
         self.seen.lock().remove(&link);
 
-        // Whatever this link's feeds had skipped and nobody had asked about
-        // yet. A conversation that ends takes its faults with it: the link that
-        // would have reported them is gone, a new one is a new `LinkId` and
-        // counts from nothing, and an entry left here is one nothing will ever
-        // read again. See `Engine::skipped`.
         self.skipped.lock().remove(&link);
     }
 
@@ -244,12 +223,6 @@ impl Engine {
         let mut outbound = self.outbound.lock();
 
         for offer in &offers.offers {
-            // An offer this end cannot take is refused: there is no resampler on this
-            // path, and a block of forty-eight thousand played at forty-four is the
-            // same audio a semitone flat. A rate of zero is a desk whose graph has
-            // not started, and the far end restates whole. The block is the same
-            // question asked about time: two graphs at one rate and different quanta
-            // is an ordinary way to be set up.
             if !offer.midi && (offer.rate != rate || offer.frames != frames) {
                 tracing::debug!(
                     rate = offer.rate,
@@ -261,16 +234,12 @@ impl Engine {
                 continue;
             }
 
-            // Their numbering, because they made the offer. See `Offered`.
             let key = Stream {
                 link,
                 offered: Offered::There,
                 stream: offer.stream,
             };
 
-            // Which table an offer opens is which way it points, so one read the wrong
-            // way is a handover nothing writes to. Left alone where it is already
-            // open, or a restatement naming the same streams would drop a chord.
             self.frames.lock().insert(key, offer.frames);
 
             match offer.accepts {
@@ -308,9 +277,6 @@ impl Engine {
             });
         }
 
-        // And what this link used to offer and no longer does — only what they
-        // offered, this end's own streams being none of its business. What was
-        // taken, not what was offered: an offer refused for its rate has no stream.
         let named = |stream: &Stream| {
             stream.link != link
                 || stream.offered != Offered::There
@@ -332,18 +298,12 @@ impl Engine {
 
         let Some(entry) = inbound.get_mut(&Stream {
             link,
-            // Turned around: what the sender calls its own is this end's
-            // "theirs". See `Offered::heard`.
             offered: Offered::heard(frame.mine),
             stream: frame.stream,
         }) else {
             return;
         };
 
-        // **Nothing is held, so nothing is copied.** With no depth there is no
-        // reordering to do, and a run handed straight out of the socket's own
-        // buffer into the handover costs no allocation at all — which is the
-        // default, and therefore the path worth not spending anything on.
         if depth == 0 {
             if entry.arriving.take(frame.seq) {
                 entry.tx.send_run(frame.messages);
@@ -352,11 +312,6 @@ impl Engine {
             return;
         }
 
-        // **Ordered before it is counted.** A run that took the long way round
-        // arrived fine, so what `Arriving` should see is the order the network
-        // would have delivered had it taken one way — otherwise every reorder is
-        // counted as a run lost and a run late, which is two faults for
-        // something that was neither. See `network::jitter`.
         let mut ready = Vec::new();
         entry
             .jitter
@@ -372,9 +327,6 @@ impl Engine {
     /// Say that something has been put in for a link to send.
     pub(crate) fn ring(&self) {
         for bell in self.bells.lock().values() {
-            // A permit rather than a shout: a link that is busy right now finds
-            // it waiting when it comes back, which is what makes this
-            // impossible to miss rather than merely unlikely to be.
             bell.notify_one();
         }
     }
@@ -401,14 +353,9 @@ impl Engine {
             faults.lost += lost;
             faults.late += late;
 
-            // The handover's own count, which is a different fault from either:
-            // these arrived and this machine had nowhere to put them. See
-            // `api::PeerFaults::dropped`.
             faults.dropped += u64::from(entry.tx.take_dropped());
         }
 
-        // And what the audio thread threw away catching up, which is the same
-        // fault from the other side of the handover; see `Engine::skipped`.
         if let Some(skipped) = self.skipped.lock().remove(&link) {
             faults.dropped += skipped;
         }
@@ -577,20 +524,12 @@ impl Engine {
         name: &str,
         offers: &peer::Offers<'_>,
     ) {
-        // **Whose these are, remembered before anything is published under it.**
-        // Everything that turns an identifier back into a stream reads this, and
-        // a link whose machine was not recorded would publish ports nothing
-        // could resolve.
         let whose = super::remote::Whose::of(machine, link);
         self.whose.lock().insert(link, whose);
 
-        // What this desk is clocked at, which is what an audio offer has to
-        // agree with — both halves of it; see `Engine::offered`.
         let shown = self.offered(link, shared.graph_clock_rate(), offers);
         let (node, ports) = super::remote::publish(whose, name, &shown);
 
-        // The node first, because a port names one: a patchbay handed a port
-        // whose node it has never heard of has half of something to draw.
         let live = ports.iter().map(|port| port.id).collect::<Vec<_>>();
         shared.upsert_graph_node(node);
 
@@ -598,8 +537,6 @@ impl Engine {
             shared.upsert_graph_port(port);
         }
 
-        // And what this link used to offer and no longer does. By the identifier
-        // rather than by a table, which is what putting the link in it bought.
         let stale = shared
             .graph_ports()
             .lock()
@@ -616,15 +553,10 @@ impl Engine {
     /// Take down everything a link had in the patchbay, and everything it was
     /// carrying.
     pub(crate) fn withdraw(&self, shared: &crate::shared::SharedState<'_>, link: LinkId) {
-        // Read before `close`, which forgets it: what is being taken down is
-        // published under the machine, and the link is only how this end knows
-        // which machine that was.
         let whose = self.whose.lock().get(&link).copied();
         self.close(link);
 
         let Some(whose) = whose else {
-            // A link that never heard an offer published nothing, so there is
-            // nothing to take down.
             return;
         };
 
@@ -700,19 +632,12 @@ mod tests {
             );
         };
 
-        // Nothing lost yet, and a link that is carrying perfectly says so with
-        // a count of nothing rather than with nothing at all.
         carried(link, one, 1);
         assert_eq!(engine.faults(link), api::PeerFaults::default());
 
-        // Two never arrived on the first stream, and one on the second: three
-        // runs lost on one link, which is the number a person is shown.
         carried(link, one, 4);
         carried(link, two, 2);
 
-        // And one that arrived after something later had already played, which
-        // is counted apart because the answer to it is a jitter buffer and not
-        // a look at the wire.
         carried(link, one, 3);
 
         assert_eq!(
@@ -730,7 +655,6 @@ mod tests {
             "the same lost runs were counted twice"
         );
 
-        // The link next door kept its own, and neither took the other's.
         carried(other, one, 9);
 
         assert_eq!(
@@ -744,8 +668,6 @@ mod tests {
 
         assert_eq!(engine.faults(link), api::PeerFaults::default());
 
-        // What was actually played, which is every run that was not late: the
-        // counting is beside the signal and does not stand in front of it.
         assert_eq!(drained(&mut rx).len(), 2);
     }
 
@@ -758,13 +680,8 @@ mod tests {
         let link = LinkId::next();
         let stream = StreamId::new(1);
 
-        // Held rather than dropped, because dropping the reader is what closes
-        // the handover; what this is about is a reader that is there and not
-        // reading.
         let _rx = engine.open_inbound(theirs(link, stream));
 
-        // Enough to fill whatever the handover holds and go on past it. Nothing
-        // drains, so the ring backs up and the rest have nowhere to go.
         for seq in 1..=4096 {
             engine.carried(
                 link,
@@ -799,9 +716,6 @@ mod tests {
         let link = LinkId::next();
         let stream = StreamId::new(4);
 
-        // Something in every per-link table this engine keeps. A stream the far
-        // end offered, so `inbound`, `claimed` and `frames` fill; and one of
-        // this end's own that sends, so `outbound`, `writing` and `own` do.
         engine.offered(
             link,
             CLOCK,
@@ -828,8 +742,6 @@ mod tests {
             0,
         );
 
-        // Put in directly, because what sets it takes a whole `SharedState` and
-        // what this test is about is the field rather than the road to it.
         engine
             .whose
             .lock()
@@ -840,8 +752,6 @@ mod tests {
         engine.skipped(link, 3);
         let _bell = engine.bell(link);
 
-        // Held, so that a table which is emptied only because its last reader
-        // went is not mistaken for one `close` cleared.
         let _rx = engine.claim(theirs(link, stream));
 
         assert!(
@@ -873,12 +783,9 @@ mod tests {
         let link = LinkId::next();
         let other = LinkId::next();
 
-        // Nothing yet, and a desk that is keeping up says nothing rather than
-        // saying zero.
         engine.skipped(link, 0);
         assert_eq!(engine.faults(link), api::PeerFaults::default());
 
-        // Two feeds on one link, each having caught up once.
         engine.skipped(link, 3);
         engine.skipped(link, 2);
         engine.skipped(other, 7);
@@ -899,7 +806,6 @@ mod tests {
             "the same skipped blocks were counted twice"
         );
 
-        // The other link kept its own the whole time.
         assert_eq!(engine.faults(other).dropped, 7);
     }
 
@@ -928,9 +834,6 @@ mod tests {
             );
         };
 
-        // With no depth, which is what every link has until somebody asks: the
-        // late one is older than what has played and is dropped, because
-        // sounding it now would be a note in the wrong place.
         carried(1, 60);
         carried(3, 64);
         carried(2, 62);
@@ -941,7 +844,6 @@ mod tests {
             "a run arrived out of order and was played out of order"
         );
 
-        // And with room to wait, the same three arrive as a chord in order.
         engine.set_jitter(4);
 
         let link = LinkId::next();
@@ -986,7 +888,6 @@ mod tests {
 
         let mut rx = engine.open_inbound(theirs(link, stream));
 
-        // The second never comes, so the third waits.
         engine.carried(
             link,
             &peer::Frame {
@@ -1011,8 +912,6 @@ mod tests {
 
         engine.close(link);
 
-        // The note-off, which is exactly the message that must not be thrown
-        // away: what it leaves behind is a note nobody stops.
         assert_eq!(drained(&mut rx), [vec![0x80, 60, 0]]);
     }
 
@@ -1025,7 +924,6 @@ mod tests {
         let link = LinkId::next();
         let three = StreamId::new(3);
 
-        // What they offered, on three: something they send.
         engine.offered(
             link,
             CLOCK,
@@ -1041,7 +939,6 @@ mod tests {
             },
         );
 
-        // And what this end offered, on three as well: somewhere they can send.
         let ours = Stream {
             link,
             offered: Offered::Here,
@@ -1051,7 +948,6 @@ mod tests {
         let mut mine = engine.open_inbound(ours);
         let mut theirs = engine.claim(theirs(link, three)).expect("their stream");
 
-        // A run they said was *theirs* goes down the pipe they offered...
         engine.carried(
             link,
             &peer::Frame {
@@ -1062,7 +958,6 @@ mod tests {
             },
         );
 
-        // ...and one they said was not goes down the one this end offered.
         engine.carried(
             link,
             &peer::Frame {
@@ -1121,9 +1016,6 @@ mod tests {
         assert_eq!(shown.len(), 2, "an offer at another rate was drawn");
         assert!(shown.iter().all(|shown| shown.name != "at theirs"));
 
-        // **And the block, which is the same question about time rather than
-        // about pitch.** Two graphs at one rate and different quanta is an
-        // ordinary way to be set up, so this is a refusal that will happen.
         let shown = engine.offered(
             LinkId::next(),
             CLOCK,
@@ -1141,11 +1033,8 @@ mod tests {
 
         assert!(shown.is_empty(), "an offer at another block size was drawn");
 
-        // And nothing was opened for it: a stream held for a port nobody drew is
-        // one waiting for signal that will never be wired to anything.
         assert!(engine.claim(theirs(link, StreamId::new(3))).is_none());
 
-        // A sequence has no rate, so it is never the one refused.
         assert!(engine.claim(theirs(link, StreamId::new(1))).is_some());
     }
 
@@ -1181,23 +1070,18 @@ mod tests {
             panic!("nothing to claim at the port it was published as");
         };
 
-        // And once: two readers would each get half the messages.
         assert!(
             engine
                 .claim(engine.stream_at(at).expect("a published stream"))
                 .is_none()
         );
 
-        // What arrives on the link comes out of the end that was claimed, which
-        // is the whole of what a claim is for.
         engine.carried(
             link,
             &peer::Frame {
                 stream: StreamId::new(4),
                 mine: true,
                 seq: 1,
-                // Length-prefixed, which is what a run is on the wire and in
-                // the handover alike; see `network::messages`.
                 messages: &[3, 0, 0x90, 60, 100],
             },
         );
@@ -1293,9 +1177,6 @@ mod tests {
         let far = LinkId::next();
         let stream = StreamId::new(7);
 
-        // The sender offered it, so its own table holds it under `Here` and the
-        // receiver's under `There` — the two names for the one pipe, which is
-        // exactly what the flag on the frame carries between them.
         let mut tx = sender.open_outbound(Stream {
             link: far,
             offered: Offered::Here,
@@ -1330,7 +1211,6 @@ mod tests {
 
         assert_eq!(drained(&mut rx), [vec![0x90, 60, 100], vec![0x80, 60, 0]]);
 
-        // And a quiet wakeup says nothing at all.
         sender.outgoing(far, &mut runs);
         assert_eq!(runs.iter().count(), 0);
     }
@@ -1379,10 +1259,8 @@ mod tests {
             .expect("stream one was offered");
         assert!(engine.claim(theirs(link, two)).is_some());
 
-        // One reader, because two would each get half the messages.
         assert!(engine.claim(theirs(link, one)).is_none());
 
-        // What arrives on a stream that is open reaches its reader.
         engine.carried(
             link,
             &peer::Frame {
@@ -1395,9 +1273,6 @@ mod tests {
 
         assert_eq!(drained(&mut first), [vec![0x90, 60, 100]]);
 
-        // Restated without the second: the first is left exactly as it was —
-        // re-opening it would throw away whatever is waiting — and the second is
-        // gone.
         engine.offered(
             link,
             CLOCK,
@@ -1498,8 +1373,6 @@ mod tests {
         assert_eq!(state.graph_nodes().lock().len(), 1);
         assert_eq!(state.graph_ports().lock().len(), 2);
 
-        // Restated without one: that port goes and the other stays, because a
-        // restatement is the whole list.
         engine.offered_from(
             &state,
             link,
@@ -1519,7 +1392,6 @@ mod tests {
 
         assert_eq!(state.graph_ports().lock().len(), 1);
 
-        // And the link going takes the rest with it, node and all.
         engine.withdraw(&state, link);
 
         assert!(state.graph_ports().lock().is_empty());
@@ -1543,12 +1415,10 @@ mod tests {
 
         engine.close(far);
 
-        // Nothing is offered for sending any more...
         let mut runs = super::Runs::default();
         engine.outgoing(far, &mut runs);
         assert_eq!(runs.iter().count(), 0);
 
-        // ...and nothing arriving reaches a handover that is no longer claimed.
         engine.carried(
             far,
             &peer::Frame {

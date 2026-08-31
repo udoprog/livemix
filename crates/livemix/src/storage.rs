@@ -1,23 +1,5 @@
 //! Where livemix's files live, as something that can be answered more than one
 //! way.
-//!
-//! Everything here is about recordings: a take's audio and the summary beside it.
-//! The database is the database's own, and a desktop entry is a fact about the
-//! desktop.
-//!
-//! The browser suite runs a livemix per test, and one that writes takes writes them
-//! somewhere: a directory to make, one to remove, and a killed run leaving both
-//! behind. None of that is what the suite is testing.
-//!
-//! Four operations, deliberately: open, create, list, remove. Reading and writing a
-//! file whole are provided on top of those handles rather than asked of a backend,
-//! and encoding WAV, folding a summary and reaping unnamed files stay in `tracks`
-//! and run the same either way. An abstraction offering `read_wav` would be one
-//! where the two backends could disagree about what a WAV is.
-//!
-//! A [`Handle`] is `Read + Write + Seek` whichever backend made it, because that is
-//! what `hound` asks of a WAV. Buffering is the caller's, as it was when this was a
-//! `File`.
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -45,12 +27,6 @@ pub trait Storage: Send + Sync + 'static {
     fn remove(&self, path: &Path) -> io::Result<()>;
 
     /// Move `from` to `to`, making any directories `to` needs on the way.
-    ///
-    /// **What the reaping pass does instead of removing.** A take's audio is
-    /// never unlinked by livemix: it is moved aside and a note left saying why,
-    /// so that audio going missing is a thing somebody can read about
-    /// afterwards rather than a thing they have to reproduce. See
-    /// [`crate::tracks::retired`].
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
 
     /// Read the whole of `path`.
@@ -84,8 +60,6 @@ impl Storage for Disk {
             std::fs::create_dir_all(parent)?;
         }
 
-        // Read as well as written, because a [`Handle`] is both and `hound`
-        // reads back what it has written when it patches a header.
         Ok(Box::new(
             std::fs::OpenOptions::new()
                 .read(true)
@@ -149,10 +123,6 @@ impl Storage for Memory {
     fn create(&self, path: &Path) -> io::Result<Box<dyn Handle>> {
         let mut files = self.files.lock().unwrap_or_else(|e| e.into_inner());
 
-        // Truncated rather than replaced, so a handle somebody already holds
-        // goes on naming the same file — which is what truncating a real one
-        // does, and is the difference between a stale reader seeing an empty
-        // file and seeing a file nobody can find.
         let bytes = files.entry(path.to_owned()).or_default().clone();
         bytes.lock().unwrap_or_else(|e| e.into_inner()).clear();
 
@@ -240,10 +210,6 @@ impl Write for MemoryFile {
             ));
         };
 
-        // **A write past the end fills the gap with zeroes**, which is what a
-        // real file does for a seek past its end followed by a write. `hound`
-        // does not do it, but a backend that refused would be a backend the
-        // caller has to know about.
         if at > bytes.len() {
             bytes.resize(at, 0);
         }
@@ -312,7 +278,6 @@ mod tests {
         reader.read_to_end(&mut seen).expect("a read");
         assert_eq!(seen, b"first");
 
-        // The reader stays where it was and sees what arrives after it.
         writer.write_all(b" and second").expect("a write");
         writer.flush().expect("a flush");
 
@@ -351,8 +316,6 @@ mod tests {
 
         assert_eq!(listed, [PathBuf::from("/takes/one.wav")]);
 
-        // And a directory nothing was ever written to is empty rather than an
-        // error: a mixer that has never recorded has nothing to tidy.
         assert!(
             memory
                 .list(Path::new("/nowhere"))

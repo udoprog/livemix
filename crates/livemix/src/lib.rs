@@ -1,9 +1,3 @@
-// On a target with no backend that can mix, the engine is driven from exactly one
-// place — the audio backend's cycle — so a target whose backend has none reports
-// every function in it as dead. Named against Linux rather than a feature because
-// the PipeWire backend is the one that drives a cycle today; this goes when the
-// WASAPI backend drives one.
-
 #[cfg(feature = "bundle")]
 mod bundle;
 
@@ -14,8 +8,6 @@ pub(crate) use audio::{
     AudioBackend, audio_backend_is_compiled, audio_backend_statuses, preferred_audio_backend,
 };
 
-// Both of these are the machine rather than the mixer, and live in `system`
-// beside everything else livemix asks the machine for.
 pub(crate) use system::Wake;
 
 mod audio_math;
@@ -38,20 +30,12 @@ mod tracks;
 /// processing. This matches PipeWire's default `clock.quantum-limit`.
 pub(crate) const MAX_BLOCK_FRAMES: usize = 8192;
 
-// A quantum livemix asks the graph for is clamped against the wire contract's
-// copy of this limit, so the two must agree: clamping to a larger value would
-// let a cycle arrive with a block no buffer here was provisioned for.
 const _: () = assert!(MAX_BLOCK_FRAMES == api::GraphConfig::MAX_QUANTUM as usize);
 
 pub(crate) mod web;
 
-// The socket another livemix arrives on, kept apart from `web` for the reason
-// its protocol is kept apart from `api`: what a browser can reach and what a
-// peer can reach are two surfaces, and they should not grow into one.
 mod peer;
 
-// What livemix reads from the network and writes to it, which is a component the
-// mixer reads from rather than a backend it runs inside.
 mod network;
 
 mod shared;

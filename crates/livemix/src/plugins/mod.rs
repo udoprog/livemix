@@ -83,10 +83,6 @@ where
         self.target = target;
 
         if !self.configured {
-            // A plugin that has processed nothing has no signal for its
-            // parameters to be continuous with, so the first ask is taken
-            // rather than glided to. Gliding from whatever `Default` left
-            // behind would put a fade on the front of the first block.
             self.applied = target;
             self.configured = true;
         }

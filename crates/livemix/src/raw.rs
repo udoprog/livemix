@@ -23,9 +23,6 @@ pub(crate) fn entries(
         RawTarget::Session => {
             let session_id = session?;
 
-            // The session's own name and colours, which live on the session
-            // rather than in the settings map beside them and land in the same
-            // table; see `db::session_config_ops`.
             let sessions = state.sessions().lock();
             let s = sessions.get(&session_id)?;
 
@@ -55,10 +52,6 @@ pub(crate) fn entries(
 
             drop(ports);
 
-            // A port's rules are `port_config` rows too — `graph-link[0x1f]`,
-            // one whole `api::GraphLinkConfig` each — so they belong in the same
-            // list rather than in a view of their own. This is the one place a
-            // keyed value is a tree, which is what a JSON payload buys.
             for (&link_id, link) in state.graph_links().lock().iter() {
                 if link.port != id {
                     continue;
@@ -134,9 +127,6 @@ pub(crate) fn entries(
             let plugins = state.plugins().lock();
             let plugin = plugins.get(&host)?.iter().find(|p| p.id == id)?;
 
-            // Where it stands in its chain, and then every parameter it has
-            // stored. The two share one table and are told apart by being in
-            // `PLUGIN_ROW`; see the schema for why they cannot collide.
             for field in ConfigField::PLUGIN_ROW {
                 if let Some(value) = db::plugin_value(plugin, field) {
                     push(&mut out, field.key(), value);
@@ -179,10 +169,6 @@ pub(crate) fn entries(
         }
     }
 
-    // In key order, which is the order the rows are read down. Sorted here
-    // rather than by each arm: half of these come out of a `HashMap` and the
-    // rest out of a fixed list, and a table whose rows move about between two
-    // answers is one nobody can read.
     out.sort_by_key(|entry| entry.key);
     Some(out)
 }

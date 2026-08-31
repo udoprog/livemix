@@ -1,20 +1,4 @@
 //! Two mixers, in one process, joined by a real socket.
-//!
-//! Everything under `network` is tested by handing one end's output to the other
-//! end's input directly, which says nothing about ordering — and the conversation
-//! (greet, offer, restate, carry, withdraw, reconnect) is where the ordering is.
-//! The one bug this feature shipped with was of that kind: the dialling end
-//! registered its listeners after the greeting, so the far end's first
-//! restatement was a race, and every piece was correct.
-//!
-//! The browser suite runs its servers `without_audio`, so there is no signal to
-//! put into a port. This is the same two machines with the mixer left out, which
-//! is what lets it reach in and say what the engine holds.
-//!
-//! Real here: the axum router, the `/peer` route, the websocket, the greeting,
-//! the key, the protocol crate, both engines, and the link task with its own
-//! reconnection. Not real: the audio thread — what a cycle would write into a
-//! handover is written by the test instead.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -72,9 +56,6 @@ impl Machine {
         let config = crate::config::Config::new();
         let shared = Shared::from_config(&config).context("standing up shared state")?;
 
-        // The same call the application makes at startup, and for the same
-        // reason: a machine with no key refuses everybody, so a test that
-        // skipped this would be testing the refusal.
         shared.shared().ensure_peer_key();
 
         let key = shared
@@ -86,10 +67,6 @@ impl Machine {
         let engine = Arc::new(Engine::default());
         let (closing, closed) = tokio::sync::watch::channel(false);
 
-        // Standing in for `network::taking`, which this harness does not run: it
-        // binds its own socket, so this is where the port it picked is
-        // published. Made before the router because both ends of a link read
-        // it — this one to answer with, and to say when it moves.
         let offer = tokio::sync::watch::Sender::new(None);
 
         let router = Router::new().route(
@@ -108,10 +85,6 @@ impl Machine {
 
         let address = listener.local_addr().context("reading the bound address")?;
 
-        // With the connection info, since `/peer` reads where a caller is reaching
-        // it from and that is the only address datagrams are sent to. Told not to
-        // wait, as the server is. Inlined rather than behind a helper, whose
-        // `impl Listener` would lose the concrete wrapper the route needs.
         let listener = listener.tap_io(|stream| {
             let _ = stream.set_nodelay(true);
         });
@@ -281,9 +254,6 @@ impl Machine {
             state.set_config(api::PeerConfig::KEY, payload);
         }
 
-        // Published as well as stored, because a link offers what is *bound*
-        // rather than what is written down. In the application these are two
-        // steps taken by `network::taking`; here the harness is both.
         let _ = self.offer.send_replace(port);
     }
 
@@ -392,11 +362,6 @@ impl Machine {
             name: None,
         };
 
-        // **Stored as well as dialled.** The row is not decoration: where a link
-        // stands is reported against the peers this machine is *configured*
-        // with, so a link dialled without one is a link nothing can be asked
-        // about. It is also what the supervisor would have read to start this
-        // task at all.
         if let Some(payload) = peer.encode() {
             self.shared
                 .shared()
@@ -425,8 +390,6 @@ pub(crate) struct Link {
 
 impl Drop for Link {
     fn drop(&mut self) {
-        // What a row being deleted does: the task goes, and the socket it was
-        // holding open goes with it.
         self.task.abort();
     }
 }
@@ -473,11 +436,6 @@ pub(crate) async fn crossing(
         let sent = tokio::time::Instant::now();
         assert!(tx.send(&[0xb0, 7, (at % 128) as u8]));
 
-        // **Rung, because a cycle rings.** There is no audio thread here, so the
-        // test stands in for one — and it has to stand in for all of it: a
-        // handover written into without the bell being rung is a run that waits
-        // for the backstop, which is what this measures and would otherwise
-        // measure by accident.
         engine.ring();
 
         let mut arrived = false;
@@ -511,9 +469,6 @@ pub(crate) async fn crossing(
 pub(crate) async fn until(what: &str, mut f: impl FnMut() -> bool) {
     let deadline = tokio::time::Instant::now() + PATIENCE;
 
-    // Yield before sleeping, or the measurement is quantised by tokio's timer,
-    // which rounds up to about a millisecond. A few hundred turns covers anything
-    // this is timing; after that it is waiting for something slow.
     for _ in 0..50_000 {
         if f() {
             return;
@@ -589,10 +544,6 @@ mod tests {
     async fn two_machines_greet() {
         let joined = Joined::start().await.expect("two machines");
 
-        // Each learned what the other *is*, which is what anything stored
-        // against the far machine is keyed by — and the end that answered has no
-        // row for the end that dialled, so the greeting is the only place it
-        // could have come from.
         assert!(joined.dialling.machine().is_some());
         assert!(joined.answering.machine().is_some());
         assert_ne!(joined.dialling.machine(), joined.answering.machine());
@@ -606,12 +557,8 @@ mod tests {
     async fn a_run_crosses_a_real_socket() {
         let joined = Joined::start().await.expect("two machines");
 
-        // Something to offer. A port on the desk is the whole gesture: an offer
-        // is one of this desk's own ports, so nothing else has to be said.
         let name = joined.dialling.add_midi_port(api::Direction::Output);
 
-        // The offer goes out on the link's own clock rather than when the port
-        // appears, so both ends are waited for.
         let mine = {
             let machine = &joined.dialling;
             let name = name.clone();
@@ -631,10 +578,6 @@ mod tests {
         let ours = joined.dialling.offered_as(&name).expect("an offer");
         let far = joined.answering.heard_as(&name).expect("what was heard");
 
-        // **The two ends name the same pipe differently and that is correct.**
-        // Each numbers what it offers, so the receiving end holds it under
-        // "theirs" — and reading the two as one number is the failure the flag
-        // on every frame exists to prevent.
         assert_eq!(ours.offered, crate::network::Offered::Here);
         assert_eq!(far.offered, crate::network::Offered::There);
         assert_eq!(ours.stream, far.stream);
@@ -672,8 +615,6 @@ mod tests {
     async fn a_run_crosses_the_other_way() {
         let joined = Joined::start().await.expect("two machines");
 
-        // Offered by the end that *answered*, which is the end with no row for
-        // the machine it is talking to and the end that can only broadcast.
         let name = joined.answering.add_midi_port(api::Direction::Output);
 
         let mine = {
@@ -726,7 +667,6 @@ mod tests {
         let answering = super::Machine::start().await.expect("a machine");
         let dialling = super::Machine::start().await.expect("a machine");
 
-        // Before anybody has dialled, which is the whole point.
         let name = answering.add_midi_port(api::Direction::Output);
 
         let link = dialling.join(&answering);
@@ -739,8 +679,6 @@ mod tests {
 
         until("the first restatement to be heard", heard).await;
 
-        // And it is the port that was there before the link, drawn as something
-        // to take from: what the far end sends arrives as a source.
         let state = dialling.shared.shared();
         let ports = state.graph_ports().lock();
 
@@ -773,7 +711,6 @@ mod tests {
         until("the offer to be heard", heard).await;
         let before = dialling.heard_as(&name).expect("what was heard");
 
-        // Something waiting to go when the far end disappears.
         let ours = answering.offered_as(&name).expect("an offer");
         let mut tx = answering.engine.write(ours).expect("somewhere to write");
 
@@ -784,8 +721,6 @@ mod tests {
         })
         .await;
 
-        // Played into a handover whose conversation has ended. It goes nowhere,
-        // and the point is that it goes nowhere *later* as well.
         assert!(tx.send(&[0x90, 60, 100]));
 
         answering
@@ -798,8 +733,6 @@ mod tests {
         })
         .await;
 
-        // The offer is made again, and it is a *different* stream: the far end
-        // numbers from one on a socket it has never spoken on.
         until("the offer to be heard again", {
             let dialling = &dialling;
             let name = name.clone();
@@ -816,9 +749,6 @@ mod tests {
         assert_ne!(before.link, after.link, "a new socket kept the old link");
         assert_eq!(after.stream, peer::StreamId::new(1), "it did not renumber");
 
-        // **And nothing from before the outage arrives.** The handover the note
-        // went into belonged to a conversation that has ended; what is claimable
-        // now is a different one, and it is empty.
         let mut rx = dialling.engine.claim(after).expect("something to read");
         let mut got = Vec::new();
         rx.drain(&mut |message| got.push(message.to_vec()));
@@ -863,10 +793,6 @@ mod tests {
         })
         .await;
 
-        // Waited for by the *link* moving rather than by the offer merely being
-        // present: the old one is still in hand until it is replaced, so a test
-        // that waited for `is_some` would go on holding the dead conversation
-        // and would pass while carrying nothing.
         until("the offer to be made again", {
             let dialling = &dialling;
             let name = name.clone();
@@ -880,8 +806,6 @@ mod tests {
 
         let far = dialling.heard_as(&name).expect("what was heard again");
 
-        // Both ends resolved again from what is *stored*, which is the whole
-        // assertion: the rule named a port, and it still names one.
         let ours = answering.offered_as(&name).expect("an offer");
 
         let mut tx = answering.engine.write(ours).expect("somewhere to write");
@@ -910,8 +834,6 @@ mod tests {
         let answering = super::Machine::start().await.expect("a machine");
         let mut dialling = super::Machine::start().await.expect("a machine");
 
-        // Offered by the end that dialled, so it is the *answering* end that
-        // draws a box for it — the end with no row.
         let name = dialling.add_midi_port(api::Direction::Output);
         let link = dialling.join(&answering);
 
@@ -930,8 +852,6 @@ mod tests {
         })
         .await;
 
-        // The dialling end goes. Its socket is the one the answering end was
-        // holding, so that end is the one that has to notice.
         dialling.stop();
         drop(link);
 
@@ -942,8 +862,6 @@ mod tests {
         })
         .await;
 
-        // And nothing of that link is left being carried: a stream is only
-        // meaningful on the socket it was offered on.
         assert!(
             answering.heard_as(&name).is_none(),
             "a stream outlived the conversation it was offered in"
@@ -976,8 +894,6 @@ mod tests {
         })
         .await;
 
-        // Still there, and still named the same thing — which is what a stored
-        // rule matches on.
         let state = dialling.shared.shared();
         let ports = state.graph_ports().lock();
 
@@ -997,8 +913,6 @@ mod tests {
     async fn a_controller_on_another_machine_moves_a_fader() {
         let joined = Joined::start().await.expect("two machines");
 
-        // Plugged into the machine that answered, which is the end with no row
-        // for the one it is talking to: the harder way round.
         let device = joined.answering.share_controller("Keys");
 
         until("the share to be heard", {
@@ -1013,7 +927,6 @@ mod tests {
             .expect("a shared device");
         let local = joined.dialling.take_up(&shared);
 
-        // Something to learn onto, on the machine that took it up.
         let state = joined.dialling.shared.shared();
         state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
         let port = *state.ports().lock().keys().next().expect("a port");
@@ -1028,10 +941,6 @@ mod tests {
 
         state.arm_midi_learn(control, None);
 
-        // Turned on the machine it is plugged into. Everything from here is the
-        // ordinary path: `on_midi_message` on that end, over the link, and
-        // `on_midi_message` again on this one under the name this desk knows it
-        // by.
         let turn = |value: u8| {
             joined.answering.shared.shared().on_controller_message(
                 device,
@@ -1040,11 +949,6 @@ mod tests {
             );
         };
 
-        // **Turned until it lands, because nothing here is acknowledged.**
-        // Nothing is carried for a device nobody has asked for, and the ask
-        // crosses on the link's own clock — so the first turn may be a moment
-        // early. A controller sends continuously and this is what that looks like;
-        // waiting on a handshake instead would mean inventing one for the test.
         until("the mapping to be learned", || {
             turn(64);
             !state.midi_mappings().is_empty()
@@ -1054,21 +958,14 @@ mod tests {
         let mappings = state.midi_mappings();
         assert_eq!(mappings.len(), 1);
 
-        // **Under the name this desk knows it by**, not the sharing machine's:
-        // two machines number their devices separately.
         assert_eq!(mappings[0].1.controller, local);
 
-        // Put the fader somewhere that is not where it ships, so what is
-        // asserted below is a move and not the default.
         state.apply_control(control, 500);
         assert_eq!(
             state.ports().lock()[&port].state.gain,
             api::fader::to_gain(500, api::fader::FADER_STEPS)
         );
 
-        // The knob is at the top and the fader is half way, so the first message
-        // moves nothing — a knob untouched since the mapping was made says where
-        // it *is*. Turning it down crosses, and from there it is driving.
         until("the fader to follow the controller", || {
             turn(127);
             turn(0);
@@ -1094,14 +991,12 @@ mod tests {
 
         until("both to hear the share", || heard(&one) && heard(&two)).await;
 
-        // Both take it up, which any number of machines may do.
         let shared_one = one.shared_device("Keys").expect("a shared device");
         let shared_two = two.shared_device("Keys").expect("a shared device");
 
         let local_one = one.take_up(&shared_one);
         let local_two = two.take_up(&shared_two);
 
-        // And both ask to drive it, which only one may.
         one.drive(&shared_one, local_one);
         two.drive(&shared_two, local_two);
 
@@ -1116,9 +1011,6 @@ mod tests {
             .driver_of(device)
             .expect("somebody holds it");
 
-        // **One holder, and both subscribers are told who.** Read off what each
-        // was told rather than what each asked for: a machine that drew its own
-        // ask would be a machine believing it won.
         until("both to be told who holds it", || {
             let one = one
                 .shared_device("Keys")
@@ -1131,7 +1023,6 @@ mod tests {
         })
         .await;
 
-        // And it is one of the two that asked, rather than nobody or both.
         assert!(
             holder == one.machine().expect("a machine")
                 || holder == two.machine().expect("a machine"),
@@ -1164,7 +1055,6 @@ mod tests {
             .expect("a shared device");
         let local = joined.dialling.take_up(&shared);
 
-        // Told without holding the claim, which is what the check is for.
         let state = joined.dialling.shared.shared();
 
         until("nothing to be passed on without the claim", || {
@@ -1176,7 +1066,6 @@ mod tests {
         })
         .await;
 
-        // And with it.
         joined.dialling.drive(&shared, local);
 
         until("the claim to be granted", || {
@@ -1193,8 +1082,6 @@ mod tests {
         })
         .await;
 
-        // Under the *sharing* machine's own name for it, because that is the
-        // machine the hardware is plugged into and the one that will play it.
         assert_eq!(told[0].0, device);
         assert_eq!(told[0].1, vec![0xb0, 7, 64]);
     }
@@ -1205,8 +1092,6 @@ mod tests {
         let mut answering = super::Machine::start().await.expect("a machine");
         let mut dialling = super::Machine::start().await.expect("a machine");
 
-        // Before joining, because where a machine takes datagrams is settled in
-        // one exchange as the link comes up.
         answering.take_datagrams().await.expect("a socket");
         dialling.take_datagrams().await.expect("a socket");
 
@@ -1254,9 +1139,6 @@ mod tests {
         let first = answering.take_datagrams().await.expect("a socket");
         dialling.take_datagrams().await.expect("a socket");
 
-        // The port that moves is the *answering* end's, so what has to keep
-        // arriving is what the dialling end sends: this desk's own port, heard
-        // over there.
         let name = dialling.add_midi_port(api::Direction::Output);
         let link = dialling.join(&answering);
 
@@ -1353,26 +1235,14 @@ mod tests {
         })
         .await;
 
-        // Now move this end's port, which is what somebody typing a new one into
-        // the settings page does. A fresh socket on a number the operating
-        // system picked, so it is certainly not the one already agreed, and the
-        // old one is closed as it is replaced.
         let moved_at = tokio::time::Instant::now();
         let second = dialling.take_datagrams().await.expect("another socket");
 
         assert_ne!(first, second, "the port did not actually move");
 
-        // A datagram that arrived after the move, which is the assertion. Not that
-        // a run arrives: signal falls back to the control socket the moment
-        // datagrams stop, so that would pass against an implementation which never
-        // moved the port.
         got.clear();
 
         until("a run to arrive over the moved port", || {
-            // Sent every pass rather than once. A run put in before the far end
-            // has opened its new sender goes to the old port and is lost, which
-            // is a real thing that happens for the moment a move takes and not
-            // what this is about.
             tx.send(&[0x90, 62, 101]);
             rx.drain(&mut |message| got.push(message.to_vec()));
 
@@ -1387,8 +1257,6 @@ mod tests {
 
         assert_eq!(got[0], vec![0x90, 62, 101]);
 
-        // Still the same conversation: the link never went down, which is the
-        // half of this that makes it better than restarting it.
         assert!(
             dialling.fast(&link),
             "the link stopped carrying over datagrams"
@@ -1413,8 +1281,6 @@ mod tests {
         })
         .await;
 
-        // Nothing has gone wrong yet, and a link that is carrying perfectly
-        // draws no badge at all.
         assert!(
             !dialling.faults_of(&link).any(),
             "a link that had lost nothing reported a fault"
@@ -1422,9 +1288,6 @@ mod tests {
 
         let far = dialling.heard_as(&name).expect("what was heard");
 
-        // The fifth run of a stream that has had none, which is four that never
-        // arrived: a stream begins at one, and that is what counting from one
-        // is for. See `network::stream::Arriving`.
         dialling.engine.carried(
             far.link,
             &peer::Frame {
@@ -1435,8 +1298,6 @@ mod tests {
             },
         );
 
-        // Drained by the link on a clock of its own, which is a slow one: this
-        // is a number somebody reads off a page and not one anything acts on.
         until("the loss to be reported", || {
             dialling.faults_of(&link).lost == 4
         })
@@ -1450,16 +1311,12 @@ mod tests {
             "a gap was reported as something other than a gap"
         );
 
-        // Still up, and still carrying: a link that is losing signal has not
-        // failed, which is exactly why nothing else would ever mention it.
         assert_eq!(
             dialling.state_of(&link),
             Some(api::PeerState::Connected),
             "losing a run took the link down"
         );
 
-        // And the count is the conversation's total rather than the last
-        // reading: asked again, it says the same thing.
         assert_eq!(
             dialling.faults_of(&link).lost,
             4,
@@ -1474,7 +1331,6 @@ mod tests {
         let answering = super::Machine::start().await.expect("a machine");
         let mut dialling = super::Machine::start().await.expect("a machine");
 
-        // A port, and nothing behind it. What a firewall looks like from here.
         answering.say_datagrams(Some(1));
         dialling.take_datagrams().await.expect("a socket");
 
@@ -1488,19 +1344,13 @@ mod tests {
         })
         .await;
 
-        // It believed it at first, because being told a port is all there is to
-        // go on.
         until("the link to try the fast path", || dialling.fast(&link)).await;
 
-        // And then gave up on it, on its own, without anybody pressing
-        // anything.
         until("the link to give up on the fast path", || {
             !dialling.fast(&link)
         })
         .await;
 
-        // Still up, and still carrying: the fast path is an optimisation and a
-        // link that could not have it is not a link that failed.
         assert_eq!(
             dialling.state_of(&link),
             Some(api::PeerState::Connected),
@@ -1533,7 +1383,6 @@ mod tests {
         let mut answering = super::Machine::start().await.expect("a machine");
         let dialling = super::Machine::start().await.expect("a machine");
 
-        // Only the end that receives.
         answering.take_datagrams().await.expect("a socket");
 
         let name = dialling.add_midi_port(api::Direction::Output);
@@ -1551,8 +1400,6 @@ mod tests {
         })
         .await;
 
-        // Long enough that a window watching for datagrams that cannot arrive
-        // would have expired.
         tokio::time::sleep(crate::network::WINDOW + crate::network::BEAT * 4).await;
 
         assert!(
@@ -1560,7 +1407,6 @@ mod tests {
             "an end with no socket of its own gave up on a path that works"
         );
 
-        // And it is still carrying, that way.
         let ours = dialling.offered_as(&name).expect("an offer");
         let far = answering.heard_as(&name).expect("what was heard");
 
@@ -1588,8 +1434,6 @@ mod tests {
         let answering = super::Machine::start().await.expect("a machine");
         let dialling = super::Machine::start().await.expect("a machine");
 
-        // Both running the same graph, which is the condition audio crosses
-        // under: there is no resampler on this path.
         answering.clocked_at(48_000, 64);
         dialling.clocked_at(48_000, 64);
 
@@ -1606,8 +1450,6 @@ mod tests {
         let ours = answering.offered_as(&name).expect("an offer");
         let far = dialling.heard_as(&name).expect("what was heard");
 
-        // Built the way the wiring pass builds them, off what the stream was
-        // opened for rather than off anything the test decides.
         let frames = answering.engine.frames_of(ours);
         assert_eq!(frames, 64, "an audio stream was opened for no block");
 
@@ -1657,8 +1499,6 @@ mod tests {
 
         let link = dialling.join(&answering);
 
-        // The sequence crosses, which is also what says the offer arrived at
-        // all — otherwise this would pass on a link that never spoke.
         until("the MIDI offer to be heard", {
             let dialling = &dialling;
             let midi = midi.clone();
@@ -1714,8 +1554,6 @@ mod tests {
         let answering = super::Machine::start().await.expect("a machine");
         let dialling = super::Machine::start().await.expect("a machine");
 
-        // A stage's worth, and then the one this actually measures. They all
-        // leave by the same link and every one of them is walked per wakeup.
         let mut names = Vec::new();
 
         for _ in 0..64 {
@@ -1725,8 +1563,6 @@ mod tests {
         let name = answering.add_midi_port(api::Direction::Output);
         let link = dialling.join(&answering);
 
-        // The last one, so that everything before it is standing too: an offer
-        // is one statement, and the one named last is heard last.
         until("every offer to be heard", {
             let dialling = &dialling;
             let name = name.clone();
@@ -1840,8 +1676,6 @@ mod tests {
         let answering = super::Machine::start().await.expect("a machine");
         let dialling = super::Machine::start().await.expect("a machine");
 
-        // The same rate, and not the same quantum — which is an ordinary way for
-        // two graphs to be set up, since a quantum is per-graph.
         answering.clocked_at(48_000, 128);
         dialling.clocked_at(48_000, 64);
 
@@ -1871,7 +1705,6 @@ mod tests {
         let answering = super::Machine::start().await.expect("a machine");
         let dialling = super::Machine::start().await.expect("a machine");
 
-        // A port on a desk whose graph has not said anything yet.
         let audio = answering.add_audio_port(api::Direction::Output);
         let midi = answering.add_midi_port(api::Direction::Output);
 
@@ -1884,13 +1717,8 @@ mod tests {
         })
         .await;
 
-        // Nothing to offer it at yet, which is right: an offer made against a
-        // guessed rate is one the far end refuses and then has to be told about
-        // again.
         assert!(dialling.heard_as(&audio).is_none());
 
-        // And then the graph starts, which is a thing that happens and which
-        // nothing announces.
         answering.clocked_at(48_000, 64);
         dialling.clocked_at(48_000, 64);
 

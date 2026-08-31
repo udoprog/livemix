@@ -1,13 +1,4 @@
 //! A source of nonsense that is the same nonsense every time.
-//!
-//! The two places livemix reads bytes it did not write — the datagram parser and
-//! the handover — are worth throwing rubbish at, and a fuzzer is the usual way. It
-//! is also a dependency, a separate build, and a machine somebody has to be
-//! watching. This runs with every other test in milliseconds: what it gives up is
-//! the coverage-guided search, and what it buys is that a failure comes with a
-//! seed and reproduces exactly.
-//!
-//! If a real fuzzer is ever wanted, the shapes here are what it should generate.
 
 /// A counter-based generator, so a value depends on where it is in the sequence
 /// rather than on how the last one turned out.
@@ -15,8 +6,6 @@ pub(crate) struct Seeded(u64);
 
 impl Seeded {
     pub(crate) fn new(seed: u64) -> Self {
-        // Offset so that a seed of zero is not a sequence of zeroes, which is
-        // the one seed somebody types by hand.
         Seeded(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15).wrapping_add(1))
     }
 
@@ -72,7 +61,6 @@ mod tests {
         assert_ne!(Seeded::new(7).bytes(64), Seeded::new(8).bytes(64));
         assert_ne!(Seeded::new(0).bytes(64), Seeded::new(1).bytes(64));
 
-        // Not a sequence of zeroes, which is the one seed somebody types.
         assert!(Seeded::new(0).bytes(64).iter().any(|&byte| byte != 0));
     }
 

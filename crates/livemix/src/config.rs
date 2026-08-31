@@ -34,19 +34,12 @@ impl Config {
         let mut config = Self {
             config: BTreeMap::new(),
             sessions: BTreeMap::from([(SessionId::DEFAULT, Session::default_session())]),
-            // Nothing, which is what "never arranged" is: the surface a session
-            // comes up with is the one livemix ships, and it is the client that
-            // knows what that is. A seeded `layout` row would say the opposite:
-            // arranged, into an empty workspace.
             session_config: BTreeMap::new(),
             ports: Vec::new(),
             buses: BTreeMap::new(),
             dcas: BTreeMap::new(),
             graph_links: Vec::new(),
             plugins: BTreeMap::new(),
-            // Nothing. A mixer that has recorded nothing has no tracks, and a
-            // seeded one would be a lane on screen that nobody asked for and
-            // that names a strip this default configuration does not have.
             tracks: BTreeMap::new(),
             recordings: BTreeMap::new(),
         };
@@ -59,8 +52,6 @@ impl Config {
             style: Style::default(),
             order: 0,
             kind: Kind::Stereo,
-            // The desk livemix ships with is an audio desk; see the main output
-            // port beside this.
             signal: Signal::Audio,
             gain: 1.0,
             balance: 0.0,
@@ -69,11 +60,6 @@ impl Config {
             solo_safe: false,
             meter: Insertion::PostFaderEffects,
             analyze: false,
-            // **The main bus is the one thing livemix ships offered to the
-            // desktop.** A mixer nobody has arranged is a mixer whose main
-            // output is the only thing a panel could sensibly stand for, and
-            // a volume widget that starts empty is one nothing tells you how
-            // to fill.
             desktop: true,
             midi: MidiMeter::Auto,
             inputs: BTreeMap::new(),
@@ -90,18 +76,12 @@ impl Config {
     pub(crate) fn default_desk() -> Self {
         let mut config = Self::new();
 
-        // The bus [`Config::new`] just put there, taken by reference so that
-        // what the desk is wired into stays the one bus rather than a second
-        // one named the same.
         let main = config
             .buses
             .values_mut()
             .next()
             .expect("`Config::new` puts the main bus there");
 
-        // The one place the mix leaves for. Stereo, because that is what the
-        // main bus is and a narrower destination would fold the mix on the way
-        // out of a desk nobody has configured yet.
         let main_out_id = PortId::random();
 
         let mut ports = vec![Port {
@@ -110,8 +90,6 @@ impl Config {
             order: 0,
             channel: Channel::Mono,
             kind: Kind::Stereo,
-            // The desk livemix ships with is an audio desk. A MIDI channel is
-            // something you add, not something you find already there.
             signal: Signal::Audio,
             style: Style::default(),
             name: String::from("main"),
@@ -140,14 +118,6 @@ impl Config {
                 id,
                 order: i as u32,
                 channel: Channel::Mono,
-                // **Stereo, like the bus they feed and the output it leaves
-                // by.** They were mono, which made the shipped desk one that
-                // folds: a stereo source patched into `Ch 1` arrived summed,
-                // and the first thing anybody had to learn was how to widen a
-                // channel. Nothing on a modern desktop is mono by default —
-                // a browser, a player, a game are all two channels — so the
-                // width that costs nothing to narrow is the better default,
-                // and narrowing is one press on the strip's own layout.
                 kind: Kind::Stereo,
                 signal: Signal::Audio,
                 style,
@@ -165,15 +135,9 @@ impl Config {
                 desktop: false,
                 device: false,
                 midi: MidiMeter::Auto,
-                // Wired through the bus rather than straight to the output: a
-                // direct out has no fader of its own and no place in the mix,
-                // which is the opposite of what a channel strip is for.
                 outputs: BTreeMap::new(),
             });
 
-            // `ChannelMap::AUTO` on both sides of the bus, so a channel widened
-            // later follows the layout instead of keeping a map that was drawn
-            // for the width it used to have.
             main.inputs.insert(
                 id,
                 BusInput {
@@ -301,23 +265,11 @@ impl Port {
                     self.desktop = desktop;
                 }
             }
-            // Stored as an integer the way every other small enum here is,
-            // and a value of the wrong shape leaves `Auto` standing rather
-            // than turning a meter off nobody asked to turn off.
             ConfigField::Midi => {
                 if let Some(midi) = value.as_i64() {
                     self.midi = MidiMeter::from_stored(midi);
                 }
             }
-            // Read as off on anything that is not a MIDI input, for the
-            // reason a monitor is read as off on an input: a row carrying the
-            // flag anyway is kept and ignored rather than making a control port
-            // out of something with no messages to carry.
-            // Read the way a monitor on an input is, and for the same reason: a
-            // device node describes itself to the desktop as a sink or a source,
-            // which a MIDI port is neither of. A row carrying the flag anyway
-            // stays stored and is read as off. See `shared::Port::set_config`,
-            // which refuses to *set* it for the same reason.
             ConfigField::Device => {
                 if let Some(device) = value.as_bool()
                     && !self.signal.is_midi()
@@ -325,10 +277,6 @@ impl Port {
                     self.device = device;
                 }
             }
-            // Everything that used to be a column, read back the same way: a
-            // value of the wrong shape leaves the default standing, which is
-            // what makes a database written by a newer build readable and a
-            // hand-edited row survivable.
             ConfigField::Ord => {
                 if let Some(ord) = value.as_i64() {
                     self.order = ord as u32;
@@ -344,15 +292,10 @@ impl Port {
                     self.trim = api::clamp_trim(trim as f32);
                 }
             }
-            // Only an input port has anything ahead of its fader for a polarity
-            // to sit at, so a row carrying one on an output is read as flat —
-            // the same reading `monitor` gets on the other side.
             ConfigField::Polarity => {
                 if let Some(bits) = value.as_i64()
                     && self.direction == Direction::Input
                 {
-                    // A value that does not fit is a corrupt row rather than a
-                    // reason to fail the load; it reads as inverting nothing.
                     self.polarity = Polarity::from_bits(u32::try_from(bits).unwrap_or(0));
                 }
             }
@@ -391,9 +334,6 @@ impl Port {
                     self.meter = Insertion::from_stored(meter);
                 }
             }
-            // A monitor is somewhere a signal leaves for, so the flag means
-            // nothing on an input port; a row that carries one anyway is read as
-            // off rather than becoming a monitor nothing can hear.
             ConfigField::Monitor => {
                 if let Some(monitor) = value.as_bool()
                     && self.direction == Direction::Output
@@ -429,10 +369,6 @@ impl Port {
             self.monitor,
         );
 
-        // Carried across rather than passed in: `from_state` takes what a port
-        // is *mixed* as, and none of these is that — a direct out is a row in a
-        // table of its own, and the two flags are how the port meets the
-        // desktop rather than how it is mixed.
         port.outputs = self.outputs.iter().map(|(&to, &o)| (to, o)).collect();
         port.desktop = self.desktop;
         port.device = self.device;
@@ -477,8 +413,6 @@ impl Dca {
                     self.desktop = desktop;
                 }
             }
-            // A DCA carries no signal, so it has neither a width nor anything to
-            // meter, analyze or balance: what is left is a fader and a name.
             ConfigField::Ord => {
                 if let Some(ord) = value.as_i64() {
                     self.order = ord as u32;
@@ -524,7 +458,6 @@ impl Dca {
             self.targets.clone(),
         );
 
-        // Keyed rather than columned; see `Port::to_shared`.
         dca.desktop = self.desktop;
         dca
     }
@@ -559,10 +492,6 @@ impl Default for BusInput {
             analyze: false,
             meter: Insertion::Unknown,
             insertion: Insertion::Unknown,
-            // **`AUTO`, not `NONE`.** Zero is the never-written sentinel here,
-            // and it means "unset" rather than "assigns nothing" — a route
-            // nobody has mapped folds naturally, where `NONE` is a route
-            // somebody has explicitly silenced.
             channels: ChannelMap::AUTO,
         }
     }
@@ -708,17 +637,11 @@ impl Bus {
                     self.desktop = desktop;
                 }
             }
-            // Stored as an integer the way every other small enum here is,
-            // and a value of the wrong shape leaves `Auto` standing rather
-            // than turning a meter off nobody asked to turn off.
             ConfigField::Midi => {
                 if let Some(midi) = value.as_i64() {
                     self.midi = MidiMeter::from_stored(midi);
                 }
             }
-            // A bus is a mix rather than a place in the graph, so it has no
-            // channel, no trim, no polarity and no monitor: everything else a
-            // port keeps, it keeps.
             ConfigField::Ord => {
                 if let Some(ord) = value.as_i64() {
                     self.order = ord as u32;
@@ -868,9 +791,6 @@ impl Track {
                     self.height = height.clamp(0, i64::from(u32::MAX)) as u32;
                 }
             }
-            // Everything that used to be a column, read back the same way a
-            // strip's is: a value of the wrong shape leaves the default
-            // standing rather than failing the load.
             ConfigField::Ord => {
                 if let Some(ord) = value.as_i64() {
                     self.order = ord as u32;
@@ -883,16 +803,9 @@ impl Track {
             }
             ConfigField::Channels => {
                 if let Some(bits) = value.as_i64() {
-                    // A value that does not fit is a corrupt row rather than a
-                    // reason to fail the load; it reads as the natural fold,
-                    // which is what an unset map means everywhere else.
                     self.channels = ChannelMap::from_bits(u16::try_from(bits).unwrap_or(0));
                 }
             }
-            // The feed's own tap point, which is keyed while the feed's *target*
-            // stays columned; see the `tracks` table. A row that arrives for a
-            // lane with no feed has nothing to sit on, which is the same reading
-            // a feed whose strip has gone already gets.
             ConfigField::FeedInsertion => {
                 if let Some(insertion) = value.as_i64()
                     && let Some(feed) = &mut self.feed
@@ -915,8 +828,6 @@ impl Track {
                     self.gain = gain as f32;
                 }
             }
-            // The lane's own mute and solo, not the tapped strip's; see
-            // `api::SetTrackStateRequest`.
             ConfigField::Mute => {
                 if let Some(muted) = value.as_bool() {
                     self.muted = muted;
@@ -978,13 +889,6 @@ pub(crate) struct Part {
 }
 
 /// One take as it was stored.
-///
-/// **The old shape is still read.** A take written before a take could play
-/// more than one recording has its stretch in `offset` and `len` and its
-/// recording in the `snippets` row, and no `part[..]` rows at all -- so that is
-/// what it comes back as: one part, playing what it always played. Dropping
-/// those rows would be dropping somebody's takes, which is not the same kind of
-/// thing as dropping a stored setting.
 #[derive(Clone, Debug)]
 pub(crate) struct Snippet {
     pub(crate) id: SnippetId,
@@ -994,8 +898,6 @@ pub(crate) struct Snippet {
     pub(crate) len: u64,
     pub(crate) ord: u32,
     pub(crate) muted: bool,
-    /// What it plays, where the rows say so. Empty for a take of the older
-    /// shape, which `to_shared` reads as the one part it is.
     pub(crate) parts: Vec<Part>,
 }
 
@@ -1070,9 +972,6 @@ impl Recording {
 impl Snippet {
     /// Apply one stored configuration value. See [`Port::set_config`].
     pub(crate) fn set_config(&mut self, key: ConfigKey, value: &Value) {
-        // **What the take plays, a part at a time**: `part[0].offset` and its
-        // fellows. Taken before the fields below, which are the older shape of
-        // the same facts and are still read for a take written then.
         if let [
             api::ConfigSegment::Field(ConfigField::Part),
             api::ConfigSegment::Index(at),
@@ -1121,8 +1020,6 @@ impl Snippet {
     /// the query hands them over, so a part is made where it is first named
     /// rather than in a pass of its own.
     fn set_part(&mut self, at: usize, field: ConfigField, value: &Value) {
-        // A ceiling, so a row naming a part far out of range cannot make a
-        // table of millions of empty ones.
         if at >= MAX_PARTS {
             return;
         }
@@ -1164,12 +1061,6 @@ impl Snippet {
                     part.fade_out = frames.max(0) as u64;
                 }
             }
-            // **A part written before the fades had a curve of their own reads
-            // forward.** One `shape` governed both the seam into a part and that
-            // part's end fades, so the fade curve starts as whatever the seam
-            // says and is overwritten below where a stored value exists. Without
-            // this every take on every desk would quietly change how its ends
-            // travel the first time it was loaded.
             ConfigField::Shape => {
                 if let Some(shape) = value
                     .as_string()
@@ -1194,9 +1085,6 @@ impl Snippet {
     }
 
     pub(crate) fn to_shared(&self) -> shared::Snippet {
-        // Every part that named a recording, in the order the rows numbered
-        // them. A part naming none is a row this build could not read, and is
-        // dropped rather than played as silence.
         let mut parts = self
             .parts
             .iter()
@@ -1214,8 +1102,6 @@ impl Snippet {
             })
             .collect::<Vec<_>>();
 
-        // A take of the older shape, which is every take written before one
-        // could play more than one recording: what it plays is the row itself.
         if parts.is_empty() {
             parts.push(api::parts::whole(self.recording_id, self.offset, self.len));
         }
@@ -1225,10 +1111,6 @@ impl Snippet {
             at: self.at,
             ord: self.ord,
             muted: self.muted,
-            // Nothing loaded from the database is still being written: a take
-            // that was in progress when the mixer stopped was finalized on the
-            // way out, or was cut short by a crash and is whatever reached the
-            // disk. Either way it has stopped growing.
             recording: false,
             parts,
         }
@@ -1282,11 +1164,6 @@ mod tests {
 
     /// **A take written before a take could play more than one recording still
     /// comes back playing it.**
-    ///
-    /// Its stretch is in `offset` and `len` and its recording is the `snippets`
-    /// row; there are no `part[..]` rows at all. Read as nothing, that is
-    /// somebody's takes gone -- which is not the same kind of thing as a stored
-    /// setting this build cannot read.
     #[test]
     fn a_take_of_the_older_shape_is_read_as_the_one_part_it_is() {
         let recording_id = RecordingId::new(7);
@@ -1313,10 +1190,6 @@ mod tests {
 
     /// **And a take that plays two comes back playing two**, in the order the
     /// rows number them and with the overlap that is its crossfade.
-    ///
-    /// The rows are applied out of order here on purpose: they arrive however
-    /// the query hands them over, so a part is made where it is first named
-    /// rather than in a pass of its own.
     #[test]
     fn a_take_of_two_parts_keeps_its_overlap() {
         let first = RecordingId::new(7);
@@ -1330,7 +1203,6 @@ mod tests {
                 .with_field(field)
         };
 
-        // The second part first, which is what makes this about the order.
         snippet.set_config(
             key(1, ConfigField::Recording),
             &Value::from(second.to_string()),
@@ -1358,8 +1230,6 @@ mod tests {
         assert_eq!(b.recording_id, second);
         assert_eq!(b.shape, api::FadeShape::Linear);
 
-        // The take reaches as far as its longest part, and the two overlap by
-        // 1000 frames -- which is the crossfade, and is not stored anywhere.
         assert_eq!(shared.len(), 8_000);
         assert_eq!(a.end().saturating_sub(b.start), 1_000);
     }

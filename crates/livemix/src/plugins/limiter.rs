@@ -40,8 +40,6 @@ struct SlidingMin {
 impl SlidingMin {
     /// A window able to hold up to `capacity` candidates at once.
     fn new(capacity: usize) -> Self {
-        // One more slot than the window, so a full ring is never mistaken for
-        // an empty one.
         let len = capacity + 1;
 
         Self {
@@ -65,17 +63,10 @@ impl SlidingMin {
     /// Push one value and answer with the minimum of the last `window` of them.
     #[inline]
     fn push(&mut self, value: f32, window: usize) -> f32 {
-        // Retire first, and only then push. The other order is a bug rather than
-        // a preference: entries live for `window` pushes, so retiring after
-        // would let a strictly increasing run (which pops nothing off the tail)
-        // hold `window + 1` of them at once and wrap the ring onto itself, where
-        // a full deque is indistinguishable from an empty one.
         while self.head != self.tail && self.expiry[self.head] <= self.now {
             self.head = self.next(self.head);
         }
 
-        // Drop every candidate this one has made irrelevant: it is no larger and
-        // it lasts longer, so none of them can be the answer again.
         while self.head != self.tail {
             let last = if self.tail == 0 {
                 self.values.len() - 1
@@ -124,10 +115,6 @@ impl Default for Limiter {
             lines: std::array::from_fn(|_| Delay::new(longest)),
             windows: std::array::from_fn(|_| SlidingMin::new(longest)),
             applied: [1.0; MAX_CHANNELS],
-            // A graph quantum cannot exceed this size. Reserving here keeps a
-            // first block, and every later block-size change within the graph's
-            // contract, from asking the allocator for memory on the audio
-            // thread.
             dry: std::array::from_fn(|_| Vec::with_capacity(crate::MAX_BLOCK_FRAMES)),
             gain: std::array::from_fn(|_| Vec::with_capacity(crate::MAX_BLOCK_FRAMES)),
         }
@@ -140,11 +127,6 @@ impl Plugin for Limiter {
 
         let lookahead = delay_samples(get(param::LOOKAHEAD), ctx.rate, self.lines[0].longest());
 
-        // The lines crossfade to a new lookahead rather than splicing the audio
-        // they are holding. The detector's window moves at once, so for the
-        // length of that fade the gain is computed a little ahead of where the
-        // audio actually is, which is a limiter that is briefly early, against
-        // a step in the middle of the programme. It is not close.
         for line in &mut self.lines {
             line.retarget(lookahead, ctx.rate);
         }
@@ -173,24 +155,15 @@ impl Plugin for Limiter {
         }
 
         for buffer in self.dry.iter_mut().chain(&mut self.gain) {
-            // Every element below the block length is overwritten. In
-            // particular, do not clear first: only a change in block size ever
-            // touches the allocation.
             buffer.resize(frames, 0.0);
         }
 
         let config = self.config;
 
-        // The window is never empty: a lookahead of zero means "this sample",
-        // which still holds the ceiling, on the sample itself.
         let window = config.lookahead.max(1);
 
         let mut input_peak = 0.0f32;
 
-        // The hardest the limiter pulls anywhere in the block. A limiter has a
-        // detector like any dynamics plugin, so it has an operating point to
-        // report; without one it would publish a gain reduction of nothing at
-        // all while it was holding the ceiling down.
         let mut lowest_gain = 1.0f32;
 
         for channel in 0..channels {
@@ -205,9 +178,6 @@ impl Plugin for Limiter {
         }
 
         for frame in 0..frames {
-            // Linked means both channels are governed by whichever is louder,
-            // so a stereo image is not pulled sideways by one side ducking on
-            // its own.
             let level = if config.linked {
                 let mut loudest = 0.0f32;
 
@@ -223,8 +193,6 @@ impl Plugin for Limiter {
             for channel in 0..channels {
                 let detected = level.unwrap_or_else(|| self.dry[channel][frame].abs());
 
-                // What this sample needs on its own: unity below the ceiling,
-                // and exactly what brings it back to the ceiling above it.
                 let wanted = if detected > config.ceiling {
                     config.ceiling / detected
                 } else {
@@ -234,9 +202,6 @@ impl Plugin for Limiter {
                 let target = self.windows[channel].push(wanted, window);
                 let applied = &mut self.applied[channel];
 
-                // Down at once, up at the release rate. At once is right
-                // because the lookahead has already made room for it: what the
-                // reduction lands on has not been heard yet.
                 *applied = if target < *applied {
                     target
                 } else {
@@ -270,9 +235,6 @@ impl Plugin for Limiter {
 
         levels.set(dsp::to_db(input_peak), dsp::to_db(output_peak));
 
-        // The limiter detects off its own audio (it takes no sidechain), so the
-        // level it is sitting at is the input peak, and what its curve makes of
-        // that is the same level with the reduction applied.
         let detector_db = dsp::to_db(input_peak);
         levels.set_operating(detector_db, detector_db + dsp::to_db(lowest_gain));
     }
@@ -356,16 +318,11 @@ mod tests {
         assert_eq!(window.push(1.0, 4), 0.5);
         assert_eq!(window.push(1.0, 4), 0.5);
 
-        // The dip was pushed at index 1 with a window of 4, so it stops counting
-        // at index 5 and unity governs again.
         assert_eq!(window.push(1.0, 4), 1.0);
     }
 
     #[test]
     fn a_full_window_of_rising_values_still_fits() {
-        // The case that overflows a ring which retires after pushing rather
-        // than before: nothing is ever popped off the tail, so the deque holds
-        // one candidate per sample of the window and one more would wrap it.
         let mut window = SlidingMin::new(4);
 
         for step in 1..=4 {
@@ -373,15 +330,11 @@ mod tests {
             assert_eq!(min, 1.0, "rising run lost its minimum at {step}");
         }
 
-        // The 1.0 was pushed at index 0 and stops counting at index 4, leaving
-        // the 2.0 pushed at index 1 as the smallest still in the window.
         assert_eq!(window.push(5.0, 4), 2.0);
     }
 
     #[test]
     fn a_sliding_minimum_never_outgrows_its_ring() {
-        // The ring is sized for the window and the deque is bounded by it, so
-        // pushing far more values than it holds must not wrap onto itself.
         let mut window = SlidingMin::new(4);
 
         for step in 0..1000 {
@@ -394,8 +347,6 @@ mod tests {
 
     #[test]
     fn a_signal_under_the_ceiling_is_untouched() {
-        // A limiter that colours what it is not limiting is one nobody can
-        // leave in circuit.
         let mut limiter = configured(&[(param::CEILING, 0.0), (param::LOOKAHEAD, 0.0)]);
 
         let input: Vec<f32> = (0..256).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
@@ -408,8 +359,6 @@ mod tests {
 
     #[test]
     fn nothing_gets_past_the_ceiling() {
-        // The assertion the whole plugin exists for, and the one a compressor at
-        // a high ratio fails: the peak arrives having already been paid for.
         let ceiling_db = -6.0;
         let ceiling = dsp::from_db(ceiling_db);
 
@@ -419,15 +368,12 @@ mod tests {
             (param::RELEASE, 50.0),
         ]);
 
-        // Silence, then a step straight to full scale: the hardest thing to
-        // catch, and exactly what lookahead is for.
         let mut input = vec![0.0f32; 512];
 
         for sample in input.iter_mut().skip(128) {
             *sample = 1.0;
         }
 
-        // Two blocks, so the line is full and the step has been through it.
         run(&mut limiter, &input);
         let out = run(&mut limiter, &input);
 
@@ -441,9 +387,6 @@ mod tests {
 
     #[test]
     fn the_ceiling_holds_without_any_lookahead_at_all() {
-        // Zero lookahead is the setting that costs no latency. It distorts,
-        // because the gain steps on the sample rather than sliding down to it,
-        // but it must still hold the ceiling.
         let ceiling_db = -6.0;
         let ceiling = dsp::from_db(ceiling_db);
 

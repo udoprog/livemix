@@ -12,9 +12,6 @@ use super::{
     Aux, Blocks, ConfigKey, Ctx, Glide, Levels, Outs, Plugin, Smoothed, approach, setting,
 };
 
-// The network produces a stereo pair, and the block it renders into is where
-// that pair goes. A wider block would need an answer for where the channels
-// beyond the second come from, and there is no good one that is not a decision.
 const _: () = assert!(
     MAX_CHANNELS == 2,
     "the reverberator's output is a stereo pair"
@@ -72,8 +69,6 @@ impl Default for Config {
             damping: 1.0,
             low_cut: 0.0,
             width: 1.0,
-            // Until the plugin has been configured the network holds nothing,
-            // so a block that somehow reached it is handed straight back.
             mix: 0.0,
         }
     }
@@ -81,9 +76,6 @@ impl Default for Config {
 
 impl Glide for Config {
     fn glide(&mut self, target: &Config, alpha: f32) {
-        // Exhaustive, with no `..`: a parameter added to the reverb has to be
-        // given a way to move here, or be one of the offsets the lines
-        // crossfade, and until it is one of those this does not compile.
         let Config {
             diffusion,
             feedback,
@@ -140,10 +132,6 @@ impl Default for Reverb {
             lines: std::array::from_fn(|line| Delay::new(memory_for(LINE_MS[line]))),
             damped: [0.0; LINES],
             cut: [0.0; LINES],
-            // A graph quantum cannot exceed this size. Reserving here keeps a
-            // first block, and every later block-size change within the graph's
-            // contract, from asking the allocator for memory on the audio
-            // thread.
             dry: std::array::from_fn(|_| Vec::with_capacity(crate::MAX_BLOCK_FRAMES)),
             wet: std::array::from_fn(|_| Vec::with_capacity(crate::MAX_BLOCK_FRAMES)),
         }
@@ -177,9 +165,6 @@ impl Reverb {
             read[index] = line.peek();
         }
 
-        // The output is taken from the lines before the feedback path touches
-        // them, so damping shapes how the tail decays without also dulling the
-        // reverberation on its way out.
         let mut wet_left = 0.0;
         let mut wet_right = 0.0;
 
@@ -196,15 +181,9 @@ impl Reverb {
         for (index, sample) in feedback.iter_mut().enumerate() {
             let mut value = *sample * config.feedback[index];
 
-            // Damping first: it is what decides how long each part of the
-            // spectrum survives being recirculated.
             damped[index] += config.damping * (value - damped[index]);
             value = damped[index];
 
-            // A one-pole low-pass subtracted from its own input is the
-            // high-pass of it, and at the bottom of its range it is a DC
-            // blocker, which a network this recirculant needs whether or not
-            // anyone asks for one.
             cut[index] += config.low_cut * (value - cut[index]);
             *sample = value - cut[index];
         }
@@ -244,8 +223,6 @@ impl Plugin for Reverb {
         let size = MIN_SIZE + (1.0 - MIN_SIZE) * (get(param::SIZE) * 0.01);
         let decay = get(param::DECAY) * 0.001;
 
-        // At least one step: a line that recirculates instantly is not a delay
-        // line, and [`Delay::peek`] takes the floor as a precondition.
         let line: [usize; LINES] = std::array::from_fn(|index| {
             delay_samples(LINE_MS[index] * size, rate, self.lines[index].longest()).max(1)
         });
@@ -260,9 +237,6 @@ impl Plugin for Reverb {
             delay.retarget(samples, rate);
         }
 
-        // As with the lines above, an allpass stage peeks directly and so takes
-        // the same floor. Size scales these too: the first milliseconds of a
-        // small room are as close together as the rest of it.
         for (channel, stages) in self.diffusers.iter_mut().enumerate() {
             for (stage, delay) in stages.iter_mut().enumerate() {
                 let ms = DIFFUSER_MS[channel][stage] * size;
@@ -272,13 +246,6 @@ impl Plugin for Reverb {
             }
         }
 
-        // A line's share of the decay is how many times it goes round in the
-        // time the tail is meant to take to fall 60 dB, which is what makes
-        // `decay` mean the same thing however long the lines are. It is worked
-        // out from the length asked for rather than the one the line is
-        // currently crossfading through, so for the length of that fade the tail
-        // is decaying at very slightly the wrong rate; the glide below and the
-        // fade are the same 30 ms, so they arrive together.
         let feedback: [f32; LINES] = std::array::from_fn(|index| {
             let seconds = line[index] as f32 / rate.max(1.0);
 
@@ -289,9 +256,6 @@ impl Plugin for Reverb {
             10f32.powf(-3.0 * seconds / decay).min(MAX_FEEDBACK)
         });
 
-        // How much of every sample the network keeps, averaged over its lines.
-        // Feeding it the complement of that is what stops a long decay from
-        // being a loud one as well as a long one.
         let held = feedback.iter().sum::<f32>() / LINES as f32;
         let inject = (1.0 - held * held).max(0.0).sqrt().max(f32::EPSILON);
 
@@ -322,9 +286,6 @@ impl Plugin for Reverb {
         }
 
         for buffer in self.dry.iter_mut().chain(&mut self.wet) {
-            // Every element below the block length is overwritten. In
-            // particular, do not clear first: only a change in block size ever
-            // touches the allocation.
             buffer.resize(frames, 0.0);
         }
 
@@ -341,20 +302,11 @@ impl Plugin for Reverb {
             }
         }
 
-        // One block's worth of movement toward wherever the controls have been
-        // put, taken once and then held still: the network is recursive, so a
-        // coefficient that moved under it part way through a block would be a
-        // different network either side of the move.
         let was = self.config.advance(ctx);
         let config = self.config.applied();
 
-        // A mono block still gets the whole network: the pair it is fed is the
-        // same signal twice, and what comes back is folded down again below.
         let stereo = channels > 1;
 
-        // Width scales the signal on its way out rather than inside the loop, so
-        // unlike everything in `config` it can move *across* the block. The
-        // endpoint convention is `audio_math`'s: `end` belongs to the next one.
         let width = was.width;
         let width_step = (config.width - was.width) / frames as f32;
 
@@ -364,9 +316,6 @@ impl Plugin for Reverb {
 
             let (wet_left, wet_right) = self.step(&config, left, right);
 
-            // Width trims the side signal rather than the sides, so a reverb
-            // narrowed all the way is still the whole network in the middle
-            // rather than half of it on one side.
             let mid = (wet_left + wet_right) * 0.5;
 
             if stereo {
@@ -378,8 +327,6 @@ impl Plugin for Reverb {
             }
         }
 
-        // Both halves ramp to where the control now is, so moving it during a
-        // block is a crossfade rather than a step at the block's edge.
         let start = was.mix;
         let end = config.mix;
         let mut output_peak = 0.0f32;
@@ -397,9 +344,6 @@ impl Plugin for Reverb {
             }
         }
 
-        // The two halves the main output was mixed from, for whatever is
-        // listening to them. Usually nothing is, and then rendering them costs
-        // the block that is being processed nothing at all.
         if let Some(tap) = outs.get_mut(dsp::OUTPUT_DRY) {
             Self::tap(&self.dry, channels, tap);
         }
@@ -517,11 +461,6 @@ mod tests {
 
     #[test]
     fn a_size_being_dragged_leaves_the_tail_decaying() {
-        // `size` scales every delay in the network, so installing a new one outright
-        // reads the recirculation from where it was never written and feeds the
-        // splice back round. Asserted as energy rather than a discontinuity: a dense
-        // tail is noise, and what a splice cannot hide is that it adds. The
-        // crossfade itself is asserted in `delay_line`.
         let at_size = |size: f32| {
             settings(&[
                 (param::MIX, 100.0),
@@ -533,8 +472,6 @@ mod tests {
         let mut reverb = Reverb::default();
         reverb.reconfigure(&at_size(50.0), &control());
 
-        // Something that survives both the damping and the low cut, so there is
-        // actually a tail to tear. Phase carries across blocks.
         let mut phase = 0usize;
 
         let mut excite = |frames: usize| {
@@ -552,9 +489,6 @@ mod tests {
             run(&mut reverb, &mut left, &mut right);
         }
 
-        // Then drag size across most of its range and back, a setting per block,
-        // on silence: what is left is the tail alone, and a room that is only
-        // ever being emptied can only get quieter.
         let mut first = 0.0f32;
         let mut last = 0.0f32;
 
@@ -582,9 +516,6 @@ mod tests {
 
         assert!(first > 0.0, "the network was never excited");
 
-        // A little over a second of a two second decay, so what is left is a
-        // fraction of what there was. Spliced, the drag pumps energy back in and
-        // the tail is still there, which is exactly what it sounds like.
         assert!(
             last < first * 0.5,
             "the drag held the tail up: {first} then {last}"
@@ -593,8 +524,6 @@ mod tests {
 
     #[test]
     fn a_dry_reverb_hands_the_block_straight_back() {
-        // The mix is the only level: at none of it, what comes out is what went
-        // in, sample for sample, however loud the tail behind it has become.
         let mut reverb = configured(&[(param::MIX, 0.0)]);
 
         let mut left = vec![0.0f32; 256];
@@ -623,8 +552,6 @@ mod tests {
         right[0] = 1.0;
         run(&mut reverb, &mut left, &mut right);
 
-        // Silence from here on, so everything that follows is reverberation and
-        // nothing else.
         let mut tail = Vec::new();
 
         for _ in 0..16 {
@@ -637,9 +564,6 @@ mod tests {
         assert!(tail.iter().all(|p| p.is_finite()), "{tail:?}");
         assert!(tail[0] > 0.0, "an impulse left no tail behind it");
 
-        // Past the first couple of blocks the echo density has stopped climbing
-        // and the envelope is only decaying. A second of decay over the roughly
-        // one the setting asks for has to leave far less than half of it.
         assert!(
             tail[15] < tail[2] * 0.5,
             "the tail is not decaying: {tail:?}"
@@ -648,10 +572,6 @@ mod tests {
 
     #[test]
     fn the_longest_tail_at_the_smallest_room_stays_bounded() {
-        // The worst case for a recirculating network: every line as short as it
-        // goes, so each sample goes round as many times as possible, and the
-        // decay as long as it goes, so it loses as little as possible each
-        // time.
         let mut reverb = configured(&[
             (param::MIX, 100.0),
             (param::DECAY, 10_000.0),
@@ -688,7 +608,6 @@ mod tests {
         let mut right = vec![0.0f32; 512];
         run(&mut reverb, &mut left, &mut right);
 
-        // Silence in, and nothing of what came before it left over.
         assert_eq!(peak(&left), 0.0);
         assert_eq!(peak(&right), 0.0);
     }
@@ -705,7 +624,6 @@ mod tests {
 
         assert!(mono.iter().all(|s| s.is_finite()), "the first block");
 
-        // Silence from here on, so anything that arrives is the room answering.
         let mut tail = Vec::new();
 
         for _ in 0..4 {
@@ -735,9 +653,6 @@ mod tests {
             run(&mut reverb, &mut left, &mut right);
         }
 
-        // A block-size change may grow the dry and wet scratch, exactly as the
-        // mixer's own accumulators do, but nothing may ever move the delay
-        // memory: that is what makes reconfiguring safe on the audio thread.
         for (index, line) in reverb.lines.iter().enumerate() {
             assert_eq!(line.buffer.capacity(), capacities[index]);
             assert_eq!(line.buffer.as_ptr(), addresses[index]);
@@ -750,8 +665,6 @@ mod tests {
 
     #[test]
     fn every_stored_value_survives_being_configured_from() {
-        // Whatever the descriptor allows has to produce a network that runs: a
-        // stored extreme reaches the audio thread as-is.
         let descriptor = dsp::descriptor(PluginKind::Reverb);
 
         for (index, p) in descriptor.params.iter().enumerate() {
@@ -770,8 +683,6 @@ mod tests {
             }
         }
 
-        // And a corrupt row degrades to the defaults rather than to a network
-        // that cannot run.
         let mut corrupt = BTreeMap::new();
         corrupt.insert(
             "mix".parse::<ConfigKey>().unwrap(),

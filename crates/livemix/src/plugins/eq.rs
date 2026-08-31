@@ -48,9 +48,6 @@ impl Plugin for Eq {
         let get = |index| setting(PluginKind::Eq, settings, index);
         let rate = ctx.rate.max(1.0);
 
-        // A pass filter is designed across its whole window, so the sections a
-        // shallower slope leaves over are neutralized in the same pass. A
-        // filter that is switched off asks for no sections at all.
         let stages = |enabled, slope| {
             if get(enabled) >= 0.5 {
                 eq::stages(get(slope))
@@ -82,9 +79,6 @@ impl Plugin for Eq {
         for band in 0..eq::MAX_BANDS {
             let field = |field: usize| get(eq::band(band, field));
 
-            // A band beyond the count does not exist yet. Its settings are kept
-            // rather than cleared, so a band that is removed and added again
-            // comes back as it was, but nothing it says reaches the signal.
             self.coeffs[BANDS + band] = if band < bands && field(eq::BAND_ENABLED) >= 0.5 {
                 Coeffs::band(
                     BandShape::from_index(field(eq::BAND_TYPE)),
@@ -105,8 +99,6 @@ impl Plugin for Eq {
                 self.active_sections[self.active_len] = section;
                 self.active_len += 1;
             } else if was_active {
-                // A section that leaves the signal path must not retain a tail
-                // that reappears if it is enabled again later.
                 for filter in &mut self.filters[section] {
                     filter.reset();
                 }
@@ -127,11 +119,6 @@ impl Plugin for Eq {
         let channels = audio.channels().min(MAX_CHANNELS);
         let output_gain = self.output_gain;
 
-        // A stereo signal walks the cascade section by section rather than
-        // channel by channel, so both channels of a section run together. They
-        // share coefficients but not state, so the two recurrences are
-        // independent and overlap. A biquad is otherwise latency-bound, and one
-        // channel at a time leaves that latency exposed.
         if channels == 2
             && let Some((left, right)) = audio.pair_mut()
         {
@@ -253,9 +240,6 @@ mod tests {
         configure(&mut eq, &BTreeMap::new(), 4);
         assert_eq!(eq.active_len, 0);
 
-        // Seed delay memory in an otherwise inactive section. If process were
-        // to run its bypass coefficients, that memory would leak into the
-        // first samples even though the section is not in the signal path.
         let inactive = SECTIONS - 1;
         let poison = Coeffs::low_pass(RATE, 1_000.0, 1.0);
         eq.filters[inactive][0].process(&poison, 1.0);

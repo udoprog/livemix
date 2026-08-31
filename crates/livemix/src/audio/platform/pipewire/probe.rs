@@ -77,17 +77,6 @@ fn a_message_sent_to_midi_through_reaches_the_ear() -> Result<()> {
     let shared = crate::shared::Shared::from_config(&config)?;
     let state = shared.shared();
 
-    // **A control port, made the way somebody makes one**, which is what makes
-    // this a fixture rather than a mock: a MIDI input marked as control, with a
-    // rule of its own naming the hardware.
-    //
-    // `Midi-Bridge` is the single node PipeWire presents the whole ALSA
-    // sequencer on, so the *port alias* is what picks one device out of it. A
-    // rule matching the node alone would match every MIDI device on the
-    // machine.
-    //
-    // No feedback port beside it: Midi Through has no motors, and livemix
-    // writing back into it would be this test hearing its own echo.
     let device = state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Midi);
 
     crate::shared::midi_testing::own(&state, api::MidiProtocol::Raw, Some(device), None);
@@ -132,16 +121,10 @@ fn a_message_sent_to_midi_through_reaches_the_ear() -> Result<()> {
 
     let heard = wait_for_the_note(&shared);
 
-    // Before the assertion, so a failure still leaves the machine as it found
-    // it: an audio thread outliving the test holds a node and a port in
-    // somebody's graph, and the next run finds them.
     shutdown.signal()?;
 
     let ran = audio.join().expect("the audio thread panicked");
 
-    // Reported before the delivery assertion because it explains it. A backend
-    // that never connected is not evidence about delivery either way, and
-    // saying "nothing arrived" would send the reader looking in the wrong half.
     ran?;
 
     assert!(
@@ -166,10 +149,6 @@ fn wait_for_the_note(shared: &crate::shared::Shared) -> bool {
         send_note();
         thread::sleep(RESEND);
 
-        // From the start of the run every time rather than from a running
-        // cursor: the ring is small and the question is only whether the note is
-        // in it at all. Taken fresh each pass because the state is a borrow of
-        // the lock rather than a handle to keep.
         let monitor = shared.shared().midi_monitor(0);
 
         if monitor

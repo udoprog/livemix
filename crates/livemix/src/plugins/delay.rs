@@ -23,8 +23,6 @@ struct Config {
 
 impl Glide for Config {
     fn glide(&mut self, target: &Config, alpha: f32) {
-        // Exhaustive, with no `..`: a parameter added here has to be given a way
-        // to move, or be an offset the line crossfades, before this compiles.
         let Config {
             feedback,
             damping,
@@ -62,10 +60,6 @@ impl Default for Echo {
             lines: std::array::from_fn(|_| Delay::new(memory_for(param::MAX_TIME_MS))),
             damped: [0.0; MAX_CHANNELS],
             cut: [0.0; MAX_CHANNELS],
-            // A graph quantum cannot exceed this size. Reserving here keeps a
-            // first block, and every later block-size change within the graph's
-            // contract, from asking the allocator for memory on the audio
-            // thread.
             dry: std::array::from_fn(|_| Vec::with_capacity(crate::MAX_BLOCK_FRAMES)),
             wet: std::array::from_fn(|_| Vec::with_capacity(crate::MAX_BLOCK_FRAMES)),
         }
@@ -78,9 +72,6 @@ impl Echo {
     fn step(&mut self, config: &Config, channel: usize, input: f32) -> f32 {
         let delayed = self.lines[channel].peek();
 
-        // Damping is a one-pole low pass and the low cut is the same filter
-        // subtracted from what it was given, so both are one multiply-add and
-        // one memory each.
         let damped = &mut self.damped[channel];
         *damped += config.damping * (delayed - *damped);
 
@@ -101,9 +92,6 @@ impl Plugin for Echo {
 
         let rate = ctx.rate;
 
-        // A time of nothing would put the write and the read on the same sample,
-        // which is a loop with no delay in it at all. One sample is the shortest
-        // an echo can be.
         for line in &mut self.lines {
             let samples = delay_samples(get(param::TIME), rate, line.longest()).max(1);
 
@@ -134,9 +122,6 @@ impl Plugin for Echo {
         }
 
         for buffer in self.dry.iter_mut().chain(&mut self.wet) {
-            // Every element below the block length is overwritten. In
-            // particular, do not clear first: only a change in block size ever
-            // touches the allocation.
             buffer.resize(frames, 0.0);
         }
 
@@ -153,10 +138,6 @@ impl Plugin for Echo {
             }
         }
 
-        // One block's worth of movement toward wherever the controls have been
-        // put, taken once and then held still: the loop is recursive, so a
-        // coefficient that moved under it part way through a block would be a
-        // different loop either side of the move.
         let was = self.config.advance(ctx);
         let config = self.config.applied();
 
@@ -169,8 +150,6 @@ impl Plugin for Echo {
             }
         }
 
-        // Both halves ramp to where the control now is, so moving it during a
-        // block is a crossfade rather than a step at the block's edge.
         let start = was.mix;
         let end = config.mix;
         let mut output_peak = 0.0f32;
@@ -281,7 +260,6 @@ mod tests {
         let mut delay = configured(&[(param::MIX, 0.0)]);
         let input: Vec<f32> = (0..64).map(|i| i as f32 * 0.01).collect();
 
-        // Settle the block-to-block mix ramp before asserting on it.
         run(&mut delay, &input);
 
         assert_eq!(run(&mut delay, &input), input);
@@ -289,21 +267,14 @@ mod tests {
 
     #[test]
     fn the_first_repeat_lands_where_the_time_says() {
-        // 10 ms at 48 kHz is 480 samples, and no feedback means exactly one
-        // repeat, so there is nothing to confuse it with.
         let mut delay = configured(&[
             (param::TIME, 10.0),
             (param::FEEDBACK, 0.0),
             (param::MIX, 100.0),
-            // Filters in the loop would colour the repeat; the point here is
-            // where it lands, not what it sounds like.
             (param::DAMPING, 20_000.0),
             (param::LOW_CUT, 20.0),
         ]);
 
-        // Settle the block-to-block mix ramp first. Without this the repeat is
-        // scaled by however far up the ramp it happens to land, which says
-        // nothing about where the repeat is.
         let silence = vec![0.0f32; 1024];
         run(&mut delay, &silence);
 
@@ -318,9 +289,6 @@ mod tests {
 
     #[test]
     fn feedback_decays_rather_than_accumulating() {
-        // The parameter is bounded below unity, so however hard it is driven the
-        // repeats must get smaller. This is the assertion that a runaway loop
-        // would break.
         let descriptor = dsp::descriptor(PluginKind::Delay);
         let most = descriptor.params[param::FEEDBACK].max;
 
@@ -336,7 +304,6 @@ mod tests {
         let first = run(&mut delay, &input);
         let early = first.iter().fold(0.0f32, |a, b| a.max(b.abs()));
 
-        // Run a long way past the impulse and confirm what is left is smaller.
         let silence = vec![0.0f32; 512];
         let mut late = early;
 
@@ -353,8 +320,6 @@ mod tests {
 
     #[test]
     fn every_stored_value_survives_being_configured_from() {
-        // Whatever the descriptor allows has to produce a loop that runs: a
-        // stored extreme reaches the audio thread as-is.
         let descriptor = dsp::descriptor(PluginKind::Delay);
 
         let input = vec![0.5f32; 128];

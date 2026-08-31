@@ -1,21 +1,4 @@
 //! One cycle's worth of one stream, as a datagram.
-//!
-//! Nothing here is acknowledged, retried, or acted on except by playing it: the
-//! moment a datagram can cause a retransmit it has the latency of the socket it
-//! was meant to avoid. So a lost datagram is a lost block, which the far end
-//! notices from the sequence and counts. A stall is the one thing this path must
-//! never produce.
-//!
-//! Every datagram says what it is — which conversation, which stream, where in the
-//! run, and when — so one can be dropped without holding up what is behind it, and
-//! one that arrived out of order can still be read. No control ever travels here:
-//! anything that is not a run of signal is dropped without being parsed, since the
-//! alternative is a parser for arbitrary bytes from anybody, bound to a port.
-//!
-//! A datagram carries a token issued over `/peer`, the socket that has already
-//! checked a key. It is per link and lives as long as the link. Not a secret worth
-//! more than the key: it travels in the clear, and what it buys is that a stray
-//! process cannot feed a desk by guessing a port. See `api::PeerConfig`.
 
 use peer::StreamId;
 
@@ -62,8 +45,6 @@ impl Datagram<'_> {
             false => 0,
         });
 
-        // Two bytes nobody uses, which is what puts the payload on an eight-byte
-        // boundary: a header laid out by hand should be laid out to be read.
         out.extend_from_slice(&[0, 0]);
 
         out.extend_from_slice(&self.token.to_le_bytes());
@@ -126,20 +107,16 @@ mod tests {
     /// to do is say no — before any of it has been acted on.
     #[test]
     fn anything_else_is_dropped_unread() {
-        // Too short to be a header at all.
         assert!(Datagram::read(&[]).is_none());
         assert!(Datagram::read(&[0; HEADER - 1]).is_none());
 
-        // The right length and nothing else.
         assert!(Datagram::read(&[0; HEADER]).is_none());
 
-        // A livemix datagram from a build that means something else by it.
         let mut out = Vec::new();
         assert!(datagram(&[]).write(&mut out));
         out[4] = VERSION + 1;
         assert!(Datagram::read(&out).is_none());
 
-        // And something that is livemix-shaped up to the magic.
         let mut out = Vec::new();
         assert!(datagram(&[]).write(&mut out));
         out[0] = MAGIC[0].wrapping_add(1);
@@ -156,8 +133,6 @@ mod tests {
 
         assert!(!datagram(&long).write(&mut out));
 
-        // And the largest one that does fit, which is the boundary the check is
-        // actually about.
         let fits = vec![0u8; MAX - HEADER];
         assert!(datagram(&fits).write(&mut out));
         assert_eq!(out.len(), MAX);
@@ -191,10 +166,6 @@ mod tests {
             for _ in 0..8 {
                 let bytes = seeded.bytes(len);
 
-                // The only way random bytes read as one is by accidentally
-                // spelling the magic and the version, which is what the check is
-                // for. If they do, what comes back must still be within what was
-                // given.
                 if let Some(datagram) = Datagram::read(&bytes) {
                     assert_eq!(&bytes[..4], &MAGIC);
                     assert_eq!(bytes[4], VERSION);
@@ -217,8 +188,6 @@ mod tests {
                 let mut bent = out.clone();
                 bent[at] ^= seeded.byte();
 
-                // Read or refused, and either is fine. What is not fine is
-                // anything else.
                 if let Some(read) = Datagram::read(&bent) {
                     assert!(read.messages.len() <= bent.len());
                 }
@@ -238,12 +207,7 @@ mod tests {
             let cut = &out[..len];
 
             match Datagram::read(cut) {
-                // A cut inside the header is not a datagram at all.
                 None => assert!(len < HEADER),
-                // One that kept the whole header is a datagram with a shorter
-                // run, which is exactly what it is: the framing inside says
-                // where each message ends, and a message that was cut is
-                // dropped by the walker rather than guessed at.
                 Some(read) => {
                     assert!(len >= HEADER);
                     assert_eq!(read.messages.len(), len - HEADER);

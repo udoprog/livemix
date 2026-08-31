@@ -1,15 +1,4 @@
 //! A mixer with nowhere to send the sound.
-//!
-//! Not the same as running without audio: `--without-audio` starts no audio thread
-//! at all, where this runs the whole desk against a clock of its own and throws the
-//! result away. So a headless livemix still processes, meters and records.
-//!
-//! It also keeps the dispatcher honest — compiled on every target, so
-//! `AudioBackend` always has at least one variant.
-//!
-//! The clock is a sleep, which makes this the one backend whose timing is only as
-//! good as the scheduler's. The deadline is advanced by a fixed step rather than
-//! from now, or a late wake compounds into a clock that drifts.
 
 use std::thread;
 use std::time::{Duration, Instant};
@@ -61,9 +50,6 @@ impl<'a> AudioBackend<'a> {
     }
 
     pub(crate) fn run(&mut self) -> Result<()> {
-        // Asked for here too: nothing is listening, but the cycle still has a
-        // deadline it is meant to hold, and a null backend that drifted would
-        // measure differently from a real one for no reason worth having.
         let _pro_audio = realtime::ProAudio::join();
 
         let step = Duration::from_nanos(
@@ -78,16 +64,11 @@ impl<'a> AudioBackend<'a> {
         let mut due = Instant::now();
 
         loop {
-            // Advanced by a fixed step rather than from `now`, so a wake that
-            // came late is one cycle late rather than the start of a clock that
-            // runs progressively slower.
             due += step;
 
             if let Some(wait) = due.checked_duration_since(Instant::now()) {
                 thread::sleep(wait);
             } else {
-                // So far behind that catching up one cycle at a time would spin
-                // without sleeping. Give up the arrears and pace from here.
                 due = Instant::now();
             }
 
@@ -95,11 +76,7 @@ impl<'a> AudioBackend<'a> {
                 break;
             }
 
-            if self.notify.take()? {
-                // Where a control-plane pass will go, exactly as in the other
-                // backends. Taken rather than left standing so the doorbell does
-                // not spin the loop.
-            }
+            if self.notify.take()? {}
 
             alloc.reset();
             self.inner.process(&alloc, &mut self.transport)?;
@@ -150,9 +127,6 @@ impl Transport for Silence {
     }
 
     fn acquire(&mut self, _: PortIndex, _: u32) -> Result<(Acquired, usize), Acquire> {
-        // `Unnegotiated` rather than `Busy`: there is no buffer because there is
-        // no device, which is a setup state and not a missed deadline. Reporting
-        // it as busy would paint an xrun across the health window every cycle.
         Err(Acquire::Unnegotiated)
     }
 
@@ -161,19 +135,10 @@ impl Transport for Silence {
     }
 
     fn publish_events(&mut self, _: Acquired, _: &Events) -> Published {
-        // Nothing was taken, which is the honest answer and the one that keeps
-        // the mixer's carry from silently emptying: `acquire` never gives this
-        // backend a buffer, so this is unreachable in practice.
-        //
-        // **Not `unsendable`**, for the same reason: nothing here says a message
-        // could never go, only that this backend never took one.
         Published::default()
     }
 
-    fn release(&mut self, _: Acquired) {
-        // Unreachable for the reason `publish_events` gives: nothing was ever
-        // handed out to give back.
-    }
+    fn release(&mut self, _: Acquired) {}
 }
 
 #[cfg(test)]

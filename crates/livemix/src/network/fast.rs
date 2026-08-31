@@ -1,18 +1,4 @@
 //! The socket datagrams arrive on, and the one they leave from.
-//!
-//! One socket per machine, bound because somebody stored a port (see
-//! `api::PeerConfig::datagrams`): the receiving end is the one that has to bind
-//! and open a firewall, so it is the one that decides, and a sender cannot turn
-//! this on remotely.
-//!
-//! What arrives is dropped unless it was let in. Every datagram is checked
-//! against the tokens issued over `/peer` before a field of it is acted on, and
-//! everything else is dropped without being parsed. See [`super::datagram`].
-//!
-//! Nothing here is ever answered — not acknowledged, retried or asked about. A
-//! lost datagram is a lost block, which the sequence tells the far end about. The
-//! moment one could cause a retransmit it would have the latency of the socket it
-//! was meant to avoid.
 
 use std::io;
 use std::net::SocketAddr;
@@ -28,23 +14,12 @@ use super::datagram::{Datagram, MAX};
 pub(crate) async fn bind(host: Option<&str>, port: Option<u16>) -> Option<Arc<UdpSocket>> {
     let port = port?;
 
-    // Unspecified unless somebody pinned an interface: a peer reaches this machine
-    // at whatever address it dialled. Resolved rather than parsed, since what is
-    // stored comes out of the address menu whose first choice is `localhost` —
-    // `"localhost:8141".parse::<SocketAddr>()` fails. `bind` resolves it, as the
-    // web server does with the same stored form.
     match host {
         Some(host) => match UdpSocket::bind((host, port)).await {
             Ok(socket) => {
                 tracing::info!(%host, port, "Taking datagrams");
                 Some(Arc::new(socket))
             }
-            // **Not taken at all, rather than taken everywhere.** An address is
-            // pinned to keep signal *off* a network — a stage LAN beside a house
-            // wifi — so falling back to every interface would do the opposite of
-            // what the setting was set for, and do it silently. Losing the fast
-            // path is the smaller harm: links go back to the control socket,
-            // which is what they do wherever datagrams are off.
             Err(error) => {
                 tracing::warn!(
                     %host,
@@ -56,7 +31,6 @@ pub(crate) async fn bind(host: Option<&str>, port: Option<u16>) -> Option<Arc<Ud
             }
         },
         None => {
-            // Both families, which is what the unspecified address means here.
             let address = SocketAddr::from(([0, 0, 0, 0], port));
 
             match UdpSocket::bind(address).await {
@@ -75,52 +49,30 @@ pub(crate) async fn bind(host: Option<&str>, port: Option<u16>) -> Option<Arc<Ud
 
 /// Read datagrams until the socket goes away.
 pub(crate) async fn receive(socket: Arc<UdpSocket>, engine: Arc<Engine>) -> Result<()> {
-    // Sized to the largest datagram this build sends. A longer one is somebody
-    // else's, and truncating it is what `recv_from` does — which is fine,
-    // because a truncated datagram is one that will not read as ours.
     let mut buffer = vec![0u8; MAX];
 
     loop {
         let (len, from) = match socket.recv_from(&mut buffer).await {
             Ok(read) => read,
-            // A datagram socket reports the *previous* send's failure on the
-            // next receive on some platforms, so an error here is not this
-            // read's and is not a reason to stop taking signal.
             Err(error) if recoverable(&error) => continue,
             Err(error) => return Err(error.into()),
         };
 
         let Some(datagram) = Datagram::read(&buffer[..len]) else {
-            // Not ours, or not this build's. Dropped without being parsed and
-            // without being logged: a port on a network is sent all sorts of
-            // things, and a line per one of them is a log nobody can read.
             continue;
         };
 
         let Some(link) = engine.link_of(datagram.token) else {
-            // A token this machine never issued, or one from a conversation that
-            // has ended. The same answer either way, and the same silence: it is
-            // what the check is *for*.
             tracing::trace!(%from, "A datagram nobody was let in for");
             continue;
         };
 
-        // Noted before anything else, including before a heartbeat is dropped
-        // and before a run is delivered: what it says is that this path works,
-        // which is true of a datagram carrying nothing as much as of one
-        // carrying a chord. See `Engine::datagram_seen`.
         engine.datagram_seen(link);
 
         if datagram.seq == 0 {
-            // A heartbeat, which carries nothing and is not a run: a sequence
-            // counts from one, so this is a number no run ever has. See
-            // `Sending::beat`.
             continue;
         }
 
-        // From here it is a run like any other, and nothing below can tell which
-        // socket it arrived on — which is the point of both modes carrying the
-        // same thing. See `Engine::carried`.
         engine.carried(
             link,
             &peer::Frame {
@@ -161,8 +113,6 @@ impl Sending {
         let port = fast.port?;
         let to = tokio::net::lookup_host((host, port)).await.ok()?.next()?;
 
-        // Any port, because nothing ever answers a datagram: what this socket is
-        // for is one direction, and the far end never sends to it.
         let socket = UdpSocket::bind(SocketAddr::from(([0, 0, 0, 0], 0)))
             .await
             .ok()?;
@@ -181,8 +131,6 @@ impl Sending {
             token: self.token,
             stream: peer::StreamId::new(0),
             mine: true,
-            // Zero, which is a number no run ever has: a sequence counts from
-            // one, so this cannot be read as a run that was lost.
             seq: 0,
             cycle: 0,
             messages: &[],
@@ -200,16 +148,11 @@ impl Sending {
             stream: run.stream,
             mine: run.mine,
             seq: run.seq,
-            // Not a time and not a clock to be corrected against; see
-            // `Datagram::cycle`. The run number stands in until a block has a
-            // frame stamp to carry, which is the audio item.
             cycle: run.seq,
             messages: &run.messages[..],
         };
 
         if !datagram.write(&mut self.out) {
-            // Too long for one datagram, so it takes the reliable path: the
-            // caller reads this answer as "not sent" and sends it as a frame.
             tracing::trace!(len = run.messages.len(), "A run too long for a datagram");
             return false;
         }
@@ -254,8 +197,6 @@ mod tests {
             "an address this machine does not have takes no datagrams rather than taking them everywhere"
         );
 
-        // And off is still off: an address without a port is not a machine that
-        // takes datagrams, because the port is what says whether this is on.
         assert!(
             bind(Some("127.0.0.1"), None).await.is_none(),
             "a host alone does not turn datagrams on"
@@ -301,19 +242,13 @@ mod tests {
             .write(out);
         };
 
-        // A token nobody issued, which is what a port on a network mostly gets.
         send(0xdead_beef, &[0x90, 60, 100], &mut out);
         sender.send_to(&out, address).await.expect("sent");
 
-        // And one that was.
         let token = engine.authorise(link);
         send(token, &[0xb0, 7, 64], &mut out);
         sender.send_to(&out, address).await.expect("sent");
 
-        // Read until the one that was let in shows up. Waiting on *that* rather
-        // than on both is what makes this a test rather than a race: the two
-        // were sent in order down one socket, so the first arriving after the
-        // second would be the failure this asserts against.
         let mut got = Vec::new();
 
         for _ in 0..100 {

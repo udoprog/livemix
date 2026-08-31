@@ -1,27 +1,4 @@
 //! What a route has left sounding, and how to finish it.
-//!
-//! Audio carries no state: stop feeding a channel and it goes quiet by itself.
-//! MIDI is the opposite — a note-on is a latch, and the thing that clears it is
-//! a note-off somebody has to send. A path that closes between the two leaves a
-//! note sounding on the far synth until a person finds it and turns it off by
-//! hand, which on a stage is the worst kind of fault: loud, continuous, and
-//! nowhere near whoever caused it.
-//!
-//! So every route keeps a note of what it has started, and finishes it when the
-//! path closes.
-//!
-//! # What can and cannot be tracked
-//!
-//! Only raw MIDI 1.0 is read here. livemix carries a message's kind through
-//! without interpreting it (see [`super::Event::kind`]), and that is right for
-//! *routing* — but a tracker has to know a note-on when it sees one, and a UMP
-//! packet is a different encoding that this does not decode. A route carrying
-//! UMP therefore tracks nothing and is left to the panic, which is exactly what
-//! the panic is for.
-//!
-//! Said plainly rather than papered over: a tracker that guessed at an encoding
-//! it does not know would emit note-offs for notes that were never on, which is
-//! its own kind of stuck note.
 
 use super::{Event, Events};
 
@@ -59,10 +36,6 @@ impl Notes {
             return;
         };
 
-        // A byte without the high bit is running status — a message continuing
-        // the previous one's type, with no type of its own. A sequence hands
-        // over whole messages, each with its own status, so one arriving here is
-        // a producer livemix cannot follow rather than something to reconstruct.
         if *status < 0x80 {
             return;
         }
@@ -73,10 +46,6 @@ impl Notes {
         };
 
         match (status & 0xf0, rest) {
-            // A note-on of zero velocity *is* a note-off, and always has been:
-            // it is what lets a run of notes share one status byte. Reading it
-            // as an on is the single most common way a tracker comes to believe
-            // a note is sounding forever.
             (0x90, [note, velocity, ..]) if *velocity > 0 => {
                 *sounding |= 1u128 << (note & 0x7f);
             }
@@ -86,8 +55,6 @@ impl Notes {
             (0xb0, [controller, value, ..]) => match *controller {
                 SUSTAIN if *value >= 64 => self.sustained |= 1 << channel,
                 SUSTAIN => self.sustained &= !(1 << channel),
-                // The receiver has been told to clear this channel, so what it
-                // is holding is no longer this route's to finish.
                 ALL_SOUND_OFF | ALL_NOTES_OFF => {
                     *sounding = 0;
                     self.sustained &= !(1 << channel);
@@ -186,7 +153,6 @@ mod tests {
         notes.observe(MIDI_1_0, &[0x90, 60, 0]);
         assert!(notes.is_empty(), "a zero-velocity on left the note latched");
 
-        // And the ordinary spelling does the same.
         notes.observe(MIDI_1_0, &[0x90, 60, 100]);
         notes.observe(MIDI_1_0, &[0x80, 60, 64]);
         assert!(notes.is_empty());
@@ -199,7 +165,6 @@ mod tests {
 
         notes.observe(MIDI_1_0, &[0x90, 60, 100]);
         notes.observe(MIDI_1_0, &[0x90, 64, 100]);
-        // A second channel, to prove the channel is carried rather than assumed.
         notes.observe(MIDI_1_0, &[0x93, 48, 100]);
         notes.observe(MIDI_1_0, &[0xb0, SUSTAIN, 127]);
 
@@ -211,8 +176,6 @@ mod tests {
                 vec![0x80, 60, 0],
                 vec![0x80, 64, 0],
                 vec![0x83, 48, 0],
-                // After the notes: a note-off under a held pedal is held, so the
-                // release has to follow.
                 vec![0xb0, SUSTAIN, 0],
             ]
         );
@@ -242,11 +205,9 @@ mod tests {
 
         let mut notes = Notes::default();
 
-        // A UMP note-on, which is a MIDI 1.0 channel-voice packet in group 0.
         notes.observe(UMP, &[0x20, 0x90, 0x3c, 0x64]);
         assert!(notes.is_empty());
 
-        // And a message too short to be what its status claims.
         notes.observe(MIDI_1_0, &[0x90]);
         notes.observe(MIDI_1_0, &[]);
         assert!(notes.is_empty());
@@ -264,11 +225,8 @@ mod tests {
 
         assert_eq!(sent.len(), CHANNELS * 4, "every channel, four messages");
 
-        // The pedal first and `all sound off` last, which is the order that
-        // silences a receiver holding a note under the pedal.
         assert_eq!(sent[0], vec![0xb0, SUSTAIN, 0]);
         assert_eq!(sent[3], vec![0xb0, ALL_SOUND_OFF, 0]);
-        // And the last channel is addressed, not just the first.
         assert_eq!(sent[CHANNELS * 4 - 1], vec![0xbf, ALL_SOUND_OFF, 0]);
     }
 }

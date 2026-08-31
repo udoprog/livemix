@@ -149,10 +149,6 @@ impl Delay {
 
         self.primed = true;
 
-        // The fade advances with the writing rather than with the reading,
-        // because writing is what happens exactly once per sample in every line
-        // there is: the reverb's network reads all eight of its lines before it
-        // writes any of them, and an allpass reads and writes the same one.
         if self.fade < 1.0 {
             self.fade += self.fade_step;
 
@@ -204,9 +200,6 @@ impl Delay {
         self.buffer.fill(0.0);
         self.write = 0;
 
-        // Any fade in flight was between two reads of signal that is now gone,
-        // and a line holding nothing takes its next offset rather than fading
-        // to it from silence.
         self.previous = self.delay;
         self.wanted = self.delay;
         self.fade = 1.0;
@@ -238,9 +231,6 @@ mod tests {
 
     #[test]
     fn a_delay_of_nothing_costs_no_samples() {
-        // A delay line asked for nothing hands back what it was given, rather
-        // than the nearest thing it holds, which would be a sample of latency
-        // that a control turned all the way down did not ask for.
         let mut delay = Delay::new(16);
         delay.retarget(0, RATE);
 
@@ -250,9 +240,6 @@ mod tests {
 
     #[test]
     fn a_first_offset_is_taken_rather_than_faded_to() {
-        // An alignment delay is a measurement, and a chain is rebuilt for
-        // reasons that have nothing to do with it. It has to be exactly what it
-        // says from the first sample, so the fade is for *changes* only.
         let mut delay = Delay::new(16);
         delay.retarget(4, RATE);
 
@@ -265,8 +252,6 @@ mod tests {
 
     #[test]
     fn a_delay_longer_than_its_memory_is_clamped_rather_than_wrapped() {
-        // Above the provisioned rate the time gets shorter; it does not
-        // silently become a much shorter one by wrapping around the buffer.
         let filled = |delay| {
             let mut line = Delay::new(4);
             line.retarget(delay, RATE);
@@ -284,10 +269,6 @@ mod tests {
 
     #[test]
     fn a_moved_offset_crossfades_rather_than_splicing() {
-        // The line is filled with a signal that says how far back it is: the
-        // sample `d` steps behind the one about to be written is always exactly
-        // `d` less than it, so a blend of two offsets reads straight off the
-        // output and a splice is unmistakable.
         let mut delay = Delay::new(64);
         delay.retarget(2, quick());
 
@@ -305,26 +286,16 @@ mod tests {
             delay.push(value as f32);
         }
 
-        // Reading two behind a signal climbing by one is a signal climbing by
-        // one. Moving to five behind it can only make that climb *slower*, never
-        // send it backwards and never speed it up: the offset is retreating
-        // through the signal while the signal advances. Spliced, the read would
-        // have dropped by three the moment the offset moved.
         let (low, high) = steps(&reads);
 
         assert!(low >= -1e-3, "the read fell by {}", -low);
         assert!(high <= 1.0 + 1e-3, "the read jumped by {high}");
 
-        // And it arrives: five behind the twenty-seventh sample is the
-        // twenty-second.
         assert_eq!(reads.last().copied(), Some(22.0), "{reads:?}");
     }
 
     #[test]
     fn a_second_ask_waits_for_the_first_to_land() {
-        // What a drag looks like from here: an offset per cycle, for as long as
-        // the hand is moving. Each fade has to finish, because restarting one
-        // half way through steps by whatever was left of it.
         let mut delay = Delay::new(64);
         delay.retarget(2, quick());
 
@@ -341,31 +312,21 @@ mod tests {
             reads.push(delay.peek());
             delay.push(value as f32);
 
-            // Asked for while the first fade is still in flight, so it is only
-            // remembered; it begins the moment that one lands.
             if value == 22 {
                 delay.retarget(9, quick());
             }
         }
 
-        // Two fades back to back, and the same holds across both of them: the
-        // read never goes backwards and never outruns the signal. Restarting the
-        // first fade instead would have stepped by whatever was left of it.
         let (low, high) = steps(&reads);
 
         assert!(low >= -1e-3, "the read fell by {}", -low);
         assert!(high <= 1.0 + 1e-3, "the read jumped by {high}");
 
-        // And it is the *second* ask it arrives at, not the one it was already
-        // heading for: nine behind the thirty-first sample is the twenty-second.
         assert_eq!(reads.last().copied(), Some(22.0), "{reads:?}");
     }
 
     #[test]
     fn clearing_forgets_a_fade_in_flight() {
-        // Clearing means the plugin is starting from silence, so there is
-        // nothing left for a crossfade to be continuous with, and the offset
-        // asked for last is simply where the line now reads.
         let mut delay = Delay::new(64);
         delay.retarget(2, quick());
 
@@ -385,8 +346,6 @@ mod tests {
 
     #[test]
     fn memory_covers_the_longest_time_at_the_highest_rate() {
-        // The whole point of provisioning off the audio thread is that the
-        // reconfigure which follows can never want more than this.
         for ms in [0.0, 1.0, 20.0, 250.0, 2000.0] {
             let longest = memory_for(ms);
 
@@ -401,14 +360,8 @@ mod tests {
 
     #[test]
     fn a_time_that_is_not_a_time_asks_for_no_delay() {
-        // These reach here from a stored setting, so answering with a huge or
-        // negative index would be a panic on the audio thread rather than a
-        // control that reads as off.
         let longest = memory_for(100.0);
 
-        // Note that an infinite time reads as *off* rather than as the longest
-        // available. Neither is meaningful, and off is the answer that cannot
-        // surprise anyone with a buffer's worth of signal arriving late.
         assert_eq!(delay_samples(f32::NAN, 48_000.0, longest), 0);
         assert_eq!(delay_samples(f32::INFINITY, 48_000.0, longest), 0);
         assert_eq!(delay_samples(-5.0, 48_000.0, longest), 0);

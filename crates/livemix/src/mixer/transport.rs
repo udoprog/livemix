@@ -5,12 +5,6 @@ use anyhow::Result;
 use super::{EventSource, Events};
 
 /// What one publish of a run of messages did.
-///
-/// **`unsendable` is why this is not a pair.** A cycle that published nothing
-/// used to mean either "no buffer was free this time", where carrying the run
-/// is right, or "the head is larger than any buffer this port will offer",
-/// where carrying it blocks every message behind it for the life of the
-/// process. Both answered zero, so the mixer always chose to carry.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Published {
     pub(crate) sent: usize,
@@ -139,14 +133,5 @@ pub(crate) trait Transport {
     fn publish_events(&mut self, acquired: Acquired, events: &Events) -> Published;
 
     /// Give a buffer back without publishing anything through it.
-    ///
-    /// **A cycle with nothing to say is not a cycle with something empty to
-    /// say.** An audio port always has a block, so it always publishes; a MIDI
-    /// port usually has no messages at all, and an empty `SPA_TYPE_Sequence` is
-    /// not a smaller version of a message -- it is a handover that says nothing
-    /// and that a peer is entitled to ignore. PipeWire's control mixer does
-    /// ignore it, and ignores it *without* marking the slot consumed, so every
-    /// empty publish was a buffer the peer would never hand back. See
-    /// `format::add_port_params`.
     fn release(&mut self, acquired: Acquired);
 }

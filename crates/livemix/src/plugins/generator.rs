@@ -61,25 +61,14 @@ impl Noise {
     /// One white sample, uniform in `[-1, 1)`.
     #[inline]
     fn white(&mut self) -> f32 {
-        // Zero is a fixed point of a xorshift: reach it and the stream is
-        // silence from then on. It cannot be reached from a non-zero state,
-        // which is the whole reason [`SEEDS`] are constants rather than
-        // anything that could arrive as a zero.
         self.state ^= self.state << 13;
         self.state ^= self.state >> 17;
         self.state ^= self.state << 5;
 
-        // The top 24 bits are the well-mixed ones, and 24 is what an f32
-        // mantissa holds anyway.
         ((self.state >> 8) as f32) * (2.0 / 16_777_216.0) - 1.0
     }
 
     /// One pink sample, at roughly the same RMS as [`Self::white`].
-    // The coefficients are a published table, transcribed digit for digit. One
-    // of them carries a digit past what an `f32` distinguishes, and it stays:
-    // the value is identical either way, and a table with one entry rewritten
-    // to a different number of places is one that can no longer be checked
-    // against the source it came from at a glance.
     #[allow(clippy::excessive_precision)]
     #[inline]
     fn pink(&mut self) -> f32 {
@@ -134,15 +123,8 @@ impl Default for Generator {
             config: Config::default(),
             phase: 0.0,
             noise: std::array::from_fn(|channel| Noise::new(SEEDS[channel])),
-            // A generator that has never run has produced nothing, so the first
-            // block ramps up from silence rather than stepping into whatever
-            // the control happens to say.
             applied_wet: 0.0,
             applied_dry: 1.0,
-            // A graph quantum cannot exceed this size. Reserving here keeps a
-            // first block, and every later block-size change within the graph's
-            // contract, from asking the allocator for memory on the audio
-            // thread.
             wet: std::array::from_fn(|_| Vec::with_capacity(crate::MAX_BLOCK_FRAMES)),
         }
     }
@@ -162,8 +144,6 @@ impl Generator {
                 let naive = 2.0 * phase - 1.0;
                 naive - poly_blep(phase, increment)
             }
-            // A square is two saws a half cycle apart, so it takes two
-            // corrections: one at the rising edge and one at the falling.
             param::SQUARE => {
                 let naive = if phase < 0.5 { 1.0 } else { -1.0 };
                 let half = if phase < 0.5 {
@@ -194,8 +174,6 @@ impl Plugin for Generator {
 
         self.config = Config {
             waveform: get(param::WAVEFORM).round().max(0.0) as usize,
-            // A rate of zero is not a rate; leaving the increment at zero holds
-            // the phase still rather than making it infinite.
             increment: if ctx.rate > 0.0 { freq / ctx.rate } else { 0.0 },
             level: dsp::from_db(get(param::LEVEL)),
             stereo: get(param::STEREO_MODE) >= 0.5,
@@ -219,18 +197,11 @@ impl Plugin for Generator {
         }
 
         for buffer in &mut self.wet {
-            // Every element below the block length is overwritten. In
-            // particular, do not clear first: only a change in block size ever
-            // touches the allocation.
             buffer.resize(frames, 0.0);
         }
 
         let tonal = param::is_tonal(self.config.waveform);
 
-        // A tone is the same oscillator on both channels whatever the stereo
-        // control says: two oscillators at one frequency would either be the
-        // same signal, or a fixed phase offset that combs the moment the two
-        // sides meet in a room. Only noise has anything to decorrelate.
         let streams = if !tonal && self.config.stereo {
             channels
         } else {
@@ -263,11 +234,6 @@ impl Plugin for Generator {
             }
         }
 
-        // Both halves ramp to where the controls now are, so moving one during a
-        // block is a crossfade rather than a step at the block's edge. Level and
-        // mix are folded into a single wet gain: the product of two ramps is not
-        // itself a ramp, but across one block the difference is inaudible and the
-        // alternative is two passes over the block to say the same thing.
         let dry_start = self.applied_dry;
         let dry_end = 1.0 - self.config.mix;
         let wet_start = self.applied_wet;
@@ -287,9 +253,6 @@ impl Plugin for Generator {
                 input_peak = input_peak.max(sample.abs());
             }
 
-            // Unlike the reverb, nothing here consumed the block, so the signal
-            // that arrived is still in it and can simply be turned down in
-            // place. No copy of the dry side is needed at all.
             math::scale_ramp(block, dry_start, dry_end);
             math::add_ramp(block, &self.wet[source], wet_start, wet_end);
 
@@ -392,9 +355,6 @@ mod tests {
         settle(&mut generator, 2, &input);
         let out = run(&mut generator, 2, &input);
 
-        // Not "close to": a mix of nothing is the block itself, and anything
-        // that makes it merely close has put a multiply in the path that should
-        // not be there.
         assert_eq!(out[0], input);
         assert_eq!(out[1], input);
     }
@@ -407,10 +367,6 @@ mod tests {
         };
         let config = settings(&[(param::MIX, 100.0), (param::WAVEFORM, param::PINK as f32)]);
 
-        // Two generators seeded alike produce the same noise, so anything that
-        // differs between their outputs can only have come from the input. That
-        // is a stricter statement than any correlation would be, and it does not
-        // need a threshold to be argued about.
         let mut left = Generator::default();
         let mut right = Generator::default();
 
@@ -454,15 +410,11 @@ mod tests {
         settle(&mut generator, 1, &silence);
         let out = run(&mut generator, 1, &silence);
 
-        // Counting rising zero crossings is enough to tell 1 kHz from anything
-        // else, and unlike an FFT it needs nothing this crate does not have.
         let crossings = out[0]
             .windows(2)
             .filter(|w| w[0] <= 0.0 && w[1] > 0.0)
             .count();
 
-        // 512 frames at 48 kHz is 10.67 ms, so a 1 kHz tone crosses 10 or 11
-        // times depending on where the block starts.
         assert!(
             (10..=11).contains(&crossings),
             "expected about 10 cycles of 1 kHz, saw {crossings}"
@@ -511,8 +463,6 @@ mod tests {
 
     #[test]
     fn a_tone_is_mono_whatever_the_stereo_control_says() {
-        // The stereo control is about decorrelating noise. A tone that honoured
-        // it would be two oscillators at one frequency, which combs.
         let ctx = Ctx {
             rate: RATE,
             frames: FRAMES,
@@ -557,8 +507,6 @@ mod tests {
         settle(&mut generator, 1, &silence);
         let before = run(&mut generator, 1, &silence);
 
-        // Retune between blocks, which is exactly what a drag on the control
-        // does, and check the seam.
         generator.reconfigure(
             &settings(&[
                 (param::WAVEFORM, param::SINE as f32),
@@ -574,8 +522,6 @@ mod tests {
         let last = before[0][FRAMES - 1];
         let first = after[0][0];
 
-        // One sample of a 1.5 kHz sine at unity spans at most 0.2; a phase that
-        // was reset would jump by up to 2.
         assert!(
             (first - last).abs() < 0.25,
             "phase jumped across the block seam: {last} to {first}"
@@ -603,9 +549,6 @@ mod tests {
 
             settle(&mut generator, 1, &silence);
 
-            // One block of noise is a short look, and pink noise in particular
-            // carries energy slow enough that a tenth of a second of it has not
-            // settled. Two thirds of a second has.
             let mut sum = 0.0f32;
             let blocks = 64;
 
@@ -621,9 +564,6 @@ mod tests {
         let pink = rms(param::PINK);
         let ratio = dsp::to_db(pink / white);
 
-        // Pink is not white and never will be, but a switch between them must
-        // not be a jump in loudness: the level control is what says how loud a
-        // test signal is, and a 10 dB step under it makes that a lie.
         assert!(
             ratio.abs() < 3.0,
             "pink sits {ratio} dB from white (white {white}, pink {pink})"

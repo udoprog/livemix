@@ -23,7 +23,6 @@ pub struct SpectrumSampler {
 impl SpectrumSampler {
     pub fn new(shared: Shared) -> Self {
         let mut interval = time::interval(FRAME);
-        // If we fall behind, skip missed frames rather than bursting.
         interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
         Self {
@@ -102,12 +101,6 @@ impl SpectrumSampler {
         }
 
         {
-            // A plugin is only ever read by a view that named it (there is no
-            // persistent toggle for one, the way a strip has its own RTA
-            // switch), so the wanted set is the whole of the question. Its
-            // entry is keyed at `Insertion::Unknown`, which is what
-            // `SampleTarget::tap` answers for a plugin: one output, so no
-            // point to choose between.
             let plugins = state.plugins().lock();
 
             for (&host, chain) in plugins.iter() {
@@ -124,7 +117,6 @@ impl SpectrumSampler {
             }
         }
 
-        // Nothing is being analyzed; skip the broadcast entirely.
         if self.frame.is_empty() {
             return Ok(());
         }

@@ -99,12 +99,6 @@ impl Fake {
 
     /// How many **bytes** of message this port's buffer can serialise in one
     /// cycle, which is a different limit from how many messages it can hold.
-    ///
-    /// The real transport builds a `SPA_TYPE_Sequence` into a fixed scratch and
-    /// stops at the first message that will not fit it, so a byte budget is the
-    /// bound that actually decides what leaves. Modelling only the count is how
-    /// a transport scratch four times smaller than the mixer's own per-message
-    /// ceiling went unnoticed: no test could express the difference.
     pub fn set_event_bytes(&mut self, port: usize, bytes: usize) {
         entry(&mut self.outputs, port).event_bytes = bytes;
     }
@@ -282,16 +276,6 @@ impl Transport for Fake {
 
         out.published_events.clear();
 
-        // A whole number of messages off the front, which is what a real buffer
-        // takes: there is no representation for half of one.
-        //
-        // **Stopped at the first that will not fit, not skipped over**, in both
-        // budgets -- what follows a message is *later*, and sending it while
-        // holding an earlier one back would reorder the stream. That is the rule
-        // `publish_events` follows against its sequence scratch, and the reason
-        // this models bytes at all: a single message larger than the whole
-        // budget stops the run at zero, which is the case worth being able to
-        // write down.
         let mut used = 0usize;
 
         for event in events.iter().take(out.event_capacity) {
@@ -311,10 +295,6 @@ impl Transport for Fake {
 
         out.publishes += 1;
 
-        // **Nothing went, and the head is larger than the whole budget.**
-        // Measured against the budget rather than inferred from the zero: a
-        // capacity of none also sends nothing, and that is a channel that is
-        // full this cycle rather than a message no cycle could carry.
         let sent = out.published_events.len();
 
         let unsendable = sent == 0
@@ -340,12 +320,6 @@ impl Transport for Fake {
             return;
         };
 
-        // **Emptied, because `published_events` is what the last cycle
-        // published and this cycle published nothing.** Left standing it would
-        // be the cycle *before* last, and a test asking whether a quiet cycle
-        // sent anything would read the answer to a question about an earlier
-        // one. On the real transport this is the peer's slot going untouched:
-        // no new sequence is delivered either way.
         out.published_events.clear();
         out.releases += 1;
     }
@@ -365,11 +339,6 @@ impl Deliveries for FakeDeliveries<'_> {
     fn next(&mut self) -> Option<Delivery<'_>> {
         Some(match self.feeds.next()? {
             Feed::Block(samples) => Delivery::Block(samples),
-            // It says what happened rather than reproducing the silence. The
-            // faithful model would be `Delivery::Block`, but a rig's job is to
-            // make a fault legible: handed back silently, a forgotten call fails
-            // as *no events arrived*. Unreachable from any correct caller, the
-            // mixer knowing what every port carries from the negotiated format.
             Feed::Events(_) if !self.told => panic!(
                 "the rig was fed messages for a port the mixer never called \
                  `Deliveries::carries_events(true)` for. The real transport \
@@ -382,8 +351,6 @@ impl Deliveries for FakeDeliveries<'_> {
                     events: events.iter(),
                 };
 
-                // Borrowed out of the struct rather than built here, because the
-                // mixer is handed a `&mut dyn` that has to outlive this call.
                 Delivery::Events(&mut self.events)
             }
             Feed::Missed => Delivery::Missed,
@@ -566,8 +533,6 @@ impl Rig {
             channels,
             control,
             Some(rx),
-            // The rig drives the arrangement by hand where a test needs to; see
-            // `Rig::rearrange`.
             Arc::new(std::sync::atomic::AtomicU64::new(0)),
         ));
 
@@ -614,9 +579,6 @@ impl Rig {
 
         self.mixer.playbacks.want(playbacks.collect::<Vec<_>>());
 
-        // A lane is one of the three things that can reach an output port, so
-        // restating the lanes restates that too, exactly as the control plane
-        // does after `refresh_tracks`.
         self.mixer.refresh_feeds();
     }
 
@@ -645,8 +607,6 @@ impl Rig {
         let (target, insertion, kind, id, makeup_db) = self.builtins[index];
         let mut settings = BTreeMap::new();
 
-        // Everything but the toggle stays as it was: the control plane rebuilds
-        // a chain from the whole stored plugin, not from one field of it.
         if makeup_db != 0.0 {
             settings.insert(
                 "makeup".parse::<ConfigKey>().expect("descriptor key"),
@@ -830,8 +790,6 @@ impl Rig {
         enabled: bool,
         in_chain: bool,
     ) {
-        // Kept so that engaging or bypassing it later restates the whole plugin,
-        // which is what the control plane does and what keeps a slot's identity.
         self.attached = Some((
             target,
             kind,
@@ -926,8 +884,6 @@ impl Rig {
     /// Reassign which of an input's channels feed a direct out, which is what
     /// the routing matrix does to one.
     pub fn set_direct_channels(&mut self, input: usize, output: usize, channels: ChannelMap) {
-        // The same three the builder resolves them from, so a test that says
-        // `direct(0, 0)` and then reassigns `(0, 0)` is talking about one route.
         let from = self.inputs[input].slot;
         let slot = self.outputs[output].slot;
         let port = ApiPortId::new(output as u64 + 1);
@@ -1070,8 +1026,6 @@ impl Rig {
     /// with how many channels and bands it covers.
     pub fn spectrum(&self, target: Target) -> (Vec<f32>, usize, usize) {
         let mut out = Vec::new();
-        // The rig attaches every target with its meter at the default point, so
-        // that is the tap its own analyzer publishes to.
         let cell = &self.controls(target).spectra[Insertion::PostFaderEffects.tap_index()];
         let (channels, bands, _) = cell.extend_into(&mut out);
         (out, channels, bands)
@@ -1090,12 +1044,6 @@ impl Rig {
 
     /// Queue one message for a feedback port, as the control plane does between
     /// cycles, answering what `Processor::tell` answered.
-    ///
-    /// The only way into the `told` queue from a test. Everything else the rig
-    /// can feed arrives through an input port, which is a different path with a
-    /// different buffer -- so without this the whole feedback half of the output
-    /// pass, and the one refusal `control.rs` reads a return value to learn
-    /// about, had no coverage at all.
     pub fn tell(&mut self, output: usize, data: &[u8]) -> bool {
         self.mixer
             .tell(ApiPortId::new(OUTPUT_ID_BASE + output as u64 + 1), data)
@@ -1362,9 +1310,6 @@ impl Builder {
             timed: true,
         };
 
-        // Transport port indices are handed out densely per direction, so a
-        // port's slot is the index of its first channel, exactly as PipeWire
-        // ends up assigning them.
         let mut inputs = Vec::new();
         let mut next = 0usize;
 
@@ -1509,8 +1454,6 @@ impl Builder {
             bus.rebuild_routes();
         }
 
-        // Analyzers and plugins are applied last, so they can name any target
-        // the topology declared regardless of the order it was declared in.
         for target in &self.analyzed {
             let controls = match target {
                 Target::Input(i) => &inputs[*i],
@@ -1585,10 +1528,6 @@ impl Builder {
             inserts.attach(&chain);
         }
 
-        // **After the strips, because a control port is one of them.** There is
-        // no port to make here and no index to hand out: an ear names a port
-        // the desk already has, and the cycle copies off the channel it was
-        // already reading. See `Processor::set_ears`.
         let control = self
             .control_ports
             .iter()
@@ -1597,9 +1536,6 @@ impl Builder {
 
         mixer.set_ears(&control);
 
-        // Last, once every route and every chain the topology declared is in
-        // place; the control plane asks it at the same point for the same
-        // reason.
         mixer.refresh_feeds();
 
         Rig {
@@ -1627,8 +1563,6 @@ impl Default for FakeOutput {
             stalled: 0,
             published: Vec::new(),
             published_events: Vec::new(),
-            // Everything fits unless a test says otherwise, which is what a
-            // negotiated buffer does in every ordinary cycle.
             event_capacity: usize::MAX,
             event_bytes: usize::MAX,
             publishes: 0,

@@ -1,14 +1,6 @@
 //! Persistence for the mixer configuration.
 
-// The lint is `sqll`'s, and the fix it offers is the text already there: the
-// derive hands back the declaration's span, so every statement reads as a
-// redundant field name. A derive's output is a sibling item, so an `allow` on the
-// struct does not reach it and this has to be the module's.
 #![allow(clippy::redundant_field_names)]
-// A `TypedStatement<Params, Row>` names the parameters and the columns of the
-// query it sits above, so what clippy reads as a complex type is the row shape
-// stated where the SQL that produces it is. Aliasing each one would move the
-// shape away from the query and leave two things to keep in step.
 #![allow(clippy::type_complexity)]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -83,30 +75,16 @@ fn read_target(kind: i64, port_id: Option<PortId>, bus_id: Option<BusId>) -> Opt
 struct Read {
     #[sql = "SELECT key, value FROM config"]
     select_config: TypedStatement<(), (ConfigKey, String)>,
-    // One application-level setting, for the one caller that wants a single row
-    // rather than the lot: see [`server_config`].
     #[sql = "SELECT value FROM config WHERE key = ?1"]
     select_config_payload: TypedStatement<(ConfigKey,), (String,)>,
-    // Keyed like every other keyed table here, so a row whose key this build has
-    // no `ConfigField` for does not parse and is skipped rather than loaded as
-    // something nothing can read.
     #[sql = "SELECT key, value FROM cache"]
     select_cache: TypedStatement<(), (ConfigKey, Vec<u8>)>,
     #[sql = "SELECT id FROM sessions"]
     select_sessions: TypedStatement<(), (SessionId,)>,
-    // What a session is and what it is showing, in one table, told apart by key
-    // alone: `ConfigField::SESSION` is what it is and everything else is what it
-    // shows. Read as text, a payload being JSON this side never looks inside; see
-    // `session_value`.
     #[sql = "SELECT session_id, key, value FROM session_config"]
     select_session_config: TypedStatement<(), (SessionId, ConfigKey, String)>,
-    // Everything one session holds, in the order it reads best: there is a row per
-    // window and per dock, against keys that only mean something beside each other.
     #[sql = "SELECT key, value FROM session_config WHERE session_id = ?1 ORDER BY 1"]
     select_session_settings: TypedStatement<(SessionId,), (ConfigKey, String)>,
-    // **A port is an identifier, a side of the graph, and what it carries.**
-    // Everything else it is comes out of `port_config` below, keyed; see the
-    // schema for why those three are not.
     #[sql = "SELECT id, direction, signal FROM ports"]
     select_ports: TypedStatement<(), (PortId, Direction, Signal)>,
     #[sql = "SELECT port_id, key, value FROM port_config"]
@@ -115,8 +93,6 @@ struct Read {
     select_buses: TypedStatement<(), (BusId, Signal)>,
     #[sql = "SELECT bus_id, key, value FROM bus_config"]
     select_bus_config: TypedStatement<(), (BusId, ConfigKey, String)>,
-    // **A link is the two things it joins**; everything else it is comes out of
-    // the keyed table beside it, in a pass of its own. See the schema.
     #[sql = "SELECT bus_id, from_port FROM bus_input_links"]
     select_bus_input_links: TypedStatement<(), (BusId, PortId)>,
     #[sql = "SELECT bus_id, from_port, key, value FROM bus_input_link_config"]
@@ -136,10 +112,6 @@ struct Read {
     #[sql = "SELECT dca_id, kind, port_id, bus_id FROM dca_targets"]
     select_dca_targets: TypedStatement<(), (DcaId, i64, Option<PortId>, Option<BusId>)>,
 
-    // Plugins live in one pair of tables per host kind, identical in shape and kept
-    // adjacent. `kind` is read as text and parsed by the loader rather than a column
-    // decoder, so an unknown kind is skipped rather than failing the query. A row is
-    // its chain and its kind; where it stands comes out of the settings table below.
     #[sql = "SELECT id, port_id, kind FROM port_plugins"]
     select_port_plugins: TypedStatement<(), (PluginId, PortId, String)>,
     #[sql = "SELECT plugin_id, source_port, insertion, channels FROM port_plugin_sidechains"]
@@ -158,11 +130,6 @@ struct Read {
     #[sql = "SELECT plugin_id, key, value FROM bus_plugin_config"]
     select_bus_plugin_config: TypedStatement<(), (PluginId, String, String)>,
 
-    // Recording tracks. `kind` with two nullable columns names a strip here as
-    // `dca_targets` does, resolved by the loader rather than a column decoder so a
-    // row naming neither is skipped. The feed's three columns read the same way: a
-    // lane whose feed names neither table has no feed, which is ordinary. A lane's
-    // row is its two targets; everything else comes out of `track_config` below.
     #[sql = "SELECT id, kind, port_id, bus_id, feed_kind, feed_port_id, feed_bus_id FROM tracks"]
     select_tracks: TypedStatement<
         (),
@@ -211,9 +178,6 @@ fn session_config_ops(s: &Session) -> impl Iterator<Item = Op> + '_ {
 /// can also read.
 #[derive(Statements)]
 struct Write {
-    // A batch is one transaction, so a second's coalesced changes are all there on
-    // the next start or none are. Prepared rather than run as text: this pair runs
-    // on every write, and is the only way to reach the connection from a batch.
     #[sql = "BEGIN"]
     begin: TypedStatement<(), ()>,
     #[sql = "COMMIT"]
@@ -229,15 +193,10 @@ struct Write {
     #[sql = "ON CONFLICT(key) DO UPDATE SET value = excluded.value"]
     upsert_cache: TypedStatement<(ConfigKey, Vec<u8>), ()>,
 
-    // A session row is nothing but its identifier, so an insert has nothing to
-    // update: it either already exists or it does not.
     #[sql = "INSERT INTO sessions (id) VALUES (?) ON CONFLICT(id) DO NOTHING"]
     upsert_session: TypedStatement<(SessionId,), ()>,
     #[sql = "DELETE FROM sessions WHERE id = ?"]
     delete_session: TypedStatement<(SessionId,), ()>,
-    // One statement for both halves of the table, both writing JSON into one
-    // column: what a session is arrives as a `Value` and is rendered on the way in,
-    // and what it shows is already a document.
     #[sql = "INSERT INTO session_config (session_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(session_id, key) DO UPDATE SET value = excluded.value"]
     upsert_session_config: TypedStatement<(SessionId, ConfigKey, String), ()>,
@@ -257,9 +216,6 @@ struct Write {
     #[sql = "ON CONFLICT(port_id, key) DO UPDATE SET value = excluded.value"]
     upsert_port_config: TypedStatement<(PortId, ConfigKey, String), ()>,
 
-    // A bus's row is its identifier. `DO NOTHING` rather than an update, because
-    // there is nothing left in the row to update: what a bus *is* is every one
-    // of the keyed rows beside it.
     #[sql = "INSERT INTO buses (id, signal) VALUES (?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET signal = excluded.signal"]
     upsert_bus: TypedStatement<(BusId, Signal), ()>,
@@ -274,8 +230,6 @@ struct Write {
     #[sql = "DELETE FROM bus_output_links WHERE bus_id = ?"]
     delete_bus_output_links_for_bus: TypedStatement<(BusId,), ()>,
 
-    // The link itself is the pair, so an insert has nothing to update: what a
-    // link *is* is every keyed row beside it.
     #[sql = "INSERT INTO bus_input_links (bus_id, from_port) VALUES (?, ?)"]
     #[sql = "ON CONFLICT(bus_id, from_port) DO NOTHING"]
     upsert_bus_input_link: TypedStatement<(BusId, PortId), ()>,
@@ -290,10 +244,6 @@ struct Write {
     #[sql = "ON CONFLICT(bus_id, to_port, key) DO UPDATE SET value = excluded.value"]
     upsert_bus_output_link_config: TypedStatement<(BusId, PortId, ConfigKey, String), ()>,
 
-    // A direct out: the bus output link above with the bus taken out, which is
-    // the whole of what one is. Unlike a bus's own destination it carries a tap,
-    // because it is taken off a strip rather than off a finished mix; see
-    // `api::DIRECT_OUT_INSERTION`.
     #[sql = "INSERT INTO port_output_links (from_port, to_port) VALUES (?, ?)"]
     #[sql = "ON CONFLICT(from_port, to_port) DO NOTHING"]
     upsert_port_output_link: TypedStatement<(PortId, PortId), ()>,
@@ -301,8 +251,6 @@ struct Write {
     #[sql = "ON CONFLICT(from_port, to_port, key) DO UPDATE SET value = excluded.value"]
     upsert_port_output_link_config: TypedStatement<(PortId, PortId, ConfigKey, String), ()>,
 
-    // A DCA carries no signal, so its row is nothing but a fader: no kind, no
-    // meter, no analyzer.
     #[sql = "INSERT INTO dcas (id) VALUES (?) ON CONFLICT(id) DO NOTHING"]
     upsert_dca: TypedStatement<(DcaId,), ()>,
     #[sql = "INSERT INTO dca_config (dca_id, key, value) VALUES (?, ?, ?)"]
@@ -311,10 +259,6 @@ struct Write {
     #[sql = "DELETE FROM dcas WHERE id = ?"]
     delete_dca: TypedStatement<(DcaId,), ()>,
 
-    // `kind` carries the discriminants above. An assignment is stated rather
-    // than toggled, so the write is a delete followed by an insert when it is
-    // on, which is also what makes assigning something already assigned cost
-    // nothing.
     #[sql = "INSERT INTO dca_targets (dca_id, kind, port_id, bus_id) VALUES (?, ?, ?, ?)"]
     insert_dca_target: TypedStatement<(DcaId, i64, Option<PortId>, Option<BusId>), ()>,
     #[sql = "DELETE FROM dca_targets WHERE dca_id = ? AND kind = 0 AND port_id = ?"]
@@ -322,32 +266,20 @@ struct Write {
     #[sql = "DELETE FROM dca_targets WHERE dca_id = ? AND kind = 2 AND bus_id = ?"]
     delete_dca_bus_target: TypedStatement<(DcaId, BusId), ()>,
 
-    // One keyed row of a port's, which is the only kind that is ever removed
-    // on its own: a graph link is a row somebody made and can take back, where
-    // every other key a port has is a setting that is written rather than
-    // deleted.
     #[sql = "DELETE FROM port_config WHERE port_id = ? AND key = ?"]
     delete_port_config: TypedStatement<(PortId, ConfigKey), ()>,
 
-    // See the read statements: one pair of tables per host kind, identical in
-    // shape. A plugin's settings go with it through the foreign key's cascade,
-    // so there is no statement that deletes them on their own.
     #[sql = "INSERT INTO port_plugins (id, port_id, kind) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET port_id = excluded.port_id, kind = excluded.kind"]
     upsert_port_plugin: TypedStatement<(PluginId, PortId, PluginKind), ()>,
     #[sql = "DELETE FROM port_plugins WHERE id = ?"]
     delete_port_plugin: TypedStatement<(PluginId,), ()>,
-    // A plugin's taps are written as a set: the drain restates the whole plugin,
-    // and diffing a handful of rows against what is already there would be more
-    // bookkeeping than rewriting them costs.
     #[sql = "INSERT INTO port_plugin_taps (plugin_id, output, to_port, channels)"]
     #[sql = "VALUES (?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id, output, to_port) DO UPDATE SET channels = excluded.channels"]
     upsert_port_plugin_tap: TypedStatement<(PluginId, i64, PortId, ChannelMap), ()>,
     #[sql = "DELETE FROM port_plugin_taps WHERE plugin_id = ?"]
     delete_port_plugin_taps: TypedStatement<(PluginId,), ()>,
-    // A link is made and broken rather than written to, so unkeying is a delete
-    // and not a row saying "none".
     #[sql = "INSERT INTO port_plugin_sidechains (plugin_id, source_port, insertion, channels)"]
     #[sql = "VALUES (?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(plugin_id) DO UPDATE SET source_port = excluded.source_port,"]
@@ -381,8 +313,6 @@ struct Write {
     #[sql = "ON CONFLICT(plugin_id, key) DO UPDATE SET value = excluded.value"]
     upsert_bus_plugin_setting: TypedStatement<(PluginId, String, String), ()>,
 
-    // Recording tracks. `kind` carries the same discriminants `dca_targets`
-    // does, for the same reason and read the same way.
     #[sql = "INSERT INTO tracks (id, kind, port_id, bus_id, feed_kind, feed_port_id, feed_bus_id)"]
     #[sql = "VALUES (?, ?, ?, ?, ?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET kind = excluded.kind,"]
@@ -404,15 +334,9 @@ struct Write {
     #[sql = "INSERT INTO track_config (track_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(track_id, key) DO UPDATE SET value = excluded.value"]
     upsert_track_config: TypedStatement<(TrackId, ConfigKey, String), ()>,
-    // The snippets go with it through the schema's cascade, so there is no
-    // statement that deletes them on their own. Their *files* do not, and are
-    // reaped separately; see `crate::tracks`.
     #[sql = "DELETE FROM tracks WHERE id = ?"]
     delete_track: TypedStatement<(TrackId,), ()>,
 
-    // The two rows a take names, and nothing else. Both are updated, unlike the
-    // file a recording names: a take may move between lanes, and a copy names the
-    // same recording as its original.
     #[sql = "INSERT INTO snippets (id, track_id, recording_id) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(id) DO UPDATE SET track_id = excluded.track_id,"]
     #[sql = "recording_id = excluded.recording_id"]
@@ -420,18 +344,13 @@ struct Write {
     #[sql = "INSERT INTO snippet_config (snippet_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(snippet_id, key) DO UPDATE SET value = excluded.value"]
     upsert_snippet_config: TypedStatement<(SnippetId, ConfigKey, String), ()>,
-    // The keyed rows go with it through the schema's cascade.
     #[sql = "DELETE FROM snippets WHERE id = ?"]
     delete_snippet: TypedStatement<(SnippetId,), ()>,
-    // An identifier and nothing else, so the conflict clause is a no-op: the file
-    // and what it holds are keyed rows beside it, and a recording is named from the
-    // identifier this row hands out.
     #[sql = "INSERT INTO recordings (id) VALUES (?) ON CONFLICT(id) DO NOTHING"]
     upsert_recording: TypedStatement<(RecordingId,), ()>,
     #[sql = "INSERT INTO recording_config (recording_id, key, value) VALUES (?, ?, ?)"]
     #[sql = "ON CONFLICT(recording_id, key) DO UPDATE SET value = excluded.value"]
     upsert_recording_config: TypedStatement<(RecordingId, ConfigKey, String), ()>,
-    // The keyed rows go with it through the schema's cascade.
     #[sql = "DELETE FROM recordings WHERE id = ?"]
     delete_recording: TypedStatement<(RecordingId,), ()>,
 }
@@ -673,8 +592,6 @@ impl Pending {
                 ClientEvent::DcaRemoved(id) => (Key::Dca(id), Tense::Removed),
                 ClientEvent::DcaConfigChanged(id, key) => (Key::DcaConfig(id, key), Tense::Present),
                 ClientEvent::DcasReordered => (Key::DcaOrder, Tense::Present),
-                // The one event whose tense is not about existing: an assignment
-                // stated rather than toggled, exactly as the row is.
                 ClientEvent::DcaAssigned(dca_id, target, assigned) => (
                     Key::DcaTarget(dca_id, target),
                     if assigned {
@@ -707,43 +624,24 @@ impl Pending {
                     plugin_id,
                     key,
                     ..
-                } => {
-                    // The value goes no further. What the setting is at the
-                    // deadline is the whole of what was asked for, however many
-                    // times the slider moved on the way there.
-                    (Key::PluginSetting(host, plugin_id, key), Tense::Present)
-                }
+                } => (Key::PluginSetting(host, plugin_id, key), Tense::Present),
                 ClientEvent::TrackUpdated(id) => (Key::Track(id), Tense::Present),
                 ClientEvent::TrackRemoved(id) => (Key::Track(id), Tense::Removed),
                 ClientEvent::TrackConfigChanged(id, key) => {
                     (Key::TrackConfig(id, key), Tense::Present)
                 }
                 ClientEvent::TracksReordered => (Key::TrackOrder, Tense::Present),
-                // A take started, grown, moved and cut inside one interval is one
-                // row: what it *is* at the deadline is the whole of what happened
-                // to it, which is the same reason a fader is one row.
                 ClientEvent::SnippetUpdated(id) => (Key::Snippet(id), Tense::Present),
                 ClientEvent::SnippetRemoved(_, id) => (Key::Snippet(id), Tense::Removed),
-                // Coalesced by key like everything else, so a burst of edits is
-                // one write of the whole history rather than one per step.
                 ClientEvent::HistoryChanged => (Key::History, Tense::Present),
-                // A recording opened, named and grown inside one interval is
-                // likewise one row.
                 ClientEvent::RecordingUpdated(id) => (Key::Recording(id), Tense::Present),
                 ClientEvent::RecordingRemoved(id) => (Key::Recording(id), Tense::Removed),
                 ClientEvent::GraphNodeUpdated(_)
                 | ClientEvent::GraphNodeRemoved(_)
                 | ClientEvent::GraphPortUpdated(_)
                 | ClientEvent::GraphPortRemoved(_)
-                // Asking for a rule's links again changes nothing about the
-                // rule, so there is nothing here to write: the row already says
-                // what it says.
                 | ClientEvent::GraphLinkReapplied(_)
                 | ClientEvent::ForeignLinksChanged
-                // Live rather than stored, which is the whole of what tells it
-                // apart from the `shared[…]` rows: what another machine is
-                // sharing is that machine's to say, and it says it again the
-                // moment a link comes back.
                 | ClientEvent::SharedDevicesChanged
                 | ClientEvent::AnalyzerSettingChanged { .. }
                 | ClientEvent::AnalyzerViewRemoved { .. }
@@ -752,22 +650,10 @@ impl Pending {
                 | ClientEvent::SessionPresenceChanged
                 | ClientEvent::JoinSession(_)
                 | ClientEvent::TransportChanged
-                // A panic is an act rather than a setting: there is no state
-                // left behind to write down, and a stored one would be a desk
-                // that shouts stop at every synth it can reach the next time it
-                // starts.
                 | ClientEvent::MidiPanic
-                // Waiting to learn a mapping is a moment, not a setting. The
-                // *mapping* is stored, as an ordinary config row, and that is
-                // what comes back after a restart; a stored arming would be a
-                // desk that starts up listening for one.
                 | ClientEvent::MidiLearnChanged
                 | ClientEvent::PeersChanged
                 | ClientEvent::ForceQuantum { .. } => {
-                    // Live-only graph state, who is looking at what, where the
-                    // playhead is, and the command that writes the graph's quantum.
-                    // What livemix wants of the clock is a config row; imposing it
-                    // is not a thing to store.
                     continue;
                 }
             };
@@ -775,10 +661,6 @@ impl Pending {
             self.keys.insert(key, tense);
         }
 
-        // Control state (gain/mute/solo) arrives via a coalescing dirty flag
-        // rather than per-change events. Taken on every drain rather than at the
-        // deadline, because the flag is the client's and leaving it set would
-        // mean no further wake-up until something else moved.
         self.state_dirty |= client.take_state_dirty().is_some();
     }
 
@@ -788,10 +670,6 @@ impl Pending {
         let keys = mem::take(&mut self.keys);
 
         let mut ops = Vec::new();
-        // Held back rather than written where they were found. Everything that
-        // references a row is written while the row is still there, and the
-        // schema takes the children with it when it finally goes: every foreign
-        // key in it cascades, so nothing here has to know which ones did.
         let mut removed = Vec::new();
 
         for (key, tense) in keys {
@@ -805,8 +683,6 @@ impl Pending {
             restate_mixer(state, &mut ops);
         }
 
-        // Children before parents, which costs nothing and leaves the cascade a
-        // safety net rather than something relied on twice.
         for key in removed.into_iter().rev() {
             removed_ops(key, &mut ops);
         }
@@ -844,8 +720,6 @@ impl Db {
             first.uri();
         }
 
-        // Bring the schema up to date before the pool prepares its statements
-        // against it.
         let migrated = first
             .open(path)
             .with_context(|| format!("Opening configuration database at {}", path.display()))?;
@@ -859,16 +733,12 @@ impl Db {
             options.uri();
         }
 
-        // Every pooled connection enforces foreign keys and uses WAL; see
-        // [`configure_connection`].
         let pool: Pool<Read, Write> = PoolBuilder::new(options, 4)
             .with_write_setup(configure_connection)
             .with_read_setup(configure_connection)
             .open(path)
             .with_context(|| format!("Building connection pool for {}", path.display()))?;
 
-        // The pool is holding the database up now, so the connection that
-        // migrated it has nothing left to do.
         drop(migrated);
 
         Ok(Db {
@@ -905,9 +775,6 @@ impl Db {
                 Config::new()
             };
 
-            // Nothing is seeded here for an ordinary start: an absent row is
-            // somebody who has never been told anything, which is exactly what
-            // a database that has just been made is.
             if !self.tutorial
                 && let Some(value) = api::TutorialConfig::READ_EVERYTHING.encode()
             {
@@ -918,10 +785,6 @@ impl Db {
             return Ok(config);
         }
 
-        // The one session that is always there. A database that never had it,
-        // having been patched by hand, gets it back: everything a session owns
-        // is keyed against its row, so there is nowhere to store a layout until
-        // the row exists.
         if !config.sessions.contains_key(&SessionId::DEFAULT) {
             let session = Session::default_session();
             let mut ops = vec![Op::UpsertSession(session.id)];
@@ -1046,8 +909,6 @@ impl Db {
             })
             .collect();
 
-        // Sessions before anything keyed against them: both of the tables that
-        // hold what a session is, and what it is showing, reference the row.
         ops.extend(
             config.sessions.values().flat_map(|s| {
                 std::iter::once(Op::UpsertSession(s.id)).chain(session_config_ops(s))
@@ -1064,24 +925,14 @@ impl Db {
                 })
         }));
 
-        // Written through the running model rather than off the stored one, so
-        // that "what a strip is worth writing down" is decided in exactly one
-        // place; see [`port_ops`]. The same trick `track_op` already plays, and
-        // it costs a fresh database one conversion per strip.
         for b in config.buses.values() {
             bus_ops(&b.to_shared(), &mut ops);
         }
 
-        // Ports the same way, and after the buses only because that is the order
-        // `Key` puts them in; neither references the other.
         for p in &config.ports {
             port_ops(&p.to_shared(), &mut ops);
         }
 
-        // Routing after both of its ends: a link names a bus and a port, and a
-        // row naming either before it is down fails the foreign key. This is
-        // what makes the desk livemix ships a desk rather than a handful of
-        // strips that happen to be there.
         for b in config.buses.values() {
             for (&from, i) in &b.inputs {
                 bus_input_ops(b.id, from, &i.to_shared(), &mut ops);
@@ -1092,17 +943,12 @@ impl Db {
             }
         }
 
-        // And a direct out, which is the same delivery with the bus taken out.
-        // A default configuration has none, but this is the only place that
-        // writes a configuration whole.
         for p in &config.ports {
             for (&to, &output) in &p.outputs {
                 port_output_ops(p.id, to, output, &mut ops);
             }
         }
 
-        // Assignments last: a DCA target references both the DCA and the strip,
-        // so both rows have to be down before it can be.
         for d in config.dcas.values() {
             dca_ops(&d.to_shared(), &mut ops);
 
@@ -1113,10 +959,6 @@ impl Db {
             }));
         }
 
-        // Tracks after the strips they tap, and each track's takes after it, for
-        // the reason `Key`'s variant order exists: a row naming another cannot go
-        // down first. A default configuration has none of these, but this is the
-        // only place that writes a whole configuration, so it states them anyway.
         for t in config.tracks.values() {
             track_ops(&t.to_shared(), &mut ops);
 
@@ -1141,10 +983,6 @@ impl Db {
     /// Write everything owed, as one transaction, leaving nothing behind.
     pub(crate) async fn flush(&self, client: &SharedClient) -> Result<()> {
         let ops = {
-            // Resolved and emptied under the lock, and the guard dropped before the
-            // await below: nothing forces this future to be `Send`, so a guard held
-            // across it is a deadlock the compiler will not catch. Anything landing
-            // while the write is in flight belongs to the next batch.
             let mut pending = self.pending.lock();
             pending.resolve(&client.shared())
         };
@@ -1173,8 +1011,6 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
             }
         }
         Key::Session(id) => {
-            // A session has no columns, so this is the whole row. Its name and
-            // colours follow as their own keys.
             if state.sessions().lock().contains_key(&id) {
                 ops.push(Op::UpsertSession(id));
             }
@@ -1301,9 +1137,6 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
         Key::PortOutput(from, to) => {
             let ports = state.ports().lock();
 
-            // Read back against both ends, which is the point of resolving at the
-            // deadline: removing either port drops the direct out without an event,
-            // and an insert naming a deleted port fails the whole transaction.
             if !ports.contains_key(&to) {
                 return;
             }
@@ -1313,9 +1146,6 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
             }
         }
         Key::DcaTarget(dca_id, target) => {
-            // Read back like everything else here: removing a DCA drops its
-            // assignments without an event each, so one whose DCA has gone would be
-            // an insert against a row this batch never wrote.
             let dcas = state.dcas().lock();
 
             if dcas
@@ -1332,9 +1162,6 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
         Key::GraphLink(port, id) => {
             let graph_links = state.graph_links().lock();
 
-            // Read back against the port as well: removing one drops its links
-            // without an event each, and a keyed row naming a deleted port fails
-            // the whole transaction.
             if !state.ports().lock().contains_key(&port) {
                 return;
             }
@@ -1355,10 +1182,6 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
             }
         }
         Key::Chain(host) => {
-            // A structural change re-states the whole chain rather than a
-            // delta: a chain is a handful of rows, and re-stating it is what
-            // keeps `ord` consistent after a reorder without having to work out
-            // which slots actually moved.
             let plugins = state.plugins().lock();
 
             if let Some(chain) = plugins.get(&host) {
@@ -1421,22 +1244,14 @@ fn present_ops(state: &SharedState<'_>, key: Key, ops: &mut Vec<Op>) {
                 });
             }
         }
-        Key::History => {
-            // Encoded here rather than carried on the event, as every key is: the
-            // value is read back at the deadline, so a burst costs one encoding. A
-            // history that will not encode is dropped with a line in the log.
-            match state.history_blob() {
-                Ok(bytes) => ops.push(Op::UpsertCache {
-                    key: api::ConfigField::History.key(),
-                    value: bytes,
-                }),
-                Err(error) => tracing::error!("Failed to encode the edit history: {error}"),
-            }
-        }
+        Key::History => match state.history_blob() {
+            Ok(bytes) => ops.push(Op::UpsertCache {
+                key: api::ConfigField::History.key(),
+                value: bytes,
+            }),
+            Err(error) => tracing::error!("Failed to encode the edit history: {error}"),
+        },
         Key::Snippet(id) => {
-            // Read back through the tracks, which keeps a take whose lane has gone
-            // from being written: removing a track drops its snippets without saying
-            // so one by one. The same hazard `Key::DcaTarget` guards against.
             let tracks = state.tracks().lock();
 
             if let Some((track, snippet)) = tracks
@@ -1472,26 +1287,15 @@ fn removed_ops(key: Key, ops: &mut Vec<Op>) {
             id: port,
             key: api::graph_link_key(id),
         }),
-        // The history is never *removed*, only restated: it is one row that
-        // exists from the first edit onward, and an empty one is still the
-        // answer to "what can be undone".
         Key::History => {}
         Key::Plugin(host, id) => {
-            // The settings go with it through the foreign key's cascade.
             ops.push(Op::RemovePlugin { host, id });
         }
         Key::Track(id) => {
-            // The snippets go with it through the foreign key's cascade. Their
-            // *files* do not: nothing deletes recorded audio as a side effect of
-            // a row going, which is why reaping is a pass of its own.
             ops.push(Op::RemoveTrack(id));
         }
         Key::Snippet(id) => ops.push(Op::RemoveSnippet(id)),
         Key::Recording(id) => ops.push(Op::RemoveRecording(id)),
-        // Nothing removes one of these. A session's name and colours go with the
-        // session, a port's and a bus's with the strip, a track's with the track,
-        // an order is restated rather than dropped, and a chain is a restate and
-        // never a deletion.
         Key::SessionConfig(..)
         | Key::PortConfig(..)
         | Key::PortOrder
@@ -1528,8 +1332,6 @@ fn restate_mixer(state: &SharedState<'_>, ops: &mut Vec<Op>) {
 
     drop(ports);
 
-    // A DCA is nothing but a fader, so every knob-rate change it can have is
-    // exactly the kind this flag exists to batch.
     let dcas = state.dcas().lock();
 
     for d in dcas.values() {
@@ -1559,9 +1361,6 @@ fn restate_mixer(state: &SharedState<'_>, ops: &mut Vec<Op>) {
             }
         }
 
-        // A send carries its own fader, so it is knob-rate too — and it is still
-        // one row, since a bus input link is a link rather than a strip and has
-        // stayed columned.
         for (&port, bi) in b.inputs.iter() {
             bus_input_ops(b.id, port, bi, ops);
         }
@@ -1569,10 +1368,6 @@ fn restate_mixer(state: &SharedState<'_>, ops: &mut Vec<Op>) {
 
     drop(buses);
 
-    // A track's playback fader and mute are knob-rate, so they arrive by this flag
-    // rather than an event each. Its takes are not: a snippet coalesces by key, and
-    // restating every take because a fader moved is the write amplification this
-    // pass avoids.
     let tracks = state.tracks().lock();
 
     for t in tracks.values() {
@@ -1608,9 +1403,6 @@ fn do_migrations(c: &sqll::Connection) -> Result<()> {
     c.execute(MIGRATIONS_INIT)
         .context("Creating migrations table")?;
 
-    // Filenames sort chronologically thanks to the date-prefixed naming, which
-    // is the order the migrations must apply in, and which also puts the base
-    // schema, prefixed with zeroes, first.
     let mut ids: Vec<_> = Migrations::iter().collect();
     ids.sort();
 
@@ -1690,9 +1482,6 @@ fn is_uri(path: &Path) -> bool {
 
 fn configure_connection(c: &mut sqll::Connection) -> Result<(), sqll::Error> {
     c.execute("PRAGMA foreign_keys = ON;")?;
-    // Left to answer whatever it can: an in-memory database has no file to
-    // journal beside and stays on its own journal mode, which is not an error
-    // and not something a caller has any use for being told about.
     c.execute("PRAGMA journal_mode = WAL;")?;
     c.execute("PRAGMA synchronous = NORMAL;")?;
     c.execute("PRAGMA busy_timeout = 5000;")?;
@@ -1709,9 +1498,6 @@ fn apply_ops(w: &mut Write, ops: Vec<Op>) -> Result<()> {
             Ok(())
         }
         Err(error) => {
-            // A batch that failed halfway is worse than one that never ran: half a
-            // snapshot is a state the mixer was never in. A rollback that fails in
-            // its turn is reported beside the failure that caused it.
             if let Err(error) = w.rollback.execute(()) {
                 tracing::error!("Failed to roll back a failed batch: {error}");
             }
@@ -1755,8 +1541,6 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                 w.delete_session_setting.execute((id, key))?;
             }
             Op::RemoveSession(id) => {
-                // Both of a session's tables reference it, so the schema's
-                // cascade takes its configuration and its settings with it.
                 w.delete_session.execute((id,))?;
             }
             Op::UpsertPort {
@@ -1774,8 +1558,6 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                 w.upsert_bus_config.execute((id, key, json_value(&value)))?;
             }
             Op::RemovePort(id) => {
-                // Its keyed rows, graph links among them, go with it through
-                // the schema's cascade.
                 w.delete_port.execute((id,))?;
             }
             Op::UpsertBus { id, signal } => {
@@ -1793,44 +1575,38 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                 w.upsert_dca_config.execute((id, key, json_value(&value)))?;
             }
             Op::RemoveDca(id) => {
-                // Its configuration and what it was riding go with it through
-                // the schema's cascade.
                 w.delete_dca.execute((id,))?;
             }
             Op::AssignDcaTarget {
                 dca_id,
                 target,
                 assigned,
-            } => {
-                // The delete runs either way, which is what makes assigning
-                // something already assigned leave one row rather than two.
-                match target {
-                    DcaTarget::Port { id } => {
-                        w.delete_dca_port_target.execute((dca_id, id))?;
+            } => match target {
+                DcaTarget::Port { id } => {
+                    w.delete_dca_port_target.execute((dca_id, id))?;
 
-                        if assigned {
-                            w.insert_dca_target.execute((
-                                dca_id,
-                                TARGET_PORT,
-                                Some(id),
-                                None::<BusId>,
-                            ))?;
-                        }
-                    }
-                    DcaTarget::Bus { id } => {
-                        w.delete_dca_bus_target.execute((dca_id, id))?;
-
-                        if assigned {
-                            w.insert_dca_target.execute((
-                                dca_id,
-                                TARGET_BUS,
-                                None::<PortId>,
-                                Some(id),
-                            ))?;
-                        }
+                    if assigned {
+                        w.insert_dca_target.execute((
+                            dca_id,
+                            TARGET_PORT,
+                            Some(id),
+                            None::<BusId>,
+                        ))?;
                     }
                 }
-            }
+                DcaTarget::Bus { id } => {
+                    w.delete_dca_bus_target.execute((dca_id, id))?;
+
+                    if assigned {
+                        w.insert_dca_target.execute((
+                            dca_id,
+                            TARGET_BUS,
+                            None::<PortId>,
+                            Some(id),
+                        ))?;
+                    }
+                }
+            },
             Op::UpsertBusInput { bus_id, from } => {
                 w.upsert_bus_input_link.execute((bus_id, from))?;
             }
@@ -1952,13 +1728,8 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                 }
             },
             Op::UpsertTrack { id, target, feed } => {
-                // The discriminant and the two nullable columns, split so no SQL is
-                // polymorphic over what a track taps; the shape `AssignDcaTarget`
-                // takes. Kind 0 with both keys null is a lane with no tap.
                 let (kind, port_id, bus_id) = track_target(target);
 
-                // And the feed, written exactly the same way: kind 0 with both
-                // keys null is a lane heard where it is recorded.
                 let (feed_kind, feed_port_id, feed_bus_id) = track_target(feed);
 
                 w.upsert_track.execute((
@@ -1976,9 +1747,6 @@ fn apply_one(w: &mut Write, op: Op) -> Result<()> {
                     .execute((id, key, json_value(&value)))?;
             }
             Op::RemoveTrack(id) => {
-                // Its configuration and its takes go with it through the
-                // schema's cascade. The recorded files do not: nothing deletes
-                // audio as a side effect of a row going.
                 w.delete_track.execute((id,))?;
             }
             Op::UpsertSnippet {
@@ -2075,8 +1843,6 @@ pub(crate) fn port_value(p: &crate::shared::Port, field: ConfigField) -> Option<
         ConfigField::Analyze => Value::i64(i64::from(p.analyze)),
         ConfigField::Meter => Value::i64(p.meter_insertion.to_stored()),
         ConfigField::Monitor => Value::i64(i64::from(p.monitor)),
-        // The name, the channel, the colours and `desktop`, which the shared
-        // model does answer for because a client does set them.
         field => p.config(field)?,
     })
 }
@@ -2170,19 +1936,12 @@ pub(crate) fn track_value(t: &crate::shared::Track, field: ConfigField) -> Optio
         ConfigField::Ord => Value::i64(i64::from(t.order)),
         ConfigField::Insertion => Value::i64(t.insertion.to_stored()),
         ConfigField::Channels => Value::i64(i64::from(t.channels.to_bits())),
-        // Nothing is written where there is no feed, which is a lane heard where
-        // it is recorded — the row would be an insertion belonging to nothing.
         ConfigField::FeedInsertion => Value::i64(t.feed?.insertion.to_stored()),
         ConfigField::Fold => Value::i64(t.fold.to_stored()),
         ConfigField::Armed => Value::i64(i64::from(t.state.armed)),
         ConfigField::Gain => Value::f64(f64::from(t.state.gain)),
-        // The lane's own, read off the struct like the two above: a client
-        // cannot set them through `config()`, and they carry the lock-free
-        // mirror the audio thread reads.
         ConfigField::Mute => Value::i64(i64::from(t.state.muted)),
         ConfigField::Solo => Value::i64(i64::from(t.state.soloed)),
-        // The name, the colours and the height, which the shared model answers
-        // for because a client does set them.
         field => t.config(field)?,
     })
 }
@@ -2243,11 +2002,6 @@ fn snippet_ops(track_id: TrackId, s: &crate::shared::Snippet, ops: &mut Vec<Op>)
         }
     }
 
-    // **And what it plays, a row per field per part.** Written for every take,
-    // one part or many: a take that is written as parts is read back as parts,
-    // and the older shape above is what a take written before this build left
-    // behind. The two agree for a take of one part, which is what makes it safe
-    // for both to stand.
     for (at, part) in s.parts.iter().enumerate() {
         let key = |field| {
             ConfigKey::field(ConfigField::Part)
@@ -2440,8 +2194,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut q = r.select_config.query()?;
 
     while let Some((key, payload)) = q.next()? {
-        // A row this build cannot read is skipped rather than carried around as
-        // a setting nothing can use — the same forgiveness a keyed value gets.
         let Some(value) = api::value_from_json(&payload) else {
             tracing::warn!(%key, "Skipping unreadable setting");
             continue;
@@ -2458,17 +2210,12 @@ fn load_all(r: &mut Read) -> Result<Config> {
             id,
             Session {
                 id,
-                // Keyed rather than columned, and filled in below.
                 name: String::new(),
                 style: Style::default(),
             },
         );
     }
 
-    // **One table, two halves, told apart by the key.** `ConfigField::SESSION`
-    // is what a session *is* — its name and its colours — and every other key is
-    // a setting it is *showing*, which this side never looks inside. Both are
-    // values; only what reads them differs.
     let mut session_config: BTreeMap<SessionId, BTreeMap<ConfigKey, Value>> = BTreeMap::new();
     let mut q = r.select_session_config.query()?;
 
@@ -2495,9 +2242,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut ports = Vec::new();
     let mut q = r.select_ports.query()?;
 
-    // A port row is its identifier, its side of the graph, and what it carries.
-    // Everything else defaults here and is filled in from `port_config` below, so a
-    // missing key is the default rather than a failed load.
     while let Some((id, direction, signal)) = q.next()? {
         ports.push(Port {
             direction,
@@ -2516,31 +2260,19 @@ fn load_all(r: &mut Read) -> Result<Config> {
             solo: false,
             solo_safe: false,
             analyze: false,
-            // The never-written sentinel rather than `Insertion::default()`:
-            // what a missing key reads as has to be what the column's `DEFAULT
-            // 0` read as, or a strip nobody has touched moves its own tap point
-            // on the upgrade.
             meter: Insertion::Unknown,
             monitor: false,
             desktop: false,
             device: false,
             midi: MidiMeter::Auto,
-            // Filled in from `port_output_links` below, which is a table of its
-            // own rather than a keyed row: a direct out names two ports, and a
-            // row that names two things is a row.
             outputs: BTreeMap::new(),
         });
     }
 
-    // A key this build has no field for is skipped, so a database written by a
-    // newer build stays readable. Graph links come out of this pass too, a link
-    // being a keyed row on its port rather than a table of its own.
     let mut graph_links = Vec::new();
     let mut q = r.select_port_config.query()?;
 
     while let Some((id, key, value)) = q.next()? {
-        // A value this build cannot read leaves the default standing, exactly
-        // as a key it has no field for does.
         let Some(value) = api::value_from_json(&value) else {
             continue;
         };
@@ -2550,9 +2282,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
         }
 
         if let Some(link) = api::graph_link_of(&key) {
-            // A link this build cannot read is dropped rather than kept as one
-            // that connects nothing, which is what an unreadable row has always
-            // been given here.
             let Some(config) = value.decode::<api::GraphLinkConfig>() else {
                 tracing::warn!(?id, ?link, "Skipping unreadable graph link");
                 continue;
@@ -2577,9 +2306,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
         port.set_config(key, &value);
     }
 
-    // A direct out is held on its source, so a row whose source is gone is dropped.
-    // The destination is not checked: a missing output is a route the mixer never
-    // resolves, and forgetting the row would discard a wiring decision.
     let mut q = r.select_port_output_links.query()?;
 
     while let Some((from, to)) = q.next()? {
@@ -2587,8 +2313,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
             continue;
         };
 
-        // At its defaults here and filled in from `port_output_link_config`
-        // below: an unset map, taken from wherever a direct out is taken.
         port.outputs.insert(
             to,
             PortOutput {
@@ -2617,8 +2341,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
             Some(ConfigField::Channels) => {
                 output.channels = ChannelMap::from_bits(u16::try_from(value).unwrap_or(0));
             }
-            // The one thing a direct out has that a bus's delivery does not:
-            // where on the source strip it is taken from.
             Some(ConfigField::Insertion) => {
                 output.insertion = Insertion::from_stored(value);
             }
@@ -2644,10 +2366,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
                 mute: false,
                 solo: false,
                 solo_safe: false,
-                // The never-written sentinel rather than `Insertion::default()`:
-                // what a missing key reads as has to be what the column's `DEFAULT
-                // 0` read as, or a strip nobody has touched moves its own tap point
-                // on the upgrade.
                 meter: Insertion::Unknown,
                 analyze: false,
                 desktop: false,
@@ -2661,8 +2379,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut q = r.select_bus_config.query()?;
 
     while let Some((id, key, value)) = q.next()? {
-        // A value this build cannot read leaves the default standing, exactly
-        // as a key it has no field for does.
         let Some(value) = api::value_from_json(&value) else {
             continue;
         };
@@ -2674,9 +2390,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
         bus.set_config(key, &value);
     }
 
-    // Every link at its defaults, and then a pass per keyed table: a send with
-    // no rows beside it is one that exists and carries nothing, which is what an
-    // unticked cell in the matrix is.
     let mut q = r.select_bus_input_links.query()?;
 
     while let Some((bus_id, from)) = q.next()? {
@@ -2714,7 +2427,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
             continue;
         };
 
-        // One key, and nothing else a bus's destination has to say.
         if ConfigField::from_key(&key) != Some(ConfigField::Channels) {
             continue;
         }
@@ -2748,8 +2460,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut q = r.select_dca_config.query()?;
 
     while let Some((id, key, value)) = q.next()? {
-        // A value this build cannot read leaves the default standing, exactly
-        // as a key it has no field for does.
         let Some(value) = api::value_from_json(&value) else {
             continue;
         };
@@ -2785,8 +2495,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
         }
     }
 
-    // Settings are read in one pass per table and joined onto their plugins in
-    // memory, rather than a query per plugin.
     let mut port_settings = load_settings(r.select_port_plugin_config.query()?)?;
     let mut port_sidechains = load_sidechains(r.select_port_plugin_sidechains.query()?)?;
     let mut port_taps = load_taps(r.select_port_plugin_taps.query()?)?;
@@ -2834,8 +2542,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
             ));
     }
 
-    // Chain order is what the audio path processes in, so it is established
-    // here rather than being assumed of the rows.
     for chain in plugins.values_mut() {
         chain.sort_by_key(|p| (p.order, p.id));
     }
@@ -2844,23 +2550,13 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut q = r.select_tracks.query()?;
 
     while let Some((id, kind, port_id, bus_id, feed_kind, feed_port_id, feed_bus_id)) = q.next()? {
-        // The same discriminant `dca_targets` carries, except that a row naming
-        // nothing is kept: a lane with no tap outlives the strip it was recording
-        // and holds takes that cannot be made again. An unknown kind reads as one
-        // of those rather than failing the load.
         let target = read_target(kind, port_id, bus_id);
 
-        // And the feed, which has one more way of being absent and is none the
-        // worse for it: a lane with no feed is heard where it is recorded, and so
-        // is one whose feed named a strip that has since gone. Its insertion is
-        // a keyed row and arrives below, which is why it starts at the sentinel.
         let feed = read_target(feed_kind, feed_port_id, feed_bus_id).map(|target| api::TrackFeed {
             target,
             insertion: Insertion::Unknown,
         });
 
-        // Everything but the two targets starts at its default here and is
-        // filled in from `track_config` below; see the `tracks` table.
         tracks.insert(
             id,
             Track {
@@ -2886,8 +2582,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut q = r.select_track_config.query()?;
 
     while let Some((id, key, value)) = q.next()? {
-        // A value this build cannot read leaves the default standing, exactly
-        // as a key it has no field for does.
         let Some(value) = api::value_from_json(&value) else {
             continue;
         };
@@ -2899,14 +2593,10 @@ fn load_all(r: &mut Read) -> Result<Config> {
         track.set_config(key, &value);
     }
 
-    // The recordings before the takes, because a take names one and a take whose
-    // recording this load has skipped is a take that can never be played.
     let mut recordings = BTreeMap::new();
     let mut q = r.select_recordings.query()?;
 
     while let Some((id,)) = q.next()? {
-        // Everything starts at its default here and is filled in from
-        // `recording_config` below; see the `recordings` table.
         recordings.insert(
             id,
             crate::config::Recording {
@@ -2924,8 +2614,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut q = r.select_recording_config.query()?;
 
     while let Some((id, key, value)) = q.next()? {
-        // A value this build cannot read leaves the default standing, exactly
-        // as a key it has no field for does.
         let Some(value) = api::value_from_json(&value) else {
             continue;
         };
@@ -2937,18 +2625,8 @@ fn load_all(r: &mut Read) -> Result<Config> {
         recording.set_config(key, &value);
     }
 
-    // A recording with no name has no file, so it is audio nothing can play.
-    // Dropped rather than carried around as a lane full of nothing, which is
-    // what an unreadable row has always been given — asked here rather than as
-    // each row arrives, because what a row *is* is now the keys that follow it.
     recordings.retain(|id, r| {
         if r.file.is_empty() {
-            // **And what goes with it is said.** Every take that played this
-            // recording is skipped below, so one bad row is a lane's worth of
-            // audio that nothing on any lane names any more -- which the startup
-            // pass then sets aside. A row this desk wrote always has a file, so
-            // this is a database that has been damaged rather than a case in the
-            // ordinary run of things.
             tracing::error!(
                 ?id,
                 "A recording row has no file, so it names no audio. Every take \
@@ -2964,28 +2642,18 @@ fn load_all(r: &mut Read) -> Result<Config> {
 
     let mut q = r.select_snippets.query()?;
 
-    // Which lane each take is on, kept for the keyed pass below: a take is held
-    // inside its lane rather than in a list of its own, so a row naming one has
-    // to be able to find it again.
     let mut snippet_lanes = BTreeMap::new();
 
     while let Some((id, track_id, recording_id)) = q.next()? {
-        // A take whose lane is gone is skipped, exactly as an orphan row is
-        // everywhere else here. The schema's cascade means there should not be
-        // one; the load does not depend on that being true.
         let Some(track) = tracks.get_mut(&track_id) else {
             continue;
         };
 
-        // The same for a take whose recording is not there — which the foreign
-        // key says cannot happen, and which the load does not depend on.
         if !recordings.contains_key(&recording_id) {
             tracing::warn!(?id, ?recording_id, "Skipping unreadable snippet");
             continue;
         }
 
-        // Everything but the two references starts at its default here and is
-        // filled in from `snippet_config` below; see the `snippets` table.
         track.snippets.insert(
             id,
             Snippet {
@@ -3006,8 +2674,6 @@ fn load_all(r: &mut Read) -> Result<Config> {
     let mut q = r.select_snippet_config.query()?;
 
     while let Some((id, key, value)) = q.next()? {
-        // A value this build cannot read leaves the default standing, exactly
-        // as a key it has no field for does.
         let Some(value) = api::value_from_json(&value) else {
             continue;
         };
@@ -3051,9 +2717,6 @@ fn plugin_from(
         kind,
         insertion: Insertion::Unknown,
         order: 0,
-        // A plugin nobody has bypassed is running, and one nobody has taken out
-        // of its chain is in it: the two defaults here that are not the zero,
-        // because the row worth writing in each case says it is *not*.
         enabled: true,
         settings: BTreeMap::new(),
         sidechain,
@@ -3097,8 +2760,6 @@ fn load_settings(
             continue;
         };
 
-        // A value this build cannot read leaves the parameter at its
-        // descriptor's default, exactly as an absent row does.
         let Some(value) = api::value_from_json(&value) else {
             tracing::warn!(?plugin_id, %key, "Skipping unreadable plugin setting");
             continue;
@@ -3147,8 +2808,6 @@ fn load_taps(
 #[cfg(test)]
 mod tests {
     use super::*;
-    // A rule is a value the tests build; the loader reads one out of a keyed
-    // value rather than a column of its own now.
     use api::Rule;
 
     /// A stored application-level setting, as the column holds it: a JSON
@@ -3252,8 +2911,6 @@ mod tests {
         let dca_id = *client.shared().dcas().lock().keys().next().unwrap();
         let target = DcaTarget::Bus { id: bus_id };
 
-        // The DCA itself was created above, so drop that from the batch first:
-        // what is being counted here is the assignment.
         let _ = batch(&client);
 
         for assigned in [true, false, true] {
@@ -3493,9 +3150,6 @@ mod tests {
         state.add_port(Direction::Input, Kind::Mono, Signal::Audio);
         let port_id = *state.ports().lock().keys().next().unwrap();
 
-        // Tapping a port and heard through a bus, which is the whole point of a
-        // feed: a lane summed into an aux rather than back into the channel it
-        // came off.
         let tap = api::TrackTarget::Port { id: port_id };
         let track_id = state.add_track(Some(tap), Insertion::PreFader).unwrap();
 
@@ -3525,8 +3179,6 @@ mod tests {
         );
         assert_eq!(track.fold, api::Fold::Natural);
 
-        // And back to being heard where it is recorded, which has to be
-        // distinguishable from feeding whatever names discriminant zero.
         state.set_track_feed(track_id, None);
         assert!(db.drain(&client));
         db.flush(&client).await?;
@@ -3552,7 +3204,6 @@ mod tests {
         let state = client.shared();
 
         state.add_port(Direction::Input, Kind::Mono, Signal::Audio);
-        // Stereo asked for and not granted; see the doc comment.
         state.add_port(Direction::Input, Kind::Stereo, Signal::Midi);
 
         let (audio_id, midi_id) = {
@@ -3602,8 +3253,6 @@ mod tests {
         state.name_recording(recording_id, "take.wav".to_string());
         state.extend_take(recording_id, snippet_id, 4_800, false);
 
-        // Two edits, then one step back — so there is something in both
-        // directions to come back to.
         state.move_snippet(snippet_id, 1_000, None);
         state.move_snippet(snippet_id, 2_000, None);
         assert!(state.undo());
@@ -3611,7 +3260,6 @@ mod tests {
         assert!(db.drain(&client));
         db.flush(&client).await?;
 
-        // A fresh mixer over the same database, as a restart is.
         let reloaded = db.load().await?;
         let restarted = Shared::from_config(&reloaded)?;
         let state = restarted.shared();
@@ -3634,7 +3282,6 @@ mod tests {
 
         assert_eq!(at(), Some(1_000), "where the cursor had left it");
 
-        // Forward, which is the half a two-stack history could not have stored.
         assert!(state.redo(), "the step ahead came back too");
         assert_eq!(at(), Some(2_000));
 
@@ -3715,8 +3362,6 @@ mod tests {
         assert!(db.drain(&client));
         db.flush(&client).await?;
 
-        // The restart: a new shared state built from the same database, the
-        // same storage under it, and the reaper that runs at startup.
         let reloaded = db.load().await?;
 
         let restarted = Shared::from_config(&reloaded)?;
@@ -3765,8 +3410,6 @@ mod tests {
         let target = api::TrackTarget::Bus { id: bus_id };
         let track_id = state.add_track(Some(target), Insertion::PostFader).unwrap();
 
-        // Two takes on one lane, each finished: a take still being written is
-        // deliberately no part of what a lane plays.
         let mut takes = Vec::new();
 
         for at in [0, 4_800] {
@@ -3799,11 +3442,8 @@ mod tests {
 
         let was = arrangement(&state);
 
-        // The one underneath, raised over the one on top.
         state.reorder_snippet(takes[0], 1);
 
-        // **What the audio thread and the disk side read.** Left alone, every
-        // ring already filled goes on being played from the old stack.
         assert_ne!(arrangement(&state), was, "the lane says what it now plays");
 
         assert!(db.drain(&client));
@@ -3836,7 +3476,6 @@ mod tests {
         assert!(db.drain(&client));
         db.flush(&client).await?;
 
-        // What livemix wrote, which is the sentinel and the safe answer at once.
         let reloaded = db.load().await?;
         let recording = &reloaded.recordings[&recording_id];
 
@@ -3844,9 +3483,6 @@ mod tests {
         assert_eq!(recording.channels, 2);
         assert_eq!(recording.format, api::SampleFormat::Float32);
 
-        // And a file livemix did *not* write, which is the case the column
-        // exists for: whatever the header said is what is stored against it, and
-        // it has to survive a restart or an imported take comes back unreadable.
         let imported = crate::tracks::import::Imported {
             rate: 44_100,
             channels: 1,
@@ -3934,8 +3570,6 @@ mod tests {
                         key,
                         value: stored(r#"{"version":1}"#),
                     },
-                    // No such port, so `port_config.port_id` has nothing to
-                    // reference and the statement fails inside the transaction.
                     Op::UpsertPortConfig {
                         id: PortId::new(0xdead),
                         key: ConfigField::Name.key(),
@@ -3959,8 +3593,6 @@ mod tests {
 
     #[tokio::test]
     async fn load_initializes_and_persists_default() -> Result<()> {
-        // A file, because this closes the database and opens it again — see
-        // `memory_db`, which the rest of these use.
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("config.db");
 
@@ -3971,10 +3603,6 @@ mod tests {
         check_default_desk(&config);
         drop(db);
 
-        // Re-opening must read back the persisted default rather than
-        // generating a new one — every part of it, since a strip written
-        // without the routing that reaches it is a desk that is silent until
-        // somebody wires it by hand.
         let db = Db::open(&path)?;
         let reloaded = db.load().await?;
         assert_eq!(reloaded.buses.len(), 1);
@@ -4083,8 +3711,6 @@ mod tests {
 
     #[tokio::test]
     async fn migrations_are_recorded_and_idempotent() -> Result<()> {
-        // A file: the whole question is what a *second* open finds, so the
-        // database has to outlive the first one closing. See `memory_db`.
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("config.db");
 
@@ -4098,7 +3724,6 @@ mod tests {
             Ok(ids)
         };
 
-        // A fresh open applies and records every embedded migration.
         let db = Db::open(&path)?;
         drop(db);
 
@@ -4107,7 +3732,6 @@ mod tests {
         assert!(!embedded.is_empty(), "there is at least one migration");
         assert_eq!(applied()?, embedded);
 
-        // Re-opening neither re-runs nor duplicates them.
         let db = Db::open(&path)?;
         drop(db);
         assert_eq!(applied()?, embedded);
@@ -4118,8 +3742,6 @@ mod tests {
     /// An empty database is built by the base schema alone.
     #[tokio::test]
     async fn an_empty_database_takes_only_the_base_schema() -> Result<()> {
-        // A file: the schema is read back after the database that built it has
-        // been closed. See `memory_db`.
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("config.db");
 
@@ -4128,27 +3750,12 @@ mod tests {
 
         let c = OpenOptions::new().read_write().no_mutex().open(&path)?;
 
-        // A strip is a row and a keyed table, and the row is its identifier. Asked
-        // as a count of every column, since that is what the two routes have to
-        // agree on: a column the base schema still declared would be one nothing
-        // reads and every write leaves at its default.
         for (table, columns) in [
-            // Three, the third being the exception: a port's `signal` cannot change
-            // once the port exists, so there is no write to coalesce, and it decides
-            // the negotiated format before anything keyed is read. See
-            // `api::Signal`.
             ("ports", 3),
-            // Two, and the second is the port's `signal` said about a bus: not a
-            // setting, since it cannot change once the bus exists, and read
-            // before anything keyed is. See `2026-08-26-01-bus-signal.sql`.
             ("buses", 2),
             ("dcas", 1),
-            // A plugin's chain, and what it is. Where it stands in that chain is
-            // keyed in the settings table beside it.
             ("port_plugins", 3),
             ("bus_plugins", 3),
-            // A link is the two things it joins; everything else it is, is
-            // keyed beside it — even a send, which carries a strip's worth.
             ("bus_input_links", 2),
             ("bus_output_links", 2),
             ("port_output_links", 2),
@@ -4161,9 +3768,6 @@ mod tests {
             );
         }
 
-        // And a send's fader is in the keyed table beside it, which is the one
-        // of the three worth naming: a send carries a strip's worth of settings
-        // where the other two carry a map.
         let mut q = c.prepare(
             "SELECT count(*) FROM pragma_table_info('bus_input_link_config') WHERE name = ?",
         )?;
@@ -4174,10 +3778,6 @@ mod tests {
             "the base schema declares bus_input_link_config.value"
         );
 
-        // And a graph link has no table at all: it is a keyed row on the port
-        // it belongs to. A fresh database that still declared one would be a
-        // second home for something that already has one, and the migration
-        // that moved them would have nothing to prove.
         let mut q = c.prepare(
             "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'graph_links'",
         )?;
@@ -4187,9 +3787,6 @@ mod tests {
             "the base schema declares no graph_links table"
         );
 
-        // A lane's row is its two targets, counted whole for the reason a strip's
-        // is. Both triples asked for by name as well: a base schema missing one
-        // opens perfectly well and then fails the first time a lane is written.
         let mut q = c.prepare("SELECT count(*) FROM pragma_table_info('tracks')")?;
         assert_eq!(
             q.next::<i64>()?,
@@ -4272,17 +3869,10 @@ mod tests {
             .map(|(key, value)| (key.to_string(), value))
             .collect::<Vec<_>>();
 
-        // Both halves, in one keyspace and in key order, the key saying which half a
-        // row is in. Every value is the JSON in its column, which is what makes the
-        // two halves one table.
         assert_eq!(
             rows,
             vec![
                 ("color".to_owned(), "\"#ff0000\"".to_owned()),
-                // **`30`, not `30.0`.** A dock share is a number, and JSON has
-                // one kind of those: a whole real is written back whole. What
-                // survives a round trip is the reading, which is why nothing
-                // reads a setting by comparing its text.
                 ("dock.left".to_owned(), "30".to_owned()),
                 ("layout".to_owned(), r#"{"version":6}"#.to_owned()),
                 ("mix[0x2]".to_owned(), r#"{"version":3}"#.to_owned()),
@@ -4292,9 +3882,6 @@ mod tests {
             ]
         );
 
-        // An integer is stored as a JSON number rather than as a quoted string,
-        // so what a value *is* survives the round trip: a reader working out
-        // what to send back can still tell a count from a name.
         {
             let mut w = db.pool.clone().exclusive().await?;
 
@@ -4310,16 +3897,12 @@ mod tests {
 
         let rows = db.session_settings(SessionId::DEFAULT).await?;
 
-        // Read rather than compared: musli-json picks a number kind of its own
-        // when it parses `7`, so two `Value`s that are the same number are not
-        // the same `Value`. What has to survive is the reading.
         assert!(
             rows.iter().any(|(key, value)| key.matches("level")
                 && api::value_from_json(value).and_then(|v| v.as_i64()) == Some(7)),
             "a stored integer came back as something else: {rows:?}"
         );
 
-        // A session that holds nothing answers nothing rather than failing.
         assert!(db.session_settings(SessionId::new(9)).await?.is_empty());
 
         Ok(())
@@ -4330,8 +3913,6 @@ mod tests {
     /// circular.
     #[test]
     fn emptiness_is_decided_by_what_is_actually_there() -> Result<()> {
-        // One connection and nothing pooled, so a plain `:memory:` says what it
-        // means here and there is no cache to share.
         let c = OpenOptions::new()
             .read_write()
             .create()
@@ -4354,9 +3935,6 @@ mod tests {
         let path = memory_db();
         let db = Db::open(&path)?;
 
-        // A connection of its own rather than the pool's, and `uri()` because
-        // the name is one — the pool is what holds this database up while this
-        // reaches the same one by name.
         {
             let c = OpenOptions::new()
                 .read_write()
@@ -4410,9 +3988,6 @@ mod tests {
 
         assert_eq!(bo.channels, ChannelMap::AUTO);
 
-        // A direct out folds by the same unset map a bus destination does, and
-        // reads where a route reads until somebody moves it: the two are the
-        // same row with the bus taken out and a tap put back.
         assert_eq!(p.outputs[&PortId::new(2)].channels, ChannelMap::AUTO);
         assert_eq!(
             p.outputs[&PortId::new(2)].insertion.direct_out(),
@@ -4435,8 +4010,6 @@ mod tests {
                         direction: Direction::Input,
                         signal: Signal::Audio,
                     },
-                    // Everything a port *is* beyond its identifier and its side
-                    // of the graph is a keyed row, so this is the whole of it.
                     port_config(42, ConfigField::Name, Value::from("Test".to_owned())),
                     port_config(42, ConfigField::Channel, Value::from("FL".to_owned())),
                     port_config(
@@ -4448,9 +4021,6 @@ mod tests {
                     port_config(42, ConfigField::Kind, Value::i64(Kind::Stereo.to_stored())),
                     port_config(42, ConfigField::Gain, Value::f64(0.5)),
                     port_config(42, ConfigField::Trim, Value::f64(2.0)),
-                    // The right channel only: a set that survives the round trip
-                    // whole is one that cannot be read as a single flag for the
-                    // port.
                     port_config(
                         42,
                         ConfigField::Polarity,
@@ -4569,10 +4139,6 @@ mod tests {
                         "insertion",
                         Value::i64(Insertion::PreFader.to_stored()),
                     ),
-                    // A parameter whose *last* segment is one of the structural
-                    // keys, which is the near miss the split has to survive:
-                    // `highpass.enabled` is a filter's own switch and `enabled`
-                    // is whether the plugin runs at all.
                     plugin_setting(port_host, 100, "highpass.freq", Value::f64(120.0)),
                     plugin_setting(port_host, 100, "highpass.enabled", Value::i64(1)),
                     Op::UpsertPlugin {
@@ -4600,10 +4166,6 @@ mod tests {
         assert_eq!(port_chain[0].insertion, Insertion::PreFader);
         assert!(port_chain[0].enabled);
 
-        // A number comes back as a number and is read as whatever the parameter is:
-        // JSON cannot tell `120` from `120.0`, so the reading survives rather than
-        // the storage class, and the descriptor says which reading a key wants.
-        // Asserted through the accessors for that reason.
         let highpass_freq = "highpass.freq".parse::<ConfigKey>().unwrap();
         let highpass_enabled = "highpass.enabled".parse::<ConfigKey>().unwrap();
         assert_eq!(
@@ -4621,8 +4183,6 @@ mod tests {
             Some(true)
         );
 
-        // And the structural keys are *not* left in the parameter map, which is
-        // what the DSP is handed.
         assert_eq!(port_chain[0].settings.len(), 2);
 
         let bus_chain = &config.plugins[&bus_host];
@@ -4654,9 +4214,6 @@ mod tests {
                     id: PluginId::new(100),
                     kind: PluginKind::Reverb,
                 },
-                // Written every time, `0` included: the main output is both the
-                // default and the sentinel, and a row that vanished when a chain
-                // went back to it would leave the stored `2` standing.
                 plugin_setting(host, 100, "output", Value::i64(output)),
                 Op::ReplacePluginTaps {
                     host,
@@ -4685,7 +4242,6 @@ mod tests {
         taps.sort_by_key(|tap| tap.output);
         assert_eq!(taps, vec![dry, wet]);
 
-        // The set is written as a set: one that has shrunk leaves nothing behind.
         {
             let mut w = db.pool.clone().exclusive().await?;
             apply_ops(&mut w, plugin(0, vec![wet]))?;
@@ -4709,8 +4265,6 @@ mod tests {
             id: PortId::new(10),
         };
 
-        // A connection of its own, reaching the same database by name; see
-        // `layout_and_insertion_columns_default`.
         let settings = || -> Result<i64> {
             let c = OpenOptions::new()
                 .read_write()
@@ -4744,8 +4298,6 @@ mod tests {
 
         assert_eq!(settings()?, 1);
 
-        // The settings have no removal op of their own; they go with the plugin
-        // through the foreign key's cascade.
         {
             let mut w = db.pool.clone().exclusive().await?;
             apply_ops(
@@ -4760,7 +4312,6 @@ mod tests {
         assert_eq!(settings()?, 0);
         assert!(db.load().await?.plugins.is_empty());
 
-        // ...and so does removing the host itself.
         {
             let mut w = db.pool.clone().exclusive().await?;
             apply_ops(
@@ -4798,8 +4349,6 @@ mod tests {
             apply_ops(&mut w, vec![test_port(10)])?;
         }
 
-        // A connection of its own, reaching the same database by name; see
-        // `layout_and_insertion_columns_default`.
         {
             let c = OpenOptions::new()
                 .read_write()
@@ -4811,8 +4360,6 @@ mod tests {
             )?;
         }
 
-        // The rest of the configuration still loads; only the row we cannot
-        // instantiate is dropped.
         let config = db.load().await?;
         assert_eq!(config.ports.len(), 1);
         assert!(config.plugins.is_empty());
@@ -4882,8 +4429,6 @@ mod tests {
                         },
                         assigned: true,
                     },
-                    // A graph link, which is a keyed row on the port about to
-                    // go: what takes it is `port_config`'s own cascade.
                     Op::UpsertPortConfig {
                         id: PortId::new(10),
                         key: api::graph_link_key(GraphLinkId::new(1)),
@@ -4895,10 +4440,6 @@ mod tests {
                         })
                         .expect("a link encodes"),
                     },
-                    // A direct out from the port about to go, which names it at
-                    // *both* ends here: the same row is the one thing in this
-                    // schema whose source and destination are the same kind of
-                    // thing, so one cascade has to reach it twice over.
                     Op::UpsertPortOutput {
                         from: PortId::new(10),
                         to: PortId::new(20),
@@ -4919,10 +4460,6 @@ mod tests {
 
         assert_eq!(direct(&config), 1);
 
-        // Removing port 10 cascades through the foreign keys to the bus input
-        // link, the DCA assignment and the graph link that reference it. None of
-        // those has any manual cleanup on `RemovePort`, so their removal is the
-        // cascade at work.
         {
             let mut w = db.pool.clone().exclusive().await?;
             apply_ops(&mut w, vec![Op::RemovePort(PortId::new(10))])?;

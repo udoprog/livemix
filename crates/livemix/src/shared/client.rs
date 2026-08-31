@@ -143,39 +143,14 @@ pub(crate) struct ClientSampling {
 
 pub(super) struct Inner {
     index: usize,
-    // Weak reference to inner collection.
     shared: Arc<shared::Inner>,
-    // How to notify the specific client.
     notify: ClientNotify,
-    // Queue of client events, each with where the change that caused it came
-    // from. See [`Inner::send`].
     queue: Mutex<VecDeque<(ChannelId, ClientEvent)>>,
-    // The session this client is looking at, or `None` for a client that never
-    // looks at anything: the audio backend and persistence both drain the same
-    // queue but are in no session, which is what keeps them out of the count
-    // beside each session in the picker.
     session: Mutex<Option<SessionId>>,
-    // Set when control state (gain/mute/solo) changed and the client should
-    // re-sync. This coalesces a burst of rapid updates (e.g. dragging a gain
-    // knob) into a single wake-up and a single re-sync, instead of one queued
-    // event and one round of locked work per update.
     state_dirty: AtomicBool,
-    // Who asked for what the flag above stands for, exactly as a queued event
-    // carries it (see [`Inner::send`]): the re-sync is a report of a change like
-    // any other and has to be recognisable by whoever caused it.
-    //
-    // Two cells rather than one, because [`ChannelId::NONE`] is a *dirty* value
-    // here (it is what a change livemix made itself is attributed to, and what
-    // a burst more than one channel contributed to collapses to), so it cannot
-    // also stand for having nothing to report. The flag is what says there is
-    // something; this says whose. See [`Inner::mark_state_dirty`].
     state_origin: AtomicChannelId,
-    // Input samples sent from the audio backend.
     sampling: Mutex<ClientSampling>,
-    // Notification send when samples have been updated.
     samples_notify: Notify,
-    // Double-buffered spectrum frames sampled from the audio backend's
-    // per-target cells.
     spectra: SpectraExchange,
 }
 
@@ -255,11 +230,6 @@ impl Drop for Inner {
         let joined = self.session.lock().take().is_some();
         self.shared.remove_client(self.index);
 
-        // Leaving is the other half of joining: a client that goes away has to
-        // stop being counted, and the picker everyone else is looking at says
-        // so. Notified after the removal, so the count no longer sees us.
-        // Attributed to nobody: a client that has gone is in no position to have
-        // already applied this, and everyone still here needs it.
         if joined {
             self.shared
                 .notify(ChannelId::NONE, ClientEvent::SessionPresenceChanged);
@@ -330,18 +300,12 @@ impl SharedClient {
 
         let mut queue = self.inner.queue.lock();
 
-        // A restate of what is already true rather than a report of a change, so
-        // none of it is attributed to a client: whoever is connecting needs all
-        // of it regardless of who last touched any of it.
         let mut push = |event| queue.push_back((ChannelId::NONE, event));
 
         for key in shared.config().lock().keys() {
             push(ClientEvent::ConfigChanged(*key));
         }
 
-        // Every session is listed by every client, whichever one it is in: the
-        // picker offers all of them. What a session is *showing* is not sent
-        // here, only to whoever joins it.
         for (&session_id, session) in shared.sessions().lock().iter() {
             push(ClientEvent::SessionUpdated(session_id));
 
@@ -354,10 +318,6 @@ impl SharedClient {
 
         push(ClientEvent::SessionPresenceChanged);
 
-        // Ahead of the strips they ride, because a strip adopts the DCAs riding
-        // it as it is created and snaps its fader to where that actually leaves
-        // it. A DCA announced afterwards would leave every strip under it
-        // sliding to its real level on the cycle after it appeared.
         for dca in shared.dcas().lock().values() {
             push(ClientEvent::DcaUpdated(dca.id));
 
@@ -372,9 +332,6 @@ impl SharedClient {
             push(ClientEvent::PortUpdated(port.id));
         }
 
-        // A pass of its own, after every port has been named: a direct out joins
-        // two of them, and the destination is as likely to come later in the map
-        // than the source as earlier.
         for port in shared.ports().lock().values() {
             for &to in port.outputs.keys() {
                 push(ClientEvent::PortOutputUpdated(port.id, to));
@@ -393,10 +350,6 @@ impl SharedClient {
             }
         }
 
-        // Membership comes after both ends of it exist. The audio backend does
-        // not need these (a strip reads the DCAs riding it as it is created),
-        // but a browser has nothing to draw the assignment against until it has
-        // been told about the strip.
         for dca in shared.dcas().lock().values() {
             for &target in &dca.targets {
                 push(ClientEvent::DcaAssigned(dca.id, target, true));
@@ -407,8 +360,6 @@ impl SharedClient {
             push(ClientEvent::GraphLinkUpdated(gl.port, id));
         }
 
-        // Nodes before ports, so a client is never handed a port belonging to
-        // something it has not been told about.
         for node in shared.graph_nodes().lock().values() {
             push(ClientEvent::GraphNodeUpdated(node.clone()));
         }
@@ -417,8 +368,6 @@ impl SharedClient {
             push(ClientEvent::GraphPortUpdated(port.clone()));
         }
 
-        // After the ports, since a foreign link names one of each: a client is
-        // told what a link lands on before it is told the link is there.
         if !shared.foreign_links().lock().is_empty() {
             push(ClientEvent::ForeignLinksChanged);
         }
@@ -427,25 +376,10 @@ impl SharedClient {
             push(ClientEvent::SharedDevicesChanged);
         }
 
-        // Existing chains need the same structural event as a newly changed
-        // chain. In particular, a freshly connected web client starts with an
-        // empty plugin store and can only populate it from these events.
         for &host in shared.plugins().lock().keys() {
             push(ClientEvent::PluginsChanged(host));
         }
 
-        // After the strips, because a track names one: a client told about a
-        // lane before the channel it taps would have nothing to draw the lane's
-        // name and colour against, and the audio backend would resolve its
-        // target to a strip it has not been given yet.
-        //
-        // The takes follow each track for the same reason, and the transport
-        // last: it is the one thing here that is nobody's row, and a client that
-        // learned the playhead was rolling before it had any lanes would draw a
-        // moving ruler over an empty window.
-        // The recordings before any of it, because a take names one: a client
-        // told about a take whose recording it has never heard of has a take it
-        // cannot draw and cannot play.
         for &recording_id in shared.recordings().lock().keys() {
             push(ClientEvent::RecordingUpdated(recording_id));
         }
@@ -466,9 +400,6 @@ impl SharedClient {
 
         push(ClientEvent::TransportChanged);
 
-        // Analyzer requirements are live rather than persisted, but a newly
-        // attached audio backend still needs the complete current set before
-        // it can apply later deltas correctly.
         for (&(client_id, view_id), view) in shared.analyzer_views().lock().iter() {
             for (key, value) in &view.settings {
                 push(ClientEvent::AnalyzerSettingChanged {
@@ -482,9 +413,6 @@ impl SharedClient {
             }
         }
 
-        // The plugin-output views for the same reason: a fresh audio backend
-        // has to know which outputs are being watched before it decides what to
-        // render.
         for (&(client_id, view_id), &(host, plugin_id)) in shared.plugin_out_views().lock().iter() {
             push(ClientEvent::PluginOutViewChanged {
                 client_id,
@@ -593,8 +521,6 @@ mod tests {
         client.shared_from(channel).set_bus_balance(bus_id, 0.25);
 
         assert_eq!(client.take_state_dirty(), Some(channel));
-        // Taking it leaves the client clean, so a drain that found nothing to
-        // do does not restate the mix to everyone a second time.
         assert_eq!(client.take_state_dirty(), None);
     }
 
@@ -625,8 +551,6 @@ mod tests {
         let second = ChannelId::from_u16(9);
 
         client.shared_from(first).set_bus_balance(bus_id, 0.25);
-        // Still one hand: a burst from one channel keeps it, which is the whole
-        // of a fader drag.
         client.shared_from(first).set_bus_balance(bus_id, 0.5);
         assert_eq!(
             client.inner.state_origin.load(Ordering::Acquire),

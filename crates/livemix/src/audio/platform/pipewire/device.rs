@@ -5,8 +5,6 @@ use std::ptr;
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
-// `client::PortId` (a pipewire buffer/port index) and the api port identifier
-// share the bare `PortId` name, so the api one is aliased here.
 use api::{Kind, PortId as ApiPortId, Signal};
 use client::events::ObjectKind;
 use client::{ClientNode, ClientNodeId, Direction, GlobalId, GraphLinkObjectId, PortId, Stream};
@@ -89,19 +87,6 @@ pub(super) fn device_props(
     let mut props = vec![
         (prop::NODE_NAME.as_str(), device_node_name(port, port_name)),
         (prop::NODE_DESCRIPTION.as_str(), description.clone()),
-        // **A nick is a property of a *card*, and a device here has none.**
-        // `pipewire-pulse` fills a source's `device.nick` from the device object
-        // a node hangs off; livemix's device nodes hang off nothing, so the
-        // pulse layer synthesises `device.description` from the line above and
-        // leaves the nick unset. Which is fine until something keys on it — and
-        // things do, because on a machine of nothing but sound cards it is
-        // always there. StreamController's MicMute enumerates microphones by it
-        // and by nothing else, so a livemix channel published as a source was a
-        // blank row in its device list and could not be picked at all.
-        //
-        // Same string as the description rather than a shorter one: a nick is
-        // meant to be the card's short name where the description is the long
-        // one, and a strip has only the name it was given.
         (prop::DEVICE_NICK.as_str(), description),
         (
             prop::MEDIA_CLASS.as_str(),
@@ -121,43 +106,10 @@ pub(super) fn device_props(
             }
             .to_owned(),
         ),
-        // Nothing here is a sound card, and a session manager told so will not
-        // go looking for one to restore a volume from.
         (prop::NODE_VIRTUAL.as_str(), "true".to_owned()),
-        // **Not `node.async`, deliberately.** Async sets
-        // `PW_NODE_ACTIVATION_FLAG_ASYNC`, which takes a node out of the
-        // `pending` count the driver waits on (`impl-node.c`) — it is an
-        // exemption from the cycle's deadline, and the price of it is that
-        // nothing guarantees the node runs *once* per cycle. The mixer earns
-        // that exemption: it runs a whole desk of plugins and must be allowed to
-        // be late rather than take the graph down with it. A device node does
-        // one memcpy per channel and can always make its deadline, so the
-        // exemption buys it nothing and costs it the only thing that matters
-        // here — the buffer a link hands over alternates by cycle parity, so a
-        // node that slips a cycle reads the slot it read last time or skips one,
-        // which is a repeated or missing block in the middle of a stream.
-        //
-        // **No `node.group`.** It said "schedule this with the mixer", which was
-        // the only way to say so while the two were joined by nothing PipeWire
-        // could see. They are joined by a link now, and a link is what puts two
-        // nodes on one driver — properly, and only the two of them. The group
-        // did it by main force: everything naming it was pulled onto one driver,
-        // *including whatever a device happened to be linked to*, so a bluetooth
-        // sink livemix fed ended up clocked by whichever card the mixer had its
-        // inputs on.
-        // What says the node is livemix's, beyond a name a user chose and could
-        // choose again elsewhere. The port identifier rather than a bare flag,
-        // so a node in the graph can be traced back to the strip it stands for.
         (LIVEMIX_PORT, port.to_string()),
     ];
 
-    // **Named only when it is actually installed**, which is the rule
-    // `Autostart::with_icon` follows and for the same reason: an icon *name* is
-    // a theme lookup, and a desktop handed one it cannot resolve draws the
-    // broken-image placeholder rather than falling back to the generic device
-    // icon it would have drawn for a device that named none. See
-    // `install::installed_icon`, which is asked once at startup — this runs on
-    // the audio thread, where a question for the file system does not belong.
     if let Some(icon) = icon {
         props.push((prop::DEVICE_ICON_NAME.as_str(), icon.to_owned()));
     }
@@ -238,9 +190,6 @@ impl Bridge {
 
         tracing::info!(?port, ?direction, ?node, "Opened a device node for a strip");
 
-        // Its ports are built by the pass that called this, and the links to
-        // them once the registry has answered with their globals; see
-        // `Bridge::reconcile_device_links`.
         self.graph.dirty = true;
         Ok(index)
     }
@@ -284,8 +233,6 @@ impl Bridge {
         let node = stream.node_mut(node_id)?;
         let mut pod = pod::array();
 
-        // What the node carries, said the way a reader outside the graph asks
-        // it. See `audio_format` below for why the two formats differ.
         node.params.set(
             id::Param::ENUM_FORMAT,
             [pod.clear_mut().embed_object(
@@ -295,16 +242,6 @@ impl Bridge {
             )?],
         )?;
 
-        // **And the shape its ports are already in.** A session manager adapts
-        // any node published as a sink or a source before anything is allowed to
-        // link to it, and adapting means reading `EnumPortConfig` and writing
-        // `PortConfig`. A node that reports neither is one it cannot configure
-        // and therefore never offers: the device sat in the graph, patchable by
-        // hand, and no application's microphone list had it.
-        //
-        // `dsp` is the only mode offered because it is the only true one: a strip is
-        // one mono plane per channel, and claiming otherwise would claim a resampler
-        // it has not got. Reported as already in force; see `apply_device_config`.
         node.params.set(
             id::Param::ENUM_PORT_CONFIG,
             [pod.clear_mut().embed_object(
@@ -346,11 +283,6 @@ impl Bridge {
                     obj.property(id::ParamPortConfig::FORMAT).write_object(
                         id::ObjectType::FORMAT,
                         id::Param::FORMAT,
-                        // Planar here and interleaved above, which is the one
-                        // place the two readings of the same audio part company:
-                        // this describes the *ports*, and a port is one channel's
-                        // plane, which is what every link into this node
-                        // negotiates (`add_port_params`).
                         |obj| write_audio_format(obj, id::AudioFormat::F32P, rate, channels),
                     )?;
                     Ok(())
@@ -380,8 +312,6 @@ impl Bridge {
         let channels = device.channels.clone();
         let rate = device.format.map_or(WANTED_DEFAULT_RATE, |(rate, _)| rate);
 
-        // A device whose ports are not built yet has nothing to re-emit; the
-        // pass that builds them is itself the change the manager is waiting for.
         if channels.is_empty() {
             return Ok(());
         }
@@ -395,13 +325,7 @@ impl Bridge {
         let node = stream.node_mut(node_id)?;
         let mut rebuilt = Vec::with_capacity(channels.len());
 
-        // The new ports are made before the old ones are taken away: `Ports::remove`
-        // queues an id for destruction and hands it back to `Ports::insert`, so
-        // removing first gives the replacement the id about to be destroyed and the
-        // destroy wins. Building first leaves the recycler empty.
         for &local in &channels {
-            // Carried off the old port before it goes, so the new one is the
-            // same channel of the same strip by every name a peer reads.
             let carried: Vec<(String, String)> = {
                 let mut carried = Vec::new();
 
@@ -494,9 +418,6 @@ impl Bridge {
 
             let state = control.load();
 
-            // Only the two a volume is: a solo is not something the desktop has
-            // a word for, and restating the node for one would be a message per
-            // press of a button nothing out there draws.
             if device
                 .published
                 .is_some_and(|p| p.gain == state.gain && p.mute == state.mute)
@@ -579,11 +500,6 @@ impl Bridge {
             update.mute = mute;
         });
 
-        // And say what was done with it: a client node reports what it last
-        // announced, and the request changes nothing on the server's copy, so a node
-        // that applied a volume silently leaves every desktop mixer at the old
-        // value. Read out of the strip rather than echoed, so what is reported is
-        // what the fader took.
         let state = control.map_or(
             State {
                 gain,
@@ -639,9 +555,6 @@ impl Bridge {
         let aux_direction = device.aux_direction();
         let mut changed = false;
 
-        // Narrowing takes the link down first: it names a port that is about to
-        // stop existing, and a link outliving its port is a handle pointing at
-        // nothing.
         while self
             .device(index)
             .is_some_and(|device| device.channels.len() > wanted)
@@ -672,11 +585,6 @@ impl Bridge {
         {
             let node = stream.node_mut(node_id)?;
 
-            // **Audio throughout this file, and not a signal passed in.** What is
-            // built here is a node the desktop can pick from a list of sinks and
-            // sources, which is a thing only an audio strip has to offer — so a
-            // MIDI port is refused the `device` flag at the model rather than
-            // arriving here to be turned away. See `shared::Port::set_config`.
             let port = node.ports.insert(direction)?;
             port.props
                 .insert(prop::FORMAT_DSP, format_dsp(Signal::Audio));
@@ -700,8 +608,6 @@ impl Bridge {
 
             tracing::debug!(?id, ?local, ?aux_local, "Built a device channel");
 
-            // A port that has just appeared has no global yet, so the link it
-            // wants is asked for by the reconcile pass rather than here.
             self.graph.dirty = true;
         }
 
@@ -726,7 +632,6 @@ impl Bridge {
             changed |= port.props.insert(prop::PORT_NAME, &name);
             changed |= port.props.insert(prop::PORT_ALIAS, &name);
 
-            // Always `Some` here: only an audio strip is ever a device.
             if let Some(audio_channel) = audio_channel {
                 changed |= port.props.insert(prop::AUDIO_CHANNEL, audio_channel);
             }
@@ -815,9 +720,6 @@ impl Bridge {
             let aux_direction = device.aux_direction();
             let port = device.port;
 
-            // What is still missing, resolved to globals before anything is
-            // created: the loop below hands the stream a mutable borrow, and
-            // the device it was read from cannot be held across one.
             let mut wanted = [(0usize, GlobalId::new(0), GlobalId::new(0)); api::MAX_CHANNELS];
             let mut len = 0;
 
@@ -838,8 +740,6 @@ impl Bridge {
                     continue;
                 };
 
-                // Either end may still be waiting for the registry to name it,
-                // and there is nothing to ask for until both have been.
                 let (Some(aux_global), Some(main_global)) = (
                     stream.own_port_global(device_node_id, aux_direction, aux),
                     stream.own_port_global(node_id, direction, main),
@@ -857,13 +757,9 @@ impl Bridge {
 
             for &(channel, aux_global, main_global) in &wanted[..len] {
                 let link = match direction {
-                    // Into livemix: the device hands on what the desktop played
-                    // into it.
                     Direction::Input => {
                         stream.create_graph_link(device_node, aux_global, main_node, main_global)?
                     }
-                    // Out of livemix: the mixer hands the device what the
-                    // desktop is about to capture.
                     Direction::Output => {
                         stream.create_graph_link(main_node, main_global, device_node, aux_global)?
                     }
@@ -894,31 +790,21 @@ pub(super) fn cross_channel(
     duration: usize,
     health: &mut Health,
 ) -> bool {
-    // What this cycle has to write into, if anything. Resolved first, so that
-    // the input walk below can sum straight into it.
     let mut taken = None;
 
     if let Ok(out) = node.ports.get(Direction::Output, sink) {
-        // Whether anything is listening on this side, which is what makes a
-        // silent cycle a fault rather than an idle port; see the same rule in
-        // `Processor::write_outputs`.
         let listening = out.mixes().next().is_some();
 
         match out.next_output(cycle) {
             Ok(ob) => match ob.buffer().datas.first() {
                 Some(data) => match data.uninit_region().cast_array::<MaybeUninit<f32>>() {
                     Ok(region) => {
-                        // A region too small to hold a whole cycle silently
-                        // truncates the tail of the block.
                         if region.len() < duration {
                             health.output_size_mismatch += 1;
                         }
 
                         let len = region.len().min(duration);
 
-                        // SAFETY: The region is at least `len` samples long, and
-                        // this is what initializes it: the sum below only ever
-                        // adds to what is written here.
                         let block = unsafe {
                             ptr::write_bytes(region.as_mut_ptr().cast::<f32>(), 0, len);
                             std::slice::from_raw_parts_mut(region.as_mut_ptr().cast::<f32>(), len)
@@ -932,15 +818,11 @@ pub(super) fn cross_channel(
                 None if listening => health.output_inactive += 1,
                 None => {}
             },
-            // The far side has not taken the last block, so there is nowhere to
-            // put this one and it is gone.
             Err(e) if e.no_free_buffer() => {
                 if listening {
                     health.output_xruns += 1;
                 }
             }
-            // Not negotiated yet, or no buffers: a setup state rather than a
-            // missed cycle.
             Err(_) => {
                 if listening {
                     health.output_inactive += 1;
@@ -952,24 +834,14 @@ pub(super) fn cross_channel(
     let mut peers = false;
 
     if let Ok(input) = node.ports.get(Direction::Input, source) {
-        // Summed rather than taken, for the reason the mixer sums an input port:
-        // a sink is something several applications may be playing to at once,
-        // and each is a mix of its own.
         for mix in input.mixes() {
             peers = true;
 
-            // A mix with no buffers yet is a link still being set up, and asking
-            // it for a block is the call that answers an error. Same rule as
-            // `PipeWireDeliveries::next`.
             if !mix.is_negotiated() {
                 health.input_inactive += 1;
                 continue;
             }
 
-            // Nothing ready from a linked peer, so this cycle carries silence where
-            // its block should have been. On the auxiliary side of an output device
-            // that peer is the mixer itself, which makes this the counter to watch
-            // when a device crackles. Only once it has met at all.
             if !mix.have_data(cycle) {
                 if mix.has_delivered() {
                     health.input_xruns += 1;
@@ -987,18 +859,12 @@ pub(super) fn cross_channel(
 
             if let Some((_, block, len)) = taken.as_mut()
                 && let Some(data) = ib.buffer().datas.first()
-                // SAFETY: An input buffer the producer has handed over, so its
-                // region is initialized.
                 && let Some(region) = (unsafe { data.valid_region() })
                 && let Ok(region) = region.cast_array::<f32>()
             {
                 let samples = region.as_slice();
                 let n = (*len).min(samples.len());
 
-                // A block that is not a whole cycle long is one that has been
-                // truncated or is about to be padded with silence. An empty one
-                // is neither: it is a peer with nothing to say this cycle, which
-                // belongs with the rest of the not-yet.
                 if samples.is_empty() {
                     health.input_inactive += 1;
                 } else if samples.len() != *len {
@@ -1010,20 +876,13 @@ pub(super) fn cross_channel(
                 }
             }
 
-            // SAFETY: Anything summed above is done with, and nothing holds a
-            // borrow of the buffer any more. Given back on every path, including
-            // the one where there was nothing to sum it into.
             unsafe {
                 ib.need_data();
             }
         }
     }
 
-    // A cycle always produces a block, even a silent one: a consumer handed
-    // nothing re-reads whatever it had, which is a repeat rather than a gap.
     if let Some((ob, _, len)) = taken {
-        // Asked for again rather than held across the walk above: the descriptor
-        // borrows the buffer, and the buffer is what has to be given back.
         if let Some(data) = ob.buffer().datas.first() {
             data.write_chunk(ffi::Chunk {
                 size: u32::try_from(len.saturating_mul(mem::size_of::<f32>())).unwrap_or(u32::MAX),
@@ -1081,25 +940,16 @@ mod tests {
                 .expect("a device says what it is called")
         };
 
-        // What is asserted is the invariant the test is named for rather than
-        // the exact wording: how a device list row is decorated is a matter of
-        // taste that has been settled more than once, and a test that pins the
-        // decoration fails on the next change of mind while saying nothing about
-        // whether the row is still findable.
         assert!(
             named("Talkback").contains("Talkback"),
             "a device is found in a list by the name its strip was given"
         );
 
-        // And a strip nobody has named still has to be one of the rows, so the
-        // identifier stands in rather than leaving it blank.
         assert!(
             !named("").trim().is_empty(),
             "a channel nobody has named still needs one in a device list"
         );
 
-        // And the width it publishes is the strip's, which is what makes a
-        // stereo channel arrive as one device rather than two.
         let props = device_props(
             ApiPortId::new(9),
             Direction::Output,
@@ -1162,9 +1012,6 @@ mod tests {
         assert_eq!(name(1, "to discord"), "livemix.to-discord");
         assert_eq!(name(1, "AG06  /  main"), "livemix.ag06-main");
 
-        // A name that is nothing but punctuation folds away to nothing, and a
-        // device called `livemix.` is one nothing can be aimed at — two of them
-        // are the same device twice.
         assert_ne!(name(1, "***"), name(2, "***"));
         assert_ne!(name(1, ""), name(2, ""));
     }

@@ -1,23 +1,4 @@
 //! How much a FIFO between two clocks is asked to hold.
-//!
-//! Rules about numbers rather than about devices, which is why they are here
-//! rather than inside the one backend that uses them: the cases worth stating —
-//! an endpoint delivering in lumps far larger than the cycle, a late wake
-//! carrying two — are ones no particular sound card can be relied on to produce.
-//!
-//! Two periods, not one. A backend that opens its own devices runs the mixer at
-//! one block size, and every endpoint has a period of its own that nothing makes
-//! agree with it. So a capture FIFO is filled in lumps of the endpoint's period
-//! and drained in lumps of the cycle's, and its fill sawtooths by the larger of
-//! the two whatever the clocks are doing. Sizing it against the cycle alone bounds
-//! it below the height of its own sawtooth, so ordinary bursts overflow and the
-//! dropped frames are counted as clock drift — which is why a desk in that state
-//! reports "Clock ahead" against clocks keeping perfect time. Worst under `Auto`,
-//! which asks each endpoint separately for the shortest period it will take.
-//!
-//! The cycle is a setting, so the render endpoint disagrees too: [`lead`] was the
-//! last rule still counting in cycles, and a ceiling of two cycles in front of a
-//! device that asks for sixteen at a time answers it with an eighth of that.
 
 /// How many blocks either side may fall behind before frames are dropped.
 pub(crate) const FIFO_LIMIT: usize = 4;
@@ -25,10 +6,6 @@ pub(crate) const FIFO_LIMIT: usize = 4;
 /// How many blocks ahead of a render endpoint the mixer may work.
 pub(crate) const RENDER_LEAD: usize = 2;
 
-// Working ahead as far as the guard turns the guard into latency, which is the
-// state this was in. Stated here rather than in a test because it is a fact
-// about two constants and there is no run of livemix that could make it true
-// again.
 const _: () = assert!(RENDER_LEAD < FIFO_LIMIT);
 
 /// The fill a drifting FIFO is held at, and so what it costs in latency.
@@ -73,7 +50,6 @@ mod tests {
     fn a_render_packet_longer_than_the_cycle_is_led_by_its_own_length() {
         let (duration, packet) = (32, 512);
 
-        // The old answer, which is what the cycle used to be gated at.
         let was = duration * RENDER_LEAD;
 
         assert!(
@@ -122,8 +98,6 @@ mod tests {
                      is {lead}, which is at or past the bound of {bound}"
                 );
 
-                // And a cycle can always run into an empty one, or the desk
-                // stalls with nowhere to put a block it is owed.
                 assert!(
                     lead >= duration,
                     "at a cycle of {duration} and a packet of {packet} the lead \
@@ -140,7 +114,6 @@ mod tests {
     fn a_long_packet_is_bounded_by_its_own_length() {
         let (duration, packet) = (144, 480);
 
-        // The old answer, which is what the bound used to be for this endpoint.
         let was = duration * FIFO_LIMIT;
 
         assert!(
@@ -175,8 +148,6 @@ mod tests {
                      is {target}, which is at or past the bound of {bound}"
                 );
 
-                // And it is never below the floor a cycle needs, or the desk
-                // stalls waiting for frames the loop is holding it under.
                 assert!(
                     target >= duration,
                     "at a cycle of {duration} and a packet of {packet} the target \

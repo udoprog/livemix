@@ -41,24 +41,13 @@ pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Render
             .map(|s| (s.recording_id(), s.at, s.offset(), s.len(), s.ord, s.id))
             .collect::<Vec<_>>();
 
-        // The same order playback uses, and it has to be the same: the walk
-        // below writes each take over whatever is already in the block, so where
-        // two overlap the one on top covers the ones under it — which is what is
-        // heard on the lane, and an export ordered any other way would be a file
-        // that does not sound like what it was exported from.
         snippets.sort_by_key(|&(_, at, _, _, ord, id)| (ord, at, id));
 
         (end, snippets)
     };
 
-    // Asked after the tracks lock is dropped, and through `track_name` because
-    // a lane nobody named is called after what it records.
     let name = sanitize(&state.track_name(track_id).unwrap_or_default());
 
-    // What each take plays, put back together with the recording it names. The
-    // width and rate are whatever the *takes* were captured at rather than
-    // whatever the graph happens to be running now: this is a bounce of what is
-    // on the lane, and the lane is what was recorded.
     let snippets: Vec<(String, u64, u64, u64, api::SampleFormat)> = {
         let recordings = state.recordings().lock();
 
@@ -93,8 +82,6 @@ pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Render
 
         let width = usize::from(channels);
 
-        // One pass over the timeline in blocks, so a long lane is not
-        // materialized whole before any of it is written.
         const BLOCK: u64 = 4096;
 
         let mut block = vec![0.0f32; BLOCK as usize * width];
@@ -104,8 +91,6 @@ pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Render
             let frames = BLOCK.min(end - at);
             let len = frames as usize * width;
 
-            // Silence first: the gaps between takes are as much a part of the
-            // lane as the takes, and they are most of it.
             block[..len].fill(0.0);
 
             for (name, snippet_at, offset, snippet_len, format) in &snippets {
@@ -121,10 +106,6 @@ pub(crate) fn render(shared: &Shared, track_id: TrackId) -> Result<Option<Render
                 let mut reader = match file::open(files.storage(), &path) {
                     Ok(reader) => reader,
                     Err(error) => {
-                        // A take whose file has gone exports as the silence it
-                        // now is, with a line to say so. Refusing the whole
-                        // export over one missing file would make the other
-                        // takes unrecoverable too.
                         tracing::warn!(?path, ?error, "Skipping a take with no file");
                         continue;
                     }
@@ -190,8 +171,6 @@ pub(crate) fn take(shared: &Shared, snippet_id: SnippetId) -> Result<Option<Rend
         let mut writer = hound::WavWriter::new(&mut cursor, file::spec(rate, channels.max(1)))
             .context("Opening the exported take")?;
 
-        // In blocks for the reason the lane render is: a take can be minutes
-        // long, and there is no need to hold all of it at once.
         const BLOCK: u64 = 4096;
 
         let mut block = vec![0.0f32; BLOCK as usize * width];
@@ -235,9 +214,6 @@ pub(crate) fn zip(files: Vec<Rendered>) -> Result<Vec<u8>> {
         let size = file.bytes.len() as u32;
         let name = file.name.as_bytes();
 
-        // Local file header. Version 2.0, no flags, stored, and a zeroed
-        // timestamp: a bounce has no date of its own worth claiming, and the
-        // takes it was made from carry theirs in their names.
         out.write_all(b"PK\x03\x04")?;
         out.write_all(&20u16.to_le_bytes())?;
         out.write_all(&0u16.to_le_bytes())?;
@@ -303,7 +279,6 @@ fn crc32(bytes: &[u8]) -> u32 {
         crc ^= u32::from(byte);
 
         for _ in 0..8 {
-            // The reflected polynomial, which is the one zip uses.
             crc = (crc >> 1) ^ (0xedb8_8320 & (!(crc & 1)).wrapping_add(1));
         }
     }

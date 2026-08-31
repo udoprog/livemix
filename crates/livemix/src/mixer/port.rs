@@ -64,14 +64,10 @@ impl InputPort {
         channel: usize,
         ignores_mute: bool,
     ) -> Option<(&[f32], f32, f32)> {
-        // A pre-fader point never had a fader in it to begin with, so it hears
-        // through a mute either way and the setting cannot reach it.
         if !insertion.is_post_fader() {
             return Some((self.source_block(insertion, channel)?, 1.0, 1.0));
         }
 
-        // Told to follow the mute, the cue is simply a route: the same block a
-        // destination would read, at the same gain.
         if !ignores_mute {
             let (start, end) = self.source_ramp(insertion);
             return Some((self.source_block(insertion, channel)?, start, end));

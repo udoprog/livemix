@@ -19,9 +19,6 @@ impl Default for PortChannel {
     fn default() -> Self {
         Self {
             format: None,
-            // Port layout changes happen on the control plane, so provisioning
-            // the advertised maximum here keeps first use and quantum growth
-            // out of the realtime allocator.
             buffer: Vec::with_capacity(crate::MAX_BLOCK_FRAMES),
             events: Events::default(),
             event_peak: 0.0,
@@ -45,9 +42,6 @@ impl PortChannel {
     /// Start a cycle for a channel whose block is about to be written outright.
     #[inline]
     pub(crate) fn begin_overwrite(&mut self, duration: usize) {
-        // Not `begin_overwrite`d: there is no such thing as overwriting a run of
-        // messages, since what arrives this cycle is however many happened
-        // rather than a fixed block somebody is about to fill in.
         self.events.begin();
         self.event_peak = 0.0;
         self.buffer.resize(duration, 0.0);

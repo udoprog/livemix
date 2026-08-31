@@ -30,9 +30,6 @@ impl SharedState<'_> {
             config.key = Some(api::generate_key());
         }
 
-        // Beside the key rather than in a row of its own, because they are made
-        // at the same moment for the same reason and a machine with one and not
-        // the other is a state nothing wants to reason about.
         if config.machine.is_none() {
             config.machine = Some(api::MachineId::random());
         }
@@ -80,8 +77,6 @@ impl SharedState<'_> {
                 return;
             }
 
-            // A link that has lost nothing is not kept, so that the ordinary
-            // case is an empty map rather than a row of zeroes per peer.
             match faults.any() {
                 true => held.insert(id, faults),
                 false => held.remove(&id),

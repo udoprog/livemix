@@ -1,22 +1,4 @@
 //! Everything the desk's devices have said, kept so somebody can look at it.
-//!
-//! A controller that does nothing is the hardest fault on a desk: the device may
-//! not be named, the cable may carry nothing, the controller may send a message
-//! nobody expected, or the mapping may listen for a different one. All four look
-//! the same from a fader that will not move, so every message is written down
-//! here on its way past.
-//!
-//! Two readings of one stream. What has happened is a log — message, arrival,
-//! device, oldest first — the same shape and the same `after`/`missed`/`next`
-//! arithmetic as [`crate::logging`]'s ring, and a tail rather than the whole run.
-//! What is happening is a fold of the same stream, per source. A log alone cannot
-//! answer "is this knob sending anything" and a fold alone cannot answer "what
-//! did it send when I pressed that", so both come out of one pass and are
-//! answered together ([`api::MidiMonitorResponse`]).
-//!
-//! Kept whether or not anybody is looking, unlike the meters: what somebody
-//! opening this window wants first is the message they just sent. The cost is
-//! bounded by [`KEEP_EVENTS`] and paid on the control plane.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -76,27 +58,7 @@ struct Held {
 
 impl SharedState<'_> {
     /// Write down one message on its way past.
-    ///
-    /// Called from [`SharedState::on_midi_message`] before anything is done with
-    /// it, so what the monitor shows is what arrived rather than what livemix made
-    /// of it. That path is the one a control port livemix listens to comes in on,
-    /// and only that: an ordinary MIDI strip's traffic never passes this way, so
-    /// the window stays empty for a strip that is working. The window says so
-    /// itself, and `midi-monitor-hint` points at the strip's own MIDI meter.
-    ///
-    /// Widening it is now a decision rather than a wall: a source is keyed by the
-    /// port, and messages are already buffered per channel in
-    /// `PortChannel::events`.
     pub(crate) fn note_midi(&self, subject: MidiSubject, port: PortId, data: &[u8]) {
-        // **Switched off, and switched off here.** The whole cost of the monitor
-        // is on this path -- a lock and a copy of every message, on the audio
-        // thread -- so the switch has to be in front of it rather than in the
-        // browser, which would go on paying for a window nobody has open. Asked
-        // before anything else for that reason.
-        //
-        // Desk-wide because the thing it governs is: the log is one ring on the
-        // server that every browser reads, so a per-browser switch would be one
-        // person's window claiming to be off while the desk went on filling it.
         if !self.midi_logging() {
             return;
         }
@@ -107,16 +69,11 @@ impl SharedState<'_> {
         let seq = monitor.next;
         monitor.next = seq.wrapping_add(1);
 
-        // Before the push rather than after, so the deque never holds more than
-        // it is allowed to; `crate::logging`'s ring is the same three lines.
         while monitor.events.len() >= KEEP_EVENTS {
             let Some(dropped) = monitor.events.pop_front() else {
                 break;
             };
 
-            // Evicted for room, which is the one thing `missed` is about: the
-            // desk could not keep it, so a window asking from before it has a
-            // gap nothing can fill.
             monitor.oldest = dropped.seq.saturating_add(1);
         }
 
@@ -137,9 +94,6 @@ impl SharedState<'_> {
         source.count = source.count.saturating_add(1);
         source.at = at;
 
-        // Only what names a control. A clock tick is a message the log has, and
-        // a row in the live table saying where the clock *is* would be a row
-        // that means nothing.
         if let MidiMessage::Voice {
             control,
             value,
@@ -159,9 +113,6 @@ impl SharedState<'_> {
     }
 
     /// **Whether the desk is writing down what crosses its control ports.**
-    ///
-    /// Absent means yes, so a desk that has never been told reads as one that is
-    /// logging -- which is what every desk did before the switch existed.
     pub(crate) fn midi_logging(&self) -> bool {
         self.config()
             .lock()
@@ -177,9 +128,6 @@ impl SharedState<'_> {
         let before = monitor.events.len();
         monitor.events.retain(|event| event.port != port);
 
-        // Nothing this port ever said is kept, so there is nothing keyed by it
-        // in the fold either -- and the walk below is skipped for the ordinary
-        // case of removing a port that never carried anything.
         if monitor.events.len() == before && !monitor.sources.values().any(|s| s.saw(port)) {
             return;
         }
@@ -188,11 +136,6 @@ impl SharedState<'_> {
             source.state.retain(|_, held| held.port != port);
         }
 
-        // A controller with no controls left *and* no lines left is one this
-        // window has nothing to say about, so its row goes with them: the
-        // monitor's whole argument is that its table and its tail cannot
-        // disagree. One still heard elsewhere stays, which is the reason a
-        // source is a controller rather than a port.
         let heard = monitor
             .events
             .iter()
@@ -208,9 +151,6 @@ impl SharedState<'_> {
     pub(crate) fn clear_controller_state(&self, subject: MidiSubject) {
         let mut monitor = self.inner_monitor().lock();
 
-        // Removed rather than emptied: an empty row is one that says a source
-        // has been heard from and shows nothing, which is the reading a source
-        // that has gone quiet already has. It comes back on the next message.
         monitor.sources.remove(&subject);
     }
 
@@ -226,15 +166,6 @@ impl SharedState<'_> {
 
     /// Everything kept after `after`, and what every source is doing.
     pub(crate) fn midi_monitor(&self, after: u64) -> api::MidiMonitorResponse {
-        // What each controller is called, read here rather than written down
-        // beside each message: a controller renamed is renamed everywhere at once,
-        // and the alternative is a log that goes on calling it what it was.
-        //
-        // **The name and not the colour.** The browser holds the controllers
-        // itself and draws every other view of one from that row, so a colour
-        // sent here would be a second copy to keep in step. What it cannot look
-        // up is a controller that has been *removed*, which is the one thing this
-        // resolves.
         let named = self
             .controllers()
             .into_iter()
@@ -243,24 +174,12 @@ impl SharedState<'_> {
 
         let monitor = self.inner_monitor().lock();
 
-        // Kept rather than computed; see `Monitor::oldest` for why the
-        // arithmetic that used to stand here cannot survive a device being
-        // forgotten.
         let oldest = monitor.oldest;
 
         let mut sources = monitor
             .sources
             .iter()
             .map(|(&subject, source)| {
-                // A source whose controller livemix no longer holds is still a
-                // source, and what it can be called then is what it is keyed
-                // by: the row says *something was sending and this desk does
-                // not know what it was*, which is worth more than hiding it.
-                //
-                // A port names itself the same way. What a watched channel is
-                // called is the browser's to draw, which holds the ports; what
-                // is wanted here is something that reads as an identifier when
-                // the port has gone.
                 let label = match subject {
                     MidiSubject::Controller { id } => {
                         named.get(&id).cloned().unwrap_or_else(|| id.to_string())
@@ -288,9 +207,6 @@ impl SharedState<'_> {
             })
             .collect::<Vec<_>>();
 
-        // By name, because that is what the window draws them under and a map's
-        // own order is a hash's. Ties broken by the identifier, so two controllers
-        // called the same thing keep a stable order between polls.
         sources.sort_by(|a, b| {
             a.label
                 .cmp(&b.label)
@@ -373,7 +289,6 @@ mod tests {
         assert_eq!(answer.next, 4);
         assert_eq!(answer.missed, 0);
 
-        // Every message, in order, with the bytes it arrived as.
         let values = answer
             .events
             .iter()
@@ -399,22 +314,12 @@ mod tests {
     }
 
     /// **A watched port is heard, and is heard as itself.**
-    ///
-    /// The window could only ever show a control port: the mixer's ears are made
-    /// to match the ports controllers own, and `on_midi_message` filed a message
-    /// once per controller that read it, so a channel with no controller wrote
-    /// nothing down. A watch is the other thing that opens an ear, and what
-    /// arrives on it is filed under the port -- there is no controller to read
-    /// it in a vocabulary, which is what "raw" means here.
     #[test]
     fn a_watched_port_is_a_source_of_its_own() {
         let shared = desk();
         let state = shared.shared();
         let port = PortId::new(9);
 
-        // Nothing is listening yet, so nothing is written down. This is the half
-        // that must keep working: an unwatched channel costs the monitor
-        // nothing.
         state.on_midi_message(port, &[0xb0, 7, 64]);
         assert!(state.midi_monitor(0).sources.is_empty());
         assert!(!state.is_watched(port));
@@ -464,7 +369,6 @@ mod tests {
             "the controller reads it, so it is filed as read"
         );
 
-        // And the ear is opened once, however many things want it open.
         assert_eq!(state.control_ports(), [port]);
     }
 
@@ -545,8 +449,6 @@ mod tests {
 
         assert_eq!(read, wanted);
 
-        // And every line says which ear it came in on, which is what answers
-        // "why is nothing arriving" on a controller heard on two ports.
         assert!(answer.events.iter().all(|event| event.port == port));
     }
 
@@ -563,15 +465,8 @@ mod tests {
 
         state.on_midi_message(port, &[0xb0, 7, 64]);
 
-        // The log alone. What the knob is at is not something the log was
-        // holding, so it is still where it was.
         let next = state.clear_midi_monitor();
 
-        // **Asked from where the clear said the numbering stands**, which is
-        // the whole reason it answers with one: asking from `0` again is asking
-        // for everything kept, and everything kept is nothing, so the desk would
-        // report the whole run as missed and the window would cry about
-        // messages the user had just deliberately thrown away.
         let answer = state.midi_monitor(next - 1);
 
         assert!(answer.events.is_empty(), "the log was not cleared");
@@ -581,7 +476,6 @@ mod tests {
 
         state.on_midi_message(port, &[0xb0, 7, 100]);
 
-        // The state alone. Every message it sent is still in the log.
         state.clear_controller_state(MidiSubject::Controller { id: controller });
 
         let answer = state.midi_monitor(next - 1);
@@ -642,8 +536,6 @@ mod tests {
         assert_eq!(answer.events.len(), super::KEEP_EVENTS);
         assert_eq!(answer.missed, 10);
 
-        // And asking again with what it now holds brings nothing, which is what
-        // an idle window costs.
         let next = state.midi_monitor(answer.next - 1);
         assert!(next.events.is_empty());
         assert_eq!(next.missed, 0);
@@ -711,9 +603,6 @@ mod tests {
 
         assert_eq!(state.midi_monitor(0).sources.len(), 2);
 
-        // The desk's own removal, which is the only one a controller's port
-        // has: a client's `remove_port` refuses one. See
-        // `SharedState::remove_port`.
         state.retire_port(going);
 
         let answer = state.midi_monitor(0);
@@ -753,10 +642,6 @@ mod tests {
 
         let (_, named) = control_port(&state);
 
-        // A controller heard on a port the desk has no row for: something is
-        // sending and this desk does not know what it is, which is the state
-        // the window exists to show and the one that must survive a removal
-        // beside it.
         let unknown = PortId::new(9);
         let unknown_controller = heard_on(&state, unknown);
 

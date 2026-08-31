@@ -17,10 +17,6 @@ struct Inner {
     tail: AtomicUsize,
 }
 
-// Each end touches only its own counter and the range of `data` that counter
-// gives it, and the `Acquire`/`Release` pair on the counters is what makes the
-// samples one end wrote visible to the other before it can reach them. Nothing
-// else may hold either end: that is what `split` enforces by moving.
 unsafe impl Send for Inner {}
 unsafe impl Sync for Inner {}
 
@@ -33,8 +29,6 @@ impl Ring {
         let channels = channels.clamp(1, MAX_CHANNELS);
         let wanted = (rate as usize).max(1) * channels * seconds.max(1);
 
-        // At least one block's worth however small the rate claims to be: a ring
-        // that cannot hold a single cycle would overrun on every one of them.
         let floor = crate::MAX_BLOCK_FRAMES * channels;
         let capacity = wanted.max(floor).next_power_of_two();
 
@@ -92,19 +86,10 @@ impl Producer {
         let capacity = data.len();
         let mut at = head & self.inner.mask;
 
-        // Interleaved as it goes in, which is the layout the WAV wants, so the writer
-        // copies straight through. The cursor is wrapped with a compare rather than
-        // masked per sample and the store is unchecked: this is the innermost loop
-        // of the feature, and `at < capacity` is maintained two lines below.
         for frame in 0..frames {
             for block in blocks.iter().take(channels) {
                 let sample = block.get(frame).copied().unwrap_or(0.0);
 
-                // SAFETY: `at` is below `capacity` — it starts masked and is
-                // wrapped after every step — and `free >= wanted` was
-                // established above against a tail read with `Acquire`, so this
-                // range is past everything the consumer has yet to read. This is
-                // the only producer.
                 unsafe {
                     *data.get_unchecked(at).get() = sample;
                 }
@@ -117,8 +102,6 @@ impl Producer {
             }
         }
 
-        // Released last, so the samples above are visible to the consumer before
-        // the counter that lets it reach them.
         self.inner
             .head
             .store(head.wrapping_add(wanted), Ordering::Release);
@@ -153,12 +136,7 @@ impl Consumer {
         let capacity = data.len();
         let mut at = tail & self.inner.mask;
 
-        // See `Producer::write` for why the cursor is wrapped rather than masked
-        // and the load is unchecked.
         for d in out.iter_mut() {
-            // SAFETY: `at` is below `capacity`, and the fill was checked above
-            // against a head read with `Acquire`, so every sample in this range
-            // has been written and released. This is the only consumer.
             *d = unsafe { *data.get_unchecked(at).get() };
 
             at += 1;
@@ -186,8 +164,6 @@ impl Consumer {
         let mut at = tail & self.inner.mask;
 
         for d in out.iter_mut().take(available) {
-            // SAFETY: as `read`, bounded by the fill established above, and by
-            // `at` being wrapped after every step.
             *d = unsafe { *data.get_unchecked(at).get() };
 
             at += 1;
@@ -252,15 +228,10 @@ mod tests {
         let (mut tx, mut rx) = ring(crate::MAX_BLOCK_FRAMES);
         let block = vec![1.0; crate::MAX_BLOCK_FRAMES];
 
-        // Fill it exactly.
         assert!(tx.write(&[&block], crate::MAX_BLOCK_FRAMES));
 
-        // One more sample has nowhere to go. Answered rather than counted here:
-        // who counts is the caller's business, and it is the cycle's health
-        // window; see `mixer::Captures::feed`.
         assert!(!tx.write(&[&[9.0][..]], 1));
 
-        // And what was already in is untouched by the attempt.
         let mut out = vec![0.0; crate::MAX_BLOCK_FRAMES];
         assert!(rx.read(&mut out));
         assert!(out.iter().all(|&s| s == 1.0));
@@ -275,7 +246,6 @@ mod tests {
         assert!(!rx.read(&mut out), "only two samples are there");
         assert_eq!(out, [7.0; 4], "an underrun writes nothing");
 
-        // The two are still there to be read by a smaller request.
         let mut out = [0.0; 2];
         assert!(rx.read(&mut out));
         assert_eq!(out, [1.0, 2.0]);
@@ -287,14 +257,11 @@ mod tests {
     fn it_wraps() {
         let (mut tx, mut rx) = ring(1024);
 
-        // An empty ring is all free, which is the only place the capacity is
-        // observable from outside.
         let capacity = tx.free();
 
         let mut expected = 0.0f32;
         let mut next = 0.0f32;
 
-        // Three times round, a block at a time, checking every sample.
         for _ in 0..(capacity / 64) * 3 {
             let block: Vec<f32> = (0..64)
                 .map(|_| {
@@ -328,8 +295,6 @@ mod tests {
 
         assert!(tx.write(&[&block], crate::MAX_BLOCK_FRAMES));
 
-        // Three cycles arrive with nowhere to go. Each is refused, and none of
-        // them disturbs what is already waiting.
         for _ in 0..3 {
             assert!(!tx.write(&[&[9.0][..]], 1));
         }
@@ -338,7 +303,6 @@ mod tests {
         assert!(rx.read(&mut out));
         assert!(out.iter().all(|&s| s == 1.0), "nothing was overwritten");
 
-        // And the next block goes in exactly where the last one left off.
         assert!(tx.write(&[&[2.0, 3.0][..]], 2));
 
         let mut out = [0.0; 2];

@@ -95,12 +95,9 @@ impl GainSmoother {
     }
 
     fn advance_inner(&mut self, nanos: u64, default_alpha: Option<f32>) -> f32 {
-        // Remember where this block starts so the caller can ramp from `prev`
-        // to `current` across the block's samples.
         self.prev = self.current;
 
         if self.is_settled() {
-            // Already there; also collapse tiny residuals so it stays exact.
             self.current = self.target;
             return self.current;
         }
@@ -113,8 +110,6 @@ impl GainSmoother {
             return self.current;
         }
 
-        // Fraction of the remaining distance to close over this step: alpha = 1
-        //   - exp(-dt / tau)
         let alpha = if self.tau_nanos == DEFAULT_SMOOTHING_NANOS as f32 {
             default_alpha.unwrap_or_else(|| Self::default_alpha(nanos))
         } else {
@@ -133,7 +128,6 @@ impl GainSmoother {
 impl Default for GainSmoother {
     #[inline]
     fn default() -> Self {
-        // Unity gain is the neutral default used throughout the audio backend.
         Self::new(1.0)
     }
 }
@@ -161,11 +155,8 @@ mod tests {
         let mut s = GainSmoother::new(0.0);
         s.set_target(1.0);
 
-        // Before any advance, previous == current (settled, no ramp).
         assert_eq!(s.previous(), s.current());
 
-        // Each block's `previous` must equal the prior block's `current`, so a
-        // per-sample ramp from previous->current is continuous across blocks.
         let mut last_end = s.current();
 
         for _ in 0..20 {
@@ -197,8 +188,6 @@ mod tests {
 
         let mut prev = s.current();
 
-        // Advance in 1 ms steps and confirm the gain rises towards, but never
-        // overshoots, the target.
         for _ in 0..200 {
             let now = s.advance(1_000_000);
             assert!(now >= prev, "gain must not go backwards: {now} < {prev}");
@@ -214,14 +203,12 @@ mod tests {
     fn one_time_constant_closes_a_bit_under_63_percent() {
         let mut s = GainSmoother::new(0.0);
         s.set_target(1.0);
-        // Advancing by exactly one tau closes 1 - 1/e ~= 0.632 of the distance.
         let v = s.advance(DEFAULT_SMOOTHING_NANOS);
         assert!((v - 0.6321).abs() < 1e-3, "unexpected value {v}");
     }
 
     #[test]
     fn advance_is_independent_of_step_size() {
-        // One big step of 2 ms must match two 1 ms steps.
         let mut coarse = GainSmoother::new(0.0);
         coarse.set_target(1.0);
         let coarse_v = coarse.advance(2_000_000);
@@ -268,9 +255,6 @@ mod tests {
 
     #[test]
     fn retargeting_to_silence_lands_exactly_on_zero() {
-        // Muting is nothing but a retarget to silence, so it has to arrive at
-        // *exactly* zero rather than a residual the mix would keep multiplying
-        // through: that is what lets a settled mute be recognized and skipped.
         let mut s = GainSmoother::new(1.0);
         s.set_target(0.0);
 

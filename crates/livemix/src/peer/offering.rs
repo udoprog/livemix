@@ -1,18 +1,4 @@
 //! What this machine offers a peer.
-//!
-//! An offer is one of this desk's own ports, and everything here follows from it:
-//! a peer is a box in the far end's patchbay (see `network::remote`), so what
-//! livemix puts on one is what it has. An output port is offered as something this
-//! end sends and an input as something it accepts, so a link can be wired from
-//! either end — which is what makes it a link rather than a feed.
-//!
-//! Nothing is wired at this end: an offer names one of our ports, so what a stream
-//! carries is settled by the offer itself. The same asymmetry a keyboard has, which
-//! publishes its ports and waits to see what is wired to them.
-//!
-//! Audio is not offered — only what a link can carry, which is MIDI. An audio port
-//! here would be one drawn in the far end's patchbay that goes silent the moment
-//! anybody wires it.
 
 use std::collections::HashMap;
 
@@ -71,10 +57,6 @@ impl Offering {
             return None;
         }
 
-        // The handovers for what is now offered, before anything is said: an
-        // offer the far end acts on immediately would otherwise arrive at a
-        // stream this end has not opened, and the first run down it would be
-        // dropped as one nobody claimed.
         let mut keys = Vec::with_capacity(made.len());
 
         for offer in &made {
@@ -97,12 +79,6 @@ impl Offering {
     fn made(&mut self, shared: &SharedState<'_>) -> Vec<Made> {
         let ports = shared.ports().lock();
 
-        // In the desk's own order, so the far end draws them in the order they
-        // stand in on the machine they came from — and so that two restatements
-        // of an unmoved desk are the same list rather than two shuffles of one.
-        // What the desk is clocked at, which is what every audio offer is at:
-        // one graph, one rate, and a port that claimed another would be claiming
-        // something this machine cannot produce.
         let (rate, frames) = shared.graph_clock_rate();
 
         let mut wanted = ports
@@ -116,18 +92,10 @@ impl Offering {
                     direction: port.direction,
                     name: port.name.clone(),
                     midi,
-                    // Zero for a sequence, which has no rate and no block: said
-                    // as zero rather than left out, because a MIDI offer says
-                    // nothing about rates for the reason that there is nothing
-                    // to say.
                     rate: if midi { 0 } else { rate },
                     frames: if midi { 0 } else { frames },
                 }
             })
-            // **An audio port with no rate yet is not offered.** A graph that has
-            // not started has nothing to say about what it is clocked at, and an
-            // offer made then would be one the far end refuses and then has to
-            // be told about again.
             .filter(|wanted| wanted.midi || (wanted.rate > 0 && wanted.frames > 0))
             .collect::<Vec<_>>();
 
@@ -137,10 +105,6 @@ impl Offering {
 
     /// The numbering, over a list of ports that is already in the desk's order.
     fn assign(&mut self, wanted: Vec<Wanted>) -> Vec<Made> {
-        // **A number is not reused while the link is up.** One withdrawn and
-        // given to the next port added would be the far end wiring one thing and
-        // getting another, for as long as it took a restatement to reach it —
-        // and a link is exactly where that gap is measured in network hops.
         self.streams
             .retain(|port, _| wanted.iter().any(|wanted| wanted.port == *port));
 
@@ -162,9 +126,6 @@ impl Offering {
                     midi: wanted.midi,
                     rate: wanted.rate,
                     frames: wanted.frames,
-                    // Turned around on the way out, exactly as it is turned
-                    // around on the way in: what *this* end takes in is
-                    // somewhere the far end can send to.
                     accepts: matches!(wanted.direction, Direction::Input),
                 }
             })
@@ -224,8 +185,6 @@ mod tests {
             port(1, 2, Direction::Output, "synth"),
         ]);
 
-        // Inserted between them, which is what the desk's own order does when
-        // somebody drags a strip.
         let second = offering.assign(vec![
             port(0, 1, Direction::Input, "keys"),
             port(1, 3, Direction::Input, "pedal"),
@@ -235,7 +194,6 @@ mod tests {
         assert_eq!(second[0].stream, first[0].stream);
         assert_eq!(second[2].stream, first[1].stream);
 
-        // And the new one is a number neither of them had.
         assert!(!first.iter().any(|made| made.stream == second[1].stream));
     }
 
@@ -252,7 +210,6 @@ mod tests {
             port(1, 2, Direction::Input, "pedal"),
         ]);
 
-        // The second port is deleted and another is added in its place.
         let second = offering.assign(vec![
             port(0, 1, Direction::Input, "keys"),
             port(1, 3, Direction::Input, "pads"),
@@ -289,18 +246,15 @@ mod tests {
 
         let mut offering = Offering::new(LinkId::next());
 
-        // Said once, even though it is empty.
         assert_eq!(
             offering.restate(&state, &engine).map(<[Made]>::to_vec),
             Some(Vec::new()),
             "a desk offering nothing never said so"
         );
 
-        // And then not again.
         assert!(offering.restate(&state, &engine).is_none());
         assert!(offering.restate(&state, &engine).is_none());
 
-        // Until something moves.
         state.add_port(Direction::Input, api::Kind::Mono, api::Signal::Midi);
 
         let made = offering
@@ -310,11 +264,8 @@ mod tests {
 
         assert_eq!(made.len(), 1);
 
-        // And then quiet again, with the port still there: what is compared is
-        // what would be said, not whether anything happened.
         assert!(offering.restate(&state, &engine).is_none());
 
-        // A second port is a second thing to say.
         state.add_port(Direction::Input, api::Kind::Mono, api::Signal::Midi);
         assert_eq!(
             offering

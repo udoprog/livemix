@@ -13,8 +13,6 @@ impl FlushDenormals {
 
         let mut previous = 0u32;
 
-        // SAFETY: `stmxcsr`/`ldmxcsr` access this thread's floating-point
-        // control register and the pointers refer to live, aligned u32 values.
         unsafe {
             core::arch::asm!(
                 "stmxcsr [{previous}]",
@@ -38,8 +36,6 @@ impl FlushDenormals {
 impl Drop for FlushDenormals {
     #[inline]
     fn drop(&mut self) {
-        // SAFETY: Restore the control word captured on this same thread. The
-        // guard never crosses an await point.
         unsafe {
             core::arch::asm!(
                 "ldmxcsr [{previous}]",
@@ -60,8 +56,6 @@ impl FlushDenormals {
         const FZ: u64 = 1 << 24;
         let previous: u64;
 
-        // SAFETY: FPCR is thread-local architectural state. The matching Drop
-        // restores the exact value read here.
         unsafe {
             core::arch::asm!("mrs {value}, fpcr", value = out(reg) previous);
             let enabled = previous | FZ;
@@ -139,8 +133,6 @@ pub(crate) fn scale_ramp(block: &mut [f32], start: f32, end: f32) {
     let step = (end - start) / block.len().max(1) as f32;
     let processed = scale_ramp_simd(block, start, step);
 
-    // Deriving each lane from its index removes the loop-carried floating-point
-    // dependency of `gain += step`, allowing the multiply loop to vectorize.
     for (index, sample) in block.iter_mut().enumerate().skip(processed) {
         *sample *= start + step * index as f32;
     }
@@ -421,7 +413,6 @@ mod x86_kernels {
             let wide =
                 simd::_mm256_max_ps(simd::_mm256_max_ps(a0, a1), simd::_mm256_max_ps(a2, a3));
 
-            // Fold eight lanes down to one.
             let mut half = simd::_mm_max_ps(
                 simd::_mm256_castps256_ps128(wide),
                 simd::_mm256_extractf128_ps(wide, 1),
@@ -890,7 +881,6 @@ mod tests {
             block.iter().fold(0.0f32, |peak, s| peak.max(s.abs()))
         }
 
-        // Lengths spanning every vector width and every tail remainder.
         for len in 0..96 {
             let block: Vec<f32> = (0..len)
                 .map(|i| ((i as f32 * 0.37).sin() * 0.9) - 0.15)
@@ -903,7 +893,6 @@ mod tests {
             );
         }
 
-        // A lone spike past the vectorized body, alongside a denormal.
         let mut block = vec![0.0f32; 131];
         block[130] = -0.75;
         block[7] = f32::MIN_POSITIVE / 4.0;
@@ -983,8 +972,6 @@ mod tests {
         ];
 
         for &len in LENGTHS {
-            // Leading/trailing sentinels also exercise unaligned subslices and
-            // catch a kernel writing outside its declared range.
             let mut input_storage = vec![1234.5; len + 2];
             let mut output_storage = vec![-4321.5; len + 2];
 
