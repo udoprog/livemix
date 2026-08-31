@@ -590,6 +590,30 @@ impl TestDriver {
     }
 
     /// Turn the wheel over an element.
+    /// **Turn the wheel and report whether anything consumed it.**
+    ///
+    /// `dispatchEvent` answers `false` when a handler called `preventDefault`,
+    /// which is the difference between a control taking the gesture and the page
+    /// scrolling under it. A control that means to act on the wheel and does not
+    /// prevent the default leaves the browser to scroll as well -- and what that
+    /// reads as is the control moving out from under the pointer, not as a
+    /// missing `preventDefault`.
+    pub async fn wheel_consumed(&self, element: &TestElement, delta: f64) -> Result<bool> {
+        tracing::trace!(delta, "Turning the wheel and asking who took it");
+
+        let script = format!(
+            "return !arguments[0].dispatchEvent(new WheelEvent('wheel', \
+             {{ deltaY: {delta}, bubbles: true, cancelable: true }}))"
+        );
+
+        let taken = self
+            .inner
+            .execute(script, vec![element.inner.to_json()?])
+            .await?;
+
+        Ok(taken.json().as_bool().unwrap_or(false))
+    }
+
     pub async fn wheel(&self, element: &TestElement, delta: f64) -> Result<()> {
         tracing::trace!(delta, "Turning the wheel over an element");
 

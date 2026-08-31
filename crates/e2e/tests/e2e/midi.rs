@@ -317,6 +317,48 @@ pub async fn a_knobs_range_is_edited_on_a_ring_around_it(
         dial.width
     );
 
+    // **And the wheel over the dial edits the range rather than escaping.**
+    //
+    // This is the fault the shape hid. The knob went *inert* while a range was
+    // open -- it returned before `Notch::steps`, which is the only thing that
+    // calls `preventDefault` -- so a turn over the middle of the knob was handed
+    // straight back to the browser. The page scrolled, the knob went out from
+    // under the pointer, and what that reads as is the edit ending and some
+    // other control moving, because by the second turn the pointer is over one.
+    //
+    // Asked of the *dial*, which is where a hand goes: the ring is an annulus
+    // and the middle of it is the knob. A synthetic event answers this exactly
+    // -- `dispatchEvent` is false when something called `preventDefault`.
+    // **The knob's own hint, which carries the reading.** `<rotary>` has no
+    // `aria-valuenow`, and the bubble that prints the value is hidden until the
+    // knob is under the pointer -- so its rendered text is empty and comparing
+    // it would be a check that cannot fail. The title is there either way.
+    let before = driver.find_one_by(MENU_TRIM).await?.attr("title").await?;
+
+    ensure!(
+        !before.trim().is_empty(),
+        "the knob carries no reading, so this cannot tell whether it moved"
+    );
+
+    let dial = driver.find_one_by(MENU_TRIM_DIAL).await?;
+
+    ensure!(
+        driver.wheel_consumed(&dial, -120.0).await?,
+        "a wheel over the dial with the range open was left to the browser, so \
+         the page scrolls and the knob goes out from under the pointer"
+    );
+
+    // Still editing: the mode is what the turn was for.
+    driver.wait_count(RANGE_EDITING, 1).await?;
+
+    // And the knob itself did not move, which is the other half of the report.
+    let after = driver.find_one_by(MENU_TRIM).await?.attr("title").await?;
+
+    ensure!(
+        before == after,
+        "the knob moved from {before} to {after} while its range was being edited"
+    );
+
     driver.snapshot("midi-range-knob").await?;
 
     Ok(())

@@ -51,10 +51,86 @@ use crate::state::{Change, Listener};
 /// a broken mapping rather than as a narrow one.
 const MIN_SPAN: i32 = 1;
 
+/// **Grow or shrink every range on one control, about its own middle.**
+///
+/// A free function and not a message, because the range is one of the things a
+/// control *is* rather than a thing sitting on it: a knob has to be able to
+/// answer for its own range without a child component racing it for the same
+/// wheel. `Rotary` calls this, and so does the strip -- so which of the two the
+/// browser hands the event to stops mattering.
+///
+/// Both ends move, by half the amount each. It used to move *one* end,
+/// whichever the pointer was nearer, so the same gesture did two different
+/// things depending on a pixel -- and from the whole travel two of the four
+/// combinations were clamped to nothing at all.
+///
+/// Positive grows. Answers whether anything moved.
+pub(crate) fn resize(
+    global: &Global,
+    address: ControlAddress,
+    span: (i32, i32),
+    steps: i32,
+) -> bool {
+    let mut moved = false;
+
+    for (id, _) in midi_mappings::mappings_of(global, address) {
+        midi_mappings::edit(global, id, |mapping| {
+            let range = mapping.range.unwrap_or(api::MidiRange::whole(span));
+            let next = grown(range, steps, span);
+
+            if next == range {
+                return;
+            }
+
+            // A range that says nothing the control does not already say is
+            // stored as nothing, so one opened back up to its whole travel reads
+            // as one that was never narrowed.
+            mapping.range = (!api::MidiRange::whole(span).eq(&next)).then_some(next);
+            moved = true;
+        });
+    }
+
+    moved
+}
+
+/// One range, grown by `steps` about its middle and held inside the travel.
+///
+/// The ends are not sorted on the way out: which way round they are is how a
+/// mapping says it is inverted, and sorting here would silently un-invert one
+/// the moment it was touched.
+fn grown(range: api::MidiRange, steps: i32, span: (i32, i32)) -> api::MidiRange {
+    let inverted = range.high < range.low;
+    let (low, high) = (range.low.min(range.high), range.low.max(range.high));
+
+    // Half each way, with the odd step going to the low end so that a single
+    // notch is never a no-op.
+    let low = low.saturating_sub(steps - steps / 2).clamp(span.0, span.1);
+    let high = high.saturating_add(steps / 2).clamp(span.0, span.1);
+
+    // Shrunk past nothing, the two meet rather than crossing: crossing them
+    // would invert a range nobody asked to invert.
+    let (low, high) = match high - low < MIN_SPAN {
+        true => {
+            let middle = (low + high) / 2;
+            (middle, middle)
+        }
+        false => (low, high),
+    };
+
+    match inverted {
+        true => api::MidiRange {
+            low: high,
+            high: low,
+        },
+        false => api::MidiRange { low, high },
+    }
+}
+
 pub(crate) enum Msg {
     Changed,
     /// One end of one mapping's range, moved by so many steps.
-    Nudge(api::MidiBindingId, End, i32),
+    /// Grow or shrink every range on this control about its middle.
+    Resize(i32),
     /// The middle button gone down on one mapping's strip, and where.
     Grab(api::MidiBindingId, PointerEvent),
     /// The pointer moved while a strip is held.
@@ -83,13 +159,6 @@ struct Drag {
     origin: f64,
     length: f64,
     from: (i32, i32),
-}
-
-/// Which end of a range the pointer is nearer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum End {
-    Low,
-    High,
 }
 
 #[derive(Properties, Clone, PartialEq)]
@@ -243,42 +312,13 @@ impl Component for RangeStrip {
                 self.l10n = l10n;
                 true
             }
-            Msg::Nudge(id, end, steps) => {
+            Msg::Resize(steps) => {
                 if !self.armed {
                     return false;
                 }
 
                 let span = (ctx.props().min, ctx.props().max);
-
-                midi_mappings::edit(&self.global, id, |mapping| {
-                    let mut range = mapping.range.unwrap_or(api::MidiRange::whole(span));
-
-                    match end {
-                        // Held apart by a step, not sorted: the two ends are
-                        // allowed to be the other way round, which is how a
-                        // mapping is inverted, and sorting them here would
-                        // silently un-invert one the moment it was touched.
-                        End::Low => {
-                            range.low = (range.low + steps).clamp(span.0, span.1);
-
-                            if (range.high - range.low).abs() < MIN_SPAN {
-                                range.low = range.high;
-                            }
-                        }
-                        End::High => {
-                            range.high = (range.high + steps).clamp(span.0, span.1);
-
-                            if (range.high - range.low).abs() < MIN_SPAN {
-                                range.high = range.low;
-                            }
-                        }
-                    }
-
-                    // A range that says nothing the control does not already
-                    // say is stored as nothing, so a mapping opened back up to
-                    // its whole travel reads as one that was never narrowed.
-                    mapping.range = (!api::MidiRange::whole(span).eq(&range)).then_some(range);
-                });
+                resize(&self.global, ctx.props().address, span, steps);
 
                 // The write is announced by the config topic, which is what
                 // brings this back round; see `Global::set_config`.
@@ -493,14 +533,16 @@ impl Component for RangeStrip {
                 Some(Msg::Shift(id, step))
             });
 
+            // **The same call the control itself makes**, so whichever of the
+            // two the browser hands the event to, the answer is identical and
+            // the ordering stops mattering. `steps` is what calls
+            // `prevent_default`, so reaching it is also what keeps the page from
+            // scrolling out from under the gesture.
             let onwheel = ctx.link().batch_callback(move |e: WheelEvent| {
                 let steps = notch.steps(&e)?;
-
-                // The fader under this takes the wheel too, and both acting on
-                // one turn would move the range and the control at once.
                 e.stop_propagation();
 
-                Some(Msg::Nudge(id, aimed(&e, vertical), steps))
+                Some(Msg::Resize(steps))
             });
 
             html! {
@@ -560,35 +602,6 @@ fn shifted(from: (i32, i32), steps: i32, span: (i32, i32)) -> api::MidiRange {
     api::MidiRange {
         low: low + steps,
         high: high + steps,
-    }
-}
-
-/// **Which end of the range a turn of the wheel moves**, which is the half of
-/// the strip the pointer is over.
-///
-/// Read off the event's own offset rather than off a measured box, so it costs
-/// nothing until somebody scrolls: a strip on every fader of a mixer measuring
-/// itself on every render would be a layout pass per control per frame.
-fn aimed(event: &WheelEvent, vertical: bool) -> End {
-    let Some(target) = event.target_dyn_into::<web_sys::Element>() else {
-        return End::High;
-    };
-
-    if vertical {
-        // Counted from the top by the DOM and from the bottom by the strip, so
-        // the near half is the *lower* one.
-        let height = f64::from(target.client_height()).max(1.0);
-        return match f64::from(event.offset_y()) > height / 2.0 {
-            true => End::Low,
-            false => End::High,
-        };
-    }
-
-    let width = f64::from(target.client_width()).max(1.0);
-
-    match f64::from(event.offset_x()) < width / 2.0 {
-        true => End::Low,
-        false => End::High,
     }
 }
 

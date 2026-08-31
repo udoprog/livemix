@@ -723,6 +723,25 @@ impl Component for Slider {
             // Home and End arrive as a whole travel's worth of steps, which
             // saturates and is then clamped to the end it was aimed at — one
             // path rather than two more arms saying the ends by name.
+            // **The fader answers for its own range while one is being edited**,
+            // rather than moving. It had no guard at all: a wheel over a fader
+            // whose range was open moved the fader, which is the control the mode
+            // exists to hold still. See `Rotary`, which had the guard and still
+            // leaked the event to the page.
+            Msg::Nudge(steps) if self.editing => {
+                let Some(address) = props.address else {
+                    return false;
+                };
+
+                crate::components::range_strip::resize(
+                    &self.global,
+                    address,
+                    (props.min, props.max),
+                    steps,
+                );
+
+                return false;
+            }
             Msg::Nudge(steps) => self.knob.get().saturating_add(steps),
             Msg::Reset => props.detent,
         };

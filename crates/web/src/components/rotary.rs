@@ -82,6 +82,8 @@ pub(crate) enum Msg {
     Move(PointerEvent),
     Up(PointerEvent),
     Set(i32),
+    /// Grow or shrink this knob's mapped range, about its middle.
+    ResizeRange(ControlAddress, (i32, i32), i32),
     Reset,
     SetL10n(L10n),
     Resize(f64, f64),
@@ -193,6 +195,14 @@ impl Component for Rotary {
             }
             Msg::LearnChanged => self.reread_learning(ctx),
             Msg::EditingChanged => self.reread_editing(ctx),
+            // **The knob's own range, written straight to the mapping.** It
+            // comes back round through the config topic, so there is nothing
+            // local to keep in step; see `range_strip::resize`, which the ring
+            // calls too so that either path is the same answer.
+            Msg::ResizeRange(address, span, steps) => {
+                crate::components::range_strip::resize(&self.global, address, span, steps);
+                false
+            }
             // **Inert while its own range is being edited.** Editing a range is
             // a mode, and the whole reason it can be a mode is that the control
             // stops competing for the gesture -- which is what makes the target
@@ -319,20 +329,30 @@ impl Component for Rotary {
         let onwheel = {
             let notch = Notch::new(props.step);
 
-            // **Inert while its own range is being edited**, exactly as the press
-            // is. The press honoured the mode and the wheel did not, so scrolling
-            // over a knob whose range was open turned the knob instead -- and the
-            // wheel is how a range is meant to be edited, the strip being an
-            // annulus around a dial the hand naturally points at. See
-            // `Msg::Down`, which gives the whole of the reason.
+            // **The knob answers for its own range**, rather than going inert and
+            // hoping the ring gets the event instead.
+            //
+            // Going inert was worse than doing nothing. `Notch::steps` is what
+            // calls `prevent_default`, and returning early never reached it -- so
+            // a wheel over the dial while the range was open was handed straight
+            // back to the browser, the panel scrolled, and the knob went out from
+            // under the pointer. What that reads as is the edit ending and some
+            // other control moving, because by the second turn the pointer is
+            // over one.
+            //
+            // The ring is a child of this element and stops what it catches, so
+            // whichever of the two the browser picks now does the same thing.
             let editing = self.editing;
+            let address = props.address;
+            let span = (props.min, props.max);
 
             link.batch_callback(move |event: WheelEvent| {
+                let steps = notch.steps(&event)?;
+
                 if editing {
-                    return None;
+                    return address.map(|address| Msg::ResizeRange(address, span, steps));
                 }
 
-                let steps = notch.steps(&event)?;
                 Some(Msg::Set(value.saturating_add(steps)))
             })
         };
