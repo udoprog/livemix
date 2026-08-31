@@ -220,6 +220,7 @@ e2e::harness! {
         a_join_does_not_close_what_the_shipped_arrangement_cannot_name,
         a_mixer_is_copied_into_another_session,
         a_mixer_is_moved_out_of_the_session_it_was_made_in,
+        a_session_wears_its_colour_down_to_its_glyphs,
     },
     settings::{
         every_settings_page_is_read_in_a_dock(graph),
