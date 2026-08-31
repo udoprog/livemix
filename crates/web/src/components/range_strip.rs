@@ -245,6 +245,32 @@ impl Component for RangeStrip {
                     return false;
                 }
 
+                // The left button and no other. The strip took every button,
+                // which is the whole of why panning looked like a middle-button
+                // gesture: the control claims the left press and ignores the
+                // rest, so the middle one was the only one that reached here.
+                // It also meant a right press started a drag instead of opening
+                // the menu. Anything but the left button is left to fall
+                // through to the control, which ignores it while editing.
+                if event.button() != 0 {
+                    return false;
+                }
+
+                // A press on an armed strip belongs to the range, whether or not
+                // there turns out to be anything to pan. Letting it through moves
+                // the control underneath and takes focus off the strip, and the
+                // blur closes the edit that was just opened.
+                event.prevent_default();
+                event.stop_propagation();
+
+                // Focused by hand, because preventing the default is what stops
+                // the browser doing it. Without this a press on the strip leaves
+                // focus wherever it was, and the blur that follows ends the edit
+                // the press was meant to work in.
+                if let Some(element) = self.node.cast::<web_sys::HtmlElement>() {
+                    let _ = element.focus();
+                }
+
                 let span = (ctx.props().min, ctx.props().max);
 
                 let Some(mapping) = midi_mappings::mappings(&self.global)
@@ -262,9 +288,6 @@ impl Component for RangeStrip {
                 let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok()) else {
                     return false;
                 };
-
-                event.prevent_default();
-                event.stop_propagation();
 
                 let _ = target.set_pointer_capture(event.pointer_id());
 
@@ -377,7 +400,25 @@ impl Component for RangeStrip {
             let onpointermove = ctx.link().callback(Msg::Slide);
             let onpointerup = ctx.link().callback(Msg::Release);
 
-            let onblur = ctx.link().callback(|_: FocusEvent| Msg::Done);
+            // Leaving the edit is losing focus, but a control with more than one
+            // mapping has a strip each and they share one node ref, so a render
+            // can move focus from one to another. That is not somebody clicking
+            // away.
+            let onblur = ctx.link().batch_callback(|e: FocusEvent| {
+                let Some(next) = e.related_target().and_then(|t| t.dyn_into::<Element>().ok())
+                else {
+                    return Some(Msg::Done);
+                };
+
+                // Focus landing on another strip, or on the control the strip is
+                // drawn on, is not somebody clicking away from the edit. Only
+                // one control is ever armed, so a strip found either way is this
+                // control's own.
+                let within = next.closest("range-strip").ok().flatten().is_some()
+                    || next.query_selector("range-strip").ok().flatten().is_some();
+
+                (!within).then_some(Msg::Done)
+            });
 
             let onkeydown = ctx.link().batch_callback(move |e: KeyboardEvent| {
                 let step = match e.key().as_str() {
