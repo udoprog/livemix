@@ -482,7 +482,7 @@ impl Component for MidiMappings {
                             <button
                                 ref={armed.then(|| self.clear_anchor.clone()).unwrap_or_default()}
                                 type="button"
-                                class="btn"
+                                class="btn btn-danger"
                                 title={self.l10n.text("midi-clear-hint")}
                                 data-test="midi-clear"
                                 onclick={link.callback(move |_: MouseEvent| Msg::ArmClear(Some(id)))}

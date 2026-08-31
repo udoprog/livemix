@@ -2286,7 +2286,7 @@ impl Settings {
                     <div class="form-actions">
                         <button
                             type="button"
-                            class="btn danger"
+                            class="btn btn-danger"
                             data-test="retired-remove-all"
                             ref={self.retired_anchor.clone()}
                             onclick={link.callback(|_: MouseEvent| {

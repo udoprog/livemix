@@ -760,7 +760,7 @@ impl Controllers {
                     <button
                         ref={anchor}
                         type="button"
-                        class="btn danger"
+                        class="btn btn-danger"
                         data-test="controller-remove"
                         title={self.l10n.text("controllers-remove-hint")}
                         onclick={link.callback(move |_: MouseEvent| Msg::ArmRemove(Some(id)))}
