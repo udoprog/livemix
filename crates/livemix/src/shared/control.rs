@@ -1116,7 +1116,6 @@ mod tests {
             // see `write_mapping`. The learning message does not also move it.
             state.arm_midi_learn(ControlAddress::Strip { strip, control });
             state.on_controller_message(device, api::MidiProtocol::Raw, &[0x90, note, 96]);
-            crate::shared::midi_testing::settle_learn(&state);
 
             assert!(
                 !reads(&state, port, control),

@@ -507,13 +507,6 @@ api::define! {
         type Response<'de> = Empty;
     }
 
-    /// Answer a learn that heard more than one controller at once.
-    pub type PickMidiLearn;
-    impl Endpoint for PickMidiLearn {
-        impl Request for PickMidiLearnRequest;
-        type Response<'de> = Empty;
-    }
-
     pub type SetAutostart;
     impl Endpoint for SetAutostart {
         impl Request for SetAutostartRequest;

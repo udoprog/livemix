@@ -35,6 +35,29 @@ use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{Help, OpenWindows, WindowKind, copy};
 
+/// **One trigger read in a protocol**, keeping the half that is not in force.
+///
+/// `Trigger` holds both a raw channel-and-number and a remembered MCU control,
+/// and `raw` says which answers; see `api::Trigger::raw`. So switching protocol
+/// is not a conversion and nothing is thrown away -- an MCU trigger given a raw
+/// controller keeps its control for the day it goes back.
+///
+/// **An MCU trigger has to name a control**, since one naming none listens to
+/// nothing. The first fader is the plainest thing to land on and every part of
+/// it is pickable from the rows below.
+pub(crate) fn trigger_for(protocol: api::MidiProtocol, trigger: api::Trigger) -> api::Trigger {
+    let mcu = protocol == api::MidiProtocol::Mcu;
+
+    api::Trigger {
+        raw: !mcu,
+        mcu: trigger.mcu.or(mcu.then_some(api::McuControl {
+            kind: api::McuKind::Fader,
+            strip: 0,
+        })),
+        ..trigger
+    }
+}
+
 pub(crate) enum Msg {
     Changed,
     SetEnabled(bool),
@@ -147,8 +170,21 @@ impl Component for MidiMappingConfig {
                 midi_mappings::edit(&self.global, id, |m| m.enabled = enabled);
                 false
             }
+            // **The trigger follows the controller.** A mapping moved to a
+            // controller of the other protocol would otherwise go on describing
+            // a message that controller cannot send, which is a mapping that
+            // silently never fires. Only the half in force moves; both are kept,
+            // so moving back finds what was there.
             Msg::SetController(controller) => {
-                midi_mappings::edit(&self.global, id, |m| m.controller = controller);
+                let protocol = controllers::held(&self.global, controller)
+                    .map(|held| held.protocol)
+                    .unwrap_or_default();
+
+                midi_mappings::edit(&self.global, id, |m| {
+                    m.controller = controller;
+                    m.trigger = trigger_for(protocol, m.trigger);
+                });
+
                 false
             }
             Msg::SetTrigger(trigger) => {
@@ -370,36 +406,39 @@ impl MidiMappingConfig {
             // good: the form picked its half from `trigger.mcu` and nothing
             // moved it. Both halves are kept either way, so flipping to look and
             // flipping back loses nothing; see `api::Trigger::raw`.
+            //
+            // **A select rather than a switch**, because these are two
+            // vocabularies and not a thing against its own absence -- the form
+            // draws a different set of rows under each, which is the tell. See
+            // `components::switch`, which says the same rule from the other
+            // side.
+            //
+            // **Asked as `trigger.mcu()` and not as `!trigger.raw`.** They
+            // differ in exactly one state -- no MCU control remembered and `raw`
+            // false, which is what `Trigger::default()` is -- and the body below
+            // has always asked the first. Asking the second here is what had a
+            // hand-built mapping say MCU and draw the raw fields.
             <div class="form-field">
                 <span class="form-label">
                     {self.l10n.text("midi-trigger-mode")}
                     <Help text={self.l10n.text("midi-trigger-mode-hint")} />
                 </span>
-                <Switch
-                    on={!trigger.raw}
-                    check=true
+                <Select<api::MidiProtocol>
+                    current={match trigger.mcu().is_some() {
+                        true => api::MidiProtocol::Mcu,
+                        false => api::MidiProtocol::Raw,
+                    }}
+                    options={api::MidiProtocol::ALL
+                        .into_iter()
+                        .map(|protocol| Choice::new(
+                            protocol,
+                            self.l10n.text(controllers::protocol_key(protocol)),
+                        ))
+                        .collect::<Vec<_>>()}
+                    prompt={self.l10n.text("midi-trigger-mode")}
                     test="midi-trigger-mode"
-                    title={self.l10n.text("midi-trigger-mode-hint")}
-                    label={self.l10n.text(if trigger.raw {
-                        "midi-trigger-mode-raw"
-                    } else {
-                        "midi-trigger-mode-mcu"
-                    })}
-                    onchange={link.callback(move |mcu: bool| {
-                        Msg::SetTrigger(api::Trigger {
-                            raw: !mcu,
-                            // **Given one the first time it is asked for.** A
-                            // mapping that has only ever been raw has no MCU
-                            // control remembered, and a trigger naming none is
-                            // one that listens to nothing. The first fader is
-                            // the plainest thing to land on, and every part of
-                            // it is then pickable from the rows below.
-                            mcu: trigger.mcu.or(mcu.then_some(api::McuControl {
-                                kind: api::McuKind::Fader,
-                                strip: 0,
-                            })),
-                            ..trigger
-                        })
+                    onchange={link.callback(move |protocol: api::MidiProtocol| {
+                        Msg::SetTrigger(trigger_for(protocol, trigger))
                     })} />
             </div>
 

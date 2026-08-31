@@ -1373,61 +1373,11 @@ pub struct SetMidiLearnRequest {
 /// How long an arming lasts before it lapses, in milliseconds.
 pub const MIDI_LEARN_TIMEOUT_MS: u64 = 30_000;
 
-/// **How long the desk listens before deciding what was meant**, in
-/// milliseconds.
-///
-/// Learning used to bind the first message that arrived and disarm, so two
-/// controllers moved together was a coin toss nobody was shown -- and the one
-/// you meant lost about half the time. The window is opened by the first
-/// message a mapping could be made from and everything inside it is a
-/// candidate.
-///
-/// Long enough to catch two hands and short enough that the ordinary gesture,
-/// one controller and one knob, is not left waiting on a window that has
-/// nothing else to put in it.
-pub const MIDI_LEARN_WINDOW_MS: u64 = 250;
-
-/// One thing that could be learned: a controller, and the message of it that
-/// arrived.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Encode, Decode)]
-pub struct MidiLearnCandidate {
-    pub controller: ControllerId,
-    pub trigger: Trigger,
-}
-
 /// What livemix is waiting to learn, if anything.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Encode, Decode)]
 pub struct MidiLearnEvent {
     #[musli(default)]
     pub control: Option<ControlAddress>,
-    /// **What arrived inside the window, where more than one thing did.**
-    ///
-    /// Empty is the ordinary case and binds without asking: one candidate is
-    /// what somebody meant, and the common gesture must not gain a press. Two or
-    /// more is a question, and the desk binds nothing until it is answered.
-    #[musli(default, skip_encoding_if = Vec::is_empty)]
-    pub candidates: Vec<MidiLearnCandidate>,
-    /// **Which arming these candidates belong to.**
-    ///
-    /// A pick names the arming it answers, because requests are handled a task
-    /// each in no order anyone promised: without this a pick sent late could
-    /// bind against an arming made since, which is the hazard `SetConfigRequest`
-    /// carries a sequence number for.
-    #[musli(default, skip_encoding_if = is_default)]
-    pub arming: u64,
-}
-
-/// Answer the question the desk asked: bind this one.
-#[derive(Debug, Encode, Decode)]
-#[musli(global)]
-pub struct PickMidiLearnRequest {
-    /// The arming being answered; see [`MidiLearnEvent::arming`]. A pick naming
-    /// an arming the desk has moved past is dropped rather than bound.
-    pub arming: u64,
-    /// Which of the candidates, or `None` to bind nothing and stop waiting --
-    /// what dismissing the question means.
-    #[musli(default)]
-    pub pick: Option<MidiLearnCandidate>,
 }
 
 /// Tell every MIDI destination to stop, now.

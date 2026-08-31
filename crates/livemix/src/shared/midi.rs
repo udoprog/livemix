@@ -23,30 +23,11 @@ use super::{ClientEvent, SharedState};
 /// How long an arming lasts before it lapses.
 pub(crate) const LEARN_TIMEOUT: Duration = Duration::from_millis(api::MIDI_LEARN_TIMEOUT_MS);
 
-/// How long the desk listens before deciding what was meant.
-pub(crate) const LEARN_WINDOW: Duration = Duration::from_millis(api::MIDI_LEARN_WINDOW_MS);
-
 /// What livemix is waiting to hear, and until when.
 #[derive(Debug, Clone)]
 pub(crate) struct Learning {
     pub(crate) control: ControlAddress,
     pub(crate) until: Instant,
-    /// **Which arming this is**, so a pick can name the one it answers. A pick
-    /// arriving for an arming the desk has moved past is dropped rather than
-    /// bound; requests are handled a task each in no order anyone promised.
-    pub(crate) arming: u64,
-    /// **What has arrived that a mapping could be made from.**
-    ///
-    /// Learning used to bind the first message and disarm, so two controllers
-    /// moved together was a coin toss nobody was shown. Everything inside the
-    /// window is collected instead, and what is done with it depends on how many
-    /// there are: one binds, several ask.
-    pub(crate) candidates: Vec<api::MidiLearnCandidate>,
-    /// When the window closes, or `None` before anything has arrived. Opened by
-    /// the *first* candidate rather than by the arming: a person reaches for a
-    /// knob some seconds after choosing the control, and a window measured from
-    /// the arming would be shut before they got there.
-    pub(crate) closes: Option<Instant>,
 }
 
 impl SharedState<'_> {
@@ -55,132 +36,13 @@ impl SharedState<'_> {
     pub(crate) fn arm_midi_learn(&self, control: ControlAddress) {
         let mut learning = self.inner_midi_learn().lock();
 
-        // Numbered from whatever the last arming was, so a pick can name the one
-        // it answers and a late one names a number nobody holds any more.
-        let arming = learning.as_ref().map_or(0, |held| held.arming) + 1;
-
         *learning = Some(Learning {
             control,
             until: Instant::now() + LEARN_TIMEOUT,
-            arming,
-            candidates: Vec::new(),
-            closes: None,
         });
 
         drop(learning);
         self.notify(super::ClientEvent::MidiLearnChanged);
-    }
-
-    /// **What is being asked about**, where the window closed on more than one
-    /// thing. Empty otherwise, which is every ordinary learn.
-    /// `now` is a parameter for the reason [`SharedState::close_midi_learn_window`]
-    /// takes one: so a test need not wait on a real quarter of a second.
-    pub(crate) fn midi_learn_candidates(
-        &self,
-        now: Instant,
-    ) -> (Vec<api::MidiLearnCandidate>, u64) {
-        let learning = self.inner_midi_learn().lock();
-
-        let Some(held) = learning.as_ref() else {
-            return (Vec::new(), 0);
-        };
-
-        // Only once the window has shut. What has arrived while it is still open
-        // is not an answer yet -- the second hand may still be on its way.
-        let asking = held
-            .closes
-            .is_some_and(|at| now >= at && held.candidates.len() > 1);
-
-        match asking {
-            true => (held.candidates.clone(), held.arming),
-            false => (Vec::new(), held.arming),
-        }
-    }
-
-    /// **When the desk next has something to decide**, or `None` where it is
-    /// waiting on a hand rather than on a clock.
-    ///
-    /// The application loop arms a timer on this rather than polling: a desk
-    /// nobody is teaching should not wake up to look at an empty window.
-    pub(crate) fn midi_learn_deadline(&self) -> Option<Instant> {
-        self.inner_midi_learn().lock().as_ref()?.closes
-    }
-
-    /// **Decide what the window heard.** One candidate is what somebody meant
-    /// and binds without asking; several is a question, and the desk holds them
-    /// until it is answered.
-    ///
-    /// Called when the window closes rather than on a message, because the
-    /// second controller has by definition not been heard from yet when the
-    /// first one arrives.
-    /// `now` is a parameter rather than read here so the decision can be tested
-    /// without a test waiting on a real quarter of a second.
-    pub(crate) fn close_midi_learn_window(&self, now: Instant) {
-        let (control, one) = {
-            let mut learning = self.inner_midi_learn().lock();
-
-            let Some(held) = learning.as_mut() else {
-                return;
-            };
-
-            if !held.closes.is_some_and(|at| now >= at) {
-                return;
-            }
-
-            match held.candidates.len() {
-                // Nothing arrived, which is a window that opened on a message
-                // this desk could make no mapping from.
-                0 => {
-                    held.closes = None;
-                    return;
-                }
-                1 => {
-                    let control = held.control;
-                    let one = held.candidates.first().cloned();
-                    (control, one)
-                }
-                // More than one, so it is a question. Left standing for the
-                // browser to answer; the arming's own timeout is what ends it if
-                // nobody does.
-                _ => {
-                    drop(learning);
-                    self.notify(super::ClientEvent::MidiLearnChanged);
-                    return;
-                }
-            }
-        };
-
-        if let Some(one) = one {
-            self.write_mapping(one.controller, control, one.trigger);
-        }
-
-        self.disarm_midi_learn();
-    }
-
-    /// **Answer the question**, binding one of what was heard.
-    ///
-    /// A pick naming an arming the desk has moved past does nothing: requests
-    /// are handled a task each in no order anyone promised, so a pick can arrive
-    /// after the arming it was about has lapsed and been replaced.
-    pub(crate) fn pick_midi_learn(&self, arming: u64, pick: Option<api::MidiLearnCandidate>) {
-        let control = {
-            let learning = self.inner_midi_learn().lock();
-
-            let Some(held) = learning.as_ref().filter(|held| held.arming == arming) else {
-                return;
-            };
-
-            held.control
-        };
-
-        if let Some(pick) = pick {
-            self.write_mapping(pick.controller, control, pick.trigger);
-        }
-
-        // Either way the question is over: a dismissal means *not this*, and
-        // leaving the desk armed would bind the next stray message to whatever
-        // was last right-clicked.
-        self.disarm_midi_learn();
     }
 
     /// Stop waiting.
@@ -249,12 +111,22 @@ impl SharedState<'_> {
         // may well have.
         self.heard(controller, data);
 
-        if self.midi_learning().is_some() {
+        if let Some(control) = self.midi_learning() {
+            // **The first thing a mapping could be made from binds it**, and
+            // that is the whole of learning. Collecting for a window and
+            // deciding afterwards was tried, to ask which of two controllers was
+            // meant; it made the ordinary case wait on a timer nothing armed,
+            // and a wrong bind is corrected by learning again, which is one
+            // gesture.
+            //
             // Only something a mapping could act on. A clock tick, an
             // active-sensing byte and a note-off all reach here, and binding a
-            // control to one of those is a control that never moves again.
+            // control to one of those is a control that never moves again -- so
+            // an unlearnable message leaves the arming standing rather than
+            // spending it.
             if let Some(trigger) = learnable(protocol, data) {
-                self.note_learn_candidate(controller, trigger);
+                self.write_mapping(controller, control, trigger);
+                self.disarm_midi_learn();
             }
 
             // Nothing is applied while learning: the message that made the
@@ -265,41 +137,6 @@ impl SharedState<'_> {
         }
 
         self.apply_midi_message(controller, data);
-    }
-
-    /// **Take one thing the window heard.**
-    ///
-    /// Nothing is bound here. The window is opened by the first candidate and
-    /// what to do with what it caught is decided when it shuts -- the second
-    /// controller has, by definition, not been heard from when the first one
-    /// arrives, so binding on arrival is what made two hands a coin toss.
-    ///
-    /// **Deduped by what it is**, so a knob swept across its travel is one
-    /// candidate sent fifty times rather than fifty candidates.
-    fn note_learn_candidate(&self, controller: ControllerId, trigger: Trigger) {
-        let mut learning = self.inner_midi_learn().lock();
-
-        let Some(held) = learning.as_mut() else {
-            return;
-        };
-
-        let candidate = api::MidiLearnCandidate {
-            controller,
-            trigger,
-        };
-
-        if held.candidates.contains(&candidate) {
-            return;
-        }
-
-        held.candidates.push(candidate);
-
-        // Opened by the first thing heard rather than by the arming: a person
-        // reaches for a knob some seconds after choosing the control, and a
-        // window measured from the arming would be shut before they got there.
-        if held.closes.is_none() {
-            held.closes = Some(Instant::now() + LEARN_WINDOW);
-        }
     }
 
     /// Move every control listening for this message.
@@ -819,15 +656,6 @@ pub(crate) mod testing {
 
     /// Stand up a controller the way a desk actually holds one: a controller with a
     /// port to be heard on and a port to be told on, both its own.
-    /// **Shut the learn window now**, whatever the clock says.
-    ///
-    /// Learning collects for a moment before it decides, so a test that sends a
-    /// message and looks for a mapping has to say that the moment is over. The
-    /// alternative is every learn test sleeping a real quarter of a second.
-    pub(crate) fn settle_learn(state: &SharedState<'_>) {
-        state.close_midi_learn_window(std::time::Instant::now() + super::LEARN_WINDOW);
-    }
-
     pub(crate) fn controller(
         state: &SharedState<'_>,
         protocol: MidiProtocol,
@@ -1029,14 +857,17 @@ mod tests {
         );
         assert!(state.midi_mappings().is_empty());
 
-        // A knob is -- once the window it opened has shut.
+        // **A knob is, and it binds on arrival.** Asserted with nothing standing
+        // between the message and the mapping: learning once collected for a
+        // window and decided when it shut, which made an ordinary learn wait on
+        // a timer in the application loop that no MIDI message ever armed. The
+        // desk bound nothing until unrelated traffic happened to wake it.
         state.on_controller_message(device, MidiProtocol::Raw, &[0xb2, 7, 64]);
-        testing::settle_learn(&state);
 
         assert_eq!(state.midi_learning(), None, "it stayed armed");
 
         let mappings = state.midi_mappings();
-        assert_eq!(mappings.len(), 1);
+        assert_eq!(mappings.len(), 1, "the knob did not bind");
 
         let (_, mapping) = &mappings[0];
         assert_eq!(mapping.control, control);
@@ -1046,127 +877,7 @@ mod tests {
         assert_eq!(mapping.mode, api::MidiMode::Absolute);
     }
 
-    /// **Two controllers moved at once is a question, not a coin toss.**
-    ///
-    /// Learning used to bind the first message that arrived and disarm, so a
-    /// hand on each of two controllers was decided by which one the wire
-    /// delivered first -- and the one you meant lost about half the time, with
-    /// nothing on screen to say a choice had been made.
-    ///
-    /// Everything inside the window is collected instead. One candidate is what
-    /// somebody meant and binds without asking; two is held for the browser to
-    /// ask about, and the desk binds nothing until it is answered.
-    #[test]
-    fn two_controllers_moved_at_once_are_asked_about() {
-        let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config).unwrap();
-        let state = shared.shared();
-
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
-        let port = *state.ports().lock().keys().next().unwrap();
-
-        let control = ControlAddress::Strip {
-            strip: api::ControlStrip::Port {
-                direction: api::Direction::Input,
-                port,
-            },
-            control: api::StripControl::Gain,
-        };
-
-        let one = deaf_controller(&state, MidiProtocol::Raw).0;
-        let two = deaf_controller(&state, MidiProtocol::Raw).0;
-
-        state.arm_midi_learn(control);
-
-        // A hand on each, inside the window.
-        state.on_controller_message(one, MidiProtocol::Raw, &[0xb0, 7, 64]);
-        state.on_controller_message(two, MidiProtocol::Raw, &[0xb1, 11, 64]);
-
-        // **A swept knob is one candidate, not fifty.** The same trigger
-        // arriving again is the same thing to bind.
-        for value in [65, 66, 67] {
-            state.on_controller_message(one, MidiProtocol::Raw, &[0xb0, 7, value]);
-        }
-
-        testing::settle_learn(&state);
-
-        // Nothing bound: it is a question.
-        assert!(
-            state.midi_mappings().is_empty(),
-            "one of the two was bound without being chosen"
-        );
-
-        let (candidates, arming) =
-            state.midi_learn_candidates(std::time::Instant::now() + super::LEARN_WINDOW);
-
-        assert_eq!(candidates.len(), 2, "the sweep was counted more than once");
-        assert!(state.midi_learning().is_some(), "it stopped waiting");
-
-        // Answered, and the one chosen is the one bound.
-        state.pick_midi_learn(arming, candidates.last().cloned());
-
-        let mappings = state.midi_mappings();
-        assert_eq!(mappings.len(), 1, "the pick bound nothing");
-        assert_eq!(mappings[0].1.controller, two, "it bound the wrong one");
-        assert_eq!(state.midi_learning(), None, "it is still waiting");
-    }
-
-    /// **A pick naming an arming the desk has moved past does nothing.**
-    ///
-    /// Requests are handled a task each in no order anyone promised, so a pick
-    /// can arrive after the question it answers has lapsed and another has been
-    /// asked. Binding it would move a control nobody was pointing at.
-    #[test]
-    fn a_pick_for_an_arming_that_has_passed_is_dropped() {
-        let config = crate::config::Config::new();
-        let shared = crate::shared::Shared::from_config(&config).unwrap();
-        let state = shared.shared();
-
-        state.add_port(api::Direction::Input, api::Kind::Mono, api::Signal::Audio);
-        let port = *state.ports().lock().keys().next().unwrap();
-
-        let control = ControlAddress::Strip {
-            strip: api::ControlStrip::Port {
-                direction: api::Direction::Input,
-                port,
-            },
-            control: api::StripControl::Gain,
-        };
-
-        let device = deaf_controller(&state, MidiProtocol::Raw).0;
-
-        state.arm_midi_learn(control);
-        state.on_controller_message(device, MidiProtocol::Raw, &[0xb0, 7, 64]);
-        testing::settle_learn(&state);
-
-        let (candidates, stale) =
-            state.midi_learn_candidates(std::time::Instant::now() + super::LEARN_WINDOW);
-        assert!(candidates.is_empty(), "one candidate is not a question");
-
-        // A second arming, which is what the late pick below is racing.
-        state.arm_midi_learn(control);
-
-        state.pick_midi_learn(
-            stale,
-            Some(api::MidiLearnCandidate {
-                controller: device,
-                trigger: Trigger {
-                    channel: 0,
-                    controller: 7,
-                    note: false,
-                    mcu: None,
-                    raw: false,
-                },
-            }),
-        );
-
-        assert!(
-            state.midi_learning().is_some(),
-            "a pick for an arming that had passed answered the one standing"
-        );
-    }
-
-    /// **A fader moved on an MCU controller writes a mapping naming that fader,    /// **A fader moved on an MCU controller writes a mapping naming that fader,
+    /// **A fader moved on an MCU controller writes a mapping naming that fader,
     /// and moves the strip across its whole travel.**
     #[test]
     fn an_mcu_fader_learns_as_a_fader_and_moves_the_whole_way() {
@@ -1192,7 +903,6 @@ mod tests {
         // Strip 3's fader, all the way down: pitch bend on channel 3 with both
         // halves at zero.
         state.on_controller_message(device, MidiProtocol::Mcu, &[0xe3, 0x00, 0x00]);
-        testing::settle_learn(&state);
 
         let mappings = state.midi_mappings();
         assert_eq!(mappings.len(), 1);
@@ -1691,7 +1401,6 @@ mod tests {
         // The message that made the mapping is not also the first thing it acts
         // on, so the fader is still where it shipped.
         state.on_controller_message(device, MidiProtocol::Raw, &[0xb0, 7, 100]);
-        testing::settle_learn(&state);
         assert_eq!(
             state.ports().lock()[&port].state.gain,
             1.0,
@@ -1827,7 +1536,6 @@ mod tests {
             // `on_midi_message` reaches it.
             state.arm_midi_learn(control);
             state.on_midi_message(ear, &[0xb2, 7, 64]);
-            testing::settle_learn(&state);
             assert_eq!(state.midi_learning(), None, "the knob did not bind");
 
             let mappings = state.midi_mappings();

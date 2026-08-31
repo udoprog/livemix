@@ -73,9 +73,11 @@ impl McuControl {
         // **A data byte has its high bit clear, and one that does not is the
         // next message rather than this one's.** `crate::message` makes the
         // whole argument; what it buys here is that a fader cannot be decoded
-        // past the top of its travel from bytes any wire can carry, which
+        // past what its message can carry from bytes any wire holds, which
         // `tests::arbitrary_bytes_decode_into_the_vocabulary_or_into_nothing`
-        // is the guard for.
+        // is the guard for. Note that is `carries` and not `span`: a bend holds
+        // more than a surface's fader ever sends, and the mixer clamps the
+        // difference. See `McuControl::span`.
         if *a >= 0x80 || *b >= 0x80 {
             return None;
         }
@@ -145,7 +147,33 @@ impl McuControl {
 
     /// Where the value a message carries sits, as a span the mixer's own
     /// arithmetic is measured against.
+    ///
+    /// **A fader's top is `127 << 7`, not the top of a pitch bend.** A surface
+    /// sweeps the coarse byte and leaves the fine one at zero, so the highest
+    /// value one actually sends is `0x3F80` and not `0x3FFF` -- and dividing by
+    /// the wider number left the last 0.78% of every mapped travel unreachable.
+    /// Measured: a fader pushed to its stop stopped at +9.7 dBFS on a control
+    /// whose top is +10, which is `16256 * 1000 / 16383 = 992` of a thousand-step
+    /// travel, exactly.
+    ///
+    /// A surface that does send both halves is not harmed: `apply_wide` clamps
+    /// the value to this, so its last fraction of an inch lands on the top
+    /// instead of past it.
     pub fn span(&self) -> i32 {
+        match self.kind {
+            McuKind::Fader => 127 << 7,
+            _ => 127,
+        }
+    }
+
+    /// **The widest value this control's message can carry**, which is not the
+    /// same question as [`McuControl::span`].
+    ///
+    /// Only feedback asks it. A motorised fader is told where to stand in the
+    /// full fourteen bits a pitch bend has, so clamping what livemix *sends* to
+    /// what a surface *sends* would park it a fraction below the top of its own
+    /// travel.
+    pub fn carries(&self) -> i32 {
         match self.kind {
             McuKind::Fader => BEND_CENTRE * 2 - 1,
             _ => 127,
@@ -193,7 +221,7 @@ impl McuControl {
         match raw.kind {
             // Both seven-bit halves, low first, which is what a pitch bend is.
             MidiControlKind::Bend => {
-                let value = value.clamp(0, self.span());
+                let value = value.clamp(0, self.carries());
 
                 Some([
                     0xe0 | (raw.channel & 0x0f),
@@ -813,7 +841,10 @@ mod tests {
         );
 
         assert_eq!(value, 0x40 | (0x51 << 7));
-        assert_eq!(control.span(), BEND_CENTRE * 2 - 1);
+        // What a fader sends, which is the coarse byte alone; its feedback
+        // still uses the whole of a bend. See `McuControl::span`.
+        assert_eq!(control.span(), 127 << 7);
+        assert_eq!(control.carries(), BEND_CENTRE * 2 - 1);
     }
 
     /// The ninth fader is the master, and is a fader rather than a kind of its
@@ -1149,8 +1180,8 @@ mod tests {
             };
 
             assert!(
-                (0..=control.span()).contains(&value),
-                "{buffer:02x?} read as {value} for {control}, which is outside its span"
+                (0..=control.carries()).contains(&value),
+                "{buffer:02x?} read as {value} for {control}, which is more than its message carries"
             );
 
             assert!(
@@ -1162,5 +1193,69 @@ mod tests {
             // reading a mapping acts on.
             assert_eq!(control.matches(&buffer), Some(value));
         }
+    }
+
+    /// **A fader pushed to its stop reaches the top of the travel it drives.**
+    ///
+    /// Reported: a mapped gain stopped at +9.7 dBFS where its top is +10. A
+    /// surface sweeps the coarse byte and leaves the fine one at zero, so the
+    /// highest it sends is `0x3F80`; measured against the whole of a pitch bend
+    /// that is `16256 * 1000 / 16383 = 992` of a thousand-step travel, and 992
+    /// on a fader's top segment is 9.67 dB.
+    ///
+    /// Through `apply_wide` rather than against `span` alone, because the
+    /// shortfall was in the arithmetic that *uses* it and a test of the constant
+    /// would have passed with the constant wrong.
+    #[test]
+    fn a_fader_at_its_stop_reaches_the_top_of_the_travel() {
+        use crate::binding::{Grip, MidiMode, Takeover, apply_wide};
+
+        let fader = McuControl {
+            kind: McuKind::Fader,
+            strip: 0,
+        };
+
+        // The most a surface actually sends: coarse 127, fine 0.
+        let value = fader.matches(&[0xe0, 0x00, 0x7f]).expect("not a fader");
+        assert_eq!(value, 127 << 7);
+
+        // A strip's own travel, which is what a gain mapping drives.
+        let travel = (0, 1000);
+
+        let outcome = apply_wide(
+            MidiMode::Absolute,
+            Takeover::default(),
+            Grip::default(),
+            value,
+            fader.span(),
+            0,
+            travel,
+        );
+
+        assert_eq!(
+            outcome.position,
+            Some(1000),
+            "the fader fell short of the top"
+        );
+
+        // And a surface that does send both halves lands on the top rather than
+        // past it, since the value is clamped to the span.
+        let full = fader.matches(&[0xe0, 0x7f, 0x7f]).expect("not a fader");
+
+        let outcome = apply_wide(
+            MidiMode::Absolute,
+            Takeover::default(),
+            Grip::default(),
+            full,
+            fader.span(),
+            0,
+            travel,
+        );
+
+        assert_eq!(
+            outcome.position,
+            Some(1000),
+            "a full-resolution fader overshot"
+        );
     }
 }

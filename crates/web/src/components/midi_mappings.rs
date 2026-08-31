@@ -45,48 +45,10 @@ use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{OpenWindows, Ticker, WindowKind};
 
-/// **What one trigger listens for, said for a person to read.**
-///
-/// Here rather than on the window because the learn picker asks the same
-/// question of a candidate: two spellings of "controller 7 on channel 1" would
-/// be two things to keep in step.
-///
-/// A named control says its name and nothing else. A channel and a number are
-/// what a raw trigger has instead of a name; spelling an MCU fader out as "bend
-/// on channel 4" would be the address it was decoded *from*, which is the thing
-/// the mapping window exists to stop somebody having to read.
-pub(crate) fn listens_to(l10n: &L10n, device: String, trigger: api::Trigger) -> String {
-    if let Some(mcu) = trigger.mcu() {
-        return l10n.msg(
-            "midi-listens-mcu",
-            &args([("device", device), ("control", mcu::name(l10n, mcu))]),
-        );
-    }
-
-    // Channels are counted from one for a person and from zero on the wire,
-    // which is the one place this has to translate: every controller's manual
-    // says "channel 1".
-    let what = match trigger.note {
-        true => "midi-listens-note",
-        false => "midi-listens-controller",
-    };
-
-    l10n.msg(
-        what,
-        &args([
-            ("device", device),
-            ("number", trigger.controller.to_string()),
-            ("channel", (trigger.channel + 1).to_string()),
-        ]),
-    )
-}
-
 /// **What one trigger listens for, without naming the controller.**
 ///
-/// The same sentence as [`listens_to`] with its first half dropped, for a row
-/// standing under a heading that has already said which controller it is. Two
-/// keys rather than one with an empty device, so neither reads as a sentence
-/// with a hole where a name should be.
+/// A row stands under a heading that has already said which controller it is,
+/// so this names the trigger and nothing else.
 pub(crate) fn reads_as(l10n: &L10n, trigger: api::Trigger) -> String {
     if let Some(mcu) = trigger.mcu() {
         return mcu::name(l10n, mcu).to_string();
@@ -369,18 +331,27 @@ impl Component for MidiMappings {
             Msg::Add => {
                 let id = api::MidiBindingId::new(crate::ui::random_u64());
 
+                // The first controller there is, which is the right guess on a
+                // desk with one and a starting point on a desk with several. The
+                // form's own picker is where it is corrected.
+                let controller = controllers::controllers(&self.global).into_iter().next();
+
+                // **Read the way that controller is read.** A mapping made by
+                // hand on an MCU surface opened describing a raw message,
+                // because a default trigger is a raw one -- so the form offered
+                // a channel and a number for a surface whose assignment is the
+                // protocol's.
+                let protocol = controller
+                    .as_ref()
+                    .map(|(_, held)| held.protocol)
+                    .unwrap_or_default();
+
                 let mapping = api::MidiMapping {
-                    // The first controller there is, which is the right guess
-                    // on a desk with one and a starting point on a desk with
-                    // several. The form's own picker is where it is corrected.
-                    controller: controllers::controllers(&self.global)
-                        .first()
-                        .map(|&(id, _)| id)
-                        .unwrap_or_default(),
+                    controller: controller.map(|(id, _)| id).unwrap_or_default(),
                     control: api::ControlAddress::Global {
                         control: api::GlobalControl::Play,
                     },
-                    trigger: api::Trigger::default(),
+                    trigger: midi_mapping_config::trigger_for(protocol, api::Trigger::default()),
                     mode: api::MidiMode::Absolute,
                     takeover: api::Takeover::default(),
                     range: None,

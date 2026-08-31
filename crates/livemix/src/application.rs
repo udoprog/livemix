@@ -807,12 +807,6 @@ where
         // always armed, and a mixer nobody is touching would then wake once a
         // second for a database it is not writing to.
         let mut flush = pin!(Fuse::<time::Sleep>::empty());
-        // **The learn window.** Armed when the first message a mapping could be
-        // made from arrives and fired when the window shuts, which is where the
-        // desk decides whether what it heard was one thing or a question. A
-        // `Fuse` for the same reason the write clock is one: a desk nobody is
-        // teaching should not wake up to look at an empty window.
-        let mut learn = pin!(Fuse::<time::Sleep>::empty());
         // When the last batch went down, which is what the next deadline is
         // measured from. `None` until something has been written, so the first
         // change of a run does not wait on a second that never started.
@@ -850,15 +844,6 @@ where
                             .map_or_else(time::Instant::now, |at| at + FLUSH_INTERVAL);
 
                         flush.set(Fuse::new(time::sleep_until(deadline)));
-                    }
-
-                    // A learn window that has been opened wants waking when it
-                    // shuts. Re-armed rather than only set once: the window is
-                    // opened by a *message*, which is not what woke this.
-                    if let Some(closes) = shared.shared().midi_learn_deadline()
-                        && learn.is_empty()
-                    {
-                        learn.set(Fuse::new(time::sleep_until(closes.into())));
                     }
 
                     // Read back rather than picked out of the drain above, which
@@ -904,9 +889,6 @@ where
                             _ => {}
                         }
                     }
-                }
-                () = learn.as_mut() => {
-                    shared.shared().close_midi_learn_window(std::time::Instant::now());
                 }
                 () = flush.as_mut() => {
                     db.flush(&client).await.context("persisting configuration")?;

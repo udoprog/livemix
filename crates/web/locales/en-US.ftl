@@ -1283,12 +1283,10 @@ midi-filtered = Showing only { $device }
 midi-group-gone = No controller
 midi-reads-controller = controller { $number } on channel { $channel }
 midi-reads-note = note { $number } on channel { $channel }
-midi-listens-controller = { $device }, controller { $number } on channel { $channel }
-midi-listens-note = { $device }, note { $number } on channel { $channel }
 # What a mapping listens for, set by hand. Learning needs the device to hand;
 # this is for a manual, or for fixing one that answers to the wrong thing.
 midi-trigger-note = Note
-midi-trigger-controller = Controller
+midi-trigger-controller = Control change
 midi-trigger-note-hint = Whether this listens for a key being played or for a controller being moved. It decides what the number beside it means, since the same number is a different thing under each.
 midi-trigger-channel-hint = The MIDI channel to listen on, counted from one the way a controller's manual counts them.
 midi-trigger-number-hint = The controller number, or the note number where this listens for a note.
@@ -1452,11 +1450,6 @@ midi-deaf-gone = The controller this listens to has been removed, so nothing wil
 midi-deaf-unjoined = This controller is joined to no MIDI input, so nothing will ever arrive here. Open the controllers to join one.
 midi-deaf-protocol = This controller has no connection left that speaks the protocol this mapping is written in, so nothing will ever arrive here. Open the controllers to join one.
 midi-monitor-clear-state-hint = Forget where this controller's controls are. Every message it sent stays in the log, which is a different question and used to be cleared with it.
-# Asked when a learn heard two controllers at once, which used to be decided by
-# whichever message the wire delivered first.
-midi-learn-picker = Which one did you mean?
-midi-learn-picker-hint = Two controllers moved while livemix was waiting to learn. Pick the one this control should answer to; closing this leaves the control unmapped.
-midi-listens-mcu = { $device }, { $control }
 # The Mackie Control vocabulary, named for a person. The surface's own names
 # rather than tidier ones: whoever is reading this has the controller in front
 # of them, and a key called something livemix invented is one they cannot find.
@@ -1548,13 +1541,15 @@ midi-mcu-master-strip = Master
 # MCU surface used to be stuck in MCU, the form having no way to say otherwise.
 # The address field, which completes and says when what is typed names nothing.
 address-field-hint = The control this moves. Type or paste an address, or pick one from the list; an address that names nothing on this desk is marked.
-midi-trigger-mode = Reads as
+midi-trigger-mode = Protocol
+# What a connection or a trigger speaks. Shared by the controllers page and
+# the mapping form, so one protocol is spelled one way.
+midi-protocol-raw = Raw MIDI
+midi-protocol-mcu = MCU Message
 midi-trigger-mode-hint = Whether this mapping listens for a named MCU control or for a raw MIDI message. Both are remembered, so switching between them and back loses nothing.
-midi-trigger-mode-mcu = MCU control
-midi-trigger-mode-raw = Raw message
 midi-trigger-mcu-group = Block
 midi-trigger-mcu-group-hint = Which part of the controller this listens to: the strips, the transport, or the keys beside them.
-midi-trigger-mcu-kind = Control
+midi-trigger-mcu-kind = MCU control
 midi-trigger-mcu-kind-hint = Which control on that part of the controller. Named rather than numbered, because on an MCU surface the assignment is the protocol's.
 midi-trigger-mcu-strip = Which strip it is on
 routing-add = What goes here
@@ -1898,8 +1893,8 @@ retired-remove-all-action = Remove all from disk
 retired-remove-all-prompt = Remove all { $count } set-aside takes from disk?
 
 # One mapping's own window: the form the row is too narrow to hold.
-midi-config-control = Moves
-midi-config-enabled = Answers
+midi-config-control = Control
+midi-config-enabled = Enabled
 midi-config-address = Address
 midi-config-show-hint = Open the window this control is in.
 midi-config-missing = Nothing on this desk answers to that address any more. The mapping is kept, since the thing it named may come back.

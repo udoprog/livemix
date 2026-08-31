@@ -1005,11 +1005,18 @@ pub(crate) fn note_heard(feedback: &mut Feedback, shared: &SharedState<'_>, data
 }
 
 /// How wide the message telling this control is, which is seven bits for
-/// everything but an MCU fader; see [`api::McuControl::span`].
+/// everything but an MCU fader.
+///
+/// **`carries` and not `span`**, which is the one place the two differ.
+/// `span` is what a surface *sends* -- a fader sweeps the coarse byte and leaves
+/// the fine one at zero -- and scaling by it is what makes a mapped travel
+/// reachable to its end. This is the other direction: a motorised fader is told
+/// where to stand in the whole of what a pitch bend holds, and telling it the
+/// narrower number would park it a fraction below its own top.
 fn full(trigger: &api::Trigger) -> i32 {
     trigger
         .mcu
-        .map(|mcu| mcu.span())
+        .map(|mcu| mcu.carries())
         .unwrap_or(api::midi_binding::MIDI_MAX)
 }
 
@@ -1526,7 +1533,6 @@ mod tests {
         // Learned the way somebody learns one: arm the control, turn the knob.
         state.arm_midi_learn(control);
         state.on_midi_message(ear, &[0xb0, 7, 64]);
-        crate::shared::midi_testing::settle_learn(&state);
         assert_eq!(state.midi_mappings().len(), 1, "nothing was learned");
 
         // Put the fader somewhere that is not where it ships, so that what is
@@ -1620,7 +1626,6 @@ mod tests {
 
         state.arm_midi_learn(control);
         state.on_midi_message(ear, &[0xb0, 7, 64]);
-        crate::shared::midi_testing::settle_learn(&state);
 
         let mut rig = Rig::builder()
             .duration(64)
@@ -1834,7 +1839,6 @@ mod tests {
         // port's name and the other seven that are blank.
         state.arm_midi_learn(control);
         state.on_midi_message(ear, &[0xe3, 0x00, 0x40]);
-        crate::shared::midi_testing::settle_learn(&state);
 
         let mut rig = Rig::builder()
             .duration(64)
@@ -1937,7 +1941,6 @@ mod tests {
         // name a fader rather than a channel and a number.
         state.arm_midi_learn(control);
         state.on_midi_message(ear, &[0xe3, 0x00, 0x40]);
-        crate::shared::midi_testing::settle_learn(&state);
 
         let mut rig = Rig::builder()
             .duration(64)
@@ -2027,7 +2030,6 @@ mod tests {
 
         state.arm_midi_learn(control);
         state.on_midi_message(ear, &[0xb0, 7, 127]);
-        crate::shared::midi_testing::settle_learn(&state);
 
         let mut rig = Rig::builder()
             .duration(64)

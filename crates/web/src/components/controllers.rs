@@ -97,6 +97,21 @@ pub(crate) fn label(id: ControllerId, held: &Controller) -> String {
     held.label(id)
 }
 
+/// **What one protocol is called, for a person.**
+///
+/// `MidiProtocol`'s own `Display` is `short()` -- `"raw"` and `"mcu"` -- which
+/// its doc says is "what a stored row carries and what a browser test names one
+/// by". That is exactly what it must not also be on screen, and this menu was
+/// showing those two words. Here rather than beside either caller because the
+/// mapping form asks the same question of a trigger: two spellings of one
+/// protocol would be two things to keep in step.
+pub(crate) fn protocol_key(protocol: MidiProtocol) -> &'static str {
+    match protocol {
+        MidiProtocol::Raw => "midi-protocol-raw",
+        MidiProtocol::Mcu => "midi-protocol-mcu",
+    }
+}
+
 /// Write one controller back, and tell everybody.
 pub(crate) fn edit(
     global: &Global,
@@ -574,7 +589,7 @@ impl Controllers {
 
         let protocols = MidiProtocol::ALL
             .into_iter()
-            .map(|protocol| Choice::new(protocol, AttrValue::from(protocol.to_string())))
+            .map(|protocol| Choice::new(protocol, self.l10n.text(protocol_key(protocol))))
             .collect::<Vec<_>>();
 
         // Copied out so each press can send the state it is toggling *to*: a
