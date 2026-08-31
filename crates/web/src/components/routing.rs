@@ -2494,7 +2494,7 @@ impl Routing {
                     if removable {
                         <button
                             type="button"
-                            class="menu-item"
+                            class="menu-item danger"
                             data-test="routing-line-remove"
                             ref={self.remove_anchor.clone()}
                             onclick={link.callback(|_: MouseEvent| Msg::ArmRemove(true))}
