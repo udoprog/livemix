@@ -38,6 +38,19 @@ const SESSION_OPTIONS: &str = ".session-option";
 const SESSION_JOIN_CURRENT: &str = ".session-join.active";
 const SESSION_JOIN_OTHER: &str = ".session-join:not(.active)";
 
+/// The way into a session's settings from its row, the glyph on it, and the one
+/// on the toolbar button. The glyphs are what the colouring is read off: an
+/// `.icon` is a mask painted with `--icon-color`, so its computed
+/// `background-color` is the colour it is actually drawn in.
+const SESSION_CONFIGURE: &str = "[data-test='session-configure']";
+const CONFIGURE_GLYPH: &str = "[data-test='session-configure'] .icon";
+const SELECT_GLYPH: &str = "[data-test='session-select'] .icon.rectangle-stack";
+
+/// Gives a session a colour. Rolled rather than typed because an
+/// `<input type="color">` opens the operating system's picker, which WebDriver
+/// cannot reach into; the roll also writes both halves of the style at once.
+const COLOUR_ROLL: &str = "[data-window='session'] [data-test='colour-roll']";
+
 /// The mixer's Edit toggle and the row it reveals. Here because the lock is the
 /// one thing about a mixer that a join has to say something about: it is not
 /// stored, so nothing puts it back.
@@ -539,6 +552,69 @@ pub async fn a_mixer_is_moved_out_of_the_session_it_was_made_in(
     join_the_other_session(driver).await?;
     driver.open_windows_run(MIXERS_RUN).await?;
     driver.wait_texts(MIXERS_OPEN, ["Mixer", "Alpha"]).await?;
+
+    Ok(())
+}
+
+/// A session's colour has to reach the words and the glyphs standing on it and
+/// not only the ground behind them. Both halves of a row are drawn against the
+/// session, so what the browser computed for each has to be the session's own
+/// text colour rather than the one chosen against the panel.
+#[tracing::instrument(skip_all)]
+pub async fn a_session_wears_its_colour_down_to_its_glyphs(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(SESSION_SELECT).await?.click().await?;
+    driver.wait_count(SESSION_OPTIONS, 1).await?;
+    driver.find_one_by(SESSION_CONFIGURE).await?.click().await?;
+    driver.wait_count(SESSION_WINDOW, 1).await?;
+    driver.find_one_by(COLOUR_ROLL).await?.click().await?;
+
+    driver.find_one_by(SESSION_SELECT).await?.click().await?;
+    driver.wait_count(SESSION_OPTIONS, 1).await?;
+
+    let row = driver.find_one_by(SESSION_OPTIONS).await?;
+    let chosen = driver.computed(&row, "", "--port-text-color").await?;
+
+    // Without this the comparisons below hold trivially: a session with no
+    // colour leaves both properties unsaid and everything inherits the panel.
+    ensure!(
+        !chosen.is_empty(),
+        "the session was left with no text colour, so nothing here is a test"
+    );
+
+    let worn = driver.computed(&row, "", "color").await?;
+
+    let name = driver.find_one_by(SESSION_JOIN_CURRENT).await?;
+    let name_colour = driver.computed(&name, "", "color").await?;
+
+    ensure!(
+        name_colour == worn,
+        "the session's name is drawn in {name_colour} where the session is {worn}"
+    );
+
+    let glyph = driver.find_one_by(CONFIGURE_GLYPH).await?;
+    let glyph_colour = driver.computed(&glyph, "", "background-color").await?;
+
+    ensure!(
+        glyph_colour == worn,
+        "the settings glyph is drawn in {glyph_colour} where the session is {worn}"
+    );
+
+    // The toolbar button is the other place a session is worn rather than named.
+    let button = driver.find_one_by(SESSION_SELECT).await?;
+    let button_colour = driver.computed(&button, "", "color").await?;
+
+    let stack = driver.find_one_by(SELECT_GLYPH).await?;
+    let stack_colour = driver.computed(&stack, "", "background-color").await?;
+
+    ensure!(
+        stack_colour == button_colour,
+        "the picker's glyph is drawn in {stack_colour} where the picker is {button_colour}"
+    );
 
     Ok(())
 }

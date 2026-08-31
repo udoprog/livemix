@@ -109,6 +109,7 @@ pub(crate) fn ColorInput(props: &Props) -> Html {
                 <button
                     type="button"
                     class="btn"
+                    data-test="colour-roll"
                     onclick={onroll}
                     title={l10n.text("colour-random")}
                 >
