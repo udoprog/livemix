@@ -620,11 +620,11 @@ impl Component for Config {
                     .map(|joined| joined.join(", "));
 
                 html! {
-                    <div class="data-row">
-                        <span class="data-key">
+                    <div class="form-field">
+                        <label class="form-label">
                             {self.l10n.text(label)}
                             <Help text={self.l10n.text(hint)} />
-                        </span>
+                        </label>
                         if let (Some((id, _, style)), Some(name)) = (port, joined) {
                             <Channel
                                 class="data-port"
@@ -673,30 +673,28 @@ impl Component for Config {
             };
 
             let ports_field = html! {
-                <div class="form-field">
-                    <label class="form-label">
-                        {self.l10n.text("config-controller-ports")}
-                        <Help text={self.l10n.text("config-controller-ports-hint")} />
-                    </label>
-                    <div class="data-table">
-                        {port_row(
-                            "config-controller-control",
-                            "config-controller-control-hint",
-                            side(Direction::Input),
-                            "config-controller-control",
-                            "config-controller-add-control",
-                            wire(Direction::Input),
-                        )}
-                        {port_row(
-                            "config-controller-feedback",
-                            "config-controller-feedback-hint",
-                            side(Direction::Output),
-                            "config-controller-feedback",
-                            "config-controller-add-feedback",
-                            wire(Direction::Output),
-                        )}
-                    </div>
-                </div>
+                <>
+                    <h3 class="form-heading">
+                        {self.l10n.text("config-controller-connections")}
+                    </h3>
+
+                    {port_row(
+                        "config-controller-control",
+                        "config-controller-control-hint",
+                        side(Direction::Input),
+                        "config-controller-control",
+                        "config-controller-add-control",
+                        wire(Direction::Input),
+                    )}
+                    {port_row(
+                        "config-controller-feedback",
+                        "config-controller-feedback-hint",
+                        side(Direction::Output),
+                        "config-controller-feedback",
+                        "config-controller-add-feedback",
+                        wire(Direction::Output),
+                    )}
+                </>
             };
 
             html! {
