@@ -17,8 +17,15 @@
     max-width: 14em;
 
     padding: $padding-xs $padding-sm;
-    background: var(--port-color, transparent);
-    color: var(--port-text-color, inherit);
+
+    // **The mixin, not the two declarations it contains.** Setting the
+    // background and the text by hand left the glyph out: `.icon` takes
+    // `--icon-color`, which defaults to the body text colour picked against the
+    // *panel*, so the stack mark stayed dark on a session drawn dark. The mixin
+    // draws glyphs in `currentColor`, which is the colour chosen to sit on this
+    // background.
+    @include port-colour;
+
     border: 0;
     border-radius: $border-radius;
     cursor: pointer;
@@ -60,11 +67,33 @@
 // One row per session: the session itself, which is what joining clicks, and
 // the way into its settings beside it. Two targets rather than one, because
 // naming a session and joining it are not the same intent.
+// **The whole row is the session's colour**, which is what tells one from
+// another at a glance -- a chip's worth of it was a legend beside a name rather
+// than a thing that looks like what it names.
+//
+// It was a chip on purpose once: "a row that took the colour whole would fight
+// the hover and active states that say which session you are actually in". The
+// fear was right and the two states are answerable. `active` is marked by weight
+// and by a text colour, and only the colour fights -- so the row keeps the bold
+// and gives up the override, `--port-text-color` being the colour chosen to sit
+// on this background. `hover` is the only real fill, and it becomes a ring in
+// that same text colour, which contrasts with the row by construction.
 .session-option {
     display: flex;
     flex-direction: row;
     align-items: stretch;
     gap: $text-gap-sm;
+
+    border-radius: $border-radius;
+
+    // Both halves stand on the session, so both take it -- including the
+    // settings glyph, which was a sibling of the half that carried the style and
+    // so was drawn against the panel.
+    @include port-colour;
+
+    // A row of a menu still, so it keeps the menu's own ground where a session
+    // has chosen no colour.
+    background: var(--port-color, transparent);
 }
 
 // Both halves of that row are `.menu-item`s: they are rows of a menu like any
@@ -73,22 +102,33 @@
 .session-join {
     flex: 1 1 auto;
 
-    // The session's own colour, as a chip rather than as the row's background:
-    // a row that took the colour whole would fight the hover and active states
-    // that say which session you are actually in.
-    > .session-swatch {
-        flex: 0 0 auto;
-        width: 1em;
-        height: 1em;
-        border-radius: $border-radius-sm;
-        background: var(--port-color, transparent);
-
-        @include ring($border-color);
-    }
-
     > .session-name {
         flex: 1 1 auto;
-        color: var(--port-text-color, inherit);
+    }
+}
+
+// **The two states, on a row that is already a colour.**
+//
+// A fill for either would be a second colour on top of the session's own, so
+// neither is one. Hover is a ring in the session's *text* colour -- the colour
+// chosen to read against this background, so it contrasts wherever the session
+// does -- and the row being looked through keeps the weight it always had.
+.session-option:hover {
+    outline: $ring-width solid var(--port-text-color, #{$light-text-color});
+    outline-offset: -#{$ring-width};
+}
+
+.session-option > .menu-item {
+    // The menu's own hover is a fill, and this row already has one.
+    &:hover {
+        background: transparent;
+    }
+
+    // `.active` sets a text colour picked against the panel, which is the one
+    // thing that fights a coloured row. The weight is what says which session is
+    // being looked through, and it is kept.
+    &.active {
+        color: inherit;
     }
 }
 
