@@ -24,7 +24,7 @@ system = { path = "../system" }
 # `tungstenite029` is the client half: livemix serves a socket to browsers and
 # *dials* one to another livemix, and both ends of a peer link speak the same
 # protocol through the same machinery. See `crate::peer`.
-musli-web = { version = "0.4.6", default-features = false, features = ["axum08", "tungstenite029", "format-descriptive", "format-json"] }
+musli-web = { version = "0.4.8", default-features = false, features = ["axum08", "tungstenite029", "format-descriptive", "format-json"] }
 api = { path = "../api", default-features = false, features = ["sqll", "rand"] }
 # The wire between two livemix instances, which shares nothing with `api` but
 # the machinery for defining a protocol; see the crate's own documentation.

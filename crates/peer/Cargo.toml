@@ -8,4 +8,4 @@ publish = false
 # shared is the *machinery* for defining a protocol; what is deliberately not
 # shared is the protocol. See the crate docs.
 musli = { version = "0.1.5", features = ["storage", "value"] }
-musli-web = { version = "0.4.6", features = ["api", "format-descriptive"] }
+musli-web = { version = "0.4.8", features = ["api", "format-descriptive"] }
