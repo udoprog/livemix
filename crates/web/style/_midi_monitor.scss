@@ -473,6 +473,7 @@
 // kept precisely so it can be switched back on, and a row that vanished when it
 // was silenced would be indistinguishable from one that was forgotten.
 .midi-row[data-enabled='false'] > .entity-name,
+.midi-row[data-enabled='false'] > .midi-hit,
 .midi-row[data-enabled='false'] > .entity-cell {
     opacity: 0.5;
 }

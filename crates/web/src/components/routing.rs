@@ -2456,7 +2456,7 @@ impl Routing {
                         midi={line.signal.is_midi()} />
                 },
                 false => html! {
-                    <LineMeter {target} channel={line.channel} midi={line.signal.is_midi()} />
+                    <LineMeter target={Some(target)} channel={line.channel} midi={line.signal.is_midi()} />
                 },
             }),
         };

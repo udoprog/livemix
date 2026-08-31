@@ -1016,10 +1016,25 @@ pub async fn a_mapping_lights_up_while_its_control_moves(
     // Dark to begin with, which is what makes the wait below mean something.
     driver.wait_count(TOUCHED, 0).await?;
 
+    // And the meter under the row is there, empty, before anything arrives: it
+    // is drawn whether or not the row is lit, or the table would change height
+    // under a surface being swept.
+    driver.wait_count(MIDI_HIT, 1).await?;
+    assert_eq!(hit_level(driver).await?, 0);
+
     // The very control it listens for: controller 7 on channel 1, from the
     // device the fixture mapped.
     session.send_midi(Session::KEYS, &[0xb0, 7, 64]).await?;
     driver.wait_count(TOUCHED, 1).await?;
+
+    // Half travel on the knob is about half a meter, and the point is that it
+    // is neither nothing nor pinned at the end: that is the reading the row
+    // used to throw away.
+    driver
+        .wait_until("the meter to read the velocity", async || {
+            Ok((20..80).contains(&hit_level(driver).await?))
+        })
+        .await?;
 
     // And a different controller on the same device leaves it dark again, which
     // is the half that says the row is reading its *own* trigger rather than
@@ -1030,15 +1045,30 @@ pub async fn a_mapping_lights_up_while_its_control_moves(
         })
         .await?;
 
+    // All the way back down, which is the half a ballistic fall would have got
+    // wrong: this window redraws only while something is lit, so a meter that
+    // fell over frames would stop wherever the last redraw left it.
+    assert_eq!(hit_level(driver).await?, 0);
+
     session.send_midi(Session::KEYS, &[0xb0, 9, 64]).await?;
 
     // Still dark: nothing listens for controller 9.
     driver.wait_count(TOUCHED, 0).await?;
+    assert_eq!(hit_level(driver).await?, 0);
 
     Ok(())
 }
 
 const TOUCHED: &str = "[data-test='midi-table'] .entity-row[data-touched='true']";
+
+/// The meter under a mapping's row.
+const MIDI_HIT: &str = "[data-test='midi-row'] [data-test='midi-hit'] line-meter";
+
+/// How much of its travel that meter is filling, as the percentage it publishes.
+async fn hit_level(driver: &TestDriver) -> Result<i32> {
+    let level = driver.find_one_by(MIDI_HIT).await?.attr("data-level").await?;
+    Ok(level.parse()?)
+}
 
 const TRIGGER_CHANNEL: &str = "[data-test='midi-trigger-channel']";
 const TRIGGER_NUMBER: &str = "[data-test='midi-trigger-number']";

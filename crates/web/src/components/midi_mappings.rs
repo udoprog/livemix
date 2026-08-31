@@ -38,8 +38,8 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{
-    Choice, Confirm, ControlAddress, ControlAddressExt, ControllerMenu, Note, Select, Switch,
-    controllers, mcu, midi_mapping_config,
+    Choice, Confirm, ControlAddress, ControlAddressExt, ControllerMenu, LineMeter, Note, Select,
+    Switch, controllers, mcu, midi_mapping_config,
 };
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
@@ -546,23 +546,6 @@ impl Component for MidiMappings {
                     data-touched={touched.is_some().to_string()}
                     data-enabled={enabled.to_string()}
                 >
-                    // **The standard MIDI meter, for a mapping that has been
-                    // hit.** This was a thin line down the row's edge -- enough
-                    // to say *something arrived* and nothing about what. The
-                    // velocity was already being polled and thrown away.
-                    //
-                    // Fed a level rather than a sample source, since a mapping
-                    // has neither: what a meter reads is the fold the traffic
-                    // monitor keeps, which is where the velocity already is. The
-                    // fall is this window's poll rather than the samples stream,
-                    // so it is `MOVING_MS` wide; see `Tracks::touched`.
-                    <span
-                        class="midi-hit"
-                        data-test="midi-hit"
-                        style={touched.map(|level| {
-                            format!("--midi-hit: {:.3}", level.clamp(0.0, 1.0))
-                        })}
-                    />
                     <div class="entity-name midi-subject">
                         <span class="midi-subject-name" data-test="midi-control">{control}</span>
                         <span
@@ -655,6 +638,19 @@ impl Component for MidiMappings {
                             </button>
                         </div>
                     </div>
+
+                    // How hard the control this row listens for was last hit,
+                    // as the MIDI meter every reading on the desk is drawn as.
+                    // Under the row rather than in a column of it, so a sweep
+                    // moves nothing the row says.
+                    //
+                    // Fed a level rather than a sample source: nothing samples a
+                    // mapping, and the velocity is in the fold the traffic
+                    // monitor keeps. The fall is this window's poll rather than
+                    // the samples stream, so it is `MOVING_MS` wide.
+                    <span class="midi-hit" data-test="midi-hit">
+                        <LineMeter level={touched.unwrap_or(0.0)} midi=true />
+                    </span>
 
                     {confirm}
                 </div>
@@ -764,11 +760,9 @@ impl Component for MidiMappings {
                     // switch, and the presses. Only the first two are allowed
                     // to give: a mode is a word, a switch is a switch, and a
                     // column of presses that moves is a column that stops being
-                    // one.
-                    // The meter first, then what it moves, what it listens for,
-                    // and the presses. A column of its own rather than a mark on
-                    // the name, so nothing's reading loses contrast to it.
-                    style="--entity-columns: auto minmax(0, 1.2fr) minmax(0, 1fr) auto auto auto;"
+                    // one. The meter is none of these columns; it spans them,
+                    // under the row.
+                    style="--entity-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto auto auto;"
                 >
                     if empty {
                         <span class="entity-empty">{self.l10n.text("midi-mappings-empty")}</span>

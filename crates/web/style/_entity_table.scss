@@ -246,37 +246,25 @@
     }
 }
 
-// **How hard the control this row listens for was last hit.**
+// How hard the control a mapping listens for was last hit, drawn under the row
+// across the whole width of the table. Its own line rather than a column,
+// because a column that carries a moving reading is a column whose width
+// answers to a knob somebody is sweeping.
 //
-// Mapping a controller by hand is reading a manual and typing numbers, and the
-// only way to find out whether they were the right numbers was to try the knob
-// and watch for something else to move. The row answers instead, so a controller
-// can be mapped out by sweeping it.
-//
-// It was a line down the row's leading edge, which said *something arrived* and
-// nothing about what -- while the velocity was already being polled and thrown
-// away. This is the meter every MIDI reading on the desk is drawn as, in the
-// colour it is drawn in everywhere else: a flat yellow band with no fader, which
-// is what says *this is MIDI* rather than a level.
-//
-// A meter and not a wash, so the row's three controls and its name keep their
-// contrast -- which is what the mark it replaces was avoiding.
+// The meter itself is `LineMeter`; what is here is only where it stands. Pulled
+// up by the table's row gap so it sits against the row it belongs to, and given
+// that gap back underneath, or it would be as close to the next mapping as to
+// its own.
 .midi-hit {
-    align-self: stretch;
-    width: $range-strip-size;
-    border-radius: $range-strip-size;
+    grid-column: 1 / -1;
+    display: block;
+    margin-top: -$padding-xs;
+    margin-bottom: $padding-xs;
+    border-radius: $meter-width;
     background: $sunken-deep-color;
     overflow: hidden;
 
-    // Nothing has arrived recently, so there is no reading -- drawn as an empty
-    // well rather than as nothing, or the row would change width as a surface
-    // was swept.
-    &::after {
-        content: '';
-        display: block;
+    > line-meter {
         width: 100%;
-        height: calc(var(--midi-hit, 0) * 100%);
-        margin-top: calc((1 - var(--midi-hit, 0)) * 100%);
-        background: $meter-midi-color;
     }
 }

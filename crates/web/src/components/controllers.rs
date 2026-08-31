@@ -1030,9 +1030,7 @@ pub(crate) fn ControllerMeters(props: &ControllerMetersProps) -> Html {
         match props.line {
             true => html! {
                 <LineMeter
-                    target={source.target().unwrap_or(api::SampleTarget::Port {
-                        id: PortId::EMPTY,
-                    })}
+                    target={source.target()}
                     {with}
                     midi=true
                     {class} />
