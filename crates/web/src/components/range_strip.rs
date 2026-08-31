@@ -27,28 +27,36 @@ pub(crate) fn range_notch(address: ControlAddress, span: (i32, i32)) -> Notch {
     Notch::new(share.max(own.coarse()))
 }
 
-/// **Grow or shrink every range on one control, about its own middle.**
+/// The mapping on this control whose range is open for editing, if any.
+pub(crate) fn editing_of(global: &Global, address: ControlAddress) -> Option<api::MidiBindingId> {
+    let id = (*global.midi_range_edit().borrow())?;
+
+    midi_mappings::mappings_of(global, address)
+        .into_iter()
+        .any(|(held, _)| held == id)
+        .then_some(id)
+}
+
+/// Grow or shrink one mapping's range, about its own middle.
 pub(crate) fn resize(
     global: &Global,
-    address: ControlAddress,
+    id: api::MidiBindingId,
     span: (i32, i32),
     steps: i32,
 ) -> bool {
     let mut moved = false;
 
-    for (id, _) in midi_mappings::mappings_of(global, address) {
-        midi_mappings::edit(global, id, |mapping| {
-            let range = mapping.range.unwrap_or(api::MidiRange::whole(span));
-            let next = grown(range, steps, span);
+    midi_mappings::edit(global, id, |mapping| {
+        let range = mapping.range.unwrap_or(api::MidiRange::whole(span));
+        let next = grown(range, steps, span);
 
-            if next == range {
-                return;
-            }
+        if next == range {
+            return;
+        }
 
-            mapping.range = (!api::MidiRange::whole(span).eq(&next)).then_some(next);
-            moved = true;
-        });
-    }
+        mapping.range = (!api::MidiRange::whole(span).eq(&next)).then_some(next);
+        moved = true;
+    });
 
     moved
 }
@@ -80,7 +88,7 @@ fn grown(range: api::MidiRange, steps: i32, span: (i32, i32)) -> api::MidiRange 
 
 pub(crate) enum Msg {
     Changed,
-    Resize(i32),
+    Resize(api::MidiBindingId, i32),
     Grab(api::MidiBindingId, PointerEvent),
     Slide(PointerEvent),
     Release(PointerEvent),
@@ -113,6 +121,8 @@ pub(crate) struct Props {
     pub(crate) sweep: Option<f64>,
     #[prop_or_default]
     pub(crate) always: bool,
+    #[prop_or_default]
+    pub(crate) binding: Option<api::MidiBindingId>,
 }
 
 pub(crate) struct RangeStrip {
@@ -122,7 +132,7 @@ pub(crate) struct RangeStrip {
     _armed: Listener<()>,
     l10n: L10n,
     _l10n_handle: ContextHandle<L10n>,
-    armed: bool,
+    editing: Option<api::MidiBindingId>,
     node: NodeRef,
     drag: Option<Drag>,
 }
@@ -145,7 +155,7 @@ impl Component for RangeStrip {
             .context::<L10n>(link.callback(Msg::SetL10n))
             .expect("missing l10n");
 
-        let armed = ctx.props().always || armed(&global, ctx.props().address);
+        let editing = editing_of(&global, ctx.props().address);
 
         Self {
             global,
@@ -154,7 +164,7 @@ impl Component for RangeStrip {
             _armed,
             l10n,
             _l10n_handle,
-            armed,
+            editing,
             node: NodeRef::default(),
             drag: None,
         }
@@ -163,8 +173,8 @@ impl Component for RangeStrip {
     /// **Focused as it is armed**, which is what makes losing focus the way out
     /// of the edit. A strip that has to be aimed at and clicked before the wheel
     /// worked would be two presses to open one that the menu already opened.
-    fn rendered(&mut self, _: &Context<Self>, _: bool) {
-        if !self.armed {
+    fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
+        if !self.armed(ctx) {
             return;
         }
 
@@ -183,15 +193,15 @@ impl Component for RangeStrip {
         match msg {
             Msg::Changed => true,
             Msg::ArmedChanged => {
-                let armed = ctx.props().always || armed(&self.global, ctx.props().address);
+                let editing = editing_of(&self.global, ctx.props().address);
 
-                if self.armed == armed {
+                if self.editing == editing {
                     return false;
                 }
 
-                self.armed = armed;
+                self.editing = editing;
 
-                if !armed {
+                if editing.is_none() {
                     self.drag = None;
                 }
 
@@ -206,7 +216,7 @@ impl Component for RangeStrip {
                 false
             }
             Msg::Shift(id, steps) => {
-                if !self.armed {
+                if !self.armed(ctx) {
                     return false;
                 }
 
@@ -230,43 +240,28 @@ impl Component for RangeStrip {
                 self.l10n = l10n;
                 true
             }
-            Msg::Resize(steps) => {
-                if !self.armed {
+            Msg::Resize(id, steps) => {
+                if !self.armed(ctx) {
                     return false;
                 }
 
                 let span = (ctx.props().min, ctx.props().max);
-                resize(&self.global, ctx.props().address, span, steps);
+                resize(&self.global, id, span, steps);
 
                 false
             }
             Msg::Grab(id, event) => {
-                if !self.armed {
+                if !self.armed(ctx) {
                     return false;
                 }
 
-                // The left button and no other. The strip took every button,
-                // which is the whole of why panning looked like a middle-button
-                // gesture: the control claims the left press and ignores the
-                // rest, so the middle one was the only one that reached here.
-                // It also meant a right press started a drag instead of opening
-                // the menu. Anything but the left button is left to fall
-                // through to the control, which ignores it while editing.
                 if event.button() != 0 {
                     return false;
                 }
 
-                // A press on an armed strip belongs to the range, whether or not
-                // there turns out to be anything to pan. Letting it through moves
-                // the control underneath and takes focus off the strip, and the
-                // blur closes the edit that was just opened.
                 event.prevent_default();
                 event.stop_propagation();
 
-                // Focused by hand, because preventing the default is what stops
-                // the browser doing it. Without this a press on the strip leaves
-                // focus wherever it was, and the blur that follows ends the edit
-                // the press was meant to work in.
                 if let Some(element) = self.node.cast::<web_sys::HtmlElement>() {
                     let _ = element.focus();
                 }
@@ -355,21 +350,22 @@ impl Component for RangeStrip {
             return Html::default();
         }
 
-        let mapped = midi_mappings::mappings_of(&self.global, props.address);
-
-        if mapped.is_empty() {
+        let Some(only) = props.binding.or(self.editing) else {
             return Html::default();
-        }
+        };
 
-        if !self.armed {
+        let Some((id, mapping)) = midi_mappings::mappings_of(&self.global, props.address)
+            .into_iter()
+            .find(|&(held, _)| held == only)
+        else {
             return Html::default();
-        }
+        };
 
         let notch = range_notch(props.address, span);
         let vertical = props.vertical;
-        let armed = self.armed;
+        let armed = self.armed(ctx);
 
-        let strips = mapped.into_iter().map(|(id, mapping)| {
+        let strip = {
             let range = mapping.range.unwrap_or(api::MidiRange::whole(span));
             let (low, high) = range.within(span);
 
@@ -400,20 +396,14 @@ impl Component for RangeStrip {
             let onpointermove = ctx.link().callback(Msg::Slide);
             let onpointerup = ctx.link().callback(Msg::Release);
 
-            // Leaving the edit is losing focus, but a control with more than one
-            // mapping has a strip each and they share one node ref, so a render
-            // can move focus from one to another. That is not somebody clicking
-            // away.
             let onblur = ctx.link().batch_callback(|e: FocusEvent| {
-                let Some(next) = e.related_target().and_then(|t| t.dyn_into::<Element>().ok())
+                let Some(next) = e
+                    .related_target()
+                    .and_then(|t| t.dyn_into::<Element>().ok())
                 else {
                     return Some(Msg::Done);
                 };
 
-                // Focus landing on another strip, or on the control the strip is
-                // drawn on, is not somebody clicking away from the edit. Only
-                // one control is ever armed, so a strip found either way is this
-                // control's own.
                 let within = next.closest("range-strip").ok().flatten().is_some()
                     || next.query_selector("range-strip").ok().flatten().is_some();
 
@@ -436,7 +426,7 @@ impl Component for RangeStrip {
                 let steps = notch.steps(&e)?;
                 e.stop_propagation();
 
-                Some(Msg::Resize(steps))
+                Some(Msg::Resize(id, steps))
             });
 
             html! {
@@ -467,15 +457,17 @@ impl Component for RangeStrip {
                     <range-span style={style} data-test="range-span" />
                 </range-strip>
             }
-        });
+        };
 
-        html! { <>{for strips}</> }
+        strip
     }
 }
 
-/// Whether this strip is the one open for editing.
-fn armed(global: &Global, address: ControlAddress) -> bool {
-    *global.midi_range_edit().borrow() == Some(address)
+impl RangeStrip {
+    /// Whether this strip answers gestures.
+    fn armed(&self, ctx: &Context<Self>) -> bool {
+        ctx.props().always || self.editing.is_some()
+    }
 }
 
 /// **The same range, `steps` further along**, held to `span` without changing

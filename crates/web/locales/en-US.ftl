@@ -377,14 +377,15 @@ control-midi-range = Range
 control-midi-range-hint = Choose how much of this control a mapping reaches, on the strip beside it.
 control-midi-range-done = Done
 control-midi-range-done-hint = Stop editing the range and give the wheel back to the control.
+control-midi-range-reading = { $mapping } reaches { $low } to { $high }.
+control-midi-mapping-open-hint = Open this mapping and everything it is set to.
+control-midi-controller-hint = Open the mappings window, narrowed to this controller.
+control-midi-mapping-clear-hint = Remove this mapping from this control.
+control-midi-mapping-orphan = A controller that is gone
 # The strip itself, in the two states it has.
 midi-range-hint = How much of this control a MIDI mapping reaches. Right-click the control and choose Edit range to change it.
 midi-range-editing-hint = Scroll to open or close the range, drag to slide it along the travel, and click anywhere else when you are done.
-control-midi-mappings = { $count ->
-    [one] Mapping
-   *[other] { $count } mappings
-}
-control-midi-mappings-hint = Open the mappings window and read what already moves this control.
+control-midi-mappings = MIDI mappings
 control-midi-learn = Learn
 control-midi-learn-hint = Wait for a controller to send something, and bind whatever arrives to this control.
 control-midi-learn-cancel = Stop
@@ -392,15 +393,8 @@ control-midi-learn-cancel-hint = Stop waiting, and leave this control bound to w
 # The heading the MIDI rows sit under, which is what lets each of them drop the
 # word from its own label.
 control-midi = MIDI
-# Clearing takes every mapping on this control rather than one of them, so it
-# asks first the way the mappings window does.
-control-midi-clear = Clear
-control-midi-clear-hint = Forget every mapping that moves this control.
-control-midi-clear-prompt = Forget what moves this control?
-control-midi-clear-cost = { $count ->
-    [one] Its mapping is forgotten and the control stops answering the controller.
-   *[other] All { $count } of its mappings are forgotten and the control stops answering the controller.
-}
+control-midi-clear-prompt = Forget this mapping?
+control-midi-clear-cost = This control stops answering it.
 control-midi-clear-action = Clear
 # What a cell draws the control as. "Default" is not a seventh kind: it clears
 # the cell's own choice, so the control goes back to answering for itself.

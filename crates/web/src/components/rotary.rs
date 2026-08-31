@@ -184,7 +184,11 @@ impl Component for Rotary {
             Msg::LearnChanged => self.reread_learning(ctx),
             Msg::EditingChanged => self.reread_editing(ctx),
             Msg::ResizeRange(address, span, steps) => {
-                crate::components::range_strip::resize(&self.global, address, span, steps);
+                if let Some(id) = crate::components::range_strip::editing_of(&self.global, address)
+                {
+                    crate::components::range_strip::resize(&self.global, id, span, steps);
+                }
+
                 false
             }
             Msg::Down(event) => {
@@ -501,5 +505,7 @@ fn learning(global: &Global, address: Option<ControlAddress>) -> bool {
 /// Whether this control's range is the one open for editing, in which case the
 /// control itself does not take a gesture; see `components::range_strip`.
 fn editing(global: &Global, address: Option<ControlAddress>) -> bool {
-    address.is_some() && *global.midi_range_edit().borrow() == address
+    address.is_some_and(|address| {
+        crate::components::range_strip::editing_of(global, address).is_some()
+    })
 }
