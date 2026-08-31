@@ -500,7 +500,21 @@ where
                 Ok(Some(bytes)) => match musli::storage::from_slice(&bytes) {
                     Ok(history) => shared.shared().restore_history(history),
                     Err(error) => {
-                        tracing::warn!("Discarding unreadable edit history: {error}");
+                        // **What this costs is named, because it is not only
+                        // undo.** A removed take is named by the undo step that
+                        // could restore it and by nothing else, so a history
+                        // that will not decode takes the only name some audio
+                        // has -- and the startup pass runs immediately after,
+                        // which is what turns "no undo" into "a file nothing
+                        // refers to". `Snippet` is musli-encoded, so any change
+                        // to its shape between builds does this.
+                        tracing::error!(
+                            "Discarding unreadable edit history: {error}. \
+                             Edits made before this start cannot be undone, and \
+                             any take that only the history named is now \
+                             unreferenced -- the startup pass will set its audio \
+                             aside rather than delete it; see the removed takes."
+                        );
                     }
                 },
                 Ok(None) => {}
@@ -513,13 +527,36 @@ where
         // platform, and once rather than per take, since moving it mid-recording
         // would split a take across two directories.
         {
-            let tracks_config = shared
-                .shared()
-                .config()
-                .lock()
-                .get(&api::TracksConfig::KEY)
-                .and_then(api::TracksConfig::decode)
-                .unwrap_or_default();
+            // **Told apart from having no setting at all**, which the `Option`
+            // this used to collapse into could not say. `TracksConfig::decode`
+            // answers `None` both for a row that is not there and for one this
+            // build cannot read, and taking the default for the second silently
+            // moves where takes are *written* -- so a desk with a directory set
+            // starts recording somewhere else and every take looks lost without
+            // a file having been touched.
+            //
+            // The setting still falls back, because refusing to start is worse
+            // than recording in the ordinary place. What changes is that it says
+            // so, loudly, which is the difference between a fault and a mystery.
+            let tracks_config = {
+                let shared = shared.shared();
+                let config = shared.config();
+                let config = config.lock();
+
+                match config.get(&api::TracksConfig::KEY) {
+                    Some(value) => api::TracksConfig::decode(value).unwrap_or_else(|| {
+                        tracing::error!(
+                            "The stored tracks settings are not a version this build reads. \
+                             Falling back to the defaults, which means recording into the \
+                             platform's own directory rather than any that was set -- takes \
+                             written before this are where they always were, and are not lost."
+                        );
+
+                        api::TracksConfig::default()
+                    }),
+                    None => api::TracksConfig::default(),
+                }
+            };
 
             // Before the directory is resolved, because resolving it is what
             // decides whether recording is available at all and this is half of

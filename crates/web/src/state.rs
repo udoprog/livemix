@@ -1438,9 +1438,16 @@ struct GlobalState {
     /// two browsers narrowing one window to different controllers is two people
     /// reading, not a conflict.
     ///
-    /// Not stored, so it lasts as long as the window does. Giving it a longer
-    /// life means giving `WindowKind::Midi` a payload, which is a stored window
-    /// kind and a format change; see TODO.md.
+    /// **Not stored, and that is settled rather than pending.** It lasts as long
+    /// as the window does. Giving it a longer life means giving
+    /// `WindowKind::Midi` a payload -- and a window's kind is its *identity*, so
+    /// a filtered and an unfiltered mappings window would be two windows rather
+    /// than one showing something different.
+    ///
+    /// What that would buy is cheap anyway: narrowing to a controller is one
+    /// press from the controllers page, the traffic log and this window's own
+    /// group headings, so a window reopening on whatever was read an hour ago
+    /// would be more surprising than useful.
     midi_filter: RefCell<Option<api::ControllerId>>,
     /// **The one control whose mapped range is open for editing.**
     ///

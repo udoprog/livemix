@@ -2943,7 +2943,19 @@ fn load_all(r: &mut Read) -> Result<Config> {
     // each row arrives, because what a row *is* is now the keys that follow it.
     recordings.retain(|id, r| {
         if r.file.is_empty() {
-            tracing::warn!(?id, "Skipping unreadable recording");
+            // **And what goes with it is said.** Every take that played this
+            // recording is skipped below, so one bad row is a lane's worth of
+            // audio that nothing on any lane names any more -- which the startup
+            // pass then sets aside. A row this desk wrote always has a file, so
+            // this is a database that has been damaged rather than a case in the
+            // ordinary run of things.
+            tracing::error!(
+                ?id,
+                "A recording row has no file, so it names no audio. Every take \
+                 that played it is dropped with it, and its audio -- if any is \
+                 on disk -- is set aside by the startup pass rather than deleted."
+            );
+
             return false;
         }
 
