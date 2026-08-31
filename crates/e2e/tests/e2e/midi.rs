@@ -214,6 +214,9 @@ pub async fn a_controls_mappings_are_cleared_from_its_own_menu(
 const STRIP_MENU: &str = "strip[data-target-type='port'] [data-test='strip-menu']";
 const MENU_TRIM: &str = "menu .rotary";
 const RANGE_ROUND: &str = "[data-test='range-strip'].round";
+/// The dial the ring goes around, which is what says whether it is the right
+/// size rather than merely the right shape.
+const MENU_TRIM_DIAL: &str = "menu .rotary .rotary-dial";
 
 /// **A knob's range can be edited**, which is what the bug was: the strip was a
 /// three-pixel bar drawn *under* a round knob, so anywhere a hand actually went
@@ -296,6 +299,22 @@ pub async fn a_knobs_range_is_edited_on_a_ring_around_it(
         "the range ring is an ellipse: {} wide by {} tall",
         ring.width,
         ring.height
+    );
+
+    // **And it rings the dial rather than merely being round.** Square proves
+    // the shape and nothing about the size, which is how a ring sized off the
+    // dial's *asked-for* width passed this while being drawn far outside a dial
+    // that `max-width: 100%` had clamped. It should be the knob plus the reach
+    // either side, so anything near the dial's own size is right and twice it is
+    // not.
+    let dial = driver.find_one_by(MENU_TRIM_DIAL).await?.rect().await?;
+
+    ensure!(
+        ring.width >= dial.width && ring.width <= dial.width + 24.0,
+        "the range ring is {} wide around a dial that is {} -- it should ring the \
+         knob, not stand off it",
+        ring.width,
+        dial.width
     );
 
     driver.snapshot("midi-range-knob").await?;

@@ -121,30 +121,24 @@ range-span {
 // construction rather than by two lengths that have to be kept in step. See
 // `.rotary-dial`, which makes the same argument for itself.
 range-strip.round {
-    // **Square by the ratio, and drawn the way the dial draws its own arc.**
+    // **Inset against the dial, which is the box that is actually there.**
     //
-    // This is `.rotary-dial`'s argument applied to the thing that rings it: the
-    // width is stated and the height is taken from the ratio, so the box cannot
-    // be anything but square and the circle cannot be anything but a circle.
+    // Sized off `--rotary-size` once, and that is the size the dial *asks* for
+    // rather than the one it gets: `.rotary-dial` carries `max-width: 100%`, so
+    // in a box too narrow for the knob the dial is clamped and the ring was not
+    // -- a ring drawn well outside the knob it rings, which is what a knob on a
+    // surface does.
     //
-    // Four insets were tried and are not enough. The base rule above gives every
-    // strip a height, being a thin bar; a box with `top`, `bottom` *and* a height
-    // is over-constrained, so the height wins and `bottom` is thrown away -- and
-    // what that draws is a three-pixel sliver as wide as the dial, sitting above
-    // it, which `border-radius: 50%` turns into an ellipse. The shape this rule
-    // exists to prevent, reached from the other side.
-    //
-    // Sized off `--rotary-size`, which is the one number the whole knob is drawn
-    // from, so the ring grows with the dial rather than being kept in step with
-    // it by hand.
-    top: 50%;
-    left: 50%;
-    right: auto;
-    bottom: auto;
-    width: calc(var(--rotary-size) + #{$range-strip-reach * 2});
+    // The dial is square by its own `aspect-ratio`, so insetting against it is
+    // square by construction and follows the clamp for free.
+    inset: -$range-strip-reach;
+
+    // **Load-bearing.** The base rule above gives every strip a height, being a
+    // thin bar, and a box with `top`, `bottom` *and* a height is
+    // over-constrained -- the height wins, `bottom` is thrown away, and what is
+    // drawn is a three-pixel sliver as wide as the dial sitting above it, which
+    // `border-radius: 50%` turns into an ellipse.
     height: auto;
-    aspect-ratio: 1;
-    transform: translate(-50%, -50%);
 
     border-radius: 50%;
     background: none;
