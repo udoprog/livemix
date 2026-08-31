@@ -536,12 +536,9 @@ impl Component for LineMeter {
                     false => level,
                 };
 
-                let level = ctx
-                    .props()
-                    .with
-                    .iter()
-                    .map(|source| source.target())
-                    .fold(level, |loudest, target| {
+                let level = ctx.props().with.iter().map(|source| source.target()).fold(
+                    level,
+                    |loudest, target| {
                         let levels = self.core.levels(target);
 
                         let level = match midi {
@@ -550,7 +547,8 @@ impl Component for LineMeter {
                         };
 
                         loudest.max(level)
-                    });
+                    },
+                );
 
                 self.core.advance(target, level, midi)
             }

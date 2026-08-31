@@ -831,7 +831,11 @@ const MIDI_HIT: &str = "[data-test='midi-row'] [data-test='midi-hit'] line-meter
 
 /// How much of its travel that meter is filling, as the percentage it publishes.
 async fn hit_level(driver: &TestDriver) -> Result<i32> {
-    let level = driver.find_one_by(MIDI_HIT).await?.attr("data-level").await?;
+    let level = driver
+        .find_one_by(MIDI_HIT)
+        .await?
+        .attr("data-level")
+        .await?;
     Ok(level.parse()?)
 }
 
