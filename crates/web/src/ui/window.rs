@@ -837,13 +837,12 @@ impl DockSide {
     }
 }
 
-impl From<DockSide> for yew::virtual_dom::Key {
-    #[inline]
-    fn from(side: DockSide) -> Self {
-        match side {
-            DockSide::Left => Self::from("left"),
-            DockSide::Center => Self::from("center"),
-            DockSide::Right => Self::from("right"),
+impl fmt::Display for DockSide {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DockSide::Left => write!(f, "left"),
+            DockSide::Center => write!(f, "center"),
+            DockSide::Right => write!(f, "right"),
         }
     }
 }
@@ -3177,13 +3176,13 @@ impl WindowManager {
 
     /// The window's own menu, put up by a right-click on its titlebar or on a
     /// tab naming it.
-    fn window_menu(&self, ctx: &Context<Self>) -> Html {
+    fn window_menu(&self, ctx: &Context<Self>) -> Option<Html> {
         let Some((id, at)) = self.window_menu else {
-            return Html::default();
+            return None;
         };
 
         let Some(kind) = self.kind(id) else {
-            return Html::default();
+            return None;
         };
 
         let link = ctx.link();
@@ -3261,8 +3260,9 @@ impl WindowManager {
             )
         });
 
-        html! {
+        Some(html! {
             <ContextMenu
+                key="context-menu"
                 icon={kind.icon()}
                 prompt={self.window_title(kind)}
                 at={at}
@@ -3279,7 +3279,7 @@ impl WindowManager {
                     {close}
                 </menu-group>
             </ContextMenu>
-        }
+        })
     }
 
     /// Measure the workspace a drag is about to be aimed around; see
@@ -5895,6 +5895,7 @@ impl Component for WindowManager {
         let catcher = if self.drag.is_some() {
             Some(html! {
                 <div
+                    key="drag-catcher"
                     class="window-drag-catcher"
                     onmousemove={ctx.link().callback(Msg::DragMove)}
                     onmouseup={ctx.link().callback(|_| Msg::DragEnd(true))}
@@ -5909,6 +5910,7 @@ impl Component for WindowManager {
 
             Some(html! {
                 <div
+                    key="drag-catcher"
                     class={classes!("window-drag-catcher", format!("window-resizing-{edge}"))}
                     onmousemove={ctx.link().callback(Msg::ResizeMove)}
                     onmouseup={ctx.link().callback(|_| Msg::ResizeEnd)}
@@ -5918,6 +5920,7 @@ impl Component for WindowManager {
         } else if self.dock_resize.is_some() {
             Some(html! {
                 <div
+                    key="drag-catcher"
                     class="window-drag-catcher window-resizing-west"
                     onmousemove={ctx.link().callback(Msg::DockResizeMove)}
                     onmouseup={ctx.link().callback(|_| Msg::DockResizeEnd)}
@@ -5928,6 +5931,7 @@ impl Component for WindowManager {
             self.stack_resize.map(|_| {
                 html! {
                     <div
+                        key="drag-catcher"
                         class="window-drag-catcher window-resizing-south"
                         onmousemove={ctx.link().callback(Msg::StackResizeMove)}
                         onmouseup={ctx.link().callback(|_| Msg::StackResizeEnd)}
@@ -6060,7 +6064,7 @@ impl Component for WindowManager {
 
             (occupied || targeted || reserved).then(|| {
                 html! {
-                    <div key={side} class={classes!("window-dock", side.class())} style={style}>
+                    <div key={format!("dock-{side}")} class={classes!("window-dock", side.class())} style={style}>
                         { for nodes }
                     </div>
                 }
@@ -6075,6 +6079,7 @@ impl Component for WindowManager {
             present.then(|| {
                 html! {
                     <div
+                        key={format!("seam-{side}")}
                         class={classes!(
                             "window-dock-seam",
                             side.seam_class(),
@@ -6108,6 +6113,7 @@ impl Component for WindowManager {
             .map(|(drag, kind)| {
                 html! {
                     <div
+                        key="ghost"
                         class="window-ghost"
                         style={format!("left: {}px; top: {}px;", drag.x, drag.y)}
                     >

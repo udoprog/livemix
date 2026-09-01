@@ -1818,6 +1818,7 @@ impl Component for App {
                     <ContextProvider<L10n> context={self.l10n.clone()}>
                         <section class="container">
                             <Toolbar
+                                key="toolbar"
                                 connected={self.open}
                                 format={self.service.handle().format()}
                                 {ready}
@@ -1830,8 +1831,10 @@ impl Component for App {
                                 session={self.session}
                                 onsetsession={self.onjoinsession.clone()}
                             />
+
                             if ready || self.ever_ready {
                                 <WindowManager
+                                    key="window-manager"
                                     meters={self.meters}
                                     analyzer={self.analyzer}
                                     graph={self.graph}
@@ -1844,14 +1847,17 @@ impl Component for App {
                                     onwebsocketerror={self.onwebsocketerror.clone()}
                                 />
                             } else {
-                                <div class="workspace-loading">
+                                <div key="workspace-loading" class="workspace-loading">
                                     <span class="icon arrow-path" aria-hidden="true" />
                                     <span>{self.l10n.text("loading")}</span>
                                 </div>
                             }
-                            <ControlMenu />
+
+                            <ControlMenu key="control-menu" />
+
                             if ready || self.ever_ready {
                                 <Help
+                                    key="help"
                                     config={self.tutorial}
                                     asked={self.tutorial_asked}
                                     onclose={self.onclosetutorial.clone()}
