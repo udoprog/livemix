@@ -3375,7 +3375,19 @@ impl Global {
 
     /// How long the fade at one end of a part is. Only for a fade with nothing
     /// to cross into; a crossfade's length is the overlap.
-    pub(crate) fn fade_snippet(&self, snippet_id: SnippetId, part: usize, tail: bool, frames: u64) {
+    ///
+    /// **`send` is false while a drag is still moving**, matching
+    /// [`Self::resize_snippet`]: the model updates on every step for live
+    /// feedback, but the request -- and so the one undo step it becomes -- only
+    /// goes out once, on release.
+    pub(crate) fn fade_snippet(
+        &self,
+        snippet_id: SnippetId,
+        part: usize,
+        tail: bool,
+        frames: u64,
+        send: bool,
+    ) {
         self.edit_part(snippet_id, part, |held| {
             let frames = frames.min(held.len);
 
@@ -3392,19 +3404,22 @@ impl Global {
             true
         });
 
-        self.send(
-            Message::UpdatingMix,
-            api::FadeSnippetRequest {
-                snippet_id,
-                part: part as u32,
-                tail,
-                frames,
-            },
-        );
+        if send {
+            self.send(
+                Message::UpdatingMix,
+                api::FadeSnippetRequest {
+                    snippet_id,
+                    part: part as u32,
+                    tail,
+                    frames,
+                },
+            );
+        }
     }
 
-    /// Where one part sits inside its take, which is what lengthens a crossfade.
-    pub(crate) fn slide_part(&self, snippet_id: SnippetId, part: usize, start: u64) {
+    /// Where one part sits inside its take, which is what lengthens a
+    /// crossfade. See [`Self::fade_snippet`] for what `send` means.
+    pub(crate) fn slide_part(&self, snippet_id: SnippetId, part: usize, start: u64, send: bool) {
         if part == 0 {
             return;
         }
@@ -3433,14 +3448,16 @@ impl Global {
             true
         });
 
-        self.send(
-            Message::UpdatingMix,
-            api::SlidePartRequest {
-                snippet_id,
-                part: part as u32,
-                start,
-            },
-        );
+        if send {
+            self.send(
+                Message::UpdatingMix,
+                api::SlidePartRequest {
+                    snippet_id,
+                    part: part as u32,
+                    start,
+                },
+            );
+        }
     }
 
     /// One part of one take, edited in place and announced where the edit
