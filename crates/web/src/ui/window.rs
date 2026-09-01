@@ -837,6 +837,17 @@ impl DockSide {
     }
 }
 
+impl From<DockSide> for yew::virtual_dom::Key {
+    #[inline]
+    fn from(side: DockSide) -> Self {
+        match side {
+            DockSide::Left => Self::from("left"),
+            DockSide::Center => Self::from("center"),
+            DockSide::Right => Self::from("right"),
+        }
+    }
+}
+
 /// What the workspace itself is stored under. Each window is a key of its own
 /// beside this one; see [`api::window_key`].
 const LAYOUT_KEY: api::ConfigKey = api::ConfigField::Layout.key();
@@ -4117,7 +4128,7 @@ impl WindowManager {
 
         html! {
             <div
-                key={id.get() as u128}
+                key={id.get()}
                 data-window={self.window_key(kind)}
                 {class}
                 style={style}
@@ -6049,7 +6060,7 @@ impl Component for WindowManager {
 
             (occupied || targeted || reserved).then(|| {
                 html! {
-                    <div class={classes!("window-dock", side.class())} style={style}>
+                    <div key={side} class={classes!("window-dock", side.class())} style={style}>
                         { for nodes }
                     </div>
                 }
@@ -6109,7 +6120,7 @@ impl Component for WindowManager {
         html! {
             <div class="workspace-row" ref={self.row_ref.clone()}>
                 { left }
-                <div class="workspace-center">
+                <div key="center" class="workspace-center">
                     { left_seam }
                     { center }
                     { right_seam }
