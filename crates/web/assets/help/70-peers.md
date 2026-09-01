@@ -3,40 +3,41 @@ title: Peers
 kind: reference
 version: 0.0.0
 
-Two livemix instances can be joined, so that one carries signal to the other. A
-joined machine shows up in the routing matrix as a device with ports on it, and
-is wired like anything else.
+Two copies of livemix on the same network can be joined together, so that one
+carries signal to the other - MIDI, and audio too under the right conditions.
+Once joined, the other machine simply shows up in your routing matrix as a
+device with ports on it, wired exactly like anything else.
 
 ## Making one
 
-A link is set up from **one** side. On the machine to be reached, open
-**Settings**, then **Network**, and copy its key. On this one, add a peer: its
-address, that key, and optionally a name for it here.
+A link is set up from **one** side only. On the machine you want to reach,
+open **Settings**, then **Network**, and copy its key. Back on this machine,
+add a peer: its address, that key, and optionally a name to call it here.
 
-The address is host and port, the same thing that machine's **Address** page is
-about. Set a fixed port there first. A port livemix was given by the operating
-system is a different number every time it starts, so a peer written against one
-breaks on the next restart.
+The address is a host and a port, the same thing that other machine's
+**Address** page is about. Set a fixed port there first - a port livemix was
+handed by the operating system is a different number every time it starts, so
+a peer written against one breaks on the very next restart.
 
-Once the link is up, both ends are equal. The only difference is that the side
-that dialled is the side that retries.
+Once the link is up, both ends are equal. The only difference between them is
+that the side that dialled is the side that keeps retrying if it drops.
 
-## What the key is, and is not
+## What the key is for, and what it is not
 
-The key stops the wrong mixer joining by accident, and stops a stray process on
-the network feeding this one signal.
+The key exists to stop the wrong mixer joining by accident, and to stop a
+stray process on the network from feeding this one signal it never asked for.
 
 It does **not** make the link private. It travels in the clear, and so does
-everything after it, so anything watching the network can read what crosses a
-link. livemix is built for a local network that is already trusted, such as a
-stage, a studio or a rack, and not for the open internet.
+everything sent after it, so anything watching the network can read what
+crosses a link. livemix is built for a local network that is already
+trusted - a stage, a studio, a rack - and not for the open internet.
 
 Each machine has one key, generated the first time livemix runs. Give it to
-whoever is joining and keep it off anything public.
+whoever is joining, and keep it off anything public.
 
 ## What a link says about itself
 
-Everywhere a peer is named, it says where it stands in the same four words:
+Everywhere a peer is named, it says where it stands in one of four words:
 
 - **Connecting.** Trying, and it may yet work.
 - **Connected.** Up, and both ends agree what they speak.
@@ -71,6 +72,7 @@ easier to act on than a port that is drawn and sounds wrong.
 
 The wire is stored as a rule, like every other patch, so it comes back when the
 peer does and survives a restart of either machine.
+
 
 ## Audio, and what a link cannot fix
 

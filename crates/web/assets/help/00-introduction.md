@@ -3,45 +3,51 @@ title: Welcome to livemix
 kind: tutorial
 version: 0.0.0
 
-livemix is a mixing desk for PipeWire, the sound system the desktop already
-uses. Audio arrives from applications and devices, passes through the desk, and
-goes back out.
+livemix is a mixing desk. It sits inside PipeWire, the sound system your
+desktop already runs, and gives you real faders, buses and effects for
+everything that plays through it.
 
-![The four channels, the main bus, and the output they leave by](signal-path.svg)
+![The four channels, the main bus, and the output they leave
+by](signal-path.svg)
 
-A desk is made of three things, and a new one has all three already:
+Every desk, including the one already open behind this page, is built from three
+things:
 
-- A **channel** is where sound arrives. There are four to start with, `Ch 1` to
-  `Ch 4`, each with a colour, a fader, a mute and a solo.
-- A **bus** adds channels together into one mix. Every channel already feeds the
-  bus called `main`.
-- An **output** is where a finished mix leaves. `main out` is the one the rest
-  of the machine can hear.
+- A **channel** is where sound comes in. There are four to start with, named `Ch
+  1` to `Ch 4`, each with its own colour, fader, mute and solo.
+- A **bus** sums channels together into a mix. All four channels already feed
+  the one bus, called `main`.
+- An **output** is where a complete mix leaves the deck. `main out` is the one
+  everything else on the machine can hear.
 
-## Connect something
+Sound flows one way through that: in on a channel, through the bus, out. Most
+of what livemix does is a variation on that same idea.
 
-Nothing is wired to the outside world yet. Open the **Graph** window from the
-toolbar. Sources are listed down the left and destinations across the top, and
-pressing the cell where two meet connects them. Anything playing on this machine
-can be patched into a channel there.
+## Plug something in
 
-## Change the desk
+Nothing is connected to anything yet. To change that, open **Routing** from the
+toolbar. Everything currently playing on this machine is listed down the left,
+and the four channels are listed across the top. Press the square where a source
+and a channel meet, and that source starts arriving on that channel.
+
+## Make changes to the desk itself
 
 Press the pencil on the mixer's titlebar to unlock it. Unlocked, channels, buses
-and DCAs can be added, renamed, and shown or hidden. Lock it again during a mix,
-when only the faders matter.
+and DCAs can be edited. Lock it again once you are happy, so an accidental press
+cannot reshape a mix in progress.
 
-The three-dot **menu** button on a strip holds what that strip *is*, as opposed
-to how it is being mixed: its name, its colours, where it sends, what feeds it,
-and where its meter reads from.
+Each strip also has a small menu marked with an ellipsis. That is where its
+name, its colours, what it sends to, and where its meter reads from all live -
+what a strip *is*, kept apart from how it is being mixed right now.
 
 ## Where to go next
 
-- The **toolbar** opens every window livemix has.
+- [Concepts](concepts) puts a name to everything above, and to the rest of
+  what a desk can do.
 - **Settings** covers meters, solo, the graph clock and the address livemix
   listens on.
-- **Tracks** records any point on any strip and plays it back in at the same
-  point.
+- [Tracks](tracks) records anything passing through a channel and plays it
+  back in at the same point.
 
-Closing the browser changes nothing. The desk lives in the server, and this page
-is a window onto it.
+Closing this browser tab changes nothing. The desk lives on the machine
+running livemix, and this page is only a window looking at it.

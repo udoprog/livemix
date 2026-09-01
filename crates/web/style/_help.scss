@@ -190,6 +190,8 @@ help-rail {
 }
 
 help-body {
+    font-size: $font-size;
+
     display: block;
     flex: 1 1 auto;
     min-width: 0;
@@ -199,23 +201,22 @@ help-body {
 
     padding-right: $padding;
 
-    > * + * {
-        margin-top: $padding;
-    }
-
     h1,
     h2,
     h3,
     h4 {
-        margin: 0;
+        font-size: 1.25em;
         color: $heading-color;
+        margin-top: $padding-xl;
+        margin-bottom: $padding-xl;
     }
 
-    * + h1,
-    * + h2,
-    * + h3,
-    * + h4 {
-        margin-top: $padding-xl;
+    ul {
+        list-style: disc;
+    }
+
+    ol {
+        list-style: decimal;
     }
 
     ul,
@@ -236,12 +237,24 @@ help-body {
         }
     }
 
+    p {
+        margin-top: $padding;
+        margin-bottom: $padding;
+    }
+
+    strong {
+        font-weight: bold;
+    }
+
+    em {
+        font-style: italic;
+    }
+
     code {
         padding: 0 $padding-xs;
         border-radius: $border-radius-sm;
         background: $sunken-color;
         font-family: $monospace-font;
-        font-size: $font-size-sm;
     }
 
     pre {
