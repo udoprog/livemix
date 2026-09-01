@@ -1,4 +1,4 @@
-//! DCAs: which fader is riding this strip, and which strips a fader is riding.
+//! DCAs: which fader this strip is connected to, and which strips a fader connects to.
 
 use api::{DcaId, DcaTarget};
 use yew::prelude::*;
@@ -120,12 +120,12 @@ impl Component for Dcas {
 
 /// The strip a [`DcaTarget`] names, as a DCA's own edit page lists it.
 #[derive(Properties, PartialEq)]
-pub(crate) struct RidesProps {
+pub(crate) struct ConnectProps {
     pub(crate) dca_id: DcaId,
 }
 
 #[function_component]
-pub(crate) fn DcaRides(props: &RidesProps) -> Html {
+pub(crate) fn DcaConnect(props: &ConnectProps) -> Html {
     let global = use_context::<Global>().expect("missing global");
 
     use_changes(|on| global.on_dcas(on));
@@ -142,8 +142,8 @@ pub(crate) fn DcaRides(props: &RidesProps) -> Html {
 
     if dca.targets.is_empty() {
         return html! {
-            <p class="form-hint" data-test="dca-rides-none">
-                {l10n.text("dca-rides-none")}
+            <p class="form-hint" data-test="dca-connect-none">
+                {l10n.text("dca-connect-none")}
             </p>
         };
     }
@@ -172,7 +172,7 @@ pub(crate) fn DcaRides(props: &RidesProps) -> Html {
         html! {
             <section
                 class="assign-row clickable"
-                data-test="dca-ride"
+                data-test="dca-connect-item"
                 title={l10n.msg("dca-unassign", &args([("name", name.as_str())]))}
                 {onclick}
             >
@@ -185,7 +185,7 @@ pub(crate) fn DcaRides(props: &RidesProps) -> Html {
     });
 
     html! {
-        <dca-assign class="assign-list" data-test="dca-rides">
+        <dca-assign class="assign-list" data-test="dca-connect">
             <div class="assign-rows">
                 { for rows }
             </div>

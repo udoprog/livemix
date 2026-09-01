@@ -481,10 +481,7 @@ impl Look {
                     record: (!midi).then_some(port.record),
                     receives: Some(matches!(direction, Direction::Output)),
                     sends: Some(matches!(direction, Direction::Input)),
-                    linked: match direction {
-                        Direction::Input => ridden(DcaTarget::Port { id: port_id }),
-                        Direction::Output => None,
-                    },
+                    linked: ridden(DcaTarget::Port { id: port_id }),
                     shown: None,
                     removable: false,
                     reorder: None,
@@ -1660,13 +1657,13 @@ impl Component for Strip {
 
         let receives = look.receives.map(|enabled| {
             let title = self.l10n.text(match (target, enabled) {
-                (StripTarget::Dca(_), _) => "strip-rides-show",
+                (StripTarget::Dca(_), _) => "strip-connect-show",
                 (_, true) => "strip-receives-show",
                 (_, false) => "strip-receives-none",
             });
 
             let name = self.l10n.text(match target {
-                StripTarget::Dca(_) => "strip-rides-name",
+                StripTarget::Dca(_) => "strip-connect-name",
                 _ => "strip-receives-name",
             });
 

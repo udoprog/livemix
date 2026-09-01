@@ -838,6 +838,72 @@ pub async fn a_routes_mixer_is_one_run_and_nothing_else(
     Ok(())
 }
 
+/// **A DCA's own strip stands at the head of what it connects to, so the
+/// column is never narrower than a strip even when nothing is connected yet —
+/// and an output port or a bus can be connected exactly as a port can.**
+#[tracing::instrument(skip_all)]
+pub async fn a_dcas_connect_view_pins_itself_and_reaches_outputs_and_buses(
+    driver: &mut TestDriver,
+    _: &mut Session,
+) -> Result<()> {
+    const DCA_MENU: &str = "strip[data-target-type='dca'] [data-test='strip-menu']";
+
+    const CONNECT_DCA: &str =
+        "//*[@data-window][.//*[@data-test='sends-title']]//strip[@data-target-type='dca']";
+    const CONNECT_BUS: &str =
+        "//*[@data-window][.//*[@data-test='sends-title']]//strip[@data-target-type='bus']";
+    const CONNECT_PORT: &str =
+        "//*[@data-window][.//*[@data-test='sends-title']]//strip[@data-target-type='port']";
+
+    driver.wait_page("page-mix").await?;
+
+    driver.find_one_by(EDIT).await?.click().await?;
+    driver.press_nth("[data-test='add-output']", 0).await?;
+    driver.wait_count("strip[data-target-type='port']", 1).await?;
+    driver.press_nth("[data-test='add-bus']", 0).await?;
+    driver.wait_count(BUS_STRIPS, 2).await?;
+    driver.press_nth("[data-test='add-dca']", 0).await?;
+    driver.wait_count("strip[data-target-type='dca']", 1).await?;
+    driver.find_one_by(EDIT).await?.click().await?;
+
+    driver.strip_menu(DCA_MENU, 0, "receives").await?;
+    driver.wait_count(SENDS_TITLE, 1).await?;
+
+    // Nothing is connected yet, and the pinned strip is there anyway.
+    driver.wait_count(By::XPath(CONNECT_DCA), 1).await?;
+    driver.wait_count(By::XPath(CONNECT_BUS), 0).await?;
+    driver.wait_count(By::XPath(CONNECT_PORT), 0).await?;
+
+    driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+
+    // Editing shows every bus, the pre-existing main one included.
+    driver.wait_count(By::XPath(CONNECT_BUS), 2).await?;
+    driver.wait_count(By::XPath(CONNECT_PORT), 1).await?;
+
+    // Index 1: the main bus is first, the one just added is second.
+    driver
+        .press_nth(
+            By::XPath(&format!("{CONNECT_BUS}//*[@data-test='strip-link']")),
+            1,
+        )
+        .await?;
+
+    driver
+        .find_one_by_xpath(&format!("{CONNECT_PORT}//*[@data-test='strip-link']"))
+        .await?
+        .click()
+        .await?;
+
+    driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
+
+    // Locked again, and both connections survived leaving editing.
+    driver.wait_count(By::XPath(CONNECT_DCA), 1).await?;
+    driver.wait_count(By::XPath(CONNECT_BUS), 1).await?;
+    driver.wait_count(By::XPath(CONNECT_PORT), 1).await?;
+
+    Ok(())
+}
+
 /// **Removing a strip is asked about, from inside the menu that armed it.**
 #[tracing::instrument(skip_all)]
 pub async fn removing_a_strip_is_asked_about_from_its_menu(

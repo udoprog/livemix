@@ -8,7 +8,7 @@ use yew::prelude::*;
 
 use crate::components::graph::{self, Endpoints, Linked};
 use crate::components::{
-    Channel, ChannelSelect, Choice, ColorInput, DcaRides, Dcas, KindSelect, MidiSelect,
+    Channel, ChannelSelect, Choice, ColorInput, DcaConnect, Dcas, KindSelect, MidiSelect,
     ProtocolSelect, SampleSource, TapSelect, choices, controllers, nodes,
 };
 use crate::l10n::{L10n, args};
@@ -813,7 +813,7 @@ impl Component for Config {
             }
         });
 
-        let rides_field = matches!(ctx.props().target, ConfigTarget::Dca(_)).then(|| {
+        let connect_field = matches!(ctx.props().target, ConfigTarget::Dca(_)).then(|| {
             let ConfigTarget::Dca(dca_id) = ctx.props().target else {
                 return Html::default();
             };
@@ -821,10 +821,10 @@ impl Component for Config {
             html! {
                 <div class="form-field">
                     <label class="form-label">
-                        {self.l10n.text("config-dca-rides")}
-                        <Help text={self.l10n.text("config-dca-rides-hint")} />
+                        {self.l10n.text("config-dca-connect")}
+                        <Help text={self.l10n.text("config-dca-connect-hint")} />
                     </label>
-                    <DcaRides {dca_id} />
+                    <DcaConnect {dca_id} />
                 </div>
             }
         });
@@ -840,7 +840,7 @@ impl Component for Config {
                 {desktop_field}
                 {device_field}
                 {midi_field}
-                    {rides_field}
+                    {connect_field}
                 {dcas_field}
             </div>
         }

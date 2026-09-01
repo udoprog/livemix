@@ -223,7 +223,7 @@ mix-group-buses = Buses
 # for one thing, and the reader is left to work out that they are the same.
 mix-group-sends = What { $name } feeds
 mix-group-receives = What feeds { $name }
-mix-group-rides = What { $dca } rides
+mix-group-connect = What { $dca } connects to
 mix-name-hint = What this mixer is called, which is what tells one tab from another
 mix-name-reset = Give the name up, so the tab is called after nothing but its colour again
 mix-group-dcas = DCAs
@@ -265,7 +265,7 @@ mixers-add-action = Add a mixer
 # on the button that opened it; see `mix-group-sends`.
 window-mix-sends = Feeds: { $name }
 window-mix-receives = Fed by: { $name }
-window-mix-rides = Rides: { $name }
+window-mix-connect = Connect: { $name }
 
 ## Controller (controller.rs, control.rs, control_menu.rs)
 
@@ -483,20 +483,20 @@ strip-remove-cascade = Removing { $name } takes its routes and its plugin chain 
 # The two directions a strip is looked along, which is one question asked twice
 # and is therefore worded once: a mixer of what feeds this, and a mixer of what
 # this feeds. A DCA is neither fed nor feeding — what it has is the strips it
-# rides — so it says that in the same shape rather than being called a bus.
+# connects to — so it says that in the same shape rather than being called a bus.
 strip-receives-name = Fed by
 strip-sends-name = Feeds
-strip-rides-name = Rides
+strip-connect-name = Connect
 strip-receives-show = Open a mixer of what feeds this strip
 strip-sends-show = Open a mixer of what this strip feeds
-strip-rides-show = Open a mixer of the strips this DCA rides
+strip-connect-show = Open a mixer of the strips this DCA connects to
 # The same three where that side has nothing on it, drawn and not pressable so
 # that every strip is the same shape. What is on the far side there is the
 # graph, which the patchbay shows — said the same way round as the pair above,
 # so the two refusals read as one rule seen from either end.
 strip-receives-none = Nothing inside livemix feeds an input; what feeds this one is in the patchbay
 strip-sends-none = An output feeds nothing inside livemix; what this one feeds is in the patchbay
-strip-sends-none-dca = A DCA feeds nothing: what it has is the strips it rides
+strip-sends-none-dca = A DCA feeds nothing: what it has is the strips it connects to
 strip-fx = Plugin chain: { $count ->
         [one] { $count } enabled effect
        *[other] { $count } enabled effects
@@ -559,7 +559,7 @@ strip-unlink-hint = Stop feeding this into the bus
 ## DCAs (dcas.rs)
 
 dca-none = No DCAs yet. Unlock the mixer to add one.
-dca-rides-none = Riding nothing yet. Add this DCA from a port or a bus.
+dca-connect-none = Connected to nothing yet. Add this DCA from a port, an output or a bus.
 dca-unassign = Stop riding { $name }
 
 ## Rotary knobs (rotary.rs)
@@ -1066,8 +1066,8 @@ config-midi-off = Never
 config-midi-off-hint = Draw none, even on a MIDI channel. The strip keeps everything else it has; what goes is the band.
 config-dcas = DCAs
 config-dcas-hint = Click a DCA to put this strip under it or take it back out. A DCA leaves this fader where it is and scales what passes it, and its mute and solo become this strip's.
-config-dca-rides = Riding
-config-dca-rides-hint = The strips this DCA is riding. Click one to take it back out; adding one is done from that strip's own settings.
+config-dca-connect = Connected
+config-dca-connect-hint = The strips this DCA is connected to. Click one to take it back out; adding one is done from that strip's own settings.
 # The pair the strip's own menu carries, asked of whatever the edit window is
 # aimed at: one question per axis of the matrix.
 config-routes-in-hint = See what feeds this { $noun }

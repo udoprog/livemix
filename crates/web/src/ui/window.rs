@@ -4247,7 +4247,7 @@ impl WindowManager {
                     Feeding::Dca(dca_id) => {
                         let dcas = self.global.dcas().borrow();
                         dcas.get(&dca_id)
-                            .map(|dca| (dca.name.clone(), "window-mix-rides"))
+                            .map(|dca| (dca.name.clone(), "window-mix-connect"))
                     }
                     Feeding::Routes(strip, flow) => {
                         let name = match strip {
