@@ -104,6 +104,7 @@ e2e::harness! {
         hiding_a_strip_shows_on_the_controller_that_asked,
         removing_a_strip_is_asked_about_from_its_menu,
         a_routes_mixer_is_one_run_and_nothing_else,
+        a_dcas_connect_view_pins_itself_and_reaches_outputs_and_buses,
         a_strips_menu_opens_its_own_rules,
         a_tab_row_is_part_of_the_titlebar,
         a_fader_reads_out_its_position_and_its_peak,

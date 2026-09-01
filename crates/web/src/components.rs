@@ -108,7 +108,7 @@ mod plugins;
 pub(crate) use self::plugins::{Plugins, PluginsMode};
 
 mod dcas;
-pub(crate) use self::dcas::{DcaRides, Dcas};
+pub(crate) use self::dcas::{DcaConnect, Dcas};
 
 mod rules;
 pub(crate) use self::rules::Rules;

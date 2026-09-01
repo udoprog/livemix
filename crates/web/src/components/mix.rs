@@ -231,9 +231,9 @@ impl Component for Mix {
 
                         Some((
                             self.l10n
-                                .msg("mix-group-rides", &args([("dca", dca.name.as_str())])),
+                                .msg("mix-group-connect", &args([("dca", dca.name.as_str())])),
                             Group::Dcas.icon(),
-                            self.ride_strips(ctx, dca),
+                            self.connect_strips(ctx, dca),
                         ))
                     }
                     Feeding::Routes(key, flow) => {
@@ -638,24 +638,47 @@ impl Mix {
         of_direction.into_iter().map(|(_, id)| id).collect()
     }
 
-    /// The strips one DCA is riding, drawn where the input strips would be.
-    fn ride_strips(&self, ctx: &Context<Self>, dca: &crate::state::Dca) -> Vec<Html> {
+    /// The DCA's own strip, pinned to the left as a bus's or a port's own is,
+    /// followed by the strips it connects to.
+    fn connect_strips(&self, ctx: &Context<Self>, dca: &crate::state::Dca) -> Vec<Html> {
         let editing = self.view.editing(ctx.props().view);
         let ports = self.global.ports().borrow();
         let owned = controllers::owned_ports(&self.global);
 
-        let mut ridden = ports
+        let mut connected = ports
             .values()
-            .filter(|p| p.direction == Direction::Input && !owned.contains(&p.id))
+            .filter(|p| !owned.contains(&p.id))
             .filter(|p| editing || dca.targets.contains(&api::DcaTarget::Port { id: p.id }))
+            .map(|p| (p.direction, p.order, p.id))
             .collect::<Vec<_>>();
 
-        ridden.sort_by_key(|p| (p.order, p.id));
+        connected.sort();
 
-        ridden
-            .into_iter()
-            .map(|p| self.strip(ctx, StripTarget::Port(Direction::Input, p.id)))
-            .collect()
+        let buses = self.global.buses().borrow();
+
+        let mut linked_buses = buses
+            .values()
+            .filter(|b| editing || dca.targets.contains(&api::DcaTarget::Bus { id: b.id }))
+            .map(|b| (b.order, b.id))
+            .collect::<Vec<_>>();
+
+        linked_buses.sort();
+
+        let mut out = vec![self.strip(ctx, StripTarget::Dca(dca.id))];
+
+        out.extend(
+            connected
+                .into_iter()
+                .map(|(direction, _, id)| self.strip(ctx, StripTarget::Port(direction, id))),
+        );
+
+        out.extend(
+            linked_buses
+                .into_iter()
+                .map(|(_, id)| self.strip(ctx, StripTarget::Bus(id))),
+        );
+
+        out
     }
 
     /// What this view shows, offered only while the surface is unlocked.
