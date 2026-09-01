@@ -9,7 +9,7 @@ use web_sys::{HtmlInputElement, ScrollIntoViewOptions, ScrollLogicalPosition};
 use yew::prelude::*;
 
 use crate::help::{self, Page};
-use crate::l10n::{L10n, args};
+use crate::l10n::L10n;
 use crate::state::Global;
 use crate::ui::{PortalHost, markdown};
 
@@ -175,19 +175,7 @@ pub(crate) fn Help(props: &Props) -> Html {
 
         let at = (*hit).min(hits.len().saturating_sub(1));
 
-        let reading = if hits.is_empty() {
-            query
-                .trim()
-                .is_empty()
-                .then(String::new)
-                .unwrap_or_else(|| {
-                    l10n.msg("help-search-none", &args([("query", query.to_string())]))
-                        .to_string()
-                })
-        } else {
-            format!("{}/{}", at + 1, hits.len())
-        };
-
+        let reading = (!hits.is_empty()).then(|| format!("{}/{}", at + 1, hits.len()));
         let empty = query.trim().is_empty();
 
         let onclear = {
@@ -227,30 +215,30 @@ pub(crate) fn Help(props: &Props) -> Html {
                 </span>
 
                 <span class="columns">
-                    <span class="help-hits" data-test="help-hits">{reading}</span>
-
                     <span class="segmented">
-                    <button
-                        type="button"
-                        class={classes!("btn", hits.is_empty().then_some("disabled"))}
-                        data-test="help-previous"
-                        disabled={hits.is_empty()}
-                        onclick={jump(at.checked_sub(1).unwrap_or(hits.len().saturating_sub(1)))}
-                        title={l10n.text("help-previous")}
-                    >
-                        <span class="icon arrow-up" />
-                    </button>
+                        <span class="help-hits fill" data-test="help-hits">{reading}</span>
 
-                    <button
-                        type="button"
-                        class={classes!("btn", hits.is_empty().then_some("disabled"))}
-                        data-test="help-forward"
-                        disabled={hits.is_empty()}
-                        onclick={jump(if hits.is_empty() { 0 } else { (at + 1) % hits.len() })}
-                        title={l10n.text("help-forward")}
-                    >
-                        <span class="icon arrow-down" />
-                    </button>
+                        <button
+                            type="button"
+                            class={classes!("btn", hits.is_empty().then_some("disabled"))}
+                            data-test="help-previous"
+                            disabled={hits.is_empty()}
+                            onclick={jump(at.checked_sub(1).unwrap_or(hits.len().saturating_sub(1)))}
+                            title={l10n.text("help-previous")}
+                        >
+                            <span class="icon arrow-up" />
+                        </button>
+
+                        <button
+                            type="button"
+                            class={classes!("btn", hits.is_empty().then_some("disabled"))}
+                            data-test="help-forward"
+                            disabled={hits.is_empty()}
+                            onclick={jump(if hits.is_empty() { 0 } else { (at + 1) % hits.len() })}
+                            title={l10n.text("help-forward")}
+                        >
+                            <span class="icon arrow-down" />
+                        </button>
                     </span>
                 </span>
             </help-search>

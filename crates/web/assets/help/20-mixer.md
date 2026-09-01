@@ -3,87 +3,94 @@ title: The mixer
 kind: reference
 version: 0.0.0
 
-## What a desk is made of
+The mixer window is the desk itself: one strip per channel, one strip per bus,
+side by side. A strip's fader, mute and solo work exactly the same whether the
+strip is a channel or a bus - a bus is mixed just like anything else feeding it.
 
-**Ports** are where audio enters and leaves livemix. An input port is fed by
-something else on the machine, an output port feeds something else. Each is mono
-or stereo, with a fader, a meter, an analyzer tap and a chain of effects.
-
-A port carries either **audio or MIDI**, chosen when it is made and fixed
+A strip carries either **audio or MIDI**, chosen when it is made and fixed
 afterwards. A MIDI strip has no fader, trim or effects, since none of those mean
-anything to a message. See [MIDI](midi).
+anything to a note or a controller message. See [MIDI](midi).
 
-**Buses** are mixes. Everything feeding a bus is added together at the bus's own
-channel width, run through one master strip, and handed to each destination. A
-bus is a mix rather than a grid of crosspoints: everything feeding it is summed
-once.
+## Sending a channel to more than one place
 
-A **send** is one source feeding one bus, at its own level. A **bus output**
-delivers the finished bus to a port. Both carry a channel map, so a mono source
-can be placed in a stereo bus, or a stereo bus folded down to a mono output.
+Every channel starts by feeding one bus, called `main`. A **send** is what
+carries a channel to a bus, and a channel can send to several buses at once,
+each at its own level - the ordinary way to build a separate monitor mix that
+does not have to match the main one.
 
-**DCAs** are faders that carry no signal, only the strips assigned to them. A
-DCA's gain multiplies theirs, its mute mutes them, and soloing it solos each of
-them. Nothing passes through a DCA, so it has no channel layout, meter or
-effects. Ganging faders is what it is for.
+A bus is itself just another strip: it adds together everything sent to it, runs
+the result through its own fader and chain, and hands it on to a **bus output**,
+which is where the finished mix actually leaves livemix. Both a send and a bus
+output carry a channel map, so a mono channel can land inside a stereo bus, or a
+stereo bus can be folded down to a mono output.
 
-**Graph links** are what livemix is connected to outside itself. See
-[Port matching](port-matching).
+## Try it
 
-**Plugins** are the effects in a chain, each sitting before or after the fader
-of the port or bus it belongs to. See [Effects](effects).
+This is livemix's own routing window, wired to a small desk that only exists on
+this page: three channels and two places to send them. Sources run down the
+side, destinations across the top, and pressing where they meet makes the
+connection.
 
-**Sessions** are saved views: which windows are open and which strips are on
-show. Everything else is shared by everyone connected, whichever session they
-look through.
-
-## Try the routing matrix
-
-This is livemix's own routing window, on a desk that only exists on this page:
-three channels and two outputs to send them to. Sources run down the side,
-destinations across the top, and a cell where they meet is one press.
-
-Nothing here reaches the mixer running on this machine, so press anything.
+Nothing here reaches the mixer actually running on this machine, so press
+anything you like.
 
 ```livemix
 routing
 ```
 
+## Grouping strips: DCAs
+
+A **DCA** is a fader that carries no signal of its own, only the strips assigned
+to it. Moving a DCA's fader moves theirs with it, muting it mutes them, and
+soloing it solos each of them. It has no meter and no chain of its own, because
+nothing actually passes through it - it exists purely to gang several faders
+under one control, such as "all the drums" at once.
+
 ## Solo
 
-Solo answers one question, which is where a signal can be heard. livemix answers
-it one of two ways, never both, and the choice is made once for the whole desk
+Solo answers one question: where can a signal be heard. livemix answers it one
+of two ways, never both at once, and the choice is made for the whole desk
 rather than per strip.
 
-Press solo on one of these channels and watch above them. While anything is
-soloed a **Clear solo** button sits in the toolbar and drops every solo at once.
-At any other time it is not drawn at all, so a solo left on is visible at a
-glance.
+Press solo on one of the channels below and watch what happens above them. While
+anything is soloed, a **Clear solo** button appears in the toolbar and drops
+every solo at once; the rest of the time it is not drawn at all, so a solo left
+on by accident is easy to spot.
 
 ```livemix
 solo
 ```
 
-**Cue** uses a separate cue bus. A soloed strip goes on feeding everything it
-normally feeds, and a copy is added to the cue. Every output port marked as a
-*monitor* then carries the cue instead of what is normally routed to it. The mix
-itself does not move.
+- **Cue** leaves the mix itself untouched. A soloed channel goes on feeding
+  everything it normally feeds, and a copy is added to a separate cue mix. Any
+  output port marked as a *monitor* carries that cue instead of its usual feed.
+- **In place** pulls down everything that is not soloed, inside the mix itself.
+  It suits a desk with one pair of speakers and nowhere to send a separate
+  monitor mix.
+- **Auto**, the default, picks cue where anything is marked as a monitor, and in
+  place otherwise.
 
-**In place** pulls down everything that is not soloed, in the mix itself. It
-suits a desk with one pair of speakers and nowhere to put a monitor.
+**Solo safe** is the one part of this that belongs to a single strip rather than
+the whole desk. It exempts that strip from an in-place solo, and puts it in the
+cue whenever anything is soloed - useful for something like a reverb return,
+since a channel heard without its reverb is not what that channel actually
+sounds like.
 
-**Auto**, the default, means cue where anything is marked as a monitor and in
-place otherwise.
+## Listening in at different points
 
-**Solo safe** is the one per-strip part of solo. It exempts a strip from an
-in-place solo and puts it in the cue whenever anything is soloed. A reverb
-return wants it, since a channel auditioned without its reverb is not what that
-channel sounds like.
+Every strip can be metered and analyzed at one of four points along its signal
+path: before anything happens to it, before the fader, after the fader, or after
+everything, effects included. The same choice decides where a soloed strip is
+picked up, so a solo taken before the fader is what a physical desk calls PFL,
+and one taken after is AFL.
 
-## Meters and taps
+## What else lives here
 
-Every strip can be metered and analyzed at one of four points along its chain:
-before everything, before the fader, after the fader, or after everything.
-
-The same choice decides where a soloed strip is tapped, so a pre-fader solo is
-PFL and a post-fader solo is AFL, as on a physical desk.
+- **Graph links** are what ties a channel to something outside livemix
+  entirely - a microphone, another application. See
+  [Port matching](port-matching).
+- **Plugins** are the effects sitting in a strip's chain. See
+  [Effects](effects).
+- **Sessions** save which windows are open and which strips are on show, and
+  nothing else - every other setting here is shared by everyone looking at this
+  desk.

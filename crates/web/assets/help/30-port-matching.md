@@ -3,111 +3,41 @@ title: Port matching
 kind: reference
 version: 0.0.0
 
-A graph link names *what to connect to*, and that name has to outlive the port
-it was written against. An interface unplugged and plugged back in is a new node
-with new identifiers, and a restarted application is a new node again. The only
-thing that survives is what an object says about itself: its PipeWire
-properties.
-
-A **rule** is a true-or-false expression over those properties, written in a
-small language:
+A wire from a channel to a microphone is not really a wire to that
+microphone - it is a wire to whatever answers to a description. That
+matters because the thing on the other end keeps changing identity: an
+interface unplugged and plugged back in is a new device as far as the
+system is concerned, and a restarted application is a new one too. The only
+part of it that stays the same is what it says about itself - its name, what
+kind of thing it is, and so on. PipeWire calls those **properties**, and a
+**rule** is how livemix is told which properties to look for:
 
 ```text
 node.name = "Firefox" and port.name ~ "^output_"
 ```
 
-A rule is matched against the properties of a port **and** of the node that owns
-it, together, so one rule can name both the application and the channel.
+A rule is checked against the properties of a port **and** of the node that
+owns it, together, so one rule can name both the application and the exact
+channel of it you want.
 
-## The graph on this page
+## See the properties for yourself
 
-Everything below is written against a made-up machine that only exists on this
-page: a built-in output, an audio interface, and two applications playing
-through it. These are the nodes the examples name, so anything here can be typed
-into the rule below it and seen to match.
-
-Open a node to see the properties it announced itself with. That is where every
-name a rule uses comes from.
+Everything below is written against a made-up machine that only exists on
+this page: a built-in output, an audio interface, and two applications
+playing through it. Open one to see the properties it announces itself
+with - that is where every name used in a rule comes from.
 
 ```livemix
 inspector
 ```
 
-## Try writing one
+## Reading the first example
 
-This is livemix's own rules window, on the desk above. **Add** a rule to a
-channel, write it, and watch what it matches on each keystroke. Nothing here
-touches the mixer running on this machine.
-
-```livemix
-rules
-```
-
-## Where the answer shows up
-
-A rule is not a setting that sits somewhere on its own. What it *is* is a link
-on the matrix, made when something the rule names appears and taken down when it
-goes. Below is the same made-up machine, wired to livemix's inputs, since a rule
-naming Firefox is a rule about something feeding livemix.
-
-Each device is a row, and the ticks along it are the links themselves. A rule
-makes those same ticks with nobody pressing them.
-
-Both sides collapse. A device is one row until it is opened into the ports it
-publishes, and one of livemix's strips is one column until it is opened into its
-channels. Press the name at the head of either to open it. A tick where two
-collapsed things meet wires them the obvious way: a stereo device into a stereo
-strip puts FL on the left and FR on the right, and either side on its own
-reaches the whole of the other. Open a side to be exact about it.
-
-```livemix
-routing
-```
-
-A **question mark** is a third answer, and the one worth knowing. It means
-something that is not livemix wired that pairing: a patchbay, `pw-link`, or a
-desktop putting a device back where it was. The signal really is travelling, but
-livemix will not restore it once that device goes, because nothing here asked
-for it. Press the question mark to write the rule that does. From then on the
-link is livemix's, and it comes back on its own.
-
-## Where a rule lives
-
-There is one rule per link, and a link is one channel of one livemix port. So a
-stereo port has two sets of rules, exactly as its two sides are two ports
-everywhere else. A press on the collapsed column writes one rule on each of
-them, and opening the column out is how they are read back and edited one at a
-time.
-
-They are written in the **rules window**, reached from the button in a links
-window's titlebar. Each rule is a line of text. Under it is the error, if the
-line does not parse, and under that the ports it matches right now, re-checked
-on every keystroke. A rule that lists nothing is not necessarily wrong, since
-naming a currently unplugged device is the whole point of writing one, but it is
-the fastest way to spot a typo in a pattern.
-
-A rule can be turned off without being unwritten. Removing it removes every link
-it made.
-
-The matrix still ticks one cell at a time. A press on an empty cell writes the
-rule that names exactly that port (`node.name = "..." and port.name = "..."`),
-and a press on a cell it wrote takes it away again. A cell reached by a
-*broader* rule is drawn differently and does not untick: what made that
-connection names other ports too, and quietly deleting or narrowing it is not
-something a checkbox should do. Pressing it opens the rules window instead.
-
-## What the matrix leaves out
-
-Two kinds of port are missing, and only two. livemix's own ports, since those
-are the strips being patched rather than something to patch them to. And ports
-carrying what a desk cannot take: a PipeWire graph holds video and control ports
-as well.
-
-**MIDI is carried**, since a keyboard or a control surface is exactly what the
-matrix exists to find. Everything else that is audio or MIDI appears, with all
-of its properties, whether or not they look useful.
-
-## Comparisons
+Take the rule from the top of this page apart: `node.name = "Firefox"` is
+true for a node whose name is exactly `Firefox`, and `port.name ~
+"^output_"` is true for a port whose name *contains* `output_` at the
+start. `and` joins them, so the whole thing reads as "Firefox, and one of
+its ports starting with output_".
 
 | Written | Matches when |
 | --- | --- |
@@ -119,31 +49,42 @@ of its properties, whether or not they look useful.
 | `key is unset` | the property is absent |
 
 `==` is accepted for `=`, and `is not set` for `is unset`. They are the same
-comparison, and the rule is written back in the first spelling.
+comparison, and a saved rule is always written back in the first spelling.
 
-## Combining
+## Try writing one
 
-`and`, `or` and `not`, in the usual precedence: `not` binds tightest, then
-`and`, then `or`. Parentheses group.
+**Add** a rule to a channel below, write it, and watch what it matches on
+each keystroke. Nothing here touches the mixer actually running on this
+machine.
+
+```livemix
+rules
+```
+
+## Combining more than one comparison
+
+`and`, `or` and `not` work the way they do everywhere else, with `not`
+binding tightest, then `and`, then `or`. Parentheses group:
 
 ```text
 node.name = "Firefox" and (port.name = "output_FL" or port.name = "output_FR")
 ```
 
 `&&`, `||` and `!` are accepted as `and`, `or` and `not`, and keywords may be
-written in any case (`AND` is `and`). A property that happens to be spelled like
-a keyword is written in quotes: `"is" = "1"`.
+written in any case (`AND` reads the same as `and`). A property that happens
+to be spelled like one of these words is written in quotes instead:
+`"is" = "1"`.
 
-Two constants: `true` matches everything and `false` matches nothing. They let a
-rule say either without a placeholder comparison.
+Two constants round this out: `true` matches everything and `false` matches
+nothing, which lets a rule say either without inventing a placeholder
+comparison. An empty rule is not the same as `false` - text with nothing in
+it does not parse at all, since a link with nothing said about it would
+otherwise match the entire graph.
 
-An empty rule is not one of them. Text with no rule in it does not parse, since
-a link with nothing said about it would match the entire graph.
+## When a property simply is not there
 
-## Absent properties
-
-A property that is not there is not an empty one, and every denial is exactly
-the negation of the thing it denies:
+A property that is missing is not the same as one that is empty, and every
+negative comparison is exactly the opposite of the positive one it denies:
 
 ```text
 media.class = ""        # false: there is no media.class to be empty
@@ -151,63 +92,123 @@ media.class != "Audio"  # true:  it is certainly not "Audio"
 media.class is set      # false
 ```
 
-That is what makes `not` distribute the way a reader expects, and it is why
-`is set` exists. A rule that means *has a class, and it is not Audio* says so:
+That is also why `is set` exists: a rule that means "has a class, and it is
+not Audio" has to say both halves, or the absent case slips through:
 
 ```text
 media.class is set and media.class != "Audio"
 ```
 
-## Strings
+## Writing text and names precisely
 
-Values are always quoted. Either `"` or `'` opens a string and they mean the
-same thing, so a value holding one kind of quote can be written with the other
-and nothing escaped:
+A value is always quoted, with either `"` or `'` - both mean the same thing,
+so a value holding one kind of quote can be written with the other and
+nothing needs escaping:
 
 ```text
 node.description = 'Bob"s microphone'
 ```
 
-The escapes are `\\`, `\"`, `\'`, `\n`, `\r`, `\t`, `\0`, and `\u{7f}` for a
-codepoint. Anything else after a backslash is an error rather than a literal
-backslash, so a Windows-style path or a regular expression full of `\d` is
-written with each backslash doubled.
+Where escaping is unavoidable, the choices are `\\`, `\"`, `\'`, `\n`, `\r`,
+`\t`, `\0`, and `\u{7f}` for a codepoint - anything else after a backslash is
+an error, so a Windows-style path or a regular expression full of `\d` needs
+every backslash doubled. A saved rule is always written back with double
+quotes, escaping only what has to be.
 
-A rule is always written back with double quotes, and only the characters that
-have to be escaped are.
+A property name can be written bare - a letter or `_`, followed by letters,
+digits, `_`, `.`, `-` or `:` - which covers every PipeWire key there is.
+Anything else, such as a name with a space in it, is written in quotes just
+like a value: `"weird key" = "1"`.
 
-## Property names
-
-A property is written bare when it reads as one word: a letter or `_` followed
-by letters, digits, `_`, `.`, `-` or `:`. That covers every PipeWire key.
-Anything else (a key with a space in it, or one spelled like a keyword) is
-written in quotes, exactly like a value:
-
-```text
-"weird key" = "1"
-```
-
-## Regular expressions
-
-Patterns are ordinary regular expressions, with two limits. The character
-classes are ASCII, so `\d`, `\w` and `\s` match what they match in English and
-`\p{...}` classes are unavailable. There are no backreferences and no lookaround
-either.
-
-A pattern is **unanchored**, so `port.name ~ "capture"` matches
-`capture_FL`. Use `^` and `$` for a whole-value match.
+Patterns are ordinary regular expressions, with two limits worth knowing:
+character classes are ASCII only, so `\d`, `\w` and `\s` match what they
+match in English and `\p{...}` is unavailable, and there are no
+backreferences or lookaround. A pattern is also **unanchored** by default -
+`port.name ~ "capture"` matches `capture_FL` - so use `^` and `$` for a
+whole-value match:
 
 ```text
 port.name ~ "^capture_(FL|FR)$"
 ```
 
-A pattern that is not a valid expression is reported as an error, rather than
-leaving a rule that quietly matches nothing.
+A pattern that fails to parse is reported as an error rather than silently
+matching nothing.
 
-## How a rule is written back
+## Where the answer shows up
 
-A saved rule is rewritten into one standard spelling, so what comes back is not
-always the text that was typed:
+A rule is not a setting sitting somewhere on its own - it *is* a link on the
+matrix, made the moment something it names appears and taken down the moment
+that thing goes. Below is the same made-up machine again, this time wired
+to livemix's own inputs, since a rule naming Firefox is really a rule about
+something feeding livemix.
+
+Each device is a row, and the ticks along it are the links themselves. A
+rule makes exactly those same ticks, with nobody having to press them.
+
+Both sides of the matrix can be collapsed or opened. A device is one row
+until it is opened into the ports it publishes, and a livemix strip is one
+column until it is opened into its own channels - press the name at the
+head of either to open it. A tick between two collapsed things wires them
+the obvious way: a stereo device into a stereo strip puts FL on the left and
+FR on the right, and either side left collapsed reaches the whole of the
+other. Open a side when you need to be exact about which channel goes
+where.
+
+```livemix
+routing
+```
+
+A **question mark** is worth knowing about: it is a third answer, meaning
+something *other than livemix* wired that pairing - a patchbay, `pw-link`,
+or the desktop putting a device back where it was. The signal really is
+travelling, but livemix will not bring it back once that device disappears,
+because nothing here ever asked for it. Press the question mark to write
+the rule that does, and from then on the link is livemix's own and returns
+by itself.
+
+## Where a rule actually lives
+
+There is one rule per link, and a link is one channel of one livemix port -
+so a stereo port carries two separate sets of rules, exactly as its two
+sides are two separate ports everywhere else. A press on a collapsed column
+writes one rule on each side at once; opening the column back out is how
+they are read back and edited individually.
+
+Rules are written in the **rules window**, reached from the button in a
+links window's titlebar. Each one is a single line of text, with the error
+shown underneath if it fails to parse, and the ports it currently matches
+shown under that, re-checked on every keystroke. A rule that lists nothing
+is not necessarily wrong - naming a device that happens to be unplugged
+right now is the whole point of writing one - but an empty match list is
+also the fastest way to notice a typo.
+
+A rule can be switched off without being deleted. Removing it outright takes
+every link it made down with it.
+
+The matrix itself still ticks one cell at a time: a press on an empty cell
+writes the rule that names exactly that one port, and a press on a cell it
+already wrote takes that rule away again. A cell reached by a *broader*
+rule - one naming more than just that port - is drawn differently and does
+not un-tick on a press, since narrowing or deleting somebody's wider rule is
+not something a single checkbox should quietly do. Pressing it opens the
+rules window instead, so the whole rule can be seen and changed on purpose.
+
+## What the matrix leaves out
+
+Only two kinds of port are missing from it. livemix's own ports are left
+out, since those are the strips being patched rather than something to
+patch them to. And ports carrying something a desk cannot use at all: a
+PipeWire graph also holds video and plain control ports, and those do not
+appear either.
+
+**MIDI is included**, since a keyboard or a control surface is exactly what
+this matrix exists to find. Every other audio or MIDI port appears, with
+all of its properties, whether or not they look useful for anything.
+
+## How a saved rule is written back
+
+A saved rule is rewritten into one standard spelling, so what comes back
+later is not always the exact text that was typed:
 
 | Typed | Written back |
 | --- | --- |
@@ -218,7 +219,8 @@ always the text that was typed:
 | `a = "1" && b = "2"` | `a = "1" and b = "2"` |
 | `a = 'say "hi"'` | `a = "say \"hi\""` |
 
-Redundant parentheses are dropped. The ones that change the reading stay:
+Parentheses that do not change the reading are dropped. The ones that do
+stay:
 
 ```text
 (a = "1" or b = "2") and c = "3"
@@ -226,17 +228,19 @@ Redundant parentheses are dropped. The ones that change the reading stay:
 
 ## Errors
 
-A rule that does not parse is marked underneath, at the part that is wrong:
+A rule that fails to parse is marked underneath, right at the part that is
+wrong:
 
 ```text
 node.name ~ "(unclosed"
             ^^^^^^^^^^^ invalid regular expression: unclosed group
 ```
 
-## Useful properties
+## Properties worth knowing
 
-PipeWire publishes far more than this, and `pw-dump` is how to see what a
-particular object actually carries. The ones worth naming in a rule are usually:
+PipeWire publishes far more than this, and `pw-dump` is how to see
+everything a particular object actually carries. The ones worth reaching
+for in an ordinary rule are usually:
 
 | Property | On | Example |
 | --- | --- | --- |
