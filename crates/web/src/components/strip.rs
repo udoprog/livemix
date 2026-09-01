@@ -1573,7 +1573,7 @@ impl Component for Strip {
 
         let config = MenuRow::new(
             "config",
-            "adjustments-vertical",
+            "cog-6-tooth",
             self.l10n.text("strip-config"),
             self.l10n.text("strip-config-name"),
             presses.config.clone(),
@@ -1669,7 +1669,7 @@ impl Component for Strip {
 
             MenuRow::new(
                 "receives",
-                "arrow-right-end-on-rectangle",
+                "adjustments-vertical",
                 title,
                 name,
                 presses.receives.clone(),
@@ -1687,7 +1687,7 @@ impl Component for Strip {
 
             MenuRow::new(
                 "sends",
-                "arrow-right-start-on-rectangle",
+                "adjustments-vertical",
                 title,
                 self.l10n.text("strip-sends-name"),
                 presses.sends.clone(),
