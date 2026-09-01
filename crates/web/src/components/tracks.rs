@@ -1553,7 +1553,8 @@ impl Component for Tracks {
                     let moved = (at - anchor) * self.span * self.rate();
                     let start = (seam.start as f64 + moved).max(0.0) as u64;
 
-                    self.global.slide_part(seam.snippet_id, seam.part, start);
+                    self.global
+                        .slide_part(seam.snippet_id, seam.part, start, false);
                     return true;
                 }
 
@@ -1581,8 +1582,13 @@ impl Component for Tracks {
 
                     let frames = (fading.frames as f64 + moved).max(0.0) as u64;
 
-                    self.global
-                        .fade_snippet(fading.snippet_id, fading.part, fading.tail, frames);
+                    self.global.fade_snippet(
+                        fading.snippet_id,
+                        fading.part,
+                        fading.tail,
+                        frames,
+                        false,
+                    );
 
                     return true;
                 }
@@ -1688,16 +1694,7 @@ impl Component for Tracks {
                 }
             }
             Msg::GrabSeam(snippet_id, part) => {
-                let start = self
-                    .global
-                    .tracks()
-                    .borrow()
-                    .values()
-                    .find_map(|t| t.snippets.get(&snippet_id))
-                    .and_then(|s| s.parts.get(part))
-                    .map(|p| p.start);
-
-                let Some(start) = start else {
+                let Some(start) = self.part_start(snippet_id, part) else {
                     return false;
                 };
 
@@ -1719,24 +1716,12 @@ impl Component for Tracks {
                 true
             }
             Msg::ResetFade(snippet_id, part, tail) => {
-                self.global.fade_snippet(snippet_id, part, tail, 0);
+                self.global.fade_snippet(snippet_id, part, tail, 0, true);
                 self.fade_menu = None;
                 true
             }
             Msg::GrabFade(snippet_id, part, tail) => {
-                let frames = self
-                    .global
-                    .tracks()
-                    .borrow()
-                    .values()
-                    .find_map(|t| t.snippets.get(&snippet_id))
-                    .and_then(|s| s.parts.get(part))
-                    .map(|p| match tail {
-                        true => p.fade_out,
-                        false => p.fade_in,
-                    });
-
-                let Some(frames) = frames else {
+                let Some(frames) = self.fade_of(snippet_id, part, tail) else {
                     return false;
                 };
 
@@ -1784,7 +1769,27 @@ impl Component for Tracks {
                 let pressed = self.pressed.take();
                 let band = self.band.take();
 
-                if self.seam.take().is_some() || self.fade.take().is_some() {
+                if let Some(seam) = self.seam.take() {
+                    if let Some(start) = self.part_start(seam.snippet_id, seam.part) {
+                        self.global
+                            .slide_part(seam.snippet_id, seam.part, start, true);
+                    }
+
+                    return true;
+                }
+
+                if let Some(fading) = self.fade.take() {
+                    if let Some(frames) = self.fade_of(fading.snippet_id, fading.part, fading.tail)
+                    {
+                        self.global.fade_snippet(
+                            fading.snippet_id,
+                            fading.part,
+                            fading.tail,
+                            frames,
+                            true,
+                        );
+                    }
+
                     return true;
                 }
 
@@ -2423,6 +2428,31 @@ impl Tracks {
             .values()
             .find_map(|t| t.snippets.get(&snippet_id))
             .map(|s| (s.at, s.offset(), s.len()))
+    }
+
+    /// A part's fade length at one end, read fresh off the model.
+    fn fade_of(&self, snippet_id: SnippetId, part: usize, tail: bool) -> Option<u64> {
+        self.global
+            .tracks()
+            .borrow()
+            .values()
+            .find_map(|t| t.snippets.get(&snippet_id))
+            .and_then(|s| s.parts.get(part))
+            .map(|p| match tail {
+                true => p.fade_out,
+                false => p.fade_in,
+            })
+    }
+
+    /// Where a part sits inside its take, read fresh off the model.
+    fn part_start(&self, snippet_id: SnippetId, part: usize) -> Option<u64> {
+        self.global
+            .tracks()
+            .borrow()
+            .values()
+            .find_map(|t| t.snippets.get(&snippet_id))
+            .and_then(|s| s.parts.get(part))
+            .map(|p| p.start)
     }
 
     /// How wide a lane's head is, drag included.
