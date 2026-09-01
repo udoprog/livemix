@@ -859,11 +859,15 @@ pub async fn a_dcas_connect_view_pins_itself_and_reaches_outputs_and_buses(
 
     driver.find_one_by(EDIT).await?.click().await?;
     driver.press_nth("[data-test='add-output']", 0).await?;
-    driver.wait_count("strip[data-target-type='port']", 1).await?;
+    driver
+        .wait_count("strip[data-target-type='port']", 1)
+        .await?;
     driver.press_nth("[data-test='add-bus']", 0).await?;
     driver.wait_count(BUS_STRIPS, 2).await?;
     driver.press_nth("[data-test='add-dca']", 0).await?;
-    driver.wait_count("strip[data-target-type='dca']", 1).await?;
+    driver
+        .wait_count("strip[data-target-type='dca']", 1)
+        .await?;
     driver.find_one_by(EDIT).await?.click().await?;
 
     driver.strip_menu(DCA_MENU, 0, "receives").await?;

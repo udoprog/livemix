@@ -557,19 +557,22 @@ $take-band: 10px;
         background: $link-color;
         opacity: 0.5;
         pointer-events: auto;
-        cursor: ew-resize;
+        cursor: col-resize;
 
         &:hover {
             opacity: 1;
         }
     }
 
+    // The grip sits at the boundary the fade is growing towards, not at the
+    // take's own edge, so it moves as the fade is dragged rather than sitting
+    // fixed at position 0/100%.
     &:not(.tracks-fade-tail) .tracks-fade-grip {
-        left: 0;
+        right: 0;
     }
 
     &.tracks-fade-tail .tracks-fade-grip {
-        right: 0;
+        left: 0;
     }
 
     &:hover .tracks-fade-grip {
