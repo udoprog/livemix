@@ -5044,7 +5044,7 @@ impl Dca {
             id,
             order,
             name,
-            Style::default(),
+            Style::seeded(id.get()),
             State::default(),
             BTreeSet::new(),
         )

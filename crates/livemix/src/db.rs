@@ -2927,6 +2927,20 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn a_new_dca_uses_a_seeded_default_colour() {
+        let shared = Shared::from_config(&Config::new()).unwrap();
+        let client = shared.notify_client();
+        let shared = client.shared();
+
+        shared.add_dca();
+
+        let dcas = shared.dcas();
+        let dcas = dcas.lock();
+        let dca = dcas.values().next().unwrap();
+        assert_ne!(dca.style.color, api::Color::EMPTY);
+    }
+
     /// A DCA ridden and then removed inside one batch leaves nothing behind.
     #[tokio::test]
     async fn an_assignment_whose_dca_went_away_is_not_written() -> Result<()> {
