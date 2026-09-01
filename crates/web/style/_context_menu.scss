@@ -214,12 +214,6 @@ menu-identity {
         padding: 0 $padding;
     }
 
-    &.armed {
-        border-radius: $border-radius;
-
-        @include ring($danger-color);
-    }
-
     // The first press is what the row is about and takes the room; the rest are
     // glyphs acting on it.
     > .menu-item {

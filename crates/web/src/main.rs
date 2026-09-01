@@ -2167,7 +2167,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         let words = made.words();
 
         html! {
-            <menu-identity class={armed.then_some("armed")}>
+            <menu-identity>
                 <button
                     type="button"
                     class="menu-item fill"

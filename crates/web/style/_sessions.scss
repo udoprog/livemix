@@ -103,6 +103,6 @@
 .session-identity {
     @include port-colour;
 
-    padding: 0 $padding-sm;
+    padding: $padding-xs $padding-sm;
     border-radius: $border-radius;
 }
