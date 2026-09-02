@@ -1267,28 +1267,38 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::HistoryChanged);
     }
 
-    /// Remember one step, and give up whatever was ahead.
-    pub(crate) fn remember(&self, step: Undo) {
-        {
+    /// Remember one step, and give up whatever was ahead. Returns the
+    /// background retirements a forgotten recording started, which every
+    /// caller but a test is free to drop: `blocking::spawn` runs them to
+    /// completion regardless of whether the handle is awaited.
+    pub(crate) fn remember(&self, step: Undo) -> Vec<tokio::task::JoinHandle<()>> {
+        let dropped = {
             let mut undo = self.inner.undo.lock();
 
             let at = undo.at;
             undo.steps.truncate(at);
             undo.steps.push(step);
 
-            if undo.steps.len() > UNDO_DEPTH {
-                let dropped = undo.steps.remove(0);
-                self.report_forgotten(&dropped);
-            }
-
+            let dropped = (undo.steps.len() > UNDO_DEPTH).then(|| undo.steps.remove(0));
             undo.at = undo.steps.len();
-        }
+            dropped
+        };
+
+        let handles = dropped
+            .as_ref()
+            .map(|dropped| self.report_forgotten(dropped))
+            .unwrap_or_default();
 
         self.mark_history_dirty();
+
+        handles
     }
 
-    /// **Name what a step falling out of the history takes with it.**
-    fn report_forgotten(&self, dropped: &Undo) {
+    /// **Retire what a step falling out of the history takes with it, right
+    /// now** rather than waiting on the next reap: once the step is gone, an
+    /// undo depth away is the only thing that would otherwise have found it
+    /// unnamed, and that is no longer a wait worth having.
+    fn report_forgotten(&self, dropped: &Undo) -> Vec<tokio::task::JoinHandle<()>> {
         fn walk(step: &Undo, out: &mut Vec<(SnippetId, RecordingId)>) {
             match step {
                 Undo::RestoreSnippet { snippet, .. } => {
@@ -1309,7 +1319,7 @@ impl<'a> SharedState<'a> {
         walk(dropped, &mut forgotten);
 
         if forgotten.is_empty() {
-            return;
+            return Vec::new();
         }
 
         let played = {
@@ -1322,20 +1332,82 @@ impl<'a> SharedState<'a> {
                 .collect::<HashSet<_>>()
         };
 
+        let files = self.track_files();
+
+        if files.is_unset() {
+            return Vec::new();
+        }
+
+        let mut handles = Vec::new();
+
         for (snippet_id, recording_id) in forgotten {
             if played.contains(&recording_id) {
                 continue;
             }
 
+            let Some(file) = self
+                .inner
+                .recordings
+                .lock()
+                .get(&recording_id)
+                .map(|recording| recording.file.clone())
+            else {
+                continue;
+            };
+
             tracing::warn!(
                 ?snippet_id,
                 ?recording_id,
+                file,
                 "The undo step that could have restored this take has fallen out \
-                 of the history, so nothing names its recording any more. The \
-                 audio is untouched; the next start will set it aside rather than \
-                 delete it, and it will be listed under removed takes."
+                 of the history, so nothing names its recording any more. \
+                 Retiring it now; it will be listed under removed takes."
             );
+
+            let files = files.clone();
+
+            handles.push(blocking::spawn("forget-take", move || {
+                let Some(stem) = file.strip_suffix(&format!(".{}", crate::tracks::file::WAV))
+                else {
+                    return;
+                };
+
+                let path = crate::tracks::file::wav_path(files.directory(), stem);
+
+                if let Err(error) = crate::tracks::retired::retire(
+                    files.storage(),
+                    files.directory(),
+                    &path,
+                    api::RetiredReason::Unnamed,
+                    api::RetiredPass::Forgotten,
+                ) {
+                    tracing::warn!(?error, file, "Could not set a forgotten recording aside");
+                    return;
+                }
+
+                let peaks = crate::tracks::file::peaks_path(files.directory(), stem);
+
+                if files.storage().open(&peaks).is_err() {
+                    return;
+                }
+
+                if let Err(error) = crate::tracks::retired::retire(
+                    files.storage(),
+                    files.directory(),
+                    &peaks,
+                    api::RetiredReason::Unnamed,
+                    api::RetiredPass::Forgotten,
+                ) {
+                    tracing::warn!(
+                        ?error,
+                        file,
+                        "Could not set a forgotten recording's peaks aside"
+                    );
+                }
+            }));
         }
+
+        handles
     }
 
     /// What a take is now, as the step that would put it back.

@@ -2214,15 +2214,18 @@ pub enum RetiredReason {
     Unnamed,
 }
 
-/// **Which pass set a take aside**, which is as diagnostic as the reason: the
-/// two run under quite different circumstances, and telling them apart is
-/// usually the whole of the answer.
+/// **What set a take aside**, which is as diagnostic as the reason: the three
+/// run under quite different circumstances, and telling them apart is usually
+/// the whole of the answer.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub enum RetiredPass {
     #[default]
     Startup,
     AfterRecording,
+    /// Retired the moment the undo step that named it fell out of the
+    /// history, rather than found unnamed by a later sweep.
+    Forgotten,
 }
 
 /// Ask for every take that has been set aside and not yet removed for good.

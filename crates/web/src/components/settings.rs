@@ -2212,6 +2212,7 @@ impl Settings {
                         {self.l10n.text(match take.pass {
                             api::RetiredPass::Startup => "retired-pass-startup",
                             api::RetiredPass::AfterRecording => "retired-pass-after-recording",
+                            api::RetiredPass::Forgotten => "retired-pass-forgotten",
                         })}
                     </span>
 

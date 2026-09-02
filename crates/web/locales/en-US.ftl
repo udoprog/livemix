@@ -1920,12 +1920,13 @@ window-close-others = Close the others
 
 retired-title = Removed takes
 retired-hint = Recordings livemix has set aside, and what set each one aside.
-retired-hint-detail = livemix never deletes a take's audio. When a pass finds a recording that nothing on any lane and no step of the edit history names any more, it moves the audio here and writes down what took it and when, so that a take going missing is something you can read about afterwards instead of something you have to make happen again. Nothing here is removed until you say so.
+retired-hint-detail = livemix never deletes a take's audio. When it finds a recording that nothing on any lane and no step of the edit history names any more, it moves the audio here and writes down what took it and when, so that a take going missing is something you can read about afterwards instead of something you have to make happen again. Nothing here is removed until you say so.
 retired-directory = Kept in
 retired-none = Nothing has been set aside.
 retired-reason-unnamed = Nothing named it
 retired-pass-startup = At startup
 retired-pass-after-recording = After recording
+retired-pass-forgotten = Too old to undo
 retired-when-unknown = Unknown
 retired-remove-action = Remove from disk
 retired-remove-prompt = Remove `{ $name }` from disk?

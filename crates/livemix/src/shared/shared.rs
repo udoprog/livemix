@@ -1645,6 +1645,68 @@ mod tests {
         );
     }
 
+    /// **A take is retired the moment undo depth takes its last name, not at
+    /// the next reap.** Otherwise it sits in the live directory, unreferenced
+    /// and not yet in the retired-takes list, until something else happens to
+    /// run a sweep.
+    #[tokio::test]
+    async fn a_take_evicted_from_undo_is_retired_at_once() {
+        use crate::Storage;
+        use crate::storage::Memory;
+
+        let config = crate::config::Config::new();
+        let shared = std::sync::Arc::new(super::Shared::from_config(&config).unwrap());
+        let state = shared.shared();
+
+        let storage = std::sync::Arc::new(Memory::new());
+        state.set_storage(storage.clone() as std::sync::Arc<dyn crate::Storage>);
+
+        let tracks = std::path::PathBuf::from("/tracks");
+        state.set_tracks_directory(tracks.clone());
+
+        let track_id = state.add_track(None, Insertion::PostFader).unwrap();
+        let (recording_id, snippet_id) = state.begin_recording(track_id, 0, 48_000, 2, 0).unwrap();
+
+        let stem = crate::tracks::file::stem(0, recording_id);
+        let name = crate::tracks::file::wav_name(&stem);
+        state.name_recording(recording_id, name.clone());
+        state.extend_take(recording_id, snippet_id, 4_800, false);
+
+        storage
+            .write(&crate::tracks::file::wav_path(&tracks, &stem), b"audio")
+            .expect("a write");
+
+        state.remove_snippet(snippet_id);
+
+        let mut handles = Vec::new();
+
+        for _ in 0..super::UNDO_DEPTH {
+            handles = state.remember(super::Undo::DropTrack {
+                track_id: api::TrackId::random(),
+            });
+        }
+
+        assert_eq!(
+            handles.len(),
+            1,
+            "the wav was written but no peaks summary was, so only it should retire"
+        );
+
+        for handle in handles {
+            handle.await.expect("the retirement did not panic");
+        }
+
+        assert!(
+            storage.list(&tracks).expect("a listing").is_empty(),
+            "the live directory should have given the take up"
+        );
+
+        let retired = crate::tracks::retired::list(&*storage, &tracks).expect("a listing");
+        assert_eq!(retired.len(), 1);
+        assert_eq!(retired[0].file, name);
+        assert_eq!(retired[0].pass, api::RetiredPass::Forgotten);
+    }
+
     /// **A settings write that arrives behind one already taken is dropped**,
     /// which is what keeps two writes to one key from being applied the wrong
     /// way round when they are handled a task each.
