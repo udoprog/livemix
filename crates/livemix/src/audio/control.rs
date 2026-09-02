@@ -1305,7 +1305,10 @@ mod tests {
         assert_eq!(turn(&mut rig, 0), 0.0);
 
         let gain = turn(&mut rig, 64);
-        assert!(gain > 0.2 && gain < 0.3, "a knob half way landed at {gain}");
+        assert!(
+            gain > 0.025 && gain < 0.04,
+            "a knob half way landed at {gain}"
+        );
     }
     /// A controller, under the identifiers the rig hands out to its first input
     /// and its first output.
@@ -1381,7 +1384,7 @@ mod tests {
         assert_eq!(settle(&mut rig), None, "it repeated itself");
 
         state.apply_control(control, 500);
-        assert_eq!(settle(&mut rig), Some(vec![(0, vec![0xb0, 7, 63])]));
+        assert_eq!(settle(&mut rig), Some(vec![(0, vec![0xb0, 7, 52])]));
         assert_eq!(settle(&mut rig), None, "it repeated itself");
 
         state.retire_port(mouth_id);
@@ -1642,7 +1645,7 @@ mod tests {
 
         assert_eq!(settle(&mut rig), None, "it repeated itself");
 
-        state.apply_control(control, 999);
+        state.apply_control(control, (api::fader::FADER_MAX - 1) as i32);
 
         let said = settle(&mut rig).expect("a step of the control said nothing");
 

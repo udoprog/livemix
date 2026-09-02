@@ -124,14 +124,14 @@ mod tests {
 
         assert!(
             db(1) < FADER_SILENCE_DB + 2.0,
-            "a step off silence is {} dB, and used to be -64",
+            "a step off silence is {} dB",
             db(1)
         );
 
-        let half = (FADER_SILENCE_DB + -60.0) / 2.0;
-        assert!(close(db(35).round(), half), "half way is {} dB", db(35));
+        let half = (FADER_SILENCE_DB + -72.0) / 2.0;
+        assert!(close(db(100).round(), half), "half way is {} dB", db(100));
 
-        assert!(close(db(70).round(), -60.0), "the top is {} dB", db(70));
+        assert!(close(db(200).round(), -72.0), "the top is {} dB", db(200));
     }
 
     /// The two ends and the detent, which are the three positions anything

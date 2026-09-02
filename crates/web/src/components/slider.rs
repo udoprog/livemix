@@ -948,7 +948,7 @@ mod tests {
             at_db(0.0),
             f64::from(gain::UNARY) / f64::from(gain::FADER_MAX)
         );
-        assert_eq!(at_db(10.0), 1.0);
+        assert_eq!(at_db(12.0), 1.0);
     }
 
     /// Every mark is placed on the travel and ranked somewhere the thinning can
