@@ -4158,7 +4158,10 @@ impl WindowManager {
         };
 
         html! {
-            <span class={classes!("icon", kind.icon())} {style} aria-hidden="true" />
+            <span
+                class={classes!("icon", "window-glyph", kind.icon())}
+                {style}
+                aria-hidden="true" />
         }
     }
 

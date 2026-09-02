@@ -184,19 +184,14 @@
 .window-title {
     display: flex;
     align-items: center;
-    gap: $text-gap;
-    padding: $padding;
+    gap: $text-gap-sm;
+    padding: $padding-sm;
+    font-size: $text-note;
     font-weight: bold;
     user-select: none;
     cursor: grab;
 
     background: $sunken-color;
-    border-bottom: $ring-width solid $border-color;
-
-    > .icon {
-        flex: 0 0 auto;
-        height: 1em;
-    }
 }
 
 .window-title-text {
@@ -220,7 +215,9 @@
     opacity: 0.7;
 
     @include pressable;
-    @include square-control;
+
+    width: $title-height;
+    height: $title-height;
 
     .icon {
         height: 50%;

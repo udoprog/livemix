@@ -33,6 +33,10 @@ pub(crate) struct ChannelProps {
     #[prop_or_default]
     pub(crate) onclick: Option<Callback<()>>,
     #[prop_or_default]
+    pub(crate) oncontextmenu: Option<Callback<MouseEvent>>,
+    #[prop_or_default]
+    pub(crate) node_ref: NodeRef,
+    #[prop_or_default]
     pub(crate) draggable: bool,
     #[prop_or_default]
     pub(crate) ondragstart: Option<Callback<DragEvent>>,
@@ -78,6 +82,7 @@ pub(crate) fn Channel(props: &ChannelProps) -> Html {
 
     html! {
         <channel
+            ref={props.node_ref.clone()}
             {class}
             style={props.style.port_style()}
             title={props.title.clone()}
@@ -85,6 +90,7 @@ pub(crate) fn Channel(props: &ChannelProps) -> Html {
             draggable={props.draggable.then_some("true")}
             ondragstart={props.ondragstart.clone()}
             ondragend={props.ondragend.clone()}
+            oncontextmenu={props.oncontextmenu.clone()}
             {onclick}
         >
             {props.children.clone()}

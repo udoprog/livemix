@@ -11,14 +11,14 @@ use crate::Global;
 use crate::components::{
     Block, Channel, ConfigTarget, Confirm, ControlAddress, Feeding, Landing, Meter, MixView,
     MixViewId, PeakReadout, PluginPicker, Readout, Rotary, SampleSource, Scale, Slider,
-    StripControl, StripKey, TapSelect, channel_name, menu_row, name_length, row,
+    StripControl, StripKey, TapSelect, channel_name, menu_row_middle, name_length, row,
 };
 use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
 use crate::state::{BusInput, Change, Fader, Listener};
 use crate::ui::{
-    Carry, ContextMenu, MenuItem, OpenWindows, Over, RoutingAxis, RoutingEnd, RoutingFilter,
+    Carry, ContextMenu, Help, MenuItem, OpenWindows, Over, RoutingAxis, RoutingEnd, RoutingFilter,
     RoutingKind, RoutingSignal, RulesFilter, WindowKind,
 };
 use crate::wheel::Notch;
@@ -252,6 +252,22 @@ impl StripTarget {
             StripTarget::Dca(_) => "dca",
             StripTarget::BusOut(..) => "bus-output",
             StripTarget::Direct(..) => "direct",
+        }
+    }
+
+    /// The picture of what this strip is. A menu belonging to one thing wears
+    /// that thing rather than an ellipsis, which says only that a menu exists.
+    #[inline]
+    fn icon(self) -> &'static str {
+        match self {
+            StripTarget::Port(Direction::Input, _) | StripTarget::Send(..) => {
+                "arrow-right-end-on-rectangle"
+            }
+            StripTarget::Port(Direction::Output, _)
+            | StripTarget::BusOut(..)
+            | StripTarget::Direct(..) => "arrow-right-start-on-rectangle",
+            StripTarget::Bus(_) => "rectangle-stack",
+            StripTarget::Dca(_) => "adjustments-horizontal",
         }
     }
 }
@@ -826,7 +842,10 @@ impl Presses {
             solo: link.callback(|_: MouseEvent| Msg::ToggleSolo),
             analyze: link.callback(|_: MouseEvent| Msg::ToggleAnalyze),
             record: link.callback(|_: MouseEvent| Msg::ToggleRecord),
-            menu: link.callback(|_: MouseEvent| Msg::ToggleMenu),
+            menu: link.callback(|e: MouseEvent| {
+                e.prevent_default();
+                Msg::ToggleMenu
+            }),
             close_menu: link.callback(|()| Msg::OpenMenu(false)),
             set_meter: link.callback(Msg::SetMeter),
             set_source: link.callback(Msg::SetSource),
@@ -1847,11 +1866,7 @@ impl Component for Strip {
                     current={meter}
                     effects={look.meter_effects}
                     prompt={self.l10n.text("strip-meter-tap-title")}
-                    help={self.l10n.text(if look.meter_effects {
-                        "config-meter-hint-effects"
-                    } else {
-                        "config-meter-hint"
-                    })}
+                    headed=false
                     address={ControlAddress::Strip { strip: target.strip(), control: StripControl::Tap }}
                     test="meter-tap"
                     onchange={presses.set_meter.clone()} />
@@ -1863,7 +1878,7 @@ impl Component for Strip {
                 <TapSelect
                     current={source}
                     prompt={self.l10n.text("strip-source-tap-title")}
-                    help={self.l10n.text("strip-source-tap-hint")}
+                    headed=false
                     test="source-tap"
                     onchange={presses.set_source.clone()} />
             }
@@ -2143,6 +2158,8 @@ impl Component for Strip {
 
             let movable = look.reorder.is_some();
 
+            title.push_str(&self.l10n.text("strip-menu"));
+
             if movable {
                 title.push_str(&self.l10n.text("strip-name-drag"));
             }
@@ -2158,6 +2175,9 @@ impl Component for Strip {
                     {ondragend}
                     style={look.style}
                     source={target.sample()}
+                    node_ref={self.menu_anchor.clone()}
+                    oncontextmenu={presses.menu.clone()}
+                    data_test="strip-menu"
                 >
                     if look.feeds.is_some() {
                         <span class="icon arrow-down-circle" style={look.style.icon_style()} />
@@ -2317,27 +2337,55 @@ impl Component for Strip {
         });
 
         let strip_menu = self.menu_open.then(|| {
+            let wired = routes_in.is_some() || routes_out.is_some() || rules.is_some();
+            let mixers = receives.is_some() || sends.is_some();
+
+            let meter_hint = self.l10n.text(if look.meter_effects {
+                "config-meter-hint-effects"
+            } else {
+                "config-meter-hint"
+            });
+
             html! {
                 <ContextMenu
-                    icon="ellipsis-horizontal"
+                    icon={target.icon()}
                     prompt={look.name.clone()}
                     anchor={self.menu_anchor.clone()}
                     on_close={presses.close_menu.clone()}
                 >
                     <menu-group>
                         {config}
-                        {for routes_in}
-                        {for routes_out}
+                    </menu-group>
+
+                    if wired {
+                        <menu-label>{self.l10n.text("strip-wiring-title")}</menu-label>
+
+                        <menu-group>
+                            {for routes_in}
+                            {for routes_out}
+                            {for rules}
+                        </menu-group>
+                    }
+
+                    if mixers {
+                        <menu-label>{self.l10n.text("strip-mixers-title")}</menu-label>
+
+                        <menu-group>
+                            {for receives}
+                            {for sends}
+                        </menu-group>
+                    }
+
+                    <menu-label>{self.l10n.text("strip-inspect-title")}</menu-label>
+
+                    <menu-group>
                         {for watch}
-                        {for rules}
-                        {for receives}
-                        {for sends}
                         {raw}
                     </menu-group>
 
                     if look.polarity.is_some() {
                         <menu-label>{self.l10n.text("strip-polarity-title")}</menu-label>
-                        {menu_row(polarity)}
+                        {menu_row_middle(polarity)}
                     }
 
                     if knobs.is_some() {
@@ -2346,31 +2394,31 @@ impl Component for Strip {
                     }
 
                     if meter.is_some() {
-                        <menu-label>{self.l10n.text("strip-meter-tap-title")}</menu-label>
+                        <menu-label>
+                            {self.l10n.text("strip-meter-tap-title")}
+                            <Help text={meter_hint} />
+                        </menu-label>
                         {meter}
                     }
 
                     if source.is_some() {
-                        <menu-label>{self.l10n.text("strip-source-tap-heading")}</menu-label>
+                        <menu-label>
+                            {self.l10n.text("strip-source-tap-heading")}
+                            <Help text={self.l10n.text("strip-source-tap-hint")} />
+                        </menu-label>
                         {source}
                     }
 
                     if visibility.is_some() || remove.is_some() {
                         <separator />
 
-                        <menu-group>
+                        <menu-group class="segmented">
                             {for visibility.into_iter().chain(remove)}
                         </menu-group>
                     }
                 </ContextMenu>
             }
         });
-
-        let menu = Block::new("menu", "strip-menu", self.l10n.text("strip-menu"))
-            .icon("ellipsis-horizontal")
-            .active(self.menu_open)
-            .anchor(self.menu_anchor.clone())
-            .onclick(presses.menu.clone());
 
         html! {
             <>
@@ -2384,7 +2432,6 @@ impl Component for Strip {
             >
                 {name_band}
                 {row(link_row)}
-                {row([menu])}
 
                 {rail_taps}
 

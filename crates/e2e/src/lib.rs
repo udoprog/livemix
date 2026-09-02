@@ -828,6 +828,36 @@ impl TestDriver {
         }
     }
 
+    /// The same as [`TestDriver::press_nth`], right-handed. A context menu that
+    /// belongs to a thing is opened on the thing itself, so there is no button
+    /// to press and this is how a test reaches one.
+    pub async fn context_press_nth(&self, by: impl IntoBy, index: usize) -> Result<()> {
+        let by = by.into_by();
+
+        tracing::trace!(?by, index, "Right-clicking element");
+
+        let deadline = time::Instant::now() + self.wait_timeout;
+
+        loop {
+            let found = self.find_all(by.clone()).await?;
+
+            if let Some(item) = found.get(index)
+                && item.context_click().await.is_ok()
+            {
+                return Ok(());
+            }
+
+            if time::Instant::now() >= deadline {
+                bail!(
+                    "Timed out after {:?} right-clicking {by} at {index}",
+                    self.wait_timeout
+                );
+            }
+
+            time::sleep(POLL_INTERVAL).await;
+        }
+    }
+
     /// Reload the page, which is the only way to ask what the *server* holds.
     pub async fn reload(&self) -> Result<()> {
         tracing::trace!("Reloading the page");
@@ -927,7 +957,7 @@ impl TestDriver {
     pub async fn strip_menu(&self, button: impl IntoBy, index: usize, test: &str) -> Result<()> {
         tracing::trace!(index, test, "Pressing a row of a strip's menu");
 
-        self.press_nth(button, index).await?;
+        self.context_press_nth(button, index).await?;
 
         self.press_nth(By::Css(format!("[data-test='{test}']")), 0)
             .await
