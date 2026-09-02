@@ -1494,6 +1494,7 @@ impl Plugins {
                         value={count as i32}
                         min={param.min as i32}
                         max={param.max as i32}
+                        detent={param.default as i32}
                         notch={COUNT_NOTCH}
                         address={self.param_address(ctx, param, id)}
                         title={AttrValue::from(name.clone())}
@@ -1511,6 +1512,7 @@ impl Plugins {
                         value={position as i32}
                         min=0
                         max={STEPS as i32}
+                        detent={to_slider(param, param.default) as i32}
                         notch={NOTCH}
                         disabled={taken}
                         address={self.param_address(ctx, param, id)}
