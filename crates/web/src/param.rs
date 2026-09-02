@@ -12,12 +12,12 @@ pub(crate) const DEEP_SHARE: f64 = 0.25;
 /// Whether this parameter reaches so far below zero that a slider linear in
 /// decibels would spend most of its travel on cuts nobody dials in by ear.
 pub(crate) fn is_deep_db(param: &ParamDesc) -> bool {
-    matches!(param.unit, Unit::Db) && param.max > 0.0 && param.min < dsp::DEEP_CUT_DB
+    matches!(param.unit, Unit::Db) && param.max_f32() > 0.0 && param.min_f32() < dsp::DEEP_CUT_DB
 }
 
 /// A parameter's value as a slider position.
 pub(crate) fn to_slider(param: &ParamDesc, value: f32) -> f64 {
-    let (min, max, value) = (param.min as f64, param.max as f64, value as f64);
+    let (min, max, value) = (param.min_f32() as f64, param.max_f32() as f64, value as f64);
 
     let fraction = if matches!(param.unit, Unit::Hz) && min > 0.0 && max > min {
         (value.max(min) / min).ln() / (max / min).ln()
@@ -40,7 +40,7 @@ pub(crate) fn to_slider(param: &ParamDesc, value: f32) -> f64 {
 
 /// A slider position back to a parameter's value. The inverse of [`to_slider`].
 pub(crate) fn from_slider(param: &ParamDesc, position: f64) -> f32 {
-    let (min, max) = (param.min as f64, param.max as f64);
+    let (min, max) = (param.min_f32() as f64, param.max_f32() as f64);
     let fraction = (position / STEPS).clamp(0.0, 1.0);
 
     let value = if matches!(param.unit, Unit::Hz) && min > 0.0 && max > min {
@@ -89,7 +89,7 @@ pub(crate) fn steps(param: &ParamDesc) -> i32 {
     match param.unit {
         Unit::Bool => 1,
         Unit::Choice(names) => names.len().saturating_sub(1) as i32,
-        Unit::Count => (param.max - param.min) as i32,
+        Unit::Count => (param.max_i64() - param.min_i64()) as i32,
         _ => STEPS as i32,
     }
 }
@@ -98,7 +98,7 @@ pub(crate) fn steps(param: &ParamDesc) -> i32 {
 pub(crate) fn position_of(param: &ParamDesc, value: f32) -> i32 {
     match param.unit {
         Unit::Bool => i32::from(value >= 0.5),
-        Unit::Choice(_) | Unit::Count => (value - param.min).round() as i32,
+        Unit::Choice(_) | Unit::Count => (value - param.min_f32()).round() as i32,
         _ => to_slider(param, value) as i32,
     }
 }
@@ -107,7 +107,7 @@ pub(crate) fn position_of(param: &ParamDesc, value: f32) -> i32 {
 pub(crate) fn value_at(param: &ParamDesc, position: i32) -> f32 {
     match param.unit {
         Unit::Bool => f32::from(u8::from(position != 0)),
-        Unit::Choice(_) | Unit::Count => param.min + position as f32,
+        Unit::Choice(_) | Unit::Count => param.min_f32() + position as f32,
         _ => from_slider(param, f64::from(position)),
     }
 }
@@ -177,9 +177,11 @@ mod tests {
     /// threshold runs up to zero rather than past it.
     const DEEP: ParamDesc = ParamDesc {
         key: "deep.gain",
-        min: dsp::SILENCE_DB,
-        max: 24.0,
-        default: 0.0,
+        range: dsp::Range::Real {
+            min: dsp::SILENCE_DB,
+            max: 24.0,
+            default: 0.0,
+        },
         unit: Unit::Db,
     };
 
@@ -209,8 +211,8 @@ mod tests {
         let p = &DEEP;
 
         assert_eq!(to_slider(p, dsp::DEEP_CUT_DB), DEEP_SHARE * STEPS);
-        assert_eq!(from_slider(p, 0.0), p.min);
-        assert_eq!(from_slider(p, STEPS), p.max);
+        assert_eq!(from_slider(p, 0.0), p.min_f32());
+        assert_eq!(from_slider(p, STEPS), p.max_f32());
 
         assert_ne!(to_slider(p, 0.0), to_slider(p, 1.0));
         assert_ne!(to_slider(p, 0.0), to_slider(p, -1.0));
@@ -222,7 +224,7 @@ mod tests {
     #[test]
     fn the_bottom_of_a_gain_reads_as_its_value() {
         let p = param(PluginKind::Eq, eq::OUTPUT_GAIN);
-        assert_eq!(format_value(p, p.min), "-24.0 dB");
+        assert_eq!(format_value(p, p.min_f32()), "-24.0 dB");
         assert_eq!(format_value(p, 0.0), "0.0 dB");
         assert_eq!(format_value(&DEEP, dsp::SILENCE_DB), "-∞ dB");
     }
@@ -237,13 +239,13 @@ mod tests {
     #[test]
     fn what_takes_a_signal_away_entirely_reads_as_infinite() {
         let range = param(PluginKind::Expander, expander::RANGE);
-        assert_eq!(format_value(range, range.max), "∞ dB");
+        assert_eq!(format_value(range, range.max_f32()), "∞ dB");
         assert_eq!(format_value(range, 40.0), "40.0 dB");
 
         let ratio = param(PluginKind::Expander, expander::RATIO);
         assert_eq!(format_value(ratio, dsp::INFINITE_RATIO), "∞:1");
-        assert_eq!(format_value(ratio, ratio.max), "20.0:1");
-        assert_eq!(format_value(ratio, ratio.default), "2.0:1");
+        assert_eq!(format_value(ratio, ratio.max_f32()), "20.0:1");
+        assert_eq!(format_value(ratio, ratio.default_f32()), "2.0:1");
     }
 
     /// The punctuation a key is stored with is what makes the label, so a key

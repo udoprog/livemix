@@ -7,7 +7,9 @@ use dsp::Detector;
 use dsp::descriptor::compressor as param;
 
 use super::dynamics::{Config, Curve, Shaper, time_coeff};
-use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting};
+use super::{
+    Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting, setting_bool, setting_i64,
+};
 
 #[derive(Default)]
 pub(super) struct Compressor {
@@ -18,6 +20,8 @@ pub(super) struct Compressor {
 impl Plugin for Compressor {
     fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value>, ctx: &Ctx) {
         let get = |index| setting(PluginKind::Compressor, settings, index);
+        let get_i64 = |index| setting_i64(PluginKind::Compressor, settings, index);
+        let get_bool = |index| setting_bool(PluginKind::Compressor, settings, index);
 
         self.config = Config {
             curve: Curve::Compressor {
@@ -30,8 +34,8 @@ impl Plugin for Compressor {
             hold: 0,
             hysteresis: 0.0,
             makeup: dsp::from_db(get(param::MAKEUP)),
-            detector: Detector::from_index(get(param::DETECTOR).round().max(0.0) as u32),
-            linked: get(param::STEREO_LINK) >= 0.5,
+            detector: Detector::from_index(get_i64(param::DETECTOR).max(0) as u32),
+            linked: get_bool(param::STEREO_LINK),
             key: dsp::KeyBand::default(),
         };
     }

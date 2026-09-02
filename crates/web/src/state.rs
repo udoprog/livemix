@@ -670,7 +670,7 @@ impl Plugin {
     pub(crate) fn value(&self, param: &dsp::ParamDesc) -> f32 {
         match self.settings.get(param.key) {
             Some(value) => param.decode(value),
-            None => param.default,
+            None => param.default_f32(),
         }
     }
 
@@ -683,10 +683,40 @@ impl Plugin {
         }
     }
 
+    /// The current value of one parameter that counts.
+    #[inline]
+    pub(crate) fn count(&self, param: &dsp::ParamDesc) -> i64 {
+        match self.settings.get(param.key) {
+            Some(value) => param.decode_i64(value),
+            None => param.default_i64(),
+        }
+    }
+
+    /// Whether one switch parameter is on.
+    #[inline]
+    pub(crate) fn is_on(&self, param: &dsp::ParamDesc) -> bool {
+        match self.settings.get(param.key) {
+            Some(value) => param.decode_bool(value),
+            None => param.default_bool(),
+        }
+    }
+
+    /// The value of a parameter that counts, by its dense index.
+    #[inline]
+    pub(crate) fn count_at(&self, index: usize) -> i64 {
+        match self.params().get(index) {
+            Some(param) => self.count(param),
+            None => 0,
+        }
+    }
+
     /// Whether a toggle parameter is on.
     #[inline]
     pub(crate) fn flag(&self, index: usize) -> bool {
-        self.at(index) >= 0.5
+        match self.params().get(index) {
+            Some(param) => self.is_on(param),
+            None => false,
+        }
     }
 }
 

@@ -7,7 +7,9 @@ use dsp::descriptor::generator as param;
 
 use crate::audio_math as math;
 
-use super::{Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting};
+use super::{
+    Aux, Blocks, ConfigKey, Ctx, Levels, Outs, Plugin, setting, setting_bool, setting_i64,
+};
 
 /// What the pink filter's output is multiplied by to sit at the same RMS as the
 /// white noise driving it.
@@ -169,14 +171,16 @@ impl Generator {
 impl Plugin for Generator {
     fn reconfigure(&mut self, settings: &BTreeMap<ConfigKey, Value>, ctx: &Ctx) {
         let get = |index| setting(PluginKind::Generator, settings, index);
+        let get_i64 = |index| setting_i64(PluginKind::Generator, settings, index);
+        let get_bool = |index| setting_bool(PluginKind::Generator, settings, index);
 
         let freq = get(param::FREQ);
 
         self.config = Config {
-            waveform: get(param::WAVEFORM).round().max(0.0) as usize,
+            waveform: get_i64(param::WAVEFORM).max(0) as usize,
             increment: if ctx.rate > 0.0 { freq / ctx.rate } else { 0.0 },
             level: dsp::from_db(get(param::LEVEL)),
-            stereo: get(param::STEREO_MODE) >= 0.5,
+            stereo: get_bool(param::STEREO_MODE),
             mix: get(param::MIX) * 0.01,
         };
     }
@@ -298,7 +302,7 @@ mod tests {
                 .iter()
                 .find(|(at, _)| *at == index)
                 .map(|(_, value)| *value)
-                .unwrap_or(desc.default);
+                .unwrap_or(desc.default_f32());
 
             settings.insert(desc.key.parse::<ConfigKey>().unwrap(), desc.encode(value));
         }

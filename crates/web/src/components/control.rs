@@ -197,7 +197,7 @@ impl ControlAddressExt for ControlAddress {
                     position: param::position_of(desc, value),
                     min: 0,
                     max: param::steps(desc),
-                    detent: param::position_of(desc, desc.default),
+                    detent: param::position_of(desc, desc.default_f32()),
                     text: param::format_value(desc, value),
                     on: value >= 0.5,
                     label: param::label_of(&key.to_string()),

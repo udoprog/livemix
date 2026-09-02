@@ -392,7 +392,7 @@ mod tests {
                 .iter()
                 .find(|(over, _)| *over == index)
                 .map(|(_, value)| *value)
-                .unwrap_or(p.default);
+                .unwrap_or(p.default_f32());
 
             settings.insert(p.key.parse::<ConfigKey>().unwrap(), p.encode(value));
         }
@@ -668,7 +668,7 @@ mod tests {
         let descriptor = dsp::descriptor(PluginKind::Reverb);
 
         for (index, p) in descriptor.params.iter().enumerate() {
-            for value in [p.min, p.default, p.max] {
+            for value in [p.min_f32(), p.default_f32(), p.max_f32()] {
                 let mut reverb = configured(&[(index, value)]);
 
                 let mut left = vec![0.5f32; 128];
@@ -693,6 +693,6 @@ mod tests {
         reverb.reconfigure(&corrupt, &control());
 
         let mix = &descriptor.params[param::MIX];
-        assert_eq!(reverb.config.applied().mix, mix.default * 0.01);
+        assert_eq!(reverb.config.applied().mix, mix.default_f32() * 0.01);
     }
 }

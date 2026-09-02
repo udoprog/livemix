@@ -95,13 +95,58 @@ impl Unit {
     }
 }
 
+/// What a parameter's travel is measured in: whole numbers for the units that
+/// count something, reals for the ones that measure it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Range {
+    Real { min: f32, max: f32, default: f32 },
+    Int { min: i64, max: i64, default: i64 },
+    Bool { default: bool },
+}
+
+impl Range {
+    /// The ends and the default as a slider works in them. A control's travel
+    /// is a real however the value is denoted, which is the one place a whole
+    /// number is still allowed to widen.
+    #[inline]
+    pub const fn min_f32(self) -> f32 {
+        match self {
+            Range::Real { min, .. } => min,
+            Range::Int { min, .. } => min as f32,
+            Range::Bool { .. } => 0.0,
+        }
+    }
+
+    #[inline]
+    pub const fn max_f32(self) -> f32 {
+        match self {
+            Range::Real { max, .. } => max,
+            Range::Int { max, .. } => max as f32,
+            Range::Bool { .. } => 1.0,
+        }
+    }
+
+    #[inline]
+    pub const fn default_f32(self) -> f32 {
+        match self {
+            Range::Real { default, .. } => default,
+            Range::Int { default, .. } => default as f32,
+            Range::Bool { default } => {
+                if default {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+        }
+    }
+}
+
 /// One of a plugin's parameters.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ParamDesc {
     pub key: &'static str,
-    pub min: f32,
-    pub max: f32,
-    pub default: f32,
+    pub range: Range,
     pub unit: Unit,
 }
 
@@ -109,9 +154,15 @@ impl ParamDesc {
     const fn new(key: &'static str, min: f32, max: f32, default: f32, unit: Unit) -> Self {
         Self {
             key,
-            min,
-            max,
-            default,
+            range: Range::Real { min, max, default },
+            unit,
+        }
+    }
+
+    const fn whole(key: &'static str, min: i64, max: i64, default: i64, unit: Unit) -> Self {
+        Self {
+            key,
+            range: Range::Int { min, max, default },
             unit,
         }
     }
@@ -137,21 +188,81 @@ impl ParamDesc {
     }
 
     const fn toggle(key: &'static str, default: bool) -> Self {
-        Self::new(key, 0.0, 1.0, if default { 1.0 } else { 0.0 }, Unit::Bool)
+        Self {
+            key,
+            range: Range::Bool { default },
+            unit: Unit::Bool,
+        }
     }
 
     const fn choice(key: &'static str, names: &'static [&'static str], default: usize) -> Self {
-        Self::new(
+        Self::whole(
             key,
-            0.0,
-            (names.len() - 1) as f32,
-            default as f32,
+            0,
+            (names.len() - 1) as i64,
+            default as i64,
             Unit::Choice(names),
         )
     }
 
     const fn count(key: &'static str, max: usize, default: usize) -> Self {
-        Self::new(key, 0.0, max as f32, default as f32, Unit::Count)
+        Self::whole(key, 0, max as i64, default as i64, Unit::Count)
+    }
+
+    /// The ends and the default as a control's travel works in them.
+    #[inline]
+    pub const fn min_f32(&self) -> f32 {
+        self.range.min_f32()
+    }
+
+    #[inline]
+    pub const fn max_f32(&self) -> f32 {
+        self.range.max_f32()
+    }
+
+    #[inline]
+    pub const fn default_f32(&self) -> f32 {
+        self.range.default_f32()
+    }
+
+    /// The ends and the default of a parameter that counts, as whole numbers.
+    /// A real parameter answers by truncating, which no caller should be
+    /// asking for and none does.
+    #[inline]
+    pub const fn min_i64(&self) -> i64 {
+        match self.range {
+            Range::Int { min, .. } => min,
+            Range::Bool { .. } => 0,
+            Range::Real { min, .. } => min as i64,
+        }
+    }
+
+    #[inline]
+    pub const fn max_i64(&self) -> i64 {
+        match self.range {
+            Range::Int { max, .. } => max,
+            Range::Bool { .. } => 1,
+            Range::Real { max, .. } => max as i64,
+        }
+    }
+
+    #[inline]
+    pub const fn default_i64(&self) -> i64 {
+        match self.range {
+            Range::Int { default, .. } => default,
+            Range::Bool { default } => default as i64,
+            Range::Real { default, .. } => default as i64,
+        }
+    }
+
+    /// The default of a switch.
+    #[inline]
+    pub const fn default_bool(&self) -> bool {
+        match self.range {
+            Range::Bool { default } => default,
+            Range::Int { default, .. } => default != 0,
+            Range::Real { default, .. } => default != 0.0,
+        }
     }
 
     /// A proportion, always over the whole of the range it is a proportion of.
@@ -163,44 +274,94 @@ impl ParamDesc {
 
     /// A stored value as the number the audio thread works in.
     pub fn decode(&self, value: &Value) -> f32 {
-        let Some(raw) = value.as_f64() else {
-            return self.default;
-        };
+        match self.range {
+            Range::Real { min, max, default } => {
+                let Some(raw) = value.as_f64() else {
+                    return default;
+                };
 
-        let raw = raw as f32;
+                let raw = raw as f32;
 
-        if !raw.is_finite() {
-            return self.default;
+                if !raw.is_finite() {
+                    return default;
+                }
+
+                raw.clamp(min, max)
+            }
+            Range::Int { .. } => self.decode_i64(value) as f32,
+            Range::Bool { .. } => {
+                if self.decode_bool(value) {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
         }
+    }
 
-        let raw = if self.unit.is_discrete() {
-            raw.round()
-        } else {
-            raw
-        };
+    /// A stored value as the whole number it counts.
+    pub fn decode_i64(&self, value: &Value) -> i64 {
+        match self.range {
+            Range::Int { min, max, default } => value.as_i64().unwrap_or(default).clamp(min, max),
+            Range::Bool { .. } => self.decode_bool(value) as i64,
+            Range::Real { .. } => self.decode(value) as i64,
+        }
+    }
 
-        raw.clamp(self.min, self.max)
+    /// A stored value as the switch it sets.
+    pub fn decode_bool(&self, value: &Value) -> bool {
+        value.as_bool().unwrap_or(self.default_bool())
     }
 
     /// A number as the value to store for it.
     pub fn encode(&self, value: f32) -> Value {
-        let value = if value.is_finite() {
-            value.clamp(self.min, self.max)
-        } else {
-            self.default
-        };
+        match self.range {
+            Range::Real { min, max, default } => {
+                let value = if value.is_finite() {
+                    value.clamp(min, max)
+                } else {
+                    default
+                };
 
-        if self.unit.is_discrete() {
-            Value::i64(value.round() as i64)
-        } else {
-            Value::f64(value as f64)
+                Value::f64(value as f64)
+            }
+            Range::Int { .. } => {
+                if value.is_finite() {
+                    self.encode_i64(value.round() as i64)
+                } else {
+                    self.encoded_default()
+                }
+            }
+            Range::Bool { .. } => Value::bool(value >= 0.5),
+        }
+    }
+
+    /// A whole number as the value to store for it.
+    pub fn encode_i64(&self, value: i64) -> Value {
+        match self.range {
+            Range::Int { min, max, .. } => Value::i64(value.clamp(min, max)),
+            Range::Bool { .. } => Value::bool(value != 0),
+            Range::Real { .. } => self.encode(value as f32),
+        }
+    }
+
+    /// A switch as the value to store for it.
+    pub fn encode_bool(&self, value: bool) -> Value {
+        match self.range {
+            Range::Bool { .. } => Value::bool(value),
+            Range::Int { .. } => self.encode_i64(value as i64),
+            Range::Real { .. } => self.encode(value as i64 as f32),
         }
     }
 
     /// The parameter's default, as it would be stored.
     #[inline]
     pub fn encoded_default(&self) -> Value {
-        self.encode(self.default)
+        match self.range {
+            Range::Real { default, .. } => Value::f64(default as f64),
+            Range::Int { default, .. } => Value::i64(default),
+            Range::Bool { default } => Value::bool(default),
+        }
     }
 }
 
@@ -228,7 +389,7 @@ impl PluginDescriptor {
 
     /// Every parameter's default, in index order.
     pub fn defaults(&self) -> impl Iterator<Item = f32> + '_ {
-        self.params.iter().map(|p| p.default)
+        self.params.iter().map(|p| p.default_f32())
     }
 
     /// Whether this plugin declares the output at `index`.
@@ -347,14 +508,14 @@ pub mod eq {
 
     /// How many bands a stored [`BAND_COUNT`] means.
     #[inline]
-    pub fn bands(count: f32) -> usize {
-        (count.round().max(0.0) as usize).min(MAX_BANDS)
+    pub fn bands(count: i64) -> usize {
+        (count.max(0) as usize).min(MAX_BANDS)
     }
 
     /// How many second-order sections a stored slope means.
     #[inline]
-    pub fn stages(slope: f32) -> usize {
-        (slope.round().max(0.0) as usize).min(MAX_STAGES - 1) + 1
+    pub fn stages(slope: i64) -> usize {
+        (slope.max(0) as usize).min(MAX_STAGES - 1) + 1
     }
 
     /// The total number of parameters, which is what the table below must hold.
@@ -735,8 +896,8 @@ mod tests {
     use api::{PluginKind, Value};
 
     use super::{
-        MAX_MAKEUP_DB, MIN_THRESHOLD_DB, Unit, align, compressor, delay, descriptor, eq, expander,
-        generator, limiter, reverb,
+        MAX_MAKEUP_DB, MIN_THRESHOLD_DB, Range, Unit, align, compressor, delay, descriptor, eq,
+        expander, generator, limiter, reverb,
     };
 
     #[test]
@@ -772,9 +933,9 @@ mod tests {
 
         assert_eq!(feedback.unit, Unit::Percent);
         assert!(
-            feedback.max < 100.0,
+            feedback.max_f32() < 100.0,
             "feedback runs to {}, which is a gain of one",
-            feedback.max
+            feedback.max_f32()
         );
     }
 
@@ -785,7 +946,7 @@ mod tests {
         // wrong source rather than failing to build.
         let param = descriptor(PluginKind::Generator).params[generator::WAVEFORM];
         assert_eq!(param.unit, Unit::Choice(generator::WAVEFORMS));
-        assert_eq!(param.max as usize, generator::WAVEFORMS.len() - 1);
+        assert_eq!(param.max_i64() as usize, generator::WAVEFORMS.len() - 1);
 
         for (index, name) in [
             (generator::SINE, "Sine"),
@@ -853,7 +1014,7 @@ mod tests {
         let mix = &d.params[reverb::MIX];
         assert_eq!(mix.key, "mix");
         assert_eq!(mix.unit, Unit::Percent);
-        assert_eq!((mix.min, mix.max), (0.0, 100.0));
+        assert_eq!((mix.min_f32(), mix.max_f32()), (0.0, 100.0));
     }
 
     #[test]
@@ -890,19 +1051,48 @@ mod tests {
         );
     }
 
+    /// **A parameter is stored as the kind of thing it is.** A switch is a
+    /// boolean, a count is a whole number, and only a measurement is a real —
+    /// so nothing has to be recognised by rounding it on the way back out.
     #[test]
     fn values_round_trip_and_keep_their_storage_class() {
         for &kind in PluginKind::ALL {
             for param in descriptor(kind).params {
                 let stored = param.encoded_default();
 
-                if param.unit.is_discrete() {
-                    assert!(stored.is_i64(), "{} stored as {stored:?}", param.key);
-                } else {
-                    assert!(stored.is_f64(), "{} stored as {stored:?}", param.key);
+                match param.range {
+                    Range::Bool { default } => {
+                        assert!(stored.is_bool(), "{} stored as {stored:?}", param.key);
+                        assert_eq!(param.decode_bool(&stored), default, "{}", param.key);
+                    }
+                    Range::Int { default, .. } => {
+                        assert!(stored.is_i64(), "{} stored as {stored:?}", param.key);
+                        assert_eq!(param.decode_i64(&stored), default, "{}", param.key);
+                    }
+                    Range::Real { default, .. } => {
+                        assert!(stored.is_f64(), "{} stored as {stored:?}", param.key);
+                        assert_eq!(param.decode(&stored), default, "{}", param.key);
+                    }
                 }
+            }
+        }
+    }
 
-                assert_eq!(param.decode(&stored), param.default, "{}", param.key);
+    /// The unit and the range have to agree about whether a parameter counts,
+    /// since the unit is what the browser picks a control from and the range is
+    /// what the value is stored as.
+    #[test]
+    fn a_discrete_unit_carries_a_discrete_range() {
+        for &kind in PluginKind::ALL {
+            for param in descriptor(kind).params {
+                assert_eq!(
+                    param.unit.is_discrete(),
+                    !matches!(param.range, Range::Real { .. }),
+                    "{} is {:?} but ranges as {:?}",
+                    param.key,
+                    param.unit,
+                    param.range
+                );
             }
         }
     }
@@ -913,12 +1103,12 @@ mod tests {
 
         assert_eq!(
             param.decode(&Value::from("nonsense".to_owned())),
-            param.default
+            param.default_f32()
         );
-        assert_eq!(param.decode(&Value::f64(f64::NAN)), param.default);
+        assert_eq!(param.decode(&Value::f64(f64::NAN)), param.default_f32());
         // Out of range is clamped rather than defaulted: the intent is legible.
-        assert_eq!(param.decode(&Value::f64(-500.0)), param.min);
-        assert_eq!(param.decode(&Value::f64(500.0)), param.max);
+        assert_eq!(param.decode(&Value::f64(-500.0)), param.min_f32());
+        assert_eq!(param.decode(&Value::f64(500.0)), param.max_f32());
     }
 
     /// The expander's depth is the one control that wants the whole of the way
@@ -928,7 +1118,7 @@ mod tests {
     #[test]
     fn only_the_expander_depth_reaches_silence() {
         let range = &descriptor(PluginKind::Expander).params[expander::RANGE];
-        assert_eq!(crate::from_db(-range.max), 0.0);
+        assert_eq!(crate::from_db(-range.max_f32()), 0.0);
 
         // An equalizer's gains are a boost or a cut about unity, and symmetric,
         // so the curve has the same room either side of flat. They are set
@@ -937,8 +1127,8 @@ mod tests {
         let symmetric = |index: usize| {
             let param = &descriptor(PluginKind::Eq).params[index];
             assert_eq!(param.unit, Unit::Db, "{} is not a gain", param.key);
-            assert_eq!(param.min, eq::MIN_GAIN_DB, "{} cut", param.key);
-            assert_eq!(param.max, eq::MAX_GAIN_DB, "{} boost", param.key);
+            assert_eq!(param.min_f32(), eq::MIN_GAIN_DB, "{} cut", param.key);
+            assert_eq!(param.max_f32(), eq::MAX_GAIN_DB, "{} boost", param.key);
         };
 
         symmetric(eq::OUTPUT_GAIN);
@@ -960,8 +1150,8 @@ mod tests {
             (PluginKind::Expander, expander::THRESHOLD),
         ] {
             let param = &descriptor(kind).params[index];
-            assert_eq!(param.min, MIN_THRESHOLD_DB, "{kind} threshold bottom");
-            assert_eq!(param.max, 0.0, "{kind} threshold rises past unity");
+            assert_eq!(param.min_f32(), MIN_THRESHOLD_DB, "{kind} threshold bottom");
+            assert_eq!(param.max_f32(), 0.0, "{kind} threshold rises past unity");
         }
 
         // Makeup only ever gives back what the detector took away, so it starts
@@ -972,8 +1162,8 @@ mod tests {
             (PluginKind::Expander, expander::MAKEUP),
         ] {
             let param = &descriptor(kind).params[index];
-            assert_eq!(param.min, 0.0, "{kind} makeup attenuates");
-            assert_eq!(param.max, MAX_MAKEUP_DB, "{kind} makeup top");
+            assert_eq!(param.min_f32(), 0.0, "{kind} makeup attenuates");
+            assert_eq!(param.max_f32(), MAX_MAKEUP_DB, "{kind} makeup top");
         }
     }
 
@@ -1004,8 +1194,12 @@ mod tests {
             (PluginKind::Expander, expander::KNEE),
         ] {
             let param = &descriptor(kind).params[index];
-            assert_eq!(param.min, 0.0, "{kind} knee starts below zero width");
-            assert!(param.max <= 24.0, "{kind} knee spans {} dB", param.max);
+            assert_eq!(param.min_f32(), 0.0, "{kind} knee starts below zero width");
+            assert!(
+                param.max_f32() <= 24.0,
+                "{kind} knee spans {} dB",
+                param.max_f32()
+            );
         }
     }
 
@@ -1013,24 +1207,24 @@ mod tests {
     fn how_many_bands_and_how_steep_a_slope_stay_inside_what_exists() {
         let count = &descriptor(PluginKind::Eq).params[eq::BAND_COUNT];
         assert_eq!(count.unit, Unit::Count);
-        assert_eq!(eq::bands(count.default), eq::DEFAULT_BANDS);
-        assert_eq!(eq::bands(count.max), eq::MAX_BANDS);
-        assert_eq!(eq::bands(0.0), 0);
+        assert_eq!(eq::bands(count.default_i64()), eq::DEFAULT_BANDS);
+        assert_eq!(eq::bands(count.max_i64()), eq::MAX_BANDS);
+        assert_eq!(eq::bands(0), 0);
         // A count out of range names bands whose parameters do not exist, so it
         // is clamped rather than trusted.
-        assert_eq!(eq::bands(-4.0), 0);
-        assert_eq!(eq::bands(1000.0), eq::MAX_BANDS);
+        assert_eq!(eq::bands(-4), 0);
+        assert_eq!(eq::bands(1000), eq::MAX_BANDS);
 
         for (index, slope) in eq::SLOPES.iter().enumerate() {
             assert_eq!(
-                eq::stages(index as f32),
+                eq::stages(index as i64),
                 index + 1,
                 "{slope} asks for the wrong number of sections"
             );
         }
 
-        assert_eq!(eq::stages(-1.0), 1);
-        assert_eq!(eq::stages(100.0), eq::MAX_STAGES);
+        assert_eq!(eq::stages(-1), 1);
+        assert_eq!(eq::stages(100), eq::MAX_STAGES);
     }
 
     #[test]
