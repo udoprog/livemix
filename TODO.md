@@ -972,6 +972,40 @@ means* is the standing note; these are the two things that would change it.
   commit with a screenshot at the end, and the four `.icon` ones are four
   separate decisions wearing the same spelling.
 
+  **Re-read 2026-09-03, and the "seven mechanical" split does not survive
+  contact.** The item sorted `_matrix.scss`'s child selectors by whether the
+  child's name is unique, on the reasoning that a uniquely named child does not
+  need its parent and so the `>` can simply go. Checked one at a time against
+  the markup, **not one of the seven is a plain flatten**, and they fail in two
+  different ways.
+
+  **Three of the names are not unique at all**, which the item did not check:
+  `matrix-filter-name` is also written by `mix.rs` (E1f copied the filter bar's
+  shape into the mixer's own bar), `chain-power` is written by `strip.rs` and
+  styled in `_mix.scss` as well as here, and `line-meter` is styled in three
+  stylesheets. Dropping the parent on any of those leaks matrix styling into the
+  mixer, which is the 193-site hazard the item reserved for `> .icon`, just with
+  a smaller number on it.
+
+  **The other four are uniquely named and the `>` is still load-bearing**, which
+  is the more interesting half. `.matrix-cell[data-slot="line"], [data-slot="head"]
+  > .matrix-open` styles the ellipsis *when it sits directly in a cell*; the same
+  class also sits inside `<div class="matrix-actions">` at `routing.rs:2128`, via
+  the same `ellipsis` call, and is deliberately not styled there. Flatten it and
+  the actions group's ellipsis silently gains `flex: 0 0 auto`. `.matrix-acts-col
+  > .matrix-actions` is the same shape - the parent is the *condition* (this
+  cell is a column), not a coordinate. So is `> .icon.matrix-kind`, whose three
+  rules place the glyph by the cell's `data-slot` and `data-axis`.
+
+  **So the real technique is the one this item already names, and it is needed
+  for all of them rather than for five.** Where the parent carries a condition,
+  the condition has to move onto the child - a modifier class the render writes,
+  or a custom property the parent hands down (`--menu-glyph`, `--lead-edge`).
+  There is no subset that can go in one commit without touching `routing.rs`.
+  **That also means the ordering advice above is wrong**: `_matrix.scss` is not
+  the safe place to start, because every conversion in it is a markup change as
+  well as a stylesheet change.
+
 ### Group D - defects with a diagnosis already done
 
 Not refactors. They are here because each has had the expensive half of the work
