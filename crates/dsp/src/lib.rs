@@ -7,8 +7,8 @@ pub mod dynamics;
 pub use self::biquad::{BandShape, Biquad, Coeffs, Pass, cascade};
 pub use self::descriptor::{
     INPUT_AUDIO, INPUT_SIDECHAIN, InputDesc, OUTPUT_DRY, OUTPUT_MAIN, OUTPUT_WET, OutputDesc,
-    ParamDesc, PluginDescriptor, Range, SignalRole, Unit, align, compressor, delay, descriptor, eq,
-    expander, generator, limiter, reverb,
+    ParamDesc, PluginDescriptor, Range, Setting, SignalRole, Unit, align, compressor, delay,
+    descriptor, eq, expander, generator, limiter, reverb,
 };
 pub use self::dynamics::{
     Detector, EnvelopeFollower, KeyBand, KeyState, compressor_out_db, expander_out_db,

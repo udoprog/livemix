@@ -4,7 +4,7 @@
 use api::{
     ChainHost, Direction, Insertion, PluginId, PluginKind, PortId, SampleTarget, Sidechain, Style,
 };
-use dsp::{ParamDesc, Unit, eq, expander, generator};
+use dsp::{ParamDesc, Setting, Unit, eq, expander, generator};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, UnwrapThrowExt};
 use web_sys::{Document, Element};
@@ -58,7 +58,7 @@ pub(crate) enum Msg {
     Changed,
     SetL10n(L10n),
     SetSamples(GlobalSamples),
-    SetParam(PluginId, &'static ParamDesc, f32),
+    SetParam(PluginId, &'static ParamDesc, Setting),
     SetSidechain(PluginId, Sidechain),
     SetSidechainTap(PluginId, Insertion),
     ToggleSidechain(bool),
@@ -297,28 +297,24 @@ impl Component for Plugins {
                 };
 
                 let param = eq_ui::param(section.enabled());
-                let engaged = if plugin.flag(section.enabled()) {
-                    0.0
-                } else {
-                    1.0
-                };
+                let engaged = Setting::Bool(!plugin.flag(section.enabled()));
                 self.set_param(ctx, plugin_id, param, engaged);
                 true
             }
             Msg::MoveSection(plugin_id, moved) => {
                 let freq = eq_ui::param(moved.section.freq());
-                self.set_param(ctx, plugin_id, freq, moved.freq);
+                self.set_param(ctx, plugin_id, freq, Setting::Real(moved.freq));
 
                 if let (Some(index), Some(gain)) = (moved.section.gain(), moved.gain) {
                     let param = eq_ui::param(index);
-                    self.set_param(ctx, plugin_id, param, gain);
+                    self.set_param(ctx, plugin_id, param, Setting::Real(gain));
                 }
 
                 true
             }
             Msg::ResonateSection(plugin_id, resonated) => {
                 let q = eq_ui::param(resonated.section.q());
-                self.set_param(ctx, plugin_id, q, resonated.q);
+                self.set_param(ctx, plugin_id, q, Setting::Real(resonated.q));
                 true
             }
             Msg::AddBand(plugin_id, position) => {
@@ -335,18 +331,18 @@ impl Component for Plugins {
                 for field in [eq::BAND_TYPE, eq::BAND_FREQ, eq::BAND_GAIN, eq::BAND_Q] {
                     let param = eq_ui::param(eq::band(count, field));
                     let value = match (field, position) {
-                        (eq::BAND_FREQ, Some(position)) => position.freq,
-                        (eq::BAND_GAIN, Some(position)) => position.gain,
-                        _ => param.default_f32(),
+                        (eq::BAND_FREQ, Some(position)) => Setting::Real(position.freq),
+                        (eq::BAND_GAIN, Some(position)) => Setting::Real(position.gain),
+                        _ => param.default_setting(),
                     };
                     self.set_param(ctx, plugin_id, param, value);
                 }
 
                 let enabled = eq_ui::param(eq::band(count, eq::BAND_ENABLED));
-                self.set_param(ctx, plugin_id, enabled, 1.0);
+                self.set_param(ctx, plugin_id, enabled, Setting::Bool(true));
 
                 let bands = eq_ui::param(eq::BAND_COUNT);
-                self.set_param(ctx, plugin_id, bands, (count + 1) as f32);
+                self.set_param(ctx, plugin_id, bands, Setting::Int(count as i64 + 1));
 
                 self.set_section(ctx, Section::Band(count));
                 true
@@ -444,12 +440,12 @@ impl Plugins {
             for field in 0..eq::BAND_STRIDE {
                 let from = eq_ui::param(eq::band(last, field));
                 let into = eq_ui::param(eq::band(index, field));
-                self.set_param(ctx, plugin_id, into, plugin.value(from));
+                self.set_param(ctx, plugin_id, into, plugin.setting(from));
             }
         }
 
         let bands = eq_ui::param(eq::BAND_COUNT);
-        self.set_param(ctx, plugin_id, bands, last as f32);
+        self.set_param(ctx, plugin_id, bands, Setting::Int(last as i64));
         true
     }
 
@@ -459,12 +455,12 @@ impl Plugins {
         ctx: &Context<Self>,
         plugin_id: PluginId,
         param: &'static ParamDesc,
-        value: f32,
+        value: Setting,
     ) {
         let host = ctx.props().host;
 
         self.global
-            .set_plugin_setting(host, plugin_id, param.key, param.encode(value));
+            .set_plugin_setting(host, plugin_id, param.key, param.encode_setting(value));
     }
 }
 
@@ -968,7 +964,7 @@ impl Plugins {
 
         let onclick = ctx.link().callback(move |event: MouseEvent| {
             event.stop_propagation();
-            Msg::SetParam(id, param, f32::from(u8::from(!on)))
+            Msg::SetParam(id, param, Setting::Bool(!on))
         });
 
         html! {
@@ -1034,13 +1030,13 @@ impl Plugins {
         let taken = extra.taken.is_some();
         let onreset = link.callback(move |event: MouseEvent| {
             event.prevent_default();
-            Msg::SetParam(id, param, param.default_f32())
+            Msg::SetParam(id, param, param.default_setting())
         });
 
         let body = match param.unit {
             Unit::Bool => {
-                let onchange = link
-                    .callback(move |on: bool| Msg::SetParam(id, param, if on { 1.0 } else { 0.0 }));
+                let onchange =
+                    link.callback(move |on: bool| Msg::SetParam(id, param, Setting::Bool(on)));
 
                 html! {
                     <Switch check=true on={plugin.is_on(param)} test={param.key} {onchange} />
@@ -1062,7 +1058,7 @@ impl Plugins {
                         prompt={AttrValue::from(name.clone())}
                         test={param.key}
                         onchange={link.callback(move |index: usize| {
-                            Msg::SetParam(id, param, index as f32)
+                            Msg::SetParam(id, param, Setting::Int(index as i64))
                         })} />
                 }
             }
@@ -1078,7 +1074,7 @@ impl Plugins {
                         address={self.param_address(ctx, param, id)}
                         title={AttrValue::from(name.clone())}
                         onchange={link.callback(move |count: i32| {
-                            Msg::SetParam(id, param, count as f32)
+                            Msg::SetParam(id, param, Setting::Int(i64::from(count)))
                         })} />
                 }
             }
@@ -1097,7 +1093,7 @@ impl Plugins {
                         address={self.param_address(ctx, param, id)}
                         title={AttrValue::from(name.clone())}
                         onchange={link.callback(move |at: i32| {
-                            Msg::SetParam(id, param, from_slider(param, f64::from(at)))
+                            Msg::SetParam(id, param, Setting::Real(from_slider(param, f64::from(at))))
                         })} />
                 }
             }

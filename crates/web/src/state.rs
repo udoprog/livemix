@@ -701,6 +701,16 @@ impl Plugin {
         }
     }
 
+    /// The current value of one parameter, as the kind of thing it is.
+    #[inline]
+    pub(crate) fn setting(&self, param: &dsp::ParamDesc) -> dsp::Setting {
+        match param.range {
+            dsp::Range::Real { .. } => dsp::Setting::Real(self.value(param)),
+            dsp::Range::Int { .. } => dsp::Setting::Int(self.count(param)),
+            dsp::Range::Bool { .. } => dsp::Setting::Bool(self.is_on(param)),
+        }
+    }
+
     /// The value of a parameter that counts, by its dense index.
     #[inline]
     pub(crate) fn count_at(&self, index: usize) -> i64 {
