@@ -4082,17 +4082,15 @@ impl Tracks {
 
                 <menu-label>{self.l10n.text("tracks-menu-lane")}</menu-label>
 
-                <menu-group>
-                    {menu_item(
-                        "source",
-                        "lane-menu-import",
-                        self.l10n.text("tracks-import").to_string(),
-                        self.l10n.text("tracks-import-label").to_string(),
-                        icon("arrow-up-tray"),
-                        None,
-                        link.callback(move |_: MouseEvent| Msg::Import(track_id)),
-                    )}
-                </menu-group>
+                {row([menu_block(
+                    "source",
+                    "lane-menu-import",
+                    self.l10n.text("tracks-import").to_string(),
+                    self.l10n.text("tracks-import-label").to_string(),
+                    icon("arrow-up-tray"),
+                    None,
+                    link.callback(move |_: MouseEvent| Msg::Import(track_id)),
+                )])}
 
                 {row([
                     Block::new("reorder", "lane-menu-up", self.l10n.text("tracks-move-up"))
