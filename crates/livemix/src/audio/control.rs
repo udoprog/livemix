@@ -198,6 +198,11 @@ impl Reconcile {
                 let chain = plugins.get(&host).map(Vec::as_slice).unwrap_or_default();
                 attach_plugins(mixer, host, chain, strip);
             }
+
+            drop(plugins);
+
+            mixer.refresh_sidechains();
+            mixer.refresh_taps();
         }
 
         settle(mixer);
@@ -509,9 +514,6 @@ pub(crate) fn attach_plugins(
             bus.inserts.attach(chain);
         }
     }
-
-    mixer.refresh_sidechains();
-    mixer.refresh_taps();
 }
 
 /// Apply what solo means on this desk.
