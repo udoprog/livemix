@@ -111,14 +111,17 @@ $line-height-heading: 1.2;
 $line-height-prose: 1.55;
 
 // Everything standing inside one of those names a ratio of it instead, so text
-// follows the box it is in rather than fixing itself. The numbers are the old
-// pixel scale over the 18px base; a ratio against something other than the base
-// is written out where it stands.
-$text-xs: 0.45em;
-$text-sm: 0.67em;
-$text-detail: 0.78em;
-$text-note: 0.83em;
-$text-lg: 1.22em;
+// follows the box it is in rather than fixing itself. Every step is a multiple
+// of 0.05, and these are the only ratios the stylesheets use: a leaf whose
+// container is not the 18px base still names one of these, picking the step
+// that lands nearest the size it wants against that container.
+$text-xs: 0.5em;
+$text-sm: 0.7em;
+$text-detail: 0.8em;
+$text-note: 0.85em;
+$text-row: 0.9em;
+$text-base: 1em;
+$text-lg: 1.25em;
 $text-xl: 1.6em;
 $monospace-font: 'Fira Code', monospace;
 

@@ -86,7 +86,7 @@ strip {
         font-size: clamp(
             #{$font-size-xs},
             calc(#{$strip-width - $padding-lg * 2} / (var(--name-len, 6) * #{$glyph-advance})),
-            1em
+            $text-base
         );
     }
 
@@ -171,7 +171,7 @@ group {
         width: 0;
         min-width: 100%;
 
-        font-size: 1em;
+        font-size: $text-base;
         font-family: $monospace-font;
         display: flex;
         flex-direction: row;
