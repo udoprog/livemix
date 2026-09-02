@@ -1906,19 +1906,6 @@ impl ws::Handler for MyHandler {
 
                 outgoing.write(api::Empty);
             }
-            api::Request::SetPluginInsertion => {
-                let Some(request) = incoming.read::<api::SetPluginInsertionRequest>() else {
-                    return Ok(());
-                };
-
-                shared.set_plugin_insertion(
-                    request.host,
-                    request.plugin_id,
-                    request.insertion.to_chain(),
-                );
-
-                outgoing.write(api::Empty);
-            }
             api::Request::SetPluginSetting => {
                 let Some(request) = incoming.read::<api::SetPluginSettingRequest>() else {
                     return Ok(());

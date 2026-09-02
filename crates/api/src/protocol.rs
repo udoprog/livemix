@@ -1142,14 +1142,6 @@ pub struct SetPluginEnabledRequest {
     pub enabled: bool,
 }
 
-/// Move a plugin between the host's pre-fader and post-fader chains.
-#[derive(Debug, Encode, Decode)]
-pub struct SetPluginInsertionRequest {
-    pub host: ChainHost,
-    pub plugin_id: PluginId,
-    pub insertion: Insertion,
-}
-
 /// Key a plugin's detector off another port, or off its own signal again.
 #[derive(Debug, Encode, Decode)]
 pub struct SetPluginSidechainRequest {

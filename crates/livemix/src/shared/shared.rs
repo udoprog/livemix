@@ -4311,33 +4311,6 @@ impl<'a> SharedState<'a> {
         self.notify(ClientEvent::PluginsChanged(host));
     }
 
-    /// Move a plugin between a host's pre-fader and post-fader chains.
-    pub(crate) fn set_plugin_insertion(
-        &self,
-        host: ChainHost,
-        plugin_id: PluginId,
-        insertion: Insertion,
-    ) {
-        {
-            let mut plugins = self.inner.plugins.lock();
-
-            let Some(plugin) = plugins
-                .get_mut(&host)
-                .and_then(|c| c.iter_mut().find(|p| p.id == plugin_id))
-            else {
-                return;
-            };
-
-            if plugin.insertion == insertion {
-                return;
-            }
-
-            plugin.insertion = insertion;
-        }
-
-        self.notify(ClientEvent::PluginsChanged(host));
-    }
-
     /// Set one of a plugin's settings.
     pub(crate) fn set_plugin_setting(
         &self,
