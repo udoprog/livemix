@@ -78,8 +78,11 @@ pub async fn a_fresh_livemix_comes_up_as_a_desk(
     driver
         .wait_texts(SENDS_TITLE, ["What Ch 1 sends to"])
         .await?;
+    // Two "main" on the far side, and both belong there: a port sends to the
+    // main bus or straight out of the main output, and showing every route
+    // rather than only the live ones is what the filter defaults to.
     driver
-        .wait_texts(By::XPath(ROUTE_NAMES), ["Ch 1", "main"])
+        .wait_texts(By::XPath(ROUTE_NAMES), ["Ch 1", "main", "main"])
         .await?;
 
     driver

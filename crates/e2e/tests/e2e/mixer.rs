@@ -211,14 +211,17 @@ pub async fn sends_open_in_a_mixer_of_their_own_and_are_wired_from_there(
         "sends are not titled by the bus: {title}"
     );
 
-    driver.wait_count(INPUT_STRIPS, 0).await?;
+    // Visible while locked too: the routes view shows every strip on the far
+    // side by default now, and Edit governs whether they can be wired rather
+    // than whether they are drawn.
+    driver.wait_count(INPUT_STRIPS, 1).await?;
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
 
     driver.wait_count(INPUT_STRIPS, 1).await?;
     driver.wait_count(STRIP_LINK, 1).await?;
 
     driver
-        .wait_texts(By::XPath(ROUTE_NAMES), ["main", "input1"])
+        .wait_texts(By::XPath(ROUTE_NAMES), ["input1", "main"])
         .await?;
 
     driver.find_one_by(STRIP_LINK).await?.click().await?;
@@ -236,7 +239,7 @@ pub async fn sends_open_in_a_mixer_of_their_own_and_are_wired_from_there(
         .await?;
 
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
-    driver.wait_count(INPUT_STRIPS, 0).await?;
+    driver.wait_count(INPUT_STRIPS, 1).await?;
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
 
     driver.raise_tab("Mixer").await?;
@@ -424,7 +427,7 @@ pub async fn an_input_ports_sends_survive_the_lock(
 
     driver.wait_count(SENDS_TITLE, 1).await?;
 
-    driver.wait_count(INPUT_STRIPS, 0).await?;
+    driver.wait_count(INPUT_STRIPS, 1).await?;
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
     driver.wait_count(INPUT_STRIPS, 1).await?;
 
