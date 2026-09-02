@@ -2004,19 +2004,18 @@ fn Toolbar(props: &ToolbarProps) -> Html {
 
     let on_open = {
         let open = open.clone();
-        Callback::from(move |_| open.set(true))
+        use_callback((), move |_, ()| open.set(true))
     };
 
     let on_close = {
         let open = open.clone();
-        Callback::from(move |()| open.set(false))
+        use_callback((), move |(), ()| open.set(false))
     };
 
     let on_clear = {
         let open = open.clone();
-        let onclearerror = props.onclearerror.clone();
 
-        Callback::from(move |()| {
+        use_callback(props.onclearerror.clone(), move |(), onclearerror| {
             open.set(false);
             onclearerror.emit(());
         })
@@ -2036,10 +2035,10 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         let pane = pane.clone();
         let sent = sent.clone();
 
-        Callback::from(move |_: MouseEvent| {
+        use_callback(*windows_open, move |_: MouseEvent, open| {
             pane.set(Pane::Root);
             sent.set(None);
-            windows_open.set(!*windows_open);
+            windows_open.set(!*open);
         })
     };
 
@@ -2048,7 +2047,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         let pane = pane.clone();
         let sent = sent.clone();
 
-        Callback::from(move |()| {
+        use_callback((), move |(), ()| {
             pane.set(Pane::Root);
             sent.set(None);
             windows_open.set(false);
@@ -2060,45 +2059,46 @@ fn Toolbar(props: &ToolbarProps) -> Html {
 
     let on_show_tutorial = {
         let windows_open = windows_open.clone();
-        let onshowtutorial = props.onshowtutorial.clone();
 
-        Callback::from(move |_: MouseEvent| {
-            windows_open.set(false);
-            onshowtutorial.emit(());
-        })
+        use_callback(
+            props.onshowtutorial.clone(),
+            move |_: MouseEvent, onshowtutorial| {
+                windows_open.set(false);
+                onshowtutorial.emit(());
+            },
+        )
     };
 
     let mix_view = use_ctx::<MixView>();
     let surface_view = use_ctx::<SurfaceView>();
 
     let on_add_mix = {
-        let windows = windows.clone();
-        let mix_view = mix_view.clone();
         let windows_open = windows_open.clone();
 
-        Callback::from(move |_: MouseEvent| {
-            windows_open.set(false);
-            windows.show(WindowKind::Mix(mix_view.add_view()));
-        })
+        use_callback(
+            (windows.clone(), mix_view.clone()),
+            move |_: MouseEvent, (windows, mix_view)| {
+                windows_open.set(false);
+                windows.show(WindowKind::Mix(mix_view.add_view()));
+            },
+        )
     };
 
     let on_add_surface = {
-        let windows = windows.clone();
-        let surface_view = surface_view.clone();
         let windows_open = windows_open.clone();
 
-        Callback::from(move |_: MouseEvent| {
-            windows_open.set(false);
-            windows.show(WindowKind::Surface(surface_view.add_surface()));
-        })
+        use_callback(
+            (windows.clone(), surface_view.clone()),
+            move |_: MouseEvent, (windows, surface_view)| {
+                windows_open.set(false);
+                windows.show(WindowKind::Surface(surface_view.add_surface()));
+            },
+        )
     };
 
-    let unmake = {
-        let windows = windows.clone();
-        let mix_view = mix_view.clone();
-        let surface_view = surface_view.clone();
-
-        Callback::from(move |made: Made| match made {
+    let unmake = use_callback(
+        (windows.clone(), mix_view.clone(), surface_view.clone()),
+        move |made: Made, (windows, mix_view, surface_view)| match made {
             Made::Mix(id) => {
                 windows.close(WindowKind::Mix(id));
                 mix_view.remove_view(id);
@@ -2107,14 +2107,18 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                 windows.close(WindowKind::Surface(id));
                 surface_view.remove_surface(id);
             }
-        })
-    };
+        },
+    );
 
+    // Deliberately not memoized: `Confirm`'s anchor popover only measures itself
+    // in `rendered()` when its props compare unequal to the last render, and the
+    // very first measurement can race the anchor's ref being attached. A fresh
+    // `Callback` identity every render is what gives it another try.
     let on_forget = {
-        let unmake = unmake.clone();
         let forget = forget.clone();
+        let unmake = unmake.clone();
 
-        Callback::from(move |()| {
+        Callback::from(move |(): ()| {
             if let Some(&made) = forget.as_ref() {
                 unmake.emit(made);
             }
@@ -2125,7 +2129,7 @@ fn Toolbar(props: &ToolbarProps) -> Html {
 
     let on_forget_cancel = {
         let forget = forget.clone();
-        Callback::from(move |()| forget.set(None))
+        Callback::from(move |(): ()| forget.set(None))
     };
 
     let window_row = |icon: &'static str,
@@ -2147,20 +2151,278 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         }
     };
 
-    let window_entry = |id: WindowKind, label: &'static str, hint: &'static str| {
-        let open = windows.showing(id);
+    let help_row = {
+        let on_show_tutorial = on_show_tutorial.clone();
+        use_memo(on_show_tutorial.clone(), move |on_show_tutorial| {
+            window_row(
+                "book-open",
+                "windows-help",
+                "toolbar-help",
+                false,
+                on_show_tutorial.clone(),
+            )
+        })
+    };
+
+    // A window's row is memoized on its own onclick and open state, not just
+    // built fresh: MenuItem's `children: Html` carries a fresh NodeRef every
+    // render, so it can never compare equal on its own - stabilizing the
+    // callback alone changes nothing unless the row's whole Html is memoized
+    // against it, the way each `use_memo` below does. A hook has to be called
+    // directly in the component body for the same reason a loop or an `if`
+    // cannot hold one - a local macro's expansion is invisible to
+    // `#[function_component]`'s own scan for them, so each entry is written
+    // out rather than generated.
+    let entry_tracks = {
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(WindowKind::Tracks);
+            })
+        };
+
+        let open = windows.showing(WindowKind::Tracks);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                WindowKind::Tracks.icon(),
+                "window-tracks",
+                "toolbar-tracks",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_routing = {
+        let id = WindowKind::Routing(RoutingFilter::default());
 
         let onclick = {
             let windows = windows.clone();
             let windows_open = windows_open.clone();
 
-            Callback::from(move |_: MouseEvent| {
+            use_callback((), move |_: MouseEvent, ()| {
                 windows_open.set(false);
                 windows.show(id);
             })
         };
 
-        window_row(id.icon(), label, hint, open, onclick)
+        let open = windows.showing(id);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                id.icon(),
+                "window-routing",
+                "toolbar-routing",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_rules = {
+        let id = WindowKind::Rules(RulesFilter::All);
+
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(id);
+            })
+        };
+
+        let open = windows.showing(id);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                id.icon(),
+                "window-rules",
+                "toolbar-rules",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_controllers = {
+        let id = WindowKind::Controllers(None);
+
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(id);
+            })
+        };
+
+        let open = windows.showing(id);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                id.icon(),
+                "window-controllers",
+                "toolbar-controllers",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_midi = {
+        let id = WindowKind::Midi(None);
+
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(id);
+            })
+        };
+
+        let open = windows.showing(id);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                id.icon(),
+                "window-midi",
+                "toolbar-midi",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_midi_monitor = {
+        let id = WindowKind::MidiMonitor(None);
+
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(id);
+            })
+        };
+
+        let open = windows.showing(id);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                id.icon(),
+                "window-midi-monitor",
+                "toolbar-midi-monitor",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_inspector = {
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(WindowKind::Inspector);
+            })
+        };
+
+        let open = windows.showing(WindowKind::Inspector);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                WindowKind::Inspector.icon(),
+                "window-inspector",
+                "toolbar-inspector",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_raw = {
+        let id = WindowKind::Raw(api::RawTarget::Global);
+
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(id);
+            })
+        };
+
+        let open = windows.showing(id);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                id.icon(),
+                "window-raw",
+                "toolbar-raw",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_logs = {
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(WindowKind::Logs);
+            })
+        };
+
+        let open = windows.showing(WindowKind::Logs);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                WindowKind::Logs.icon(),
+                "window-logs",
+                "toolbar-logs",
+                *open,
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_settings = {
+        let onclick = {
+            let windows = windows.clone();
+            let windows_open = windows_open.clone();
+
+            use_callback((), move |_: MouseEvent, ()| {
+                windows_open.set(false);
+                windows.show(WindowKind::Settings);
+            })
+        };
+
+        let open = windows.showing(WindowKind::Settings);
+
+        use_memo((onclick.clone(), open), move |(onclick, open)| {
+            window_row(
+                WindowKind::Settings.icon(),
+                "window-settings",
+                "toolbar-settings",
+                *open,
+                onclick.clone(),
+            )
+        })
     };
 
     let made_row = |made: Made,
@@ -2488,12 +2750,10 @@ fn Toolbar(props: &ToolbarProps) -> Html {
         }
     };
 
-    let run_row = |icon: &'static str, label: &'static str, hint: &'static str, to: Pane| {
-        let onclick = {
-            let pane = pane.clone();
-            Callback::from(move |_: MouseEvent| pane.set(to))
-        };
-
+    let run_row = |icon: &'static str,
+                   label: &'static str,
+                   hint: &'static str,
+                   onclick: Callback<MouseEvent>| {
         html! {
             <MenuItem
                 title={l10n.text(hint)}
@@ -2506,6 +2766,38 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                 <span class="icon menu-glyph chevron-right" />
             </MenuItem>
         }
+    };
+
+    let entry_run_mixers = {
+        let onclick = {
+            let pane = pane.clone();
+            use_callback((), move |_: MouseEvent, ()| pane.set(Pane::Mixers))
+        };
+
+        use_memo(onclick.clone(), move |onclick| {
+            run_row(
+                WindowKind::Mix(FIRST_VIEW).icon(),
+                "windows-mix",
+                "toolbar-mixers",
+                onclick.clone(),
+            )
+        })
+    };
+
+    let entry_run_surfaces = {
+        let onclick = {
+            let pane = pane.clone();
+            use_callback((), move |_: MouseEvent, ()| pane.set(Pane::Surfaces))
+        };
+
+        use_memo(onclick.clone(), move |onclick| {
+            run_row(
+                WindowKind::Surface(SurfaceId::EMPTY).icon(),
+                "windows-surface",
+                "toolbar-surfaces",
+                onclick.clone(),
+            )
+        })
     };
 
     let (menu_icon, menu_prompt, menu_help, menu_body) = match *pane {
@@ -2544,77 +2836,31 @@ fn Toolbar(props: &ToolbarProps) -> Html {
                 <>
                     <menu-label>{l10n.text("windows-desk")}</menu-label>
                     <menu-group>
-                        {run_row(
-                            WindowKind::Mix(FIRST_VIEW).icon(),
-                            "windows-mix",
-                            "toolbar-mixers",
-                            Pane::Mixers,
-                        )}
-                        {run_row(
-                            WindowKind::Surface(SurfaceId::EMPTY).icon(),
-                            "windows-surface",
-                            "toolbar-surfaces",
-                            Pane::Surfaces,
-                        )}
-                        {window_entry(WindowKind::Tracks, "window-tracks", "toolbar-tracks")}
+                        {(*entry_run_mixers).clone()}
+                        {(*entry_run_surfaces).clone()}
+                        {(*entry_tracks).clone()}
                     </menu-group>
                     <menu-label>{l10n.text("windows-routing")}</menu-label>
                     <menu-group>
-                        {window_entry(
-                            WindowKind::Routing(RoutingFilter::default()),
-                            "window-routing",
-                            "toolbar-routing",
-                        )}
-
-                        {window_entry(
-                            WindowKind::Rules(RulesFilter::All),
-                            "window-rules",
-                            "toolbar-rules",
-                        )}
+                        {(*entry_routing).clone()}
+                        {(*entry_rules).clone()}
                     </menu-group>
                     <menu-label>{l10n.text("windows-control")}</menu-label>
                     <menu-group>
-                        {window_entry(
-                            WindowKind::Controllers(None),
-                            "window-controllers",
-                            "toolbar-controllers",
-                        )}
-
-                        {window_entry(WindowKind::Midi(None), "window-midi", "toolbar-midi")}
-
-                        {window_entry(
-                            WindowKind::MidiMonitor(None),
-                            "window-midi-monitor",
-                            "toolbar-midi-monitor",
-                        )}
+                        {(*entry_controllers).clone()}
+                        {(*entry_midi).clone()}
+                        {(*entry_midi_monitor).clone()}
                     </menu-group>
                     <menu-label>{l10n.text("windows-underneath")}</menu-label>
                     <menu-group>
-                        {window_entry(
-                            WindowKind::Inspector,
-                            "window-inspector",
-                            "toolbar-inspector",
-                        )}
-
-                        {window_entry(
-                            WindowKind::Raw(api::RawTarget::Global),
-                            "window-raw",
-                            "toolbar-raw",
-                        )}
-
-                        {window_entry(WindowKind::Logs, "window-logs", "toolbar-logs")}
+                        {(*entry_inspector).clone()}
+                        {(*entry_raw).clone()}
+                        {(*entry_logs).clone()}
                     </menu-group>
                     <menu-label>{l10n.text("windows-about")}</menu-label>
                     <menu-group>
-                        {window_entry(WindowKind::Settings, "window-settings", "toolbar-settings")}
-
-                        {window_row(
-                            "book-open",
-                            "windows-help",
-                            "toolbar-help",
-                            false,
-                            on_show_tutorial,
-                        )}
+                        {(*entry_settings).clone()}
+                        {(*help_row).clone()}
                     </menu-group>
                 </>
             },
