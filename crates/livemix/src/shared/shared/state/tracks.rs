@@ -969,7 +969,10 @@ impl<'a> SharedState<'a> {
     }
 
     /// Which track a snippet is on.
-    pub(crate) fn track_of(tracks: &HashMap<TrackId, Track>, snippet_id: SnippetId) -> Option<TrackId> {
+    pub(crate) fn track_of(
+        tracks: &HashMap<TrackId, Track>,
+        snippet_id: SnippetId,
+    ) -> Option<TrackId> {
         tracks
             .values()
             .find(|t| t.snippets.contains_key(&snippet_id))
