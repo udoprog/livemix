@@ -1,10 +1,11 @@
 //! The warning that something is soloed, and the one press that ends it.
 
 use api::{BusId, DcaId, PortId};
-use wasm_bindgen::UnwrapThrowExt;
+
 use yew::prelude::*;
 
 use crate::Global;
+use crate::ctx::link_ctx;
 use crate::l10n::L10n;
 use crate::state::{Change, Listener};
 
@@ -21,9 +22,9 @@ pub(crate) struct Props {
 
 pub(crate) struct ClearSolo {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     _dcas: Listener<Change<DcaId>>,
@@ -35,15 +36,10 @@ impl Component for ClearSolo {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _global_handle) = ctx
-            .link()
-            .context::<Global>(Callback::noop())
-            .expect_throw("missing global");
+        let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
-        let (l10n, _l10n_handle) = ctx
-            .link()
-            .context::<L10n>(ctx.link().callback(Msg::SetL10n))
-            .expect_throw("missing l10n");
+        let (l10n, _l10n_handle) =
+            link_ctx::<Self, L10n>(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _buses = global.on_buses(ctx.link().callback(|_| Msg::Changed));

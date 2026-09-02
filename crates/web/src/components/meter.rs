@@ -6,12 +6,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use api::{BusId, ChainHost, PluginId, PortId, SampleTarget, ValueExt};
 use musli::{Decode, Encode};
-use wasm_bindgen::UnwrapThrowExt;
+
 use yew::prelude::*;
 
 use crate::components::ballistics::{
     Attack, Ballistics, FrameClock, PeakHold, PeakMarker, Release,
 };
+use crate::ctx::link_ctx;
 use crate::stored::is_default;
 use crate::{GlobalSamples, gain};
 
@@ -138,7 +139,7 @@ pub(crate) enum PluginOutsWatchMsg {
 /// The ask behind a plugin-output meter.
 pub(crate) struct PluginOutsWatch {
     global: crate::Global,
-    _global_handle: ContextHandle<crate::Global>,
+    _global_handle: Option<ContextHandle<crate::Global>>,
     _connection: crate::state::Listener<()>,
     view_id: u32,
 }
@@ -157,10 +158,8 @@ impl Component for PluginOutsWatch {
     type Properties = PluginOutsWatchProps;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _global_handle) = ctx
-            .link()
-            .context::<crate::Global>(Callback::noop())
-            .expect_throw("missing global");
+        let (global, _global_handle) =
+            link_ctx::<Self, crate::Global>(ctx.link(), Callback::noop());
 
         let _connection =
             global.on_connection(ctx.link().callback(|()| PluginOutsWatchMsg::Reconnected));
@@ -219,9 +218,9 @@ pub(crate) enum Msg {
 /// settings they follow, and the memory that turns a level into a movement.
 struct MeterCore {
     samples: GlobalSamples,
-    _samples_handle: ContextHandle<GlobalSamples>,
+    _samples_handle: Option<ContextHandle<GlobalSamples>>,
     config: MeterConfig,
-    _config_handle: ContextHandle<MeterConfig>,
+    _config_handle: Option<ContextHandle<MeterConfig>>,
     motion: RefCell<Motion>,
 }
 
@@ -231,15 +230,9 @@ impl MeterCore {
         C: Component,
         Msg: Into<C::Message>,
     {
-        let (samples, _samples_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetSamples))
-            .expect_throw("missing global samples");
+        let (samples, _samples_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetSamples));
 
-        let (config, _config_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetConfig))
-            .expect_throw("missing meter config");
+        let (config, _config_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetConfig));
 
         Self {
             samples,

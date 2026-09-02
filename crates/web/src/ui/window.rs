@@ -25,6 +25,7 @@ use crate::components::{
     SessionConfig, Settings, SettingsTab, StripKey, Surface, SurfaceId, SurfaceView, Tracks, Wired,
     nodes,
 };
+use crate::ctx::link_ctx;
 use crate::error::{Error, ErrorSink, Message};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Global, Listener};
@@ -2707,7 +2708,7 @@ struct ViewportListener {
 
 pub(crate) struct WindowManager {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     _dcas: Listener<Change<api::DcaId>>,
@@ -2715,15 +2716,15 @@ pub(crate) struct WindowManager {
     _plugins: Listener<Change<api::ChainHost>>,
     _config: Listener<Change<api::ConfigKey>>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     errors: ErrorSink,
-    _errors_handle: ContextHandle<ErrorSink>,
+    _errors_handle: Option<ContextHandle<ErrorSink>>,
     open_windows: OpenWindows,
-    _open_windows_handle: ContextHandle<OpenWindows>,
+    _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     view: MixView,
-    _view_handle: ContextHandle<MixView>,
+    _view_handle: Option<ContextHandle<MixView>>,
     surfaces: SurfaceView,
-    _surfaces_handle: ContextHandle<SurfaceView>,
+    _surfaces_handle: Option<ContextHandle<SurfaceView>>,
     confirm_remove: bool,
     remove_anchor: NodeRef,
     viewport_listener: Option<ViewportListener>,
@@ -4785,10 +4786,7 @@ impl Component for WindowManager {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _global_handle) = ctx
-            .link()
-            .context::<Global>(Callback::noop())
-            .expect("missing global");
+        let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
         let link = ctx.link();
         let _ports = global.on_ports(link.callback(|_| Msg::Changed));
@@ -4798,30 +4796,19 @@ impl Component for WindowManager {
         let _plugins = global.on_plugins(link.callback(|_| Msg::Changed));
         let _config = global.on_config(link.callback(|_| Msg::Changed));
 
-        let (l10n, _l10n_handle) = ctx
-            .link()
-            .context::<L10n>(ctx.link().callback(Msg::SetL10n))
-            .expect("missing l10n");
+        let (l10n, _l10n_handle) =
+            link_ctx::<Self, L10n>(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
-        let (errors, _errors_handle) = ctx
-            .link()
-            .context::<ErrorSink>(Callback::noop())
-            .expect("missing error sink");
+        let (errors, _errors_handle) = link_ctx::<Self, ErrorSink>(ctx.link(), Callback::noop());
 
-        let (open_windows, _open_windows_handle) = ctx
-            .link()
-            .context::<OpenWindows>(ctx.link().callback(Msg::SetOpenWindows))
-            .expect("missing open windows");
+        let (open_windows, _open_windows_handle) =
+            link_ctx::<Self, OpenWindows>(ctx.link(), ctx.link().callback(Msg::SetOpenWindows));
 
-        let (view, _view_handle) = ctx
-            .link()
-            .context::<MixView>(ctx.link().callback(Msg::SetMixView))
-            .expect("missing mix view");
+        let (view, _view_handle) =
+            link_ctx::<Self, MixView>(ctx.link(), ctx.link().callback(Msg::SetMixView));
 
-        let (surfaces, _surfaces_handle) = ctx
-            .link()
-            .context::<SurfaceView>(ctx.link().callback(Msg::SetSurfaceView))
-            .expect("missing surface view");
+        let (surfaces, _surfaces_handle) =
+            link_ctx::<Self, SurfaceView>(ctx.link(), ctx.link().callback(Msg::SetSurfaceView));
 
         let default = DecodedLayout::shipped(global.server().borrow().satellite);
 

@@ -1,11 +1,11 @@
 //! A knob that is turned rather than slid.
 
-use wasm_bindgen::UnwrapThrowExt;
 use web_sys::Element;
 use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{ControlAddress, RangeStrip};
+use crate::ctx::link_ctx;
 use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
@@ -111,13 +111,13 @@ pub(crate) struct Rotary {
     learning: bool,
     editing: bool,
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     _midi_learn: Listener<()>,
     _range_edit: Listener<()>,
     knob: Knob<i32>,
     drag: Option<Drag>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     node: NodeRef,
     size: SizeWatch,
     dial: Option<f64>,
@@ -128,16 +128,12 @@ impl Component for Rotary {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (l10n, _l10n_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetL10n))
-            .expect_throw("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
         let link = ctx.link();
 
-        let (global, _global_handle) = link
-            .context::<Global>(link.callback(Msg::SetGlobal))
-            .expect_throw("missing global");
+        let (global, _global_handle) =
+            link_ctx::<Self, Global>(link, link.callback(Msg::SetGlobal));
 
         let _midi_learn = global.on_midi_learn(link.callback(|()| Msg::LearnChanged));
         let learning = learning(&global, ctx.props().address);

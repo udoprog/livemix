@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use api::{ChannelMap, Insertion, SnippetId, TrackId, TrackTarget, TransportCommand};
+use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
-use wasm_bindgen::{JsCast, UnwrapThrowExt};
 use yew::prelude::*;
 use yew::virtual_dom::Key;
 
@@ -17,6 +17,7 @@ use crate::components::{
     Block, ControlAddress, GridMenu, Readout, Rotary, Swatch, TextInput, Toggle, TransportBar,
     Waveform, insertion_toggle, menu_row, menu_tap_glyph, row, tap_glyph, timecode,
 };
+use crate::ctx::link_ctx;
 use crate::gain;
 use crate::l10n::{L10n, args};
 use crate::state::{
@@ -532,11 +533,11 @@ pub(crate) struct Props {
 
 pub(crate) struct Tracks {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     samples: GlobalSamples,
-    _samples_handle: ContextHandle<GlobalSamples>,
+    _samples_handle: Option<ContextHandle<GlobalSamples>>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     _tracks: Listener<Change<TrackId>>,
     _transport: Listener<()>,
     _ports: Listener<Change<api::PortId>>,
@@ -563,7 +564,7 @@ pub(crate) struct Tracks {
     fade_menu: Option<(SnippetId, usize, bool, (f64, f64))>,
     grabbing: bool,
     errors: ErrorSink,
-    _errors_handle: ContextHandle<ErrorSink>,
+    _errors_handle: Option<ContextHandle<ErrorSink>>,
     snap_open: bool,
     snap_anchor: NodeRef,
     import_input: NodeRef,
@@ -594,10 +595,7 @@ impl Component for Tracks {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _global_handle) = ctx
-            .link()
-            .context::<Global>(Callback::noop())
-            .expect_throw("missing global");
+        let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
         let _tracks = global.on_tracks(ctx.link().callback(|_| Msg::Changed));
         let _transport = global.on_transport(ctx.link().callback(|()| Msg::Changed));
@@ -606,20 +604,11 @@ impl Component for Tracks {
 
         let _connection = global.on_connection(ctx.link().callback(|()| Msg::Reconnected));
 
-        let (samples, _samples_handle) = ctx
-            .link()
-            .context(ctx.link().callback(|_| Msg::Frame))
-            .expect_throw("missing samples");
+        let (samples, _samples_handle) = link_ctx(ctx.link(), ctx.link().callback(|_| Msg::Frame));
 
-        let (l10n, _l10n_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetL10n))
-            .expect_throw("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
-        let (errors, _errors_handle) = ctx
-            .link()
-            .context::<ErrorSink>(Callback::noop())
-            .expect_throw("missing error sink");
+        let (errors, _errors_handle) = link_ctx::<Self, ErrorSink>(ctx.link(), Callback::noop());
 
         Self {
             global,

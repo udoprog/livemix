@@ -7,7 +7,7 @@ use api::{
     GraphPort, Kind, PluginId, PluginKind, PluginTap, PortId, Rule, Sidechain, Signal, Style,
 };
 use musli_web::web03::prelude::*;
-use wasm_bindgen::UnwrapThrowExt;
+
 use yew::prelude::*;
 
 use crate::Global;
@@ -16,6 +16,7 @@ use crate::components::{
     ConfigTarget, Confirm, LineMeter, LinkToggle, Meter, PluginOutsWatch, SampleSource,
     controllers, nodes,
 };
+use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Bus, ById, Change, GraphLink, Listener, Port};
 use crate::ui::{
@@ -951,16 +952,16 @@ impl Props {
 
 pub(crate) struct Routing {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     _plugins: Listener<Change<ChainHost>>,
     _graph: Listener<()>,
     _configs: Listener<Change<api::ConfigKey>>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     open_windows: OpenWindows,
-    _open_windows_handle: ContextHandle<OpenWindows>,
+    _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     presses: RefCell<HashMap<Cell, Callback<()>>>,
     open: BTreeSet<Opened>,
     line_at: Option<(f64, f64, End)>,
@@ -975,10 +976,7 @@ impl Component for Routing {
 
     #[inline]
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _global_handle) = ctx
-            .link()
-            .context::<Global>(Callback::noop())
-            .expect_throw("missing global");
+        let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _buses = global.on_buses(ctx.link().callback(|_| Msg::Changed));
@@ -986,15 +984,10 @@ impl Component for Routing {
         let _graph = global.on_graph(ctx.link().callback(|()| Msg::Changed));
         let _configs = global.on_config(ctx.link().callback(|_| Msg::Changed));
 
-        let (l10n, _l10n_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetL10n))
-            .expect_throw("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
-        let (open_windows, _open_windows_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetOpenWindows))
-            .expect_throw("missing open windows");
+        let (open_windows, _open_windows_handle) =
+            link_ctx(ctx.link(), ctx.link().callback(Msg::SetOpenWindows));
 
         Self {
             global,

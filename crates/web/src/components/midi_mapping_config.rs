@@ -8,6 +8,7 @@ use crate::components::{
     AddressField, Choice, Confirm, ControlAddress, ControlAddressExt, NumberField, RangeStrip,
     Select, Switch, Toggle, controllers, mcu, midi_mappings, named,
 };
+use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{Help, OpenWindows, Ticker, WindowKind, copy};
@@ -62,11 +63,11 @@ pub(crate) struct Props {
 
 pub(crate) struct MidiMappingConfig {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     open_windows: OpenWindows,
-    _open_windows_handle: ContextHandle<OpenWindows>,
+    _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     _configs: Listener<Change<api::ConfigKey>>,
     _ports: Listener<Change<api::PortId>>,
     _buses: Listener<Change<api::BusId>>,
@@ -85,17 +86,13 @@ impl Component for MidiMappingConfig {
     fn create(ctx: &Context<Self>) -> Self {
         let link = ctx.link();
 
-        let (global, _global_handle) = link
-            .context::<Global>(link.callback(Msg::SetGlobal))
-            .expect("missing global");
+        let (global, _global_handle) =
+            link_ctx::<Self, Global>(link, link.callback(Msg::SetGlobal));
 
-        let (l10n, _l10n_handle) = link
-            .context::<L10n>(link.callback(Msg::SetL10n))
-            .expect("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx::<Self, L10n>(link, link.callback(Msg::SetL10n));
 
-        let (open_windows, _open_windows_handle) = link
-            .context::<OpenWindows>(link.callback(Msg::SetOpenWindows))
-            .expect("missing open windows");
+        let (open_windows, _open_windows_handle) =
+            link_ctx::<Self, OpenWindows>(link, link.callback(Msg::SetOpenWindows));
 
         let ticker = Ticker::every(ctx, POLL_MS, || Msg::Poll);
 

@@ -1,5 +1,6 @@
 use yew::prelude::*;
 
+use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 use crate::ui::{ContextMenu, MenuItem};
 
@@ -18,7 +19,7 @@ pub(crate) struct Props {
 /// **Ask before something that cannot be pressed again to undo it.**
 #[function_component]
 pub(crate) fn Confirm(props: &Props) -> Html {
-    let l10n = use_context::<L10n>().expect("missing l10n");
+    let l10n = use_ctx::<L10n>();
 
     let onconfirm = {
         let onconfirm = props.onconfirm.clone();

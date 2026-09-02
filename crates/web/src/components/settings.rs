@@ -6,10 +6,11 @@ use std::rc::Rc;
 
 use api::{Direction, GraphConfig, Insertion, SoloConfig, SoloMode, SoloRouting};
 use musli::{Decode, Encode};
-use wasm_bindgen::UnwrapThrowExt;
+
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
+use crate::ctx::link_ctx;
 /// The port livemix offers to take datagrams on when somebody turns them on.
 const DATAGRAM_PORT: u16 = 8141;
 
@@ -204,7 +205,7 @@ pub(crate) struct Props {
 
 pub(crate) struct Settings {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     _clock: Listener<()>,
     _autostart: Listener<()>,
     _server: Listener<()>,
@@ -212,9 +213,9 @@ pub(crate) struct Settings {
     _ports: Listener<crate::state::Change<api::PortId>>,
     _graph: Listener<()>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     view: MixView,
-    _view_handle: ContextHandle<MixView>,
+    _view_handle: Option<ContextHandle<MixView>>,
     sizes_open: bool,
     sizes_anchor: NodeRef,
     device: String,
@@ -280,10 +281,7 @@ impl Component for Settings {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _global_handle) = ctx
-            .link()
-            .context::<Global>(Callback::noop())
-            .expect_throw("missing global");
+        let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
         let _clock = global.on_clock(ctx.link().callback(|()| Msg::Changed));
         let _autostart = global.on_autostart(ctx.link().callback(|()| Msg::Changed));
@@ -292,15 +290,9 @@ impl Component for Settings {
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Changed));
         let _graph = global.on_graph(ctx.link().callback(|()| Msg::Changed));
 
-        let (l10n, _l10n_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetL10n))
-            .expect_throw("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
-        let (view, _view_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetMixView))
-            .expect_throw("missing mix view");
+        let (view, _view_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetMixView));
 
         Self {
             global,

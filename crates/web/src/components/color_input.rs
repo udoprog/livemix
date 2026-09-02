@@ -2,6 +2,7 @@ use api::{Color, Style};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
+use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 use crate::ui::random_u64;
 
@@ -28,7 +29,7 @@ const UNCHOSEN: Color = Color::new(0, 0, 0, 0xff);
 /// [`Color::EMPTY`].
 #[function_component]
 pub(crate) fn ColorInput(props: &Props) -> Html {
-    let l10n = use_context::<L10n>().expect("missing l10n");
+    let l10n = use_ctx::<L10n>();
     let onchange = {
         let onchange = props.onchange.clone();
 

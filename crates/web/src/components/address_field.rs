@@ -5,6 +5,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{ControlAddress, ControlAddressExt};
+use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 use crate::ui::{ContextMenu, MenuItem};
 
@@ -333,8 +334,8 @@ pub(crate) fn step(text: &str) -> Option<api::ControlStrip> {
 /// when it is not one.
 #[function_component]
 pub(crate) fn AddressField(props: &Props) -> Html {
-    let global = use_context::<Global>().expect("missing global");
-    let l10n = use_context::<L10n>().expect("missing l10n");
+    let global = use_ctx::<Global>();
+    let l10n = use_ctx::<L10n>();
 
     let text = props.value.to_string();
     let standing = standing(&global, &text);

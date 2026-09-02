@@ -6,6 +6,7 @@ use crate::components::{
     AnalyzerConfig, AnalyzerRange, AnalyzerScheme, Attack, Choice, MAX_RANGE, MIN_RANGE,
     NumberField, RANGE_CHOICES, Release, form, include_current, range_label,
 };
+use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 
 #[derive(Properties, PartialEq)]
@@ -21,7 +22,7 @@ pub(crate) struct Props {
 
 #[function_component]
 pub(crate) fn AnalyzerSettings(props: &Props) -> Html {
-    let l10n = use_context::<L10n>().expect("missing l10n");
+    let l10n = use_ctx::<L10n>();
 
     let fresh = AnalyzerConfig::default();
 

@@ -3,6 +3,7 @@
 use api::{DcaId, DcaTarget};
 use yew::prelude::*;
 
+use crate::ctx::{link_ctx, use_ctx};
 use crate::l10n::{L10n, args};
 use crate::state::Global;
 use crate::state::{Change, Listener, use_changes};
@@ -21,10 +22,10 @@ pub(crate) struct Props {
 /// The assignment editor: every DCA there is, and which of them ride this strip.
 pub(crate) struct Dcas {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     _dcas: Listener<Change<DcaId>>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
 }
 
 impl Component for Dcas {
@@ -33,17 +34,12 @@ impl Component for Dcas {
 
     #[inline]
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _global_handle) = ctx
-            .link()
-            .context::<Global>(Callback::noop())
-            .expect("missing global");
+        let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
         let _dcas = global.on_dcas(ctx.link().callback(|_| Msg::Changed));
 
-        let (l10n, _l10n_handle) = ctx
-            .link()
-            .context::<L10n>(ctx.link().callback(Msg::SetL10n))
-            .expect("missing l10n");
+        let (l10n, _l10n_handle) =
+            link_ctx::<Self, L10n>(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
         Self {
             global,
@@ -126,12 +122,12 @@ pub(crate) struct ConnectProps {
 
 #[function_component]
 pub(crate) fn DcaConnect(props: &ConnectProps) -> Html {
-    let global = use_context::<Global>().expect("missing global");
+    let global = use_ctx::<Global>();
 
     use_changes(|on| global.on_dcas(on));
     use_changes(|on| global.on_ports(on));
     use_changes(|on| global.on_buses(on));
-    let l10n = use_context::<L10n>().expect("missing l10n");
+    let l10n = use_ctx::<L10n>();
 
     let dcas = global.dcas();
     let dcas = dcas.borrow();

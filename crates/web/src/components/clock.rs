@@ -2,11 +2,12 @@
 //! settings page describing it is written in.
 
 use api::{GraphClockEvent, GraphConfig};
-use wasm_bindgen::UnwrapThrowExt;
+
 use yew::prelude::*;
 
 use crate::Global;
 use crate::components::NumberField;
+use crate::ctx::{link_ctx, use_ctx};
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
 use crate::ui::{ContextMenu, MenuItem};
@@ -83,7 +84,7 @@ pub(crate) struct SizesProps {
 /// The buffer sizes on offer, and a field for one that is not among them.
 #[function_component(BufferSizes)]
 pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
-    let l10n = use_context::<L10n>().expect("missing l10n");
+    let l10n = use_ctx::<L10n>();
 
     let option = |label: AttrValue, ms: Option<String>, active: bool, quantum: Option<u32>| {
         let on_pick = props.on_pick.clone();
@@ -164,10 +165,10 @@ pub(crate) struct Props {
 /// The buffer size, in the toolbar.
 pub(crate) struct ClockStatus {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     _clock: Listener<()>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     sizes_open: bool,
     anchor: NodeRef,
 }
@@ -177,17 +178,11 @@ impl Component for ClockStatus {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _global_handle) = ctx
-            .link()
-            .context::<Global>(Callback::noop())
-            .expect_throw("missing global");
+        let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
         let _clock = global.on_clock(ctx.link().callback(|()| Msg::Changed));
 
-        let (l10n, _l10n_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetL10n))
-            .expect_throw("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
         Self {
             global,

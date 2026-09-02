@@ -8,6 +8,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{ControlAddress, RangeStrip};
+use crate::ctx::link_ctx;
 use crate::gain;
 use crate::knob::Knob;
 use crate::state::Listener;
@@ -324,7 +325,7 @@ pub(crate) struct Slider {
     learning: bool,
     editing: bool,
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     _midi_learn: Listener<()>,
     _range_edit: Listener<()>,
     knob: Knob<i32>,
@@ -483,9 +484,8 @@ impl Component for Slider {
         let props = ctx.props();
         let link = ctx.link();
 
-        let (global, _global_handle) = link
-            .context::<Global>(link.callback(Msg::SetGlobal))
-            .expect("missing global");
+        let (global, _global_handle) =
+            link_ctx::<Self, Global>(link, link.callback(Msg::SetGlobal));
 
         let _midi_learn = global.on_midi_learn(link.callback(|()| Msg::LearnChanged));
         let learning = learning(&global, props.address);

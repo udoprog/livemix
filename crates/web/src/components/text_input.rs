@@ -1,6 +1,7 @@
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 
+use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 
 #[derive(Properties, Clone, PartialEq)]
@@ -32,7 +33,7 @@ pub(crate) struct Props {
 /// there is nothing to give up.
 #[function_component]
 pub(crate) fn TextInput(props: &Props) -> Html {
-    let l10n = use_context::<L10n>().expect("missing l10n");
+    let l10n = use_ctx::<L10n>();
 
     let oninput = {
         let oninput = props.oninput.clone();

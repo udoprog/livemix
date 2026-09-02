@@ -5,12 +5,13 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use api::{ChannelMap, ConfigField, ConfigKey, Insertion, Kind, Polarity, ValueExt};
-use wasm_bindgen::UnwrapThrowExt;
+
 use web_sys::{HtmlInputElement, HtmlTextAreaElement};
 use yew::prelude::*;
 
 use crate::Global;
 use crate::components::Note;
+use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{Conflict, Mistake};
@@ -52,9 +53,9 @@ pub(crate) struct Props {
 
 pub(crate) struct Raw {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     _ports: Listener<Change<api::PortId>>,
     _buses: Listener<Change<api::BusId>>,
     _dcas: Listener<Change<api::DcaId>>,
@@ -77,10 +78,7 @@ impl Component for Raw {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _global_handle) = ctx
-            .link()
-            .context::<Global>(Callback::noop())
-            .expect_throw("missing global");
+        let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
         let _ports = global.on_ports(ctx.link().callback(|_| Msg::Stale));
         let _buses = global.on_buses(ctx.link().callback(|_| Msg::Stale));
@@ -91,10 +89,7 @@ impl Component for Raw {
         let _sessions = global.on_sessions(ctx.link().callback(|()| Msg::Stale));
         let _connection = global.on_connection(ctx.link().callback(|()| Msg::Stale));
 
-        let (l10n, _l10n_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetL10n))
-            .expect_throw("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
         let mut this = Self {
             global,

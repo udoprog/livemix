@@ -3,11 +3,12 @@
 
 use api::{Insertion, PluginKind, SampleTarget};
 use dsp::{ParamDesc, descriptor, eq};
-use wasm_bindgen::UnwrapThrowExt;
+
 use web_sys::{Element, HtmlElement};
 use yew::prelude::*;
 
 use crate::components::plugin_curve::Viewport;
+use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::param;
 use crate::state::Plugin;
@@ -209,7 +210,7 @@ pub(crate) struct EqPlot {
     drag: Option<Drag>,
     last_press: Option<Press>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
 }
 
 impl Component for EqPlot {
@@ -217,10 +218,7 @@ impl Component for EqPlot {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (l10n, _l10n_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetL10n))
-            .expect_throw("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
         Self {
             drag: None,

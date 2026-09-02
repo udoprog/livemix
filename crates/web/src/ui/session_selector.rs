@@ -5,6 +5,7 @@
 use api::SessionId;
 use yew::prelude::*;
 
+use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::Listener;
 use crate::state::{Global, Session};
@@ -30,12 +31,12 @@ pub(crate) struct Props {
 
 pub(crate) struct SessionSelector {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     _sessions: Listener<()>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     open_windows: OpenWindows,
-    _open_windows_handle: ContextHandle<OpenWindows>,
+    _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     open: bool,
     naming: Option<SessionId>,
     anchor: NodeRef,
@@ -46,22 +47,15 @@ impl Component for SessionSelector {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _global_handle) = ctx
-            .link()
-            .context::<Global>(Callback::noop())
-            .expect("missing global");
+        let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
         let _sessions = global.on_sessions(ctx.link().callback(|()| Msg::Changed));
 
-        let (l10n, _l10n_handle) = ctx
-            .link()
-            .context::<L10n>(ctx.link().callback(Msg::SetL10n))
-            .expect("missing l10n");
+        let (l10n, _l10n_handle) =
+            link_ctx::<Self, L10n>(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
-        let (open_windows, _open_windows_handle) = ctx
-            .link()
-            .context::<OpenWindows>(ctx.link().callback(Msg::SetOpenWindows))
-            .expect("missing open windows");
+        let (open_windows, _open_windows_handle) =
+            link_ctx::<Self, OpenWindows>(ctx.link(), ctx.link().callback(Msg::SetOpenWindows));
 
         Self {
             global,

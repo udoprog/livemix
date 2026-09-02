@@ -2,11 +2,11 @@
 
 use std::rc::Rc;
 
-use wasm_bindgen::UnwrapThrowExt;
 use web_sys::MouseEvent;
 use yew::prelude::*;
 
 use crate::Global;
+use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 use crate::ui::{ContextMenu, MenuItem};
 
@@ -436,8 +436,8 @@ pub(crate) struct AddDeviceProps {
 /// **Naming hardware, as one control drawn the same wherever it appears.**
 #[function_component]
 pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
-    let global = use_context::<Global>().expect_throw("missing global");
-    let l10n = use_context::<L10n>().expect_throw("missing l10n");
+    let global = use_ctx::<Global>();
+    let l10n = use_ctx::<L10n>();
 
     let open = use_state(|| false);
     let anchor = use_node_ref();

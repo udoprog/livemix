@@ -9,6 +9,7 @@ use crate::components::{
     Confirm, ControlAddress, ControlAddressExt, SurfaceId, SurfaceView, Swatch, Widget,
     controllers, midi_mappings, named,
 };
+use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::ui::{ContextMenu, MenuItem, OpenWindows, WindowKind, copy};
 
@@ -42,13 +43,13 @@ pub(crate) enum Msg {
 
 pub(crate) struct ControlMenu {
     view: SurfaceView,
-    _view_handle: ContextHandle<SurfaceView>,
+    _view_handle: Option<ContextHandle<SurfaceView>>,
     windows: OpenWindows,
-    _windows_handle: ContextHandle<OpenWindows>,
+    _windows_handle: Option<ContextHandle<OpenWindows>>,
     global: crate::Global,
-    _global_handle: ContextHandle<crate::Global>,
+    _global_handle: Option<ContextHandle<crate::Global>>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     aim: Option<Aim>,
     open: std::rc::Rc<std::cell::Cell<bool>>,
     listener: Option<Closure<dyn FnMut(MouseEvent)>>,
@@ -63,21 +64,15 @@ impl Component for ControlMenu {
     fn create(ctx: &Context<Self>) -> Self {
         let link = ctx.link();
 
-        let (view, _view_handle) = link
-            .context::<SurfaceView>(link.callback(Msg::SetView))
-            .expect("missing surface view");
+        let (view, _view_handle) = link_ctx::<Self, SurfaceView>(link, link.callback(Msg::SetView));
 
-        let (windows, _windows_handle) = link
-            .context::<OpenWindows>(link.callback(|_| Msg::Ignore))
-            .expect("missing open windows");
+        let (windows, _windows_handle) =
+            link_ctx::<Self, OpenWindows>(link, link.callback(|_| Msg::Ignore));
 
-        let (global, _global_handle) = link
-            .context::<crate::Global>(link.callback(|_| Msg::Ignore))
-            .expect("missing global");
+        let (global, _global_handle) =
+            link_ctx::<Self, crate::Global>(link, link.callback(|_| Msg::Ignore));
 
-        let (l10n, _l10n_handle) = link
-            .context::<L10n>(link.callback(Msg::SetL10n))
-            .expect("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx::<Self, L10n>(link, link.callback(Msg::SetL10n));
 
         Self {
             view,

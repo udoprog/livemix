@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use wasm_bindgen::{JsValue, UnwrapThrowExt};
+use wasm_bindgen::JsValue;
 use web_sys::{Element, MouseEvent};
 use yew::prelude::*;
 
@@ -11,6 +11,7 @@ use api::ConfigKey;
 
 use crate::Global;
 use crate::components::{Choice, Note, Select, TextInput, Toggle};
+use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::Ticker;
@@ -43,9 +44,9 @@ pub(crate) struct Props {}
 
 pub(crate) struct Logs {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     _connection: Listener<()>,
     _server: Listener<()>,
     _config: Listener<Change<ConfigKey>>,
@@ -64,15 +65,9 @@ impl Component for Logs {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _global_handle) = ctx
-            .link()
-            .context::<Global>(Callback::noop())
-            .expect_throw("missing global");
+        let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
-        let (l10n, _l10n_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetL10n))
-            .expect_throw("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
         let _connection = global.on_connection(ctx.link().callback(|()| Msg::Reconnected));
         let _server = global.on_server(ctx.link().callback(|()| Msg::ServerChanged));

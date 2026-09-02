@@ -6,6 +6,7 @@ use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew::virtual_dom::VList;
 
+use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 
 #[derive(Properties, Clone, PartialEq)]
@@ -96,7 +97,7 @@ pub const BASE: &[Element<'static>] = &[
 
 #[function_component]
 pub(crate) fn ChannelSelect(props: &ChannelSelectProps) -> Html {
-    let l10n = use_context::<L10n>().expect("missing l10n");
+    let l10n = use_ctx::<L10n>();
     let parents = use_mut_ref(Vec::new);
     let this = use_mut_ref(|| BASE);
 

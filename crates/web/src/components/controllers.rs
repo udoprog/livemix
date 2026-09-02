@@ -11,6 +11,7 @@ use crate::components::{
     ColorInput, ConfigTarget, Confirm, ControllerMenu, LineMeter, Meter, ProtocolSelect,
     SampleSource,
 };
+use crate::ctx::{link_ctx, use_ctx};
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{
@@ -265,11 +266,11 @@ pub(crate) enum Msg {
 /// Every controller this desk answers to, and the two sides of each.
 pub(crate) struct Controllers {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     open_windows: OpenWindows,
-    _open_windows_handle: ContextHandle<OpenWindows>,
+    _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     _configs: Listener<Change<api::ConfigKey>>,
     _ports: Listener<Change<PortId>>,
     _shared: Listener<()>,
@@ -296,17 +297,13 @@ impl Component for Controllers {
     fn create(ctx: &Context<Self>) -> Self {
         let link = ctx.link();
 
-        let (global, _global_handle) = link
-            .context::<Global>(link.callback(Msg::SetGlobal))
-            .expect("missing global");
+        let (global, _global_handle) =
+            link_ctx::<Self, Global>(link, link.callback(Msg::SetGlobal));
 
-        let (l10n, _l10n_handle) = link
-            .context::<L10n>(link.callback(Msg::SetL10n))
-            .expect("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx::<Self, L10n>(link, link.callback(Msg::SetL10n));
 
-        let (open_windows, _open_windows_handle) = link
-            .context::<OpenWindows>(link.callback(Msg::SetOpenWindows))
-            .expect("missing open windows");
+        let (open_windows, _open_windows_handle) =
+            link_ctx::<Self, OpenWindows>(link, link.callback(Msg::SetOpenWindows));
 
         let _configs = global.on_config(link.callback(|_| Msg::Changed));
         let _ports = global.on_ports(link.callback(|_| Msg::Changed));
@@ -1020,7 +1017,7 @@ pub(crate) struct ControllerNameProps {
 /// One place decides that, so every window naming a controller agrees.
 #[function_component]
 pub(crate) fn ControllerName(props: &ControllerNameProps) -> Html {
-    let global = use_context::<Global>().expect("missing global");
+    let global = use_ctx::<Global>();
 
     let class = classes!(
         "controller-name",
@@ -1080,7 +1077,7 @@ pub(crate) struct ControllerMetersProps {
 /// What a controller is saying, and what it is being told.
 #[function_component]
 pub(crate) fn ControllerMeters(props: &ControllerMetersProps) -> Html {
-    let global = use_context::<Global>().expect("missing global");
+    let global = use_ctx::<Global>();
 
     let held = controllers(&global)
         .into_iter()

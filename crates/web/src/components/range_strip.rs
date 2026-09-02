@@ -7,6 +7,7 @@ use yew::prelude::*;
 
 use crate::Global;
 use crate::components::{ControlAddress, ControlAddressExt, midi_mappings};
+use crate::ctx::link_ctx;
 use crate::l10n::L10n;
 use crate::state::{Change, Listener};
 use crate::wheel::Notch;
@@ -127,11 +128,11 @@ pub(crate) struct Props {
 
 pub(crate) struct RangeStrip {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     _configs: Listener<Change<api::ConfigKey>>,
     _armed: Listener<()>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     editing: Option<api::MidiBindingId>,
     node: NodeRef,
     drag: Option<Drag>,
@@ -144,16 +145,13 @@ impl Component for RangeStrip {
     fn create(ctx: &Context<Self>) -> Self {
         let link = ctx.link();
 
-        let (global, _global_handle) = link
-            .context::<Global>(link.callback(Msg::SetGlobal))
-            .expect("missing global");
+        let (global, _global_handle) =
+            link_ctx::<Self, Global>(link, link.callback(Msg::SetGlobal));
 
         let _configs = global.on_config(link.callback(|_| Msg::Changed));
         let _armed = global.on_midi_range_edit(link.callback(|()| Msg::ArmedChanged));
 
-        let (l10n, _l10n_handle) = link
-            .context::<L10n>(link.callback(Msg::SetL10n))
-            .expect("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx::<Self, L10n>(link, link.callback(Msg::SetL10n));
 
         let editing = editing_of(&global, ctx.props().address);
 

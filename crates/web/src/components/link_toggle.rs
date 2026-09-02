@@ -1,5 +1,6 @@
 use yew::prelude::*;
 
+use crate::ctx::use_ctx;
 use crate::l10n::L10n;
 
 /// An icon-based connection toggle used in the routing matrix in place of a
@@ -19,7 +20,7 @@ pub(crate) struct LinkToggleProps {
 
 #[function_component(LinkToggle)]
 pub(crate) fn link_toggle(props: &LinkToggleProps) -> Html {
-    let l10n = use_context::<L10n>().expect("missing l10n");
+    let l10n = use_ctx::<L10n>();
 
     let onclick = {
         let onclick = props.onclick.clone();

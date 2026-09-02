@@ -2,13 +2,14 @@
 
 use std::collections::VecDeque;
 
-use wasm_bindgen::{JsValue, UnwrapThrowExt};
+use wasm_bindgen::JsValue;
 use web_sys::{Element, MouseEvent};
 use yew::prelude::*;
 
 use crate::Global;
 use crate::components::midi_devices::{self};
 use crate::components::{ControllerMenu, Toggle, controllers, mcu, midi_mappings};
+use crate::ctx::link_ctx;
 use crate::l10n::{L10n, args};
 use crate::state::{Change, Listener};
 use crate::ui::{OpenWindows, Ticker, WindowKind};
@@ -69,11 +70,11 @@ pub(crate) struct Props {
 
 pub(crate) struct MidiMonitor {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     open_windows: OpenWindows,
-    _open_windows_handle: ContextHandle<OpenWindows>,
+    _open_windows_handle: Option<ContextHandle<OpenWindows>>,
     _connection: Listener<()>,
     _ports: Listener<Change<api::PortId>>,
     _graph: Listener<()>,
@@ -97,20 +98,12 @@ impl Component for MidiMonitor {
     type Properties = Props;
 
     fn create(ctx: &Context<Self>) -> Self {
-        let (global, _global_handle) = ctx
-            .link()
-            .context::<Global>(Callback::noop())
-            .expect_throw("missing global");
+        let (global, _global_handle) = link_ctx::<Self, Global>(ctx.link(), Callback::noop());
 
-        let (l10n, _l10n_handle) = ctx
-            .link()
-            .context(ctx.link().callback(Msg::SetL10n))
-            .expect_throw("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx(ctx.link(), ctx.link().callback(Msg::SetL10n));
 
-        let (open_windows, _open_windows_handle) = ctx
-            .link()
-            .context::<OpenWindows>(ctx.link().callback(Msg::SetOpenWindows))
-            .expect_throw("missing open windows");
+        let (open_windows, _open_windows_handle) =
+            link_ctx::<Self, OpenWindows>(ctx.link(), ctx.link().callback(Msg::SetOpenWindows));
 
         let _connection = global.on_connection(ctx.link().callback(|()| Msg::Reconnected));
 

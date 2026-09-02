@@ -4,7 +4,7 @@ use api::{
     BusId, ChainHost, ChannelMap, ControlStrip, ControlTarget, DcaId, DcaTarget, Direction,
     Insertion, PluginId, PluginKind, Polarity, PortId, Signal, Style, Transfer,
 };
-use wasm_bindgen::UnwrapThrowExt;
+
 use yew::prelude::*;
 
 use crate::Global;
@@ -13,6 +13,7 @@ use crate::components::{
     MixViewId, PeakReadout, PluginPicker, Readout, Rotary, SampleSource, Scale, Slider,
     StripControl, StripKey, TapSelect, channel_name, menu_row_middle, name_length, row,
 };
+use crate::ctx::link_ctx;
 use crate::gain;
 use crate::knob::Knob;
 use crate::l10n::{L10n, args};
@@ -746,15 +747,15 @@ impl Look {
 
 pub(crate) struct Strip {
     global: Global,
-    _global_handle: ContextHandle<Global>,
+    _global_handle: Option<ContextHandle<Global>>,
     view: MixView,
-    _view_handle: ContextHandle<MixView>,
+    _view_handle: Option<ContextHandle<MixView>>,
     windows: OpenWindows,
-    _windows_handle: ContextHandle<OpenWindows>,
+    _windows_handle: Option<ContextHandle<OpenWindows>>,
     l10n: L10n,
-    _l10n_handle: ContextHandle<L10n>,
+    _l10n_handle: Option<ContextHandle<L10n>>,
     carry: Carry,
-    _carry_handle: ContextHandle<Carry>,
+    _carry_handle: Option<ContextHandle<Carry>>,
     _ports: Listener<Change<PortId>>,
     _buses: Listener<Change<BusId>>,
     _dcas: Listener<Change<DcaId>>,
@@ -1007,25 +1008,15 @@ impl Component for Strip {
     fn create(ctx: &Context<Self>) -> Self {
         let link = ctx.link();
 
-        let (global, _global_handle) = link
-            .context::<Global>(Callback::noop())
-            .expect_throw("missing global");
+        let (global, _global_handle) = link_ctx::<Self, Global>(link, Callback::noop());
 
-        let (view, _view_handle) = link
-            .context(link.callback(Msg::SetMixView))
-            .expect_throw("missing mix view");
+        let (view, _view_handle) = link_ctx(link, link.callback(Msg::SetMixView));
 
-        let (windows, _windows_handle) = link
-            .context(link.callback(Msg::SetOpenWindows))
-            .expect_throw("missing open windows");
+        let (windows, _windows_handle) = link_ctx(link, link.callback(Msg::SetOpenWindows));
 
-        let (l10n, _l10n_handle) = link
-            .context(link.callback(Msg::SetL10n))
-            .expect_throw("missing l10n");
+        let (l10n, _l10n_handle) = link_ctx(link, link.callback(Msg::SetL10n));
 
-        let (carry, _carry_handle) = link
-            .context(link.callback(Msg::SetCarry))
-            .expect_throw("missing carry");
+        let (carry, _carry_handle) = link_ctx(link, link.callback(Msg::SetCarry));
 
         let _ports = global.on_ports(link.callback(Msg::PortsChanged));
         let _buses = global.on_buses(link.callback(Msg::BusesChanged));
