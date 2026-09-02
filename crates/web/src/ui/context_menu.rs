@@ -20,6 +20,10 @@ pub(crate) struct Props {
     pub(crate) glyph: Option<Html>,
     #[prop_or_default]
     pub(crate) prompt: Option<AttrValue>,
+    /// Paint the header glyph in the danger colour, for the confirms whose
+    /// answer takes something away.
+    #[prop_or_default]
+    pub(crate) danger: bool,
     #[prop_or_default]
     pub(crate) label: Option<AttrValue>,
     #[prop_or_default]
@@ -198,7 +202,9 @@ impl Component for ContextMenu {
                             if let Some(glyph) = &props.glyph {
                                 {glyph.clone()}
                             } else if let Some(ref icon) = props.icon {
-                                <span class={classes!("icon", "menu-glyph", icon)} />
+                                <span
+                                    class={classes!("icon", "menu-glyph", icon, props.danger.then_some("danger"))}
+                                />
                             }
 
                             <span class="menu-prompt">{prompt}</span>

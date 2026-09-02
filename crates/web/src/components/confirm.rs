@@ -32,6 +32,7 @@ pub(crate) fn Confirm(props: &Props) -> Html {
             prompt={props.prompt.clone()}
             anchor={props.anchor.clone()}
             on_close={props.oncancel.clone()}
+            danger=true
         >
             <menu-note data-test="confirm-cost">{props.cost.clone()}</menu-note>
 
@@ -41,7 +42,7 @@ pub(crate) fn Confirm(props: &Props) -> Html {
                 title={l10n.text("confirm-hint")}
                 onclick={onconfirm}
             >
-                <span class="icon menu-glyph trash" />
+                <span class="icon menu-glyph trash danger" />
                 <span>{props.action.clone()}</span>
             </MenuItem>
         </ContextMenu>

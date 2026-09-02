@@ -427,6 +427,16 @@ pub async fn removing_a_lane_is_asked_about_before_it_happens(
         "the prompt asks without saying what it takes with it"
     );
 
+    // The row says danger in its text, its glyph and under the hand; the glyph
+    // is the one that needs the class written on it, since `.icon` names
+    // `--icon-color` on itself and would beat anything the row inherits.
+    driver
+        .wait_count("menu-header .icon.menu-glyph.danger", 1)
+        .await?;
+    driver
+        .wait_count("[data-test='lane-remove-confirm'] .icon.danger", 1)
+        .await?;
+
     driver
         .find_one_by(LANE_REMOVE_CONFIRM)
         .await?

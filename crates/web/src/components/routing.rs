@@ -2493,7 +2493,7 @@ impl Routing {
                             node_ref={self.remove_anchor.clone()}
                             onclick={link.callback(|_: MouseEvent| Msg::ArmRemove(true))}
                         >
-                            <span class="icon menu-glyph trash" aria-hidden="true" />
+                            <span class="icon menu-glyph trash danger" aria-hidden="true" />
                             <span>{self.l10n.text("routing-line-remove")}</span>
                         </MenuItem>
                     }

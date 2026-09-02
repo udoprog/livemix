@@ -2359,7 +2359,7 @@ impl Component for Strip {
                 >
                     <menu-group>
                         <MenuItem danger=true test="plugin-menu-remove" onclick={onremove}>
-                            <span class="icon menu-glyph trash" />
+                            <span class="icon menu-glyph trash danger" />
                             <span>{self.l10n.text("fx-remove")}</span>
                         </MenuItem>
                     </menu-group>
@@ -2634,7 +2634,13 @@ impl MenuRow {
                 {onclick}
             >
                 <span
-                    class={classes!("icon", "menu-glyph", icon, warn.then_some("warning"))}
+                    class={classes!(
+                        "icon",
+                        "menu-glyph",
+                        icon,
+                        warn.then_some("warning"),
+                        danger.then_some("danger")
+                    )}
                     aria-hidden="true"
                 />
                 <span>{label}</span>
