@@ -4366,7 +4366,7 @@ impl<'a> SharedState<'a> {
                 .settings
                 .get(&key)
                 .cloned()
-                .expect("setting was inserted");
+                .unwrap_or_else(|| value.clone());
             (key, value)
         };
 
@@ -5639,10 +5639,14 @@ impl Plugin {
     ) -> Self {
         let descriptor = dsp::descriptor(kind);
         for param in descriptor.params {
-            let key = param
-                .key
-                .parse::<ConfigKey>()
-                .expect("descriptor parameter key must be valid");
+            let Ok(key) = param.key.parse::<ConfigKey>() else {
+                debug_assert!(
+                    false,
+                    "descriptor parameter key {:?} must be valid",
+                    param.key
+                );
+                continue;
+            };
             settings
                 .entry(key)
                 .or_insert_with(|| param.encoded_default());
