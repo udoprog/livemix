@@ -28,7 +28,7 @@ impl Section {
     pub(crate) fn all(plugin: &Plugin) -> impl Iterator<Item = Section> {
         [Section::HighPass, Section::LowPass]
             .into_iter()
-            .chain((0..bands(plugin)).map(Section::Band))
+            .chain((0..plugin.bands()).map(Section::Band))
     }
 
     /// The toggle that engages this section.
@@ -114,16 +114,11 @@ impl Section {
     }
 }
 
-/// How many bands an equalizer currently has.
-pub(crate) fn bands(plugin: &Plugin) -> usize {
-    eq::bands(plugin.count_at(eq::BAND_COUNT))
-}
-
 /// One of the equalizer's parameters, by descriptor index.
 ///
 /// Exempt from the panic ban, proven rather than assumed: every index reaching
 /// here is a named constant or `eq::band(band, field)` with `band` under
-/// `MAX_BANDS`, since `Section::all` builds only `0..bands(plugin)` and
+/// `MAX_BANDS`, since `Section::all` builds only `0..plugin.bands()` and
 /// `Plugins::section_of` falls a stale band back to `HighPass`. The descriptor
 /// declares a slot for every field of every band up to `MAX_BANDS`.
 pub(crate) fn param(index: usize) -> &'static ParamDesc {
@@ -145,6 +140,17 @@ pub(crate) struct Move {
 pub(crate) struct NewBand {
     pub(crate) freq: f32,
     pub(crate) gain: f32,
+}
+
+impl Plugin {
+    /// Clamp a backdrop point to the next band's actual parameter ranges.
+    fn new_band_at(&self, freq: f64, gain: f64) -> Option<NewBand> {
+        let index = self.bands();
+        (index < eq::MAX_BANDS).then(|| NewBand {
+            freq: clamp(param(eq::band(index, eq::BAND_FREQ)), freq as f32),
+            gain: clamp(param(eq::band(index, eq::BAND_GAIN)), gain as f32),
+        })
+    }
 }
 
 /// How sharp a section has been scrolled to.
@@ -309,7 +315,7 @@ impl Component for EqPlot {
                 false
             }
             Msg::Add(freq, gain) => {
-                let Some(band) = new_band_at(&ctx.props().plugin, freq, gain) else {
+                let Some(band) = ctx.props().plugin.new_band_at(freq, gain) else {
                     return false;
                 };
 
@@ -369,15 +375,6 @@ impl Component for EqPlot {
 /// A value as the parameter it belongs to will store it.
 fn clamp(param: &ParamDesc, value: f32) -> f32 {
     value.clamp(param.min_f32(), param.max_f32())
-}
-
-/// Clamp a backdrop point to the next band's actual parameter ranges.
-fn new_band_at(plugin: &Plugin, freq: f64, gain: f64) -> Option<NewBand> {
-    let index = bands(plugin);
-    (index < eq::MAX_BANDS).then(|| NewBand {
-        freq: clamp(param(eq::band(index, eq::BAND_FREQ)), freq as f32),
-        gain: clamp(param(eq::band(index, eq::BAND_GAIN)), gain as f32),
-    })
 }
 
 /// Every section of an equalizer as a handle over the plot.
@@ -491,7 +488,7 @@ mod tests {
     use crate::l10n::{L10n, Locale};
     use crate::state::Plugin;
 
-    use super::{Press, Section, bands, is_double_click, new_band_at, param};
+    use super::{Press, Section, is_double_click, param};
 
     fn plugin() -> Plugin {
         Plugin {
@@ -512,7 +509,7 @@ mod tests {
     fn an_equalizer_is_its_pass_filters_and_the_bands_it_has() {
         let mut plugin = plugin();
 
-        assert_eq!(bands(&plugin), eq::DEFAULT_BANDS);
+        assert_eq!(plugin.bands(), eq::DEFAULT_BANDS);
         assert_eq!(
             Section::all(&plugin).count(),
             eq::DEFAULT_BANDS + 2,
@@ -617,11 +614,11 @@ mod tests {
     fn a_backdrop_point_becomes_the_next_bell_band_position() {
         let mut plugin = plugin();
 
-        let band = new_band_at(&plugin, 1500.0, 8.5).unwrap();
+        let band = plugin.new_band_at(1500.0, 8.5).unwrap();
         assert_eq!(band.freq, 1500.0);
         assert_eq!(band.gain, 8.5);
 
-        let clamped = new_band_at(&plugin, f64::MAX, f64::MAX).unwrap();
+        let clamped = plugin.new_band_at(f64::MAX, f64::MAX).unwrap();
         assert_eq!(
             clamped.freq,
             param(eq::band(eq::DEFAULT_BANDS, eq::BAND_FREQ)).max_f32()
@@ -634,6 +631,6 @@ mod tests {
         plugin
             .settings
             .insert("bands".to_owned(), Value::i64(eq::MAX_BANDS as i64));
-        assert_eq!(new_band_at(&plugin, 1500.0, 8.5), None);
+        assert_eq!(plugin.new_band_at(1500.0, 8.5), None);
     }
 }

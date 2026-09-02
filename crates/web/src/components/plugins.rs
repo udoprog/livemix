@@ -312,7 +312,7 @@ impl Component for Plugins {
                     return false;
                 };
 
-                let count = eq_ui::bands(&plugin);
+                let count = plugin.bands();
 
                 if count >= eq::MAX_BANDS {
                     return false;
@@ -418,7 +418,7 @@ impl Plugins {
             return false;
         };
 
-        let count = eq_ui::bands(&plugin);
+        let count = plugin.bands();
 
         if index >= count {
             return false;
@@ -698,7 +698,7 @@ impl Plugins {
     /// Which section of an equalizer is being worked on.
     fn section_of(&self, plugin: &Plugin) -> Section {
         match self.section {
-            Section::Band(index) if index >= eq_ui::bands(plugin) => Section::HighPass,
+            Section::Band(index) if index >= plugin.bands() => Section::HighPass,
             section => section,
         }
     }
@@ -720,7 +720,7 @@ impl Plugins {
         let id = plugin.id;
         let link = ctx.link();
         let selected = self.section_of(plugin);
-        let bands = eq_ui::bands(plugin);
+        let bands = plugin.bands();
         let enabled = plugin.flag(selected.enabled());
 
         let sections = Section::all(plugin).map(|section| {

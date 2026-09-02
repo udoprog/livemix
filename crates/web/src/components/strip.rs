@@ -271,6 +271,36 @@ impl StripTarget {
             StripTarget::Dca(_) => "adjustments-horizontal",
         }
     }
+
+    /// The tap points this strip offers.
+    #[inline]
+    pub(crate) fn tap_points(self) -> &'static [Insertion] {
+        static AROUND_CHAINS: [Insertion; 4] = Insertion::ALL;
+        static FADER_ONLY: [Insertion; 2] = Insertion::CHAINS;
+
+        match self {
+            StripTarget::Port(..) | StripTarget::Bus(_) => &AROUND_CHAINS,
+            StripTarget::Send(..)
+            | StripTarget::Dca(_)
+            | StripTarget::BusOut(..)
+            | StripTarget::Direct(..) => &FADER_ONLY,
+        }
+    }
+}
+
+impl From<ControlStrip> for StripTarget {
+    /// The surface's name for a strip an address names.
+    fn from(strip: ControlStrip) -> Self {
+        match strip {
+            ControlStrip::Port {
+                direction,
+                port: id,
+            } => StripTarget::Port(direction, id),
+            ControlStrip::Send { bus, port } => StripTarget::Send(bus, port),
+            ControlStrip::Bus { bus: id } => StripTarget::Bus(id),
+            ControlStrip::Dca { dca: id } => StripTarget::Dca(id),
+        }
+    }
 }
 
 /// **One end of the desk a strip's routing presses pin**, which is a port on a
