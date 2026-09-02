@@ -1337,8 +1337,8 @@ impl Component for Strip {
                     }
                 };
 
-                let view = self.view.sends_view(feeding);
-                self.windows.show(WindowKind::Mix(view));
+                self.view
+                    .set_config(view_id, self.view.config(view_id).with_feeding(feeding));
                 self.menu_open = false;
                 true
             }

@@ -220,6 +220,8 @@ impl Component for Mix {
                 return None;
             }
 
+            let group = Group::Ports(direction);
+
             let given_over = feeding.filter(|_| direction == Direction::Input).and_then(
                 |feeding| match feeding {
                     Feeding::Dca(dca_id) => {
@@ -250,6 +252,8 @@ impl Component for Mix {
             );
 
             if let Some((title, icon, strips)) = given_over {
+                let (page, on_page) = self.page_of(ctx, group, &strips);
+
                 return Some(html! {
                     <group>
                         <h4 class="group-title">
@@ -258,15 +262,14 @@ impl Component for Mix {
                         </h4>
 
                         <strips>
-                            {for strips}
+                            {self.page_column(ctx, group, page, strips.len())}
+                            {for on_page.iter().cloned()}
                         </strips>
                     </group>
                 });
             }
 
             let ports = self.global.ports().borrow();
-            let group = Group::Ports(direction);
-
             let owned = controllers::owned_ports(&self.global);
 
             let of_direction = ports

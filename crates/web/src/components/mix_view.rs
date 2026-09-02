@@ -332,7 +332,7 @@ pub(crate) struct MixConfig {
     pub(crate) feeding: Option<Feeding>,
     pub(crate) pages: BTreeMap<Group, usize>,
     /// Whether a mixer given over to routes shows every strip on the far side
-    /// or only the ones with a live route. See [`MixConfig::sends`].
+    /// or only the ones with a live route. See [`MixConfig::with_feeding`].
     pub(crate) show_all_routes: bool,
 }
 
@@ -356,18 +356,6 @@ impl Default for MixConfig {
 }
 
 impl MixConfig {
-    /// A mixer given over to one bus's or DCA's sends, and to nothing else.
-    pub(crate) fn sends(feeding: Feeding) -> Self {
-        Self {
-            feeding: Some(feeding),
-            show_inputs: true,
-            show_outputs: false,
-            show_buses: false,
-            show_dcas: false,
-            ..Self::default()
-        }
-    }
-
     /// Whether this view draws `strip` at all when the surface is locked.
     #[inline]
     pub(crate) fn shows(&self, strip: StripKey) -> bool {
@@ -559,15 +547,6 @@ impl MixConfigs {
     /// reshuffle itself when one of them is edited.
     pub(crate) fn ids(&self) -> Vec<MixViewId> {
         self.views.keys().copied().collect()
-    }
-
-    /// The view given over to routes, if there is one.
-    pub(crate) fn sends(&self) -> Option<MixViewId> {
-        self.views
-            .iter()
-            .filter(|(_, config)| config.feeding.is_some())
-            .map(|(&id, _)| id)
-            .min()
     }
 
     /// The id a new view takes.
@@ -782,31 +761,6 @@ impl MixView {
     #[inline]
     pub(crate) fn set_page(&self, id: MixViewId, group: Group, page: usize) {
         self.set_config(id, self.configs.get(id).with_page(group, page));
-    }
-
-    /// The mixer showing routes, if there is one. See [`MixConfigs::sends`].
-    #[inline]
-    pub(crate) fn sends(&self) -> Option<MixViewId> {
-        self.configs.sends()
-    }
-
-    /// The mixer given over to routes, aimed at `feeding` and made if there is
-    /// none. The window that shows it is opened by the caller.
-    pub(crate) fn sends_view(&self, feeding: Feeding) -> MixViewId {
-        if let Some(id) = self.sends() {
-            let config = self.configs.get(id);
-
-            if config.feeding != Some(feeding) {
-                self.set_config(id, config.with_feeding(feeding));
-            }
-
-            return id;
-        }
-
-        let id = self.configs.new_id();
-        self.set_configs
-            .emit(self.configs.with(id, MixConfig::sends(feeding)));
-        id
     }
 
     /// The strip a drag has picked up, if any.
@@ -1289,14 +1243,13 @@ mod tests {
             .with(FIRST_VIEW, MixConfig::default())
             .with(
                 routes,
-                MixConfig::sends(super::Feeding::Routes(
+                MixConfig::default().with_feeding(super::Feeding::Routes(
                     StripKey::Bus(api::BusId::new(1)),
                     Flow::Receives,
                 )),
             );
 
         assert_eq!(configs.ids(), vec![FIRST_VIEW, routes]);
-        assert_eq!(configs.sends(), Some(routes));
 
         let listed = configs
             .ids()
