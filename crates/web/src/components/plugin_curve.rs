@@ -147,7 +147,7 @@ fn eq_samples(plugin: &Plugin, rate: f32, view: &Viewport) -> Vec<(f64, f64)> {
         ));
     }
 
-    for band in 0..eq::bands(plugin.count_at(eq::BAND_COUNT)) {
+    for band in 0..plugin.bands() {
         if !plugin.flag(eq::band(band, eq::BAND_ENABLED)) {
             continue;
         }

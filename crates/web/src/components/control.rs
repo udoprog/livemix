@@ -127,9 +127,7 @@ pub(crate) trait ControlAddressExt {
 impl ControlAddressExt for ControlAddress {
     fn read(self, global: &Global) -> Option<Reading> {
         match self {
-            ControlAddress::Strip { strip, control } => {
-                read_strip(global, strip_target(strip), control)
-            }
+            ControlAddress::Strip { strip, control } => read_strip(global, strip.into(), control),
             ControlAddress::Global { control } => {
                 let label = global_label(control).to_owned();
 
@@ -217,7 +215,7 @@ impl ControlAddressExt for ControlAddress {
     fn write(self, global: &Global, position: i32) {
         match self {
             ControlAddress::Strip { strip, control } => {
-                write_strip(global, strip_target(strip), control, position)
+                write_strip(global, strip.into(), control, position)
             }
             ControlAddress::Global { control } => write_global(global, control, position),
             ControlAddress::Param {
@@ -393,7 +391,7 @@ impl ControlAddressExt for ControlAddress {
     /// beside a fader reads, and what a cell's tint is taken from.
     fn strip(self) -> Option<StripTarget> {
         match self {
-            ControlAddress::Strip { strip, control: _ } => Some(strip_target(strip)),
+            ControlAddress::Strip { strip, control: _ } => Some(strip.into()),
             ControlAddress::Param { .. }
             | ControlAddress::Plugin { .. }
             | ControlAddress::Track { .. }
@@ -562,33 +560,6 @@ pub(crate) struct Reading {
     pub(crate) readout: Option<Readout>,
 }
 
-/// The surface's name for a strip an address names.
-fn strip_target(strip: ControlStrip) -> StripTarget {
-    match strip {
-        ControlStrip::Port {
-            direction,
-            port: id,
-        } => StripTarget::Port(direction, id),
-        ControlStrip::Send { bus, port } => StripTarget::Send(bus, port),
-        ControlStrip::Bus { bus: id } => StripTarget::Bus(id),
-        ControlStrip::Dca { dca: id } => StripTarget::Dca(id),
-    }
-}
-
-/// The tap points this strip offers.
-fn tap_points(target: StripTarget) -> &'static [Insertion] {
-    static AROUND_CHAINS: [Insertion; 4] = Insertion::ALL;
-    static FADER_ONLY: [Insertion; 2] = Insertion::CHAINS;
-
-    match target {
-        StripTarget::Port(..) | StripTarget::Bus(_) => &AROUND_CHAINS,
-        StripTarget::Send(..)
-        | StripTarget::Dca(_)
-        | StripTarget::BusOut(..)
-        | StripTarget::Direct(..) => &FADER_ONLY,
-    }
-}
-
 /// A boolean control's reading, said once for the eight of them.
 fn switch(on: bool, label: String) -> Reading {
     Reading {
@@ -661,7 +632,7 @@ fn balance_reading(balance: f32, label: String) -> Reading {
 }
 
 fn tap_reading(target: StripTarget, meter: Insertion, label: String) -> Reading {
-    let points = tap_points(target);
+    let points = target.tap_points();
     let position = points.iter().position(|&p| p == meter).unwrap_or(0);
 
     Reading {
@@ -872,7 +843,7 @@ fn write_strip(global: &Global, target: StripTarget, control: StripControl, posi
             }
         }
         StripControl::Tap => {
-            let points = tap_points(target);
+            let points = target.tap_points();
 
             let Some(&meter) = points.get(position.clamp(0, i32::MAX) as usize) else {
                 return;
@@ -1119,7 +1090,10 @@ fn face(address: ControlAddress, look: &Reading, l10n: &L10n) -> Face {
         StripControl::Tap => Face {
             class: "meter-tap",
             title,
-            body: match tap_points(strip_target(target)).get(look.position.max(0) as usize) {
+            body: match StripTarget::from(target)
+                .tap_points()
+                .get(look.position.max(0) as usize)
+            {
                 Some(&insertion) => tap_glyph(insertion),
                 None => html! { <span class="control-value">{&look.text}</span> },
             },

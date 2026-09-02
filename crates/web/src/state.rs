@@ -725,6 +725,12 @@ impl Plugin {
             None => false,
         }
     }
+
+    /// How many bands an equalizer currently has.
+    #[inline]
+    pub(crate) fn bands(&self) -> usize {
+        dsp::eq::bands(self.count_at(dsp::eq::BAND_COUNT))
+    }
 }
 
 /// Every host's plugin chain, as the server describes them.

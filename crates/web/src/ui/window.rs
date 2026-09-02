@@ -1457,6 +1457,62 @@ impl Default for WinUi {
     }
 }
 
+impl WinUi {
+    /// Bring a floating window back inside the viewport.
+    fn contained(mut self, viewport: (f64, f64)) -> WinUi {
+        let (viewport_width, viewport_height) = viewport;
+        let width = viewport_width.max(1.0);
+        let height = viewport_height.max(1.0);
+
+        self.width = self.width.clamp(MIN_FLOATING_WIDTH.min(width), width);
+        self.height = self.height.clamp(MIN_FLOATING_HEIGHT.min(height), height);
+        self.x = self.x.clamp(0.0, (width - self.width).max(0.0));
+        self.y = self.y.clamp(0.0, (height - self.height).max(0.0));
+        self
+    }
+
+    /// Centre a window on the viewport at the size it asks for.
+    fn centered(mut self, hint: (f64, f64), viewport: (f64, f64)) -> WinUi {
+        if !self.sized {
+            self.width = hint.0.min(viewport.0 * FIRST_FLOAT_SHARE);
+            self.height = hint.1.min(viewport.1 * FIRST_FLOAT_SHARE);
+        }
+
+        self.floating = true;
+
+        let mut ui = self.contained(viewport);
+        ui.x = ((viewport.0 - ui.width) / 2.0).max(0.0);
+        ui.y = ((viewport.1 - ui.height) / 2.0).max(0.0);
+        ui
+    }
+
+    fn resized(&self, edges: ResizeEdges, dx: f64, dy: f64, viewport: (f64, f64)) -> WinUi {
+        let mut ui = self.clone();
+        ui.sized = true;
+        let (viewport_width, viewport_height) = viewport;
+
+        if edges.left {
+            let right = self.x + self.width;
+            ui.x = (self.x + dx).clamp(0.0, (right - MIN_FLOATING_WIDTH).max(0.0));
+            ui.width = right - ui.x;
+        } else if edges.right {
+            let available = (viewport_width - self.x).max(1.0);
+            ui.width = (self.width + dx).clamp(MIN_FLOATING_WIDTH.min(available), available);
+        }
+
+        if edges.top {
+            let bottom = self.y + self.height;
+            ui.y = (self.y + dy).clamp(0.0, (bottom - MIN_FLOATING_HEIGHT).max(0.0));
+            ui.height = bottom - ui.y;
+        } else if edges.bottom {
+            let available = (viewport_height - self.y).max(1.0);
+            ui.height = (self.height + dy).clamp(MIN_FLOATING_HEIGHT.min(available), available);
+        }
+
+        ui
+    }
+}
+
 /// One window of the workspace: what it shows, and everything about how it is
 /// shown.
 #[derive(Debug, Clone, PartialEq)]
@@ -1483,6 +1539,11 @@ impl Window {
             open: true,
             ..Self::new(kind)
         }
+    }
+
+    /// One window's row.
+    fn encode(&self) -> Option<api::Value> {
+        api::value_of(&StoredWindow::from_window(self))
     }
 }
 
@@ -1970,41 +2031,39 @@ impl StoredWindow {
 
         Some(Window {
             kind: id,
-            ui: contained(
-                WinUi {
-                    floating: self.floating,
-                    dock: self.dock,
-                    region: self.region.and_then(|region| region.parse().ok()),
-                    maximized: self.maximized,
-                    x: finite_or(self.x, default.x),
-                    y: finite_or(self.y, default.y),
-                    width: finite_or(self.width, default.width),
-                    height: finite_or(self.height, default.height),
-                    sized: self.sized,
-                    share: self
-                        .share
-                        .filter(|share| share.is_finite())
-                        .map(|share| share.clamp(MIN_STACK_PERCENT, 100.0 - MIN_STACK_PERCENT)),
-                    dock_order: self.dock_order,
-                    z: self.z,
-                    arranged: self.arranged,
-                    section: self.section.map(StoredSection::into_section),
-                    toggled: self.toggled.into_iter().map(GlobalId::new).collect(),
-                    settings_tab: self.settings_tab,
-                    settings_device: None,
-                    config_target: self.config_target.and_then(StoredConfigTarget::into_target),
-                    session_target: self.session_target.and_then(|id| id.parse().ok()),
-                    routing_kinds: self.routing_kinds,
-                    routing_open: self.routing_open,
-                    dsp_view: self.dsp_view,
-                    rta_attack: self.rta_attack,
-                    rta_release: self.rta_release,
-                    rta_hidden: self.rta_hidden,
-                    rta_view: self.rta_view,
-                    rta_split: self.rta_split,
-                },
-                viewport,
-            ),
+            ui: WinUi {
+                floating: self.floating,
+                dock: self.dock,
+                region: self.region.and_then(|region| region.parse().ok()),
+                maximized: self.maximized,
+                x: finite_or(self.x, default.x),
+                y: finite_or(self.y, default.y),
+                width: finite_or(self.width, default.width),
+                height: finite_or(self.height, default.height),
+                sized: self.sized,
+                share: self
+                    .share
+                    .filter(|share| share.is_finite())
+                    .map(|share| share.clamp(MIN_STACK_PERCENT, 100.0 - MIN_STACK_PERCENT)),
+                dock_order: self.dock_order,
+                z: self.z,
+                arranged: self.arranged,
+                section: self.section.map(StoredSection::into_section),
+                toggled: self.toggled.into_iter().map(GlobalId::new).collect(),
+                settings_tab: self.settings_tab,
+                settings_device: None,
+                config_target: self.config_target.and_then(StoredConfigTarget::into_target),
+                session_target: self.session_target.and_then(|id| id.parse().ok()),
+                routing_kinds: self.routing_kinds,
+                routing_open: self.routing_open,
+                dsp_view: self.dsp_view,
+                rta_attack: self.rta_attack,
+                rta_release: self.rta_release,
+                rta_hidden: self.rta_hidden,
+                rta_view: self.rta_view,
+                rta_split: self.rta_split,
+            }
+            .contained(viewport),
             open,
         })
     }
@@ -2305,34 +2364,6 @@ fn resized_stack(shares: &[f64], index: usize, dy: f64, height: f64) -> Option<(
     Some((above, pair - above))
 }
 
-/// Bring a floating window back inside the viewport.
-fn contained(mut ui: WinUi, viewport: (f64, f64)) -> WinUi {
-    let (viewport_width, viewport_height) = viewport;
-    let width = viewport_width.max(1.0);
-    let height = viewport_height.max(1.0);
-
-    ui.width = ui.width.clamp(MIN_FLOATING_WIDTH.min(width), width);
-    ui.height = ui.height.clamp(MIN_FLOATING_HEIGHT.min(height), height);
-    ui.x = ui.x.clamp(0.0, (width - ui.width).max(0.0));
-    ui.y = ui.y.clamp(0.0, (height - ui.height).max(0.0));
-    ui
-}
-
-/// Centre a window on the viewport at the size it asks for.
-fn centered(mut ui: WinUi, hint: (f64, f64), viewport: (f64, f64)) -> WinUi {
-    if !ui.sized {
-        ui.width = hint.0.min(viewport.0 * FIRST_FLOAT_SHARE);
-        ui.height = hint.1.min(viewport.1 * FIRST_FLOAT_SHARE);
-    }
-
-    ui.floating = true;
-
-    let mut ui = contained(ui, viewport);
-    ui.x = ((viewport.0 - ui.width) / 2.0).max(0.0);
-    ui.y = ((viewport.1 - ui.height) / 2.0).max(0.0);
-    ui
-}
-
 #[cfg(target_arch = "wasm32")]
 fn viewport_size() -> (f64, f64) {
     let Some(window) = web_sys::window() else {
@@ -2380,11 +2411,6 @@ fn decode_dock(side: DockSide, value: &api::Value) -> Option<f64> {
     let percent = value.decode::<f64>()?;
     let percent = finite_or(percent, DEFAULT_DOCK_PERCENT);
     Some(resized_dock(side, percent, 0.0, viewport_size().0))
-}
-
-/// One window's row.
-fn encode_window(window: &Window) -> Option<api::Value> {
-    api::value_of(&StoredWindow::from_window(window))
 }
 
 fn decode_window(value: &api::Value) -> Option<Window> {
@@ -2600,32 +2626,6 @@ fn dock_insertion_index(pointer: f64, midpoints: &[f64]) -> usize {
         .iter()
         .position(|midpoint| pointer < *midpoint)
         .unwrap_or(midpoints.len())
-}
-
-fn resized(start: WinUi, edges: ResizeEdges, dx: f64, dy: f64, viewport: (f64, f64)) -> WinUi {
-    let mut ui = start.clone();
-    ui.sized = true;
-    let (viewport_width, viewport_height) = viewport;
-
-    if edges.left {
-        let right = start.x + start.width;
-        ui.x = (start.x + dx).clamp(0.0, (right - MIN_FLOATING_WIDTH).max(0.0));
-        ui.width = right - ui.x;
-    } else if edges.right {
-        let available = (viewport_width - start.x).max(1.0);
-        ui.width = (start.width + dx).clamp(MIN_FLOATING_WIDTH.min(available), available);
-    }
-
-    if edges.top {
-        let bottom = start.y + start.height;
-        ui.y = (start.y + dy).clamp(0.0, (bottom - MIN_FLOATING_HEIGHT).max(0.0));
-        ui.height = bottom - ui.y;
-    } else if edges.bottom {
-        let available = (viewport_height - start.y).max(1.0);
-        ui.height = (start.height + dy).clamp(MIN_FLOATING_HEIGHT.min(available), available);
-    }
-
-    ui
 }
 
 pub(crate) enum Msg {
@@ -3423,7 +3423,7 @@ impl WindowManager {
 
     /// Pop a window out into the middle of the screen at the size it asks for.
     fn float_geometry(&self, id: api::WindowId, ui: WinUi) -> WinUi {
-        centered(ui, self.float_size_hint(id), viewport_size())
+        ui.centered(self.float_size_hint(id), viewport_size())
     }
 
     /// Take a window out of the box it was in and leave it floating where the
@@ -3464,7 +3464,7 @@ impl WindowManager {
                 continue;
             }
 
-            let contained = contained(window.ui.clone(), viewport);
+            let contained = window.ui.clone().contained(viewport);
 
             if contained != window.ui {
                 window.ui = contained;
@@ -3678,7 +3678,7 @@ impl WindowManager {
             return;
         };
 
-        let Some(payload) = encode_window(window) else {
+        let Some(payload) = window.encode() else {
             self.errors
                 .emit(Error::new(Message::SavingLayout, "the window"));
             return;
@@ -5524,8 +5524,7 @@ impl Component for WindowManager {
                     return false;
                 };
 
-                let ui = resized(
-                    resize.start_ui,
+                let ui = resize.start_ui.resized(
                     resize.edges,
                     e.client_x() as f64 - resize.start_x,
                     e.client_y() as f64 - resize.start_y,
@@ -6061,10 +6060,9 @@ mod tests {
         Attack, ConfigTarget, DEFAULT_DOCK_PERCENT, DecodedLayout, DockSide, DspView, FIRST_VIEW,
         OldRoutingSide, Opened, Release, ResizeEdges, RoutingAxis, RoutingEnd, RoutingFilter,
         RoutingKind, RoutingKinds, RoutingSide, RoutingSignal, RulesFilter, Section, SettingsTab,
-        SurfaceId, WINDOW_VERSION, WinUi, Window, WindowKind, bring_to_front, centered, contained,
-        decode_dock, decode_layout, decode_window, dock_insertion_index, dock_window_at,
-        encode_dock, encode_layout, encode_window, order_in_stack, resized, resized_dock,
-        resized_stack, sort_for_render, stack_shares,
+        SurfaceId, WINDOW_VERSION, WinUi, Window, WindowKind, bring_to_front, decode_dock,
+        decode_layout, decode_window, dock_insertion_index, dock_window_at, encode_dock,
+        encode_layout, order_in_stack, resized_dock, resized_stack, sort_for_render, stack_shares,
     };
 
     /// A stored payload, as the column holds it. Written as JSON because that is
@@ -6088,7 +6086,7 @@ mod tests {
     /// One window in the shape it is stored in: a `Window` with everything
     /// about it, through its own row and back.
     fn roundtrip(window: &Window) -> Window {
-        decode_window(&encode_window(window).unwrap()).unwrap()
+        decode_window(&window.encode().unwrap()).unwrap()
     }
 
     /// **A patchbay row comes back as the matrix that swallowed it**, on the
@@ -6099,11 +6097,12 @@ mod tests {
     fn a_patchbay_row_comes_back_as_the_matrix() {
         let port = PortId::new(4);
 
-        let envelope = encode_window(&Window {
+        let envelope = Window {
             kind: WindowKind::Tracks,
             ui: window(),
             open: true,
-        })
+        }
+        .encode()
         .and_then(|value| value.to_json())
         .expect("a window payload is JSON");
 
@@ -6315,11 +6314,12 @@ mod tests {
             ..window()
         };
 
-        let payload = encode_window(&Window {
+        let payload = Window {
             kind: WindowKind::Inspector,
             ui: ui.clone(),
             open: true,
-        })
+        }
+        .encode()
         .unwrap();
 
         let json = payload.to_json().unwrap();
@@ -6485,14 +6485,15 @@ mod tests {
             },
         ]);
 
-        let payload = encode_window(&Window {
+        let payload = Window {
             kind: WindowKind::Routing(RoutingFilter::default()),
             ui: WinUi {
                 routing_open: open.clone(),
                 ..window()
             },
             open: true,
-        })
+        }
+        .encode()
         .unwrap();
 
         let json = payload.to_json().unwrap();
@@ -6525,11 +6526,12 @@ mod tests {
     /// around it.
     #[test]
     fn a_window_row_this_build_would_read_wrongly_is_not_read_at_all() {
-        let payload = encode_window(&Window {
+        let payload = Window {
             kind: WindowKind::Settings,
             ui: window(),
             open: true,
-        })
+        }
+        .encode()
         .unwrap();
 
         assert!(decode_window(&payload).is_some());
@@ -6687,7 +6689,7 @@ mod tests {
     /// Rust's spelling and is read back by nothing.
     #[test]
     fn a_stored_window_spells_its_keys_in_kebab_case() {
-        let payload = encode_window(&Window {
+        let payload = Window {
             kind: WindowKind::Settings,
             ui: WinUi {
                 settings_tab: SettingsTab::Audio,
@@ -6701,7 +6703,8 @@ mod tests {
                 ..WindowKind::Settings.default_ui()
             },
             open: true,
-        })
+        }
+        .encode()
         .and_then(|value| value.to_json())
         .unwrap();
 
@@ -6796,22 +6799,20 @@ mod tests {
     /// merely hidden: it can never be reached again.
     #[test]
     fn shrinking_the_viewport_pushes_a_floating_window_back_into_it() {
-        let ui = contained(
-            WinUi {
-                floating: true,
-                x: 1500.0,
-                y: 900.0,
-                width: 600.0,
-                height: 400.0,
-                ..WinUi::default()
-            },
-            (800.0, 600.0),
-        );
+        let ui = WinUi {
+            floating: true,
+            x: 1500.0,
+            y: 900.0,
+            width: 600.0,
+            height: 400.0,
+            ..WinUi::default()
+        }
+        .contained((800.0, 600.0));
 
         assert_eq!((ui.x, ui.y), (200.0, 200.0));
         assert_eq!((ui.width, ui.height), (600.0, 400.0));
 
-        let ui = contained(ui, (400.0, 300.0));
+        let ui = ui.contained((400.0, 300.0));
         assert_eq!((ui.x, ui.y), (0.0, 0.0));
         assert_eq!((ui.width, ui.height), (400.0, 300.0));
     }
@@ -6820,22 +6821,19 @@ mod tests {
     /// for, but never over a size that was set by hand.
     #[test]
     fn popping_out_centres_the_window_and_uses_its_hint_until_one_is_set_by_hand() {
-        let ui = centered(WinUi::default(), (800.0, 600.0), (1920.0, 1080.0));
+        let ui = WinUi::default().centered((800.0, 600.0), (1920.0, 1080.0));
 
         assert_eq!((ui.width, ui.height), (800.0, 600.0));
         assert_eq!((ui.x, ui.y), (560.0, 240.0));
         assert!(ui.floating);
 
-        let ui = centered(
-            WinUi {
-                sized: true,
-                width: 500.0,
-                height: 300.0,
-                ..WinUi::default()
-            },
-            (800.0, 600.0),
-            (1920.0, 1080.0),
-        );
+        let ui = WinUi {
+            sized: true,
+            width: 500.0,
+            height: 300.0,
+            ..WinUi::default()
+        }
+        .centered((800.0, 600.0), (1920.0, 1080.0));
 
         assert_eq!((ui.width, ui.height), (500.0, 300.0));
         assert_eq!((ui.x, ui.y), (710.0, 390.0));
@@ -6845,7 +6843,7 @@ mod tests {
     /// it at that size would cover everything it was pulled off.
     #[test]
     fn a_window_pulled_out_of_the_centre_never_arrives_filling_the_screen() {
-        let ui = centered(WinUi::default(), (1920.0, 1080.0), (1920.0, 1080.0));
+        let ui = WinUi::default().centered((1920.0, 1080.0), (1920.0, 1080.0));
 
         assert_eq!((ui.width, ui.height), (1440.0, 810.0));
         assert_eq!((ui.x, ui.y), (240.0, 135.0));
@@ -6855,16 +6853,13 @@ mod tests {
     /// answer rather than a guess, and is kept whatever it is.
     #[test]
     fn a_size_set_by_hand_is_never_capped() {
-        let ui = centered(
-            WinUi {
-                sized: true,
-                width: 1900.0,
-                height: 1000.0,
-                ..WinUi::default()
-            },
-            (400.0, 300.0),
-            (1920.0, 1080.0),
-        );
+        let ui = WinUi {
+            sized: true,
+            width: 1900.0,
+            height: 1000.0,
+            ..WinUi::default()
+        }
+        .centered((400.0, 300.0), (1920.0, 1080.0));
 
         assert_eq!((ui.width, ui.height), (1900.0, 1000.0));
     }
@@ -7085,8 +7080,7 @@ mod tests {
 
     #[test]
     fn resizing_from_left_moves_the_edge_and_keeps_the_right_fixed() {
-        let resized = resized(
-            window(),
+        let resized = window().resized(
             ResizeEdges::new(true, false, false, false),
             120.0,
             0.0,
@@ -7100,8 +7094,7 @@ mod tests {
 
     #[test]
     fn resizing_from_top_left_respects_minimum_size() {
-        let resized = resized(
-            window(),
+        let resized = window().resized(
             ResizeEdges::new(true, false, true, false),
             1000.0,
             1000.0,
@@ -7116,8 +7109,7 @@ mod tests {
 
     #[test]
     fn resizing_right_and_bottom_stays_inside_the_viewport() {
-        let resized = resized(
-            window(),
+        let resized = window().resized(
             ResizeEdges::new(false, true, false, true),
             5000.0,
             5000.0,
