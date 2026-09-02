@@ -79,7 +79,7 @@ pub(crate) fn AddressMenu(props: &Props) -> Html {
                 aria-pressed={active.to_string()}
                 onclick={pick(address.clone())}
             >
-                <span>{name}</span>
+                <span class="choice-lead">{name}</span>
                 <span>{address}</span>
             </button>
         }

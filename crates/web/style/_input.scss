@@ -529,12 +529,12 @@ input[type='range']::-moz-range-thumb {
         padding-block: $padding-sm;
     }
 
-    > .form-toggle > :first-child:not(:last-child) {
+    > .form-toggle > .choice-lead {
         padding-inline-end: $padding;
         border-inline-end: $ring-width solid $border-color;
     }
 
-    > .form-toggle.active > :first-child:not(:last-child) {
+    > .form-toggle.active > .choice-lead {
         border-inline-end-color: theme.alpha($dark-text-color, 25%);
     }
 

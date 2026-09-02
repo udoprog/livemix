@@ -43,11 +43,11 @@
             width: auto;
         }
     }
+}
 
-    .form {
-        grid-template-columns: minmax(0, 1fr);
-        row-gap: $padding-xs;
-    }
+.form.narrow {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: $padding-xs;
 
     .form-field > * {
         grid-column: 1;
