@@ -297,7 +297,7 @@ holding, checked for file overlap before it is given one. D6 was its first.
 | **3. Enforce, and stop re-rendering** | ~~**A4**~~ landed | **C1** *(in progress)* |
 | **4. Stylesheet integrity, and the big split** | ~~**D4**~~ landed, then **C2** | **B1** split `shared.rs` |
 | **5. Frame cost, and one seam** | **A3** the per-frame views | **B5** then **D2** |
-| **6. The rest** | ~~**B3**~~ landed, **B2** *(clusters landed, second pass open)*, **B4** | **D7**, **D1**, **D3** |
+| **6. The rest** | ~~**B3**~~, ~~**B4**~~ landed; **B2** *(clusters landed, second pass open)* | ~~**D7**~~, ~~**D3**~~ landed; **D1** |
 
 **D6 landed 2026-09-02 (worker 3)** and is pruned. It grew one finding worth
 keeping: `within` as written only caught an absolute-path override, because
@@ -775,6 +775,34 @@ number does not.
   render path and both trivial: `expander.rs:39` builds `{test}-toggle` and
   `text_input.rs:80` builds `{test}-reset` on every render, to produce a string
   that only ever changes when the `test` prop does.
+
+  **Re-counted 2026-09-03, and the item's own numbers have moved a long way:**
+  48 function components, **110** `Callback::from` (from 121), **17** `use_memo`
+  (from three) and **21** `use_callback` (from none). `Toolbar` is down to 14
+  from 25. So the Toolbar slice and the phase-3 work between them did most of
+  the visible damage, and what is left is spread thin: `state.rs` 10 (not a
+  function component), `help.rs` 8, `select.rs` 5, `color_input.rs` 4,
+  `context_menu.rs` 4 (not a function component), then a long tail of three and
+  fewer.
+
+  **`address_field.rs` DONE 2026-09-03**, its five top-level callbacks
+  converted. The three that remain in that file are built inside a `.map()` over
+  rows, and a hook cannot be called in a loop, so they stay `Callback::from` by
+  construction - which is worth knowing before somebody counts the file again
+  and thinks it was half done.
+
+  **The Toolbar slice all but shipped a defect, and it is the trap for every
+  remaining conversion.** `use_callback` rebuilds only when its deps change, and
+  `use_state` hands back a *snapshot* of that render's value, so a memoized
+  closure that reads `*handle` reads the value from the render that built it.
+  `on_windows` was written as `use_callback((), ...)` around
+  `windows_open.set(!*windows_open)`, which opens the Windows menu and can never
+  close it - and it reads as correct, because every other way out of that menu
+  sets `false` rather than toggling, so only the one press is dead. The value
+  belongs in the deps, and `630ab34f` carries it that way. Setting a constant is
+  safe; reading through the handle is not. Written into `AGENTS.md` beside the
+  memoization rule, since roughly 110 conversions remain and this is invisible to
+  the unit tests.
 
 ### Group B - structure: what only one person can work at a time
 

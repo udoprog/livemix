@@ -1564,6 +1564,20 @@ Amortize to the greatest degree possible. What that means in practice:
   47 function components and 120 `Callback::from` sites against three `use_memo`
   and no `use_callback` at all, so assume this is costing rather than that it is
   not.
+- **A memoized callback holds a stale `UseStateHandle`, so never read the value
+  through one.** `use_state` hands back a snapshot of that render's value, and
+  `use_callback(deps, ...)` rebuilds only when `deps` change - so
+  `use_callback((), move |_, ()| open.set(!*open))` reads the value from the
+  render that built it, for ever. A toggle written that way opens once and then
+  sets `true` on every press. Setting a constant (`open.set(false)`) is safe;
+  reading is not. Put the value in the deps and take it from the closure's
+  second argument instead: `use_callback(*open, move |_, now| open.set(!*now))`.
+  A4's `Toolbar` memoization was written exactly that way and very nearly kept
+  it: the Windows button opened its menu and could never close it, and it read
+  as correct because every other way out of that menu sets `false` rather than
+  toggling, so only the one press was dead.
+  **The unit tests cannot see it and neither can a reading that only checks the
+  deps are "right"** - the deps were empty and the closure looked pure.
 - **Subscribe narrowly.** `Global` is an `Rc` with a listener per entity
   (`on_ports`, `on_buses`, `on_dcas`) precisely so a component re-renders for
   its own changes and not for every change. Listening to more than you draw is

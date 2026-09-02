@@ -340,44 +340,41 @@ pub(crate) fn AddressField(props: &Props) -> Html {
     let text = props.value.to_string();
     let standing = standing(&global, &text);
 
-    let oninput = {
-        let onchange = props.onchange.clone();
-
-        Callback::from(move |e: InputEvent| {
-            let input: HtmlInputElement = e.target_unchecked_into();
-            onchange.emit(input.value());
-        })
-    };
+    let oninput = use_callback(props.onchange.clone(), move |e: InputEvent, onchange| {
+        let input: HtmlInputElement = e.target_unchecked_into();
+        onchange.emit(input.value());
+    });
 
     let open = use_state(|| false);
     let chosen = step(&text);
 
     let toggle = {
         let open = open.clone();
-        Callback::from(move |_: MouseEvent| open.set(!*open))
+        use_callback(*open, move |_: MouseEvent, now| open.set(!*now))
     };
 
     let close = {
         let open = open.clone();
-        Callback::from(move |()| open.set(false))
+        use_callback((), move |(), ()| open.set(false))
     };
 
-    let pick_strip = {
-        let onchange = props.onchange.clone();
-
-        Callback::from(move |strip: api::ControlStrip| {
+    let pick_strip = use_callback(
+        props.onchange.clone(),
+        move |strip: api::ControlStrip, onchange| {
             onchange.emit(format!("{strip}/"));
-        })
-    };
+        },
+    );
 
     let pick_control = {
-        let onchange = props.onchange.clone();
         let open = open.clone();
 
-        Callback::from(move |address: ControlAddress| {
-            onchange.emit(address.to_string());
-            open.set(false);
-        })
+        use_callback(
+            props.onchange.clone(),
+            move |address: ControlAddress, onchange| {
+                onchange.emit(address.to_string());
+                open.set(false);
+            },
+        )
     };
 
     let needle = match standing {
