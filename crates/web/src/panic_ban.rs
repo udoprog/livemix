@@ -113,9 +113,9 @@ mod tests {
         );
 
         for (file, line, text) in hits {
-            let allowed = ALLOWED
-                .iter()
-                .any(|(allowed_file, allowed_text, _)| *allowed_file == file && *allowed_text == text);
+            let allowed = ALLOWED.iter().any(|(allowed_file, allowed_text, _)| {
+                *allowed_file == file && *allowed_text == text
+            });
 
             assert!(
                 allowed,

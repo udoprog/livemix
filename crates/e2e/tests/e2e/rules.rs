@@ -42,11 +42,14 @@ async fn open_rules(driver: &TestDriver) -> Result<()> {
     Ok(())
 }
 
-/// **A rule can be asked for again**, which is a press worth having because a
-/// link the daemon refused looks exactly like one that was made: livemix asks,
-/// hears nothing back, and goes on believing the rule is wired. Nothing else
-/// gives up that belief — deleting the rule and writing it out again was the
-/// only way to say otherwise, which is what this replaces.
+/// A rule can be asked for again, which is a press worth having because a link
+/// the daemon refused looks exactly like one that was made: livemix asks, hears
+/// nothing back, and goes on believing the rule is wired. Nothing else gives up
+/// that belief - deleting the rule and writing it out again was the only way to
+/// say otherwise, which is what this replaces.
+///
+/// The second half takes the server down under a press, because the check that
+/// no error is showing had never once been able to go red.
 #[tracing::instrument(skip_all)]
 pub async fn a_rule_can_be_asked_for_again(
     driver: &mut TestDriver,
@@ -67,9 +70,6 @@ pub async fn a_rule_can_be_asked_for_again(
     driver.wait_count(RULE_INPUT, 1).await?;
     driver.wait_count(ERRORS, 0).await?;
 
-    // The check above has never once gone red, which is not evidence it can:
-    // drive a request that is genuinely refused, by taking the server down
-    // under it, and prove the marker both appears and can be dismissed away.
     session.stop_server().await?;
     driver.press_nth(RULE_REAPPLY, 0).await?;
     driver.wait_count(ERRORS, 1).await?;
