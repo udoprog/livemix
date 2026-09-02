@@ -1,0 +1,637 @@
+use super::*;
+
+impl Tracks {
+    /// One take, drawn where it sits and as wide as it is long.
+    pub(crate) fn take(
+        &self,
+        ctx: &Context<Self>,
+        track: &Track,
+        take: Placed<'_>,
+        row: usize,
+        stacked: usize,
+    ) -> Html {
+        let link = ctx.link();
+        let Placed { snippet, at, .. } = take;
+        let snippet_id = snippet.id;
+
+        let selected = self.selected.contains(&snippet_id);
+
+        let left = self.percent_of(at);
+        let width = (self.percent_of(at + snippet.len()) - left).max(0.2);
+
+        let seen = left < 100.0 && left + width > 0.0;
+
+        let recording = self
+            .global
+            .recordings()
+            .borrow()
+            .get(&snippet.recording_id())
+            .cloned();
+        let graph = self.samples.samples().borrow().sample_rate();
+
+        let stale = recording
+            .as_ref()
+            .is_some_and(|r| graph != 0 && r.rate != 0 && r.rate != graph);
+
+        let fits = self.fits(track, snippet);
+
+        let class = classes!(
+            "tracks-take",
+            selected.then_some("selected"),
+            snippet.recording.then_some("recording"),
+            stale.then_some("stale"),
+            (!fits).then_some("mismatched"),
+            snippet.muted.then_some("muted"),
+        );
+
+        let recording = snippet.recording;
+
+        let ruler = self.ruler.clone();
+        let lanes = self.lanes.clone();
+        let tool = self.tool;
+
+        let onpointerdown = link.batch_callback(move |e: PointerEvent| {
+            if e.button() != 0 {
+                return None;
+            }
+
+            e.stop_propagation();
+
+            if matches!(tool, Tool::Cut) {
+                return Some(Msg::CutAt(fraction_of(&ruler, &e)?));
+            }
+
+            if let Some(lanes) = lanes.cast::<web_sys::Element>() {
+                let _ = lanes.set_pointer_capture(e.pointer_id());
+            }
+
+            Some(Msg::PressTake {
+                snippet: snippet_id,
+                grab: fraction_of(&ruler, &e)?,
+                extend: e.ctrl_key() || e.shift_key() || e.meta_key(),
+                draggable: !recording,
+            })
+        });
+
+        let mut title = self.l10n.msg(
+            "tracks-take-title",
+            &args([
+                ("track", track.name.clone()),
+                ("at", timecode(at as f64 / self.rate())),
+                ("len", timecode(snippet.len() as f64 / self.rate())),
+            ]),
+        );
+
+        if !fits && let Some(reason) = self.mismatch(track, snippet) {
+            title.push_str(". ");
+            title.push_str(&reason);
+        }
+
+        let oncontextmenu = link.callback(move |e: MouseEvent| {
+            e.prevent_default();
+            e.stop_propagation();
+            Msg::MenuFor(Some(Aimed::of(snippet_id, &e)))
+        });
+
+        html! {
+            <section
+                {class}
+                style={format!(
+                    "left: {left:.4}%; width: {width:.4}%; \
+                     --take-top: {:.4}%; --take-height: {:.4}%",
+                    row as f64 / stacked as f64 * 100.0,
+                    100.0 / stacked as f64,
+                )}
+                data-test="take"
+                key={Key::from(snippet_id)}
+                {onpointerdown}
+                {oncontextmenu}
+                {title}
+            >
+                if seen {
+                    {for snippet.parts.iter().enumerate().map(|(at, part)| {
+                        let held = self.peaks.get(&(snippet_id, at));
+                        let take = snippet.len().max(1) as f64;
+
+                        html! {
+                            <span
+                                class="tracks-part"
+                                data-test="take-part"
+                                key={at}
+                                style={format!(
+                                    "left: {:.4}%; width: {:.4}%",
+                                    part.start as f64 / take * 100.0,
+                                    part.len as f64 / take * 100.0,
+                                )}
+                            >
+                                <Waveform
+                                    peaks={held.cloned()}
+                                    from={held.map_or(0, |p| p.origin as i64 - part.offset as i64)}
+                                    len={part.len} />
+                            </span>
+                        }
+                    })}
+                }
+                {for snippet.crossings().map(|(at, from, to)| {
+                    self.crossing(ctx, snippet, at, from, to)
+                })}
+                if !recording {
+                    {self.fade_handle(ctx, snippet, false)}
+                    {self.fade_handle(ctx, snippet, true)}
+                }
+                {self.take_menu(ctx, track, snippet)}
+                if !recording {
+                    {self.edge(ctx, snippet_id, false)}
+                    {self.edge(ctx, snippet_id, true)}
+                }
+            </section>
+        }
+    }
+
+    /// One edge of a take, as something to take hold of.
+    fn edge(&self, ctx: &Context<Self>, snippet_id: SnippetId, right: bool) -> Html {
+        let ruler = self.ruler.clone();
+        let tool = self.tool;
+
+        let onpointerdown = ctx.link().batch_callback(move |e: PointerEvent| {
+            if e.button() != 0 {
+                return None;
+            }
+
+            e.stop_propagation();
+
+            if matches!(tool, Tool::Cut) {
+                return Some(Msg::CutAt(fraction_of(&ruler, &e)?));
+            }
+
+            if let Some(target) = e.target_dyn_into::<web_sys::Element>() {
+                let _ = target.set_pointer_capture(e.pointer_id());
+            }
+
+            Some(Msg::PressEdge {
+                snippet: snippet_id,
+                right,
+                grab: fraction_of(&ruler, &e)?,
+            })
+        });
+
+        html! {
+            <span
+                class={classes!("tracks-edge", right.then_some("right"))}
+                data-test={if right { "take-end" } else { "take-start" }}
+                {onpointerdown}
+            />
+        }
+    }
+
+    /// Where a recording's file is, as a path somebody can paste elsewhere.
+    fn take_path(&self, recording: &Recording) -> String {
+        let transport = self.global.transport();
+        let directory = transport.borrow().directory.clone();
+
+        if directory.is_empty() {
+            return recording.file.clone();
+        }
+
+        format!("{}/{}", directory.trim_end_matches('/'), recording.file)
+    }
+
+    /// Why a recording cannot be played, where the reason is its rate.
+    fn rate_note(&self, recording: &Recording) -> Html {
+        let graph = self.samples.samples().borrow().sample_rate();
+
+        if graph == 0 || recording.rate == 0 || recording.rate == graph {
+            return Html::default();
+        }
+
+        html! {
+            <menu-note data-test="take-rate-mismatch">
+                {self.l10n.msg(
+                    "tracks-take-rate-mismatch",
+                    &args([
+                        ("take", recording.rate.to_string()),
+                        ("graph", graph.to_string()),
+                    ]),
+                )}
+            </menu-note>
+        }
+    }
+
+    /// What a lane records: how fast, how wide, and what its samples are.
+    pub(crate) fn records(&self, track: &Track) -> Html {
+        let Some(channels) = self.tap_width(track) else {
+            return Html::default();
+        };
+
+        html! {
+            <Format
+                rate={self.samples.samples().borrow().sample_rate()}
+                channels={channels.min(usize::from(u8::MAX)) as u8}
+                format={api::SampleFormat::Float32}
+                test="lane-format"
+            />
+        }
+    }
+
+    /// The two questions this window asks before something goes for good.
+    pub(crate) fn prompts(&self, ctx: &Context<Self>) -> Html {
+        let link = ctx.link();
+
+        let lane = self.removing.and_then(|track_id| {
+            let tracks = self.global.tracks().borrow();
+            let track = tracks.get(&track_id)?;
+
+            let takes = track.snippets.len();
+            let name = self.lane_name(track);
+
+            Some(html! {
+                <Confirm
+                    prompt={self.l10n.msg(
+                        "tracks-remove-track-prompt",
+                        &args([("name", name)]),
+                    )}
+                    cost={self.l10n.msg(
+                        "tracks-remove-track-cascade",
+                        &args([("count", takes.to_string())]),
+                    )}
+                    action={self.l10n.text("tracks-remove-track-label")}
+                    anchor={self.remove_lane_anchor.clone()}
+                    onconfirm={link.callback(move |()| Msg::Remove(track_id))}
+                    oncancel={link.callback(|()| Msg::ArmRemove(None))}
+                    test="lane-remove-confirm"
+                />
+            })
+        });
+
+        let takes = (self.removing_takes && !self.selected.is_empty()).then(|| {
+            let alone = self
+                .selected
+                .iter()
+                .filter(|id| self.is_only_take(**id))
+                .count();
+
+            html! {
+                <Confirm
+                    prompt={self.l10n.msg(
+                        "tracks-remove-takes-prompt",
+                        &args([("count", self.selected.len().to_string())]),
+                    )}
+                    cost={self.l10n.msg(
+                        "tracks-remove-takes-cascade",
+                        &args([("count", alone.to_string())]),
+                    )}
+                    action={self.l10n.text("tracks-remove")}
+                    anchor={self.remove_takes_anchor.clone()}
+                    onconfirm={link.callback(|()| Msg::RemoveSnippet)}
+                    oncancel={link.callback(|()| Msg::ArmRemoveTakes(false))}
+                    test="take-remove-confirm"
+                />
+            }
+        });
+
+        html! { <>{lane}{takes}</> }
+    }
+
+    /// Whether this take is the only one playing its recording.
+    fn is_only_take(&self, snippet_id: SnippetId) -> bool {
+        let tracks = self.global.tracks().borrow();
+
+        let Some(recording) = tracks
+            .values()
+            .flat_map(|t| t.snippets.values())
+            .find(|s| s.id == snippet_id)
+            .map(|s| s.recording_id())
+        else {
+            return false;
+        };
+
+        tracks
+            .values()
+            .flat_map(|t| t.snippets.values())
+            .filter(|s| s.recording_id() == recording)
+            .count()
+            <= 1
+    }
+
+    fn take_menu(&self, ctx: &Context<Self>, track: &Track, snippet: &Snippet) -> Html {
+        let Some(aimed) = self.menu.filter(|m| m.at == snippet.id) else {
+            return Html::default();
+        };
+
+        let link = ctx.link();
+        let snippet_id = snippet.id;
+        let start = snippet.at;
+        let end = snippet.at.saturating_add(snippet.len());
+        let icon = |name: &'static str| html! { <span class={classes!("icon", name)} /> };
+
+        let track_id = track.id;
+        let fold = track.fold;
+        let widths = self.widths(track, snippet);
+        let mismatch = widths.and_then(|_| self.mismatch(track, snippet));
+
+        let joinable = self.selected.len() > 1 && self.selected.contains(&snippet_id);
+        let faded = snippet.is_faded();
+
+        let (fold_title, fold_label, fold_icon) = if widths.is_some_and(|(t, f)| t > f) {
+            (
+                "tracks-fold-down",
+                "tracks-fold-down-label",
+                "arrows-pointing-in",
+            )
+        } else {
+            (
+                "tracks-fold-up",
+                "tracks-fold-up-label",
+                "arrows-pointing-out",
+            )
+        };
+
+        let recordings = self.global.recordings();
+        let recordings = recordings.borrow();
+        let recording = recordings.get(&snippet.recording_id());
+
+        let takes = self
+            .global
+            .tracks()
+            .borrow()
+            .values()
+            .flat_map(|t| t.snippets.values())
+            .filter(|s| s.recording_id() == snippet.recording_id())
+            .count();
+
+        html! {
+            <ContextMenu
+                icon="map-pin"
+                prompt={self.l10n.text("tracks-take-menu")}
+                at={aimed.point()}
+                on_close={link.callback(|()| Msg::MenuFor(None))}
+            >
+                if let Some(recording) = recording {
+                    <menu-identity>
+                        <data
+                            class="fill"
+                            data-test="take-recording"
+                            value={recording.file.clone()}
+                            title={self.take_path(recording)}
+                        >
+                            {recording.file.clone()}
+                        </data>
+
+                        <bullet
+                            data-test="take-users"
+                            title={self.l10n.msg(
+                                "tracks-take-users-hint",
+                                &args([("count", takes.to_string())]),
+                            )}
+                        >
+                            {takes.to_string()}
+                        </bullet>
+
+                        <button
+                            type="button"
+                            class="btn"
+                            data-test="take-copy-path"
+                            title={self.l10n.text("tracks-take-copy-path")}
+                            onclick={{
+                                let path = self.take_path(recording);
+                                Callback::from(move |_: MouseEvent| crate::ui::copy(&path))
+                            }}
+                        >
+                            <span class="icon clipboard-document" />
+                        </button>
+                    </menu-identity>
+                }
+
+                if let Some(recording) = recording {
+                    {self.rate_note(recording)}
+
+                    <menu-label>{self.l10n.text("tracks-take-audio")}</menu-label>
+                    <Format
+                        rate={recording.rate}
+                        channels={recording.channels}
+                        format={recording.format}
+                        test="take-format"
+                    />
+                }
+
+                if let Some(mismatch) = mismatch {
+                    <menu-note data-test="take-mismatch">{mismatch}</menu-note>
+                    <menu-group>
+                        {menu_item(
+                            "remove",
+                            "take-refuse",
+                            self.l10n.text("tracks-fold-refuse").to_string(),
+                            self.l10n.text("tracks-fold-refuse-label").to_string(),
+                            icon("no-symbol"),
+                            Some(fold == api::Fold::Refuse),
+                            link.callback(move |_: MouseEvent| {
+                                Msg::SetFold(track_id, api::Fold::Refuse)
+                            }),
+                        )}
+                        {menu_item(
+                            "source",
+                            "take-fold",
+                            self.l10n.text(fold_title).to_string(),
+                            self.l10n.text(fold_label).to_string(),
+                            icon(fold_icon),
+                            Some(fold == api::Fold::Natural),
+                            link.callback(move |_: MouseEvent| {
+                                Msg::SetFold(track_id, api::Fold::Natural)
+                            }),
+                        )}
+                    </menu-group>
+                }
+
+                if joinable || faded {
+                    <menu-group>
+                        if joinable {
+                            {menu_item(
+                                "source",
+                                "take-join",
+                                self.l10n.text("tracks-join").to_string(),
+                                self.l10n.text("tracks-join-label").to_string(),
+                                icon("arrows-pointing-in"),
+                                None,
+                                link.callback(|_: MouseEvent| Msg::JoinSelected),
+                            )}
+                        }
+                        if faded {
+                            {menu_item(
+                                "source",
+                                "take-separate",
+                                self.l10n.text("tracks-part").to_string(),
+                                self.l10n.text("tracks-part-label").to_string(),
+                                icon("arrows-pointing-out"),
+                                None,
+                                link.callback(|_: MouseEvent| Msg::PartSelected),
+                            )}
+                        }
+                    </menu-group>
+                }
+
+                <menu-label>{self.l10n.text("tracks-menu-heard")}</menu-label>
+                {row([
+                    menu_block(
+                        "mute",
+                        "take-mute",
+                        self.l10n.text("tracks-take-mute").to_string(),
+                        self.l10n.text("strip-mute-label").to_string(),
+                        icon("speaker-x-mark"),
+                        Some(snippet.muted),
+                        link.callback(move |_: MouseEvent| Msg::ToggleTakeMute(snippet_id)),
+                    ),
+                ])}
+
+                <menu-label>{self.l10n.text("tracks-menu-playhead")}</menu-label>
+                {row([
+                    menu_block(
+                        "play",
+                        "playhead-to-start",
+                        self.l10n.text("tracks-playhead-to-start").to_string(),
+                        self.l10n.text("tracks-playhead-to-start-label").to_string(),
+                        icon("playhead-start"),
+                        None,
+                        link.callback(move |_: MouseEvent| Msg::PlayheadTo(start)),
+                    ),
+                    menu_block(
+                        "play",
+                        "playhead-to-end",
+                        self.l10n.text("tracks-playhead-to-end").to_string(),
+                        self.l10n.text("tracks-playhead-to-end-label").to_string(),
+                        icon("playhead-end"),
+                        None,
+                        link.callback(move |_: MouseEvent| Msg::PlayheadTo(end)),
+                    ),
+                ])}
+                if self.can_restack(1) || self.can_restack(-1) {
+                    <menu-label>{self.l10n.text("tracks-menu-stack")}</menu-label>
+                    {row([
+                        menu_block(
+                            "reorder",
+                            "raise-take",
+                            self.l10n.text("tracks-raise").to_string(),
+                            self.l10n.text("tracks-raise-label").to_string(),
+                            icon("chevron-double-up"),
+                            None,
+                            link.callback(|_: MouseEvent| Msg::Restack(1)),
+                        ),
+                        menu_block(
+                            "reorder",
+                            "lower-take",
+                            self.l10n.text("tracks-lower").to_string(),
+                            self.l10n.text("tracks-lower-label").to_string(),
+                            icon("chevron-double-down"),
+                            None,
+                            link.callback(|_: MouseEvent| Msg::Restack(-1)),
+                        ),
+                    ])}
+                }
+            </ContextMenu>
+        }
+    }
+
+    /// Where the last take on any lane ends, in frames.
+    pub(crate) fn last_take(&self) -> u64 {
+        self.global
+            .tracks()
+            .borrow()
+            .values()
+            .flat_map(|track| track.snippets.values())
+            .map(|snippet| snippet.at.saturating_add(snippet.len()))
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Send a file to the server, to become a take on `track_id` at `at`.
+    pub(crate) fn import(&self, track_id: TrackId, at: u64, file: &web_sys::File) {
+        let request = match web_sys::XmlHttpRequest::new() {
+            Ok(request) => request,
+            Err(error) => {
+                self.errors
+                    .emit(Error::new(Message::Importing, format!("{error:?}")));
+                return;
+            }
+        };
+
+        let url = format!("/tracks/import?track={track_id}&at={at}");
+
+        if let Err(error) = request.open_with_async("POST", &url, true) {
+            self.errors
+                .emit(Error::new(Message::Importing, format!("{error:?}")));
+            return;
+        }
+
+        let errors = self.errors.clone();
+        let watching = request.clone();
+
+        let onload = Closure::<dyn FnMut()>::new(move || {
+            if !(200..300).contains(&watching.status().unwrap_or(0)) {
+                let detail = watching.response_text().ok().flatten().unwrap_or_default();
+                errors.emit(Error::new(Message::Importing, detail));
+            }
+        });
+
+        request.set_onload(Some(onload.as_ref().unchecked_ref()));
+
+        onload.forget();
+
+        if let Err(error) = request.send_with_opt_blob(Some(file)) {
+            self.errors
+                .emit(Error::new(Message::Importing, format!("{error:?}")));
+        }
+    }
+
+    /// Ask the browser to save the lanes the selection is on, or every lane if
+    /// nothing is selected.
+    pub(crate) fn export(&self, takes: bool) {
+        let tracks = self.global.tracks().borrow();
+        let mut query = String::new();
+
+        let mut push = |key: &str, id: String| {
+            query.push(if query.is_empty() { '?' } else { '&' });
+            query.push_str(key);
+            query.push('=');
+            query.push_str(&id);
+        };
+
+        if takes && !self.selected.is_empty() {
+            let mut ordered = tracks
+                .values()
+                .flat_map(|t| t.snippets.values())
+                .filter(|s| self.selected.contains(&s.id))
+                .collect::<Vec<_>>();
+
+            ordered.sort_by_key(|s| (s.at, s.id));
+
+            for snippet in ordered {
+                push("snippet", snippet.id.to_string());
+            }
+        } else {
+            let selected: HashSet<TrackId> = self
+                .selected
+                .iter()
+                .filter_map(|snippet| self.global.track_of(*snippet))
+                .collect();
+
+            for track in tracks.values() {
+                if !selected.is_empty() && !selected.contains(&track.id) {
+                    continue;
+                }
+
+                push("track", track.id.to_string());
+            }
+        }
+
+        if query.is_empty() {
+            return;
+        }
+
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+
+        let _ = window
+            .location()
+            .set_href(&format!("/tracks/export{query}"));
+    }
+}
