@@ -431,8 +431,13 @@ impl Deliveries for PipeWireDeliveries<'_> {
         let ib = match mix.next_input(self.cycle) {
             Ok(ib) => ib,
             Err(e) => {
-                self.error = Some(e.into());
-                return None;
+                tracing::debug!(mix = ?mix.id(), "No input buffer to take: {e}");
+
+                return Some(if mix.has_delivered() {
+                    Delivery::Missed
+                } else {
+                    Delivery::Inactive
+                });
             }
         };
 
