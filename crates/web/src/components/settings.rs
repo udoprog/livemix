@@ -877,6 +877,11 @@ impl Component for Settings {
 }
 
 impl Settings {
+    /// A page's own form, narrowed the same way the window around it is.
+    fn form_class(&self) -> Classes {
+        classes!("form", self.narrow.then_some("narrow"))
+    }
+
     /// How every meter on the surface moves. One stored value, which every
     /// meter follows at once: that is the point of it being here rather than
     /// on each strip.
@@ -886,7 +891,7 @@ impl Settings {
         let fresh = MeterConfig::default();
 
         html! {
-            <div class="form">
+            <div class={self.form_class()}>
                 <span class="form-hint">{self.l10n.text("meters-global-hint")}</span>
 
                 {self.chooser("meters-attack", "meters-attack-hint",
@@ -928,7 +933,7 @@ impl Settings {
         let link = ctx.link();
 
         html! {
-            <div class="form">
+            <div class={self.form_class()}>
                 <Note
                     text={self.l10n.text("analyzer-global-hint")}
                     detail={self.l10n.text("analyzer-global-hint-detail")}
@@ -981,7 +986,7 @@ impl Settings {
 
         if clock.backends.is_empty() {
             return html! {
-                <div class="form">
+                <div class={self.form_class()}>
                     <Note
                         text={self.l10n.text("backend-unknown")}
                         detail={self.l10n.text("backend-unknown-detail")}
@@ -1031,7 +1036,7 @@ impl Settings {
             });
 
         html! {
-            <div class="form">
+            <div class={self.form_class()}>
                 <Note
                     text={self.l10n.text("backend-hint")}
                     detail={self.l10n.text("backend-hint-detail")}
@@ -1329,7 +1334,7 @@ impl Settings {
         }
 
         html! {
-            <div class="form">
+            <div class={self.form_class()}>
                 <Note
                     text={self.l10n.text("startup-hint")}
                     detail={self.l10n.text("startup-hint-detail")}
@@ -1632,7 +1637,7 @@ impl Settings {
         });
 
         html! {
-            <div class="form">
+            <div class={self.form_class()}>
                 <Note
                     text={self.l10n.text("peers-hint")}
                     detail={self.l10n.text("peers-hint-detail")}
@@ -1919,7 +1924,7 @@ impl Settings {
         });
 
         html! {
-            <div class="form">
+            <div class={self.form_class()}>
                 <Note
                     text={self.l10n.text("server-hint")}
                     detail={self.l10n.text("server-hint-detail")}
@@ -2078,7 +2083,7 @@ impl Settings {
         });
 
         html! {
-            <div class="form">
+            <div class={self.form_class()}>
                 <Note
                     text={self.l10n.text("solo-hint")}
                     detail={self.l10n.text("solo-hint-detail")}
@@ -2260,7 +2265,7 @@ impl Settings {
         });
 
         html! {
-            <div class="form">
+            <div class={self.form_class()}>
                 <Note
                     text={self.l10n.text("retired-hint")}
                     detail={self.l10n.text("retired-hint-detail")}
@@ -2319,7 +2324,7 @@ impl Settings {
         let in_use = self.global.transport().borrow().directory.clone();
 
         html! {
-            <div class="form">
+            <div class={self.form_class()}>
                 <Note
                     text={self.l10n.text("tracks-directory-hint")}
                     detail={self.l10n.text("tracks-directory-hint-detail")}
@@ -2387,7 +2392,7 @@ impl Settings {
             .collect::<Vec<_>>();
 
         html! {
-            <div class="form">
+            <div class={self.form_class()}>
                 <Note
                     text={self.l10n.text("layout-hint")}
                     detail={self.l10n.text("layout-hint-detail")}
