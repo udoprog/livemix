@@ -949,6 +949,7 @@ layout-reset-action = Reset
 # of its own: both are what the workspace looks like and both are the session's.
 theme = Appearance
 theme-hint = Which desk this screen reads. Stored against the session, so two people on one livemix can be in different rooms; the mixer itself is the same either way.
+theme-default = System
 theme-dark = Dark
 theme-light = Light
 

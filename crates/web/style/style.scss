@@ -37,10 +37,24 @@
 @use 'help';
 
 :root {
+    color-scheme: light dark;
+
+    @include theme.dark;
+
+    @media (prefers-color-scheme: light) {
+        @include theme.light;
+    }
+}
+
+:root[data-theme='dark'] {
+    color-scheme: dark;
+
     @include theme.dark;
 }
 
 :root[data-theme='light'] {
+    color-scheme: light;
+
     @include theme.light;
 }
 

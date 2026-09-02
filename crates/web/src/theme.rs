@@ -10,15 +10,20 @@ use crate::stored::is_default;
 /// incompletely.
 const VERSION: u32 = 1;
 
-/// The attribute the stylesheet reads, and the one value it looks for.
+/// The attribute the stylesheet reads, and the values it looks for.
 const ATTRIBUTE: &str = "data-theme";
+const DARK: &str = "dark";
 const LIGHT: &str = "light";
 
-/// Which desk this browser is looking at.
+/// Which desk this browser is looking at. `Default` leaves the attribute off
+/// entirely, so the stylesheet falls through to `prefers-color-scheme` — a
+/// browser or OS answer rather than one livemix stores an opinion about.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 #[musli(Text, name_all = "kebab-case")]
 pub(crate) enum Theme {
     #[default]
+    #[musli(Text, name = "default")]
+    Default,
     #[musli(Text, name = "dark")]
     Dark,
     #[musli(Text, name = "light")]
@@ -29,6 +34,7 @@ impl Theme {
     /// The message key this answer is named by on the page that switches it.
     pub(crate) fn label(self) -> &'static str {
         match self {
+            Theme::Default => "theme-default",
             Theme::Dark => "theme-dark",
             Theme::Light => "theme-light",
         }
@@ -37,12 +43,13 @@ impl Theme {
     /// What a browser test presses this answer by; see `Choice::key`.
     pub(crate) fn key(self) -> &'static str {
         match self {
+            Theme::Default => "default",
             Theme::Dark => "dark",
             Theme::Light => "light",
         }
     }
 
-    pub(crate) const ALL: [Self; 2] = [Theme::Dark, Theme::Light];
+    pub(crate) const ALL: [Self; 3] = [Theme::Default, Theme::Dark, Theme::Light];
 }
 
 /// JSON envelope, kebab-case like every other settings payload livemix stores.
@@ -100,8 +107,11 @@ pub(crate) fn apply(theme: Theme) {
     };
 
     match theme {
-        Theme::Dark => {
+        Theme::Default => {
             _ = root.remove_attribute(ATTRIBUTE);
+        }
+        Theme::Dark => {
+            _ = root.set_attribute(ATTRIBUTE, DARK);
         }
         Theme::Light => {
             _ = root.set_attribute(ATTRIBUTE, LIGHT);
