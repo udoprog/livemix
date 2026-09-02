@@ -12,9 +12,11 @@ use crate::components::{
 };
 use crate::stored::is_default;
 
+use super::geometry::{
+    DEFAULT_DOCK_PERCENT, DockSide, MIN_STACK_PERCENT, finite_or, viewport_size,
+};
 use super::{
-    DEFAULT_DOCK_PERCENT, DockSide, MIN_STACK_PERCENT, Opened, RoutingEnd, RoutingFilter,
-    RoutingKinds, RulesFilter, WinUi, Window, WindowKind, finite_or, viewport_size,
+    Opened, RoutingEnd, RoutingFilter, RoutingKinds, RulesFilter, WinUi, Window, WindowKind,
 };
 
 /// What the workspace itself is stored under. Each window is a key of its own
