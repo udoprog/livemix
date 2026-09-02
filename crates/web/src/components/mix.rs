@@ -802,7 +802,11 @@ impl Mix {
         let link = ctx.link();
         let view = ctx.props().view;
 
-        let group = |label: &'static str, shown: bool, next: MixConfig| {
+        // The tabs abbreviate the way the routing matrix's filters do - the
+        // short word beside the glyph and the whole word on the title - since
+        // the bar shares its row with a name field and a squeezed `I...` is
+        // not a word. The short forms are the routing ones; none is minted.
+        let group = |label: &'static str, short: &'static str, shown: bool, next: MixConfig| {
             let onclick = link.callback(move |_: MouseEvent| Msg::SetConfig(next.clone()));
 
             html! {
@@ -811,6 +815,7 @@ impl Mix {
                     active={shown}
                     pressed={shown}
                     test={label}
+                    title={self.l10n.text(label)}
                     {onclick}
                 >
                     <span class={classes!(
@@ -818,7 +823,7 @@ impl Mix {
                         "toggle-glyph",
                         if shown { "eye" } else { "eye-slash" },
                     )} />
-                    <span>{self.l10n.text(label)}</span>
+                    <span>{self.l10n.text(short)}</span>
                 </Toggle>
             }
         };
@@ -909,19 +914,19 @@ impl Mix {
                     {oninput} />
 
                 <span class="segmented">
-                    {group("mix-group-inputs", config.show_inputs, MixConfig {
+                    {group("mix-group-inputs", "routing-show-inputs-short", config.show_inputs, MixConfig {
                         show_inputs: !config.show_inputs,
                         ..config.clone()
                     })}
-                    {group("mix-group-buses", config.show_buses, MixConfig {
+                    {group("mix-group-buses", "routing-show-buses-short", config.show_buses, MixConfig {
                         show_buses: !config.show_buses,
                         ..config.clone()
                     })}
-                    {group("mix-group-outputs", config.show_outputs, MixConfig {
+                    {group("mix-group-outputs", "routing-show-outputs-short", config.show_outputs, MixConfig {
                         show_outputs: !config.show_outputs,
                         ..config.clone()
                     })}
-                    {group("mix-group-dcas", config.show_dcas, MixConfig {
+                    {group("mix-group-dcas", "mix-group-dcas", config.show_dcas, MixConfig {
                         show_dcas: !config.show_dcas,
                         ..config.clone()
                     })}

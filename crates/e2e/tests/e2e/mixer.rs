@@ -119,6 +119,17 @@ pub async fn hiding_the_bar_falls_back_to_showing_it_only_while_unlocked(
     // Shown by default, locked or not.
     driver.wait_count(EDIT_BAR, 1).await?;
 
+    // The group tabs abbreviate the way the routing matrix's filters do -
+    // short word beside the glyph, whole word on the title - rather than
+    // ellipsizing to an initial.
+    let tab = driver
+        .find_one_by("[data-test='mix-group-inputs']")
+        .await?;
+    ensure!(
+        tab.text().await? == "In",
+        "the group tab should carry the short word, not the squeezed long one"
+    );
+
     driver.context_press_nth(BUS_MENU, 0).await?;
     driver.wait_count(STRIP_SHOWN, 1).await?;
     driver.wait_count("[data-test='strip-remove']", 1).await?;
