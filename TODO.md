@@ -671,6 +671,39 @@ number does not.
   identity *before* the port exists, since that is the one thing the current
   direction gives for free.
 
+  **The gating question is answered, 2026-09-03: nothing needs a controller's
+  port identity before the port exists.** Every reader of `control`/`mouth` was
+  traced, and each one is asking a question a lookup answers just as well:
+
+  - `reconcile_controller_ports` reads them only through
+    `has_midi_port(held.control, Direction::Input)`, which is *"does my control
+    port still exist"*. Reversed, that is *"is there an input MIDI port pointing
+    at me"* - a scan of ports rather than a stored name, and no worse.
+  - `held.ports()` at `midi.rs:239` is iterated to retire them when a controller
+    goes; likewise a lookup.
+  - `name_controller_ports(id, &moved)` names them from the controller, which
+    reverses to iterating the ports that point at it.
+  - `controllers_of` has exactly three callers - `state/ports.rs:353`,
+    `midi.rs:71` and one test - and all three become a field read.
+  - The browser never reads either field. The `.control` hits in `crates/web`
+    are all a MIDI control *address* or a method of that name; not one is
+    `api::Controller::control`.
+
+  **And `set_controller_config` collapses entirely**, which is the strongest
+  argument for the change. Its whole body is `incoming.control = held.control;
+  incoming.mouth = held.mouth;` around a `set_config` - it exists only to stop a
+  client clobbering two fields the server owns. Take the fields off the wire row
+  and there is nothing to clobber, so `a_stale_row_cannot_take_a_controllers_
+  ports_away` stops guarding a bug that can happen and starts guarding one that
+  cannot be expressed.
+
+  **The one cost to weigh, since it is not free.** `api::Port` gains a
+  `controller: Option<ControllerId>`, so every stored port row changes shape.
+  That is covered by the standing decision that stored setups are dropped rather
+  than migrated, but it does mean this lands as a version bump and a desk that
+  forgets its layout, which is a thing to do deliberately rather than notice
+  afterwards.
+
 - **A3. Amortize the per-frame views.** *(unowned, medium, the performance ask)*
   This is the item the new `AGENTS.md` section was written for. A view on the
   meter frame is called thousands of times a second across a desk, and these
