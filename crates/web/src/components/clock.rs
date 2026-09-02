@@ -117,15 +117,13 @@ pub(crate) fn buffer_sizes(props: &SizesProps) -> Html {
         )
     });
 
-    let on_commit = {
-        let on_pick = props.on_pick.clone();
-        let on_close = props.on_close.clone();
-
-        Callback::from(move |quantum: u32| {
+    let on_commit = use_callback(
+        (props.on_pick.clone(), props.on_close.clone()),
+        move |quantum: u32, (on_pick, on_close)| {
             on_close.emit(());
             on_pick.emit(Some(quantum));
-        })
-    };
+        },
+    );
 
     html! {
         <ContextMenu anchor={props.anchor.clone()} on_close={props.on_close.clone()}>

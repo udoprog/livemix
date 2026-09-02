@@ -447,12 +447,12 @@ pub(crate) fn AddDevice(props: &AddDeviceProps) -> Html {
 
     let onopen = {
         let open = open.clone();
-        Callback::from(move |_: MouseEvent| open.set(!*open))
+        use_callback(*open, move |_: MouseEvent, now| open.set(!*now))
     };
 
     let on_close = {
         let open = open.clone();
-        Callback::from(move |()| open.set(false))
+        use_callback((), move |(), ()| open.set(false))
     };
 
     let menu = open.then(|| {

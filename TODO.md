@@ -831,6 +831,36 @@ number does not.
   memoization rule, since roughly 110 conversions remain and this is invisible to
   the unit tests.
 
+  **Nine more converted 2026-09-03**, in `select.rs`, `color_input.rs`,
+  `text_input.rs`, `language_selector.rs`, `clock.rs`, `midi_devices.rs`,
+  `address_menu.rs` and `analyzer_settings.rs`. The tree now reads **88
+  `Callback::from` against 43 `use_callback` and 17 `use_memo`**, from 121
+  against none and three when the item was written.
+
+  **What is left is mostly not convertible, and counting it as remaining work
+  overstates the item.** A hook cannot be called conditionally or in a loop, so
+  a `Callback::from` in any of these positions has to stay:
+
+  - **Inside a `map` over rows** - the per-row `onclick` in `select.rs`,
+    `language_selector.rs`, `address_field.rs`, `controllers.rs` and the rest.
+    This is most of the tail.
+  - **Inside a factory closure the body calls more than once** -
+    `clock.rs`'s `option`, `help.rs`'s `turn`. These read as top-level because
+    they are indented as though they were.
+  - **Inside a conditional** - `channel_select.rs:112` sits in an `if let Some(back)`.
+  - **After an early return** - and `help.rs` is the case worth knowing.
+    Its `onclose` and `ondone` are below the `return Html::default()` at
+    `help.rs:82`, so converting them in place is the conditional-hook abort that
+    took out seventeen tests as D1. They could be hoisted above the return
+    first, the way `d3d6c246` hoisted the effects, but that is a change to the
+    component whose whole test file has only just gone green, for a component
+    that draws once when an overlay opens. **Not worth it**, and the reason is
+    recorded here so the next reader does not rediscover the hazard the
+    expensive way.
+
+  `state.rs` (10) and `ui/context_menu.rs` (4) are the two largest remaining
+  holdings and neither is a function component, so neither is this item's.
+
 ### Group B - structure: what only one person can work at a time
 
 The team constraint already recorded in `AGENTS.md` - `components/tracks.rs`

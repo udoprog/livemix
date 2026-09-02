@@ -38,12 +38,11 @@ pub(crate) fn AnalyzerSettings(props: &Props) -> Html {
         props.analyzer.range.to_string(),
     );
 
-    let range_field = {
-        let onrange = props.onrange.clone();
-        let current = props.analyzer.range;
-
-        Callback::from(move |close: Callback<()>| {
+    let range_field = use_callback(
+        (props.onrange.clone(), props.analyzer.range),
+        move |close: Callback<()>, (onrange, current)| {
             let onrange = onrange.clone();
+            let current = *current;
 
             let on_commit = Callback::from(move |range: AnalyzerRange| {
                 close.emit(());
@@ -60,8 +59,8 @@ pub(crate) fn AnalyzerSettings(props: &Props) -> Html {
                     test="analyzer-range-custom"
                 />
             }
-        })
-    };
+        },
+    );
 
     let schemes = AnalyzerScheme::ALL
         .into_iter()

@@ -87,21 +87,19 @@ pub(crate) fn AddressMenu(props: &Props) -> Html {
         }
     });
 
-    let ontype = {
-        let on_pick = props.on_pick.clone();
-        let on_close = props.on_close.clone();
-
-        Callback::from(move |e: Event| {
+    let ontype = use_callback(
+        (props.on_pick.clone(), props.on_close.clone()),
+        move |e: Event, (on_pick, on_close)| {
             let input: web_sys::HtmlInputElement = e.target_unchecked_into();
             on_pick.emit(input.value().trim().to_owned());
 
             on_close.emit(());
-        })
-    };
+        },
+    );
 
     let oncustom = {
         let custom = custom.clone();
-        Callback::from(move |_: MouseEvent| custom.set(true))
+        use_callback((), move |_: MouseEvent, ()| custom.set(true))
     };
 
     let value = if *custom {
