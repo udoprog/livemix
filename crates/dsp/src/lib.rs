@@ -20,6 +20,15 @@ pub use api::MAX_CHANNELS;
 /// The most inputs any plugin declares.
 pub const MAX_INPUTS: usize = 2;
 
+// `Aux::keyed` in `plugins/mod.rs` indexes `[Control; MAX_INPUTS]` with
+// `INPUT_SIDECHAIN` raw. Asserted rather than commented, so the two constants
+// moving apart is a compile error rather than that index landing one past a
+// plugin's own inputs.
+const _: () = assert!(
+    INPUT_SIDECHAIN < MAX_INPUTS,
+    "INPUT_SIDECHAIN must be a valid index into [Control; MAX_INPUTS]"
+);
+
 /// The most outputs any plugin declares.
 pub const MAX_OUTPUTS: usize = 3;
 
