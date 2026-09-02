@@ -1,8 +1,8 @@
 //! Buses: the mix stage between input ports and output ports.
 
 use api::{
-    BusId as ApiBusId, ChainHost, ChannelMap, Insertion, Kind, MAX_CHANNELS, PortId as ApiPortId,
-    Signal, TrackTarget,
+    BusId as ApiBusId, ChainHost, ChannelMap, Insertion, Kind, PortId as ApiPortId, Signal,
+    TrackTarget,
 };
 
 use crate::audio_math as math;
@@ -236,8 +236,8 @@ impl BusData {
 
         tap(analysis, scratch, Insertion::PreFader);
         cue(solo, scratch, Insertion::PreFader);
-        capture_at(captures, track, scratch, duration, Insertion::PreFader);
-        play_at(playbacks, track, scratch, Insertion::PreFader);
+        captures.capture_scratch(track, scratch, duration, Insertion::PreFader);
+        playbacks.play_at(track, scratch, Insertion::PreFader);
 
         if inserts.pre.is_active() {
             inserts.pre.process(
@@ -253,14 +253,8 @@ impl BusData {
 
         tap(analysis, scratch, Insertion::PreFaderEffects);
         cue(solo, scratch, Insertion::PreFaderEffects);
-        capture_at(
-            captures,
-            track,
-            scratch,
-            duration,
-            Insertion::PreFaderEffects,
-        );
-        play_at(playbacks, track, scratch, Insertion::PreFaderEffects);
+        captures.capture_scratch(track, scratch, duration, Insertion::PreFaderEffects);
+        playbacks.play_at(track, scratch, Insertion::PreFaderEffects);
 
         let (bus_start, bus_end) = dynamics.ramp();
 
@@ -272,8 +266,8 @@ impl BusData {
 
         tap(analysis, scratch, Insertion::PostFader);
         cue(solo, scratch, Insertion::PostFader);
-        capture_at(captures, track, scratch, duration, Insertion::PostFader);
-        play_at(playbacks, track, scratch, Insertion::PostFader);
+        captures.capture_scratch(track, scratch, duration, Insertion::PostFader);
+        playbacks.play_at(track, scratch, Insertion::PostFader);
 
         if inserts.post.is_active() {
             inserts.post.process(
@@ -289,14 +283,8 @@ impl BusData {
 
         tap(analysis, scratch, Insertion::PostFaderEffects);
         cue(solo, scratch, Insertion::PostFaderEffects);
-        capture_at(
-            captures,
-            track,
-            scratch,
-            duration,
-            Insertion::PostFaderEffects,
-        );
-        play_at(playbacks, track, scratch, Insertion::PostFaderEffects);
+        captures.capture_scratch(track, scratch, duration, Insertion::PostFaderEffects);
+        playbacks.play_at(track, scratch, Insertion::PostFaderEffects);
 
         if dynamics.is_muted() {
             for c in scratch.channels.iter_mut().take(scratch.len) {
@@ -337,30 +325,5 @@ impl BusData {
                 }
             }
         }
-    }
-}
-
-/// Take a copy of the bus mix at one point, for every track recording it.
-fn capture_at(
-    captures: &mut Captures,
-    track: TrackTarget,
-    scratch: &Scratch,
-    duration: usize,
-    at: Insertion,
-) {
-    if !captures.taps(track, at) {
-        return;
-    }
-
-    let blocks: [&[f32]; MAX_CHANNELS] =
-        std::array::from_fn(|c| scratch.get(c).unwrap_or_default());
-
-    captures.feed(track, at, &blocks[..scratch.len], duration, 1.0, 1.0);
-}
-
-/// Sum every track playing into the bus at one point.
-fn play_at(playbacks: &Playbacks, track: TrackTarget, scratch: &mut Scratch, at: Insertion) {
-    for playback in playbacks.at(track, at) {
-        playback.inject_scratch(scratch, 1.0);
     }
 }

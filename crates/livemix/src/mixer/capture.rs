@@ -43,7 +43,7 @@ use crate::audio_math as math;
 use crate::shared::AtomicTrack;
 use crate::tracks::Producer;
 
-use super::buffers::Scratch;
+use super::buffers::{PortChannel, Scratch};
 
 /// One track's capture, as the audio thread holds it.
 pub(crate) struct Capture {
@@ -188,6 +188,61 @@ impl Captures {
         self.tracks
             .iter()
             .any(|c| c.armed && c.target == target && c.insertion.tap_index() == at.tap_index())
+    }
+
+    /// Take a copy of a port's channels at one point, for every track recording it.
+    pub(crate) fn capture_channels(
+        &mut self,
+        track: TrackTarget,
+        channels: &[PortChannel],
+        duration: usize,
+        at: Insertion,
+    ) {
+        self.capture_faded(track, channels, duration, at, 1.0, 1.0);
+    }
+
+    /// The same, with a gain still to be folded in as it is copied.
+    pub(crate) fn capture_faded(
+        &mut self,
+        track: TrackTarget,
+        channels: &[PortChannel],
+        duration: usize,
+        at: Insertion,
+        start: f32,
+        end: f32,
+    ) {
+        if !self.taps(track, at) {
+            return;
+        }
+
+        let count = channels.len().min(MAX_CHANNELS);
+
+        let blocks: [&[f32]; MAX_CHANNELS] = std::array::from_fn(|c| {
+            channels
+                .get(c)
+                .map(|c| c.buffer.as_slice())
+                .unwrap_or_default()
+        });
+
+        self.feed(track, at, &blocks[..count], duration, start, end);
+    }
+
+    /// The same, out of a materialized signal.
+    pub(crate) fn capture_scratch(
+        &mut self,
+        track: TrackTarget,
+        scratch: &Scratch,
+        duration: usize,
+        at: Insertion,
+    ) {
+        if !self.taps(track, at) {
+            return;
+        }
+
+        let blocks: [&[f32]; MAX_CHANNELS] =
+            std::array::from_fn(|c| scratch.get(c).unwrap_or_default());
+
+        self.feed(track, at, &blocks[..scratch.len], duration, 1.0, 1.0);
     }
 }
 

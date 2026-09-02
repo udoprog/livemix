@@ -94,74 +94,6 @@ pub(crate) struct Processor {
     pub(crate) health: Health,
 }
 
-/// Take a copy of a port's channels at one point, for every track recording it.
-fn capture_channels(
-    captures: &mut Captures,
-    track: TrackTarget,
-    channels: &[PortChannel],
-    duration: usize,
-    at: Insertion,
-) {
-    capture_faded(captures, track, channels, duration, at, 1.0, 1.0);
-}
-
-/// The same, with a gain still to be folded in as it is copied.
-fn capture_faded(
-    captures: &mut Captures,
-    track: TrackTarget,
-    channels: &[PortChannel],
-    duration: usize,
-    at: Insertion,
-    start: f32,
-    end: f32,
-) {
-    if !captures.taps(track, at) {
-        return;
-    }
-
-    let count = channels.len().min(api::MAX_CHANNELS);
-
-    let blocks: [&[f32]; api::MAX_CHANNELS] = std::array::from_fn(|c| {
-        channels
-            .get(c)
-            .map(|c| c.buffer.as_slice())
-            .unwrap_or_default()
-    });
-
-    captures.feed(track, at, &blocks[..count], duration, start, end);
-}
-
-/// The same, out of a materialized signal.
-fn capture_scratch(
-    captures: &mut Captures,
-    track: TrackTarget,
-    scratch: &super::Scratch,
-    duration: usize,
-    at: Insertion,
-) {
-    if !captures.taps(track, at) {
-        return;
-    }
-
-    let blocks: [&[f32]; api::MAX_CHANNELS] =
-        std::array::from_fn(|c| scratch.get(c).unwrap_or_default());
-
-    captures.feed(track, at, &blocks[..scratch.len], duration, 1.0, 1.0);
-}
-
-/// Sum every track playing into a port at one point.
-fn play_channels(
-    playbacks: &Playbacks,
-    track: TrackTarget,
-    channels: &mut [PortChannel],
-    at: Insertion,
-    scale: f32,
-) {
-    for playback in playbacks.at(track, at) {
-        playback.inject_channels(channels, scale);
-    }
-}
-
 /// Walk one output port's strip: its chains, its fader, its taps and its mute.
 #[allow(clippy::too_many_arguments)]
 fn finish_output(
@@ -238,8 +170,8 @@ fn finish_output(
 
     tap(analysis, channels, Insertion::PreFader);
     cue(solo, channels, Insertion::PreFader);
-    capture_channels(captures, track, channels, duration, Insertion::PreFader);
-    play_channels(playbacks, track, channels, Insertion::PreFader, 1.0);
+    captures.capture_channels(track, channels, duration, Insertion::PreFader);
+    playbacks.play_channels(track, channels, Insertion::PreFader, 1.0);
 
     if inserts.pre.is_active() {
         let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
@@ -250,14 +182,8 @@ fn finish_output(
 
     tap(analysis, channels, Insertion::PreFaderEffects);
     cue(solo, channels, Insertion::PreFaderEffects);
-    capture_channels(
-        captures,
-        track,
-        channels,
-        duration,
-        Insertion::PreFaderEffects,
-    );
-    play_channels(playbacks, track, channels, Insertion::PreFaderEffects, dim);
+    captures.capture_channels(track, channels, duration, Insertion::PreFaderEffects);
+    playbacks.play_channels(track, channels, Insertion::PreFaderEffects, dim);
 
     let (fader_start, fader_end) = dynamics.ramp();
 
@@ -271,8 +197,8 @@ fn finish_output(
 
     tap(analysis, channels, Insertion::PostFader);
     cue(solo, channels, Insertion::PostFader);
-    capture_channels(captures, track, channels, duration, Insertion::PostFader);
-    play_channels(playbacks, track, channels, Insertion::PostFader, dim);
+    captures.capture_channels(track, channels, duration, Insertion::PostFader);
+    playbacks.play_channels(track, channels, Insertion::PostFader, dim);
 
     if inserts.post.is_active() {
         let mut blocks = Blocks::new(channels.iter_mut().map(|c| c.buffer.as_mut_slice()));
@@ -283,14 +209,8 @@ fn finish_output(
 
     tap(analysis, channels, Insertion::PostFaderEffects);
     cue(solo, channels, Insertion::PostFaderEffects);
-    capture_channels(
-        captures,
-        track,
-        channels,
-        duration,
-        Insertion::PostFaderEffects,
-    );
-    play_channels(playbacks, track, channels, Insertion::PostFaderEffects, dim);
+    captures.capture_channels(track, channels, duration, Insertion::PostFaderEffects);
+    playbacks.play_channels(track, channels, Insertion::PostFaderEffects, dim);
 
     if dynamics.is_muted() {
         for c in channels.iter_mut() {
@@ -752,8 +672,8 @@ impl Processor {
 
             let track = TrackTarget::Port { id: *port_id };
 
-            capture_channels(captures, track, channels, duration, Insertion::PreFader);
-            play_channels(playbacks, track, channels, Insertion::PreFader, 1.0);
+            captures.capture_channels(track, channels, duration, Insertion::PreFader);
+            playbacks.play_channels(track, channels, Insertion::PreFader, 1.0);
         }
 
         for d in inputs.iter_mut() {
@@ -799,19 +719,12 @@ impl Processor {
                     .process(host, &mut blocks, sidechains, taps, &ctx, bypass, spectrum);
             }
 
-            capture_channels(
-                captures,
-                track,
-                channels,
-                duration,
-                Insertion::PreFaderEffects,
-            );
-            play_channels(playbacks, track, channels, Insertion::PreFaderEffects, 1.0);
+            captures.capture_channels(track, channels, duration, Insertion::PreFaderEffects);
+            playbacks.play_channels(track, channels, Insertion::PreFaderEffects, 1.0);
 
             let (fader_start, fader_end) = dynamics.ramp();
 
-            capture_faded(
-                captures,
+            captures.capture_faded(
                 track,
                 channels,
                 duration,
@@ -861,14 +774,13 @@ impl Processor {
                     );
                 }
 
-                capture_scratch(captures, track, post, duration, Insertion::PostFaderEffects);
+                captures.capture_scratch(track, post, duration, Insertion::PostFaderEffects);
 
                 for playback in playbacks.at(track, Insertion::PostFaderEffects) {
                     playback.inject_scratch(post, 1.0);
                 }
             } else {
-                capture_faded(
-                    captures,
+                captures.capture_faded(
                     track,
                     channels,
                     duration,

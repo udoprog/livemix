@@ -223,6 +223,14 @@ impl Peaks {
     pub(crate) fn from_storage(bytes: &[u8]) -> Result<Self, musli::storage::Error> {
         musli::storage::from_slice(bytes)
     }
+
+    /// About how much memory this summary is holding.
+    pub(crate) fn weight(&self) -> usize {
+        self.levels
+            .iter()
+            .map(|level| (level.min.len() + level.max.len()) * size_of::<f32>())
+            .sum()
+    }
 }
 
 /// Accumulates a take's summary as it is written.
