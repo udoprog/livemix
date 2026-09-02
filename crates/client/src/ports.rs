@@ -966,8 +966,18 @@ impl Ports {
 
         port.destroyed = true;
         by_dir!(self, direction, &mut removed).push(id);
-        by_dir!(self, direction, &mut recycled).push_back(id);
         true
+    }
+
+    /// Let a destroyed port's id be handed out again.
+    ///
+    /// **An id is only free once its destruction has actually been sent and its
+    /// memory given back.** Recycling it at [`Ports::remove`] made a
+    /// remove-then-add inside one pass hand the same id straight back out, so
+    /// the flush that came after destroyed the port the caller had just been
+    /// given and freed the regions under it.
+    pub fn recycle(&mut self, direction: Direction, id: PortId) {
+        by_dir!(self, direction, &mut recycled).push_back(id);
     }
 
     /// Get a port.
@@ -1095,3 +1105,35 @@ impl<'a> DoubleEndedIterator for Mixes<'a> {
 }
 
 impl<'a> ExactSizeIterator for Mixes<'a> {}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+
+    use crate::Direction;
+
+    use super::Ports;
+
+    /// **A port id is not free until its destruction has been sent.** Removing
+    /// and adding inside one pass used to hand the same id straight back out,
+    /// so the flush that came after destroyed the port the caller had just been
+    /// given and freed its regions under it.
+    #[test]
+    fn a_removed_port_id_waits_for_the_flush() {
+        let mut ports = Ports::new();
+
+        let first = ports.insert(Direction::Input).unwrap().id;
+        assert!(ports.remove(Direction::Input, first));
+
+        let second = ports.insert(Direction::Input).unwrap().id;
+        assert_ne!(second, first, "the id was handed out again before the flush");
+
+        let drained = ports.removed().collect::<Vec<_>>();
+        assert_eq!(drained, [(Direction::Input, first)]);
+
+        ports.recycle(Direction::Input, first);
+
+        let third = ports.insert(Direction::Input).unwrap().id;
+        assert_eq!(third, first, "the id was never reused after the flush");
+    }
+}

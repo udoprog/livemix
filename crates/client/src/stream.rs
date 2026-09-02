@@ -356,6 +356,7 @@ impl Stream {
                     for (direction, port_id) in removed {
                         let port = node.ports.get_mut(direction, port_id)?;
                         port.free_with(&mut self.memory);
+                        node.ports.recycle(direction, port_id);
                     }
 
                     for port in node.ports.iter_mut() {
