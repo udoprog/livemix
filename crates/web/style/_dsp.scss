@@ -123,6 +123,12 @@
     }
 }
 
+.dsp-chart-fault {
+    fill: $plot-danger-color;
+    opacity: 0.35;
+    pointer-events: none;
+}
+
 .dsp-chart-range {
     fill: var(--dsp-band-color);
     opacity: 0.45;

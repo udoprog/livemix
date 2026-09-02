@@ -1393,6 +1393,32 @@ impl Dsp {
             })
         });
 
+        let faults = samples.iter().map(faults_in).collect::<Vec<_>>();
+        let worst = faults.iter().copied().max().unwrap_or(0).max(1);
+
+        let alarms = faults
+            .into_iter()
+            .enumerate()
+            .filter_map(move |(index, value)| {
+                let height = bar_height(value, worst, PLOT_HEIGHT);
+
+                if height <= 0.0 {
+                    return None;
+                }
+
+                let centre = index as f64 * SLOT + SLOT / 2.0;
+
+                Some(html! {
+                    <rect
+                        class="dsp-chart-fault"
+                        x={(centre - SLOT * 0.3).to_string()}
+                        y={(PLOT_HEIGHT - height).to_string()}
+                        width={(SLOT * 0.6).to_string()}
+                        height={height.to_string()}
+                    />
+                })
+            });
+
         let deadline = load
             .map(|load| load.budget)
             .filter(|&budget| budget >= floor && budget <= ceiling)
@@ -1459,6 +1485,7 @@ impl Dsp {
                         })}
                     >
                         {marked}
+                        {for alarms}
                         {deadline}
                         {for bars}
                         {selection}
@@ -1484,6 +1511,32 @@ impl Dsp {
             </>
         }
     }
+}
+
+/// Everything that went wrong in one column: the mix's own counters and every
+/// device reporting in it. Only the families that name a fault are counted, so
+/// a transient reading does not paint the chart red.
+fn faults_in(sample: &api::TimingSample) -> u64 {
+    fn total(counters: impl IntoIterator<Item = Counter>) -> u64 {
+        counters
+            .into_iter()
+            .filter(|counter| counter.family.fault())
+            .map(|counter| counter.value)
+            .fold(0, u64::saturating_add)
+    }
+
+    let devices = sample
+        .devices
+        .iter()
+        .map(|window| {
+            total(device_counters(
+                window.role,
+                DeviceCounts::of_window(window),
+            ))
+        })
+        .fold(0, u64::saturating_add);
+
+    total(counters(&sample.health)).saturating_add(devices)
 }
 
 /// The tallest column any of these series reaches, counting only the families
