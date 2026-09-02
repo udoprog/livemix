@@ -162,7 +162,9 @@ pub async fn a_strip_is_dragged_into_place_without_unlocking(
     driver
         .strip_menu(By::XPath(MAIN_BUS_MENU), 0, "sends")
         .await?;
-    driver.wait_texts(SENDS_TITLE, ["What main feeds"]).await?;
+    driver
+        .wait_texts(SENDS_TITLE, ["What main sends to"])
+        .await?;
 
     driver.wait_count(By::XPath(SENDS_BANDS), 2).await?;
     driver.wait_count(By::XPath(SENDS_HANDLES), 1).await?;
@@ -390,7 +392,9 @@ pub async fn every_channel_shows_what_it_sends_to_and_what_feeds_it(
     driver.raise_tab("Mixer").await?;
     driver.strip_menu(BUS_MENU, 0, "sends").await?;
 
-    driver.wait_texts(SENDS_TITLE, ["What main feeds"]).await?;
+    driver
+        .wait_texts(SENDS_TITLE, ["What main sends to"])
+        .await?;
     driver
         .wait_count("strip[data-target-type='bus-output']", 1)
         .await?;
@@ -546,7 +550,9 @@ pub async fn a_route_says_where_it_is_taken_from(
 
     driver.raise_tab("Mixer").await?;
     driver.strip_menu(BUS_MENU, 0, "sends").await?;
-    driver.wait_texts(SENDS_TITLE, ["What main feeds"]).await?;
+    driver
+        .wait_texts(SENDS_TITLE, ["What main sends to"])
+        .await?;
     driver.find_one_by_xpath(SENDS_EDIT).await?.click().await?;
 
     driver
