@@ -94,7 +94,6 @@ async fn resolve() -> Result<PathBuf> {
     let status = Command::new("trunk")
         .current_dir(&root)
         .arg("build")
-        .arg("--release")
         .arg("--dist")
         .arg(&dist)
         .status()
