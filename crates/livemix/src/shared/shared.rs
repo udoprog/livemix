@@ -7155,6 +7155,24 @@ mod tests {
         );
     }
 
+    /// A plugin only just placed in a chain carries on that chain: the switch
+    /// is off only when somebody has turned it off.
+    #[test]
+    fn a_freshly_added_plugin_is_in_the_chain() {
+        let config = crate::config::Config::new();
+        let bus_id = *config.buses.keys().next().unwrap();
+        let host = ChainHost::Bus { id: bus_id };
+
+        let shared = super::Shared::from_config(&config).unwrap();
+        let state = shared.shared();
+        state.add_plugin(host, PluginKind::Eq, Insertion::PreFader, 0);
+
+        let plugins = state.plugins().lock();
+        let plugin = plugins.get(&host).and_then(|chain| chain.first()).unwrap();
+
+        assert!(plugin.in_chain);
+    }
+
     #[test]
     fn plugin_setting_reports_only_real_value_changes() {
         let mut plugin = Plugin::new(PluginId::random(), PluginKind::Eq, Insertion::PreFader, 0);
