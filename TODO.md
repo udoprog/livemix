@@ -987,6 +987,31 @@ compiles* applies to all of them.
   identity halves of the two `WindowManager` blocks, planned as their own
   commit rather than discovered halfway through.
 
+  **Second pass landed 2026-09-03: the rendering half is now `window/render.rs`,
+  989 lines.** The twelve methods the sort names - `render_window`,
+  `render_tabs`, `window_menu`, `window_tools`, `window_icon`, `window_title`,
+  `config_name`, `session_name`, `config_actions`, `inspector_button`,
+  `raw_button`, `clear_filter` - moved as one block, 968 lines of code motion and
+  no other change. Five of them are called from `mod.rs` and became
+  `pub(super)`; the other seven were already private to the group, which is a
+  fair sign the sort was cut in the right place.
+
+  **`mod.rs` is 4012 lines**, from 4978. What is in it now: `impl WindowManager`
+  at 905-1652 with **45 methods** (from 57), `impl Component for WindowManager`
+  at 1653-2924, and about 1090 lines of tests. The sort was checked mechanically
+  against the file before anything moved, as this item insists, and all twelve
+  names were there.
+
+  **What is left of B2 is the identity group, and it should stay.** `find`,
+  `find_or_create`, `ui`, `kind`, `window_key` and the rest are what
+  `impl Component` reaches for constantly; moving them buys a smaller file and
+  costs the reader a hop on every lookup. The remaining size is the `Component`
+  impl and the tests, and neither is a cluster that can be lifted out.
+  **Treat B2 as done** unless somebody wants the tests in a file of their own,
+  which is a different question from the one this item asked.
+
+  `cargo test -p e2e` is 266 passed, 0 failed on the result.
+
 ### Group C - guards, so the next one is caught rather than read
 
 Three of the defects found this year were dead CSS or dead selectors, found by
