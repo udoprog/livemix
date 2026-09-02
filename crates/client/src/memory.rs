@@ -30,6 +30,31 @@ pub(crate) struct File {
     region: Option<Region<[MaybeUninit<u8>]>>,
 }
 
+impl Drop for File {
+    fn drop(&mut self) {
+        let Some(region) = self.region.take() else {
+            return;
+        };
+
+        if region.size == 0 {
+            return;
+        }
+
+        // SAFETY: this is the base mapping `Memory::insert` made and kept to
+        // itself. Every region derived from it is a non-owning view counted in
+        // `users`, and a file is only dropped once that count reaches zero.
+        let failed = unsafe { libc::munmap(region.ptr.as_ptr().cast(), region.size) == -1 };
+
+        if failed {
+            tracing::error!(
+                file = self.file,
+                "Failed to unmap memory: {}",
+                io::Error::last_os_error()
+            );
+        }
+    }
+}
+
 /// A region of memory which is mapped to a file descriptor.
 ///
 /// # Examples
@@ -579,19 +604,123 @@ impl Memory {
         Ok(region)
     }
 
+    /// Let one user of a file go, unmapping it once the last one has.
+    ///
+    /// **An unbalanced free leaks rather than unmaps.** Freeing more often than
+    /// taking would wrap the count and, now that dropping a [`File`] unmaps it,
+    /// tear a mapping out from under whoever still holds a view of it.
     #[tracing::instrument(skip(self), ret(level = Level::TRACE))]
     fn free_file(&mut self, file: usize) -> bool {
         let Some(fd) = self.files.get_mut(file) else {
             return false;
         };
 
-        fd.users -= 1;
+        let Some(users) = fd.users.checked_sub(1) else {
+            tracing::error!(file, "Memory region freed more times than it was taken");
+            return false;
+        };
 
-        if fd.users > 0 {
+        fd.users = users;
+
+        if users > 0 {
             return false;
         }
 
         self.files.remove(file);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::os::fd::{FromRawFd, OwnedFd};
+
+    use protocol::{flags, id};
+
+    use super::Memory;
+
+    /// Whether this process still has `addr` mapped.
+    fn is_mapped(addr: usize) -> bool {
+        let maps = std::fs::read_to_string("/proc/self/maps").expect("reading /proc/self/maps");
+
+        maps.lines().any(|line| {
+            let Some((range, _)) = line.split_once(' ') else {
+                return false;
+            };
+
+            let Some((start, end)) = range.split_once('-') else {
+                return false;
+            };
+
+            let (Ok(start), Ok(end)) = (
+                usize::from_str_radix(start, 16),
+                usize::from_str_radix(end, 16),
+            ) else {
+                return false;
+            };
+
+            (start..end).contains(&addr)
+        })
+    }
+
+    /// A memfd of `size` bytes, as the server would hand one over.
+    fn memfd(size: usize) -> OwnedFd {
+        unsafe {
+            let fd = libc::memfd_create(c"livemix-test".as_ptr(), 0);
+            assert!(fd >= 0, "memfd_create: {}", io::Error::last_os_error());
+            assert_eq!(libc::ftruncate(fd, size as libc::off_t), 0);
+            OwnedFd::from_raw_fd(fd)
+        }
+    }
+
+    /// **A region that is let go is unmapped, not merely forgotten.** Nothing
+    /// unmapped at all until this landed, so a session that churned buffers
+    /// walked toward `vm.max_map_count` and took the audio thread down with it
+    /// when `mmap` finally refused — permanently, since restarting the thread
+    /// does not give a process its address space back.
+    #[test]
+    fn freeing_a_region_unmaps_it() {
+        let mut memory = Memory::new();
+
+        memory
+            .insert(1, id::DataType::MEM_FD, memfd(4096), flags::MemBlock::READWRITE)
+            .unwrap();
+
+        let region = memory.map(1, 0, 4096).unwrap();
+        let addr = region.as_ptr() as usize;
+
+        assert!(is_mapped(addr));
+
+        memory.remove(1);
+        memory.free(region);
+
+        assert!(!is_mapped(addr), "still mapped after its last user went");
+    }
+
+    /// **A mapping outlives every view of it.** `map` hands out non-owning
+    /// views counted alongside the insert, so unmapping waits for the last of
+    /// them — which is what keeps the audio thread from reading a region that
+    /// has gone out from under it.
+    #[test]
+    fn a_mapping_waits_for_its_last_user() {
+        let mut memory = Memory::new();
+
+        memory
+            .insert(1, id::DataType::MEM_FD, memfd(4096), flags::MemBlock::READWRITE)
+            .unwrap();
+
+        let a = memory.map(1, 0, 1024).unwrap();
+        let b = memory.map(1, 1024, 1024).unwrap();
+        let addr = a.as_ptr() as usize;
+
+        memory.remove(1);
+        memory.free(a);
+
+        assert!(is_mapped(addr), "unmapped while a view was still held");
+
+        memory.free(b);
+
+        assert!(!is_mapped(addr));
     }
 }
