@@ -140,7 +140,7 @@ menu-item {
     border-radius: $border-radius;
     color: $text-color;
     text-align: left;
-    font-size: 0.9em;
+    font-size: $text-row;
     cursor: pointer;
 
     &:hover {
@@ -185,7 +185,7 @@ menu-hint {
     margin-left: auto;
     padding-left: $text-gap;
     color: $hint-color;
-    font-size: 0.9em;
+    font-size: $text-row;
     font-variant-numeric: tabular-nums;
 }
 

@@ -72,7 +72,7 @@
     flex-direction: column;
     align-items: stretch;
     gap: $text-gap-xs;
-    font-size: 1em;
+    font-size: $text-base;
     color: var(--port-color, #{$heading-color});
 }
 
@@ -148,7 +148,7 @@
     background: transparent;
     color: $text-color;
     font-family: $monospace-font;
-    font-size: 1em;
+    font-size: $text-base;
 
     &:hover {
         background: $hover-background-color;

@@ -232,7 +232,7 @@ h6 {
     padding: 0 $padding-sm;
     border-radius: $border-radius-sm;
 
-    font-size: 1em;
+    font-size: $text-base;
     font-weight: bold;
 
     @include truncate;
@@ -593,7 +593,7 @@ toolbar {
 }
 
 .banner-warning {
-    font-size: 1em;
+    font-size: $text-base;
     text-align: left;
     color: $warning-color;
 }
