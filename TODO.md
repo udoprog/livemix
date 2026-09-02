@@ -297,7 +297,7 @@ holding, checked for file overlap before it is given one. D6 was its first.
 | **3. Enforce, and stop re-rendering** | ~~**A4**~~ landed | **C1** *(in progress)* |
 | **4. Stylesheet integrity, and the big split** | ~~**D4**~~ landed, then **C2** | **B1** split `shared.rs` |
 | **5. Frame cost, and one seam** | **A3** the per-frame views | **B5** then **D2** |
-| **6. The rest** | **B3**, **B2** *(clusters landed, second pass open)*, **B4** | **D7**, **D1**, **D3** |
+| **6. The rest** | ~~**B3**~~ landed, **B2** *(clusters landed, second pass open)*, **B4** | **D7**, **D1**, **D3** |
 
 **D6 landed 2026-09-02 (worker 3)** and is pruned. It grew one finding worth
 keeping: `within` as written only caught an absolute-path override, because
@@ -399,6 +399,19 @@ tests and `web`'s 249 unit tests pass, and `cargo fmt --check` is quiet. The
 `help` worktree's one parked commit turned out to be already on main as
 `52a61d56`, so its branch now sits at main with nothing to merge. **The e2e
 suite has not been re-run on any of this** and remains the lead's to run.
+
+**Swept 2026-09-03.** The four worktrees under `.claude/worktrees` - `help`,
+`worker-1`, `worker-2`, `worker-3` - were all fully merged (`git rev-list
+--count main..<branch>` zero for each) with clean trees, and have been removed
+along with their branches. `git worktree remove` refuses a worktree holding
+submodules, so the directories come off with `rm -rf` and a `git worktree
+prune`. **There are no workers standing right now**; re-establishing them is
+`/livemix-team`, and the phase table above still describes the intended split.
+
+Landed since: **D4** (`db3ee929`), which closes phase 4's browser half. `cargo
+test -p web` is 250 passing, `cargo fmt --check` is quiet. **The e2e suite has
+still not been re-run** and remains the lead's to run - D4's own changes are
+rendering-neutral by construction, but the backlog above predates that.
 
 ## Design work the user has asked for
 
@@ -856,27 +869,6 @@ compiles* applies to all of them.
   identity halves of the two `WindowManager` blocks, planned as their own
   commit rather than discovered halfway through.
 
-- **B3. `crates/web/src/main.rs`, 2785 lines.** *(unowned, small)* Two items
-  account for nearly all of it: `impl Component for App` spans 425-1882, and the
-  `Toolbar` function component spans 1991-2771 - a single function of about 780
-  lines. `main.rs` should be the root and the wiring; `App` wants
-  `crates/web/src/app.rs` and `Toolbar` wants `components/toolbar.rs`, which is
-  where somebody looks for it.
-
-  ~~`Toolbar` is also a `use_context` subscriber, so A1 touches it.~~ **A1 landed
-  2026-09-02, so that caveat is spent.** The live constraint is the other one:
-  **A4 before B3**, since both rewrite `Toolbar` and doing the memoization first
-  means the split moves code that is already right.
-
-  **Verified against `93a15c86`** and this item has held up better than most:
-  2785 lines as stated, `impl Component for App` at **429-1883** (the item says
-  425-1882, four lines of drift from the D7 attribute work) and `Toolbar` at
-  **1995-2764** (against 1991-2771). Two blocks the item does not mention should
-  travel with `App` rather than being left behind: `impl App` (275-427, 152
-  lines) and `impl Changed` (103-206, 103 lines). With those, `app.rs` takes
-  about 1700 lines and `components/toolbar.rs` about 770, leaving `main.rs` as
-  the root and the wiring, which is what the item asks for.
-
 ### Group C - guards, so the next one is caught rather than read
 
 Three of the defects found this year were dead CSS or dead selectors, found by
@@ -991,40 +983,6 @@ done and would be cheap to pick up.
   a fresh sighting rather than assuming it survived** - and if one appears, the
   first thing to check is whether the lane retried at all, since that now
   separates this cause from any other.
-
-- **D18. CLOSED 2026-09-02. A range strip stayed armed because nothing outside
-  it could dismiss it.** *(was: the last red test in the browser suite)*
-  `midi::a_range_is_edited_only_when_it_is_asked_for` is green, and the whole
-  `midi::` module passes 32/32.
-
-  **Two causes, and the test carried one of them.** The way out of an edit is
-  losing focus - `rendered` focuses the strip whenever it is armed, and its own
-  doc says so: *"Focused as it is armed, which is what makes losing focus the way
-  out of the edit."* Two things defeated that:
-
-  - **A press on something that cannot take focus moves no focus**, so no `blur`
-    is raised and nothing disarms. Proved by asserting `:focus` *after* the
-    press: the strip still had it. `watch_outside` in `range_strip.rs` now holds
-    a document `pointerdown` listener while an edit is open and ends the edit on
-    a press outside, matching `control_menu.rs`'s document-listener idiom. It is
-    held only while `editing.is_some()`, so at most one exists at a time, and it
-    tests containment with `Node::contains` on the strip's own `NodeRef` rather
-    than a selector.
-  - **The test's "press elsewhere" was not elsewhere.** `PORT_STRIP` is the whole
-    mixer strip and the range is drawn *inside* it - `PORT_FADER_STRIP` asserts
-    exactly that nesting - so WebDriver's centre-point click landed on the very
-    control being edited. The press now goes to the strip's name band
-    (`PORT_NAME`), which carries no `onclick` and is genuinely outside.
-
-  **Two earlier suspects were tested and both were wrong**, recorded so nobody
-  repeats the afternoon: the strip *is* focused when armed (so the discarded
-  `let _ = element.focus()` does its job), and cutting the `query_selector` half
-  of `within` changes nothing. That half still asks the wrong question - focusing
-  an ancestor is leaving the strip, not staying in it - and `Node::contains` is
-  why the new listener does not inherit the flaw. The `onblur` handler was left
-  alone; it still covers focus that really moves.
-
-  `web/Cargo.toml` gained the `Node` web-sys feature for `contains`.
 
 - **D5. What names a retired take.** *(unowned, large, model change)* The last
   open one of the six ways a recording could go missing. A removed take is named
@@ -1163,6 +1121,23 @@ done and would be cheap to pick up.
   away. That is what turns an absence check into a check that can go red.
 
 ## Decisions kept, so nobody re-litigates them
+
+- **A press on something that cannot take focus raises no `blur`.** D18, closed
+  2026-09-02, pruned from Group D on 2026-09-03 with the reasoning kept here.
+  A range strip is focused as it is armed, so losing focus is the way out of the
+  edit - but a press on an element that cannot hold focus moves no focus at all,
+  and nothing disarms. `watch_outside` in `range_strip.rs` holds a document
+  `pointerdown` listener while an edit is open, the way `control_menu.rs`
+  already does, and tests containment with `Node::contains` on the strip's own
+  `NodeRef` rather than with a selector.
+
+  **Two things here cost an afternoon each and are worth not repeating.** The
+  test's "press elsewhere" was not elsewhere: `PORT_STRIP` is the whole mixer
+  strip and the range is drawn inside it, so WebDriver's centre-point click
+  landed on the control being edited. It presses `PORT_NAME` now. And the
+  `query_selector` half of `within` asks the wrong question - focusing an
+  ancestor is leaving the strip, not staying in it - which is why the listener
+  uses `Node::contains` instead.
 
 - **The stylesheet now has a check, and reading SCSS by hand had missed eight
   live rules.** D4, closed 2026-09-03. `crates/web/src/classes.rs` is the class
