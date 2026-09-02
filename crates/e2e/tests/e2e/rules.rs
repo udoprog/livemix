@@ -25,7 +25,8 @@ const RULE_REMOVE: &str = "[data-test='rule-remove']";
 /// Where a request that was refused would be reported: the toolbar grows a
 /// warning beside the connection reading. Nothing else on the page says a press
 /// went nowhere, which is exactly what makes it worth asserting on.
-const ERRORS: &str = "status .icon.exclamation-triangle.danger";
+const ERRORS: &str = "toolbar .icon.exclamation-triangle.danger";
+const ERROR_DISMISS: &str = ".error-box .btn";
 
 /// Open the rules of the one input port on the desk, having made it.
 async fn open_rules(driver: &TestDriver) -> Result<()> {
@@ -47,7 +48,10 @@ async fn open_rules(driver: &TestDriver) -> Result<()> {
 /// gives up that belief — deleting the rule and writing it out again was the
 /// only way to say otherwise, which is what this replaces.
 #[tracing::instrument(skip_all)]
-pub async fn a_rule_can_be_asked_for_again(driver: &mut TestDriver, _: &mut Session) -> Result<()> {
+pub async fn a_rule_can_be_asked_for_again(
+    driver: &mut TestDriver,
+    session: &mut Session,
+) -> Result<()> {
     open_rules(driver).await?;
 
     driver.wait_count("[data-test='rules-filter']", 1).await?;
@@ -61,6 +65,18 @@ pub async fn a_rule_can_be_asked_for_again(driver: &mut TestDriver, _: &mut Sess
     driver.press_nth(RULE_REAPPLY, 0).await?;
 
     driver.wait_count(RULE_INPUT, 1).await?;
+    driver.wait_count(ERRORS, 0).await?;
+
+    // The check above has never once gone red, which is not evidence it can:
+    // drive a request that is genuinely refused, by taking the server down
+    // under it, and prove the marker both appears and can be dismissed away.
+    session.stop_server().await?;
+    driver.press_nth(RULE_REAPPLY, 0).await?;
+    driver.wait_count(ERRORS, 1).await?;
+    session.start_server().await?;
+
+    driver.press_nth(ERRORS, 0).await?;
+    driver.press_nth(ERROR_DISMISS, 0).await?;
     driver.wait_count(ERRORS, 0).await?;
 
     driver.reload().await?;
